@@ -180,6 +180,13 @@ export interface ToolUse<TName extends ToolName = ToolName> {
 	// params is a partial record, allowing only some or none of the possible parameters to be used
 	params: Partial<Record<ToolParamName, string>>
 	partial: boolean
+	/**
+	 * The refusal the ledger returned for this MCP name when the call
+	 * arrived (CR thread 4865735354). Only ledger-refused placeholders
+	 * carry it; the presenter replays it instead of re-querying the
+	 * ledger, which can change between arrival and presentation.
+	 */
+	mcpNameRejection?: string
 	// nativeArgs is properly typed based on TName if it's in NativeToolArgs, otherwise never
 	nativeArgs?: TName extends keyof NativeToolArgs ? NativeToolArgs[TName] : never
 	/**

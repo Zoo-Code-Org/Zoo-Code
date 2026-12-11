@@ -5,6 +5,12 @@ import type { McpServer, McpTool } from "@roo-code/types"
 import type { McpHub } from "../../../../../services/mcp/McpHub"
 
 import { getMcpServerTools } from "../mcp_server"
+import { buildMcpToolName, parseMcpToolName } from "../../../../../utils/mcp-name"
+import {
+	clearMcpToolAliases,
+	createMcpToolAliasScope,
+	endMcpToolAliasScope,
+} from "../../../../../utils/mcp-name-ledger"
 
 // Helper type to access function tools
 type FunctionTool = OpenAI.Chat.ChatCompletionTool & { type: "function" }
@@ -13,6 +19,16 @@ type FunctionTool = OpenAI.Chat.ChatCompletionTool & { type: "function" }
 const getFunction = (tool: OpenAI.Chat.ChatCompletionTool) => (tool as FunctionTool).function
 
 describe("getMcpServerTools", () => {
+	beforeEach(() => {
+		// The build records into the process-wide ledger; isolate each test
+		// from the records of earlier ones.
+		clearMcpToolAliases()
+	})
+
+	afterEach(() => {
+		clearMcpToolAliases()
+	})
+
 	const createMockTool = (name: string, description = "Test tool"): McpTool => ({
 		name,
 		description,
@@ -30,8 +46,11 @@ describe("getMcpServerTools", () => {
 		tools,
 	})
 
-	const createMockMcpHub = (servers: McpServer[]): Partial<McpHub> => ({
+	// Each mock hub owns a fresh ledger scope, like a real hub's
+	// per-generation scope (CR thread 4747545471).
+	const createMockMcpHub = (servers: McpServer[], scopeId = createMcpToolAliasScope()): Partial<McpHub> => ({
 		getServers: vi.fn().mockReturnValue(servers),
+		getToolAliasScopeId: vi.fn().mockReturnValue(scopeId),
 	})
 
 	it("should return empty array when mcpHub is undefined", () => {
@@ -239,6 +258,74 @@ describe("getMcpServerTools", () => {
 
 			expect(result).toHaveLength(1)
 			expect(getFunction(result[0]).name).toBe("mcp--server1--tool1")
+		})
+	})
+
+	describe("ledger recording", () => {
+		it("records only the first occurrence of a duplicate name", () => {
+			// CR thread 4747545453: the record must happen after the
+			// duplicate skip. Both tools sanitize to the same function name;
+			// first occurrence wins, so only its pair may be recorded - a
+			// recorded loser would make the advertised name ambiguous and
+			// refuse every call.
+			const first = createMockServer("read.server", [createMockTool("file")])
+			const second = createMockServer("readserver", [createMockTool("file")])
+			const mockHub = createMockMcpHub([first, second])
+
+			const result = getMcpServerTools(mockHub as McpHub)
+
+			expect(result).toHaveLength(1)
+			expect(getFunction(result[0]).name).toBe("mcp--readserver--file")
+			expect(parseMcpToolName("mcp--readserver--file")).toStrictEqual({
+				serverName: "read.server",
+				toolName: "file",
+			})
+		})
+
+		it("records only the pairs the returned list advertises", () => {
+			// CR thread 4747545462: a tool the build never advertises (the
+			// mode filter runs after this record; a different allowlist
+			// request can share the scope) must not leave a record. The
+			// prompt-disabled duplicate carries a different original name
+			// ("d.up" vs "dup", CR thread 4802034453): both sanitize to the
+			// same advertised name, so a wrongly recorded disabled tool
+			// binds a second pair to the name and parseMcpToolName refuses
+			// it - the old same-name fixture could not see that.
+			const disabledDuplicate = { ...createMockTool("d.up"), enabledForPrompt: false }
+			const enabled = createMockTool("dup")
+			const server = createMockServer("filter.srv", [disabledDuplicate, enabled])
+			const mockHub = createMockMcpHub([server])
+
+			const result = getMcpServerTools(mockHub as McpHub)
+
+			expect(result).toHaveLength(1)
+			expect(getFunction(result[0]).name).toBe("mcp--filtersrv--dup")
+			expect(parseMcpToolName("mcp--filtersrv--dup")).toStrictEqual({
+				serverName: "filter.srv",
+				toolName: "dup",
+			})
+		})
+
+		it("releases the record when the hub's scope ends", () => {
+			// CR thread 4747545471: the scope call is required, and ending
+			// the hub's scope (the hub rotates it on a server-list change)
+			// must release the record. A colliding pair advertised by the
+			// next generation then resolves to itself instead of finding
+			// the dead advertisement still live under the same name.
+			const scope = createMcpToolAliasScope()
+			const server = createMockServer("one.server", [createMockTool("tool")])
+			const mockHub = createMockMcpHub([server], scope)
+
+			getMcpServerTools(mockHub as McpHub)
+
+			endMcpToolAliasScope(scope)
+
+			const nextScope = createMcpToolAliasScope()
+			buildMcpToolName("oneserver", "tool", nextScope)
+			expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
+				serverName: "oneserver",
+				toolName: "tool",
+			})
 		})
 	})
 })

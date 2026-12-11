@@ -6,11 +6,22 @@ import {
 	normalizeForComparison,
 	toolNamesMatch,
 	isMcpTool,
+	getMcpToolNameRejection,
 	MCP_TOOL_SEPARATOR,
 	MCP_TOOL_PREFIX,
 } from "../mcp-name"
+import { clearMcpToolAliases, createMcpToolAliasScope, recordMcpToolAlias } from "../mcp-name-ledger"
 
 describe("mcp-name utilities", () => {
+	beforeEach(() => {
+		// buildMcpToolName records into the process-wide ledger; isolate
+		// each test from the records of earlier ones (CR thread 4747545579).
+		clearMcpToolAliases()
+	})
+
+	afterEach(() => {
+		clearMcpToolAliases()
+	})
 	describe("constants", () => {
 		it("should have correct separator and prefix", () => {
 			expect(MCP_TOOL_SEPARATOR).toBe("--")
@@ -193,6 +204,44 @@ describe("mcp-name utilities", () => {
 		})
 	})
 
+	describe("getMcpToolNameRejection", () => {
+		it("returns the refusal for an ambiguous MCP name", () => {
+			// CR review 6191890898, Regression Evidence: two live pairs under
+			// one function name make the ledger refuse it, and the presenter
+			// must carry that refusal to the model.
+			const scopeOne = createMcpToolAliasScope()
+			const scopeTwo = createMcpToolAliasScope()
+			recordMcpToolAlias("mcp--oneserver--tool", "one.server", "tool", scopeOne)
+			recordMcpToolAlias("mcp--oneserver--tool", "oneserver", "tool", scopeTwo)
+			const rejection = getMcpToolNameRejection("mcp--oneserver--tool")
+			expect(rejection).toContain("ambiguous")
+			expect(rejection).toContain("mcp--oneserver--tool")
+		})
+
+		it("returns undefined for an unrecorded mcp-- name", () => {
+			expect(getMcpToolNameRejection("mcp--unknown--tool")).toBeUndefined()
+		})
+
+		it("returns undefined for a non-MCP name", () => {
+			expect(getMcpToolNameRejection("read_file")).toBeUndefined()
+		})
+
+		it("returns undefined for a recorded, unambiguous name", () => {
+			buildMcpToolName("one.server", "tool", createMcpToolAliasScope())
+			expect(getMcpToolNameRejection("mcp--oneserver--tool")).toBeUndefined()
+		})
+
+		it("refuses an echoed name whose echo key binds two pairs", () => {
+			// The echo rewrite folds separators, so a model-sent mcp__ echo
+			// of a conflicted name refuses too (CR thread 4747545523).
+			const scopeOne = createMcpToolAliasScope()
+			const scopeTwo = createMcpToolAliasScope()
+			recordMcpToolAlias("mcp--oneserver--tool", "one.server", "tool", scopeOne)
+			recordMcpToolAlias("mcp--oneserver--tool", "oneserver", "tool", scopeTwo)
+			expect(getMcpToolNameRejection("mcp__oneserver__tool")).toContain("ambiguous")
+		})
+	})
+
 	describe("parseMcpToolName", () => {
 		it("should parse valid mcp tool names with hyphen separators", () => {
 			expect(parseMcpToolName("mcp--server--tool")).toEqual({
@@ -258,11 +307,25 @@ describe("mcp-name utilities", () => {
 			expect(parseMcpToolName("mcp--server")).toBeNull()
 		})
 
-		it("should return null for names with mixed separators", () => {
-			// normalizeMcpToolName picks a single separator for the whole split,
-			// so mixed-separator names are left unnormalized and cannot be parsed
-			expect(parseMcpToolName("mcp__server--tool")).toBeNull()
-			expect(parseMcpToolName("mcp--server__tool")).toBeNull()
+		it("resolves mixed-separator echoes of an advertised name", () => {
+			// normalizeMcpToolName picks a single separator for the whole
+			// split, so a mixed-separator echo stays unnormalized; the
+			// ledger echo lookup resolves it through its recorded key
+			// instead. This test covers only the parse function: production
+			// reaches the same resolution through parseToolCall, whose
+			// isMcpTool gate forwards every MCP-shaped name, mixed
+			// separators included (CR thread 4747545572). A mixed name that
+			// was never advertised still fails.
+			buildMcpToolName("server", "tool")
+			expect(parseMcpToolName("mcp__server--tool")).toStrictEqual({
+				serverName: "server",
+				toolName: "tool",
+			})
+			expect(parseMcpToolName("mcp--server__tool")).toStrictEqual({
+				serverName: "server",
+				toolName: "tool",
+			})
+			expect(parseMcpToolName("mcp__other--tool")).toBeNull()
 		})
 	})
 
@@ -316,20 +379,21 @@ describe("mcp-name utilities", () => {
 		})
 
 		it("should preserve names through roundtrip with underscores", () => {
-			const toolName = buildMcpToolName("my_server", "my_tool")
+			const toolName = buildMcpToolName("my_server", "get_forecast")
 			const parsed = parseMcpToolName(toolName)
 			expect(parsed).toEqual({
 				serverName: "my_server",
-				toolName: "my_tool",
+				toolName: "get_forecast",
 			})
 		})
 
-		it("should handle spaces that get converted to underscores", () => {
+		it("should return the original names although spaces became underscores", () => {
+			// The ledger returns what was advertised, not the sanitized form.
 			const toolName = buildMcpToolName("my server", "get tool")
 			const parsed = parseMcpToolName(toolName)
 			expect(parsed).toEqual({
-				serverName: "my_server",
-				toolName: "get_tool",
+				serverName: "my server",
+				toolName: "get tool",
 			})
 		})
 
@@ -337,7 +401,7 @@ describe("mcp-name utilities", () => {
 			const toolName = buildMcpToolName("Weather API", "get_current_forecast")
 			const parsed = parseMcpToolName(toolName)
 			expect(parsed).toEqual({
-				serverName: "Weather_API",
+				serverName: "Weather API",
 				toolName: "get_current_forecast",
 			})
 		})
@@ -429,14 +493,18 @@ describe("mcp-name utilities", () => {
 			const normalizedName = normalizeMcpToolName(modelOutput)
 			expect(normalizedName).toBe("mcp--onellm--atlassian_jira_search")
 
-			// Step 4: Parse - the tool name now has underscore instead of hyphen
-			const parsed = parseMcpToolName(normalizedName)
+			// Step 4: Parse the RAW model output (what parseToolCall forwards).
+			// The raw echo carries no dashed separator, so the ledger's echo
+			// key - which folds "-" into "_" - answers with the ORIGINAL
+			// pair instead of the legacy split's underscored wire form (CR
+			// thread 4747545523).
+			const parsed = parseMcpToolName(modelOutput)
 			expect(parsed).toEqual({
 				serverName: "onellm",
-				toolName: "atlassian_jira_search", // Note: underscore, not hyphen
+				toolName: "atlassian-jira_search",
 			})
 
-			// Step 5: Use fuzzy matching to find the original tool
+			// Step 5: fuzzy matching still holds for the original tool
 			expect(toolNamesMatch("atlassian-jira_search", parsed!.toolName)).toBe(true)
 		})
 
@@ -452,11 +520,15 @@ describe("mcp-name utilities", () => {
 			const normalizedName = normalizeMcpToolName(modelOutput)
 			expect(normalizedName).toBe("mcp--server--get_user_profile")
 
-			// Parse
-			const parsed = parseMcpToolName(normalizedName)
+			// Parse the RAW model output: the folded echo key answers, so
+			// the ORIGINAL hyphenated pair comes back (CR thread
+			// 4747545523). The canonical dashed form keeps the legacy split
+			// by design (a canonical name parses by its own separators, CR
+			// thread 4747545501).
+			const parsed = parseMcpToolName(modelOutput)
 			expect(parsed).toEqual({
 				serverName: "server",
-				toolName: "get_user_profile",
+				toolName: "get-user-profile",
 			})
 
 			// Use fuzzy matching to find the original tool
@@ -492,13 +564,15 @@ describe("mcp-name utilities", () => {
 			const toolName = buildMcpToolName("my-server", "get-user")
 			expect(toolName).toBe("mcp--my-server--get-user")
 
-			// When model converts all hyphens
+			// When model converts all hyphens, the folded echo key resolves
+			// the recorded original pair - not a legacy split of the wire
+			// form (CR thread 4747545523).
 			const modelOutput = "mcp__my_server__get_user"
 			const parsed = parseMcpToolName(modelOutput)
 
 			expect(parsed).toEqual({
-				serverName: "my_server",
-				toolName: "get_user",
+				serverName: "my-server",
+				toolName: "get-user",
 			})
 
 			// Fuzzy match should work
