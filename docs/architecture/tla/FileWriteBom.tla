@@ -1,0 +1,299 @@
+---------------------------- MODULE FileWriteBom ----------------------------
+(* Sources: the staged content a write tool hands DiffViewProvider, from the
+apply_diff output and the write_to_file model. Sinks: the user-edit report, the
+persisted bytes and the write result, in saveChanges and pushToolWriteResult. *)
+(* Failures: 1 a mark-only difference reads as a line-1 user edit; 2 a staged
+mark is not persisted; 3 a UTF-8 mark corrupts a UTF-16 file; 4 an in-place
+restore truncates the body and still reads as success; 5 the restore replaces a
+newer body; 6 a retry reuses the first compare or ignores a write that landed
+before its new compare; 7 a reader of the setting does not see its default.
+Invariants: NoPhantomBomUserEdit and BomPersistedOnDisk cover 1, 2, 4 and 7;
+NoUtf8MarkOnOtherEncoding covers 3; NoLostBody covers 4; ObservedChangeKept
+covers 5 and 6. *)
+(* Model: the editor text never carries a mark, so the report reduces to the
+staged mark and the body difference. encodingSetting is the document encoding
+setting; EncodingOf resolves its default once (unset means utf8) for both
+readers. readMark is the byte check: does the stream start with EF BB BF, so a
+UTF-16 file answers 0 and only the gate keeps the restore away. The restore
+reads its baseline (BASELINE), lets a writer replace the file (EXTERNAL, before
+or after the read), compares (COMPARE) and renames (RENAME). A write read into
+the baseline is not a change; a baseline with the mark completes the write.
+writeComplete marks the end; a transient failure compares again. *)
+(* Oracles: VS Code save semantics, the strip helpers, the patch formatter, the
+rename, the compare and the exclusive temp create. The temp namespace and the
+`wx` flag are pinned by unit tests. The direct save path is an oracle. *)
+(* Simplify: saved gates the pre-save states. existed, preBom, encodingSetting,
+readMark, compare, external, attempt and extBom are inputs; writeComplete
+separates a finished write from a restore in flight. *)
+(* Sabotage: NoBomNormalize uses the raw compare; NoBomRestore completes without
+the restore; NoEncodingScope drops the encoding conjunct; TruncatingRestore
+drops the body; SilentRestoreFailure hides the failure; BlindRename renames
+after a stale compare; StaleRetry skips the retry compare; LateRetry ignores a
+late write there. Each fails its named invariant only. *)
+(* Cost: 9 configs, 20 s. One version fused the external write into the save;
+another blocked the restore before the gate or read the gate in the claim. *)
+(* Results: base passes over 624 states. Each sabotage config runs twice: its
+named invariant alone fails, and the other five pass over every state it
+reaches. The bounded window is a late write at the last compare. *)
+(* Ratchet over all seventeen review findings: 1 covered, 12 added, 4 gap.
+- covered: the restore runs after the save.
+- added: the encoding gate; NoLostBody; the completion claim over writeComplete;
+  ObservedChangeKept; RestoreEligible over the byte check; EncodingOf; the claim
+  that never reads the gate; attempt, retrySawChange, StaleRetry, LateRetry; the
+  baseline read (BaselineRead, inSnap, extBom), whose outcome is an oracle.
+- gap: the patch text, the temp path, the permission bits (unit-test pins); the
+  published bytes and the inSnap outcome, because BodyAfterRestore models intact
+  or truncated only. *)
+EXTENDS Naturals
+
+CONSTANTS CompareReports(_, _)      \* the save reports a user edit over (staged mark, body difference)
+CONSTANTS MarkAfterSave(_, _, _, _)     \* the save's own mark over (staged mark, file existed, pre mark, encoding)
+CONSTANTS BodyAfterRestore(_)       \* the saved body survives a failed rename over (rename result)
+CONSTANTS FailureReported(_)        \* the write result reports the restore over (rename result)
+CONSTANTS RenameAllowed(_)          \* the rename runs over (compare result)
+CONSTANTS RestoreEligible(_, _)     \* the restore runs over (byte check, resolved encoding)
+CONSTANTS SkipsRestore(_, _)        \* the save skips the restore over (staged mark, resolved encoding)
+CONSTANTS RetryRechecks(_)          \* the retry compares again over (attempt)
+CONSTANTS SeesLanded(_)             \* the compare treats the target as changed over (external write)
+
+VARIABLES stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+          external, extBom, attempt, renameResult, readMark, diskMark, reported,
+          saved, bodyIntact, restoreReported, renameRan, newerBytesKept,
+          retrySawChange, writeComplete
+
+vars == <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+          external, extBom, attempt, renameResult, readMark, diskMark, reported,
+          saved, bodyIntact, restoreReported, renameRan, newerBytesKept,
+          retrySawChange, writeComplete>>
+
+\* The setting default: an unset document encoding means utf8.
+EncodingOf(setting) == IF setting = "unset" THEN "utf8" ELSE setting
+
+FixedCompare(marked, bodyDifference) == IF bodyDifference = 1 THEN 1 ELSE 0
+RawCompare(marked, bodyDifference) == IF bodyDifference = 1 \/ marked = 1 THEN 1 ELSE 0
+
+\* The save persists only what it detects: a UTF-16 or UTF-32 file keeps its own
+\* mark, and an existing marked file keeps it through the save.
+FixedMark(staged, existing, pre, enc) ==
+    IF enc /= "utf8" THEN enc
+    ELSE IF existing = 1 /\ pre = 1 THEN "utf8"
+    ELSE "none"
+
+FixedBody(rename) == 1
+TruncatedBody(rename) == IF rename = "fails" THEN 0 ELSE 1
+
+FixedFailureReported(rename) == IF rename = "fails" THEN 1 ELSE 0
+SilentFailureReported(rename) == 0
+
+FixedRenameAllowed(seen) == seen = "fresh"
+BlindRenameAllowed(seen) == TRUE
+
+\* The gate reads the byte check and the resolved document encoding.
+FixedEligible(read, enc) == read = 0 /\ enc = "utf8"
+\* Sabotage: drop the encoding conjunct only, and keep the byte check.
+BlindEligible(read, enc) == read = 0
+
+FixedSkips(staged, enc) == FALSE
+AlwaysSkips(staged, enc) == TRUE
+
+FreshRetry(tries) == TRUE
+StaleRetry(tries) == FALSE
+
+\* A compare stops the restore when the target differs from the snapshot. A
+\* write read into the snapshot is not a difference.
+FixedSees(landed) == landed /= "none" /\ landed /= "inSnap"
+\* Sabotage: the retry compare keeps the late write out of its decision.
+LateBlind(landed) == landed /= "none" /\ landed /= "inSnap" /\ landed /= "late"
+
+\* A staged mark on a UTF-8 document whose bytes lack EF BB BF needs the restore.
+Needs(staged, read, enc) == staged = 1 /\ RestoreEligible(read, enc)
+
+\* A transient failure on the first attempt starts the retry loop.
+IsRetry(result, tries) == result = "fails" /\ tries = 0
+
+Init ==
+    /\ stagedMark \in {0, 1}
+    /\ existed \in {0, 1}
+    /\ preBom \in {0, 1}
+    /\ bodyDiff \in {0, 1}
+    /\ encodingSetting \in {"unset", "utf8", "utf16", "utf32"}
+    /\ preBom = 1 => existed = 1    \* a new file carries no pre-existing mark
+    /\ diskMark = IF preBom = 1 THEN EncodingOf(encodingSetting) ELSE "none"
+    /\ readMark = IF diskMark = "utf8" THEN 1 ELSE 0
+    /\ compare = "unread"
+    /\ external = "none"
+    /\ extBom \in {0, 1}
+    /\ attempt = 0
+    /\ renameResult = "none"
+    /\ reported = 0
+    /\ saved = 0
+    /\ bodyIntact = 1
+    /\ restoreReported = 0
+    /\ renameRan = 0
+    /\ newerBytesKept = 0
+    /\ retrySawChange = 0
+    /\ writeComplete = 0
+
+\* The document save. It completes at once unless the restore has work to do.
+SaveWrite ==
+    /\ saved = 0
+    /\ reported' = CompareReports(stagedMark, bodyDiff)
+    /\ diskMark' = MarkAfterSave(stagedMark, existed, preBom, EncodingOf(encodingSetting))
+    /\ readMark' = IF diskMark' = "utf8" THEN 1 ELSE 0
+    /\ writeComplete' =
+        IF Needs(stagedMark, readMark', EncodingOf(encodingSetting))
+           /\ ~SkipsRestore(stagedMark, EncodingOf(encodingSetting))
+        THEN 0 ELSE 1
+    /\ saved' = 1
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+                   external, attempt, renameResult, bodyIntact, restoreReported, renameRan,
+                   newerBytesKept, retrySawChange, extBom>>
+
+\* Another writer replaces the file before the restore reads its baseline.
+ExternalPreRead ==
+    /\ saved = 1
+    /\ writeComplete = 0
+    /\ external = "none"
+    /\ compare = "unread"
+    /\ external' = "preRead"
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+                   attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
+
+\* The restore reads its baseline. A write from before the read is in it.
+\* The compare that follows can not see it as a change.
+BaselineRead ==
+    /\ saved = 1
+    /\ writeComplete = 0
+    /\ compare = "unread"
+    /\ compare' = "read"
+    /\ external' = IF external = "preRead" THEN "inSnap" ELSE external
+    /\ readMark' = IF external = "preRead" THEN extBom ELSE readMark
+    /\ diskMark' = IF external = "preRead" /\ extBom = 1 THEN "utf8" ELSE diskMark
+    /\ writeComplete' = IF Needs(stagedMark, readMark', EncodingOf(encodingSetting)) THEN 0 ELSE 1
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, attempt,
+                   renameResult, reported, saved, bodyIntact, restoreReported,
+                   renameRan, newerBytesKept, retrySawChange, extBom>>
+
+\* Another writer replaces the file after the read and before the compare.
+ExternalEarly ==
+    /\ saved = 1
+    /\ writeComplete = 0
+    /\ external = "none"
+    /\ compare = "read"
+    /\ external' = "early"
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+                   attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
+
+\* Another writer replaces the file after the compare saw it fresh.
+ExternalLate ==
+    /\ compare = "fresh"
+    /\ external = "none"
+    /\ external' = "late"
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+                   attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
+
+\* Another writer replaces the file during the delay before the retry compare.
+ExternalRetry ==
+    /\ attempt = 1
+    /\ renameRan = 0
+    /\ external = "none"
+    /\ external' = "retry"
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, compare,
+                   attempt, renameResult, readMark, diskMark, reported, saved, bodyIntact,
+                   restoreReported, renameRan, newerBytesKept, retrySawChange, writeComplete,
+                   extBom>>
+
+\* The compare reads the target. A write that already landed stops the restore
+\* here: the save keeps the newer body, reports the change and completes.
+DoCompare ==
+    /\ saved = 1
+    /\ writeComplete = 0
+    /\ compare = "read"
+    /\ compare' = IF SeesLanded(external) THEN "stale" ELSE "fresh"
+    /\ writeComplete' = IF SeesLanded(external) THEN 1 ELSE 0
+    /\ restoreReported' = IF SeesLanded(external) THEN 1 ELSE 0
+    /\ newerBytesKept' = IF SeesLanded(external) THEN 1 ELSE 0
+    /\ retrySawChange' =
+        IF attempt = 1 /\ external /= "none" /\ external /= "inSnap" THEN 1 ELSE retrySawChange
+    /\ attempt' = IF attempt = 1 THEN 2 ELSE attempt
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, external,
+                   renameResult, readMark, diskMark, reported, saved, bodyIntact,
+                   renameRan, extBom>>
+
+\* The rename swaps the temp file in. It either lands or fails. A transient
+\* failure on the first attempt goes back to the compare.
+DoRename ==
+    /\ RenameAllowed(compare) = TRUE
+    /\ compare \in {"fresh", "stale"}
+    /\ renameRan = 0
+    /\ renameResult' \in {"ok", "fails"}
+    /\ renameRan' = IF IsRetry(renameResult', attempt) THEN 0 ELSE 1
+    /\ writeComplete' = IF IsRetry(renameResult', attempt) THEN 0 ELSE 1
+    /\ compare' = IF IsRetry(renameResult', attempt) /\ RetryRechecks(attempt) THEN "read" ELSE compare
+    /\ attempt' = IF IsRetry(renameResult', attempt) THEN 1 ELSE attempt
+    /\ diskMark' = IF renameResult' = "ok" THEN "utf8" ELSE diskMark
+    /\ bodyIntact' = BodyAfterRestore(renameResult')
+    /\ restoreReported' =
+        IF IsRetry(renameResult', attempt) THEN 0
+        ELSE IF compare = "stale" THEN 1 ELSE FailureReported(renameResult')
+    /\ newerBytesKept' =
+        IF renameResult' = "ok" /\ external \in {"early", "late", "retry"} THEN 0 ELSE 1
+    /\ UNCHANGED <<stagedMark, existed, preBom, bodyDiff, encodingSetting, external,
+                   readMark, reported, saved, retrySawChange, extBom>>
+
+Spec == Init /\ [][SaveWrite \/ ExternalPreRead \/ BaselineRead \/ ExternalEarly \/
+                 ExternalLate \/ ExternalRetry \/ DoCompare \/ DoRename]_vars
+
+TypeOK ==
+    /\ stagedMark \in {0, 1}
+    /\ existed \in {0, 1}
+    /\ preBom \in {0, 1}
+    /\ bodyDiff \in {0, 1}
+    /\ encodingSetting \in {"unset", "utf8", "utf16", "utf32"}
+    /\ compare \in {"unread", "read", "fresh", "stale"}
+    /\ external \in {"none", "preRead", "inSnap", "early", "late", "retry"}
+    /\ extBom \in {0, 1}
+    /\ attempt \in {0, 1, 2}
+    /\ renameResult \in {"none", "ok", "fails"}
+    /\ readMark \in {0, 1}
+    /\ diskMark \in {"none", "utf8", "utf16", "utf32"}
+    /\ reported \in {0, 1}
+    /\ saved \in {0, 1}
+    /\ bodyIntact \in {0, 1}
+    /\ restoreReported \in {0, 1}
+    /\ renameRan \in {0, 1}
+    /\ newerBytesKept \in {0, 1}
+    /\ retrySawChange \in {0, 1}
+    /\ writeComplete \in {0, 1}
+
+NoPhantomBomUserEdit == saved = 1 => (reported = 1 => bodyDiff = 1)
+
+\* A completed write keeps the staged UTF-8 mark, or the write result reports the
+\* miss. The claim reads the setting, never the gate, so a gate that never starts
+\* the restore can not make it vacuous.
+BomPersistedOnDisk ==
+    writeComplete = 1 =>
+        (stagedMark = 1 /\ EncodingOf(encodingSetting) = "utf8" =>
+            diskMark = "utf8" \/ restoreReported = 1)
+
+\* A UTF-16 or UTF-32 document never takes the UTF-8 mark.
+NoUtf8MarkOnOtherEncoding == writeComplete = 1 => (EncodingOf(encodingSetting) /= "utf8" => diskMark /= "utf8")
+
+\* A failed rename never damages the saved body.
+NoLostBody == saved = 1 => bodyIntact = 1
+
+\* A compare that saw a newer body stops the restore and keeps that body. A
+\* write that lands before the compare, first attempt or retry delay, is kept.
+ObservedChangeKept ==
+    saved = 1 =>
+        ((compare = "stale" => renameRan = 0 /\ newerBytesKept = 1)
+         /\ (writeComplete = 1 /\ external \in {"early", "retry"} => newerBytesKept = 1)
+         /\ (retrySawChange = 1 => renameRan = 0 /\ newerBytesKept = 1)
+         /\ (attempt = 1 /\ external = "late" => renameRan = 0))
+=============================================================================

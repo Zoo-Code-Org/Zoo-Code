@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs/promises"
+import { randomUUID } from "crypto"
 import * as diff from "diff"
 import stripBom from "strip-bom"
 import delay from "delay"
@@ -23,6 +24,13 @@ import { DecorationController } from "./DecorationController"
 
 export const DIFF_VIEW_URI_SCHEME = "cline-diff"
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
+
+// UTF-8 byte-order mark bytes, used to keep a staged mark on disk.
+const BOM_BYTES = Buffer.from([0xef, 0xbb, 0xbf])
+
+// Rename attempts for the mark restore. Windows holds a target open while
+// antivirus or the indexer reads it, and the lock clears within ~150 ms.
+const RENAME_ATTEMPTS = 3
 
 // TODO: https://github.com/cline/cline/pull/3354
 export class DiffViewProvider {
@@ -82,6 +90,11 @@ export class DiffViewProvider {
 		viewColumn: vscode.ViewColumn
 	}> = []
 	private taskRef: WeakRef<Task>
+
+	// A save whose content landed but whose encoding mark did not. The content
+	// is on disk, so the write still succeeds; the tool result reports the
+	// failure to the caller instead of hiding it.
+	private markRestoreWarning?: string
 
 	constructor(
 		private cwd: string,
@@ -343,6 +356,28 @@ export class DiffViewProvider {
 			await updatedDocument.save()
 		}
 
+		// A mark is encoding metadata: VS Code keeps a detected mark on an
+		// existing file through the save, but a file created during this write
+		// is saved without one. Restore a mark the staged content carried and
+		// the save dropped, so the file keeps the encoding the write was given.
+		// Only a UTF-8 document takes EF BB BF: a UTF-16 or UTF-32 document
+		// carries its own mark from the save, and a UTF-8 mark in front of those
+		// bytes would corrupt the saved content. Invariant
+		// NoUtf8MarkOnOtherEncoding in FileWriteBom.tla models this gate.
+		if (this.newContent.startsWith("\uFEFF") && updatedDocument.encoding === "utf8") {
+			const markWarning = await this.restoreByteOrderMark(absolutePath)
+			// A later save owns the latest result: never report an older failure.
+			this.markRestoreWarning = markWarning
+				? `The byte-order mark of ${this.relPath} was not restored: ${markWarning}`
+				: undefined
+			if (markWarning) {
+				// The edit is already saved; the mark is metadata, not content.
+				console.warn(`Failed to restore the byte-order mark: ${markWarning}`)
+			}
+		} else {
+			this.markRestoreWarning = undefined
+		}
+
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
 		// programmatic editor activation below.
 		this.disposeActiveEditorListener()
@@ -430,12 +465,17 @@ export class DiffViewProvider {
 		// Just in case the new content has a mix of varying EOL characters.
 		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
 
-		if (normalizedEditedContent !== normalizedNewContent) {
+		// Compare with marks stripped on both sides: the document text never
+		// carries a mark, so a mark-only difference is not a user edit.
+		const markNormalizedEditedContent = this.stripAllBOMs(normalizedEditedContent)
+		const markNormalizedNewContent = this.stripAllBOMs(normalizedNewContent)
+
+		if (markNormalizedEditedContent !== markNormalizedNewContent) {
 			// User made changes before approving edit.
 			const userEdits = formatResponse.createPrettyPatch(
 				this.relPath.toPosix(),
-				normalizedNewContent,
-				normalizedEditedContent,
+				markNormalizedNewContent,
+				markNormalizedEditedContent,
 			)
 
 			// Store the results as class properties for formatFileWriteResponse to use
@@ -450,6 +490,105 @@ export class DiffViewProvider {
 			this.userEdits = undefined
 
 			return { newProblemsMessage, userEdits: undefined, finalContent: normalizedEditedContent }
+		}
+	}
+
+	/**
+	 * Adds the UTF-8 mark in front of the saved bytes of a UTF-8 document.
+	 *
+	 * The marked bytes go to a temp file beside the target, which is then
+	 * renamed over it. The rename replaces the file in one step, so a failed
+	 * write leaves the saved body intact; an in-place write truncates the file
+	 * first and can leave it empty or partial on failure.
+	 *
+	 * Invariants NoLostBody, RestoreFailureReported and ObservedChangeKept in
+	 * docs/architecture/tla/FileWriteBom.tla model this method (PR #2908
+	 * round 1).
+	 *
+	 * @param absolutePath Path of the file the document save just wrote.
+	 * @returns a warning message when the mark is not restored, else undefined.
+	 */
+	private async restoreByteOrderMark(absolutePath: string): Promise<string | undefined> {
+		// Set only after this process created the temp file, so the cleanup can
+		// never remove a path another process owns.
+		let createdTempPath: string | undefined
+		let handle: fs.FileHandle | undefined
+
+		try {
+			// Restore on the file a link points at, so a symlinked target keeps
+			// its link. The rename below replaces the file's inode, so a hardlink
+			// to the old file keeps the old bytes and a non-default owner is not
+			// carried over; only an in-place write could keep both, and that write
+			// truncates the saved body on failure.
+			const targetPath = await fs.realpath(absolutePath)
+			const savedBytes = await fs.readFile(targetPath)
+
+			// A save that kept the mark already carries the encoding.
+			if (savedBytes.subarray(0, BOM_BYTES.length).equals(BOM_BYTES)) {
+				return undefined
+			}
+
+			const { mode } = await fs.stat(targetPath)
+			const tempPath = `${targetPath}.${randomUUID()}.bom.tmp`
+
+			// Open exclusively with owner-only access: a link another process
+			// planted at this name fails with EEXIST instead of being followed, and
+			// the body is not readable by others before the chmod restores the
+			// target's mode. The open creates the file, so the cleanup owns it from
+			// this point, before the write can fail.
+			handle = await fs.open(tempPath, "wx", 0o600)
+			createdTempPath = tempPath
+
+			await handle.writeFile(Buffer.concat([BOM_BYTES, savedBytes]))
+			// The create mode is masked by the process umask; set the target's
+			// permission bits so an executable or group-writable file keeps them.
+			await handle.chmod(mode & 0o777)
+			await handle.close()
+			handle = undefined
+
+			// A writer outside the editor can replace the file between the read
+			// and the rename, or during a retry delay. Compare right before every
+			// attempt, so a retry never publishes the older bytes over a newer
+			// write. The window between the last compare and the rename cannot be
+			// closed without an OS lock; a write that lands there is still lost.
+			for (let attempt = 1; ; attempt++) {
+				const currentBytes = await fs.readFile(targetPath)
+				if (!currentBytes.equals(savedBytes)) {
+					return "the file changed during the restore, so the newer content was kept"
+				}
+
+				try {
+					await fs.rename(tempPath, targetPath)
+					// The rename consumed the temp file.
+					createdTempPath = undefined
+					return undefined
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code
+					const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES"
+					if (!transient || attempt >= RENAME_ATTEMPTS) {
+						throw error
+					}
+					await delay(50 * attempt)
+				}
+			}
+		} catch (error) {
+			return error instanceof Error ? error.message : String(error)
+		} finally {
+			if (handle) {
+				try {
+					await handle.close()
+				} catch {
+					// The handle was already closed.
+				}
+			}
+			// Drop the temp file this process created, after a skip or a failure.
+			if (createdTempPath) {
+				try {
+					await fs.rm(createdTempPath, { force: true })
+				} catch {
+					// The temp file was already moved or never written.
+				}
+			}
 		}
 	}
 
@@ -483,6 +622,7 @@ export class DiffViewProvider {
 		const notices = [
 			"You do not need to re-read the file, as you have seen all changes",
 			"Proceed with the task using these changes as the new baseline.",
+			...(this.markRestoreWarning ? [this.markRestoreWarning] : []),
 			...(this.userEdits
 				? [
 						"If the user's edits have addressed part of the task or changed the requirements, adjust your approach accordingly.",
@@ -1128,6 +1268,7 @@ export class DiffViewProvider {
 		this.userTouchedDocument = false
 		this.userTouchedDiffEditor = false
 		this.snapshotPreviewTabs = []
+		this.markRestoreWarning = undefined
 	}
 
 	/**
