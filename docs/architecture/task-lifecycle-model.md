@@ -75,12 +75,12 @@ The same `pnpm lifecycle:model-check` command also runs a second bounded explore
 - a write delta is computed relative to that host's cache;
 - revalidation under the per-file disk lock checks only status-transition legality;
 - the rejected-delegation settlement compare-and-clear decides inside the disk merge callback, so a replacement action persisted by another host is never cleared;
-- fields absent from the delta preserve the current disk value, `childIds` and MCP attachment names within the same generation are unioned, and other same-field conflicts are last-writer-wins;
+- fields absent from the delta preserve the current disk value, `childIds` are unioned, and other same-field conflicts are last-writer-wins;
 - `atomicUpdatePair` commits its files in order, with another host able to act between file commits;
 - successful pair-operation cache entries publish together after both file writes; if the second write fails, the cache publishes only the first committed record;
 - cache refresh is explicit and may occur after an external live-task snapshot was captured.
 
-There is no production record version or compare-and-swap token today. The model therefore does not invent one. It checks host-mutex and file-lock ownership, whole-file delta rejection, disk-field preservation, `childIds` union, MCP attachment union, and pair write order in every state reachable within fourteen bounded scenarios. Those scenarios include distinct-task writes from #920 and a second-write pair failure, and all seven phases (`read`, `prepare`, `revalidate`, `commit`, `refresh`, `reject`, and `fail`) must remain reachable without exceeding the state/depth budgets. Positive semantic landmarks additionally require a stale cache beside newer disk state, the first pair write committed while the second is pending, and the same committed prefix retained after the second write fails. MCP landmarks additionally require concurrent attachment union and a late empty snapshot that retains a newer attachment. Four MCP scenarios cover both one-host and two-host interleavings. A fifth scenario checks a condensation reset against an old generation save. A named landmark requires the reset to survive when that save commits last. New generations replace attachments and the ranked-message cursor. Older generations cannot restore them. A newer cursor generation replaces the cursor, even with a smaller index. Within the same cursor generation, the cursor keeps the largest saved message index. The reset landmark also checks that the cursor stays reset after an old save.
+There is no production record version or compare-and-swap token today. The model therefore does not invent one. It checks host-mutex and file-lock ownership, whole-file delta rejection, disk-field preservation, `childIds` union, and pair write order in every state reachable within its bounded scenarios. Those scenarios include distinct-task writes from #920 and a second-write pair failure, and all seven phases (`read`, `prepare`, `revalidate`, `commit`, `refresh`, `reject`, and `fail`) must remain reachable without exceeding the state/depth budgets. Positive semantic landmarks additionally require a stale cache beside newer disk state, the first pair write committed while the second is pending, and the same committed prefix retained after the second write fails. The MCP attachment scenarios, invariants, and landmarks are defined in `scripts/check-task-store-concurrency.ts`.
 
 Two desired properties are currently false and remain issue-keyed shortest-witness ratchets rather than silently allowed assertion failures:
 
@@ -97,14 +97,7 @@ The known-unsafe witnesses currently compare exact shortest action sequences. Th
 
 ## MCP tool models
 
-`pnpm mcp-tools:model-check` runs the independent selection and request-preparation
-checkers, and is included in the lifecycle umbrella. The selection checker
-replays schedules against production `McpToolSelection`; the preparation checker
-uses production cancellation latches with abstract request effects. Bounds,
-fault injections, landmarks, production tests, and limits are documented in
-[MCP dynamic tool loading](./mcp-dynamic-tool-loading.md#typescript-model-checks).
-Catalog lookup and settings defaults use property tests rather than state-space
-models. These concerns do not add states to the persisted delegation graph.
+`pnpm mcp-tools:model-check` runs the MCP selection and request-preparation checkers. The lifecycle umbrella runs it too. Bounds, fault injections, and landmarks are defined in `scripts/check-mcp-tool-selection.ts` and `scripts/check-mcp-request-preparation.ts`.
 
 ## Task cleanup protocol model
 
