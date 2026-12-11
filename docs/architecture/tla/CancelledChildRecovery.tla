@@ -4,9 +4,11 @@
 \* Expect: a task switch can strand an interruption. Nested completion can drop a new one.
 \* Each failed commit must preserve the marker. A successful commit can clear its own marker.
 \* A held handoff can settle before recovery takes the parent lock.
-\* Cost: one small spec, four fault configs, and the production handoff replays.
-\* TLC: fixed 26 states. Faults violate the invariants after 15, 21, 11, and 2 states.
-\* Review ratchet: added 2, covered 0, gap 0.\n\* Local review: an old ancestor read must not detach a child after nested handoff.
+\* Cost: one small spec, six fault configs, and the production handoff replays.
+\* TLC: fixed 41 states. Faults violate invariants after 23, 35, 18, 36, 2, and 17 states.
+\* Review ratchet: added 6, covered 0, gap 0.\n\* Local review: an old ancestor read must not detach a child after nested handoff.
+\* Review #2742, discussion_r4881071745: a deleted task must stay closed.
+\* Review #2742, discussion_r4881071780: a rollback must keep a later navigation.
 \* Review #2742, discussion_r4880654608: added commit, retry, and replacement checks.
 \* Review #2742, pullrequestreview-6289981569: added the task-switch settlement check.
 
@@ -30,7 +32,7 @@ Init ==
 SwitchTask ==
     /\ step = "abort"
     /\ owner' = "other"
-    /\ step' = IF Fault = "skip-recovery" THEN "switched" ELSE "recover"
+    /\ step' = IF Fault = "skip-recovery" THEN "returned" ELSE "recover"
     /\ UNCHANGED <<status, pending, captured, resumed, ancestorAttached>>
 
 ReadParent ==
@@ -76,7 +78,9 @@ BeginCompletion ==
     /\ step' = "completing"
     /\ UNCHANGED <<status, pending, owner, resumed, ancestorAttached>>
 
-ReplaceCancellation ==
+\* Synthetic write-boundary check: a different marker is present at commit.
+\* This action does not represent the production registration operation.
+InjectReplacementForCleanupCheck ==
     /\ step = "completing"
     /\ pending # "new"
     /\ pending' = "new"
@@ -99,18 +103,65 @@ CommitCompletion ==
     /\ UNCHANGED <<captured, ancestorAttached>>
 
 RetryRecovery ==
-    /\ step = "retry-recovery"
+    /\ step = "returned-retry"
     /\ step' = "recover"
     /\ UNCHANGED <<status, pending, owner, captured, resumed, ancestorAttached>>
 
+ReturnFromRecovery ==
+    /\ step \in {"settled", "retry-recovery"}
+    /\ step' = IF step = "settled" THEN "returned" ELSE "returned-retry"
+    /\ UNCHANGED <<status, pending, owner, captured, resumed, ancestorAttached>>
+
+DeleteDuringWait ==
+    /\ step = "recover"
+    /\ pending = "old"
+    /\ pending' = "none"
+    /\ step' = "deleted"
+    /\ UNCHANGED <<status, owner, captured, resumed, ancestorAttached>>
+
+ResumeWaitingNavigation ==
+    /\ step = "deleted"
+    /\ resumed' = (Fault = "stale-deleted-record")
+    /\ step' = "deleted-done"
+    /\ UNCHANGED <<status, pending, owner, captured, ancestorAttached>>
+
+FailNestedHandoff ==
+    /\ step = "abort"
+    /\ step' = "rollback-recovery"
+    /\ owner' = "none"
+    /\ UNCHANGED <<status, pending, captured, resumed, ancestorAttached>>
+
+RecoverRollback ==
+    /\ step = "rollback-recovery"
+    /\ step' = "rollback-restorable"
+    /\ status' = "interrupted"
+    /\ pending' = "none"
+    /\ UNCHANGED <<owner, captured, resumed, ancestorAttached>>
+
+NavigateDuringRollback ==
+    /\ step = "rollback-restorable"
+    /\ owner' = "other"
+    /\ UNCHANGED <<status, pending, captured, step, resumed, ancestorAttached>>
+
+RestoreRollback ==
+    /\ step = "rollback-restorable"
+    /\ resumed' = (owner = "none" \/ Fault = "restore-over-navigation")
+    /\ step' = IF owner = "other" THEN "rollback-other" ELSE "rollback-restored"
+    /\ UNCHANGED <<status, pending, owner, captured, ancestorAttached>>
+
 Next ==
     \/ SwitchTask \/ ReadParent \/ Handoff \/ FinishParentRead \/ TryRecovery \/ FailRecovery \/ RetryRecovery
-    \/ BeginCompletion \/ ReplaceCancellation \/ FailCompletion \/ CommitCompletion
+    \/ BeginCompletion \/ InjectReplacementForCleanupCheck \/ FailCompletion \/ CommitCompletion
+    \/ DeleteDuringWait \/ ResumeWaitingNavigation \/ ReturnFromRecovery
+    \/ FailNestedHandoff \/ RecoverRollback \/ NavigateDuringRollback \/ RestoreRollback
 
 Spec == Init /\ [][Next]_vars
 
-SwitchSettles == (owner = "other" /\ status # "delegated" /\ pending = "old")
-    => step \in {"recover", "retry-recovery"}
+\* This checks the result when recovery returns. It does not assume I/O always completes.
+SwitchSettles == /\ step = "returned" => (status = "interrupted" /\ pending = "none")
+                 /\ step = "returned-retry" => (status = "active" /\ pending = "old")
+
+DeletedStaysClosed == step = "deleted-done" => ~resumed
 
 FailureKeepsMarker == /\ (step = "retry-recovery" => pending = "old")
     /\ ((step = "retry-completion" /\ captured # "none") => pending # "none")
@@ -120,6 +171,9 @@ ReplacementKeepsOwnership == (step = "new-at-commit" /\ captured # "new")
 
 PreserveAncestor == ancestorAttached
 
-ResumeNeedsCommit == resumed => (status = "active" /\ pending = "none")
+RollbackKeepsNavigation == step = "rollback-other" => ~resumed
+
+ResumeNeedsCommit == resumed => /\ pending = "none"
+                               /\ status = (IF step = "rollback-restored" THEN "interrupted" ELSE "active")
 
 =======================================================================

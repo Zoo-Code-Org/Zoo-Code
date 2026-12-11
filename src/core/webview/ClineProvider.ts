@@ -1502,7 +1502,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; requireExisting?: boolean },
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1523,6 +1523,7 @@ export class ClineProvider
 	public restartTaskIfCurrent(
 		task: Task,
 		preparedHistory?: HistoryItem & { rootTask?: Task; parentTask?: Task },
+		options?: { requireExisting?: boolean },
 	): Promise<boolean> {
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
@@ -1536,7 +1537,7 @@ export class ClineProvider
 			if (this.getCurrentTask() !== task) {
 				return false
 			}
-			await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem)
+			await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options)
 			return true
 		})
 	}
@@ -1553,11 +1554,12 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; requireExisting?: boolean },
 	): Promise<Task> {
 		if (this.pendingCancelledChildInterruptions?.has(historyItem.id)) {
 			throw new Error("Task interruption is still pending for " + historyItem.id)
 		}
+		if (options?.requireExisting && !this.getTaskHistoryItem(historyItem.id)) throw new Error("Task not found")
 		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
 		// CLI injects runtime provider settings from command flags/env at startup.
 		// Restoring provider profiles from task history can overwrite those
@@ -1678,6 +1680,7 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		if (options?.requireExisting && !this.getTaskHistoryItem(historyItem.id)) throw new Error("Task not found")
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -2882,11 +2885,13 @@ export class ClineProvider
 			const current = this.getCurrentTask()
 			if (id !== current?.taskId) {
 				const historyItem = recovered ?? (await this.getTaskWithId(id)).historyItem
-				await this.createTaskWithHistoryItem(historyItem)
+				if (recovered) await this.createTaskWithHistoryItem(historyItem, { requireExisting: true })
+				else await this.createTaskWithHistoryItem(historyItem)
 			} else if (current.abort || current.abandoned) {
 				// A failed cancellation lookup leaves the stopped task visible.
 				// A later history lookup can replace it once storage is available.
-				await this.restartTaskIfCurrent(current, recovered)
+				if (recovered) await this.restartTaskIfCurrent(current, recovered, { requireExisting: true })
+				else await this.restartTaskIfCurrent(current)
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -4731,7 +4736,11 @@ export class ClineProvider
 	private async recoverCancelledChildInterruption(historyItem: HistoryItem): Promise<HistoryItem> {
 		const { id } = historyItem
 		const pending = this.pendingCancelledChildInterruptions.get(id)
-		if (!pending) return historyItem
+		if (!pending) {
+			const currentHistory = this.getTaskHistoryItem(id)
+			if (!currentHistory) throw new Error("Task not found")
+			return currentHistory
+		}
 
 		const { parentTaskId } = pending
 		await pending.abortReady
@@ -4739,7 +4748,8 @@ export class ClineProvider
 		// handoff settle before checking ownership, without holding the parent lock.
 		await ClineProvider.delegationTransitionLocks.get(id)
 		return this.runDelegationTransition(parentTaskId, async () => {
-			let child = this.getTaskHistoryItem(id) ?? historyItem
+			let child = this.getTaskHistoryItem(id)
+			if (!child) throw new Error("Task not found")
 			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return child
 			const hasReplacement = () => {
 				const current = this.getCurrentTask()
@@ -4763,12 +4773,14 @@ export class ClineProvider
 					}
 				}
 			}
-			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return child
+			const saved = this.getTaskHistoryItem(id)
+			if (!saved) throw new Error("Task not found")
+			if (this.pendingCancelledChildInterruptions.get(id) !== pending) return saved
 			this.pendingCancelledChildInterruptions.delete(id)
-			if (child.status === "interrupted" && child.parentTaskId === parentTaskId) {
+			if (saved.status === "interrupted" && saved.parentTaskId === parentTaskId) {
 				this.cancelledDelegationChildIds.delete(id)
 			}
-			return child
+			return saved
 		})
 	}
 
@@ -4945,18 +4957,29 @@ export class ClineProvider
 		mode: string
 		pendingActionId?: string
 	}): Promise<Task> {
-		return runDelegationTransition(ClineProvider.delegationTransitionLocks, params.parentTaskId, () =>
-			ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params),
-		)
+		let restoreAfterHandoff: (() => Promise<void>) | undefined
+		try {
+			return await runDelegationTransition(ClineProvider.delegationTransitionLocks, params.parentTaskId, () =>
+				ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params, (restore) => {
+					restoreAfterHandoff = restore
+				}),
+			)
+		} catch (error) {
+			await restoreAfterHandoff?.()
+			throw error
+		}
 	}
 
-	private async delegateParentAndOpenChildUnlocked(params: {
-		parentTaskId: string
-		message: string
-		initialTodos: TodoItem[]
-		mode: string
-		pendingActionId?: string
-	}): Promise<Task> {
+	private async delegateParentAndOpenChildUnlocked(
+		params: {
+			parentTaskId: string
+			message: string
+			initialTodos: TodoItem[]
+			mode: string
+			pendingActionId?: string
+		},
+		deferRestore: (restore: () => Promise<void>) => void,
+	): Promise<Task> {
 		const { parentTaskId, message, initialTodos, mode, pendingActionId } = params
 
 		// Metadata-driven delegation is always enabled
@@ -5193,7 +5216,28 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					if (this.pendingCancelledChildInterruptions?.has(parentTaskId)) {
+						// Recovery waits for this handoff lock. Only restore after it releases,
+						// and let an intervening navigation keep ownership of the panel.
+						const previousNavigation = this.historyTaskCreationQueue
+						deferRestore(async () => {
+							try {
+								const recovered = await this.recoverCancelledChildInterruption(parentHistory)
+								if (this.historyTaskCreationQueue !== previousNavigation || this.getCurrentTask())
+									return
+								await this.enqueueHistoryTaskTransition(async () => {
+									if (this.getCurrentTask()) return
+									await this.createTaskWithHistoryItemUnlocked(recovered, { requireExisting: true })
+								})
+							} catch (restoreError) {
+								this.log(
+									`[delegateParentAndOpenChild] Failed to restore cancelled parent ${parentTaskId} during rollback: ${String(restoreError)}`,
+								)
+							}
+						})
+					} else {
+						await this.createTaskWithHistoryItem(parentHistory)
+					}
 				}
 			} catch (rollbackError) {
 				this.log(

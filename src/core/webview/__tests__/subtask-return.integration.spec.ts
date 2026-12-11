@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises"
 import { readFileSync } from "node:fs"
+import * as writeFs from "fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import * as vscode from "vscode"
@@ -23,6 +24,28 @@ import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
+
+vi.mock("fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs/promises")>()
+	return { ...actual, rename: vi.fn(actual.rename) }
+})
+
+function rejectHistoryWriteOnce(storage: string, id: string, status: HistoryItem["status"], error: Error) {
+	const rename = vi.mocked(writeFs.rename)
+	const original = rename.getMockImplementation()!
+	const file = path.join(storage, "tasks", id, GlobalFileNames.historyItem)
+	rename.mockImplementation(async (source, target) => {
+		if (
+			target === file &&
+			historyItemSchema.parse(JSON.parse(await fs.readFile(source, "utf8"))).status === status
+		) {
+			rename.mockImplementation(original)
+			throw error
+		}
+		return original(source, target)
+	})
+	return () => rename.mockImplementation(original)
+}
 
 // Editor services and telemetry are external to the return protocol.
 vi.mock("vscode", async (importOriginal) => ({
@@ -189,7 +212,7 @@ describe("subtask return production contract (#2677)", () => {
 		expect(savedCompletion(storage).parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
 	})
 
-	it.each(["success", "retry", "replacement"] as const)(
+	it.each(["success", "child write", "parent write", "replacement"] as const)(
 		"settles a nested parent cancellation after handoff: %s",
 		async (scenario) => {
 			const store = provider["taskHistoryStore"]
@@ -253,15 +276,40 @@ describe("subtask return production contract (#2677)", () => {
 					childTaskId: grandchild.taskId,
 					completionResultSummary: "nested result",
 				}
-				if (scenario === "retry") {
-					vi.spyOn(store, "atomicUpdatePair").mockRejectedValueOnce(new Error("completion write failed"))
-					await expect(provider.reopenParentFromDelegation(result)).rejects.toThrow("completion write failed")
-					expect(store.get(child.taskId)).toMatchObject({
+				if (scenario === "child write" || scenario === "parent write") {
+					const failedId = scenario === "child write" ? grandchild.taskId : child.taskId
+					const error = new Error("completion write failed")
+					const expectedStatus = scenario === "child write" ? "completed" : "active"
+					const reset = rejectHistoryWriteOnce(storage, failedId, expectedStatus, error)
+					try {
+						await expect(provider.reopenParentFromDelegation(result)).rejects.toBe(error)
+					} finally {
+						reset()
+					}
+					const read = (id: string) =>
+						historyItemSchema.parse(
+							JSON.parse(
+								readFileSync(path.join(storage, "tasks", id, GlobalFileNames.historyItem), "utf8"),
+							),
+						)
+					expect(read(child.taskId)).toMatchObject({
 						status: "delegated",
 						awaitingChildId: grandchild.taskId,
 					})
-					expect(store.get(grandchild.taskId)?.status).toBe("active")
+					expect(read(grandchild.taskId).status).toBe(scenario === "child write" ? "active" : "completed")
 					expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(pending)
+					if (scenario === "parent write") {
+						// The existing split-write limitation rejects replay after the child commits.
+						await expect(provider.reopenParentFromDelegation(result)).rejects.toThrow(
+							/completed.*completed/,
+						)
+						expect(read(child.taskId)).toMatchObject({
+							status: "delegated",
+							awaitingChildId: grandchild.taskId,
+						})
+						expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(pending)
+						return
+					}
 				}
 				if (scenario === "replacement") {
 					const atomicUpdatePair = store.atomicUpdatePair.bind(store)
@@ -361,6 +409,167 @@ describe("subtask return production contract (#2677)", () => {
 			finishRead()
 			finishModel()
 			await cancellation
+		}
+	})
+
+	it.each([false, true])(
+		"recovers a failed nested handoff without replacing newer navigation: %s",
+		async (navigateAway) => {
+			const store = provider["taskHistoryStore"]
+			const other = history("other", { workspace: storage })
+			await store.upsert(other)
+			const save = taskMessages.saveTaskMessages
+			let finishAbortSave!: () => void
+			let enteredAbortSave!: () => void
+			const permit = new Promise<void>((resolve) => {
+				finishAbortSave = resolve
+			})
+			const saving = new Promise<void>((resolve) => {
+				enteredAbortSave = resolve
+			})
+			child.clineMessages.push({ type: "say", say: "text", ts: 12, text: "Work before the handoff" })
+			vi.spyOn(taskMessages, "saveTaskMessages").mockImplementationOnce(async (options) => {
+				enteredAbortSave()
+				await permit
+				return save(options)
+			})
+			const rename = vi.mocked(writeFs.rename)
+			const realRename = rename.getMockImplementation()!
+			const historyFile = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
+			let finishRecoveryWrite!: () => void
+			let enteredRecoveryWrite!: () => void
+			const writePermit = new Promise<void>((resolve) => {
+				finishRecoveryWrite = resolve
+			})
+			const recoveryWriting = new Promise<void>((resolve) => {
+				enteredRecoveryWrite = resolve
+			})
+			if (navigateAway) {
+				rename.mockImplementation(async (source, target) => {
+					if (
+						target === historyFile &&
+						historyItemSchema.parse(JSON.parse(await fs.readFile(source, "utf8"))).status === "interrupted"
+					) {
+						enteredRecoveryWrite()
+						await writePermit
+					}
+					return realRename(source, target)
+				})
+			}
+			const cancellation = provider.cancelTask()
+			try {
+				await saving
+				const error = new Error("handoff write failed")
+				const delegation = provider
+					.delegateParentAndOpenChild({
+						parentTaskId: child.taskId,
+						message: "Continue nested task",
+						initialTodos: [],
+						mode: await child.getTaskMode(),
+					})
+					.then(
+						() => undefined,
+						(failure: unknown) => failure,
+					)
+				await vi.waitFor(() => expect(provider.getCurrentTask()).toBeUndefined())
+				// The abort save still uses the real store and keeps its active status.
+				const reset = rejectHistoryWriteOnce(storage, child.taskId, "delegated", error)
+				try {
+					finishAbortSave()
+					if (navigateAway) {
+						await recoveryWriting
+						await provider.createTaskWithHistoryItem(other, { startTask: false })
+						finishRecoveryWrite()
+					}
+					expect(await delegation).toBe(error)
+				} finally {
+					reset()
+				}
+				await cancellation
+				expect(provider.getCurrentTask()?.taskId).toBe(navigateAway ? other.id : child.taskId)
+				expect(provider.getCurrentTask()).not.toBe(child)
+				expect(store.get(child.taskId)).toMatchObject({ status: "interrupted", parentTaskId: "parent" })
+				expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			} finally {
+				finishAbortSave()
+				finishRecoveryWrite()
+				rename.mockImplementation(realRename)
+				await cancellation
+			}
+		},
+	)
+
+	it("does not reopen a deleted history record after waiting for cancellation recovery", async () => {
+		const store = provider["taskHistoryStore"]
+		const other = history("other", { workspace: storage })
+		await store.upsert(other)
+		await provider.removeClineFromStack()
+		const selected = await provider.createTaskWithHistoryItem(other, { startTask: false })
+		const recovery = vi.spyOn(provider, "getTaskWithId")
+		let finishAbort!: () => void
+		const abortReady = new Promise<void>((resolve) => {
+			finishAbort = resolve
+		})
+		provider["pendingCancelledChildInterruptions"].set(child.taskId, {
+			parentTaskId: "parent",
+			instanceId: child.instanceId,
+			abortReady,
+		})
+		let navigationSettled = false
+		const result = provider
+			.showTaskWithId(child.taskId)
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			.finally(() => {
+				navigationSettled = true
+			})
+		try {
+			await vi.waitFor(() => expect(recovery).toHaveBeenCalledWith(child.taskId))
+			await recovery.mock.results[0]?.value
+			expect(navigationSettled).toBe(false)
+			await provider.deleteTaskFromState(child.taskId)
+			expect(store.get(child.taskId)).toBeUndefined()
+			finishAbort()
+			expect(await result).toEqual(new Error("Task not found"))
+			expect(provider.getCurrentTask()).toBe(selected)
+			expect(store.get(child.taskId)).toBeUndefined()
+		} finally {
+			finishAbort()
+			await result
+		}
+	})
+
+	it("checks existence again when recovery queues a restart of the current task", async () => {
+		const store = provider["taskHistoryStore"]
+		await child.abortTask()
+		provider["pendingCancelledChildInterruptions"].set(child.taskId, {
+			parentTaskId: "parent",
+			instanceId: child.instanceId,
+			abortReady: Promise.resolve(),
+		})
+		let unblock!: () => void
+		const blocked = new Promise<void>((resolve) => {
+			unblock = resolve
+		})
+		const queued = provider["enqueueHistoryTaskTransition"](() => blocked)
+		const restart = vi.spyOn(provider, "restartTaskIfCurrent")
+		const reopened = provider.showTaskWithId(child.taskId).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		try {
+			await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1))
+			expect(store.get(child.taskId)?.status).toBe("interrupted")
+			await provider.deleteTaskFromState(child.taskId)
+			unblock()
+			expect(await reopened).toEqual(new Error("Task not found"))
+			expect(provider.getCurrentTask()).toBe(child)
+			expect(store.get(child.taskId)).toBeUndefined()
+		} finally {
+			unblock()
+			await Promise.all([queued, reopened])
 		}
 	})
 
