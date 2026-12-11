@@ -3465,4 +3465,125 @@ describe("McpHub", () => {
 			await secondFlow
 		})
 	})
+
+	describe("secret storage references", () => {
+		const SECRET_VALUE = "s7p-RfTest-Value-9x"
+
+		const makeSecretStorage = (impl: (name: string) => string | undefined) =>
+			({ getSecret: vi.fn(async (name: string) => impl(name)) }) as unknown as SecretStorageService
+
+		const mockTransportAndClient = async () => {
+			const stdioModule = await import("@modelcontextprotocol/sdk/client/stdio.js")
+			const StdioClientTransport = stdioModule.StdioClientTransport as ReturnType<typeof vi.fn>
+			StdioClientTransport.mockClear()
+			StdioClientTransport.mockImplementation(function () {
+				return {
+					start: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined),
+					stderr: { on: vi.fn() },
+					onerror: null,
+					onclose: null,
+				}
+			})
+
+			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
+			const Client = clientModule.Client as ReturnType<typeof vi.fn>
+			Client.mockImplementation(function () {
+				return {
+					connect: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined),
+					getInstructions: vi.fn(),
+					request: vi.fn().mockResolvedValue({ tools: [], resources: [], resourceTemplates: [] }),
+				}
+			})
+			return StdioClientTransport
+		}
+
+		it("resolves ${secret:NAME} env references into the spawned process env only", async () => {
+			const StdioClientTransport = await mockTransportAndClient()
+
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						tavily: {
+							type: "stdio",
+							command: "node",
+							args: ["tavily.js"],
+							env: {
+								TAVILY_API_KEY: "${secret:TAVILY_API_KEY}",
+								PLAIN: "literal-value",
+							},
+						},
+					},
+				}),
+			)
+
+			const hub = new McpHub(
+				mockProvider as ClineProvider,
+				makeSecretStorage((name) => (name === "TAVILY_API_KEY" ? SECRET_VALUE : undefined)),
+			)
+			await hub.waitUntilReady()
+
+			// The project-config watcher reads the same mocked settings content,
+			// so pick the transport call that carries the secret reference.
+			const transportCall = StdioClientTransport.mock.calls.find(
+				(call) => call[0].env && "TAVILY_API_KEY" in call[0].env,
+			)
+			if (!transportCall) {
+				throw new Error("No transport call carried the secret reference")
+			}
+			const transportArgs = transportCall[0]
+			expect(transportArgs.env.TAVILY_API_KEY).toBe(SECRET_VALUE)
+			expect(transportArgs.env.PLAIN).toBe("literal-value")
+
+			// The serialized config on the connection keeps the reference and
+			// carries no resolved value: the config reaches the webview and the
+			// model, the process env does not.
+			const connection = hub.connections.find((conn) => conn.server.name === "tavily")
+			if (!connection || connection.type !== "connected") {
+				throw new Error("Connection should be of type 'connected'")
+			}
+			const storedConfig = JSON.parse(connection.server.config)
+			expect(storedConfig.env.TAVILY_API_KEY).toBe("${secret:TAVILY_API_KEY}")
+			expect(JSON.stringify(storedConfig)).not.toContain(SECRET_VALUE)
+		})
+
+		it("does not spawn when a referenced secret is missing, and names the reference", async () => {
+			const StdioClientTransport = await mockTransportAndClient()
+
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						tavily: {
+							type: "stdio",
+							command: "node",
+							args: ["tavily.js"],
+							env: { TAVILY_API_KEY: "${secret:MISSING_ONE}" },
+						},
+					},
+				}),
+			)
+
+			const hub = new McpHub(
+				mockProvider as ClineProvider,
+				makeSecretStorage(() => undefined),
+			)
+			await hub.waitUntilReady()
+
+			// No spawn and no connected connection for the failed server.
+			expect(StdioClientTransport).not.toHaveBeenCalled()
+			const connection = hub.connections.find((conn) => conn.server.name === "tavily")
+			expect(connection).toBeUndefined()
+
+			// The error text names the reference and carries no secret value.
+			const consoleCalls = (console.error as Mock).mock.calls
+			const missingCall = consoleCalls.find((call) =>
+				call.some((arg) => arg instanceof Error && arg.message.includes("MISSING_ONE")),
+			)
+			expect(missingCall).toBeDefined()
+			const loggedText = missingCall?.map((arg) => String(arg)).join(" ") ?? ""
+			expect(loggedText).toContain("references secret")
+			expect(loggedText).not.toContain(SECRET_VALUE)
+		})
+	})
 })

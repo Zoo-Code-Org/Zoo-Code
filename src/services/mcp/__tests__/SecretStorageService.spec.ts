@@ -390,4 +390,37 @@ describe("SecretStorageService", () => {
 			})
 		})
 	})
+
+	describe("named secrets", () => {
+		it("stores and returns a named secret under the zoo.mcp.secret namespace", async () => {
+			await service.setSecret("TAVILY_API_KEY", "secret-value")
+
+			expect(context.secrets.store).toHaveBeenCalledWith("zoo.mcp.secret.TAVILY_API_KEY", "secret-value")
+			expect(await service.getSecret("TAVILY_API_KEY")).toBe("secret-value")
+		})
+
+		it("returns undefined for a secret that is not set", async () => {
+			expect(await service.getSecret("NOT_SET")).toBeUndefined()
+		})
+
+		it("deletes a named secret", async () => {
+			await service.setSecret("TAVILY_API_KEY", "secret-value")
+			await service.deleteSecret("TAVILY_API_KEY")
+
+			expect(context.secrets.delete).toHaveBeenCalledWith("zoo.mcp.secret.TAVILY_API_KEY")
+			expect(await service.getSecret("TAVILY_API_KEY")).toBeUndefined()
+		})
+
+		it("keeps named secrets separate from OAuth storage keys", async () => {
+			const data: StoredMcpOAuthData = {
+				tokens: { access_token: "tok", token_type: "Bearer" },
+				expires_at: Date.now() + 3600_000,
+			}
+			await service.saveOAuthData("https://example.com/mcp", data)
+			await service.setSecret("example.com", "secret-value")
+
+			expect(await service.getOAuthData("https://example.com/mcp")).toEqual(data)
+			expect(await service.getSecret("example.com")).toBe("secret-value")
+		})
+	})
 })

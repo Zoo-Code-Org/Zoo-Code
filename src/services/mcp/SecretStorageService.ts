@@ -32,6 +32,8 @@ export interface StoredMcpOAuthData {
 export class SecretStorageService {
 	private readonly _storage: vscode.SecretStorage
 	private readonly _namespace = "mcp.oauth."
+	/** Prefix for user-managed named secrets referenced by MCP configs (${secret:NAME}). */
+	private readonly _secretNamespace = "zoo.mcp.secret."
 
 	constructor(context: vscode.ExtensionContext) {
 		this._storage = context.secrets
@@ -91,5 +93,20 @@ export class SecretStorageService {
 			}
 		})
 		return () => disposable.dispose()
+	}
+
+	/** Returns the named user secret, or undefined when it is not set. */
+	async getSecret(name: string): Promise<string | undefined> {
+		return this._storage.get(this._secretNamespace + name)
+	}
+
+	/** Stores a named user secret under the extension's secret storage. */
+	async setSecret(name: string, value: string): Promise<void> {
+		await this._storage.store(this._secretNamespace + name, value)
+	}
+
+	/** Removes a named user secret from the extension's secret storage. */
+	async deleteSecret(name: string): Promise<void> {
+		await this._storage.delete(this._secretNamespace + name)
 	}
 }

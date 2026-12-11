@@ -42,6 +42,7 @@ import { SecretStorageService } from "./SecretStorageService"
 import { McpOAuthClientProvider } from "./McpOAuthClientProvider"
 import { arePathsEqual, getWorkspacePath } from "../../utils/path"
 import { injectVariables } from "../../utils/config"
+import { hasSecretRefs, resolveSecretRefsInEnv } from "./utils/secretRefs"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { sanitizeMcpName, toolNamesMatch } from "../../utils/mcp-name"
 import { ToolRouter } from "../tools/ToolRouter"
@@ -768,6 +769,31 @@ export class McpHub {
 				workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
 			})) as typeof config
 
+			// Resolve ${secret:NAME} references in env values into the env of
+			// the spawned process only. Resolved values must not enter
+			// configInjected: the connection serializes that object for the
+			// webview and the model. Unresolved env vars keep the existing
+			// literal ${env:VAR} behavior and pass through untouched.
+			let spawnEnv: Record<string, string> = {}
+			if (configInjected.type === "stdio" && configInjected.env) {
+				const envValues = Object.values(configInjected.env)
+				if (envValues.some((value) => value !== undefined && hasSecretRefs(value))) {
+					if (!this.secretStorage) {
+						throw new Error(
+							"SecretStorageService not initialized — call setSecretStorage() before connecting",
+						)
+					}
+					const secretStorage = this.secretStorage
+					spawnEnv = await resolveSecretRefsInEnv(
+						configInjected.env,
+						(name) => secretStorage.getSecret(name),
+						{ serverName: name },
+					)
+				} else {
+					spawnEnv = configInjected.env
+				}
+			}
+
 			if (configInjected.type === "stdio") {
 				// On Windows, wrap commands with cmd.exe to handle non-exe executables like npx.ps1
 				// This is necessary for node version managers (fnm, nvm-windows, volta) that implement
@@ -791,7 +817,7 @@ export class McpHub {
 					cwd: configInjected.cwd,
 					env: {
 						...getDefaultEnvironment(),
-						...(configInjected.env || {}),
+						...spawnEnv,
 					},
 					stderr: "pipe",
 				})
