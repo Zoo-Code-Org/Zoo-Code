@@ -55,6 +55,7 @@ function setup(count: number, savedNames?: string[]) {
 		getMcpHub: () => ({ getServers: () => servers }),
 		getState: async () => ({ mode: "code", currentApiConfigName: "default" }),
 		log: vi.fn(),
+		postStateToWebviewWithoutClineMessages: vi.fn().mockResolvedValue(undefined),
 	} as unknown as ClineProvider
 	const task = new Task({
 		provider,
@@ -90,8 +91,48 @@ function setup(count: number, savedNames?: string[]) {
 		experiments: {},
 		apiConfiguration: {},
 	}
-	return { server, servers, task, options }
+	return { server, servers, task, options, provider }
 }
+
+describe("MCP tool status", () => {
+	it("reports the declared tools of a gated build one time", async () => {
+		const { task, options, provider } = setup(100)
+		const result = await buildNativeToolsArrayWithRestrictions({ ...options, mcpDynamicLoadInitialK: 3 })
+		await buildNativeToolsArrayWithRestrictions({ ...options, mcpDynamicLoadInitialK: 3 })
+
+		expect(task.mcpToolStatus.value).toEqual({
+			attachedToolNames: names(result.tools).filter((name) => name.startsWith("mcp--")),
+			totalScoped: 100,
+		})
+		expect(task.mcpToolStatus.value?.attachedToolNames).toHaveLength(3)
+		expect(provider.postStateToWebviewWithoutClineMessages).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		{ initialK: 3, status: null },
+		{ initialK: 2, status: 2 },
+	])("reports $status of 3 gated tools with initialK $initialK", async ({ initialK, status }) => {
+		const { task, options } = setup(3)
+		await buildNativeToolsArrayWithRestrictions({
+			...options,
+			mcpDynamicLoadThreshold: 0,
+			mcpDynamicLoadInitialK: initialK,
+		})
+
+		expect(task.initializeAttachedMcpTools).toHaveBeenCalled()
+		expect(task.mcpToolStatus.value?.attachedToolNames.length ?? null).toBe(status)
+	})
+
+	it("clears the status when a later build is at the threshold", async () => {
+		const { server, task, options, provider } = setup(100)
+		await buildNativeToolsArrayWithRestrictions(options)
+		server.tools = server.tools?.slice(0, 50)
+		await buildNativeToolsArrayWithRestrictions(options)
+
+		expect(task.mcpToolStatus.value).toBeNull()
+		expect(provider.postStateToWebviewWithoutClineMessages).toHaveBeenCalledTimes(2)
+	})
+})
 
 describe.each([false, true])("MCP dynamic loading (all definitions: %s)", (includeAllToolsWithRestrictions) => {
 	it.each([0, 49, 50])("keeps %s tools at or below the threshold", async (count) => {
