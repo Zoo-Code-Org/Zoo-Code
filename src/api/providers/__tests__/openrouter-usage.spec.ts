@@ -48,6 +48,7 @@ describe("OpenRouterHandler usage through the real SDK", () => {
 				inputTokens: 13,
 				outputTokens: 3,
 				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
 				reasoningTokens: 0,
 				totalCost: 0.0000025,
 			},
