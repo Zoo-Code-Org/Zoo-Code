@@ -1,0 +1,195 @@
+import { MAX_ATTACHED_DURING_ROLLING, resolveMcpDynamicLoadSettings } from "@roo-code/types"
+import { ToolRouter } from "../../services/tools/ToolRouter"
+import type { ToolDoc } from "../../services/tools/types"
+import { buildMcpToolName, isMcpTool, normalizeMcpToolName } from "../../utils/mcp-name"
+import { resolveMcpToolFromCatalog } from "../prompts/tools/native-tools/mcp_server"
+import type { ApiMessage } from "../task-persistence/apiMessages"
+
+const SUPPLEMENTAL_K = 7
+const USER_MESSAGE_TAG = "<user_message>"
+
+type RankFn = (query: string, scope: ToolDoc[], k: number) => Promise<string[]>
+
+export interface McpSelectionLimits {
+	initialK: number
+	searchTurns: number
+}
+
+interface CatalogEntry {
+	name: string
+	serverName: string
+	tool: { name: string }
+}
+
+/** Spec: McpToolSelectionLifecycle. Only current declarations decide availability. */
+export class McpToolSelection {
+	readonly names: Set<string>
+	initialized: boolean
+	private pending?: Promise<void>
+
+	constructor(
+		savedNames?: string[],
+		private readonly rank: RankFn = (query, scope, k) => ToolRouter.getInstance().attachInitial(query, scope, k),
+		public epoch = 0,
+		public lastRankedMessage = -1,
+		public cursorEpoch = 0,
+	) {
+		this.names = new Set(savedNames)
+		this.initialized = savedNames !== undefined
+	}
+
+	/** Spec: Condense. The next select runs a full rank. */
+	reset(): void {
+		this.epoch++
+		this.lastRankedMessage = -1
+		this.names.clear()
+		this.initialized = false
+	}
+
+	/** Spec: McpRankCursor. A removal or a stale cursor starts a cursor generation, so a save can move the cursor back. */
+	replaceHistory(previousLength: number, length: number): void {
+		const staleCursor = this.lastRankedMessage >= length
+		if (length < previousLength || staleCursor) this.cursorEpoch++
+		if (staleCursor) this.lastRankedMessage = -1
+	}
+
+	async initialize(
+		scope: ToolDoc[],
+		limits: McpSelectionLimits,
+		taskText: string,
+		history: ApiMessage[],
+		persist: () => Promise<void>,
+	): Promise<void> {
+		while (this.pending) await this.pending
+		this.pending = this.select(scope, limits, taskText.trim(), history, persist)
+		try {
+			await this.pending
+		} finally {
+			this.pending = undefined
+		}
+	}
+
+	private async select(
+		scope: ToolDoc[],
+		limits: McpSelectionLimits,
+		taskText: string,
+		history: ApiMessage[],
+		persist: () => Promise<void>,
+	): Promise<void> {
+		const { epoch, cursorEpoch } = this
+		let rankedMessage = this.lastRankedMessage
+		const catalog = buildCatalog(scope)
+		if (catalog.length === 0 && !this.initialized) return
+
+		const selected = new Set(this.names)
+		recoverSinceLastSummary(selected, catalog, history)
+
+		const fullRank =
+			!this.initialized || (this.names.size > 0 && !catalog.some((entry) => this.names.has(entry.name)))
+		const { messageIndex, text, turnsSinceSummary } = readUserHistory(history)
+		const query = text || (fullRank ? taskText : "")
+		const { initialK, searchTurns } = resolveMcpDynamicLoadSettings(undefined, limits.initialK, limits.searchTurns)
+		const supplement =
+			!fullRank &&
+			searchTurns > 1 &&
+			query !== "" &&
+			messageIndex !== this.lastRankedMessage &&
+			turnsSinceSummary <= searchTurns
+		if (fullRank || supplement) {
+			const k = fullRank ? initialK : this.supplementalK(selected.size)
+			const candidates = fullRank ? scope : scope.filter((tool) => !selected.has(toolName(tool)))
+			if (k > 0) {
+				const ranked = await this.rankCandidates(candidates, query, k)
+				if (this.epoch !== epoch || this.cursorEpoch !== cursorEpoch) return
+				for (const name of ranked) selected.add(name)
+			}
+			rankedMessage = messageIndex
+		}
+
+		if (this.initialized && selected.size === this.names.size && rankedMessage === this.lastRankedMessage) return
+		for (const name of selected) this.names.add(name)
+		this.lastRankedMessage = rankedMessage
+		this.initialized = true
+		await persist()
+	}
+
+	/** Spec: CapTo. The room is 0 when initialK already exceeds the cap. */
+	private supplementalK(selectedCount: number): number {
+		const room = Math.max(0, MAX_ATTACHED_DURING_ROLLING - selectedCount)
+		if (room < SUPPLEMENTAL_K) {
+			console.warn(
+				`[McpToolSelection] Attach cap ${MAX_ATTACHED_DURING_ROLLING} reached; supplement limited to ${room}`,
+			)
+		}
+		return Math.min(SUPPLEMENTAL_K, room)
+	}
+
+	/** Spec: InitialRank ranks the whole scope. SupplementalRank ranks the unselected tools. */
+	private async rankCandidates(candidates: ToolDoc[], query: string, k: number): Promise<string[]> {
+		if (candidates.length === 0) return []
+		if (query) return this.rank(query, candidates, k)
+		return [...new Set(candidates.map(toolName))].slice(0, k)
+	}
+}
+
+const toolName = (tool: ToolDoc) => buildMcpToolName(tool.serverName, tool.toolName)
+
+function buildCatalog(scope: ToolDoc[]): CatalogEntry[] {
+	return scope.map((tool) => ({
+		name: toolName(tool),
+		serverName: tool.serverName,
+		tool: { name: tool.toolName },
+	}))
+}
+
+/** Re-resolves tool names from tool_use blocks the model still sees after the last condensation. */
+function recoverSinceLastSummary(additions: Set<string>, catalog: CatalogEntry[], history: ApiMessage[]): void {
+	for (let i = history.length - 1; i >= 0 && !history[i].isSummary; i--) {
+		const message = history[i]
+		if (message.role !== "assistant" || !Array.isArray(message.content)) continue
+		for (const block of message.content) {
+			if (block.type === "tool_use" && typeof block.name === "string" && isMcpTool(block.name)) {
+				const resolved = resolveMcpToolFromCatalog(catalog, block.name)
+				additions.add(resolved?.name ?? normalizeMcpToolName(block.name))
+			}
+		}
+	}
+}
+
+/** Spec: InWindow. Count turns after the summary, but allow an earlier user message to supply the query. */
+function readUserHistory(history: ApiMessage[]): { messageIndex: number; text: string; turnsSinceSummary: number } {
+	let messageIndex = -1
+	let text = ""
+	let turnsSinceSummary = 0
+	let seenSummary = false
+	for (let i = history.length - 1; i >= 0; i--) {
+		if (history[i].isSummary) {
+			seenSummary = true
+		} else {
+			const candidate = userText(history[i])
+			if (candidate) {
+				if (messageIndex === -1) {
+					messageIndex = i
+					text = candidate
+				}
+				if (!seenSummary) turnsSinceSummary++
+			}
+		}
+		if (seenSummary && messageIndex !== -1) break
+	}
+	return { messageIndex, text, turnsSinceSummary }
+}
+
+/** Task.userInputContent starts each user text block with the tag. Tool results and file contents are not user text. */
+function userText(message: ApiMessage): string | undefined {
+	if (message.role !== "user") return undefined
+	return textBlocks(message.content)
+		.filter((text) => text.startsWith(USER_MESSAGE_TAG))
+		.pop()
+		?.trim()
+}
+
+function textBlocks(content: ApiMessage["content"]): string[] {
+	if (typeof content === "string") return [content]
+	return content.flatMap((block) => (block.type === "text" ? [block.text] : []))
+}
