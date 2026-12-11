@@ -26,13 +26,21 @@ import McpToolRow from "./McpToolRow"
 import McpResourceRow from "./McpResourceRow"
 import McpEnabledToggle from "./McpEnabledToggle"
 import { McpErrorRow } from "./McpErrorRow"
+import { McpDynamicLoadSettings, type McpDynamicLoadKey, type McpDynamicLoadValues } from "./McpDynamicLoadSettings"
 
 interface McpViewProps {
 	mcpEnabled?: boolean
 	setMcpEnabled?: (value: boolean) => void
+	dynamicLoadValues?: McpDynamicLoadValues
+	setDynamicLoadValue?: (key: McpDynamicLoadKey, value: number) => void
 }
 
-const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = {}) => {
+const McpView = ({
+	mcpEnabled: propsMcpEnabled,
+	setMcpEnabled,
+	dynamicLoadValues,
+	setDynamicLoadValue,
+}: McpViewProps = {}) => {
 	const { mcpServers: servers, alwaysAllowMcp, mcpEnabled: contextMcpEnabled } = useExtensionState()
 
 	// When rendered inside SettingsView the value is buffered in `cachedState` and
@@ -149,6 +157,9 @@ const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = 
 								{t("mcp:learnMoreEditingSettings")}
 							</VSCodeLink>
 						</div>
+						{dynamicLoadValues && setDynamicLoadValue && (
+							<McpDynamicLoadSettings values={dynamicLoadValues} setValue={setDynamicLoadValue} />
+						)}
 					</>
 				)}
 			</Section>
