@@ -391,10 +391,8 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				totalCost: 0,
 			})
 
-			// Mock updateTaskHistory to track calls
-			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => {
-				return Promise.resolve([])
-			})
+			// A store-held item is updated field-only under the store
+			// lock (CR 2873 thread 4816587015), so assert the outcome.
 
 			// Mock providerSettingsManager.activateProfile
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
@@ -412,12 +410,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			await provider.activateProviderProfile({ name: "new-profile" })
 
 			// Verify task history was updated with new provider profile
-			expect(updateTaskHistorySpy).toHaveBeenCalledWith(
-				expect.objectContaining({
-					id: mockTask.taskId,
-					apiConfigName: "new-profile",
-				}),
-			)
+			expect(provider.taskHistoryStore.get(mockTask.taskId)).toMatchObject({
+				id: mockTask.taskId,
+				apiConfigName: "new-profile",
+			})
 
 			// Verify task's setTaskApiConfigName was called
 			expect(mockTask.setTaskApiConfigName).toHaveBeenCalledWith("new-profile")
@@ -447,6 +443,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 					totalCost: 0,
 				})
 				const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+				const atomicSpy = vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate")
 				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
 					name: "new-profile",
 					id: "new-profile-id",
@@ -459,9 +456,15 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				expect(currentTask.setTaskApiConfigName).toHaveBeenCalledTimes(applies ? 1 : 0)
 				const stickyWrite = expect.objectContaining({ id: currentTask.taskId, apiConfigName: "new-profile" })
 				if (applies) {
-					expect(updateTaskHistorySpy).toHaveBeenCalledWith(stickyWrite)
+					// Store-held items persist field-only under the store
+					// lock (CR 2873 thread 4816587015).
+					expect(atomicSpy).toHaveBeenCalledWith(currentTask.taskId, expect.any(Function))
+					const [, updater] = atomicSpy.mock.calls[atomicSpy.mock.calls.length - 1]
+					expect(updater(provider.taskHistoryStore.get(currentTask.taskId)!)).toMatchObject(stickyWrite)
+					expect(updateTaskHistorySpy).not.toHaveBeenCalled()
 				} else {
 					expect(updateTaskHistorySpy).not.toHaveBeenCalled()
+					expect(atomicSpy).not.toHaveBeenCalled()
 				}
 			},
 		)
@@ -892,12 +895,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				totalCost: 0,
 			})
 
-			// Mock updateTaskHistory to capture the updated history item
-			let updatedHistoryItem: any
-			vi.spyOn(provider, "updateTaskHistory").mockImplementation((item) => {
-				updatedHistoryItem = item
-				return Promise.resolve([item])
-			})
+			// The switch updates a store-held item field-only under the
+			// store lock; capture the updater (CR 2873 thread 4816587015).
+			const atomicSpy = vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate")
 
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask as any)
@@ -918,7 +918,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			await provider.activateProviderProfile({ name: "new-profile" })
 
 			// Verify apiConfigName was included in the updated history item
-			expect(updatedHistoryItem).toBeDefined()
+			expect(atomicSpy).toHaveBeenCalledWith(mockTask.taskId, expect.any(Function))
+			const [, updater] = atomicSpy.mock.calls[atomicSpy.mock.calls.length - 1]
+			const updatedHistoryItem = updater(provider.taskHistoryStore.get(mockTask.taskId)!)
 			expect(updatedHistoryItem.apiConfigName).toBe("new-profile")
 		})
 	})
@@ -980,14 +982,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				await provider.taskHistoryStore.upsert(item as any)
 			}
 
-			// Mock updateTaskHistory
-			vi.spyOn(provider, "updateTaskHistory").mockImplementation((item) => {
-				const index = taskHistory.findIndex((h) => h.id === item.id)
-				if (index >= 0) {
-					taskHistory[index] = { ...taskHistory[index], ...item }
-				}
-				return Promise.resolve(taskHistory)
-			})
+			// The store-held item persists field-only under the store lock
+			// (CR 2873 thread 4816587015), so the assertions below read the
+			// authoritative store instead of a write-path double.
 
 			// Mock providerSettingsManager.activateProfile
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
@@ -1008,10 +1005,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 			// Verify task 1's profile was updated
 			expect(task1._taskApiConfigName).toBe("profile-c")
-			expect(taskHistory[0].apiConfigName).toBe("profile-c")
+			expect(provider.taskHistoryStore.get("task-1")?.apiConfigName).toBe("profile-c")
 
 			// Verify task 2's profile remains unchanged
-			expect(taskHistory[1].apiConfigName).toBe("profile-b")
+			expect(provider.taskHistoryStore.get("task-2")?.apiConfigName).toBe("profile-b")
 		})
 	})
 
@@ -1045,8 +1042,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				totalCost: 0,
 			})
 
-			// Mock updateTaskHistory to throw error
-			vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("Save failed"))
+			// A store-held item persists through atomicReadAndUpdate; its
+			// failure must stay swallowed by the profile-switch error
+			// handling (CR 2873 thread 4816587015).
+			vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate").mockRejectedValue(new Error("Save failed"))
 
 			// Mock providerSettingsManager.activateProfile
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
