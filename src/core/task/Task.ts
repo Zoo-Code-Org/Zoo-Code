@@ -2698,11 +2698,40 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	/**
+	 * A cancellation landing during a condense request must not let its result
+	 * reach the history: the summarization call settles (or the truncation
+	 * fallback returns) after the abort latch is set, and applying it would
+	 * rewrite a cancelled task's history.
+	 */
+	private assertContextManagementNotAborted(): void {
+		if (this.abort || this.abandoned) {
+			throw new Error(
+				`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during context management`,
+			)
+		}
+	}
+
 	public async condenseContext(): Promise<void> {
 		const endApiWork = this.beginApiWork()
+		// A manual condense usually runs outside any streaming request, so the
+		// request-scoped controller the cancellation drain aborts is unset. Own
+		// one for this call when none is live: without it the summarization
+		// request runs with no abort signal and a cancel cannot stop it.
+		const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+		const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+		if (ownsCondenseAbortController) {
+			this.currentRequestAbortController = condenseAbortController
+		}
 		try {
 			await this.condenseContextWithActiveApi()
 		} finally {
+			// cancelCurrentRequest clears the field on abort; only a completed
+			// call that still owns the field clears it here. A borrowed live
+			// controller belongs to its streaming request and stays.
+			if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+				this.currentRequestAbortController = undefined
+			}
 			endApiWork()
 		}
 	}
@@ -5636,9 +5665,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				`Current tokens: ${contextTokens}, Context window: ${contextWindow}. ` +
 				`Forcing truncation to ${FORCED_CONTEXT_REDUCTION_PERCENT}% of current context.`,
 		)
-		// Send condenseTaskContextStarted to show in-progress indicator
-		await this.providerRef.deref()?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
-
 		// Build tools for condensing metadata (same tools used for normal API calls)
 		const provider = this.providerRef.deref()
 		let allTools: import("openai").default.Chat.ChatCompletionTool[] = []
@@ -5655,6 +5681,31 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				includeAllToolsWithRestrictions: false,
 			})
 			allTools = toolsResult.tools
+		}
+
+		// A cancellation landing during the state reads or tool loading must
+		// stop the recovery condense before a fresh condense-scoped controller
+		// is installed: cancelCurrentRequest cleared the previous controller,
+		// and a fresh one starts un-aborted, so a completed cancellation could
+		// not stop the summarization this recovery would issue.
+		if (this.abort || this.abandoned) {
+			throw new Error(
+				`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during recovery condense construction`,
+			)
+		}
+
+		// Send condenseTaskContextStarted to show in-progress indicator. It
+		// stays after the cancellation re-check above, so an abort that lands
+		// during preparation never starts the indicator.
+		await this.providerRef.deref()?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+
+		// The recovery condense must be cancellable like the other condense
+		// entry points: own a condense-scoped controller when none is live, so
+		// the cancellation drain can abort the summarization call.
+		const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+		const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+		if (ownsCondenseAbortController) {
+			this.currentRequestAbortController = condenseAbortController
 		}
 
 		// Build metadata with tools and taskId for the condensing API call
@@ -5676,6 +5727,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		try {
+			// A cancellation landing during input collection must not issue the
+			// summarization: this is the last await boundary before the call, and
+			// the drain cannot reach the call once it starts.
+			this.assertContextManagementNotAborted()
+
 			// Generate environment details to include in the condensed summary
 			const environmentDetails = await getEnvironmentDetails(this, true)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
@@ -5706,6 +5762,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
+			this.assertContextManagementNotAborted()
+
 			if (truncateResult.summary) {
 				this.armInstructionRefresh()
 			}
@@ -5714,6 +5772,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 			await this.reportContextManagementResult(truncateResult)
 		} finally {
+			// The condense is done or failed: an owned condense-scoped
+			// controller must not outlive it, or a later cancellation would
+			// abort a request nobody consumes.
+			if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+				this.currentRequestAbortController = undefined
+			}
 			// Notify webview that context management is complete (removes in-progress spinner)
 			// IMPORTANT: Must always be sent to dismiss the spinner, even on error
 			await this.providerRef
@@ -5890,15 +5954,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
-			// Send condenseTaskContextStarted BEFORE manageContext to show in-progress indicator
-			// This notification must be sent here (not earlier) because the early check uses stale token count
-			// (before user message is added to history), which could incorrectly skip showing the indicator
-			if (contextManagementWillRun && autoCondenseContext) {
-				await this.providerRef
-					.deref()
-					?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
-			}
-
 			// Build tools for condensing metadata (same tools used for normal API calls)
 			// This ensures the condensing API call includes tool definitions for providers that need them
 			let contextMgmtTools: import("openai").default.Chat.ChatCompletionTool[] = []
@@ -5918,6 +5973,40 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 					contextMgmtTools = toolsResult.tools
 				}
+			}
+
+			// A cancellation landing during the token-count wait or tool loading
+			// must stop this request before a fresh condense-scoped controller is
+			// installed: cancelCurrentRequest cleared the previous controller, and
+			// a fresh one starts un-aborted, so a completed cancellation could not
+			// stop the summarization this request would issue.
+			if (this.abort || this.abandoned) {
+				throw new Error(
+					`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during request construction`,
+				)
+			}
+
+			// Send condenseTaskContextStarted BEFORE manageContext to show in-progress indicator
+			// This notification must be sent here (not earlier) because the early check uses stale token count
+			// (before user message is added to history), which could incorrectly skip showing the indicator.
+			// It stays after the cancellation re-check above, so an abort that
+			// lands during preparation never starts the indicator.
+			if (contextManagementWillRun && autoCondenseContext) {
+				await this.providerRef
+					.deref()
+					?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+			}
+
+			// The condense request must be cancellable: the request-scoped
+			// controller the cancellation drain aborts does not exist between
+			// requests (cleared with the previous stream), so a condense issued
+			// here would run with no abort signal and keep burning tokens after
+			// a cancel. Own one when none is live; the streaming request below
+			// replaces it with its own controller.
+			const condenseAbortController = this.currentRequestAbortController ?? new AbortController()
+			const ownsCondenseAbortController = this.currentRequestAbortController === undefined
+			if (ownsCondenseAbortController) {
+				this.currentRequestAbortController = condenseAbortController
 			}
 
 			// Build metadata with tools and taskId for the condensing API call
@@ -5952,6 +6041,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					: undefined
 
 			try {
+				// A cancellation landing during input collection must not issue
+				// the summarization: this is the last await boundary before the
+				// call, and the drain cannot reach the call once it starts.
+				this.assertContextManagementNotAborted()
 				const truncateResult = await manageContext({
 					messages: this.apiConversationHistory,
 					totalTokens: contextTokens,
@@ -5972,6 +6065,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					rooIgnoreController: this.rooIgnoreController,
 					useAvailableInputForContextPercent,
 				})
+				this.assertContextManagementNotAborted()
 				if (truncateResult.summary) {
 					this.armInstructionRefresh()
 				}
@@ -5986,6 +6080,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					systemPrompt = await this.getSystemPrompt(state, requestModelInfo, instructionFailures)
 				}
 			} finally {
+				// The condense is done or failed: an owned condense-scoped
+				// controller must not outlive it, or a later cancellation would
+				// abort a request nobody consumes.
+				if (ownsCondenseAbortController && this.currentRequestAbortController === condenseAbortController) {
+					this.currentRequestAbortController = undefined
+				}
 				// Notify webview that context management is complete (sets isCondensing = false)
 				// This removes the in-progress spinner and allows the completed result to show
 				// IMPORTANT: Must always be sent to dismiss the spinner, even on error

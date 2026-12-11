@@ -6465,7 +6465,7 @@ describe("Cline", () => {
 					expect(options.metadata?.abortSignal).toBe(task.currentRequestAbortController!.signal)
 				})
 
-				it("should omit abortSignal from condenseContext metadata when no current request exists", async () => {
+				it("creates a condense-scoped abort signal when no current request exists", async () => {
 					const task = new Task({
 						provider: mockProvider,
 						apiConfiguration: mockApiConfig,
@@ -6480,7 +6480,12 @@ describe("Cline", () => {
 					expect(summarizeConversation).toHaveBeenCalled()
 					const [options] = vi.mocked(summarizeConversation).mock.calls.at(-1)!
 					expect(options.metadata).toBeDefined()
-					expect("abortSignal" in (options.metadata ?? {})).toBe(false)
+					// The condense request must be cancellable: the call owns a
+					// fresh request-scoped controller and clears it after.
+					const signal = options.metadata?.abortSignal
+					expect(signal).toBeDefined()
+					expect(signal?.aborted).toBe(false)
+					expect(task.currentRequestAbortController).toBeUndefined()
 				})
 
 				it("should pass AbortController signal to createMessage metadata", async () => {
