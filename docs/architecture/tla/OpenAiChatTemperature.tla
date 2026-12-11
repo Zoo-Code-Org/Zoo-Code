@@ -21,6 +21,8 @@
 \* narrows to the defect invariant for unambiguous attribution.
 \* Sequence: Unfixed cfg ran red before the code fix; the base cfg ran green
 \* after the fix. TLC checks the model; the replay and tests carry the code claim.
+\* Red gate: the six new non-streaming tests failed on the pre-fix code
+\* (value cases only). All 528 tests in the file pass after the fix.
 \* Cost: 36 states; each cfg runs in under 1 second.
 \* Ratchet: 0 covered, 0 added, 0 gap (first version).
 CONSTANT ParameterBoundary

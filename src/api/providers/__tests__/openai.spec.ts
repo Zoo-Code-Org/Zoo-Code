@@ -872,6 +872,129 @@ describe("OpenAiHandler", () => {
 			expect(callArgs.temperature).toBe(0)
 		})
 
+		it("should pass the configured modelTemperature in non-streaming mode", async () => {
+			// Issue 454: the non-streaming branch dropped the custom temperature.
+			const handler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false, modelTemperature: 0.9 })
+			const stream = handler.createMessage(systemPrompt, messages)
+			await collectStream(stream)
+			expect(mockCreate).toHaveBeenCalled()
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs.temperature).toBe(0.9)
+		})
+
+		it("should still send temperature 0 in non-streaming mode when the user sets a custom value of 0", async () => {
+			const handler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false, modelTemperature: 0 })
+			const stream = handler.createMessage(systemPrompt, messages)
+			await collectStream(stream)
+			expect(mockCreate).toHaveBeenCalled()
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs.temperature).toBe(0)
+		})
+
+		it("should omit temperature in non-streaming mode when the model sets supportsTemperature to false", async () => {
+			const noTempOptions: ApiHandlerOptions = {
+				...mockOptions,
+				openAiStreamingEnabled: false,
+				openAiCustomModelInfo: {
+					contextWindow: 128_000,
+					supportsPromptCache: false,
+					supportsTemperature: false,
+				},
+			}
+			const noTempHandler = new OpenAiHandler(noTempOptions)
+			const stream = noTempHandler.createMessage(systemPrompt, messages)
+			await collectStream(stream)
+			expect(mockCreate).toHaveBeenCalled()
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs).not.toHaveProperty("temperature")
+		})
+
+		it("should omit temperature in non-streaming mode by default when no custom temperature is set", async () => {
+			const handler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false })
+			const stream = handler.createMessage(systemPrompt, messages)
+			await collectStream(stream)
+			expect(mockCreate).toHaveBeenCalled()
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs).not.toHaveProperty("temperature")
+		})
+
+		it("should default to DEEP_SEEK_DEFAULT_TEMPERATURE for deepseek-reasoner in non-streaming mode", async () => {
+			const handler = new OpenAiHandler({
+				...mockOptions,
+				openAiStreamingEnabled: false,
+				openAiModelId: "deepseek-reasoner",
+			})
+			const stream = handler.createMessage(systemPrompt, messages)
+			await collectStream(stream)
+			expect(mockCreate).toHaveBeenCalled()
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs.temperature).toBe(DEEP_SEEK_DEFAULT_TEMPERATURE)
+		})
+
+		it.each([
+			{
+				streaming: true,
+				modelTemperature: undefined,
+				supportsTemperature: undefined,
+				r1: false,
+				expected: "omitted",
+			},
+			{
+				streaming: false,
+				modelTemperature: undefined,
+				supportsTemperature: undefined,
+				r1: false,
+				expected: "omitted",
+			},
+			{ streaming: true, modelTemperature: 0.5, supportsTemperature: undefined, r1: false, expected: 0.5 },
+			{ streaming: false, modelTemperature: 0.5, supportsTemperature: undefined, r1: false, expected: 0.5 },
+			{ streaming: true, modelTemperature: 0, supportsTemperature: undefined, r1: false, expected: 0 },
+			{ streaming: false, modelTemperature: 0, supportsTemperature: undefined, r1: false, expected: 0 },
+			{ streaming: true, modelTemperature: 0.9, supportsTemperature: false, r1: false, expected: "omitted" },
+			{ streaming: false, modelTemperature: 0.9, supportsTemperature: false, r1: false, expected: "omitted" },
+			{
+				streaming: true,
+				modelTemperature: undefined,
+				supportsTemperature: undefined,
+				r1: true,
+				expected: DEEP_SEEK_DEFAULT_TEMPERATURE,
+			},
+			{
+				streaming: false,
+				modelTemperature: undefined,
+				supportsTemperature: undefined,
+				r1: true,
+				expected: DEEP_SEEK_DEFAULT_TEMPERATURE,
+			},
+		])(
+			"mirrors the temperature decision for streaming=$streaming, temp=$modelTemperature, supports=$supportsTemperature, r1=$r1",
+			async ({ streaming, modelTemperature, supportsTemperature, r1, expected }) => {
+				const handler = new OpenAiHandler({
+					...mockOptions,
+					openAiStreamingEnabled: streaming,
+					openAiModelId: r1 ? "deepseek-reasoner" : "gpt-4",
+					...(modelTemperature !== undefined ? { modelTemperature } : {}),
+					...(supportsTemperature !== undefined
+						? {
+								openAiCustomModelInfo: {
+									contextWindow: 128_000,
+									supportsPromptCache: false,
+									supportsTemperature,
+								},
+							}
+						: {}),
+				})
+				await collectStream(handler.createMessage(systemPrompt, messages))
+				expect(mockCreate).toHaveBeenCalled()
+				const callArgs = mockCreate.mock.calls[0][0]
+				if (expected === "omitted") {
+					expect(callArgs).not.toHaveProperty("temperature")
+				} else {
+					expect(callArgs.temperature).toBe(expected)
+				}
+			},
+		)
+
 		it("should include max_tokens when includeMaxTokens is true", async () => {
 			const optionsWithMaxTokens: ApiHandlerOptions = {
 				...mockOptions,
