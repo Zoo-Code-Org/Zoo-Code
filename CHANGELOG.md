@@ -1,5 +1,77 @@
 # Zoo Code Changelog
 
+## [3.100.0]
+
+- **Stable long conversations:** Save large conversation histories with far less memory. Keep big streamed tool arguments, history merges, and task metrics responsive as transcripts grow.
+- **New models and provider controls:** Use Z.AI GLM-5.4 with a 1M context window and Amazon Ergo 1.0 in Bedrock. Address Azure AI Foundry models by deployment name on native OpenAI.
+- **More dependable tool calls and settings:** Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable after you clear it.
+
+### Stable Long Conversations
+
+- Fix: Stop saving a large conversation history from exhausting the extension host heap (#2721 by @cartridgebasic, PR #2722 by @cartridgebasic)
+- Fix: Keep large streamed tool arguments responsive by throttling partial JSON parsing and parsing the final argument in full (#2725 by @cartridgebasic, PR #2726 by @cartridgebasic)
+- Fix: Keep history merges and task metrics bounded on long transcripts with indexed timestamp buckets and direct usage and cost reads (#2727 by @cartridgebasic, PR #2728 by @cartridgebasic)
+
+### Models and Provider Controls
+
+- Add Z.AI GLM-5.4 with a 1M context window in place of the 128K default (#2683 by @bradgillap, PR #2775 by @georgedorn)
+- Add an optional custom deployment name for the native OpenAI provider, so gateways such as Azure AI Foundry can address models by deployment name (PR #2507 by @app/zoomote)
+- Add Amazon Ergo 1.0 in Bedrock. It requires Global inference, or a US region with cross-region inference (#2814 by @app/zoomote, PR #2815 by @app/zoomote)
+- Fix: Preserve provider reasoning across Bedrock tool calls and keep MiniMax thinking-block signatures intact (#1665 by @LouisClt, PR #2796 by @LouisClt)
+- Fix: Preserve Gemini thought signatures through proxy tool calls, so Vertex AI no longer rejects the next turn with an invalid thought signature error (#2304 by @webxia123, PR #2643 by @edelauna)
+
+### Reliability and Settings
+
+- Fix: Collapse PostHog exceptions for the same API error that occur less than 30 seconds apart (#513 by @edelauna, PR #2330 by @app/zoomote)
+- Fix: Keep the context window field editable after a user clears it, so unknown OpenAI Compatible models no longer reset it to 128000 (#2774 by @PxlKnd, PR #2791 by @muzman123)
+
+### Testing, CI, and Repository Automation
+
+- Start the coding-task evaluation framework for contributors, which is still in progress. It grades real Zoo Code runs, repeats them, and compares two commits in one report (#2084 by @edelauna, PR #2154 by @edelauna)
+- Run coding evaluations from GitHub Actions with environment approval for one exact candidate commit, keep results and traces for 90 days, and treat the report as advisory (PR #2781 by @edelauna)
+- Fix: Keep extension-host code out of the webview dependency graph, so the dev webview no longer stays blank on a cold Vite cache (#2789 by @rrewll, PR #2790 by @rrewll)
+- Add memory-safe Vitest settings for local Docker runs (PR #2757 by @app/zoomote)
+- Isolate focus tracker tests from leaked activations (PR #2795 by @simurg79)
+- Move the release kickoff cron to 17:23 UTC (#2767 by @app/zoomote, PR #2768 by @app/zoomote)
+
+### Housekeeping
+
+- Merge the previous v3.98.3 release preparation after its publication; this is prior-release housekeeping, not a v3.100.0 feature (PR #2765 by @app/zoomote)
+
+## [3.98.3]
+
+### Security and Reliability
+
+- Fix: Stop session history from sending duplicate tool results after an empty-response retry, so resumed tasks do not fail with duplicate `tool_result` errors (#2691 by @edelauna, PR #2701 by @app/zoomote)
+- Fix: Listen for webview messages before the view HTML loads, so the Zoo Code view does not stay blank when it is open at VS Code startup (#2710 by @DiamondGo, PR #2711 by @DiamondGo)
+- Fix: Stop code index telemetry storms with a failure circuit breaker and hash the telemetry machine ID (#830 by @edelauna, PR #2329 by @app/zoomote)
+- Fix: Keep project rules, mode rules, and AGENTS.md instructions after context condensation (#2676 by @simurg79, PR #2660 by @simurg79)
+- Fix: Exclude messages hidden by sliding-window truncation from context condensation, so condensation requests fit the configured context window (#1823 by @julian35152, PR #2647 by @gh311)
+- Fix: Extract nested shell substitutions for the command allowlist, so a payload hidden inside a parameter expansion or a nested substitution no longer rides the outer command's approval (#1947 by @DaubnerF, PR #2068 by @DaubnerF)
+- Fix: Decide `read_file` auto-approval on its actual file targets instead of the display path, so escaped characters in a display path cannot approve a different file (PR #2657 by @kanchinadd98)
+- Fix: Emit a consistent provider value in OpenRouter error telemetry (#1302 by @edelauna, PR #2645 by @gh311)
+- Fix: Honor caller cancellation and the configured request timeout in the Poe provider, so aborted requests stop cleanly (#2508 by @easonLiangWorldedtech, PR #1535 by @easonLiangWorldedtech)
+- Fix: Send max output tokens for OpenAI Compatible providers whenever the include-max-output-tokens checkbox shows ticked (#2230 by @scriptxyz, PR #2684 by @SoccerField24x7)
+
+### Models and Provider Controls
+
+- Add the advertised Claude Fable 5.2 context budget for VS Code LM models, so condensation and the context gauge use the correct window (PR #2759 by @simurg79)
+- Retire the Gemini CLI provider, correct OpenRouter model costs, and verify provider usage after the listing audit (PR #2673 by @app/zoomote)
+
+### Testing, CI, and Repository Automation
+
+- Speed up repeat pre-push type checks with incremental root checking and corrected Turbo cache inputs (#2685 by @edelauna, PR #2686 by @app/zoomote)
+- Make the tracked Roo configuration optional, with templates under `contrib/roo/`, so personal `.roo/` and `.roomodes` files do not create Git noise (#2693 by @edelauna, PR #2694 by @app/zoomote)
+- Add a bounded model checker for the task run-state kernel (#1792 by @edelauna, PR #2244 by @edelauna)
+
+### Dependencies
+
+- Update AI SDK core and providers (PR #2364 by @app/renovate)
+- Update react-virtuoso to v4.18.24 (PR #2394 by @app/renovate)
+- Update @tanstack/react-query to v5.108.2 (PR #2347 by @app/renovate)
+- Update hast-util-to-jsx-runtime to v2.3.7 (PR #2348 by @app/renovate)
+- Update @next/eslint-plugin-next to v15.5.29 (PR #2346 by @app/renovate)
+
 ## [3.98.2]
 
 ### Models and Provider Controls

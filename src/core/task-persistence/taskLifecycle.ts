@@ -84,7 +84,7 @@ export function completeDelegatedChild(
 	child: HistoryItem,
 	completionResultSummary: string,
 ): { parent: HistoryItem; child: HistoryItem } {
-	if ((parent.status !== "delegated" && parent.status !== "active") || parent.awaitingChildId !== child.id) {
+	if (!parentAwaitsChild(parent, child.id)) {
 		throw new LifecycleTransitionError(`Task ${parent.id} is not delegated to child ${child.id}`)
 	}
 	assertValidTransition(child.status, "completed")
@@ -129,4 +129,30 @@ export function abandonDelegatedChild(
 			delegatedToId: undefined,
 		},
 	}
+}
+
+/**
+ * True when a parent record still delegates to and awaits this child. Only
+ * completeDelegatedChild may record a still-awaited child "completed", and it
+ * frees the parent in the same atomic step (#2677). Any other "completed"
+ * write over such a child poisons the return gate: every later
+ * attempt_completion reads "completed", skips the handoff as a stale replay,
+ * and the result never reaches the orchestrator.
+ */
+export function parentStillAwaitsChild(
+	child: HistoryItem,
+	getParent: (parentTaskId: string) => HistoryItem | undefined,
+): boolean {
+	if (!child.parentTaskId) {
+		return false
+	}
+	return parentAwaitsChild(getParent(child.parentTaskId), child.id)
+}
+
+/** Checks whether the parent still owns the return from this child. */
+export function parentAwaitsChild(parent: HistoryItem | undefined, childTaskId: string): boolean {
+	if (!parent) {
+		return false
+	}
+	return (parent.status === "delegated" || parent.status === "active") && parent.awaitingChildId === childTaskId
 }

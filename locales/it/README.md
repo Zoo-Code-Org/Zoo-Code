@@ -47,13 +47,11 @@ Zoo Code parte dalle fondamenta create da Roo Code e continua ad ampliarle con:
 - **Workflow di terminale e modifica più affidabili** — correzioni per il completamento prematuro del terminale, le race condition dello stato delle attività, la gestione del contesto, la modifica dei diff e l'uso di strumenti specifici dei provider.
 - **Più controllo sul tuo workspace** — gestione delle regole, restrizioni MCP per modalità, controlli dei percorsi multi-root, opzioni di reasoning dei modelli e azioni per esaminare le modifiche al completamento.
 
-## Novità di Zoo Code v3.98.2
+## Novità di Zoo Code v3.100.0
 
-- 💫Prova Zoo Pass con GLM-5.3-Flash illimitato gratis fino al 1° dicembre con qualsiasi saldo sul tuo account Zoo Gateway.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modelli: Usa Gemini 3.8 Flash e i nuovi modelli Gemini 4 Carbon, Hydrogen e Neon. Imposta i livelli di pensiero xhigh su Gemini.
-- 🌐 API Responses: Attiva il supporto dell'API Responses per i provider compatibili con OpenAI. Il ragionamento con uso di strumenti funziona sugli endpoint che lo richiedono.
-- 🔧 Correzioni: Le richieste Gemini su Vertex non terminano più con un turno del modello. Le firme di pensiero di Gemini restano intatte tramite LiteLLM. Le attività Ollama si condensano al limite di contesto configurato.
+- 💬 Chat lunghe: Salva cronologie di conversazione grandi con molta meno memoria. I grandi argomenti degli strumenti in streaming e le trascrizioni lunghe restano reattivi.
+- 🔌 Modelli e provider: Usa Z.AI GLM-5.4 con una finestra di contesto da 1M. Indirizza i modelli Azure AI Foundry per nome di distribuzione su OpenAI nativo. Aggiunto Amazon Ergo 1.0 su Bedrock.
+- 🛠️ Correzioni: Il ragionamento del provider resta intatto attraverso le chiamate agli strumenti di Bedrock e del proxy Gemini. Il campo finestra di contesto resta modificabile quando lo cancelli.
 
 ## Cosa può fare Zoo Code per TE?
 
