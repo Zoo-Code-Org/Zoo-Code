@@ -92,11 +92,15 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 	it("selects the enclosing follow_up wrapper before a parameter tag inside its payload", () => {
 		// Symmetric case: the parameter-style tag sits inside the follow_up
 		// payload's JSON string. The enclosing follow_up block opens first.
-		const question = 'Q?<follow_up>[{"text":"Use <parameter name=\\"follow_up\\">[]</parameter>"}]</follow_up>'
+		// The nested attribute uses single quotes: the parser's opener
+		// matches name= only when a quote follows directly, so escaped
+		// double quotes stay prose and the test would lose its second
+		// candidate (review thread 4853594664).
+		const question = 'Q?<follow_up>[{"text":"Use <parameter name=\'follow_up\'>[]</parameter>"}]</follow_up>'
 		const nativeArgs = nativeArgsOf({ question })
 
 		expect(nativeArgs).not.toBeNull()
-		expect(nativeArgs?.follow_up).toEqual([{ text: 'Use <parameter name="follow_up">[]</parameter>' }])
+		expect(nativeArgs?.follow_up).toEqual([{ text: "Use <parameter name='follow_up'>[]</parameter>" }])
 		expect(nativeArgs?.question).toBe("Q?")
 	})
 
@@ -130,6 +134,31 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		const result = NativeToolCallParser.parseToolCall(makeToolCall({}))
 
 		expect(result).toBeNull()
+	})
+
+	it("forwards a null question with a null follow_up to the tool (review thread 4853594720)", () => {
+		// Recovery must not run on a null question: the position scan
+		// dereferences it, and the thrown error drops the whole call.
+		// The forwarding check still builds the tool call, so the tool
+		// reports the missing question field as before.
+		const nativeArgs = nativeArgsOf({ question: null, follow_up: null })
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.question).toBeNull()
+		expect(nativeArgs?.follow_up).toBeNull()
+	})
+
+	it("returns the tool call with a null follow_up when recovery finds no wrapper (review thread 4853594727)", () => {
+		// A string question with a null follow_up and no legacy markup:
+		// recovery fails, the branch on its result stays entered only on
+		// success, and the null follow_up still forwards so the tool can
+		// report the schema error. Pins the failed-recovery branch
+		// against the forced-true mutant.
+		const nativeArgs = nativeArgsOf({ question: "Q?", follow_up: null })
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.question).toBe("Q?")
+		expect(nativeArgs?.follow_up).toBeNull()
 	})
 
 	it("marks a recovered legacy XML tool call with usedLegacyFormat", () => {
@@ -237,6 +266,32 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 		// An unparseable payload cannot be recovered. Keep the old reject.
 		expect(result).toBeNull()
+	})
+
+	it("does not recover a wrapper nested inside a bounded malformed payload (review thread 4853594703)", () => {
+		// The outer wrapper holds a malformed JSON payload that the scan
+		// bounds: a completion exists, the parse fails. The nested
+		// opening inside it is content of that payload, not a wrapper,
+		// so nothing recovers and the tool reports the missing follow_up.
+		const question = 'Q?<follow_up>{"text":"Use <follow_up>[{"text":"A"}]</follow_up>"}</follow_up>'
+		const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+
+		expect(result).toBeNull()
+	})
+
+	it("still recovers a standalone wrapper that follows a bounded malformed payload (review thread 4853594703)", () => {
+		// The malformed span excludes only openings inside it. A wrapper
+		// after the malformed payload still recovers, and the malformed
+		// payload's markup survives verbatim in the shown question.
+		const question =
+			'Q?<follow_up>{"text":"Use <follow_up>[{"text":"A"}]</follow_up>"}</follow_up> then <follow_up>[{"text":"B"}]</follow_up>'
+		const nativeArgs = nativeArgsOf({ question })
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "B" }])
+		expect(nativeArgs?.question).toBe(
+			'Q?<follow_up>{"text":"Use <follow_up>[{"text":"A"}]</follow_up>"}</follow_up> then',
+		)
 	})
 
 	it("rejects the tool call when the XML payload is not an array", () => {
@@ -435,11 +490,13 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 	it("protects two rejected spans and strips the wrappers between them (review 4848117269)", () => {
 		// The cleanup loop must survive multiple rejected spans: both
-		// payloads stay verbatim, the tag-free gaps and the tail are
-		// stripped as before.
+		// payloads stay verbatim, the gaps and the tail are stripped as
+		// before. The gap carries a legacy wrapper tag, so a cleanup that
+		// copies the gap without stripping fails the test (review thread
+		// 4853594681).
 		const nativeArgs = nativeArgsOf({
 			question:
-				'Q?<follow_up>{"a":"nope1"}</follow_up> mid <parameter name="follow_up">{"b":"nope2"}</parameter> and <parameter name=\'follow_up\'>[]</parameter>',
+				'Q?<follow_up>{"a":"nope1"}</follow_up> <invoke>mid</invoke> <parameter name="follow_up">{"b":"nope2"}</parameter> and <parameter name=\'follow_up\'>[]</parameter>',
 		})
 
 		expect(nativeArgs).not.toBeNull()
@@ -743,8 +800,12 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		// would otherwise repeat the tail scans. A block outside the
 		// quote still recovers (the quoted dead run test pins that
 		// side). On the unbounded pre-fix walk this input needs minutes,
-		// so a regression dies on the 30s timeout.
-		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8000) + "</follow_up>"
+		// so a regression dies on the 30s timeout. The run holds one
+		// closer more than openers, so every dead opening stops at the
+		// whitespace proof before a parse: no malformed span records it,
+		// the walks stay the budget's only drain (review thread
+		// 4853594703).
+		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8001) + "</follow_up>"
 		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>"`
 
 		const parseSpy = vi.spyOn(JSON, "parse")
@@ -758,5 +819,42 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		} finally {
 			parseSpy.mockRestore()
 		}
+	}, 30000)
+
+	it("charges the fallback budget while scanning an unterminated string (review thread 4853594712)", () => {
+		// Each dead opening holds one string that never closes inside the
+		// walk bound: every later quote is escaped, so the scan runs past
+		// the bound and returns uncharged on the pre-fix code. The scan
+		// must charge the budget as it runs, so the budget drains during
+		// the dead run and a later in-string block cannot walk. The late
+		// block holds no quote, so no unescaped quote ends the pass's
+		// string region before it.
+		const dead = '<follow_up>[a\\"' + "x".repeat(400) + "</follow_up>"
+		const question = `Q?${dead.repeat(300)}<follow_up>[1]</follow_up>`
+
+		const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+
+		expect(result).toBeNull()
+	}, 30000)
+
+	it("checks one span per opening when many rejected spans exist (review thread 4853594688)", () => {
+		// N rejected string payloads each add a span, and one final
+		// wrapper recovers. The guard must read only the latest span:
+		// reading every span per opening is a quadratic loop count
+		// (~5e9 comparisons at N = 100000), which dies on this test's
+		// timeout or wall-clock net. The linear guard runs in well
+		// under a second.
+		const dead = '<parameter name="follow_up">"s"</parameter>'
+		const question = `Q?${dead.repeat(100000)}<follow_up>[{"text":"A"}]</follow_up>`
+
+		const started = Date.now()
+		const nativeArgs = nativeArgsOf({ question })
+		const elapsed = Date.now() - started
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		expect(nativeArgs?.question).toContain("Q?")
+		expect(nativeArgs?.question).not.toContain('"text"')
+		expect(elapsed).toBeLessThan(10000)
 	}, 30000)
 })

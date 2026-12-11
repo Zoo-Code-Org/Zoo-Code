@@ -22,7 +22,12 @@
 \* Failure: the cleanup strips legacy wrapper tags inside a rejected
 \* non-array payload. That text must survive verbatim in the shown
 \* question. Review thread 4848117269.
-\* Invariants: NoMissingFollowUpWhenRecoverable and NoXmlInShownQuestion.
+\* Failure: a wrapper recovers from inside a bounded malformed payload.
+\* The outer wrapper holds markup the scan bounds (a completion exists,
+\* the parse fails), and an opening inside it recovers as if it were a
+\* wrapper. Review thread 4853594703.
+\* Invariants: NoMissingFollowUpWhenRecoverable, NoXmlInShownQuestion, and
+\* NoRecoverInsideMalformed.
 \* The JSON parser is an oracle (`parses`). Only the follow_up field and the
 \* question text are modeled. The question field is always present.
 \* Input rule (review thread 4658157957): `tin` = TRUE means the payload holds
@@ -34,6 +39,11 @@
 \* precedes the selected block.
 \* Input rule (review thread 4848117269): `ptag` = TRUE means the rejected
 \* non-array payload carries legacy wrapper tags of the parameter form.
+\* Input rule (review thread 4853594703): `mal` = TRUE means a bounded
+\* malformed payload (a completion exists, the parse fails) encloses a
+\* nested opening whose own payload parses to an array. `after` = TRUE
+\* means a valid standalone wrapper follows the malformed payload, so
+\* `parses` reads that wrapper.
 \* ShownPlain is the contract for the shown question: the selected block is
 \* removed by position, the wrapper tags outside the rejected spans are
 \* stripped, and the rejected spans survive verbatim.
@@ -52,7 +62,16 @@
 \* Expect: StripRejected (the cleanup strips tags inside the rejected spans)
 \* fails NoXmlInShownQuestion with ptag = TRUE: the rejected payload's text
 \* is mangled in the shown question.
-\* Result: Fixed holds in 192 states. NoRecover fails with
+\* Expect: NestedRecover (recovery ignores the malformed-payload span) fails
+\* NoRecoverInsideMalformed with mal = TRUE, after = FALSE, and the follow_up
+\* field absent: the nested array inside the malformed payload reaches the
+\* tool as follow_up.
+\* Expect: Overreject (the fix also skips openings after the malformed
+\* payload) fails NoMissingFollowUpWhenRecoverable with mal = TRUE,
+\* after = TRUE, and parses = TRUE: the eligible wrapper after the payload
+\* never recovers.
+\* Result: Fixed holds in 672 states (round 7: 192 states before the mal
+\* and after inputs). NoRecover fails with
 \* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE, dup |-> FALSE,
 \* ptag |-> FALSE] and parses = TRUE. NoStrip fails the same way.
 \* NaiveBoundary fails with tin = TRUE and parses = TRUE. FirstOpenOnly fails
@@ -61,7 +80,12 @@
 \* with [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE,
 \* dup |-> TRUE, ptag |-> FALSE] and parses = TRUE. StripRejected fails with
 \* [fu |-> "absent", q |-> "xml", tin |-> FALSE, dead |-> FALSE, dup |-> TRUE,
-\* ptag |-> TRUE] and parses = TRUE.
+\* ptag |-> TRUE] and parses = TRUE. NestedRecover fails
+\* NoRecoverInsideMalformed with [fu |-> "absent", q |-> "xml", tin |-> FALSE,
+\* dead |-> FALSE, dup |-> FALSE, ptag |-> FALSE, mal |-> TRUE,
+\* after |-> FALSE] and parses = FALSE. Overreject fails
+\* NoMissingFollowUpWhenRecoverable with the same state but after |-> TRUE
+\* and parses = TRUE.
 \* Replay: the NoRecover state is the payload from issue 1034. The unit test
 \* on the unfixed parser shows it: the tool call is rejected as invalid.
 \* Replay: the NaiveBoundary state is the quoted-tag payload from review
@@ -122,6 +146,23 @@
 \* bound, so a crafted repeated shape can stay quadratic. The walk outcome
 \* is unchanged there; only the scan cost stands as a gap. Both costs sit
 \* outside the outcome-level model.
+\* Round 9 (PR 2651, threads 4853594664, 4853594681, 4853594688,
+\* 4853594694, 4853594703, 4853594712, 4853594720, 4853594727): 1 added,
+\* 2 covered, 5 gap. Added: the input rules `mal` and `after`, the
+\* invariant NoRecoverInsideMalformed, and the NestedRecover and
+\* Overreject sabotage modes express the malformed-payload finding
+\* (thread 4853594703). Covered: the quoted-tag rule `tin` already
+\* admits an opening tag inside the payload string, so the model covers
+\* the fixture repair (thread 4853594664), and NoXmlInShownQuestion
+\* already requires the wrapper tags between rejected spans to be
+\* stripped (thread 4853594681). Gap: the span-guard bound (thread
+\* 4853594688), the lower-bound close scan (thread 4853594694), and the
+\* string-scan budget charge (thread 4853594712) are cost bounds outside
+\* the outcome-level model, like rounds 5 to 7; the new regression tests
+\* pin each on the real parser. Gap: the null-question forwarding
+\* (thread 4853594720) needs a call-versus-reject outcome the model does
+\* not carry, and the mutant pin (thread 4853594727) is a test-suite
+\* property; both sit outside the model, and the new tests pin them.
 \* Round 7 (PR 2651, thread 4850454150): 0 added, 1 covered, 1 gap. The
 \* finding repeats the round-6 third gap with a concrete input that keeps
 \* ~416 million walk iterations alive: raw closers ahead stop the closer
@@ -139,7 +180,7 @@
 \* that drains it drops a later in-string block; the drop is the
 \* documented cost bound and a regression test pins it.
 
-CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected"
+CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected", "NestedRecover", "Overreject"
 
 VARIABLE in, parses
 
@@ -152,7 +193,7 @@ VARIABLE in, parses
 \* rejected non-array payload before the selected block.
 \* ptag = TRUE: the rejected non-array payload carries legacy wrapper tags
 \* of the parameter form.
-Inputs == [fu : {"absent", "null", "array"}, q : {"plain", "xml"}, tin : BOOLEAN, dead : BOOLEAN, dup : BOOLEAN, ptag : BOOLEAN]
+Inputs == [fu : {"absent", "null", "array"}, q : {"plain", "xml"}, tin : BOOLEAN, dead : BOOLEAN, dup : BOOLEAN, ptag : BOOLEAN, mal : BOOLEAN, after : BOOLEAN]
 
 \* Oracle: the full text inside the XML tags parses to a JSON array.
 XmlGood == in.q = "xml" /\ parses
@@ -163,15 +204,22 @@ XmlGood == in.q = "xml" /\ parses
 \* recovery. FirstOpenOnly stops at the first opening tag, so a dead open
 \* ends the recovery.
 Recover ==
-    Variant \in {"Fixed", "NoStrip", "FirstCopyRemoval", "StripRejected"}
+    (Variant \in {"Fixed", "NoStrip", "FirstCopyRemoval", "StripRejected"}
+        /\ (~in.mal \/ in.after))
     \/ (Variant = "NaiveBoundary" /\ in.tin = FALSE)
     \/ (Variant = "FirstOpenOnly" /\ in.dead = FALSE)
+    \/ Variant = "NestedRecover"
+    \/ (Variant = "Overreject" /\ ~in.mal)
 
 \* The parser recovers only when the field is missing and the payload parses.
 Recovered == Recover /\ XmlGood /\ in.fu \in {"absent", "null"}
 
-\* The follow_up value that the tool receives.
-ToolFuPresent == in.fu = "array" \/ Recovered
+\* The follow_up value that the tool receives. NestedRecover delivers
+\* the nested array inside the malformed payload, whose content the
+\* model does not track (parses stays FALSE there).
+ToolFuPresent ==
+    in.fu = "array" \/ Recovered
+    \/ (Variant = "NestedRecover" /\ in.mal /\ in.q = "xml" /\ in.fu \in {"absent", "null"})
 
 \* StripsXml: the variant removes wrapper markup from the shown question.
 StripsXml == Variant \in {"Fixed", "FirstCopyRemoval", "StripRejected"}
@@ -190,9 +238,13 @@ KeepsRejectedMarkup == Variant # "StripRejected" \/ in.ptag = FALSE
 \* purpose, like a dead opening tag.
 ShownPlain == Recovered /\ StripsXml /\ SelectedRemoved /\ KeepsRejectedMarkup
 
-TypeOK == in \in Inputs /\ parses \in BOOLEAN
+\* Domain rule (review thread 4853594703): with no wrapper after the
+\* malformed payload, the intent data does not parse.
+TypeOK ==
+    in \in Inputs /\ parses \in BOOLEAN
+    /\ (in.mal /\ ~in.after => ~parses)
 
-Init == in \in Inputs /\ parses \in BOOLEAN
+Init == in \in Inputs /\ parses \in BOOLEAN /\ (in.mal /\ ~in.after => ~parses)
 Next == UNCHANGED <<in, parses>>
 Spec == Init /\ [][Next]_<<in, parses>>
 
@@ -202,5 +254,11 @@ NoMissingFollowUpWhenRecoverable ==
 
 \* Safety: a recovered question never shows XML markup to the user.
 NoXmlInShownQuestion == Recovered => ShownPlain
+
+\* Safety: no wrapper recovers from inside a bounded malformed payload.
+\* The nested opening is content of that payload, not a wrapper. A
+\* wrapper after the payload still recovers.
+NoRecoverInsideMalformed ==
+    (in.mal /\ ~in.after /\ in.fu \in {"absent", "null"}) => ~ToolFuPresent
 
 ====

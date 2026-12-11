@@ -500,7 +500,12 @@ export class NativeToolCallParser {
 		const rejectedSpans: Array<[number, number]> = []
 
 		for (const { pattern, open: openMatch } of candidates) {
-			if (rejectedSpans.some(([start, end]) => openMatch.index >= start && openMatch.index < end)) {
+			// The spans are disjoint and ordered: an accepted opening
+			// starts at or after the previous span's end, so only the
+			// latest span can hold this opening. One comparison instead
+			// of a scan over every span (review thread 4853594688).
+			const latestSpan = rejectedSpans[rejectedSpans.length - 1]
+			if (latestSpan && openMatch.index >= latestSpan[0] && openMatch.index < latestSpan[1]) {
 				continue
 			}
 
@@ -542,11 +547,25 @@ export class NativeToolCallParser {
 			// the same gap (review thread 4850454150).
 			const firstNonWs = this.firstNonWhitespaceOffset(question, completion, lastClose)
 
-			for (let ci = pattern.closeCursor; ci < closes.length; ci += 1) {
-				const closePos = closes[ci]
-				if (closePos < completion) {
-					continue
+			// First closing tag at or after the completion: a
+			// lower-bound search starts the scan there instead of
+			// walking the group of closes before each completion
+			// (review thread 4853594694). The result stays local to
+			// this completion: the shared cursor still moves only past
+			// payloadStart, so a nested opening that completes earlier
+			// is not skipped.
+			let lo = pattern.closeCursor
+			let hi = closes.length
+			while (lo < hi) {
+				const mid = (lo + hi) >>> 1
+				if (closes[mid] < completion) {
+					lo = mid + 1
+				} else {
+					hi = mid
 				}
+			}
+			for (let ci = lo; ci < closes.length; ci += 1) {
+				const closePos = closes[ci]
 
 				// A slice that parses is one JSON value whose brackets
 				// return to zero exactly at the completion, so only
@@ -566,8 +585,14 @@ export class NativeToolCallParser {
 				} catch {
 					// The value is invalid JSON. Later closing tags are
 					// rejected by the whitespace proof above without a
-					// parse (review thread 4849232201).
-					continue
+					// parse (review thread 4849232201). The parse ran on
+					// a bounded payload, so the payload is malformed
+					// markup: record its span like a non-array payload.
+					// Openings inside it are its content, not wrappers
+					// (review thread 4853594703); openings after the
+					// span still recover.
+					rejectedSpans.push([openMatch.index, closePos + pattern.closeSource.length])
+					break
 				}
 
 				const matchedEnd = closePos + pattern.closeSource.length
@@ -691,19 +716,22 @@ export class NativeToolCallParser {
 				}
 				const ch = question.charAt(i)
 				if (ch === '"') {
-					const before = i
 					i += 1
 					while (i <= bound && question.charAt(i) !== '"') {
+						// Charge the scan as it happens: an
+						// unterminated string can reach the bound, and
+						// the return below must not skip the charge
+						// (review thread 4853594712).
+						walkState.budget -= question.charAt(i) === "\\" ? 2 : 1
+						if (walkState.budget <= 0) {
+							return null
+						}
 						i += question.charAt(i) === "\\" ? 2 : 1
 					}
 					if (i > bound) {
 						return null
 					}
 					i += 1
-					walkState.budget -= i - before
-					if (walkState.budget <= 0) {
-						return null
-					}
 				} else if (ch === "[" || ch === "{") {
 					depth += 1
 					// More unclosed brackets than closers left before the
@@ -1437,12 +1465,14 @@ export class NativeToolCallParser {
 					let question = args.question as string | undefined
 					let followUp = args.follow_up as unknown
 
-					if (question !== undefined && (followUp === undefined || followUp === null)) {
+					// Recover only a real string question: a null or
+					// missing question must reach the forwarding check
+					// below, so the tool reports the missing field
+					// instead of the scan throwing on it (review thread
+					// 4853594720).
+					if (typeof question === "string" && (followUp === undefined || followUp === null)) {
 						const recovered = this.recoverFollowUpFromLegacyXml(question)
 
-						// Stryker disable next-line ConditionalExpression: recovered is null only
-						// when recovery already failed; forcing the branch dereferences null,
-						// which the parseToolCall catch maps to the same null reject.
 						if (recovered) {
 							followUp = recovered.followUp
 							question = recovered.question
