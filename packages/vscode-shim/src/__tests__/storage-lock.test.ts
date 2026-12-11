@@ -8,6 +8,17 @@ import { fileURLToPath } from "url"
 import { FileMemento } from "../storage/Memento.js"
 import { acquireFileLock } from "../storage/fileLock.js"
 
+// The fs module is mocked with a pass-through write so a test can fail one
+// write; ESM module namespaces cannot be spied on directly. The original
+// writeFileSync is stashed so afterEach can re-arm the pass-through after a
+// mockReset, keeping an injected failure from leaking into the next test.
+vi.mock("fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs")>()
+	;(globalThis as { __mementoRealWriteFileSync?: typeof fs.writeFileSync }).__mementoRealWriteFileSync =
+		actual.writeFileSync
+	return { ...actual, writeFileSync: vi.fn(actual.writeFileSync) }
+})
+
 describe("FileMemento locking", () => {
 	let tempDir: string
 	let mementoPath: string
@@ -18,6 +29,13 @@ describe("FileMemento locking", () => {
 	})
 
 	afterEach(() => {
+		// Drop a queued failure injection and re-arm the pass-through, so an
+		// unconsumed mockImplementationOnce can never hit the next test.
+		const real = (globalThis as { __mementoRealWriteFileSync?: typeof fs.writeFileSync }).__mementoRealWriteFileSync
+		vi.mocked(fs.writeFileSync).mockReset()
+		if (real) {
+			vi.mocked(fs.writeFileSync).mockImplementation(real)
+		}
 		if (fs.existsSync(tempDir)) {
 			fs.rmSync(tempDir, { recursive: true, force: true })
 		}
@@ -88,22 +106,63 @@ describe("FileMemento locking", () => {
 		const memento = new FileMemento(mementoPath)
 		await memento.update("before", "value")
 
-		// Force the save to throw so the rejection path runs.
-		const mementoSlots = memento as unknown as Record<string, unknown>
-		const originalSave = mementoSlots.saveToFile
-		mementoSlots.saveToFile = () => {
-			throw new Error("save failed")
-		}
+		// Fail one filesystem write instead of replacing private methods.
+		vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+			throw new Error("ENOSPC: no space left on device")
+		})
+		await expect(memento.update("broken", "value")).rejects.toThrow("ENOSPC")
+		// Pin the failure to the data write: the lock protocol is mkdir-based
+		// (fileLock.ts), so the update's first writeFileSync call is this save.
+		expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(mementoPath, expect.any(String))
+		vi.mocked(fs.writeFileSync).mockClear()
 
-		await expect(memento.update("broken", "value")).rejects.toThrow("save failed")
-
-		mementoSlots.saveToFile = originalSave
-
-		// The lock was released: the lock dir is gone and the next update
-		// acquires without contention.
 		expect(fs.existsSync(`${mementoPath}.lock`)).toBe(false)
 		await memento.update("after", "value")
 		expect(memento.get("after")).toBe("value")
+	})
+
+	it("retains a pending change across a failed save", async () => {
+		fs.writeFileSync(mementoPath, JSON.stringify({ unrelated: "kept" }))
+		const memento = new FileMemento(mementoPath)
+
+		// The first save fails on the filesystem.
+		vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+			throw new Error("ENOSPC: no space left on device")
+		})
+		await expect(memento.update("autoApprovalEnabled", false)).rejects.toThrow("ENOSPC")
+		// Pin the failure to the data write, not a lock-protocol write.
+		expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(mementoPath, expect.any(String))
+		vi.mocked(fs.writeFileSync).mockClear()
+
+		// The next update succeeds and carries the pending change with it.
+		await memento.update("customModes", [])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.autoApprovalEnabled).toBe(false)
+		expect(after.unrelated).toBe("kept")
+		expect(after.customModes).toEqual([])
+	})
+
+	it("retains a pending deletion across a failed save", async () => {
+		fs.writeFileSync(mementoPath, JSON.stringify({ doomed: "value", unrelated: "kept" }))
+		const memento = new FileMemento(mementoPath)
+
+		// The deletion's save fails on the filesystem.
+		vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+			throw new Error("ENOSPC: no space left on device")
+		})
+		await expect(memento.update("doomed", undefined)).rejects.toThrow("ENOSPC")
+		// Pin the failure to the data write, not a lock-protocol write.
+		expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(mementoPath, expect.any(String))
+		vi.mocked(fs.writeFileSync).mockClear()
+
+		// The next update succeeds and the deletion lands with it.
+		await memento.update("customModes", [])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.doomed).toBeUndefined()
+		expect(after.unrelated).toBe("kept")
+		expect(after.customModes).toEqual([])
 	})
 
 	it("still writes when the lock cannot be acquired", async () => {
@@ -119,6 +178,43 @@ describe("FileMemento locking", () => {
 
 		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
 		expect(after.keepMe).toBe("value")
+		expect(after.customModes).toEqual([])
+	})
+
+	it("does not re-delete keys another writer saved after a successful clear", async () => {
+		const memento = new FileMemento(mementoPath)
+		await memento.update("wiped", "value")
+		await memento.clear()
+
+		// Another CLI process writes a fresh key after the clear landed.
+		const disk = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		disk.fresh = "from another writer"
+		fs.writeFileSync(mementoPath, JSON.stringify(disk))
+
+		await memento.update("customModes", [])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.fresh).toBe("from another writer")
+		expect(after.customModes).toEqual([])
+	})
+
+	it("re-deletes the wiped keys when the clear's save fails", async () => {
+		const memento = new FileMemento(mementoPath)
+		await memento.update("wiped", "value")
+
+		vi.mocked(fs.writeFileSync).mockImplementationOnce(() => {
+			throw new Error("ENOSPC: no space left on device")
+		})
+		expect(() => memento.clear()).toThrow("ENOSPC")
+		// Pin the failure to the data write, not a lock-protocol write.
+		expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(mementoPath, expect.any(String))
+		vi.mocked(fs.writeFileSync).mockClear()
+
+		// The next update re-deletes the wiped key from the stale disk copy.
+		await memento.update("customModes", [])
+
+		const after = JSON.parse(fs.readFileSync(mementoPath, "utf-8") as string)
+		expect(after.wiped).toBeUndefined()
 		expect(after.customModes).toEqual([])
 	})
 

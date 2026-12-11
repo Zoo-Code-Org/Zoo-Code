@@ -301,6 +301,34 @@ describe("ExtensionHost", () => {
 				expect(setRuntimeConfigValues).not.toHaveBeenCalled()
 			})
 		})
+
+		describe("read-only host marker", () => {
+			const marker = () => process.env.ROO_CLI_READ_ONLY_HOST
+
+			it("sets the marker when persistSettings is false", async () => {
+				delete process.env.ROO_CLI_READ_ONLY_HOST
+				const host = createTestHost({ persistSettings: false })
+				expect(marker()).toBe("1")
+				await host.dispose()
+				expect(marker()).toBeUndefined()
+			})
+
+			it("leaves the marker unset for writable hosts", async () => {
+				delete process.env.ROO_CLI_READ_ONLY_HOST
+				const host = createTestHost({ persistSettings: true })
+				expect(marker()).toBeUndefined()
+				await host.dispose()
+			})
+
+			it("restores the previous marker on dispose", async () => {
+				process.env.ROO_CLI_READ_ONLY_HOST = "0"
+				const host = createTestHost({ persistSettings: false })
+				expect(marker()).toBe("1")
+				await host.dispose()
+				expect(marker()).toBe("0")
+				delete process.env.ROO_CLI_READ_ONLY_HOST
+			})
+		})
 	})
 
 	describe("sendToExtension", () => {

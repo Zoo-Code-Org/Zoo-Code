@@ -813,4 +813,58 @@ describe("extension.ts", () => {
 			setTerminalProfileSpy.mockRestore()
 		})
 	})
+
+	describe("allowedCommands initialization", () => {
+		test(
+			"awaits the allowedCommands write before activate resolves",
+			{ timeout: activationTestTimeout },
+			async () => {
+				const context = createMockContext()
+				let releaseUpdate: (() => void) | undefined
+				vi.mocked(context.globalState.update).mockImplementation((key: string) => {
+					if (key === "allowedCommands") {
+						return new Promise<void>((resolve) => {
+							releaseUpdate = resolve
+						})
+					}
+					return Promise.resolve()
+				})
+				vi.resetModules()
+				const { activate } = await import("../extension")
+				const activation = activate(context)
+				let activationSettled = false
+				void activation.then(() => {
+					activationSettled = true
+				})
+
+				// Wait until the init write is pending, then verify
+				// activation has not completed while it is.
+				await vi.waitFor(() => expect(releaseUpdate).toBeDefined())
+				await new Promise((resolve) => setTimeout(resolve, 50))
+				expect(activationSettled).toBe(false)
+
+				releaseUpdate!()
+				await activation
+				expect(activationSettled).toBe(true)
+				expect(context.globalState.update).toHaveBeenCalledWith("allowedCommands", [])
+			},
+		)
+
+		test(
+			"skips the allowedCommands initialization for the read-only listing host",
+			{ timeout: activationTestTimeout },
+			async () => {
+				const context = createMockContext()
+				process.env.ROO_CLI_READ_ONLY_HOST = "1"
+				vi.resetModules()
+				const { activate } = await import("../extension")
+				try {
+					await activate(context)
+				} finally {
+					delete process.env.ROO_CLI_READ_ONLY_HOST
+				}
+				expect(context.globalState.update).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
+			},
+		)
+	})
 })

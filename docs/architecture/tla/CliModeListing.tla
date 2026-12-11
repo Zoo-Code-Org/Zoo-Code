@@ -82,6 +82,11 @@
 \* StaleCopyRewrite fails SupportedOrderingSurvives (14 distinct states).
 \* Counts are full explorations with TLC -continue, which enumerates every
 \* violating state instead of halting at the first one.
+\* Result (2026-12-10, round 5, with the lock modeled): base passes all 4
+\* invariants in 16 distinct states; EphemeralHost fails
+\* ListingShowsLoadedCustom (4 states); SettingsOverwrite fails
+\* SavedSettingsPreserved (32 states); StaleCopyRewrite fails
+\* SupportedOrderingSurvives (20 states). Counts are TLC -continue totals.
 
 \* Not modeled: the getModes error path (it returns the built-ins only).
 \* Not modeled: the workspace .roomodes precedence order and the cacheTTL
@@ -96,11 +101,17 @@
 \* no invariant covers it.
 \* The advisory lock removes it for every writer that takes the lock, and
 \* every CLI writer to global-state.json takes it through FileMemento.update.
+\* The model represents the lock: ExternalSave is disabled while the host
+\* holds it, the acquisition outcome is nondeterministic, and the commit
+\* releases the lock. A cooperating (locked) update therefore preserves the
+\* concurrent save in every ordering the base cfg explores.
 \* One accepted exception: when a holder keeps the lock for the whole retry
 \* window (about 2.5 seconds), FileMemento.update degrades to an unlocked
 \* merged save and the window stays open against that holder. No
 \* FileMemento holder does (its hold is a few synchronous operations), and
 \* a crashed holder's lock is stolen at the 31 second staleness mark.
+\* The model keeps that fallback ordering reachable (UpdateStartUnlocked
+\* models the degraded unlocked save); no invariant covers it.
 \* Cost: TLC runs in under 1 second. Agent time is not measured.
 
 \* Review ratchet: 0 covered, 0 added, 0 gap (first version).
@@ -129,6 +140,19 @@
 \* binding, so reverting the Memento lock change leaves every cfg result
 \* unchanged; the lock's guarantee rests on the implementation and its
 \* regression tests, not on an invariant here.
+\* Round 5 (PR 2849, CR round of 2026-12-10): 1 added - the lock itself is
+\* now modeled: ExternalSave is disabled while the host holds the lock, and
+\* separate locked and unlocked update starts keep the fallback race
+\* reachable, from the thread at docs/architecture/tla/CliModeListing.tla:190.
+\* 1 covered - the allowedCommands init write is skipped on the read-only
+\* listing host (thread at src/extension.ts:181); the no-settings-writes
+\* invariant already states that class.
+\* 3 gap - the write-failure test form (thread at
+\* packages/vscode-shim/src/__tests__/storage-lock.test.ts:92), the
+\* pending-retention mechanism (thread at
+\* packages/vscode-shim/src/storage/Memento.ts:140), and the pending-init
+\* activation test (thread at src/extension.ts:181) are implementation and
+\* test mechanics; the spec does not model write failures or test suites.
 
 CONSTANT BuiltIn             \* slugs of the five built-in modes
 CONSTANT CustomSlugs         \* slugs loaded from the real storage settings file
@@ -149,9 +173,10 @@ VARIABLE diskOther           \* the unrelated key's value in the state file
 VARIABLE memOther            \* that key's value in the host's in-memory copy
 VARIABLE phase               \* "idle" or "saving": inside one update() call
 VARIABLE savedBeforeReload   \* the concurrent save landed before the re-read
+VARIABLE hostHoldsLock       \* the listing host's update holds the advisory lock
 
 Variables ==
-    <<listed, savedMode, savedApproval, diskOther, memOther, phase, savedBeforeReload>>
+    <<listed, savedMode, savedApproval, diskOther, memOther, phase, savedBeforeReload, hostHoldsLock>>
 
 Init ==
     /\ listed = {}          \* the CLI process starts with no listing
@@ -162,6 +187,7 @@ Init ==
     /\ memOther = StaleOther
     /\ phase = "idle"
     /\ savedBeforeReload = FALSE
+    /\ hostHoldsLock = FALSE
 
 \* The slugs an ephemeral host can see. An ephemeral host gets a fresh temp
 \* storage dir, so the manager reads no custom modes there.
@@ -180,33 +206,50 @@ CustomModesSaved == ~Ephemeral
 \* custom modes, a persistent host sees the loaded ones.
 Listing ==
     /\ listed' = BuiltIn \union HostCustomModes
-    /\ UNCHANGED <<savedMode, savedApproval, diskOther, memOther, phase, savedBeforeReload>>
+    /\ UNCHANGED <<savedMode, savedApproval, diskOther, memOther, phase, savedBeforeReload, hostHoldsLock>>
 
 \* Another CLI process saves the user's value while the listing host runs.
 \* While the update is idle it lands before the re-read: the supported
 \* ordering. While the update is saving it lands in the residual
 \* re-read-to-save window.
+\* A cooperating writer cannot save while the host holds the lock, so the
+\* action is disabled then; the fallback race stays reachable through the
+\* unlocked save.
 ExternalSave ==
+    /\ ~hostHoldsLock
     /\ diskOther' = SavedOther
     /\ savedBeforeReload' = (savedBeforeReload \/ (phase = "idle"))
-    /\ UNCHANGED <<listed, savedMode, savedApproval, memOther, phase>>
+    /\ UNCHANGED <<listed, savedMode, savedApproval, memOther, phase, hostHoldsLock>>
 
-\* One update() call starts. The merged save re-reads the file, so the
-\* in-memory copy matches disk. The pre-fix full-copy save keeps the
-\* startup copy.
+\* One update() call starts and takes the lock: a cooperating writer waits
+\* for it. The merged save re-reads the file under the lock; the pre-fix
+\* full-copy save keeps the startup copy.
 UpdateStart ==
     /\ phase = "idle"
     /\ CustomModesSaved
     /\ phase' = "saving"
+    /\ hostHoldsLock' = TRUE
     /\ memOther' = IF FullCopyRewrite THEN memOther ELSE diskOther
     /\ UNCHANGED <<listed, savedMode, savedApproval, diskOther, savedBeforeReload>>
 
-\* The same update() call commits. The merged save writes the re-read copy.
-\* The pre-fix full-copy save writes the stale startup copy.
+\* One update() call starts and the acquisition failed: the save runs
+\* unlocked, so the fallback race stays reachable.
+UpdateStartUnlocked ==
+    /\ phase = "idle"
+    /\ CustomModesSaved
+    /\ phase' = "saving"
+    /\ hostHoldsLock' = FALSE
+    /\ memOther' = IF FullCopyRewrite THEN memOther ELSE diskOther
+    /\ UNCHANGED <<listed, savedMode, savedApproval, diskOther, savedBeforeReload>>
+
+\* The same update() call commits and releases the lock. The merged save
+\* writes the re-read copy. The pre-fix full-copy save writes the stale
+\* startup copy.
 UpdateSave ==
     /\ phase = "saving"
     /\ diskOther' = IF FullCopyRewrite THEN StaleOther ELSE memOther
     /\ phase' = "idle"
+    /\ hostHoldsLock' = FALSE
     /\ UNCHANGED <<listed, savedMode, savedApproval, memOther, savedBeforeReload>>
 
 \* The startup settings write. It touches the mode and approval keys, not
@@ -215,12 +258,13 @@ SettingsWrite ==
     /\ SavedOverwrite
     /\ savedMode' = CliMode
     /\ savedApproval' = CliApproval
-    /\ UNCHANGED <<listed, diskOther, memOther, phase, savedBeforeReload>>
+    /\ UNCHANGED <<listed, diskOther, memOther, phase, savedBeforeReload, hostHoldsLock>>
 
 Next ==
     \/ Listing
     \/ ExternalSave
     \/ UpdateStart
+    \/ UpdateStartUnlocked
     \/ UpdateSave
     \/ SettingsWrite
 
@@ -234,6 +278,7 @@ TypeOK ==
     /\ memOther \in {StaleOther, SavedOther}
     /\ phase \in {"idle", "saving"}
     /\ savedBeforeReload \in BOOLEAN
+    /\ hostHoldsLock \in BOOLEAN
 
 \* Safety Rule 1: a listing shows every custom mode loaded from the real
 \* storage. The guard reads "a listing was produced"; Init has none.

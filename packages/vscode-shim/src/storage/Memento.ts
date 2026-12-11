@@ -27,6 +27,10 @@ import type { Memento } from "../types.js"
 export class FileMemento implements Memento {
 	private data: Record<string, unknown> = {}
 	private filePath: string
+	/** Unsaved writes from a failed save: key → value, reapplied on the next save. */
+	private pendingWrites: Record<string, unknown> = {}
+	/** Unsaved deletions from a failed save, reapplied on the next save. */
+	private pendingDeletions: Set<string> = new Set()
 
 	/**
 	 * Create a new FileMemento
@@ -57,16 +61,15 @@ export class FileMemento implements Memento {
 
 	/**
 	 * Save data to the JSON file
+	 *
+	 * A write failure throws, so update() can report it and keep the change
+	 * pending for the next save.
 	 */
 	private saveToFile(): void {
-		try {
-			// Ensure directory exists
-			const dir = path.dirname(this.filePath)
-			ensureDirectoryExists(dir)
-			fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2))
-		} catch (error) {
-			console.warn(`Failed to save state to ${this.filePath}:`, error)
-		}
+		// Ensure directory exists
+		const dir = path.dirname(this.filePath)
+		ensureDirectoryExists(dir)
+		fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2))
 	}
 
 	/**
@@ -138,12 +141,29 @@ export class FileMemento implements Memento {
 			// other keys after this memento loaded, and a rewrite of that
 			// stale copy would revert them on disk.
 			this.loadFromFile()
+			// Re-apply changes from a save that failed earlier: they stay
+			// pending until a save succeeds, so a transient write failure
+			// cannot lose them.
+			for (const [pendingKey, pendingValue] of Object.entries(this.pendingWrites)) {
+				this.data[pendingKey] = pendingValue
+			}
+			for (const pendingKey of this.pendingDeletions) {
+				delete this.data[pendingKey]
+			}
+
 			if (value === undefined) {
 				delete this.data[key]
+				this.pendingDeletions.add(key)
+				delete this.pendingWrites[key]
 			} else {
 				this.data[key] = value
+				this.pendingWrites[key] = value
+				this.pendingDeletions.delete(key)
 			}
 			this.saveToFile()
+			// The save succeeded: nothing is pending anymore.
+			this.pendingWrites = {}
+			this.pendingDeletions.clear()
 		} finally {
 			if (releaseLock) {
 				try {
@@ -168,7 +188,17 @@ export class FileMemento implements Memento {
 	 * Clear all data from storage
 	 */
 	clear(): void {
+		// Track the wiped keys: if the save fails, the next update deletes
+		// them again from the stale disk copy. The wipe is not atomic and
+		// the save failure throws to the caller.
+		for (const key of Object.keys(this.data)) {
+			this.pendingDeletions.add(key)
+		}
 		this.data = {}
+		this.pendingWrites = {}
 		this.saveToFile()
+		// The save succeeded: the wipe landed, so nothing is pending
+		// anymore and a later writer's fresh keys are safe.
+		this.pendingDeletions.clear()
 	}
 }

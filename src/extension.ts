@@ -176,9 +176,16 @@ export async function activate(context: vscode.ExtensionContext) {
 	const defaultCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>("allowedCommands") || []
 
 	// Initialize global state if not already set. The update is awaited so
-	// a short-lived CLI host cannot exit before the write settles.
-	if (!context.globalState.get("allowedCommands")) {
-		await context.globalState.update("allowedCommands", defaultCommands)
+	// a short-lived CLI host cannot exit before the write settles. The
+	// read-only listing host skips it: listing modes leaves an absent
+	// setting absent. A failed init write is non-fatal: the next
+	// activation retries it.
+	if (!context.globalState.get("allowedCommands") && process.env.ROO_CLI_READ_ONLY_HOST !== "1") {
+		try {
+			await context.globalState.update("allowedCommands", defaultCommands)
+		} catch (error) {
+			console.error(`Failed to initialize allowedCommands global state:`, error)
+		}
 	}
 
 	const contextProxy = await ContextProxy.getInstance(context)

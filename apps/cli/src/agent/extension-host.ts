@@ -143,6 +143,7 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 	// Ephemeral storage.
 	private ephemeralStorageDir: string | null = null
 	private previousCliRuntimeEnv: string | undefined
+	private previousReadOnlyHostEnv: string | undefined
 
 	// ==========================================================================
 	// Managers - These do all the heavy lifting
@@ -185,6 +186,13 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 		// CLI-specific behavior without affecting VS Code desktop usage.
 		this.previousCliRuntimeEnv = process.env.ROO_CLI_RUNTIME
 		process.env.ROO_CLI_RUNTIME = "1"
+
+		// Signal the in-process extension that this host is read-only: startup
+		// state initialization must not write settings for a listing host.
+		this.previousReadOnlyHostEnv = process.env.ROO_CLI_READ_ONLY_HOST
+		if (options.persistSettings === false) {
+			process.env.ROO_CLI_READ_ONLY_HOST = "1"
+		}
 
 		// Enable file-based debug logging only when --debug is passed.
 		if (options.debug) {
@@ -621,6 +629,13 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 			delete process.env.ROO_CLI_RUNTIME
 		} else {
 			process.env.ROO_CLI_RUNTIME = this.previousCliRuntimeEnv
+		}
+
+		// Restore the read-only host marker for process hygiene in tests.
+		if (this.previousReadOnlyHostEnv === undefined) {
+			delete process.env.ROO_CLI_READ_ONLY_HOST
+		} else {
+			process.env.ROO_CLI_READ_ONLY_HOST = this.previousReadOnlyHostEnv
 		}
 	}
 }
