@@ -671,6 +671,12 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					callerBridge.dispose()
 				}
 				assertResponsesApiSuccess(response)
+				// A cancellation that lands while the response is in flight must not be reported as a
+				// completed prompt: the arrived answer is discarded and the abort contract is raised
+				// instead, which is what the Chat Completions branch below already does. The race
+				// cannot cover this window - it settles with whichever side lands first, and here the
+				// response won it - so the check has to sit after the await.
+				throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 				return response.output
 					.flatMap((item) =>
 						item.type === "message"

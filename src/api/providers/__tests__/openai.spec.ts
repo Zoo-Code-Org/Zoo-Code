@@ -3826,6 +3826,29 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 	})
 
+	it("raises the abort contract when the caller stops after a Responses answer is in hand", async () => {
+		const handler = new OpenAiHandler({ ...baseOptions, openAiStreamingEnabled: false })
+		const controller = new AbortController()
+		// The stop lands in the window between the SDK settling the request and the provider resuming
+		// with the answer: the race against the request signal has already latched the response, so
+		// only a check after the await keeps a stopped task from reporting this prompt as completed.
+		// The thenable settles the raced side synchronously and aborts in the same tick, which is how
+		// that window looks from the provider's side.
+		mockResponsesCreate.mockImplementationOnce(() => ({
+			then: (onFulfilled?: (value: unknown) => void) => {
+				onFulfilled?.({
+					status: "completed",
+					output: [{ type: "message", content: [{ type: "output_text", text: "answer" }] }],
+				})
+				controller.abort()
+			},
+		}))
+
+		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
+			name: "AbortError",
+		})
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+	})
 	it("settles the Responses deadline during an SDK retry wait while the caller stays live", async () => {
 		// The SDK sleeps between retries without observing the merged signal: the mock parks until
 		// released, so only the provider's race against the request signal can turn the expired
