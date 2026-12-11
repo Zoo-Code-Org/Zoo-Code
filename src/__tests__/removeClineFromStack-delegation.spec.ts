@@ -187,6 +187,10 @@ describe("ClineProvider failed history restoration cleanup", () => {
 			taskRegistry,
 			taskEventListeners,
 			log: vi.fn(),
+			taskHistoryStore: {
+				acquireSessionClaim: vi.fn().mockResolvedValue(undefined),
+				releaseSessionClaim: vi.fn().mockResolvedValue(undefined),
+			},
 		} as unknown as ClineProvider
 
 		await privateClineProvider.cleanupFailedHistoryTask.call(
