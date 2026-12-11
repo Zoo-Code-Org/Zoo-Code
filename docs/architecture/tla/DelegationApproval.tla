@@ -33,7 +33,10 @@
    `SameModeApprovalFollowsSubtasks` only. No new defect beyond issue 2906
    was found. The replay and `delegation.spec.ts` carry the claim about the
    code; this model carries the claim about the rule.
-   Ratchet: 0 covered, 0 added, 0 gap (first version). *)
+   Ratchet: 0 covered, 0 added, 1 gap (first version). Gap: the modeled
+   domain holds the current mode always, so it cannot express a caller that
+   omits the mode. The code treats an unknown current mode as cross-mode
+   (fail-closed), and `delegation.spec.ts` pins that polarity. *)
 EXTENDS Naturals
 
 CONSTANT Decision(_, _, _, _)

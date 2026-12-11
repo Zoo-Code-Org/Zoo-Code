@@ -66,6 +66,22 @@ describe("delegation auto-approval", () => {
 				expect(gated.decision).toBe("approve")
 			}
 		})
+
+		it("treats an omitted current mode as cross-mode (fail-closed)", async () => {
+			for (const modeSlug of ["code", undefined, ""]) {
+				const ungated = await checkAutoApproval({
+					state: { ...baseState, alwaysAllowSubtasks: true, alwaysAllowModeSwitch: false },
+					...newTaskAsk(modeSlug),
+				})
+				expect(ungated.decision).toBe("ask")
+			}
+
+			const gated = await checkAutoApproval({
+				state: { ...baseState, alwaysAllowSubtasks: true, alwaysAllowModeSwitch: true },
+				...newTaskAsk("code"),
+			})
+			expect(gated.decision).toBe("approve")
+		})
 	})
 
 	describe("same-mode delegation (SameModeApprovalFollowsSubtasks)", () => {
