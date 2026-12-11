@@ -466,6 +466,9 @@ importers:
       '@anthropic-ai/vertex-sdk':
         specifier: 0.22.0
         version: 0.22.0(zod@4.6.7)
+      '@aws-sdk/client-bedrock':
+        specifier: ^3.1162.0
+        version: 3.1162.0
       '@aws-sdk/client-bedrock-runtime':
         specifier: ^3.922.0
         version: 3.1162.0
@@ -1061,6 +1064,10 @@ packages:
 
   '@aws-sdk/client-bedrock-runtime@3.1162.0':
     resolution: {integrity: sha512-5JiQfVsvbQ4E/v7+E9dDF0VYp02OKdKceAJyBzK3H+Ia13ntMZFgD5YL/xpgNR2SuK89MxuwdU5ilAqiXbarKw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-bedrock@3.1162.0':
+    resolution: {integrity: sha512-NBaQh0+NtmMRIOnY5Ttoo0o7Uzwd2XY16iEcq1LdUL0vEVRG9iliz+9YPiEhhIBVB2O4l4VaJduozF/IQsClKA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.980.1':
@@ -9210,6 +9217,18 @@ snapshots:
       '@aws-sdk/eventstream-handler-node': 3.972.40
       '@aws-sdk/middleware-eventstream': 3.972.36
       '@aws-sdk/middleware-websocket': 3.972.64
+      '@aws-sdk/token-providers': 3.1162.0
+      '@aws-sdk/types': 3.975.0
+      '@smithy/core': 3.39.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-bedrock@3.1162.0':
+    dependencies:
+      '@aws-sdk/core': 3.980.1
+      '@aws-sdk/credential-provider-node': 3.972.94
       '@aws-sdk/token-providers': 3.1162.0
       '@aws-sdk/types': 3.975.0
       '@smithy/core': 3.39.0
