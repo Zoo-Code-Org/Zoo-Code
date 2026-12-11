@@ -3585,5 +3585,35 @@ describe("McpHub", () => {
 			expect(loggedText).toContain("references secret")
 			expect(loggedText).not.toContain(SECRET_VALUE)
 		})
+
+		it("fails with the not-initialized error when the hub has no secret storage", async () => {
+			await mockTransportAndClient()
+
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					mcpServers: {
+						tavily: {
+							type: "stdio",
+							command: "node",
+							args: ["tavily.js"],
+							env: { TAVILY_API_KEY: "${secret:TAVILY_API_KEY}" },
+						},
+					},
+				}),
+			)
+
+			// No secretStorage passed: the constructor leaves the field unset.
+			const hub = new McpHub(mockProvider as ClineProvider)
+			await hub.waitUntilReady()
+
+			const connection = hub.connections.find((conn) => conn.server.name === "tavily")
+			expect(connection).toBeUndefined()
+
+			const consoleCalls = (console.error as Mock).mock.calls
+			const initErrorCall = consoleCalls.find((call) =>
+				call.some((arg) => String(arg).includes("SecretStorageService not initialized")),
+			)
+			expect(initErrorCall).toBeDefined()
+		})
 	})
 })

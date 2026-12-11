@@ -26,7 +26,8 @@
 (* Findings: null result - the model holds under the fixed rules; the      *)
 (* sabotage runs are the evidence the checks bite.                         *)
 (* Replay: secretRefs.spec.ts pins the same sentences on the real code.    *)
-(* Review ratchet: 0 covered, 0 added, 0 gap (first version).              *)
+(* Review ratchet: 0 covered, 1 added (SpawnEnvType, from the cr-dry-run   *)
+(* dead-definition finding), 0 gap.                                        *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 
@@ -43,7 +44,6 @@ AnyToks == CfgToks \union ValToks
 
 ValSeqs == UNION {[1..n -> AnyToks] : n \in 0..MaxToks}
 CfgSeqs == UNION {[1..n -> CfgToks] : n \in 0..MaxToks}
-
 VARIABLES store, cfg
 
 TypeOK == store \in [Names -> {"absent"} \union Values] /\ cfg \in [Keys -> CfgSeqs]
@@ -108,6 +108,10 @@ SpawnedRefsResolved ==
             IN cfg[kk][i].k = "sec" =>
                 /\ t2.k = "val"
                 /\ t2.c = store[cfg[kk][i].n]
+
+\* A spawned env is a sequence of well-formed tokens: literals or values,
+\* never a raw sec token. Holds only for states that spawn.
+SpawnEnvType == SpawnType = "spawn" => SpawnEnv \in [Keys -> ValSeqs]
 
 \* F2: a missing ref blocks the spawn with a named error; no missing ref
 \* never blocks a spawn.
