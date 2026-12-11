@@ -12,7 +12,7 @@ describe("MCP attachment history round trip", () => {
 		const peer = new TaskHistoryStore(directory)
 		const restored = new TaskHistoryStore(directory)
 		try {
-			const selection = new McpToolSelection(["mcp--catalog--initial"])
+			const selection = new McpToolSelection(["mcp--catalog--initial"], async () => {})
 			const snapshot = () =>
 				taskMetadata({
 					taskId: "reset-task",
@@ -36,13 +36,17 @@ describe("MCP attachment history round trip", () => {
 			expect(saved?.attachedMcpToolNames).toBeUndefined()
 			expect(saved?.mcpToolSelectionEpoch).toBe(1)
 			const rank = vi.fn(async () => ["mcp--catalog--new"])
-			const resumed = new McpToolSelection(saved?.attachedMcpToolNames, rank, saved?.mcpToolSelectionEpoch)
+			const resumed = new McpToolSelection(
+				saved?.attachedMcpToolNames,
+				async () => {},
+				rank,
+				saved?.mcpToolSelectionEpoch,
+			)
 			await resumed.initialize(
 				["initial", "new"].map((toolName) => ({ serverName: "catalog", toolName, description: toolName })),
 				{ initialK: 1, searchTurns: 7 },
 				"new topic",
 				[],
-				async () => {},
 			)
 			expect(rank).toHaveBeenCalledTimes(1)
 			expect([...resumed.names]).toEqual(["mcp--catalog--new"])
@@ -77,22 +81,17 @@ describe("MCP attachment history round trip", () => {
 			const rank = vi.fn(async () => ["mcp--catalog--new"])
 			const selection = new McpToolSelection(
 				saved?.attachedMcpToolNames,
+				async () => {},
 				rank,
 				saved?.mcpToolSelectionEpoch,
 				saved?.mcpToolSelectionMessageIndex,
 			)
 			const scope = ["initial", "new"].map((toolName) => ({ serverName: "catalog", toolName, description: "" }))
 			const message = { role: "user" as const, content: "<user_message>search</user_message>" }
-			await selection.initialize(scope, { initialK: 1, searchTurns }, "search", [message], async () => {})
+			await selection.initialize(scope, { initialK: 1, searchTurns }, "search", [message])
 			expect(rank).not.toHaveBeenCalled()
 			expect([...selection.names]).toEqual(["mcp--catalog--initial"])
-			await selection.initialize(
-				scope,
-				{ initialK: 1, searchTurns },
-				"search",
-				[message, message],
-				async () => {},
-			)
+			await selection.initialize(scope, { initialK: 1, searchTurns }, "search", [message, message])
 			expect(rank).toHaveBeenCalledTimes(searchTurns === 1 ? 0 : 1)
 			expect([...selection.names]).toEqual(
 				searchTurns === 1 ? ["mcp--catalog--initial"] : ["mcp--catalog--initial", "mcp--catalog--new"],

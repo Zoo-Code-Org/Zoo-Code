@@ -47,8 +47,19 @@ async function replay(scenario: Scenario, trace: Action[], fault: Fault): Promis
 	const saves = new Map<Caller, () => void>()
 	const admitted = new Set(scenario.saved)
 	let failure: unknown
+	// The serialized selection saves for one caller at a time. Its current scope names that caller.
+	const persist = (): Promise<void> => {
+		const caller = selection["scope"] === scenario.scopes[0] ? 0 : 1
+		// Inject loss at commit; staging can repair a mutation made during ranking.
+		if (fault === "trim-saved") for (const name of scenario.saved ?? []) selection.names.delete(name)
+		const completion = new Promise<void>((resolve) => {
+			saves.set(caller, resolve)
+		})
+		return fault === "unawaited-save" ? Promise.resolve() : completion
+	}
 	const selection = new McpToolSelection(
 		scenario.saved,
+		persist,
 		(_query, scope) =>
 			new Promise((resolve) => {
 				assert.ok(scenario.scopes.includes(scope), "rank must use a caller's scope")
@@ -81,15 +92,7 @@ async function replay(scenario: Scenario, trace: Action[], fault: Fault): Promis
 					? Promise.resolve()
 					: fault === "shared-promise" && preceding
 						? preceding
-						: selection.initialize(scenario.scopes[caller], LIMITS, "search", [], () => {
-								// Inject loss at commit; staging can repair a mutation made during ranking.
-								if (fault === "trim-saved")
-									for (const name of scenario.saved ?? []) selection.names.delete(name)
-								const completion = new Promise<void>((resolve) => {
-									saves.set(caller, resolve)
-								})
-								return fault === "unawaited-save" ? Promise.resolve() : completion
-							})
+						: selection.initialize(scenario.scopes[caller], LIMITS, "search", [])
 			promises[caller] = promise
 			void promise.then(
 				() => {

@@ -13,7 +13,8 @@
 \* Failure 5: a reader of the stored searchTurns value gets a value that differs from the other readers.
 \* Invariant 5: SharedDefault. Each reader gets a valid stored value, 0 included, or else the shared default.
 \* Source: the stored mcp.dynamicLoad.searchTurns. Sinks: ClineProvider.getState, getStateToPostToWebview,
-\*   buildNativeToolsArrayWithRestrictions, and McpToolSelection.select. All use resolveMcpDynamicLoadSettings.
+\*   buildNativeToolsArrayWithRestrictions, and McpToolSelection.select. The first three use
+\*   resolveMcpDynamicLoadSettings. select uses the value from buildNativeToolsArrayWithRestrictions.
 \* Oracle: the schema. It rejects Unset and Invalid and accepts each natural number.
 \* Expect (Failure 5): a null result. FalsyDefault, a reader that replaces 0 with the default, violates SharedDefault.
 \* Oracle: the ranker returns relevant tools from scope, capped at k.
@@ -78,6 +79,58 @@
 \* Result: Fixed holds in 43 states. ToolOutputTurn fails TopicReachable in 40 states. The finding reproduces.
 \* Replay: the unfixed code skips the next user rank for 4 tool output shapes. A mention file block also hid the query.
 \* Fix: only text blocks that start with the tag count. Follow-up answers also arrive as tagged text blocks.
+\* Issue 579 adds mcp_load. Source: McpLoadTool.execute and McpToolSelection.load. Sink: the next tool build.
+\* Failure 6: after the window closes or the cap fills, the model cannot get a tool for the current topic.
+\* Invariant 6: LoadReachable. A load for the current topic attaches a tool for that topic.
+\* Decision: a load ignores the window and the cap. Before issue 578, every scoped tool was attached.
+\* So RollingCapped now limits supplements only. It is an action property.
+\* Oracle: the ranker ranks the whole scope for the load query, capped at SearchK.
+\* Load needs phase = "model_ready". McpToolSelection.load returns undefined until a build initializes it.
+\* Not modeled here: scope. The next build intersects the selection with the current scope.
+\*   McpLoadScope.tla checks that a load after an ungated build returns no hidden tool.
+\* Expect: LoadCapped and LoadWindowed fail LoadReachable in McpToolSelectionLoadMC. Other verdicts stay.
+\* Finding: the cap decision broke the RollingCapped state invariant. PrunedSinceCondense needed a load term.
+\* Result: Fixed holds in 91 states and window 1 in 78. All eight earlier faults fail their earlier properties.
+\* Replay: in production, a capped load fails 9 tests, a stale load 1, a moved cursor 12, and no queue 2.
+\* Property test: mcpToolSelection.spec.ts "mcp_load" checks LoadReachable for 4 sizes and 3 window positions.
+\* Cost: the 12-config gate for the three selection modules takes 10 seconds. Agent time was not measured.
+\* Review round 1: 1 covered, 0 added, 2 gap. Covered: a load after a condensation. The Load precondition
+\*   had it, and the code did not. Gap: telemetry names and result text are not state.
+\* Simplification expectation: null result. select uses the limits that build-tools resolved. So WindowRead
+\*   equals GateRead, and the readers drop from four to three. FalsyDefault must still fail SharedDefault.
+\* Basis: https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/ checks input once at the boundary.
+\* Not modeled: persist moves to the constructor. It is the same callback on each call, so no state changes.
+\* Result: null result. Fixed holds in 91 states, window 1 and load in 78. FalsyDefault and all faults fail.
+\* Replay: 407 focused tests pass. Without the load epoch guard, the resetDuringSave test fails.
+\* Manual test, task 01a22a0e: 1 added, 2 gap. Four mcp_load calls named jira_search_tickets and got none.
+\* Failure 7: a load returns only attached tools, so an unattached relevant tool never comes.
+\* Invariant 7: LoadAddsNew. If a relevant tool is not attached, a load attaches a new relevant tool.
+\* Added: the load oracle may rank any relevant tools first. LoadAttached ranks the whole scope, as the code did.
+\* Gap: an exact tool name in the query, and the name weight in Bm25Ranker. The spec treats the ranker as an oracle.
+\* Expect: LoadAttached fails LoadAddsNew. Fixed, LoadCapped and LoadWindowed keep their verdicts.
+\* Review PR 2777 round 2: 2 covered, 0 added, 5 gap. Expect: null result. All verdicts stay.
+\*   Covered: a repeated query attaches the next match (thread 4735067963). LoadAddsNew requires it.
+\*   Covered: a failed save (thread 4735067967). Each saveClineMessages writes the in-memory selection.
+\*   Gap: a word such as "search" names a tool (thread 4735067978). The spec treats the ranker as an oracle.
+\*   Gap: the doc ranking claim and three test assertions are not state (threads 4735067956,
+\*   4735067959, 4735067971 and 4735067953).
+\* Result: null result. All 13 verdicts stay. Without the identifier rule, 1 Bm25Ranker test fails.
+\* Review PR 2777 round 3: 0 covered, 1 added, 3 gap.
+\*   Added: a second load before condensation (thread 4735280401). One load could not check round 2's
+\*   repeated query, so that verdict was wrong. loads counts to MaxLoads. LoadCached skips a repeat load.
+\*   Gap: a qualified name such as mcp--slack--search or mcp__server__tool (threads 4735280407 and
+\*   4735280413). The spec treats the ranker as an oracle. Gap: the doc ranking claim (thread 4735280393).
+\* Expect: LoadCached fails LoadAddsNew on the second load. Fixed and the 13 earlier verdicts stay.
+\* Result: as expected. 15 of 15 verdicts hold. Fixed has 141 states, load 120 and window 1 125.
+\*   LoadCached uses SearchK = 1 and fails in 40 states. Fixed on that domain holds in 156.
+\* Replay: a cache for a repeated query fails 13 mcpToolSelection tests. The old ranker fails 3 tests.
+\* Cost: the 14-config gate takes 11 seconds. Agent time was not measured.
+\* Simplification expectation: null result. Task has three condensation paths and one Condense action.
+\*   Task.afterSummary keeps the reset in one place. load drops its empty-scope guard. The ranker
+\*   returns no tools for an empty scope, as LoadResults does. All 14 verdicts must stay.
+\* Basis: https://refactoring.guru/consolidate-duplicate-conditional-fragments moves code that each branch repeats.
+\* Result: null result. 14 of 14 verdicts stay. 2384 focused tests and 3 e2e tests pass.
+\* Replay: afterSummary without the reset fails 3 tests, for the manual and the emergency condense paths.
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -88,6 +141,8 @@ CONSTANTS
     SupplementalK,   \* max tools from supplemental ranking per turn
     SearchTurns,     \* user turns since the last condensation that still get a supplemental rank
     MaxAttached,     \* attach cap for supplemental ranks
+    SearchK,         \* max tools from one load
+    MaxLoads,        \* max loads between condensations. Two show a repeated query.
     MaxTurns,        \* max user turns to explore
     StoredValues,    \* stored searchTurns inputs. Negative numbers stand for rejected values.
     DefaultSearchTurns,
@@ -99,9 +154,10 @@ VARIABLES
     topic,           \* current user topic: "A" or "B"
     phase,           \* "idle" (not initialized) | "needs_supplement" | "model_ready"
     condensedTurn,   \* turn of the last condensation (0 = never)
-    toolTurns        \* tool outputs since the last condensation that the code counted as user turns
+    toolTurns,       \* tool outputs since the last condensation that the code counted as user turns
+    loads            \* loads since the last condensation
 
-vars == <<selection, turn, topic, phase, condensedTurn, toolTurns>>
+vars == <<selection, turn, topic, phase, condensedTurn, toolTurns, loads>>
 
 TypeOK ==
     /\ selection \subseteq Catalog
@@ -110,6 +166,7 @@ TypeOK ==
     /\ phase \in {"idle", "needs_supplement", "model_ready"}
     /\ condensedTurn \in 0..MaxTurns
     /\ toolTurns \in 0..MaxTurns
+    /\ loads \in 0..MaxLoads
 
 Max(a, b) == IF a > b THEN a ELSE b
 
@@ -126,11 +183,12 @@ RankQueryTools == IF Variant = "TaskTextRerank" THEN TopicA ELSE RelevantTools
 Resolve(v) == IF v < 0 THEN DefaultSearchTurns ELSE v
 
 \* Each reader gets the output of the reader before it. getState reads storage.
+\* McpToolSelection.select uses the gate value as it is. It does not resolve again.
 StateRead(v) == Resolve(v)
 WebviewRead(v) == Resolve(StateRead(v))
 GateRead(v) == Resolve(StateRead(v))
 WindowRead(v) ==
-    IF Variant = "FalsyDefault" /\ GateRead(v) = 0 THEN DefaultSearchTurns ELSE Resolve(GateRead(v))
+    IF Variant = "FalsyDefault" /\ GateRead(v) = 0 THEN DefaultSearchTurns ELSE GateRead(v)
 
 \* TLC and check.sh report a violation only for a state-level invariant, so it names a variable.
 SharedDefault ==
@@ -162,13 +220,14 @@ Init ==
     /\ phase = "idle"
     /\ condensedTurn = 0
     /\ toolTurns = 0
+    /\ loads = 0
 
 \* The initial ranking runs at task start and again after each condensation.
 InitialRank ==
     /\ phase = "idle"
     /\ selection' = RankedResult(Catalog, InitialK, RankQueryTools)
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns, loads>>
 
 UserMessage ==
     /\ phase = "model_ready"
@@ -176,7 +235,7 @@ UserMessage ==
     /\ turn' = turn + 1
     /\ \E t \in {"A", "B"} : topic' = t
     /\ phase' = "needs_supplement"
-    /\ UNCHANGED <<selection, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<selection, condensedTurn, toolTurns, loads>>
 
 \* A tool result holds the tag text, for example a file read. Only ToolOutputTurn counts it as a user turn.
 ToolOutput ==
@@ -185,14 +244,14 @@ ToolOutput ==
     /\ turn + toolTurns < MaxTurns
     /\ toolTurns' = toolTurns + 1
     /\ phase' = "needs_supplement"
-    /\ UNCHANGED <<selection, turn, topic, condensedTurn>>
+    /\ UNCHANGED <<selection, turn, topic, condensedTurn, loads>>
 
 \* Runs in buildNativeToolsArrayWithRestrictions before the model sees tools.
 SupplementalRank ==
     /\ phase = "needs_supplement"
     /\ selection' = selection \cup Supplement
     /\ phase' = "model_ready"
-    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns>>
+    /\ UNCHANGED <<turn, topic, condensedTurn, toolTurns, loads>>
 
 \* Condensation drops the selection. NoPrune leaves the selection as it is.
 \* attemptApiRequest condenses after the user message and before the tool build, so needs_supplement is allowed.
@@ -201,13 +260,38 @@ Condense ==
     /\ turn > condensedTurn
     /\ condensedTurn' = turn
     /\ toolTurns' = 0
+    /\ loads' = 0
     /\ IF Variant = "NoPrune"
        THEN UNCHANGED <<selection, phase>>
        ELSE /\ selection' = {}
             /\ phase' = "idle"
     /\ UNCHANGED <<turn, topic>>
 
-Next == InitialRank \/ UserMessage \/ ToolOutput \/ SupplementalRank \/ Condense
+\* LoadAttached ranks the whole scope, so attached tools can take every SearchK slot.
+LoadScope == IF Variant = "LoadAttached" THEN Catalog ELSE Catalog \ selection
+
+\* Oracle: the ranker can put any relevant tools of the scope first.
+LoadResults ==
+    LET relevant == LoadScope \cap RelevantTools
+        n == IF Cardinality(relevant) <= SearchK THEN Cardinality(relevant) ELSE SearchK
+    IN  {r \in SUBSET relevant : Cardinality(r) = n}
+
+\* LoadCached returns nothing for a repeat load, as an idempotency cache would.
+LoadResult(ranked) ==
+    CASE Variant = "LoadWindowed" /\ ~InWindow -> {}
+      [] Variant = "LoadCached" /\ loads > 0 -> {}
+      [] Variant = "LoadCapped" -> CapTo(ranked \ selection, MaxAttached - Cardinality(selection))
+      [] OTHER -> ranked
+
+\* The model calls mcp_load after a gated build. A load does not count as a user message.
+Load ==
+    /\ phase = "model_ready"
+    /\ loads < MaxLoads
+    /\ loads' = loads + 1
+    /\ \E ranked \in LoadResults : selection' = selection \cup LoadResult(ranked)
+    /\ UNCHANGED <<turn, topic, phase, condensedTurn, toolTurns>>
+
+Next == InitialRank \/ UserMessage \/ ToolOutput \/ SupplementalRank \/ Condense \/ Load
 
 Spec == Init /\ [][Next]_vars
 
@@ -215,9 +299,15 @@ TopicReachable ==
     (phase = "model_ready" /\ InWindow /\ SearchTurns > 1 /\ Cardinality(selection) < MaxAttached)
         => RelevantTools \cap selection # {}
 
-PrunedSinceCondense == Cardinality(selection) <= InitialK + SupplementalK * (turn - condensedTurn)
+PrunedSinceCondense ==
+    Cardinality(selection) <= InitialK + SupplementalK * (turn - condensedTurn) + SearchK * loads
 
-RollingCapped == Cardinality(selection) <= Max(InitialK, MaxAttached)
+\* A load can pass the cap. A supplement never grows the selection past it.
+RollingCapped == [][SupplementalRank => Cardinality(selection') <= Max(Cardinality(selection), MaxAttached)]_vars
+
+LoadReachable == [][Load => RelevantTools \cap selection' # {}]_vars
+
+LoadAddsNew == [][Load /\ RelevantTools \ selection # {} => (selection' \ selection) \cap RelevantTools # {}]_vars
 
 FrozenAfterWindow == [][phase = "needs_supplement" /\ ~InWindow => selection' \subseteq selection]_vars
 

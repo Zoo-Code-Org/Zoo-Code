@@ -12,6 +12,7 @@ import { getModeBySlug } from "../../../shared/modes"
 import type { Task } from "../../task/Task"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
 import { useMcpToolTool } from "../../tools/UseMcpToolTool"
+import { mcpLoadTool } from "../../tools/McpLoadTool"
 
 vi.mock("../../task/Task")
 vi.mock("../../../shared/modes", async (importOriginal) => {
@@ -192,6 +193,26 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 
 		expect(mockTask.recordToolUsage).toHaveBeenCalledTimes(1)
 		expect(mockTask.recordToolUsage).toHaveBeenCalledWith("read_file")
+	})
+
+	it("parses an mcp_load call, dispatches it, and records it as mcp_load", async () => {
+		const handle = vi.spyOn(mcpLoadTool, "handle").mockResolvedValue(undefined)
+		const parsed = NativeToolCallParser.parseToolCall({
+			id: "call_load",
+			name: "mcp_load",
+			arguments: JSON.stringify({ query: "send a slack message" }),
+		})
+		mockTask.assistantMessageContent = [{ ...parsed, id: "call_load" }]
+
+		await presentAssistantMessage(mockTask as unknown as Task, baseSnapshot)
+
+		expect(handle).toHaveBeenCalledExactlyOnceWith(
+			mockTask,
+			expect.objectContaining({ name: "mcp_load", nativeArgs: { query: "send a slack message" } }),
+			expect.anything(),
+		)
+		expect(mockTask.recordToolUsage).toHaveBeenCalledExactlyOnceWith("mcp_load")
+		handle.mockRestore()
 	})
 
 	it("records a valid dynamic mcp_ tool name as use_mcp_tool", async () => {
