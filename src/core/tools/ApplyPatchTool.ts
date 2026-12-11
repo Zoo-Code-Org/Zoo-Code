@@ -15,6 +15,7 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface ApplyPatchParams {
 	patch: string
@@ -344,6 +345,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			isOutsideWorkspace,
 		}
 
+		// A Move-to hunk writes the destination file too. Name it in the approval
+		// message, so the prompt and the pattern checks cover both files.
+		if (change.movePath) {
+			sharedMessageProps.movePath = getReadablePath(task.cwd, change.movePath)
+		}
+
 		const completeMessage = JSON.stringify({
 			...sharedMessageProps,
 			content: sanitizedDiff,
@@ -358,7 +365,17 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const fileTargets = change.movePath
+			? [resolveApprovalFileTarget(task.cwd, relPath), resolveApprovalFileTarget(task.cwd, change.movePath)]
+			: undefined
+
+		const didApprove = await askApproval(
+			"tool",
+			completeMessage,
+			undefined,
+			isWriteProtected,
+			fileTargets ? { fileTargets } : undefined,
+		)
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {

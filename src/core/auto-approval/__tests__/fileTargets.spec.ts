@@ -205,3 +205,26 @@ describe("read asks without file targets", () => {
 		).toEqual({ decision: "approve" })
 	})
 })
+
+// A Move-to update names the destination in the message, so a complete target
+// list covers both files and the decision judges each absolute path.
+describe("move-to update file targets", () => {
+	const message: ClineSayTool = { tool: "appliedDiff", path: "drafts/note.md", movePath: "src/app.ts" }
+	const state = { allowedWriteFiles: ["drafts/**", "src/**"] }
+
+	it("approves a complete target list whose every target is listed", async () => {
+		expect(await approval(message, state, [inside("drafts/note.md"), inside("src/app.ts")])).toEqual({
+			decision: "approve",
+		})
+	})
+
+	it("asks when the destination target is not listed", async () => {
+		expect(await approval(message, state, [inside("drafts/note.md"), inside("secret/app.ts")])).toEqual({
+			decision: "ask",
+		})
+	})
+
+	it("asks when a target list does not cover every named file", async () => {
+		expect(await approval(message, state, [inside("drafts/note.md")])).toEqual({ decision: "ask" })
+	})
+})

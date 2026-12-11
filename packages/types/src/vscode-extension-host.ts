@@ -965,6 +965,9 @@ export interface ClineSayTool {
 		| "updateTodoList"
 		| "skill"
 	path?: string
+	// Destination path of a move (apply_patch "*** Move to:"). The action writes
+	// this file too, so approval naming and pattern checks must cover it.
+	movePath?: string
 	// For readCommandOutput
 	readStart?: number
 	readEnd?: number
