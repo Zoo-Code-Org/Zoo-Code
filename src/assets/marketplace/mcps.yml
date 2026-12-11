@@ -803,6 +803,31 @@ items:
                 - name: Keenable API Key
                   key: KEENABLE_API_KEY
                   placeholder: your_keenable_api_key
+    - id: kin
+      name: Kin
+      description:
+          Kin lets the agent use the accounts of the user at GitHub, Notion, Linear and other services. The user can
+          connect two accounts of one service, for example a work GitHub account and a personal GitHub account. The
+          user sets a rule for each account and each action. The rule is Allow, Ask me or Block. Kin checks the rule on
+          its server when the action runs. An action with the Ask me rule waits for the approval of the user.
+      author: Kin Computing Inc.
+      authorUrl: https://kinlab.ai
+      url: https://kinlab.ai/docs/ai-apps/zoo-code
+      tags:
+          - accounts
+          - permissions
+          - approvals
+          - oauth
+          - github
+          - notion
+          - linear
+      content:
+          - name: Remote Server
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://app.kinlab.ai/mcp"
+                }
     - id: laravel-boost
       name: Laravel Boost
       description:
