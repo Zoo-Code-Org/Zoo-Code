@@ -769,25 +769,38 @@ export class McpHub {
 			})) as typeof config
 
 			if (configInjected.type === "stdio") {
-				// On Windows, wrap commands with cmd.exe to handle non-exe executables like npx.ps1
-				// This is necessary for node version managers (fnm, nvm-windows, volta) that implement
-				// commands as PowerShell scripts rather than executables.
-				// Note: This adds a small overhead as commands go through an additional shell layer.
-				const isWindows = process.platform === "win32"
-
-				// Check if command is already cmd.exe to avoid double-wrapping
-				const isAlreadyWrapped =
-					configInjected.command.toLowerCase() === "cmd.exe" || configInjected.command.toLowerCase() === "cmd"
-
-				const command = isWindows && !isAlreadyWrapped ? "cmd.exe" : configInjected.command
-				const args =
-					isWindows && !isAlreadyWrapped
-						? ["/c", configInjected.command, ...(configInjected.args || [])]
-						: configInjected.args
-
+				// Pass the configured command through unwrapped. On Windows the SDK's
+				// StdioClientTransport spawns through cross-spawn, which resolves the
+				// command first: a resolved .exe/.com spawns directly (spaces in the
+				// path and in arguments are safe), and everything else (npx shims,
+				// .cmd/.ps1 from node version managers) routes through cmd.exe as one
+				// escaped line with windowsVerbatimArguments. Do NOT pre-wrap with
+				// cmd.exe /c here: a pre-injected cmd.exe hides the real command from
+				// that classifier, so the raw line hits cmd.exe quote rules and a
+				// path with a space plus a spaced argument or a metacharacter (&)
+				// starts truncated ("C:\Program") and the server never connects. Bare
+				// names keep the shell route: an unresolved name goes to cmd.exe,
+				// which does the same cwd/PATH lookup the old wrap did; a name
+				// resolved on PATH spawns directly instead.
+				// Strip ONE surrounding double-quote pair from the command: users
+				// quoted spaced paths for the old cmd.exe /c wrap, but the raw
+				// name is what cross-spawn resolves, and a name carrying quote
+				// chars never resolves (the quotes would leak into the OS
+				// command; PR 2884 round-1 review). Surrounding whitespace is
+				// trimmed first so a trailing space cannot defeat the quote
+				// check; no resolvable executable name carries leading or
+				// trailing whitespace or quotes. The transport re-quotes what
+				// needs quoting.
+				const configuredCommand = configInjected.command.trim()
+				const command =
+					configuredCommand.length >= 2 &&
+					configuredCommand.startsWith('"') &&
+					configuredCommand.endsWith('"')
+						? configuredCommand.slice(1, -1)
+						: configuredCommand
 				transport = new StdioClientTransport({
 					command,
-					args,
+					args: configInjected.args,
 					cwd: configInjected.cwd,
 					env: {
 						...getDefaultEnvironment(),
