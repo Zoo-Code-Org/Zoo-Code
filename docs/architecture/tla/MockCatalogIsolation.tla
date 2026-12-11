@@ -22,7 +22,9 @@
 \* set, each of the four fetchers still issued its real request.
 \* Stance: a TLC pass checks the model, not the code. The unit and e2e
 \* suites are the code evidence.
-\* Ratchet: 0 covered, 0 added, 0 gap.
+\* Ratchet: 1 covered (CR 2917 round 2: a defined "false" flag is a
+\* product-run value, outside this TRUE-only domain; pinned by the unit
+\* spec "flag \"false\"" case), 0 added, 0 gap.
 \* Cost: three TLC runs take under five seconds. Agent work took minutes.
 \* The model checks the guard design, not the code. Tests replay the code.
 EXTENDS Naturals

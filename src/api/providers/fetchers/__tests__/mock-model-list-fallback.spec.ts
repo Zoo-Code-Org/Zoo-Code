@@ -66,4 +66,18 @@ describe("mock model list fallback", () => {
 			expect(vi.mocked(axios.get)).toHaveBeenCalled()
 		})
 	})
+
+	// The guard compares against the exact string "true". Pin that a defined
+	// "false" value keeps the real fetch, so a truthiness check cannot pass.
+	describe('flag "false" (a defined non-true value keeps the real fetch)', () => {
+		beforeEach(() => {
+			process.env[FLAG] = "false"
+		})
+
+		it.each(catalogFetchers)('$name issues its request when the flag is "false"', async ({ call }) => {
+			vi.mocked(axios.get).mockRejectedValueOnce(new Error("REAL-NETWORK-MISS"))
+			await call()
+			expect(vi.mocked(axios.get)).toHaveBeenCalled()
+		})
+	})
 })
