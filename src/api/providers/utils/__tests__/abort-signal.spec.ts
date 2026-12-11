@@ -1017,11 +1017,17 @@ describe("bridgeExternalAbortSignal", () => {
 		const requestController = new AbortController()
 		const hook = vitest.fn()
 		const bridge = bridgeExternalAbortSignal(external.signal, { controller: requestController, onAbort: hook })
+		const callerReason = new Error("stop button")
+		const externalReason = new Error("external stop")
 		// The caller's own stop is not the external signal: the hook follows the
 		// external abort and must still run once when that abort lands.
-		requestController.abort()
-		external.abort(new Error("caller stop"))
+		requestController.abort(callerReason)
+		external.abort(externalReason)
 		expect(hook).toHaveBeenCalledTimes(1)
+		// The hook receives the external reason. The request signal keeps the reason of
+		// the first abort, which was the caller's own stop.
+		expect(hook).toHaveBeenCalledWith(externalReason)
+		expect(requestController.signal.reason).toBe(callerReason)
 		expect(bridge.controller.signal.aborted).toBe(true)
 		bridge.dispose()
 	})

@@ -4,7 +4,8 @@
 \* dispose handle handed to the caller, and the per-request controller a provider
 \* keeps as its stop-button handle.
 \* Modeled: the two abort paths (already-aborted at call time, abort during the
-\* request), the detach performed by dispose, and one hook that may throw.
+\* request), the caller's own stop on the supplied controller before an external
+\* abort, the detach performed by dispose, and one hook that may throw.
 \* Oracle: the hook body. The reason value passes through the model unchanged;
 \* no provider code is copied here.
 \*
@@ -25,6 +26,9 @@
 \* (abort a client, cancel a token source) fires twice for one stop.
 \* Failure 5: dispose does not detach, so a later external abort still reaches this
 \* request after the caller cleaned up.
+\* Failure 6: the caller stops the supplied controller first, and the later external
+\* abort does not run the hook, so the provider side effect promised for that abort
+\* never happens.
 \*
 \* Invariant CallerHasDispose is the opposite of Failure 1: the call returns, so the
 \* caller holds dispose, whatever the hook did.
@@ -35,6 +39,8 @@
 \* Invariant HookAtMostOnce is the opposite of Failure 4.
 \* Invariant NoAbortAfterDispose is the opposite of Failure 5: once dispose ran, no
 \* later external abort reaches the request.
+\* Invariant ExternalAbortRunsHook is the opposite of Failure 6: when the listener was
+\* still attached as the external signal aborted, the hook ran at least once.
 \* Invariants NoHookWithoutExternal and ReturnedIsSupplied are the opposite of a
 \* broken controller-only branch: with no external signal the hook never runs and
 \* the caller's own controller comes back.
@@ -48,10 +54,13 @@
 \* DoubleRun runs the hook twice for one cancellation: HookAtMostOnce must fail.
 \* DetachSkipped returns a dispose that never removes the listener:
 \* NoAbortAfterDispose must fail.
+\* SkipAfterCallerAbort drops the notify when the controller is already aborted:
+\* ExternalAbortRunsHook must fail.
 \*
 \* FOUND (read off the raw TLC output, written after the run): the gate reports
 \* the first violated invariant and TLC stops there, so each row is that failure.
-\* Fixed violates none of the seven invariants over 48 distinct states.
+\* Fixed violates none of the eight invariants over 68 distinct states, and those
+\* states include the caller-abort action before the external abort.
 \* Unfixed violates CallerHasDispose on the already-aborted path with a throwing
 \* hook, over 22 states: the call does not return, so the caller never holds
 \* dispose. On the live path that same variant keeps dispose, which is the
@@ -61,19 +70,22 @@
 \* SwallowAbort violates AbortNotLost over 22 states: the hook runs first, its
 \* error is dropped, and the controller abort is dropped with it. Its config
 \* checks AbortNotLost alone, so the gate measures that one failure.
-\* DoubleRun violates HookAtMostOnce over 29 states; DetachSkipped violates
-\* NoAbortAfterDispose over 42 states. Both are injected, not found: the guarded
+\* DoubleRun violates HookAtMostOnce over 33 states; DetachSkipped violates
+\* NoAbortAfterDispose over 55 states. Both are injected, not found: the guarded
 \* model produced no behavior that runs the hook twice and no behavior that leaves
 \* the listener attached after dispose. That is a null result, recorded as data.
+\* SkipAfterCallerAbort violates ExternalAbortRunsHook over 54 states. It is
+\* injected, and it shows that the caller-abort ordering is measured: the guarded
+\* model runs the hook once after a caller-first abort.
 \* AbortNotLost holds in Fixed: with the guard, a hook error cannot swallow the abort.
 \*
-\* Invariant provenance, declared: the seven invariants were written from the four
+\* Invariant provenance, declared: the eight invariants were written from the four
 \* inline findings and the two failure paths, after the guard was implemented, not
 \* before. They state the failure, not the guard: only Variant selects the guard.
 \*
 \* Cost (caliber declared before the run and applied to the same run): wall clock is
-\* the start/stop stamps around the six java invocations: 5.698701717 s total, one
-\* invocation per config, six configs. States explored per config are printed above.
+\* the start/stop stamps around the seven java invocations: 6.352542464 s total, one
+\* invocation per config, seven configs. States explored per config are printed above.
 \* Host that ran the gate: WSL bash + WSL java (openjdk 21.0.13.1) + tlc2.TLC 2.19 of
 \* 08 August 2024 (rev 5a47802) from /mnt/c/tools/tla2tools.jar (2274532 bytes).
 \* Runner: check.sh AbortBridge, which ran on this host for the fix commit.
@@ -84,19 +96,20 @@
 \* paths), 4690260925 (record the request signal inside the hook), 4690260930
 \* (controller-only branch). Covered 4, added 0, gap 0: each finding maps to at
 \* least one invariant and one focused test in abort-signal.spec.ts.
-\* Round 3 flags (separate code review, not GitHub): reason passthrough is covered
-\* by a test; the caller-aborts-first interleaving is a gap, the model has no
-\* caller-abort action, and a test pins that the hook still runs once.
+\* Round 3 findings (separate code review and CodeRabbit): reason passthrough is
+\* covered by a test, and the JSDoc states the reason asymmetry. The
+\* caller-aborts-first interleaving is now modeled by CallerAbort, measured by
+\* ExternalAbortRunsHook, and pinned by a test that the hook still runs once.
 
 EXTENDS Naturals, TLC
 CONSTANT Variant
 VARIABLES scenario, supplied, hookOutcome, externalAborted, ctrlAborted,
           attached, returned, hookRan, hookSawAborted, returnedController,
-          disposeCalled, abortAfterDispose
+          disposeCalled, abortAfterDispose, attachedAtExternalAbort
 
 vars == <<scenario, supplied, hookOutcome, externalAborted, ctrlAborted,
               attached, returned, hookRan, hookSawAborted, returnedController,
-              disposeCalled, abortAfterDispose>>
+              disposeCalled, abortAfterDispose, attachedAtExternalAbort>>
 
 Scenarios == {"None", "Live", "PreAborted"}
 Supplied == {"Mine", "Provided"}
@@ -120,6 +133,7 @@ Init ==
     /\ returnedController = "None"
     /\ disposeCalled = FALSE
     /\ abortAfterDispose = FALSE
+    /\ attachedAtExternalAbort = FALSE
 
 \* The call itself. On the already-aborted path the code aborts the controller first
 \* and then runs the hook; the live path attaches a once-listener and returns at
@@ -133,23 +147,27 @@ CallBridge ==
               /\ ctrlAborted' = FALSE
               /\ hookRan' = 0
               /\ hookSawAborted' = FALSE
+              /\ attachedAtExternalAbort' = FALSE
         ELSE IF scenario = "PreAborted"
              THEN /\ IF HookEarly
                    THEN /\ attached' = FALSE
                         /\ hookRan' = hookRan + 1
                         /\ hookSawAborted' = ctrlAborted
+                        /\ attachedAtExternalAbort' = FALSE
                         /\ ctrlAborted' = (IF HookEscapes THEN ctrlAborted ELSE TRUE)
                         /\ returned' = (IF HookEscapes THEN FALSE ELSE TRUE)
                    ELSE /\ ctrlAborted' = TRUE
                         /\ attached' = FALSE
                         /\ hookRan' = hookRan + 1
                         /\ hookSawAborted' = TRUE
+                        /\ attachedAtExternalAbort' = FALSE
                         /\ returned' = (IF HookEscapes THEN FALSE ELSE TRUE)
              ELSE /\ returned' = TRUE
                    /\ attached' = TRUE
                    /\ ctrlAborted' = FALSE
                    /\ hookRan' = 0
                    /\ hookSawAborted' = FALSE
+                   /\ attachedAtExternalAbort' = FALSE
 
 \* The external signal aborts. A still-attached once-listener aborts the controller
 \* and runs the hook; after a real detach the same abort reaches nothing at all.
@@ -159,12 +177,25 @@ ExternalAbort ==
     /\ externalAborted' = TRUE
     /\ IF attached
         THEN /\ ctrlAborted' = TRUE
-              /\ hookRan' = hookRan + (IF Variant = "DoubleRun" THEN 2 ELSE 1)
+              /\ hookRan' = hookRan + (IF Variant = "DoubleRun" THEN 2 ELSE IF Variant = "SkipAfterCallerAbort" /\ ctrlAborted THEN 0 ELSE 1)
               /\ hookSawAborted' = (IF Variant = "NotifyFirst" THEN FALSE ELSE TRUE)
               /\ attached' = FALSE
               /\ abortAfterDispose' = disposeCalled
+              /\ attachedAtExternalAbort' = TRUE
         ELSE /\ UNCHANGED <<ctrlAborted, hookRan, hookSawAborted, attached>>
               /\ abortAfterDispose' = FALSE
+              /\ attachedAtExternalAbort' = FALSE
+
+\* The caller stops its own request through the controller it was handed, before
+\* any external abort. The bridge listens to the external signal only, so the hook
+\* does not run here, and a later external abort still runs it once.
+CallerAbort ==
+    /\ returned = TRUE
+    /\ ~ctrlAborted
+    /\ ctrlAborted' = TRUE
+    /\ UNCHANGED <<scenario, supplied, hookOutcome, externalAborted, attached,
+                    returned, hookRan, hookSawAborted, returnedController,
+                    disposeCalled, abortAfterDispose, attachedAtExternalAbort>>
 
 \* The caller ends the request and uses the handle it was handed.
 Dispose ==
@@ -186,7 +217,10 @@ ExternalAbortStable ==
 DisposeStable ==
     Dispose /\ UNCHANGED <<scenario, supplied, hookOutcome, externalAborted,
                      ctrlAborted, returned, hookRan, hookSawAborted,
-                     returnedController, abortAfterDispose>>
+                     returnedController, abortAfterDispose, attachedAtExternalAbort>>
+
+CallerAbortStable ==
+    CallerAbort
 
 \* Nothing. Once the caller disposed and no further abort arrives, nothing is left
 \* to do, so the model lets the behavior stop instead of reporting a dead end.
@@ -195,7 +229,7 @@ Nothing == UNCHANGED(vars)
 Next ==
     /\ IF returned = FALSE
         THEN CallBridgeStable
-        ELSE ExternalAbortStable \/ DisposeStable \/ Nothing
+        ELSE ExternalAbortStable \/ CallerAbortStable \/ DisposeStable \/ Nothing
 
 Spec == Init /\ [][Next]_vars
 
@@ -224,5 +258,9 @@ ReturnedIsSupplied ==
     IF returnedController = "None"
     THEN TRUE
     ELSE returnedController = supplied
+
+\* ExternalAbortRunsHook is the opposite of Failure 6: when the listener was still
+\* attached as the external signal aborted, the hook ran at least once.
+ExternalAbortRunsHook == ~attachedAtExternalAbort \/ hookRan >= 1
 
 ====

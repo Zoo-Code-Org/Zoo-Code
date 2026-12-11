@@ -114,11 +114,12 @@ export type AbortBridgeHooks = {
  * bug, not a cancellation mechanism - the bridge never lets it decide whether the
  * abort lands or whether the caller can clean up.
  *
- * The controller keeps the external signal's reason: the bridge passes it to
- * `controller.abort()`, so the request signal and the hook see the same value.
- * The hook runs once per external abort even when the caller already aborted
- * the controller itself: the hook follows the external abort, not the first
- * abort of the controller.
+ * When the external abort aborts the controller first, the bridge passes the
+ * external signal's reason to `controller.abort()`, so the request signal and the
+ * hook see the same value. If the caller aborted the supplied controller first,
+ * the request signal keeps the caller's reason and the hook receives the external
+ * reason instead. The hook still runs once per external abort: it follows the
+ * external abort, not the first abort of the controller.
  */
 export function bridgeExternalAbortSignal(
 	externalSignal?: AbortSignal,
