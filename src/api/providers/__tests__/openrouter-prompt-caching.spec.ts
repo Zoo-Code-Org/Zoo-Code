@@ -1,3 +1,5 @@
+import { Anthropic } from "@anthropic-ai/sdk"
+
 import { OpenRouterHandler } from "../openrouter"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
 
@@ -58,7 +60,7 @@ async function replay(
 		taskId?: string
 		models?: Record<string, unknown>
 		userText?: string
-		messages?: Array<{ role: "user" | "assistant"; content: string }>
+		messages?: Anthropic.Messages.MessageParam[]
 	} = {},
 ) {
 	mockGetModels.mockResolvedValue(options.models ?? {})
@@ -87,13 +89,13 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 	})
 
 	it.each(["deepseek/deepseek-r1-0528", "perplexity/sonar-reasoning"])(
-		"preserves the folded R1 user message for %s",
+		"keeps the folded R1 user message intact when caching is enabled for %s",
 		async (modelId) => {
 			// R1 format folds the system prompt into the first user message (DeepSeek
 			// recommends the user role over the system role). The Anthropic breaker
-			// replaces that message with a cached system message, which would drop
-			// the user text. The user-role message must survive with its folded
-			// system-prompt content, and the cached system marker must be present.
+			// must NOT run for R1 models: it overwrites messages[0] (the folded
+			// system prompt plus the first user turn), and a restore would either
+			// duplicate the system prompt or, with multimodal content, drop it.
 			const { body } = await replay(modelId, {
 				models: {
 					[modelId]: {
@@ -109,16 +111,58 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 			})
 
 			const messages = body.messages as Array<Record<string, unknown>>
-			expect(messages).toHaveLength(2)
-			const systemMessage = messages[0]
-			expect(systemMessage.role).toBe("system")
-			expect(JSON.stringify(systemMessage)).toContain("cache_control")
-			const userMessage = messages[1]
-			expect(userMessage.role).toBe("user")
-			// The folded R1 user message keeps the system prompt plus the user text.
-			const serialized = JSON.stringify(userMessage)
+			expect(messages).toHaveLength(1)
+			expect(messages[0].role).toBe("user")
+			// The folded user message keeps the system prompt plus the user text,
+			// each exactly once. R1 conversion folds with a single "\n".
+			expect(messages[0].content).toBe("system prompt\nfix login")
+			expect(JSON.stringify(messages[0].content).match(/system prompt/g)).toHaveLength(1)
+		},
+	)
+
+	it.each(["deepseek/deepseek-r1-0528", "perplexity/sonar-reasoning"])(
+		"does not drop the folded R1 user turn for %s when it has multimodal content",
+		async (modelId) => {
+			// With an image, R1 content is a part array, not a string. The breaker
+			// previously lost it; skipping the breaker for R1 keeps both the folded
+			// system prompt and the image turn in place.
+			const { body } = await replay(modelId, {
+				models: {
+					[modelId]: {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						supportsPromptCache: true,
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
+				},
+				messages: [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "fix login" },
+							{
+								type: "image",
+								source: {
+									type: "base64",
+									media_type: "image/png",
+									data: "iVBORw0KGgo=",
+								},
+							},
+						],
+					},
+				],
+			})
+
+			const messages = body.messages as Array<Record<string, unknown>>
+			expect(messages).toHaveLength(1)
+			expect(messages[0].role).toBe("user")
+			expect(Array.isArray(messages[0].content)).toBe(true)
+			const serialized = JSON.stringify(messages[0])
 			expect(serialized).toContain("system prompt")
 			expect(serialized).toContain("fix login")
+			expect(serialized).toContain("image_url")
 		},
 	)
 
@@ -210,10 +254,12 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		])
 	})
 
-	it("preserves multiple user turns in R1 format with caching", async () => {
-		// Regression test: ensure R1 message restoration doesn't overwrite later user turns.
-		// With history [user "first", assistant "answer", user "latest"], the cache breaker
-		// must not drop the "latest" user message.
+	it("preserves the full conversation in R1 format with caching", async () => {
+		// Regression test: with the Anthropic breaker skipped for R1 models, the
+		// full history must survive R1 conversion untouched. With history
+		// [user "first", assistant "answer", user "latest"], no message may be
+		// dropped, duplicated, or reordered, and the folded first user message
+		// must keep the system prompt exactly once.
 		const { body } = await replay("deepseek/deepseek-r1-0528", {
 			models: {
 				"deepseek/deepseek-r1-0528": {
@@ -233,29 +279,26 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		})
 
 		const messages = body.messages as Array<Record<string, unknown>>
-		// Assert the complete ordered message array: cached system, folded first user,
-		// assistant "answer", and user "latest" — verifies no conversation history is dropped.
-		expect(messages.length).toBe(4)
+		// Assert the complete ordered message array: folded first user,
+		// assistant "answer", and user "latest" — no conversation history is
+		// dropped and no cached system message is injected.
+		expect(messages.length).toBe(3)
 
-		// 1. Cached system message
-		const systemMessage = messages[0]
-		expect(systemMessage.role).toBe("system")
-		expect(JSON.stringify(systemMessage)).toContain("cache_control")
-
-		// 2. Folded first user message (contains system prompt + "first")
-		const foldedFirstUser = messages[1]
+		// 1. Folded first user message (contains system prompt + "first")
+		const foldedFirstUser = messages[0]
 		expect(foldedFirstUser.role).toBe("user")
-		const firstUserContent = JSON.stringify(foldedFirstUser)
-		expect(firstUserContent).toContain("system prompt")
-		expect(firstUserContent).toContain("first")
+		expect(foldedFirstUser.content).toBe("system prompt\nfirst")
+		const serialized = JSON.stringify(messages)
+		expect(serialized.match(/system prompt/g)).toHaveLength(1)
+		expect(serialized).not.toContain("cache_control")
 
-		// 3. Assistant message
-		const assistantMsg = messages[2]
+		// 2. Assistant message
+		const assistantMsg = messages[1]
 		expect(assistantMsg.role).toBe("assistant")
 		expect(JSON.stringify(assistantMsg)).toContain("answer")
 
-		// 4. Latest user message
-		const latestUser = messages[3]
+		// 3. Latest user message
+		const latestUser = messages[2]
 		expect(latestUser.role).toBe("user")
 		expect(JSON.stringify(latestUser)).toContain("latest")
 	})

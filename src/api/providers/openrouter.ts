@@ -269,14 +269,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		// DeepSeek highly recommends using user instead of system role.
 		const isR1 = modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning"
-		let r1UserMessage: OpenAI.Chat.ChatCompletionMessageParam | undefined
 		if (isR1) {
 			// R1 format folds the system prompt into the first user message.
-			const r1Messages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
-			if (r1Messages[0]?.role === "user" && typeof r1Messages[0].content === "string") {
-				r1UserMessage = { ...r1Messages[0] }
-			}
-			openAiMessages = r1Messages
+			openAiMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
 		}
 
 		// Process reasoning_details when switching models to Gemini.
@@ -342,20 +337,14 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				// Gemini markers keep their default TTL: ADR-0006 scopes the knob to
 				// Anthropic-shaped markers only, and Gemini has no 1h class.
 				addGeminiCacheBreakpoints(systemPrompt, openAiMessages)
-			} else {
+			} else if (!isR1) {
 				// Capability comes from the resolved ModelInfo, never from the id.
+				// R1 is excluded: the Anthropic breaker overwrites messages[0],
+				// which holds the folded system prompt plus the first user turn,
+				// and restoring it re-inserts the system prompt twice (or drops
+				// both when the first user content is a multimodal array).
+				// DeepSeek-recommended user-role folding stays untouched.
 				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
-				// R1 format folds the system prompt into the first user message, so
-				// the Anthropic breaker above replaced that message with a cached
-				// system message and dropped the user text. Restore the user-role
-				// message after the system message, keeping the DeepSeek-recommended
-				// user role and the folded content intact (#2909 review).
-				if (r1UserMessage) {
-					// The cache breaker replaced the original user message at index 0 with a system message.
-					// Insert the saved R1 user message at index 1 to preserve both the cached system marker
-					// and the folded user content.
-					openAiMessages.splice(1, 0, r1UserMessage)
-				}
 			}
 		}
 
