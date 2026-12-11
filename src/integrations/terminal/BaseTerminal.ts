@@ -39,6 +39,15 @@ export abstract class BaseTerminal implements RooTerminal {
 
 	abstract isClosed(): boolean
 
+	/**
+	 * True when this terminal can no longer run shell-integrated commands.
+	 * Execa terminals run each command in a fresh process, so there is
+	 * nothing to lose; the VS Code terminal overrides this.
+	 */
+	public hasLostShellIntegration(): boolean {
+		return false
+	}
+
 	abstract runCommand(command: string, callbacks: RooTerminalCallbacks): RooTerminalProcessResultPromise
 
 	/**
