@@ -75,6 +75,8 @@ export interface SingleCompletionHandler {
 }
 
 export interface ApiHandlerCreateMessageMetadata {
+	/** Positive per-request SDK deadline override, in milliseconds. */
+	timeoutMs?: number
 	/**
 	 * Task ID used for tracking and provider-specific features:
 	 * - Roo: Sent as X-Roo-Task-ID header
@@ -141,6 +143,9 @@ export interface ModelCacheScope {
 }
 
 export interface ApiHandler {
+	/** Drain interrupted streams before history captures signatures that can arrive in later chunks. */
+	readonly requiresThoughtSignatureDrain?: boolean
+
 	createMessage(
 		systemPrompt: string,
 		messages: Anthropic.Messages.MessageParam[],

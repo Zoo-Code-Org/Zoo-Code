@@ -60,6 +60,8 @@ Each task slot can also hold one of two pending `create_subtask` actions. A `sta
 
 Production completion also accepts a recovery-compatible `active` parent that still awaits the returning child, then clears the stale pointers. Normal model transitions never create that intermediate state, so it is covered by a focused reducer test rather than admitted as a generally valid reachable state.
 
+Before parent message writes, `reopenParentFromDelegation` calls the pure `completeDelegatedChild` reducer to validate the current pair. It calls the reducer again during the atomic lifecycle update. A child that is delegated to a grandchild or already completed must leave parent messages unchanged. The representative lifecycle scenario checks nested-child rejection without mutation. `SubtaskReturn.tla` models this eligibility check and an approval gap; the provider integration tests check accepted and rejected child statuses and replay the restored-child retry. This does not close `LIFE-GAP-006`: later write failures and concurrent changes after preflight still need a commit protocol.
+
 ## Shared-store concurrency model
 
 The same `pnpm lifecycle:model-check` command also runs a second bounded explorer over two `TaskHistoryStore` hosts. It imports the production `computeHistoryDelta` and `mergeHistoryDelta` functions, so its semantics match the store rather than assuming coherent caches or transactional pair writes:
@@ -167,9 +169,11 @@ The production-backed lifecycle checker already models the current serial owners
 - delegated parent reopen success or failure after durable child history; and
 - emitting completion.
 
+The model cancel event also represents a failed stream that cancels only its current persistence generation. The task can recover with a new turn.
+
 The model abstracts restart visibility as the `durable` history phase. It allows an already-started write to finish after cancellation because the filesystem operation itself is not cancellable, but it forbids starting a retry write or emitting completion after cancellation. The retry bound is two write starts (the initial attempt plus one retry), which is sufficient to cover the ordering and cancellation state classes without mirroring the production retry count.
 
-Seven semantic landmarks keep the intended positive and negative paths reachable: delayed completion remains pending, failed completion remains pending, exhausted retries settle without completion, cancellation can win after retry delay but before persistence, delegated reopen failure emits no delegated completion, and both standalone and delegated tasks can complete after durable history. The checker explores all reachable states through depth 10 and fails rather than reporting a truncated pass if an unseen successor remains.
+Eight semantic landmarks keep the intended positive and negative paths reachable: a failed delegated turn cancels its persistence wait without completing or reopening its parent, delayed completion remains pending, failed completion remains pending, exhausted retries settle without completion, cancellation can win after retry delay but before persistence, delegated reopen failure emits no delegated completion, and both standalone and delegated tasks can complete after durable history. The checker explores all reachable states through depth 10 and fails rather than reporting a truncated pass if an unseen successor remains.
 
 ## Invariants
 
