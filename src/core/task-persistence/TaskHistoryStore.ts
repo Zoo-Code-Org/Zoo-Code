@@ -23,7 +23,9 @@ export { DeltaRejectedError } from "./taskStoreConcurrency"
  * `<tasks>/_sessions/<taskId>.json` so other extension hosts sharing the same
  * storage can read it during startup reconciliation (#2918). Liveness is the
  * writing process: a claim from a dead pid reads as absent, so a crash
- * self-heals without a heartbeat.
+ * self-heals without a heartbeat. Writes commit through safeWriteJson's
+ * single atomic rename, so a reader never sees a torn claim. A claim that
+ * does not parse, or names another task, reads as absent too.
  */
 interface SessionClaim {
 	version: 1
@@ -958,6 +960,7 @@ export class TaskHistoryStore {
 		return false
 	}
 
+	/** A claim that does not parse, or names another task, reads as absent. */
 	private parseSessionClaim(raw: string, taskId: string): SessionClaim | null {
 		try {
 			const parsed = JSON.parse(raw) as SessionClaim
