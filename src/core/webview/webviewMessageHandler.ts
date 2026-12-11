@@ -2774,11 +2774,13 @@ export const webviewMessageHandler = async (
 		case "refreshCustomTools": {
 			try {
 				const toolDirs = getRooDirectoriesForCwd(getCurrentCwd()).map((dir) => path.join(dir, "tools"))
-				await customToolRegistry.loadFromDirectories(toolDirs)
+				const { failed } = await customToolRegistry.loadFromDirectories(toolDirs)
 
 				await provider.postMessageToWebview({
 					type: "customToolsResult",
 					tools: customToolRegistry.getAllSerialized(),
+					error:
+						failed.length > 0 ? failed.map(({ file, error }) => `${file}: ${error}`).join("\n") : undefined,
 				})
 			} catch (error) {
 				await provider.postMessageToWebview({

@@ -144,8 +144,15 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 
 	if (experiments?.customTools) {
 		const toolDirs = getRooDirectoriesForCwd(cwd).map((dir) => path.join(dir, "tools"))
-		await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
+		const { failed } = await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
 		const customTools = customToolRegistry.getAllSerialized()
+		if (failed.length > 0) {
+			await provider.postMessageToWebview({
+				type: "customToolsResult",
+				tools: customTools,
+				error: failed.map(({ file, error }) => `${file}: ${error}`).join("\n"),
+			})
+		}
 
 		if (customTools.length > 0) {
 			nativeCustomTools = customTools.map(formatNative)
