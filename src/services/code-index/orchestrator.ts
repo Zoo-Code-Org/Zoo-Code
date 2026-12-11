@@ -158,6 +158,16 @@ export class CodeIndexOrchestrator {
 					return
 				}
 
+				// Persist the hash cache now: a shutdown before the debounced save
+				// would lose the scan's result and re-embed unchanged code (#2401).
+				await this.cacheManager.flush()
+				// A stop during the flush must not bring the watcher back up.
+				if (signal.aborted) {
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
+
 				await this._startWatcher()
 
 				// Mark indexing as complete after successful incremental scan
@@ -167,6 +177,16 @@ export class CodeIndexOrchestrator {
 			} else {
 				if (!(await this.scanExecutor.runFullScan(signal))) {
 					await this.cacheManager.flush()
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
+
+				// Persist the hash cache now: a shutdown before the debounced save
+				// would lose the scan's result and re-embed unchanged code (#2401).
+				await this.cacheManager.flush()
+				// A stop during the flush must not bring the watcher back up.
+				if (signal.aborted) {
 					this.stopWatcher()
 					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
 					return
