@@ -4932,6 +4932,44 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	test("getStateToPostToWebview sends the MCP tool status of the current task, or null", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toBeNull()
+
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const task = new Task(defaultTaskOptions)
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(Object.assign(task, { mcpToolStatus: { value: status } }))
+
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
+	})
+
+	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const { kimiCodeOAuthManager } = await import("../../../integrations/kimi-code/oauth")
+		let releaseAuth!: (authenticated: boolean) => void
+		const auth = vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockReturnValue(
+			new Promise((resolve) => {
+				releaseAuth = resolve
+			}),
+		)
+		let settled = false
+		const posted = provider.getStateToPostToWebview().finally(() => {
+			settled = true
+		})
+
+		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
+		expect(settled).toBe(false)
+		task.mcpToolStatus.value = status
+		releaseAuth(false)
+
+		expect((await posted).mcpToolStatus).toEqual(status)
+	})
+
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
