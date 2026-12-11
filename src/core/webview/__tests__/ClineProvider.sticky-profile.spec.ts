@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest run core/webview/__tests__/ClineProvider.sticky-profile.spec.ts
 
@@ -5,6 +6,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
+import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
@@ -47,6 +49,9 @@ vi.mock("vscode", () => ({
 		onDidCloseTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
 	},
 	env: {
+		get machineId() {
+			return "test-machine-id"
+		},
 		uriScheme: "vscode",
 		language: "en",
 		appName: "Visual Studio Code",
@@ -194,20 +199,26 @@ vi.mock("../../../utils/storage", async (importOriginal) => {
 	}
 })
 
-vi.mock("@roo-code/telemetry", () => ({
-	TelemetryService: {
-		hasInstance: vi.fn().mockReturnValue(true),
-		createInstance: vi.fn(),
-		get instance() {
-			return {
-				trackEvent: vi.fn(),
-				trackError: vi.fn(),
-				setProvider: vi.fn(),
-				captureModeSwitch: vi.fn(),
-			}
+vi.mock("@roo-code/telemetry", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@roo-code/telemetry")>()
+	return {
+		// Keep the real hashDistinctId: getStateToPostToWebview hashes the machine ID
+		// before posting it to the webview (issue #830).
+		...actual,
+		TelemetryService: {
+			hasInstance: vi.fn().mockReturnValue(true),
+			createInstance: vi.fn(),
+			get instance() {
+				return {
+					trackEvent: vi.fn(),
+					trackError: vi.fn(),
+					setProvider: vi.fn(),
+					captureModeSwitch: vi.fn(),
+				}
+			},
 		},
-	},
-}))
+	}
+})
 
 describe("ClineProvider - Sticky Provider Profile", () => {
 	let provider: ClineProvider
@@ -331,6 +342,23 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		}
 	})
 
+	it("posts only the hashed identity for generated machine IDs", async () => {
+		const ids = [
+			"",
+			"someValue.machineId",
+			"01234567-89ab-cdef-0123-456789abcdef",
+			"机器-id",
+			...Array.from({ length: 32 }, (_, i) => "device-" + i.toString(16).repeat(i + 1)),
+		]
+		for (const raw of ids) {
+			vi.spyOn(vscode.env, "machineId", "get").mockReturnValue(raw)
+			const state = await provider.getStateToPostToWebview()
+			const expected = createHash("sha256").update(`zoo-code-telemetry-distinct-id-v1:${raw}`).digest("hex")
+			expect(state.machineId).toBe(expected)
+			expect(state.machineId).not.toBe(raw)
+		}
+	})
+
 	describe("activateProviderProfile", () => {
 		beforeEach(async () => {
 			await provider.resolveWebviewView(mockWebviewView)
@@ -394,6 +422,73 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Verify task's setTaskApiConfigName was called
 			expect(mockTask.setTaskApiConfigName).toHaveBeenCalledWith("new-profile")
 		})
+
+		it.each([
+			{ expectedCurrentTaskId: "test-task-id", applies: true },
+			{ expectedCurrentTaskId: "other-task-id", applies: false },
+		])(
+			"expectedCurrentTaskId $expectedCurrentTaskId rebuilds and sticky-writes the current task: $applies",
+			async ({ expectedCurrentTaskId, applies }) => {
+				const currentTask = {
+					taskId: "test-task-id",
+					setTaskApiConfigName: vi.fn<(name: string) => void>(),
+					updateApiConfiguration: vi.fn<(settings: unknown) => void>(),
+					emit: vi.fn(),
+				}
+				// Supplies only the members that profile activation touches on the current task.
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(currentTask as unknown as Task)
+				await provider.taskHistoryStore.upsert({
+					id: currentTask.taskId,
+					ts: Date.now(),
+					task: "Test task",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+				})
+				const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "new-profile",
+					id: "new-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+				})
+
+				await provider.activateProviderProfile({ name: "new-profile" }, { expectedCurrentTaskId })
+
+				expect(currentTask.updateApiConfiguration).toHaveBeenCalledTimes(applies ? 1 : 0)
+				expect(currentTask.setTaskApiConfigName).toHaveBeenCalledTimes(applies ? 1 : 0)
+				const stickyWrite = expect.objectContaining({ id: currentTask.taskId, apiConfigName: "new-profile" })
+				if (applies) {
+					expect(updateTaskHistorySpy).toHaveBeenCalledWith(stickyWrite)
+				} else {
+					expect(updateTaskHistorySpy).not.toHaveBeenCalled()
+				}
+			},
+		)
+
+		it.each([true, false])(
+			"writes the mode default only when persistModeConfig is %s",
+			async (persistModeConfig) => {
+				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+					name: "new-profile",
+					id: "new-profile-id",
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				const setModeConfigSpy = vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue()
+				await provider.contextProxy.setValue("mode", "architect")
+
+				await provider.activateProviderProfile(
+					{ name: "new-profile" },
+					{ persistModeConfig, expectedCurrentTaskId: "test-task-id" },
+				)
+
+				if (persistModeConfig) {
+					expect(setModeConfigSpy).toHaveBeenCalledExactlyOnceWith("architect", "new-profile-id")
+				} else {
+					expect(setModeConfigSpy).not.toHaveBeenCalled()
+				}
+			},
+		)
 
 		it("should update task's taskApiConfigName property when switching profiles", async () => {
 			// Create a mock task with initial profile
@@ -531,7 +626,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "saved-profile" },
-				{ persistModeConfig: false, persistTaskHistory: false },
+				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: historyItem.id },
 			)
 		})
 
@@ -628,6 +723,40 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			await provider.createTaskWithHistoryItem(historyItem)
 
 			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
+		})
+
+		it("restores the mode-based profile without persisting it as a mode default or touching another task", async () => {
+			provider["initialModeConfigIds"] = Promise.resolve({ code: "mode-config-id" })
+			await provider.resolveWebviewView(mockWebviewView)
+			const historyItem: HistoryItem = {
+				id: "test-task-id",
+				number: 1,
+				ts: Date.now(),
+				task: "Test task",
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+				mode: "code",
+			}
+			const activateProviderProfileSpy = vi
+				.spyOn(provider, "activateProviderProfile")
+				.mockResolvedValue(undefined)
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "mode-profile", id: "mode-config-id", apiProvider: providerIdentifiers.anthropic },
+			])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "mode-profile",
+				id: "mode-config-id",
+				apiProvider: providerIdentifiers.anthropic,
+			})
+
+			await provider.createTaskWithHistoryItem(historyItem)
+
+			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
+				{ name: "mode-profile" },
+				{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+			)
 		})
 
 		it("should use current profile if history item has no saved apiConfigName", async () => {

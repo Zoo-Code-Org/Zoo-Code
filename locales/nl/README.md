@@ -47,11 +47,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in v3.94.0
+## Nieuw in Zoo Code v3.100.0
 
-- ✨ **Bredere model- en providerondersteuning:** Gebruik Claude Haiku 5.5 via Anthropic, stuur afbeeldingen naar compatibele VS Code LM-modellen, pas de temperatuur aan voor OpenCode Go Responses-modellen en annuleer verzoeken netjes bij meer providers.
-- 🔐 **Flexibeler MCP OAuth:** Configureer statische OAuth-clientinstellingen, gebruik aangepaste callback-paden, ontdek authenticatiedetails uit `WWW-Authenticate` en zie callback-fouten voordat je het opnieuw probeert.
-- 🧭 **Vloeiendere chats en lange sessies:** Hernoem taken in de geschiedenis, sleep bestanden in de chat zonder Shift ingedrukt te houden, verminder het geheugen dat tijdens lange sessies wordt vastgehouden en houd subtaaklinks en vervangen webviews stabiel.
+- 💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.
+- 🔌 Modellen en providers: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Amazon Ergo 1.0 is toegevoegd aan Bedrock.
+- 🛠️ Oplossingen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen. Het contextvensterveld blijft bewerkbaar na wissen.
 
 ## Wat kan Zoo Code voor JOU doen?
 

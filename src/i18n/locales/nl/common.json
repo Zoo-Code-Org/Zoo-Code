@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Weet je zeker dat je alle status en geheime opslag in de extensie wilt resetten? Dit kan niet ongedaan worden gemaakt.",
-		"delete_config_profile": "Weet je zeker dat je dit configuratieprofiel wilt verwijderen?"
+		"delete_config_profile": "Weet je zeker dat je dit configuratieprofiel wilt verwijderen?",
+		"requesty_deep_link": "Requesty-referenties vanuit een externe link activeren?",
+		"requesty_deep_link_detail": "Dit vervangt de actieve provider. Toekomstige verzoeken kunnen je gespreks- en werkruimte-inhoud verzenden naar:\n{{url}}\n\nGa alleen verder als je deze referenties hebt aangevraagd en deze bestemming vertrouwt."
 	},
 	"errors": {
 		"invalid_data_uri": "Ongeldig data-URI-formaat",
@@ -17,6 +19,9 @@
 		"could_not_open_file_generic": "Kon bestand niet openen!",
 		"checkpoint_timeout": "Time-out bij het herstellen van checkpoint.",
 		"checkpoint_failed": "Herstellen van checkpoint mislukt.",
+		"checkpoint_restore_failed": "Fout bij het herstellen van checkpoint: {{error}}",
+		"checkpoint_missing": "Checkpoint {{commitHash}} kan niet worden hersteld: dit checkpoint bestaat niet meer in de checkpoint-repository. Er zijn geen bestanden gewijzigd.",
+		"checkpoint_invalid_hash": "Checkpoint kan niet worden hersteld of vergeleken: de verwijzing is geen geldig checkpoint van deze taak. Er zijn geen bestanden gewijzigd.",
 		"git_not_installed": "Git is vereist voor de checkpoint-functie. Installeer Git om checkpoints in te schakelen.",
 		"checkpoint_no_first": "Geen eerste checkpoint om mee te vergelijken.",
 		"checkpoint_no_previous": "Geen vorig checkpoint om mee te vergelijken.",
@@ -47,6 +52,8 @@
 		"mistake_limit_guidance": "Dit kan duiden op een fout in het denkproces van het model of het onvermogen om een tool correct te gebruiken, wat kan worden verminderd met gebruikersbegeleiding (bijv. \"Probeer de taak op te delen in kleinere stappen\").",
 		"violated_organization_allowlist": "Taak uitvoeren mislukt: het huidige profiel is niet compatibel met de instellingen van uw organisatie",
 		"condense_failed": "Comprimeren van context mislukt",
+		"condense_failed_with_reason": "Comprimeren van context mislukt: {{reason}}",
+		"condense_task_unavailable": "De geselecteerde taak is niet meer beschikbaar",
 		"condense_not_enough_messages": "Niet genoeg berichten om context te comprimeren",
 		"condensed_recently": "Context is recent gecomprimeerd; deze poging wordt overgeslagen",
 		"condense_handler_invalid": "API-handler voor het comprimeren van context is ongeldig",
@@ -113,6 +120,10 @@
 		},
 		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}"
 	},
+	"checkpoints": {
+		"restart_after_restore_failure": "Het herstellen van het checkpoint is mislukt en de taak is gestopt. Wil je deze opnieuw starten?",
+		"restart": "Opnieuw starten"
+	},
 	"warnings": {
 		"no_terminal_content": "Geen terminalinhoud geselecteerd",
 		"auto_import_failed": "Automatisch importeren van ZooCode-instellingen mislukt: {{error}}",
@@ -141,7 +152,8 @@
 		}
 	},
 	"answers": {
-		"yes": "Ja"
+		"yes": "Ja",
+		"activate_requesty": "Requesty activeren"
 	},
 	"buttons": {
 		"learn_more": "Meer informatie"

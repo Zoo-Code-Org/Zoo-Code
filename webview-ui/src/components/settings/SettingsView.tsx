@@ -39,6 +39,7 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
 	ImageGenerationProvider,
 } from "@roo-code/types"
 
@@ -87,6 +88,14 @@ import McpView from "../mcp/McpView"
 import { WorktreesView } from "../worktrees/WorktreesView"
 import { SettingsSearch } from "./SettingsSearch"
 import { useSearchIndexRegistry, SearchIndexProvider } from "./useSettingsSearch"
+import { nextSaveRequestId } from "./saveRequestId"
+
+/**
+ * How long the form waits for the host to answer a watched save. A write that
+ * never settles would otherwise leave Save disabled until reload. After this,
+ * treat the save as failed: edits stay unsaved, Save works again.
+ */
+export const SAVE_ANSWER_TIMEOUT_MS = 20_000
 
 export const settingsTabsContainer = "flex flex-1 overflow-hidden [&.narrow_.tab-label]:hidden"
 export const settingsTabList =
@@ -94,6 +103,115 @@ export const settingsTabList =
 export const settingsTabTrigger =
 	"whitespace-nowrap overflow-hidden min-w-0 h-12 px-4 py-3 box-border flex items-center border-l-2 border-transparent text-vscode-foreground opacity-70 hover:bg-vscode-list-hoverBackground data-[compact=true]:w-12 data-[compact=true]:p-4"
 export const settingsTabTriggerActive = "opacity-100 border-vscode-focusBorder bg-vscode-list-activeSelectionBackground"
+
+// Snapshot of the command lists in a state object. Compare entries by value:
+// each state post delivers freshly deserialized arrays.
+interface CommandListSnapshot {
+	allowedCommands?: string[]
+	deniedCommands?: string[]
+	workspaceCommandListsEnabled?: boolean
+}
+
+// The same stamp, plus the global layer the host posted beside the merged lists.
+// The merged pair cannot say which layer showed an entry, so the save needs the
+// two layers as they stood when the dialog rendered them.
+interface DisplayedCommandListStamp {
+	allowedCommands?: string[]
+	deniedCommands?: string[]
+	workspaceCommandListsEnabled?: boolean
+	globalAllowedCommands?: string[]
+	globalDeniedCommands?: string[]
+}
+
+const commandListSnapshot = (state: CommandListSnapshot): string =>
+	JSON.stringify([
+		state.allowedCommands ?? [],
+		state.deniedCommands ?? [],
+		state.workspaceCommandListsEnabled ?? false,
+	])
+
+const displayedCommandListStamp = (state: DisplayedCommandListStamp): string =>
+	JSON.stringify([
+		state.allowedCommands ?? [],
+		state.deniedCommands ?? [],
+		state.workspaceCommandListsEnabled ?? false,
+		// `null` keeps "the host posted no global layer" distinct from "it posted an
+		// empty one": only the second makes the workspace share derivable.
+		state.globalAllowedCommands ?? null,
+		state.globalDeniedCommands ?? null,
+	])
+
+const readDisplayedCommandListStamp = (stamp: string): DisplayedCommandListStamp => {
+	const [allowedCommands, deniedCommands, workspaceCommandListsEnabled, globalAllowed, globalDenied] = JSON.parse(
+		stamp,
+	) as [string[], string[], boolean, string[] | null, string[] | null]
+	return {
+		allowedCommands,
+		deniedCommands,
+		workspaceCommandListsEnabled,
+		globalAllowedCommands: globalAllowed ?? undefined,
+		globalDeniedCommands: globalDenied ?? undefined,
+	}
+}
+
+// The workspace-layer entries the dialog showed: the displayed list less the
+// global layer posted with it. A global entry appears in both, so this is the
+// only value that can say the workspace layer showed an entry. Without that
+// layer the dialog cannot answer, and the field stays absent so the save carries
+// every workspace entry rather than guessing.
+const workspaceDisplayedEntries = (displayed: string[], globalLayer: string[] | undefined): string[] | undefined =>
+	globalLayer === undefined ? undefined : displayed.filter((entry) => !globalLayer.includes(entry))
+
+const commandListsEquivalent = (left?: string[], right?: string[]) =>
+	left === right ||
+	(!!left && !!right && left.length === right.length && left.every((entry, index) => entry === right[index]))
+
+// A list's write landed when the refreshed list holds every entry the dialog sent and
+// none of the entries the dialog dropped. The host orders the list its own way and may
+// add entries of its own, so this is containment plus absence rather than equality:
+// equality answers whether the dialog's own baseline moved, which is a different
+// question and stays on `commandListsEquivalent`.
+const commandListWriteLanded = (baselined: string[], sent: string[], refreshed?: string[]) => {
+	if (commandListsEquivalent(baselined, sent)) {
+		return true
+	}
+
+	// Without a refreshed list there is no evidence either way, and a list the dialog
+	// changed is the case that needs evidence. Treat it as not landed so the user's
+	// edit stays on screen.
+	if (!refreshed) {
+		return false
+	}
+
+	return (
+		sent.every((entry) => refreshed.includes(entry)) &&
+		baselined.filter((entry) => !sent.includes(entry)).every((entry) => !refreshed.includes(entry))
+	)
+}
+
+// A global write landed when the refreshed global layer holds every entry the dialog
+// kept on screen there and none of the entries it dropped. The merged judgement above
+// cannot answer this on its own: a workspace copy keeps a dropped entry in the merged
+// list, so a global deletion that did land reads as failed. Without a posted global
+// layer, or with nothing displayed in it, there is no evidence either way and the
+// merged judgement stands alone.
+const globalLayerWriteLanded = (
+	displayedGlobal: string[] | undefined,
+	sent: string[],
+	refreshedGlobal: string[] | undefined,
+): boolean => {
+	if (displayedGlobal === undefined || refreshedGlobal === undefined || displayedGlobal.length === 0) {
+		return false
+	}
+
+	const keptGlobally = displayedGlobal.filter((entry) => sent.includes(entry))
+	const droppedGlobally = displayedGlobal.filter((entry) => !sent.includes(entry))
+
+	return (
+		keptGlobally.every((entry) => refreshedGlobal.includes(entry)) &&
+		droppedGlobally.every((entry) => !refreshedGlobal.includes(entry))
+	)
+}
 
 export interface SettingsViewRef {
 	checkUnsaveChanges: (then: () => void) => void
@@ -152,6 +270,71 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const confirmDialogHandler = useRef<() => void>()
 
 	const [cachedState, setCachedState] = useState(() => extensionState)
+	// The save waiting for the host's answer. The "unsaved changes" flag stays on until the
+	// host says it was stored, and then goes off only if the user has not edited anything since.
+	const [pendingSaveId, setPendingSaveId] = useState<string | undefined>(undefined)
+	// Raised by every user edit to a cached field and lowered at each save dispatch. The
+	// settle reads it instead of comparing the buffer's identity, because the host's own
+	// refresh replaces the buffer as well, and an identity check cannot tell the two apart.
+	// It is deliberately not cleared when a save settles or times out: the settle has
+	// already read it, and the next dispatch resets it. `commandListsTouched` has the other
+	// lifetime - it is cleared only on a clean settle - so the two flags reset at different
+	// points by design.
+	const userEditedDuringSave = useRef(false)
+	const latestCachedState = useRef(cachedState)
+	latestCachedState.current = cachedState
+	// The live host state, read when a save settles.
+	const latestExtensionState = useRef(extensionState)
+	// The command lists the save was dispatched from. The host posts its state ahead of
+	// its answer, so a save whose lists changed can tell whether the post it is owed has
+	// landed by comparing that post's lists with these. A post carrying any other lists
+	// is the save's own; a post repeating these leaves the answer waiting. A count of
+	// posts cannot draw that line, because an unrelated post advances it too.
+	const dispatchedCommandSnapshot = useRef<string | undefined>(undefined)
+	// A save answer handled before the post carrying its own lists committed.
+	const heldSaveResult = useRef<{ success: boolean } | undefined>(undefined)
+	// The running save's settle, reachable from the commit effect and from the timer.
+	const settleSave = useRef<((success: boolean) => void) | undefined>(undefined)
+	// Counts the resets that take the edit buffer back. A save settled after one of them
+	// must not write the baseline it captured before, nor adopt host lists into the
+	// buffer the user discarded.
+	const baselineGeneration = useRef(0)
+	// Refresh synchronously at commit, then apply a held answer: the post carrying the
+	// save's own lists is the state the answer follows, so this is the first moment the
+	// settlement can judge the write against it.
+	useLayoutEffect(() => {
+		latestExtensionState.current = extensionState
+
+		const held = heldSaveResult.current
+		if (!held || commandListSnapshot(extensionState) === dispatchedCommandSnapshot.current) {
+			return
+		}
+
+		heldSaveResult.current = undefined
+		settleSave.current?.(held.success)
+	}, [extensionState])
+	// Records the baseline, the lists, the global layer they were displayed beside, and
+	// the buffer generation of the save the host must answer. The save-result effect
+	// reconciles each list against its own write outcome.
+	const submittedListSave = useRef<
+		| {
+				baselined: [string[], string[]]
+				sent: [string[], string[]]
+				// The global layer each list was displayed against. A later post or a
+				// discard rewrites the stamp, so the settle cannot read it from there.
+				globalBaselined: [string[] | undefined, string[] | undefined]
+				generation: number
+		  }
+		| undefined
+	>(undefined)
+
+	// What the dialog last displayed, so a later post counts as an external
+	// change, not a repeat. The stamp also holds the global layer posted beside
+	// those lists, which is what makes the workspace layer's share derivable.
+	const lastDisplayedCommandSnapshot = useRef(displayedCommandListStamp(extensionState))
+	// An in-flight list edit holds the lists until Save, discard, or reseed.
+	// External updates must not overwrite it.
+	const commandListsTouched = useRef(false)
 
 	const {
 		alwaysAllowReadOnly,
@@ -196,6 +379,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		terminalZshP10k,
 		terminalZdotdir,
 		terminalProfile,
+		execaShellPath,
 		writeDelayMs,
 		diffFuzzyThreshold,
 		showRooIgnoredFiles,
@@ -209,11 +393,16 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		includeDiagnosticMessages,
 		maxDiagnosticMessages,
 		includeTaskHistoryInEnhance,
+		taskTitleGenerationEnabled,
+		taskTitleApiConfigId,
 		imageGenerationProvider,
 		openRouterImageApiKey,
 		openRouterImageGenerationSelectedModel,
 		reasoningBlockCollapsed,
 		chatFontSize,
+		timeFormat,
+		dateFormat,
+		showRelativeTimes,
 		enterBehavior,
 		includeCurrentTime,
 		includeCurrentCost,
@@ -235,6 +424,11 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		prevApiConfigName.current = currentApiConfigName
 		prevMode.current = mode
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
+		commandListsTouched.current = false
+		// The buffer this save would have settled is gone, so a late answer must not
+		// write the baseline it captured from it.
+		baselineGeneration.current += 1
 		setChangeDetected(false)
 	}, [currentApiConfigName, mode, extensionState])
 
@@ -246,144 +440,290 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 		handledSettingsImportedAt.current = settingsImportedAt
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
+		commandListsTouched.current = false
+		// The import replaced the buffer the pending save submitted.
+		baselineGeneration.current += 1
 		setChangeDetected(false)
 	}, [settingsImportedAt, extensionState])
 
-	const setCachedStateField: SetCachedStateField<keyof ExtensionStateContextType> = useCallback((field, value) => {
-		setCachedState((prevState) => {
-			if (prevState[field] === value) {
-				return prevState
+	// The host can change the command lists while this dialog is open. Fold the
+	// changed list fields into the edit buffer on every state post, so a later
+	// Save cannot rewrite the file from a list that never showed the new entry.
+	// An in-flight list edit holds the list fields back. Other fields are
+	// untouched, and this effect never clears the dirty flag.
+	useEffect(() => {
+		const snapshot = commandListSnapshot(extensionState)
+		// The stamp carries the global layer too, and that layer can move on its own.
+		// Only the list fields decide whether the host posted a new display.
+		if (snapshot === commandListSnapshot(readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current))) {
+			return
+		}
+
+		// Compute the merge here, outside the state update, because a state update
+		// must stay a pure function of the state it applies to.
+		const prevState = latestCachedState.current
+		const merged: CommandListSnapshot = {}
+
+		if (!commandListsTouched.current) {
+			if (!commandListsEquivalent(prevState.allowedCommands, extensionState.allowedCommands)) {
+				merged.allowedCommands = extensionState.allowedCommands
+			}
+			if (!commandListsEquivalent(prevState.deniedCommands, extensionState.deniedCommands)) {
+				merged.deniedCommands = extensionState.deniedCommands
+			}
+		}
+		if (prevState.workspaceCommandListsEnabled !== extensionState.workspaceCommandListsEnabled) {
+			merged.workspaceCommandListsEnabled = extensionState.workspaceCommandListsEnabled
+		}
+
+		// The stamp records what this merge leaves on screen, never the posted state.
+		// A held-back entry was never displayed. Claiming it had been lets the save
+		// erase it as a user deletion. While the lists are held back, keep the prior
+		// lists. A deletion inside the buffered edit must stay in the baseline so the
+		// save applies it. The gate holds back with the lists, so the stamp describes
+		// one displayed state. The global layer moves with the lists: held back with
+		// them, because the workspace share is derived from the pair.
+		const priorStamp = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
+		const stamp = commandListsTouched.current
+			? priorStamp
+			: {
+					allowedCommands: merged.allowedCommands ?? prevState.allowedCommands,
+					deniedCommands: merged.deniedCommands ?? prevState.deniedCommands,
+					workspaceCommandListsEnabled:
+						merged.workspaceCommandListsEnabled ?? prevState.workspaceCommandListsEnabled,
+					globalAllowedCommands: extensionState.globalAllowedCommands,
+					globalDeniedCommands: extensionState.globalDeniedCommands,
+				}
+		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(stamp)
+
+		if (Object.keys(merged).length > 0) {
+			setCachedState((prevCachedState) => ({ ...prevCachedState, ...merged }))
+		}
+	}, [extensionState])
+
+	// One raising point for the form's dirty signal and the save settle's edit signal,
+	// so no user-edit path can mark the form dirty without telling the settle that the
+	// buffer holds work the host's own refresh did not produce.
+	const markUserEdit = useCallback(() => {
+		setChangeDetected(true)
+		userEditedDuringSave.current = true
+	}, [])
+
+	const setCachedStateField: SetCachedStateField<keyof ExtensionStateContextType> = useCallback(
+		(field, value) => {
+			// A no-op set must own neither the lists nor the edit signal, so the guard runs
+			// before the update and stays outside the pure updater.
+			if (latestCachedState.current[field] === value) {
+				return
 			}
 
-			setChangeDetected(true)
-			return { ...prevState, [field]: value }
-		})
-	}, [])
+			// Only a changed command list is an edit the save has to claim ownership of.
+			if (field === "allowedCommands" || field === "deniedCommands") {
+				commandListsTouched.current = true
+			}
+
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, [field]: value }))
+		},
+		[markUserEdit],
+	)
 
 	const setApiConfigurationField = useCallback(
 		<K extends keyof ProviderSettings>(field: K, value: ProviderSettings[K], isUserAction: boolean = true) => {
-			setCachedState((prevState) => {
-				if (prevState.apiConfiguration[field] === value) {
-					return prevState
+			const previousValue = latestCachedState.current.apiConfiguration[field]
+
+			if (previousValue === value) {
+				return
+			}
+
+			// Helper to check if two values are semantically equal
+			const areValuesEqual = (a: any, b: any): boolean => {
+				if (a === b) return true
+				if (a == null && b == null) return true
+				if (typeof a !== typeof b) return false
+				if (typeof a === "object" && typeof b === "object") {
+					return JSON.stringify(a) === JSON.stringify(b)
 				}
+				return false
+			}
 
-				const previousValue = prevState.apiConfiguration[field]
+			// Only skip change detection for automatic initialization (not user actions)
+			// This prevents the dirty state when the component initializes and auto-syncs values
+			const isInitialSync =
+				!isUserAction &&
+				(previousValue === undefined || previousValue === "" || previousValue === null) &&
+				value !== undefined &&
+				value !== "" &&
+				value !== null
 
-				// Helper to check if two values are semantically equal
-				const areValuesEqual = (a: any, b: any): boolean => {
-					if (a === b) return true
-					if (a == null && b == null) return true
-					if (typeof a !== typeof b) return false
-					if (typeof a === "object" && typeof b === "object") {
-						return JSON.stringify(a) === JSON.stringify(b)
-					}
-					return false
-				}
+			// Also skip if it's an automatic sync with semantically equal values
+			const isAutomaticNoOpSync = !isUserAction && areValuesEqual(previousValue, value)
 
-				// Only skip change detection for automatic initialization (not user actions)
-				// This prevents the dirty state when the component initializes and auto-syncs values
-				const isInitialSync =
-					!isUserAction &&
-					(previousValue === undefined || previousValue === "" || previousValue === null) &&
-					value !== undefined &&
-					value !== "" &&
-					value !== null
+			if (!isInitialSync && !isAutomaticNoOpSync) {
+				markUserEdit()
+			}
 
-				// Also skip if it's an automatic sync with semantically equal values
-				const isAutomaticNoOpSync = !isUserAction && areValuesEqual(previousValue, value)
-
-				if (!isInitialSync && !isAutomaticNoOpSync) {
-					setChangeDetected(true)
-				}
-				return { ...prevState, apiConfiguration: { ...prevState.apiConfiguration, [field]: value } }
-			})
+			setCachedState((prevState) => ({
+				...prevState,
+				apiConfiguration: { ...prevState.apiConfiguration, [field]: value },
+			}))
 		},
-		[],
+		[markUserEdit],
 	)
 
-	const setExperimentEnabled: SetExperimentEnabled = useCallback((id: ExperimentId, enabled: boolean) => {
-		setCachedState((prevState) => {
-			if (prevState.experiments?.[id] === enabled) {
-				return prevState
+	const setExperimentEnabled: SetExperimentEnabled = useCallback(
+		(id: ExperimentId, enabled: boolean) => {
+			if (latestCachedState.current.experiments?.[id] === enabled) {
+				return
 			}
 
-			setChangeDetected(true)
-			return { ...prevState, experiments: { ...prevState.experiments, [id]: enabled } }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, experiments: { ...prevState.experiments, [id]: enabled } }))
+		},
+		[markUserEdit],
+	)
 
-	const setTelemetrySetting = useCallback((setting: TelemetrySetting) => {
-		setCachedState((prevState) => {
-			if (prevState.telemetrySetting === setting) {
-				return prevState
+	const setTelemetrySetting = useCallback(
+		(setting: TelemetrySetting) => {
+			if (latestCachedState.current.telemetrySetting === setting) {
+				return
 			}
 
-			setChangeDetected(true)
-			return { ...prevState, telemetrySetting: setting }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, telemetrySetting: setting }))
+		},
+		[markUserEdit],
+	)
 
-	const setDebug = useCallback((debug: boolean) => {
-		setCachedState((prevState) => {
-			if (prevState.debug === debug) {
-				return prevState
+	const setDebug = useCallback(
+		(debug: boolean) => {
+			if (latestCachedState.current.debug === debug) {
+				return
 			}
 
-			setChangeDetected(true)
-			return { ...prevState, debug }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, debug }))
+		},
+		[markUserEdit],
+	)
 
-	const setImageGenerationProvider = useCallback((provider: ImageGenerationProvider) => {
-		setCachedState((prevState) => {
-			if (prevState.imageGenerationProvider !== provider) {
-				setChangeDetected(true)
+	const setImageGenerationProvider = useCallback(
+		(provider: ImageGenerationProvider) => {
+			if (latestCachedState.current.imageGenerationProvider === provider) {
+				return
 			}
 
-			return { ...prevState, imageGenerationProvider: provider }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, imageGenerationProvider: provider }))
+		},
+		[markUserEdit],
+	)
 
-	const setOpenRouterImageApiKey = useCallback((apiKey: string) => {
-		setCachedState((prevState) => {
-			if (prevState.openRouterImageApiKey !== apiKey) {
-				setChangeDetected(true)
+	const setOpenRouterImageApiKey = useCallback(
+		(apiKey: string) => {
+			if (latestCachedState.current.openRouterImageApiKey === apiKey) {
+				return
 			}
 
-			return { ...prevState, openRouterImageApiKey: apiKey }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, openRouterImageApiKey: apiKey }))
+		},
+		[markUserEdit],
+	)
 
-	const setImageGenerationSelectedModel = useCallback((model: string) => {
-		setCachedState((prevState) => {
-			if (prevState.openRouterImageGenerationSelectedModel !== model) {
-				setChangeDetected(true)
+	const setImageGenerationSelectedModel = useCallback(
+		(model: string) => {
+			if (latestCachedState.current.openRouterImageGenerationSelectedModel === model) {
+				return
 			}
 
-			return { ...prevState, openRouterImageGenerationSelectedModel: model }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, openRouterImageGenerationSelectedModel: model }))
+		},
+		[markUserEdit],
+	)
 
-	const setCustomSupportPromptsField = useCallback((prompts: Record<string, string | undefined>) => {
-		setCachedState((prevState) => {
-			const previousStr = JSON.stringify(prevState.customSupportPrompts)
-			const newStr = JSON.stringify(prompts)
-
-			if (previousStr === newStr) {
-				return prevState
+	const setCustomSupportPromptsField = useCallback(
+		(prompts: Record<string, string | undefined>) => {
+			if (JSON.stringify(latestCachedState.current.customSupportPrompts) === JSON.stringify(prompts)) {
+				return
 			}
 
-			setChangeDetected(true)
-			return { ...prevState, customSupportPrompts: prompts }
-		})
-	}, [])
+			markUserEdit()
+			setCachedState((prevState) => ({ ...prevState, customSupportPrompts: prompts }))
+		},
+		[markUserEdit],
+	)
 
 	const isSettingValid = !errorMessage
 
+	// The host writes time and date settings one at a time, and a write can fail.
+	// A save that changes one waits for the host's answer, like a list edit. A
+	// save that changes neither asks for no answer.
+	const displayChanged =
+		(cachedState.timeFormat ?? "auto") !== (extensionState.timeFormat ?? "auto") ||
+		(cachedState.dateFormat ?? "auto") !== (extensionState.dateFormat ?? "auto") ||
+		(cachedState.showRelativeTimes ?? true) !== (extensionState.showRelativeTimes ?? true)
+
 	const handleSubmit = () => {
 		if (isSettingValid) {
+			const {
+				allowedCommands: lastDisplayedAllowed = [],
+				deniedCommands: lastDisplayedDenied = [],
+				workspaceCommandListsEnabled: gateAtSubmit,
+				globalAllowedCommands: displayedGlobalAllowed,
+				globalDeniedCommands: displayedGlobalDenied,
+			} = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
+
+			// The host reports a rejected list write in the same answer as a failed
+			// display write, so a save carrying either one waits for it. Without an id, a
+			// rejected list edit would look saved.
+			const saveId = displayChanged || commandListsTouched.current ? nextSaveRequestId() : undefined
+			if (saveId) {
+				submittedListSave.current = {
+					baselined: [lastDisplayedAllowed, lastDisplayedDenied],
+					sent: [allowedCommands ?? [], deniedCommands ?? []],
+					globalBaselined: [displayedGlobalAllowed, displayedGlobalDenied],
+					// The buffer this save owns. A reset after this line invalidates it, so
+					// the settle writes no baseline for a buffer the user has discarded.
+					generation: baselineGeneration.current,
+				}
+				dispatchedCommandSnapshot.current = commandListSnapshot({
+					allowedCommands: lastDisplayedAllowed,
+					deniedCommands: lastDisplayedDenied,
+					workspaceCommandListsEnabled: gateAtSubmit,
+				})
+				setPendingSaveId(saveId)
+			}
+
+			// Lowered at dispatch, so an edit that lands before the post counts as one made
+			// before the save. No suspension point sits between this line and the post.
+			userEditedDuringSave.current = false
 			vscode.postMessage({
 				type: "updateSettings",
+				requestId: saveId,
+				commandListBaseline: {
+					allowedCommands: lastDisplayedAllowed,
+					deniedCommands: lastDisplayedDenied,
+					// The stamp carries the gate its lists were displayed under, so a gate flip
+					// cannot reclassify a shown entry as a new global promotion. If the host never
+					// delivered the gate, post none. The save path then uses the older
+					// classification.
+					workspaceCommandListsEnabled:
+						cachedState.workspaceCommandListsEnabled === undefined ? undefined : gateAtSubmit,
+					// The merged lists above cannot say which layer showed an entry, so the
+					// workspace layer's share is posted beside them. It is the displayed list
+					// less the global layer posted with it: a global entry appears in both.
+					workspaceAllowedCommands: workspaceDisplayedEntries(lastDisplayedAllowed, displayedGlobalAllowed),
+					workspaceDeniedCommands: workspaceDisplayedEntries(lastDisplayedDenied, displayedGlobalDenied),
+					// The global layer itself, so the save can tell a displayed global entry
+					// from one another writer added after the dialog opened. An absent stamp
+					// layer stays absent rather than becoming an empty one, which the save
+					// reads as "the sender cannot say".
+					globalAllowedCommands: displayedGlobalAllowed,
+					globalDeniedCommands: displayedGlobalDenied,
+				},
 				updatedSettings: {
 					language,
 					alwaysAllowReadOnly: alwaysAllowReadOnly ?? undefined,
@@ -425,6 +765,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					terminalZshP10k,
 					terminalZdotdir,
 					terminalProfile: terminalProfile ?? "", // "" clears a saved profile; undefined is dropped by JSON.stringify
+					execaShellPath: execaShellPath ?? "", // "" clears the saved Inline Terminal shell override
 					terminalOutputPreviewSize: terminalOutputPreviewSize ?? "medium",
 					mcpEnabled,
 					maxOpenTabsContext: Math.min(Math.max(0, maxOpenTabsContext ?? 20), 500),
@@ -440,8 +781,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					alwaysAllowFollowupQuestions: alwaysAllowFollowupQuestions ?? false,
 					followupAutoApproveTimeoutMs,
 					includeTaskHistoryInEnhance: includeTaskHistoryInEnhance ?? true,
+					taskTitleGenerationEnabled: taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+					taskTitleApiConfigId: taskTitleApiConfigId ?? "",
 					reasoningBlockCollapsed: reasoningBlockCollapsed ?? true,
 					chatFontSize: chatFontSize ?? null,
+					timeFormat: timeFormat ?? "auto",
+					dateFormat: dateFormat ?? "auto",
+					showRelativeTimes: showRelativeTimes ?? true,
 					enterBehavior: enterBehavior ?? "send",
 					includeCurrentTime: includeCurrentTime ?? true,
 					includeCurrentCost: includeCurrentCost ?? true,
@@ -465,9 +811,173 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			vscode.postMessage({ type: "telemetrySetting", text: telemetrySetting })
 			vscode.postMessage({ type: "debugSetting", bool: cachedState.debug })
 
-			setChangeDetected(false)
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
+				allowedCommands,
+				deniedCommands,
+				workspaceCommandListsEnabled: gateAtSubmit,
+				globalAllowedCommands: displayedGlobalAllowed,
+				globalDeniedCommands: displayedGlobalDenied,
+			})
+			// The stamp moves at submit, and the settle below re-derives each edited list
+			// from its own write outcome. The lists' hold does not move at submit:
+			// releasing early would let the refresh after a rejected write overwrite the
+			// user's edit. An unwatched save needs no answer, so it clears the hold here.
+			if (!saveId) {
+				commandListsTouched.current = false
+				setChangeDetected(false)
+			}
 		}
 	}
+
+	useEffect(() => {
+		if (!pendingSaveId) return
+
+		const settle = (success: boolean) => {
+			settleSave.current = undefined
+			heldSaveResult.current = undefined
+			setPendingSaveId(undefined)
+
+			// The answer's flag reports the whole payload. Each list's own write result
+			// comes from the refresh the host posts before its answer. Reconcile each
+			// edited list: one whose write landed keeps its advanced baseline, and every
+			// other edited list rolls back to the pre-submit baseline, so an unwritten
+			// deletion stays a user deletion on retry. Unedited lists keep the stamp's
+			// baseline.
+			const save = submittedListSave.current
+			submittedListSave.current = undefined
+			// A reset after submit took the buffer this save owned, so its baselines
+			// describe lists the dialog no longer shows.
+			if (!save || save.generation !== baselineGeneration.current) {
+				return
+			}
+
+			const refreshedAllowed = latestExtensionState.current.allowedCommands
+			const refreshedDenied = latestExtensionState.current.deniedCommands
+			const {
+				allowedCommands: stampAllowed = [],
+				deniedCommands: stampDenied = [],
+				workspaceCommandListsEnabled: stampGate,
+				globalAllowedCommands: stampGlobalAllowed,
+				globalDeniedCommands: stampGlobalDenied,
+			} = readDisplayedCommandListStamp(lastDisplayedCommandSnapshot.current)
+			const reconcileList = (
+				baselined: string[],
+				sent: string[],
+				refreshed: string[] | undefined,
+				stamped: string[],
+			) =>
+				commandListsEquivalent(baselined, sent)
+					? stamped
+					: commandListWriteLanded(baselined, sent, refreshed)
+						? sent
+						: baselined
+			const allowedWriteLanded = commandListWriteLanded(save.baselined[0], save.sent[0], refreshedAllowed)
+			const deniedWriteLanded = commandListWriteLanded(save.baselined[1], save.sent[1], refreshedDenied)
+			// Each list's write landed if the merged list agrees or the global layer does.
+			// The second reading is what lets a global deletion clear the hold while a
+			// workspace copy keeps the dropped entry in the merged list.
+			const allowedGlobalLanded = globalLayerWriteLanded(
+				save.globalBaselined[0],
+				save.sent[0],
+				latestExtensionState.current.globalAllowedCommands,
+			)
+			const deniedGlobalLanded = globalLayerWriteLanded(
+				save.globalBaselined[1],
+				save.sent[1],
+				latestExtensionState.current.globalDeniedCommands,
+			)
+			const everyEditedWriteLanded =
+				(allowedWriteLanded || allowedGlobalLanded) && (deniedWriteLanded || deniedGlobalLanded)
+			// A restored baseline keeps the global layer it was displayed beside. The
+			// posted layer is that baseline's own only when the write landed, which is
+			// the same condition that keeps the advanced baseline above. An absent
+			// stamp layer stays absent rather than becoming an empty one.
+			const refreshedGlobalAllowed = latestExtensionState.current.globalAllowedCommands
+			const refreshedGlobalDenied = latestExtensionState.current.globalDeniedCommands
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
+				allowedCommands: reconcileList(save.baselined[0], save.sent[0], refreshedAllowed, stampAllowed),
+				deniedCommands: reconcileList(save.baselined[1], save.sent[1], refreshedDenied, stampDenied),
+				workspaceCommandListsEnabled: stampGate,
+				globalAllowedCommands: allowedWriteLanded ? refreshedGlobalAllowed : stampGlobalAllowed,
+				globalDeniedCommands: deniedWriteLanded ? refreshedGlobalDenied : stampGlobalDenied,
+			})
+
+			// Clear the flag only when nothing is left unsaved. An edit made during the
+			// save, or a list whose write never landed, keeps the hold so a host refresh
+			// cannot replace the user's edit.
+			if (!success || !everyEditedWriteLanded || userEditedDuringSave.current) {
+				return
+			}
+
+			commandListsTouched.current = false
+
+			// The hold is gone, so the lists the host posted become what the dialog shows.
+			// An entry posted during the hold would otherwise stay invisible until the
+			// host's next post.
+			const adoptedAllowed = latestExtensionState.current.allowedCommands
+			const adoptedDenied = latestExtensionState.current.deniedCommands
+			const adoptedGate = latestExtensionState.current.workspaceCommandListsEnabled
+			lastDisplayedCommandSnapshot.current = displayedCommandListStamp({
+				allowedCommands: adoptedAllowed,
+				deniedCommands: adoptedDenied,
+				workspaceCommandListsEnabled: adoptedGate ?? stampGate,
+				globalAllowedCommands: latestExtensionState.current.globalAllowedCommands,
+				globalDeniedCommands: latestExtensionState.current.globalDeniedCommands,
+			})
+			setCachedState((prevCachedState) => ({
+				...prevCachedState,
+				allowedCommands: adoptedAllowed ?? prevCachedState.allowedCommands,
+				deniedCommands: adoptedDenied ?? prevCachedState.deniedCommands,
+				// An absent gate field is not evidence that the gate changed.
+				...(adoptedGate === undefined ? {} : { workspaceCommandListsEnabled: adoptedGate }),
+			}))
+			setChangeDetected(false)
+		}
+
+		// A list the dialog changed can only be judged against a state post that has
+		// replaced the pre-save lists. Without one, the settle would read the lists from
+		// before the save and report a landed write as failed. A failed answer needs no
+		// such judgement, so it settles at once.
+		const awaitingRefreshedLists = () => {
+			const save = submittedListSave.current
+			if (!save) {
+				return false
+			}
+
+			const changed =
+				!commandListsEquivalent(save.baselined[0], save.sent[0]) ||
+				!commandListsEquivalent(save.baselined[1], save.sent[1])
+
+			return changed && commandListSnapshot(latestExtensionState.current) === dispatchedCommandSnapshot.current
+		}
+
+		const onResult = (event: MessageEvent) => {
+			const message = event.data
+			if (message?.type !== "settingsSaveResult" || message.requestId !== pendingSaveId) return
+
+			const success = message.success === true
+			if (!success || !awaitingRefreshedLists()) {
+				settle(success)
+				return
+			}
+
+			// Hold the answer for the post carrying this save's lists. The layout effect
+			// that writes `latestExtensionState` applies it against the lists that post
+			// carries, and leaves it held while the lists are still the pre-save ones.
+			heldSaveResult.current = { success }
+		}
+
+		settleSave.current = settle
+		window.addEventListener("message", onResult)
+		// Bounds the wait: a held answer is applied here against the lists the ref holds,
+		// so no result is left unapplied, and a save with no answer is treated as failed.
+		const timer = setTimeout(() => settle(heldSaveResult.current?.success ?? false), SAVE_ANSWER_TIMEOUT_MS)
+		return () => {
+			clearTimeout(timer)
+			window.removeEventListener("message", onResult)
+			settleSave.current = undefined
+		}
+	}, [pendingSaveId])
 
 	const checkUnsaveChanges = useCallback(
 		(then: () => void) => {
@@ -488,6 +998,11 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			if (confirm) {
 				// Discard changes: Reset state and flag
 				setCachedState(extensionState) // Revert to original state
+				lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
+				commandListsTouched.current = false // Buffered edits are gone, so live lists are not held off
+				// A save still in flight owns the buffer this discard replaced, so its
+				// answer must not write a baseline taken before the discard.
+				baselineGeneration.current += 1
 				setChangeDetected(false) // Reset change flag
 				confirmDialogHandler.current?.() // Execute the pending action (e.g., tab switch)
 			}
@@ -696,7 +1211,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 							variant={isSettingValid ? "primary" : "secondary"}
 							className={!isSettingValid ? "!border-vscode-errorForeground" : ""}
 							onClick={handleSubmit}
-							disabled={!isChangeDetected || !isSettingValid}
+							disabled={!isChangeDetected || !isSettingValid || !!pendingSaveId}
 							data-testid="save-button">
 							{t("settings:common.save")}
 						</Button>
@@ -802,6 +1317,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 										}
 									/>
 									<ApiOptions
+										key={cachedState.currentApiConfigName}
 										uriScheme={uriScheme}
 										apiConfiguration={apiConfiguration}
 										setApiConfigurationField={setApiConfigurationField}
@@ -907,6 +1423,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								terminalZshP10k={terminalZshP10k}
 								terminalZdotdir={terminalZdotdir}
 								terminalProfile={terminalProfile}
+								execaShellPath={execaShellPath}
 								onTerminalProfilePickerOpened={() => setChangeDetected(true)}
 								setCachedStateField={setCachedStateField}
 							/>
@@ -935,6 +1452,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								setIncludeTaskHistoryInEnhance={(value) =>
 									setCachedStateField("includeTaskHistoryInEnhance", value)
 								}
+								taskTitleGenerationEnabled={
+									taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED
+								}
+								setTaskTitleGenerationEnabled={(value) =>
+									setCachedStateField("taskTitleGenerationEnabled", value)
+								}
+								taskTitleApiConfigId={taskTitleApiConfigId}
+								setTaskTitleApiConfigId={(value) => setCachedStateField("taskTitleApiConfigId", value)}
 							/>
 						)}
 
@@ -971,7 +1496,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 						{/* Language Section */}
 						{renderTab === "language" && (
-							<LanguageSettings language={language || "en"} setCachedStateField={setCachedStateField} />
+							<LanguageSettings
+								language={language || "en"}
+								timeFormat={timeFormat}
+								dateFormat={dateFormat}
+								showRelativeTimes={showRelativeTimes}
+								setCachedStateField={setCachedStateField}
+							/>
 						)}
 
 						{/* About Section */}

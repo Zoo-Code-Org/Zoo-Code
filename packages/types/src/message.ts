@@ -167,6 +167,7 @@ export const clineSays = [
 	"diff_error",
 	"condense_context",
 	"condense_context_error",
+	"instruction_refresh_warning",
 	"sliding_window_truncation",
 	"codebase_search_result",
 	"user_edit_todos",
@@ -368,6 +369,18 @@ export const tokenUsageSchema = z.object({
 export type TokenUsage = z.infer<typeof tokenUsageSchema>
 
 /**
+ * MentionSegment
+ */
+
+/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
+export const mentionSegmentSchema = z.object({
+	text: z.string(),
+	source: z.enum(["user", "generated"]),
+})
+
+export type MentionSegment = z.infer<typeof mentionSegmentSchema>
+
+/**
  * QueuedMessage
  */
 
@@ -376,6 +389,8 @@ export const queuedMessageSchema = z.object({
 	id: z.string(),
 	text: z.string(),
 	images: z.array(z.string()).optional(),
+	/** Origin of each part of `text`. Absent means all generated. */
+	segments: z.array(mentionSegmentSchema).optional(),
 })
 
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>

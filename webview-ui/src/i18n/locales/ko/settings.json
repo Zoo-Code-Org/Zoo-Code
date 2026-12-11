@@ -6,7 +6,8 @@
 		"cancel": "취소",
 		"select": "선택",
 		"add": "헤더 추가",
-		"remove": "삭제"
+		"remove": "삭제",
+		"milliseconds": "{{value}}ms"
 	},
 	"search": {
 		"placeholder": "설정 검색...",
@@ -76,11 +77,12 @@
 			"summaryFailedNoFiles": "파일이 복사되기 전에 가져오기가 중단되었습니다.",
 			"summaryCopied": "{{total}}개 중 {{copied}}개 파일 복사됨",
 			"detailFailed": "다시 시도하려면 새 가져오기를 시작하세요.",
-			"detailTasksImported_one": "{{total}}개 중 {{count}}개의 작업 기록을 가져왔습니다.",
 			"detailTasksImported_other": "{{total}}개 중 {{count}}개의 작업 기록을 가져왔습니다.",
 			"detailPreparing": "Roo Code 기록 가져오기를 준비 중입니다.",
 			"progressAriaLabel": "Roo Code 기록 가져오기 진행률"
-		}
+		},
+		"version": "버전: {{version}}",
+		"versionWithCommit": "버전: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "사용자 지정 워크플로와 작업을 신속하게 실행하기 위해 슬래시 명령을 관리합니다. <DocsLink>더 알아보기</DocsLink>",
@@ -388,12 +390,6 @@
 		"getOpencodeGoApiKey": "Opencode Go API 키 받기",
 		"kenariApiKey": "Kenari API 키",
 		"getKenariApiKey": "Kenari API 키 받기",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "IO Intelligence API 키",
-			"getApiKey": "IO Intelligence API 키 받기",
-			"model": "모델"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API 키",
@@ -446,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "사용자 정의 기본 URL 사용",
+		"useCustomDeploymentName": "사용자 지정 배포 이름 사용",
+		"openAiNativeDeploymentName": "배포 이름",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "선택한 모델 대신 API 요청에서 모델로 전송됩니다. Azure AI Foundry처럼 엔드포인트가 배포 이름으로 모델을 지정할 때 사용하세요. 기능과 가격은 계속 선택한 모델에서 가져옵니다.",
 		"useReasoning": "추론 활성화",
 		"customHeaders": "사용자 정의 헤더",
 		"headerName": "헤더 이름",
@@ -470,6 +470,10 @@
 		"anthropicUseAuthToken": "X-Api-Key 대신 Authorization 헤더로 Anthropic API 키 전달",
 		"anthropic1MContextBetaLabel": "1M 컨텍스트 창 활성화 (베타)",
 		"anthropic1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6의 컨텍스트 창을 100만 토큰으로 확장",
+		"promptCacheTtlLabel": "프롬프트 캐시 수명",
+		"promptCacheTtl5m": "5분 (기본값)",
+		"promptCacheTtl1h": "1시간",
+		"promptCacheTtlDescription": "캐시된 프롬프트 접두사가 유효하게 유지되는 기간입니다. 1시간 수명은 캐시 쓰기당 비용이 더 높지만 요청 사이의 긴 간격에도 유지됩니다. 동일한 긴 컨텍스트를 반복해서 다시 보내지 않는 한 5분으로 두세요.",
 		"awsBedrock1MContextBetaLabel": "1M 컨텍스트 창 활성화 (베타)",
 		"awsBedrock1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6의 컨텍스트 창을 100만 토큰으로 확장",
 		"vertex1MContextBetaLabel": "1M 컨텍스트 창 활성화 (베타)",
@@ -522,6 +526,8 @@
 		"openAiBaseUrl": "기본 URL",
 		"openAiStrictToolSchemas": "엄격한 도구 스키마 (strict: true)",
 		"openAiStrictToolSchemasDescription": "스키마를 엄격하게 준수하도록 하려면 도구 스키마에 strict: true를 포함해 보냅니다. 비엄격 도구 호출을 사용하려면 비활성화하세요.",
+		"openAiUseResponsesApi": "Responses API 사용",
+		"openAiUseResponsesApiDescription": "/chat/completions 대신 /responses로 요청을 보냅니다. OpenAI 호환 엔드포인트의 일부 추론 모델에 필요합니다. 추론과 도구가 모두 활성화된 상태로 유지됩니다.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure 배포 이름",
 		"azureOpenAiDeploymentNameDescription": "기반 모델 이름이 아닌 Azure AI Studio의 배포 이름을 입력하세요.",
@@ -532,6 +538,13 @@
 		"codestralBaseUrlDesc": "Codestral 모델의 대체 URL을 설정합니다.",
 		"xaiApiKey": "xAI API 키",
 		"getXaiApiKey": "xAI API 키 받기",
+		"litellmPreserveReasoning": {
+			"label": "추론을 모델에 다시 보내기",
+			"auto": "자동",
+			"on": "켜기",
+			"off": "끄기",
+			"description": "이전 추론을 일반 텍스트로 모델에 다시 보냅니다. 자동은 모델 감지 결과를 따르고, 켜기는 항상 보내며, 끄기는 보내지 않습니다. 추론 생성을 활성화하거나 채팅에서 추론을 숨기는 설정은 아닙니다."
+		},
 		"litellmApiKey": "LiteLLM API 키",
 		"litellmBaseUrl": "LiteLLM 기본 URL",
 		"awsCredentials": "AWS 자격 증명",
@@ -542,8 +555,24 @@
 		"awsSecretKey": "AWS 시크릿 키",
 		"awsSessionToken": "AWS 세션 토큰",
 		"awsRegion": "AWS 리전",
-		"awsCrossRegion": "교차 리전 추론 사용",
-		"awsGlobalInference": "글로벌 추론 사용(최적의 AWS 리전 자동 선택)",
+		"awsCrossRegion": "지리적 교차 리전 추론 사용",
+		"awsGlobalInference": "글로벌 추론 사용(전 세계 라우팅)",
+		"awsCrossRegionDescription": "AWS는 하나의 지리적 범위 내 리전에서 요청을 처리합니다(예: eu-west-3의 경우 유럽). 두 라우팅 옵션이 모두 꺼져 있으면 Zoo Code는 접두사를 추가하지 않습니다. 접두사가 없는 모델 ID는 선택한 리전에서만 처리됩니다. Claude Sonnet 4.5 등 일부 모델은 지리적 추론 또는 글로벌 추론이 필요합니다.",
+		"awsGlobalInferenceDescription": "AWS는 전 세계의 모든 상용 AWS 리전에서 요청을 처리할 수 있습니다. 이 옵션은 지리적 추론보다 우선합니다.",
+		"awsRequestModelId": "AWS로 전송:",
+		"awsRequestArnRegion": "(리전 {{region}}, ARN 기준)",
+		"awsArnRouting": "선택한 ARN이 AWS가 요청을 처리하는 위치를 정하므로 라우팅 옵션은 적용되지 않습니다. 애플리케이션 프로필은 포함된 모델 또는 프로필의 라우팅을 사용합니다.",
+		"awsCatalogOpen": "AWS 계정에서 ARN 선택",
+		"awsCatalogLoading": "AWS에서 모델을 불러오는 중…",
+		"awsCatalogDescription": "선택한 리전에서 AWS가 계정에 대해 나열하는 모델과 추론 프로필을 표시합니다. bedrock:ListFoundationModels 및 bedrock:ListInferenceProfiles 권한이 있는 IAM 자격 증명 또는 프로필이 필요합니다. 이 목록은 모델 사용 권한이나 도구 지원을 확인하지 않습니다.",
+		"awsCatalogError": "모델을 불러올 수 없습니다. IAM 자격 증명/프로필, 네트워크 접근, 목록 조회 권한을 확인하세요.",
+		"awsCatalogEmpty": "AWS가 이 리전에서 사용할 수 있는 모델을 반환하지 않았습니다.",
+		"awsCatalogKinds": {
+			"regional": "{{region}}에서만 처리",
+			"geographic": "각 프로필 아래에 표시된 리전에서 처리",
+			"global": "전 세계에서 처리",
+			"application": "애플리케이션 추론 프로필"
+		},
 		"awsServiceTier": "서비스 계층",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (50% 할인)",
@@ -681,6 +710,17 @@
 			"signInDescription": "계정으로 Zoo Gateway를 사용하려면 로그인하세요",
 			"authenticated": "인증됨",
 			"authenticatedAs": "{{name}}(으)로 인증됨"
+		},
+		"awsAuthMethod": "인증 방법",
+		"qwenCode": {
+			"oauthPathLabel": "OAuth 자격 증명 경로",
+			"oauthPathDescription": "Qwen OAuth 자격 증명 파일 경로입니다. 비워 두면 {{defaultPath}}이(가) 사용됩니다.",
+			"description": "Qwen Code는 공식 Qwen 클라이언트를 통한 인증이 필요한 OAuth 기반 API입니다. 먼저 OAuth 자격 증명을 설정해야 합니다.",
+			"gettingStarted": "시작하려면:",
+			"step1": "1. 공식 Qwen 클라이언트 설치",
+			"step2": "2. 계정으로 인증",
+			"step3": "3. OAuth 자격 증명이 자동으로 저장됩니다",
+			"setupInstructions": "설정 안내"
 		}
 	},
 	"checkpoints": {
@@ -789,7 +829,7 @@
 		},
 		"advanced": {
 			"label": "터미널 설정: 고급",
-			"description": "이 설정은 '인라인 터미널 사용'이 비활성화된 경우에만 적용됩니다. VS Code 터미널에만 영향을 미치며 IDE를 다시 시작해야 할 수 있습니다."
+			"description": "이 섹션의 인라인 터미널 설정은 '인라인 터미널 사용'이 활성화된 경우에만 적용됩니다. 이 섹션의 다른 설정은 비활성화된 경우에만 적용됩니다. 해당 설정은 VS Code 터미널에만 영향을 미치며 IDE를 다시 시작해야 할 수 있습니다."
 		},
 		"outputPreviewSize": {
 			"label": "명령 출력 미리보기 크기",
@@ -842,6 +882,10 @@
 			"description": "기본적으로 Zoo Code는 VS Code에 구성된 쉘을 사용합니다. VS Code가 노출하는 경로 기반 쉘 프로필을 선택하려면 목록에서 셸 프로필을 선택하세요. 소스 전용 프로필(예: 내장 PowerShell 항목)은 여기에 나열할 수 없습니다. <0>자세히 알아보기</0>",
 			"configureButton": "VS Code에서 기본 프로필 선택",
 			"noProfiles": "(terminal.integrated.profiles에 경로 기반 프로필이 없습니다)"
+		},
+		"execaShellPath": {
+			"label": "인라인 터미널 셸",
+			"description": "인라인 터미널이 명령을 실행하는 셸 실행 파일의 절대 경로입니다. 예: /bin/bash 또는 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code의 기본 셸이 아니라 플랫폼 기본 셸을 사용하려면 비워 두십시오. 플랫폼 기본 셸은 Linux와 macOS에서는 /bin/sh이고, Windows에서는 cmd.exe입니다."
 		}
 	},
 	"advancedSettings": {
@@ -912,7 +956,12 @@
 			"refreshing": "새로고침 중...",
 			"refreshSuccess": "도구가 성공적으로 새로고침되었습니다",
 			"refreshError": "도구 새로고침에 실패했습니다",
-			"toolParameters": "매개변수"
+			"toolParameters": "매개변수",
+			"required": "필수"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "동적 사고 노력",
+			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"
 		}
 	},
 	"temperature": {
@@ -943,10 +992,14 @@
 		"useAzure": "Azure 사용",
 		"azureApiVersion": "Azure API 버전 설정",
 		"gemini": {
-			"freeRequests": "* 분당 {{count}}개의 요청까지 무료. 이후에는 프롬프트 크기에 따라 요금이 부과됩니다.",
+			"freeRequests_other": "* 분당 {{count}}개의 요청까지 무료. 이후에는 프롬프트 크기에 따라 요금이 부과됩니다.",
 			"pricingDetails": "자세한 내용은 가격 정보를 참조하세요.",
 			"billingEstimate": "* 요금은 추정치입니다 - 정확한 비용은 프롬프트 크기에 따라 달라집니다."
-		}
+		},
+		"tokensValue_other": "{{count, number}} 토큰",
+		"pricePerMillionTokens": "{{price}} / 100만 토큰",
+		"showMore": "더 보기",
+		"showLess": "간략히"
 	},
 	"modelPicker": {
 		"automaticFetch": "확장 프로그램은 <serviceLink>{{serviceName}}</serviceLink>에서 사용 가능한 최신 모델 목록을 자동으로 가져옵니다. 어떤 모델을 선택해야 할지 확실하지 않다면, Zoo Code는 <defaultModelLink>{{defaultModelId}}</defaultModelLink>로 가장 잘 작동합니다. 현재 사용 가능한 무료 옵션을 찾으려면 \"free\"를 검색해 볼 수도 있습니다.",
@@ -992,7 +1045,9 @@
 		"modelNotAllowed": "모델 '{{model}}'은 제공자 '{{provider}}'에 대해 조직에서 허용되지 않습니다",
 		"profileInvalid": "이 프로필에는 조직에서 허용되지 않는 제공자 또는 모델이 포함되어 있습니다",
 		"qwenCodeOauthPath": "유효한 OAuth 자격 증명 경로를 제공해야 합니다",
-		"zooGatewaySignIn": "Zoo Gateway를 사용하려면 Zoo Code에 로그인하세요."
+		"zooGatewaySignIn": "Zoo Gateway를 사용하려면 Zoo Code에 로그인하세요.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 활성화하거나 미국 리전의 ARN을 사용하고 \"{{crossRegionOption}}\"을 활성화하세요.",
+		"bedrockErgoInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 선택하거나 미국 리전에서 \"{{crossRegionOption}}\"을 선택하세요."
 	},
 	"placeholders": {
 		"apiKey": "API 키 입력...",
@@ -1011,7 +1066,8 @@
 			"inputPrice": "예: 0.0001",
 			"outputPrice": "예: 0.0002",
 			"cacheWritePrice": "예: 0.00005"
-		}
+		},
+		"defaultValue": "기본값: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "기본값: http://localhost:11434",
@@ -1040,7 +1096,9 @@
 			"input": "입력",
 			"output": "출력",
 			"cacheReads": "캐시 읽기"
-		}
+		},
+		"label": "서비스 등급",
+		"tooltip": "API 요청을 더 빠르게 처리하려면 우선 처리(Priority) 서비스 등급을 사용해 보세요. 지연 시간이 길어도 더 저렴한 가격을 원하면 Flex 처리 등급을 사용해 보세요."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1114,5 +1172,41 @@
 			"descriptionTooLong": "설명은 1024자 이하여야 합니다"
 		},
 		"footer": "스킬 작성자 모드로 자신만의 스킬을 만들 수 있습니다. <MarketplaceLink>모드 마켓플레이스</MarketplaceLink>에서 사용 가능합니다."
+	},
+	"language": {
+		"description": "언어 및 날짜/시간 표시.",
+		"languageTitle": "언어",
+		"displayLanguage": "표시 언어",
+		"displayLanguageDescription": "Zoo Code 인터페이스 언어입니다.",
+		"dateTimeTitle": "날짜 및 시간",
+		"timeFormat": {
+			"label": "시간 형식",
+			"description": "자동은 표시 언어를 따릅니다.",
+			"options": {
+				"auto": "자동",
+				"12h": "12시간제",
+				"24h": "24시간제"
+			}
+		},
+		"dateFormat": {
+			"label": "날짜 형식",
+			"example": "예: {{example}}",
+			"options": {
+				"auto": "자동",
+				"mdy": "MM/DD/YYYY",
+				"dmy": "DD/MM/YYYY",
+				"ymd": "YYYY-MM-DD"
+			}
+		},
+		"relativeTimes": {
+			"label": "작업 기록에 상대 시간(\"5분 전\") 표시"
+		},
+		"preview": {
+			"title": "미리보기",
+			"chat": "채팅 메시지",
+			"history": "작업 기록",
+			"relative": "5분 전",
+			"hover": "(호버: {{value}})"
+		}
 	}
 }

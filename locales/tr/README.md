@@ -47,11 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## v3.94.0'daki Yenilikler
+## Zoo Code v3.100.0'deki yenilikler
 
-- ✨ **Daha geniş model ve sağlayıcı desteği:** Claude Haiku 5.5'i Anthropic üzerinden kullan, uyumlu VS Code LM modellerine görsel gönder, OpenCode Go Responses modelleri için temperature değerini ayarla ve istekleri daha fazla sağlayıcıda temiz şekilde iptal et.
-- 🔐 **Daha esnek MCP OAuth:** Statik OAuth istemci ayarlarını yapılandır, özel geri çağırma yolları kullan, kimlik doğrulama ayrıntılarını `WWW-Authenticate` üzerinden keşfet ve yeniden denemeden önce geri çağırma hatalarını gör.
-- 🧭 **Daha akıcı sohbetler ve uzun oturumlar:** Geçmişteki görevleri yeniden adlandır, dosyaları Shift tuşuna basmadan sohbete sürükle, uzun oturumlarda tutulan belleği azalt ve alt görev bağlantılarını ve değiştirilen webview'ları stabil tut.
+- 💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.
+- 🔌 Modeller ve sağlayıcılar: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Bedrock'a Amazon Ergo 1.0 eklendi.
+- 🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

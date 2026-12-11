@@ -6,7 +6,8 @@
 		"cancel": "Hủy",
 		"select": "Chọn",
 		"add": "Thêm tiêu đề",
-		"remove": "Xóa"
+		"remove": "Xóa",
+		"milliseconds": "{{value}} ms"
 	},
 	"search": {
 		"placeholder": "Tìm kiếm cài đặt...",
@@ -76,11 +77,12 @@
 			"summaryFailedNoFiles": "Quá trình nhập đã dừng trước khi bất kỳ tệp nào được sao chép.",
 			"summaryCopied": "Đã sao chép {{copied}} trong {{total}} tệp",
 			"detailFailed": "Bắt đầu một lần thử nhập mới để thử lại.",
-			"detailTasksImported_one": "Đã nhập {{count}} trong {{total}} lịch sử nhiệm vụ.",
 			"detailTasksImported_other": "Đã nhập {{count}} trong {{total}} lịch sử nhiệm vụ.",
 			"detailPreparing": "Đang chuẩn bị nhập lịch sử Roo Code.",
 			"progressAriaLabel": "Tiến trình nhập lịch sử Roo Code"
-		}
+		},
+		"version": "Phiên bản: {{version}}",
+		"versionWithCommit": "Phiên bản: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Quản lý các lệnh slash của bạn để thực thi nhanh các quy trình công việc và hành động tùy chỉnh. <DocsLink>Tìm hiểu thêm</DocsLink>",
@@ -388,12 +390,6 @@
 		"getOpencodeGoApiKey": "Lấy khóa API Opencode Go",
 		"kenariApiKey": "Khóa API Kenari",
 		"getKenariApiKey": "Lấy khóa API Kenari",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "Khóa API IO Intelligence",
-			"getApiKey": "Lấy khóa API IO Intelligence",
-			"model": "Mô hình"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "Khóa API NanoGPT",
@@ -446,6 +442,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Sử dụng URL cơ sở tùy chỉnh",
+		"useCustomDeploymentName": "Sử dụng tên triển khai tùy chỉnh",
+		"openAiNativeDeploymentName": "Tên triển khai",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Được gửi dưới dạng mô hình trong các yêu cầu API thay cho mô hình đã chọn. Sử dụng khi endpoint của bạn định địa chỉ mô hình theo tên triển khai, chẳng hạn như Azure AI Foundry. Khả năng và giá vẫn lấy từ mô hình đã chọn.",
 		"useReasoning": "Bật lý luận",
 		"customHeaders": "Tiêu đề tùy chỉnh",
 		"headerName": "Tên tiêu đề",
@@ -470,6 +470,10 @@
 		"anthropicUseAuthToken": "Truyền khóa API Anthropic dưới dạng tiêu đề Authorization thay vì X-Api-Key",
 		"anthropic1MContextBetaLabel": "Bật cửa sổ ngữ cảnh 1M (Beta)",
 		"anthropic1MContextBetaDescription": "Mở rộng cửa sổ ngữ cảnh lên 1 triệu token cho Claude Sonnet 4.x / Claude Opus 4.6",
+		"promptCacheTtlLabel": "Thời hạn bộ nhớ đệm prompt",
+		"promptCacheTtl5m": "5 phút (mặc định)",
+		"promptCacheTtl1h": "1 giờ",
+		"promptCacheTtlDescription": "Tiền tố prompt được lưu trong bộ nhớ đệm còn hiệu lực trong bao lâu. Thời hạn 1 giờ tốn nhiều chi phí hơn cho mỗi lần ghi bộ nhớ đệm nhưng chịu được khoảng cách dài hơn giữa các yêu cầu. Hãy để 5 phút trừ khi bạn gửi lại cùng một ngữ cảnh dài nhiều lần.",
 		"awsBedrock1MContextBetaLabel": "Bật cửa sổ ngữ cảnh 1M (Beta)",
 		"awsBedrock1MContextBetaDescription": "Mở rộng cửa sổ ngữ cảnh lên 1 triệu token cho Claude Sonnet 4.x / Claude Opus 4.6",
 		"vertex1MContextBetaLabel": "Bật cửa sổ ngữ cảnh 1M (Beta)",
@@ -522,6 +526,8 @@
 		"openAiBaseUrl": "URL cơ sở",
 		"openAiStrictToolSchemas": "Sơ đồ công cụ nghiêm ngặt (strict: true)",
 		"openAiStrictToolSchemasDescription": "Gửi strict: true cùng sơ đồ công cụ để bật sự tuân thủ sơ đồ nghiêm ngặt. Tắt để sử dụng gọi công cụ không nghiêm ngặt.",
+		"openAiUseResponsesApi": "Sử dụng API Responses",
+		"openAiUseResponsesApiDescription": "Gửi yêu cầu đến /responses thay vì /chat/completions. Cần thiết cho một số mô hình suy luận trên các điểm cuối tương thích với OpenAI. Suy luận và công cụ vẫn được bật.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Tên triển khai Azure",
 		"azureOpenAiDeploymentNameDescription": "Nhập tên triển khai trong Azure AI Studio, không phải tên mô hình cơ sở.",
@@ -532,6 +538,13 @@
 		"codestralBaseUrlDesc": "Đặt URL thay thế cho mô hình Codestral.",
 		"xaiApiKey": "Khóa API xAI",
 		"getXaiApiKey": "Lấy khóa API xAI",
+		"litellmPreserveReasoning": {
+			"label": "Gửi lại suy luận cho mô hình",
+			"auto": "Tự động",
+			"on": "Bật",
+			"off": "Tắt",
+			"description": "Gửi lại suy luận trước đó cho mô hình dưới dạng văn bản thuần túy. Tự động tuân theo kết quả nhận diện mô hình; Bật luôn gửi; Tắt không bao giờ gửi. Không bật tính năng tạo suy luận hoặc ẩn suy luận trong cuộc trò chuyện."
+		},
 		"litellmApiKey": "Khóa API LiteLLM",
 		"litellmBaseUrl": "URL cơ sở LiteLLM",
 		"awsCredentials": "Thông tin xác thực AWS",
@@ -542,8 +555,24 @@
 		"awsSecretKey": "Khóa bí mật AWS",
 		"awsSessionToken": "Token phiên AWS",
 		"awsRegion": "Vùng AWS",
-		"awsCrossRegion": "Sử dụng suy luận liên vùng",
-		"awsGlobalInference": "Sử dụng suy luận toàn cầu (tự động chọn Khu vực AWS tối ưu)",
+		"awsCrossRegion": "Sử dụng suy luận liên vùng theo địa lý",
+		"awsGlobalInference": "Sử dụng suy luận toàn cầu (định tuyến toàn thế giới)",
+		"awsCrossRegionDescription": "AWS xử lý yêu cầu tại các vùng trong cùng một khu vực địa lý, ví dụ châu Âu đối với eu-west-3. Nếu không bật tùy chọn định tuyến nào, Zoo Code không thêm tiền tố: ID mô hình không có tiền tố chỉ được xử lý tại vùng đã chọn. Một số mô hình, bao gồm Claude Sonnet 4.5, yêu cầu suy luận theo địa lý hoặc toàn cầu.",
+		"awsGlobalInferenceDescription": "AWS có thể xử lý yêu cầu tại bất kỳ vùng AWS thương mại nào trên thế giới. Tùy chọn này được ưu tiên hơn suy luận theo địa lý.",
+		"awsRequestModelId": "Gửi đến AWS:",
+		"awsRequestArnRegion": "(vùng {{region}}, từ ARN)",
+		"awsArnRouting": "ARN đã chọn quyết định nơi AWS xử lý yêu cầu, vì vậy các tùy chọn định tuyến không áp dụng. Hồ sơ ứng dụng dùng định tuyến của mô hình hoặc hồ sơ mà nó chứa.",
+		"awsCatalogOpen": "Chọn một ARN từ tài khoản AWS của bạn",
+		"awsCatalogLoading": "Đang tải mô hình từ AWS…",
+		"awsCatalogDescription": "Hiển thị các mô hình và hồ sơ suy luận mà AWS liệt kê cho tài khoản của bạn trong khu vực đã chọn. Cần thông tin xác thực IAM hoặc hồ sơ có quyền bedrock:ListFoundationModels và bedrock:ListInferenceProfiles. Danh sách không kiểm tra quyền sử dụng mô hình hoặc hỗ trợ công cụ.",
+		"awsCatalogError": "Không thể tải mô hình. Hãy kiểm tra thông tin xác thực/hồ sơ IAM, quyền truy cập mạng và quyền liệt kê.",
+		"awsCatalogEmpty": "AWS không trả về mô hình nào dùng được cho vùng này.",
+		"awsCatalogKinds": {
+			"regional": "Chỉ xử lý tại {{region}}",
+			"geographic": "Xử lý tại các khu vực hiển thị dưới mỗi hồ sơ",
+			"global": "Xử lý trên toàn thế giới",
+			"application": "Hồ sơ suy luận ứng dụng"
+		},
 		"awsServiceTier": "Cấp độ dịch vụ",
 		"awsServiceTierStandard": "Tiêu chuẩn",
 		"awsServiceTierFlex": "Linh hoạt (giảm giá 50%)",
@@ -681,6 +710,17 @@
 			"signInDescription": "Đăng nhập để sử dụng Zoo Gateway với tài khoản của bạn",
 			"authenticated": "Đã xác thực",
 			"authenticatedAs": "Đã xác thực với tên {{name}}"
+		},
+		"awsAuthMethod": "Phương thức xác thực",
+		"qwenCode": {
+			"oauthPathLabel": "Đường dẫn thông tin xác thực OAuth",
+			"oauthPathDescription": "Đường dẫn tới tệp thông tin xác thực OAuth Qwen của bạn. Nếu để trống, sẽ dùng {{defaultPath}}.",
+			"description": "Qwen Code là API dựa trên OAuth, yêu cầu xác thực qua ứng dụng Qwen chính thức. Bạn cần thiết lập thông tin xác thực OAuth trước.",
+			"gettingStarted": "Để bắt đầu:",
+			"step1": "1. Cài đặt ứng dụng Qwen chính thức",
+			"step2": "2. Xác thực bằng tài khoản của bạn",
+			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
+			"setupInstructions": "Hướng dẫn thiết lập"
 		}
 	},
 	"checkpoints": {
@@ -789,7 +829,7 @@
 		},
 		"advanced": {
 			"label": "Cài đặt Terminal: Nâng cao",
-			"description": "Các cài đặt này chỉ áp dụng khi 'Sử dụng Terminal nội tuyến' bị tắt. Chỉ ảnh hưởng đến terminal VS Code và có thể yêu cầu khởi động lại IDE."
+			"description": "Các cài đặt Terminal nội tuyến trong phần này chỉ áp dụng khi 'Sử dụng Terminal nội tuyến' được bật. Các cài đặt khác trong phần này chỉ áp dụng khi nó bị tắt. Những cài đặt đó chỉ ảnh hưởng đến terminal VS Code và có thể yêu cầu khởi động lại IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Kích thước xem trước đầu ra lệnh",
@@ -842,6 +882,10 @@
 			"description": "Theo mặc định Zoo Code sử dụng shell được cấu hình trong VS Code. Chọn một hồ sơ shell từ danh sách để chọn hồ sơ shell dựa trên đường dẫn được VS Code cung cấp. Các hồ sơ chỉ nguồn (ví dụ: mục PowerShell tích hợp) không thể được liệt kê ở đây. <0>Tìm hiểu thêm</0>",
 			"configureButton": "Chọn hồ sơ mặc định trong VS Code",
 			"noProfiles": "(không tìm thấy hồ sơ dựa trên đường dẫn trong terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell của Terminal nội tuyến",
+			"description": "Đường dẫn tuyệt đối tới tệp thực thi shell mà Terminal nội tuyến chạy lệnh trong đó, ví dụ /bin/bash hoặc C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Để trống để sử dụng shell mặc định của nền tảng, không phải shell mặc định của VS Code. Shell mặc định của nền tảng là /bin/sh trên Linux và macOS, và cmd.exe trên Windows."
 		}
 	},
 	"advancedSettings": {
@@ -912,7 +956,12 @@
 			"refreshing": "Đang làm mới...",
 			"refreshSuccess": "Làm mới công cụ thành công",
 			"refreshError": "Không thể làm mới công cụ",
-			"toolParameters": "Thông số"
+			"toolParameters": "Thông số",
+			"required": "bắt buộc"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Nỗ lực suy nghĩ động",
+			"description": "Chuẩn bị công cụ set_thinking_effort cho hỗ trợ sau này: cài đặt này chỉ lưu tùy chọn, hành vi theo từng yêu cầu sẽ đến trong công việc tiếp theo. (thử nghiệm)"
 		}
 	},
 	"temperature": {
@@ -943,10 +992,14 @@
 		"useAzure": "Sử dụng Azure",
 		"azureApiVersion": "Đặt phiên bản API Azure",
 		"gemini": {
-			"freeRequests": "* Miễn phí đến {{count}} yêu cầu mỗi phút. Sau đó, thanh toán phụ thuộc vào kích thước lời nhắc.",
+			"freeRequests_other": "* Miễn phí đến {{count}} yêu cầu mỗi phút. Sau đó, thanh toán phụ thuộc vào kích thước lời nhắc.",
 			"pricingDetails": "Để biết thêm thông tin, xem chi tiết giá.",
 			"billingEstimate": "* Thanh toán là ước tính - chi phí chính xác phụ thuộc vào kích thước lời nhắc."
-		}
+		},
+		"tokensValue_other": "{{count, number}} token",
+		"pricePerMillionTokens": "{{price}} / 1 triệu token",
+		"showMore": "Xem thêm",
+		"showLess": "Thu gọn"
 	},
 	"modelPicker": {
 		"automaticFetch": "Tiện ích mở rộng tự động lấy danh sách mới nhất các mô hình có sẵn trên <serviceLink>{{serviceName}}</serviceLink>. Nếu bạn không chắc chắn nên chọn mô hình nào, Zoo Code hoạt động tốt nhất với <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Bạn cũng có thể thử tìm kiếm \"free\" cho các tùy chọn miễn phí hiện có.",
@@ -992,7 +1045,9 @@
 		"modelNotAllowed": "Mô hình '{{model}}' không được phép cho nhà cung cấp '{{provider}}' bởi tổ chức của bạn",
 		"profileInvalid": "Hồ sơ này chứa một nhà cung cấp hoặc mô hình không được phép bởi tổ chức của bạn",
 		"qwenCodeOauthPath": "Bạn phải cung cấp đường dẫn thông tin xác thực OAuth hợp lệ",
-		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway."
+		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway.",
+		"bedrockErgoArnInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\" hoặc dùng ARN trong khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\".",
+		"bedrockErgoInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\", hoặc chọn khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Nhập khóa API...",
@@ -1011,7 +1066,8 @@
 			"inputPrice": "vd: 0.0001",
 			"outputPrice": "vd: 0.0002",
 			"cacheWritePrice": "vd: 0.00005"
-		}
+		},
+		"defaultValue": "Mặc định: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Mặc định: http://localhost:11434",
@@ -1040,7 +1096,9 @@
 			"input": "Đầu vào",
 			"output": "Đầu ra",
 			"cacheReads": "Lượt đọc bộ nhớ đệm"
-		}
+		},
+		"label": "Cấp độ dịch vụ",
+		"tooltip": "Để xử lý yêu cầu API nhanh hơn, hãy thử cấp độ dịch vụ xử lý ưu tiên. Để có giá thấp hơn với độ trễ cao hơn, hãy thử cấp độ xử lý linh hoạt."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1114,5 +1172,41 @@
 			"descriptionTooLong": "Mô tả phải có tối đa 1024 ký tự"
 		},
 		"footer": "Tạo các skill của riêng bạn với chế độ Skill Writer, có sẵn tại <MarketplaceLink>Modes Marketplace</MarketplaceLink>."
+	},
+	"language": {
+		"description": "Ngôn ngữ và cách hiển thị ngày/giờ.",
+		"languageTitle": "Ngôn ngữ",
+		"displayLanguage": "Ngôn ngữ hiển thị",
+		"displayLanguageDescription": "Ngôn ngữ của giao diện Zoo Code.",
+		"dateTimeTitle": "Ngày và giờ",
+		"timeFormat": {
+			"label": "Định dạng giờ",
+			"description": "Tự động sẽ theo ngôn ngữ hiển thị của bạn.",
+			"options": {
+				"auto": "Tự động",
+				"12h": "12 giờ",
+				"24h": "24 giờ"
+			}
+		},
+		"dateFormat": {
+			"label": "Định dạng ngày",
+			"example": "ví dụ: {{example}}",
+			"options": {
+				"auto": "Tự động",
+				"mdy": "MM/DD/YYYY",
+				"dmy": "DD/MM/YYYY",
+				"ymd": "YYYY-MM-DD"
+			}
+		},
+		"relativeTimes": {
+			"label": "Hiển thị thời gian tương đối (\"5 phút trước\") trong lịch sử nhiệm vụ"
+		},
+		"preview": {
+			"title": "Xem trước",
+			"chat": "Tin nhắn chat",
+			"history": "Lịch sử nhiệm vụ",
+			"relative": "5 phút trước",
+			"hover": "(di chuột: {{value}})"
+		}
 	}
 }

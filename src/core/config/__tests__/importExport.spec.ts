@@ -16,10 +16,14 @@ import {
 	importSettingsFromPath,
 	importSettingsWithFeedback,
 	exportSettings,
+	withCommandListLock,
 } from "../importExport"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
 import { ContextProxy } from "../ContextProxy"
 import { CustomModesManager } from "../CustomModesManager"
+import { Package } from "../../../shared/package"
+import { flushMacrotasks } from "../../../test-utils/timers"
+import { makeWorkspaceConfiguration } from "../../../test-utils/vscode"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 
 import type { Mock } from "vitest"
@@ -48,6 +52,11 @@ vi.mock("vscode", () => ({
 	},
 	Uri: {
 		file: vi.fn((filePath) => ({ fsPath: filePath })),
+	},
+	ConfigurationTarget: {
+		Global: 1,
+		Workspace: 2,
+		WorkspaceFolder: 3,
 	},
 }))
 
@@ -165,6 +174,26 @@ describe("importExport", () => {
 		})
 	})
 
+	// A configuration double that records what each layer holds, so a case can
+	// assert the layer an operation left behind instead of the calls it made. A
+	// call assertion passes when the undo is attempted and its effect is lost;
+	// only the layer can fail then. `inspect()` reports the recorded layer, so
+	// the rollback sees its own write, as the real API does.
+	function mockLayeredCommandListConfig(prior: Record<string, string[] | undefined>, rejectKey?: string) {
+		const layers: Record<string, string[] | undefined> = { ...prior }
+		const config = makeWorkspaceConfiguration()
+		const update = vi.mocked(config.update)
+		update.mockImplementation(async (key: string, value: string[] | undefined) => {
+			if (key === rejectKey) {
+				throw new Error(`${key} write failed`)
+			}
+			layers[key] = value
+		})
+		vi.mocked(config.inspect).mockImplementation((key: string) => ({ key, globalValue: layers[key] }))
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		return { update, layers }
+	}
+
 	describe("importSettingsFromPath persistence", () => {
 		const validFileContent = JSON.stringify({
 			providerProfiles: {
@@ -248,6 +277,74 @@ describe("importExport", () => {
 			expect(result).toEqual({ success: false, error: "current profile write failed" })
 			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
+		})
+
+		it("restores the prior command lists when a failure follows the state write", async () => {
+			;(fs.readFile as Mock).mockResolvedValue(
+				JSON.stringify({
+					providerProfiles: {
+						currentApiConfigName: "test",
+						apiConfigs: {
+							test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+						},
+					},
+					globalSettings: { mode: "code", allowedCommands: ["imported"], deniedCommands: ["imported-deny"] },
+				}),
+			)
+
+			// A double of the two keys the import writes. The failure below lands
+			// after the state write, so only a restore puts these values back.
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
+				allowedCommands: ["prior"],
+				deniedCommands: ["prior-deny"],
+			}
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands"
+					? state.allowedCommands
+					: key === "deniedCommands"
+						? state.deniedCommands
+						: undefined,
+			)
+			mockContextProxy.setValues.mockImplementation(async (values) => {
+				if (values.allowedCommands) state.allowedCommands = values.allowedCommands
+				if (values.deniedCommands) state.deniedCommands = values.deniedCommands
+			})
+			mockContextProxy.setValue.mockImplementation(async (key, value) => {
+				if (key === "allowedCommands") state.allowedCommands = value as string[]
+				if (key === "deniedCommands") state.deniedCommands = value as string[]
+			})
+			mockProviderSettingsManager.listConfig.mockRejectedValueOnce(new Error("config store is locked"))
+			// The pair's first half writes the configuration, so this case installs
+			// its own double rather than inheriting one from an earlier case. It
+			// records the layer each write leaves behind, so the assertions below read
+			// the layer the undo restored, not the call that attempted it.
+			const { update, layers } = mockLayeredCommandListConfig({
+				allowedCommands: ["prior"],
+				deniedCommands: ["prior-deny"],
+			})
+
+			const result = await importSettingsFromPath("/mock/path/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result).toEqual({ success: false, error: "config store is locked" })
+			// The imported lists did reach extension state, so the values asserted
+			// next were written over and had to be put back.
+			expect(mockContextProxy.setValues).toHaveBeenCalledWith(
+				expect.objectContaining({ allowedCommands: ["imported"], deniedCommands: ["imported-deny"] }),
+			)
+			// The pair wrote the configuration first, so the failure has both halves to
+			// undo: the configuration layer by delta, the state copy from its snapshot.
+			expect(layers.allowedCommands).toEqual(["prior"])
+			expect(layers.deniedCommands).toEqual(["prior-deny"])
+			// Secondary pin: the write sequence that produced the layers above.
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["imported"], vscode.ConfigurationTarget.Global)
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["prior"], vscode.ConfigurationTarget.Global)
+			// Both stores hold the lists they held before the import.
+			expect(state.allowedCommands).toEqual(["prior"])
+			expect(state.deniedCommands).toEqual(["prior-deny"])
 		})
 	})
 
@@ -355,6 +452,65 @@ describe("importExport", () => {
 			expect(fs.readFile).toHaveBeenCalledWith("/mock/path/settings.json", "utf-8")
 			expect(mockProviderSettingsManager.import).not.toHaveBeenCalled()
 			expect(mockContextProxy.setValues).not.toHaveBeenCalled()
+		})
+
+		it("round-trips a prompt cache TTL through export and import", async () => {
+			// The knob rides the provider profile, so the export/import schema is the
+			// only thing that can lose it. Both classes are exercised because a
+			// schema that only accepted "1h" would still pass a one-sided test.
+			const profiles = {
+				currentApiConfigName: "cache",
+				apiConfigs: {
+					cache: {
+						apiProvider: providerIdentifiers.anthropic,
+						apiModelId: "claude-sonnet-4-5",
+						apiKey: "test-key",
+						id: "cache-id",
+						promptCacheTtl: "1h" as const,
+					},
+					explicit: {
+						apiProvider: providerIdentifiers.anthropic,
+						apiModelId: "claude-sonnet-4-5",
+						apiKey: "test-key",
+						id: "explicit-id",
+						promptCacheTtl: "5m" as const,
+					},
+				},
+			}
+
+			;(vscode.window.showSaveDialog as Mock).mockResolvedValue({ fsPath: "/mock/path/export.json" })
+			mockProviderSettingsManager.export.mockResolvedValue(profiles)
+			mockContextProxy.export.mockResolvedValue({ mode: "code" })
+
+			await exportSettings({
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+			})
+
+			const exported = (safeWriteJson as Mock).mock.calls.at(-1)?.[1]
+			expect(exported.providerProfiles.apiConfigs.cache.promptCacheTtl).toBe("1h")
+			expect(exported.providerProfiles.apiConfigs.explicit.promptCacheTtl).toBe("5m")
+
+			;(vscode.window.showOpenDialog as Mock).mockResolvedValue([{ fsPath: "/mock/path/export.json" }])
+			;(fs.readFile as Mock).mockResolvedValue(JSON.stringify(exported))
+			mockProviderSettingsManager.export.mockResolvedValue({ currentApiConfigName: "default", apiConfigs: {} })
+			mockProviderSettingsManager.listConfig.mockResolvedValue([])
+
+			const result = await importSettings({
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(true)
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				expect.objectContaining({
+					apiConfigs: expect.objectContaining({
+						cache: expect.objectContaining({ promptCacheTtl: "1h" }),
+						explicit: expect.objectContaining({ promptCacheTtl: "5m" }),
+					}),
+				}),
+			)
 		})
 
 		it("should import settings successfully when globalSettings key is missing", async () => {
@@ -602,6 +758,674 @@ describe("importExport", () => {
 			expect(showErrorMessageSpy).toHaveBeenCalledWith(expect.stringContaining("errors.settings_import_failed"))
 
 			showErrorMessageSpy.mockRestore()
+		})
+
+		// A save treats a displayed entry as removed from outside unless a
+		// configuration layer holds it. An import that carries command lists must
+		// therefore write them into the global layer. An import that never runs, or
+		// carries no list, must write nothing.
+		function mockCommandListConfig() {
+			// The shared structurally complete double keeps the configuration type
+			// correct. `update()` records the pair's writes, and the restore cases
+			// read the double itself to assert the undo.
+			const config = makeWorkspaceConfiguration()
+			const update = vi.mocked(config.update)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+			return { update, config }
+		}
+
+		function stubValidProviderProfiles() {
+			mockProviderSettingsManager.export.mockResolvedValue({
+				currentApiConfigName: "default",
+				apiConfigs: { default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" } },
+			})
+			mockProviderSettingsManager.listConfig.mockResolvedValue([
+				{ name: "valid-profile", id: "valid-id", apiProvider: providerIdentifiers.openai },
+			])
+		}
+
+		const validProfileFile = (globalSettings: Record<string, unknown>) =>
+			JSON.stringify({
+				providerProfiles: {
+					currentApiConfigName: "valid-profile",
+					apiConfigs: {
+						"valid-profile": {
+							apiProvider: providerIdentifiers.openai,
+							apiKey: "test-key",
+							id: "valid-id",
+						},
+					},
+				},
+				globalSettings,
+			})
+
+		const feedbackProvider = () => ({
+			settingsImportedAt: 0,
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		})
+
+		const runFeedback = async (filePath?: string) =>
+			importSettingsWithFeedback(
+				{
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+					provider: feedbackProvider(),
+				},
+				filePath,
+			)
+
+		it("writes the command lists a successful import carried into the global configuration", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["rm -rf"] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+			// The pair writes the configuration first and the state copy second, so after
+			// setValues both stores hold the same lists. This pins that the success path
+			// writes both keys.
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git", "imported"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
+			)
+			const { update } = mockCommandListConfig()
+
+			await runFeedback(filePath)
+
+			// `writeImportedCommandLists` reads the scoped configuration, so the
+			// lookup names the first workspace folder when one exists.
+			expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(
+				Package.name,
+				vscode.workspace.workspaceFolders?.[0]?.uri,
+			)
+			expect(update).toHaveBeenCalledWith(
+				"allowedCommands",
+				["git", "imported"],
+				vscode.ConfigurationTarget.Global,
+			)
+			expect(update).toHaveBeenCalledWith("deniedCommands", ["rm -rf"], vscode.ConfigurationTarget.Global)
+		})
+
+		it("writes no command-list configuration when the file dialog is cancelled", async () => {
+			;(vscode.window.showOpenDialog as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+			// The state copy holds lists from an earlier session. A mirror on the cancel
+			// path would write that stale state over the user's settings file, for an
+			// import that never happened.
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git", "stale"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
+			)
+			const { update } = mockCommandListConfig()
+			const showErrorMessageSpy = vi.spyOn(vscode.window, "showErrorMessage").mockResolvedValue(undefined)
+
+			await runFeedback()
+
+			expect(update).not.toHaveBeenCalled()
+			expect(showErrorMessageSpy).toHaveBeenCalledWith(expect.stringContaining("errors.settings_import_failed"))
+			showErrorMessageSpy.mockRestore()
+		})
+
+		it("writes no command-list configuration when the import fails", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.access as Mock).mockRejectedValue(new Error("ENOENT: no such file or directory"))
+			// Same stale-state script as the cancel test: a failed import must
+			// not mirror the state copy either.
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git", "stale"] : key === "deniedCommands" ? ["rm -rf"] : undefined,
+			)
+			const { update } = mockCommandListConfig()
+			const showErrorMessageSpy = vi.spyOn(vscode.window, "showErrorMessage").mockResolvedValue(undefined)
+
+			await runFeedback(filePath)
+
+			expect(update).not.toHaveBeenCalled()
+			expect(showErrorMessageSpy).toHaveBeenCalledWith(expect.stringContaining("errors.settings_import_failed"))
+			showErrorMessageSpy.mockRestore()
+		})
+
+		it("writes only the keys the import file carried, never the state copy's lists", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ mode: "code" }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+			// The state copy holds command lists that the file never carried. A pair that
+			// read the state copy would write them over the user's settings file.
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git", "stale"] : undefined,
+			)
+			const { update } = mockCommandListConfig()
+
+			await runFeedback(filePath)
+
+			expect(update).not.toHaveBeenCalled()
+		})
+
+		it("skips an imported workspace command-list gate value and names where the gate lives", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ mode: "code", allowedCommands: ["git"], workspaceCommandListsEnabled: true }),
+			)
+			stubValidProviderProfiles()
+			mockContextProxy.setValues.mockResolvedValue(undefined)
+			mockContextProxy.setValue.mockResolvedValue(undefined)
+			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			if (!result.success) {
+				throw new Error(`import failed: ${result.error}`)
+			}
+
+			// The gate value is refused, so the runtime state never carries a value the
+			// enforcement path would not read. The settings beside it still land.
+			const stored = vi.mocked(mockContextProxy.setValues).mock.calls[0][0] as Record<string, unknown>
+			expect(stored).not.toHaveProperty("workspaceCommandListsEnabled")
+			expect(stored.mode).toBe("code")
+			expect(stored.allowedCommands).toEqual(["git"])
+
+			expect(
+				result.warnings?.some(
+					(warning) => warning.includes("workspaceCommandListsEnabled") && warning.includes("user settings"),
+				),
+			).toBe(true)
+		})
+
+		it("rolls the configuration half back when the state half fails", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// The configuration holds a pre-import list, so the rollback has a delta to undo.
+			const { update, layers } = mockLayeredCommandListConfig({ allowedCommands: ["git"] })
+
+			// The state half rejects, after the configuration half has landed.
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The layer the undo left behind. A rollback that is attempted and whose
+			// write is lost passes the call assertions below and fails this one.
+			expect(layers.allowedCommands).toEqual(["git"])
+			// The pair writes the configuration first, then undoes exactly that delta.
+			expect(update).toHaveBeenCalledWith(
+				"allowedCommands",
+				["git", "imported"],
+				vscode.ConfigurationTarget.Global,
+			)
+			expect(update).toHaveBeenCalledWith("allowedCommands", ["git"], vscode.ConfigurationTarget.Global)
+		})
+
+		it("restores no command-list key when a provider-only import fails after the snapshot", async () => {
+			// The import file carries provider profiles and no command lists, so the state
+			// write touches neither list. Restoring both keys from the snapshot would
+			// rewrite lists this import never touched, and a rejected restore would report
+			// a failure for a setting the import did not change.
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({}))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+			mockLayeredCommandListConfig({ allowedCommands: ["git"], deniedCommands: ["prior-deny"] })
+
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands" ? ["git"] : key === "deniedCommands" ? ["prior-deny"] : undefined,
+			)
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+			// A restore that never runs cannot fail, so an unrestored key here would mean
+			// the restore named a list the import did not write.
+			mockContextProxy.setValue.mockRejectedValue(new Error("restore rejected"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("deniedCommands", expect.anything())
+			// No restore error names a command list.
+			expect(result.error).not.toContain("could not be restored in extension state")
+		})
+
+		it("keeps both layers pre-import when the second key's write rejects", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["x"] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// Both keys have a prior layer, so the key that lands has a delta to undo.
+			// `deniedCommands` is the pair's second key by the loop's order, not by a
+			// fixture choice. Its write rejects after `allowedCommands` landed.
+			const { layers } = mockLayeredCommandListConfig(
+				{ allowedCommands: ["git"], deniedCommands: ["prior-deny"] },
+				"deniedCommands",
+			)
+
+			// The failure path restores the state copy from the values it read before the
+			// write, so the assertion below reads the snapshot, not the imported lists.
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
+				allowedCommands: ["git"],
+				deniedCommands: ["prior-deny"],
+			}
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands"
+					? state.allowedCommands
+					: key === "deniedCommands"
+						? state.deniedCommands
+						: undefined,
+			)
+			mockContextProxy.setValue.mockImplementation(async (key, value) => {
+				if (key === "allowedCommands") state.allowedCommands = value as string[]
+				if (key === "deniedCommands") state.deniedCommands = value as string[]
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("deniedCommands write failed")
+			// The first key landed and was undone; the second never landed. A rollback
+			// that cannot see the landed prefix leaves ["git", "imported"] here, and
+			// the next save resurrects it from the configuration.
+			expect(layers.allowedCommands).toEqual(["git"])
+			expect(layers.deniedCommands).toEqual(["prior-deny"])
+			// The state half never ran, so nothing is restored: a restore here would
+			// rewrite lists this import never wrote, overwriting a concurrent writer's
+			// value with the snapshot taken before the configuration half began.
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("deniedCommands", expect.anything())
+			expect(state.allowedCommands).toEqual(["git"])
+			expect(state.deniedCommands).toEqual(["prior-deny"])
+		})
+
+		it("restores exactly the keys the configuration half wrote when the state write rejects", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["git", "imported"], deniedCommands: ["rm -rf"] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// Both keys land in the configuration, so the state write runs and rejects
+			// with both keys already written.
+			mockLayeredCommandListConfig({ allowedCommands: ["git"], deniedCommands: ["prior-deny"] })
+
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {
+				allowedCommands: ["git"],
+				deniedCommands: ["prior-deny"],
+			}
+			// The state write lands one list before it fails, as a partial write can:
+			// `setValues` settles each key on its own. The restore below then has a
+			// landed key to undo, so a restore that does nothing leaves the imported
+			// list in the state copy and fails this case.
+			mockContextProxy.setValues.mockImplementation(async (values) => {
+				if (Array.isArray(values.allowedCommands)) {
+					state.allowedCommands = values.allowedCommands
+				}
+				throw new Error("state write failed")
+			})
+			vi.mocked(mockContextProxy.getValue).mockImplementation((key: string) =>
+				key === "allowedCommands"
+					? state.allowedCommands
+					: key === "deniedCommands"
+						? state.deniedCommands
+						: undefined,
+			)
+			mockContextProxy.setValue.mockImplementation(async (key, value) => {
+				if (key === "allowedCommands") state.allowedCommands = value as string[]
+				if (key === "deniedCommands") state.deniedCommands = value as string[]
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The restore set is the configuration half's observed keys, so both are
+			// put back. A derivation that came back empty would leave the imported
+			// lists in the state copy after a reported failure.
+			expect(mockContextProxy.setValue).toHaveBeenCalledWith("allowedCommands", ["git"])
+			expect(mockContextProxy.setValue).toHaveBeenCalledWith("deniedCommands", ["prior-deny"])
+			expect(state.allowedCommands).toEqual(["git"])
+			expect(state.deniedCommands).toEqual(["prior-deny"])
+		})
+
+		it("lands a normalized list in both stores and in the returned settings", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(
+				validProfileFile({ allowedCommands: ["echo", " "], deniedCommands: ["rm -rf", "  "] }),
+			)
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			const { layers } = mockLayeredCommandListConfig({})
+			const state: { allowedCommands?: string[]; deniedCommands?: string[] } = {}
+			mockContextProxy.setValues.mockImplementation(async (values) => {
+				if (Array.isArray(values.allowedCommands)) state.allowedCommands = values.allowedCommands
+				if (Array.isArray(values.deniedCommands)) state.deniedCommands = values.deniedCommands
+			})
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			if (!result.success) {
+				throw new Error(`import failed: ${result.error}`)
+			}
+
+			// The blank entry is dropped by `sanitizeCommandList`, and both stores
+			// receive that one normalized list. A second sanitize pass would leave the
+			// state copy holding the verbatim `["echo", " "]`.
+			expect(layers.allowedCommands).toEqual(["echo"])
+			expect(state.allowedCommands).toEqual(["echo"])
+			expect(result.globalSettings?.allowedCommands).toEqual(["echo"])
+			expect(layers.deniedCommands).toEqual(["rm -rf"])
+			expect(state.deniedCommands).toEqual(["rm -rf"])
+		})
+
+		it("keeps the imported list when the prior global layer could not be read", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// The layer holds a list the import never saw. The import's baseline
+			// read throws once; every later read sees the layer as it stands, so
+			// the rollback's own re-read succeeds and the unreadable baseline is
+			// the only failure left to handle.
+			const layers: Record<string, string[] | undefined> = { allowedCommands: ["prior-allow"] }
+			const config = makeWorkspaceConfiguration()
+			vi.mocked(config.update).mockImplementation(async (key: string, value: string[] | undefined) => {
+				layers[key] = value
+			})
+			let threwBaselineRead = false
+			vi.mocked(config.inspect).mockImplementation((key: string) => {
+				if (key === "allowedCommands" && !threwBaselineRead) {
+					threwBaselineRead = true
+					throw new Error("configuration unavailable")
+				}
+				return { key, globalValue: layers[key] }
+			})
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			// The state half rejects after the configuration half landed.
+			mockContextProxy.setValues.mockRejectedValue(new Error("state write failed"))
+
+			const result = await importSettingsFromPath(filePath, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+
+			expect(result.success).toBe(false)
+			// The baseline read failed, so the rollback has no delta to undo against.
+			// Clearing the key would read the failed read as an absent layer and
+			// destroy a list this import never saw; the imported list stays and the
+			// error names the key.
+			expect(layers.allowedCommands).toEqual(["git", "imported"])
+			expect(result.error).toContain("allowedCommands")
+			expect(result.error).toContain("could not be restored")
+		})
+
+		it("lets a save dispatched during an import run only after the import released the lock", async () => {
+			const filePath = "/mock/path/settings.json"
+			;(fs.readFile as Mock).mockResolvedValue(validProfileFile({ allowedCommands: ["git", "imported"] }))
+			;(fs.access as Mock).mockResolvedValue(undefined)
+			stubValidProviderProfiles()
+
+			// The configuration write is the import's first half and it parks here, so
+			// the import is inside the lock when the save arrives.
+			const importWrite = createDeferred<void>()
+			let fileHolds: string[] | undefined
+			const config = makeWorkspaceConfiguration()
+			vi.mocked(config.update).mockImplementation(async (key, value) => {
+				await importWrite.promise
+				if (key === "allowedCommands") {
+					fileHolds = value as string[]
+				}
+			})
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const imported = runFeedback(filePath)
+			await vi.waitFor(() => expect(config.update).toHaveBeenCalled())
+
+			// The save takes the same lock, so it cannot read the configuration until the
+			// import's pair has landed both halves.
+			let saveObserved: string[] | undefined | "not-yet" = "not-yet"
+			const save = withCommandListLock(async () => {
+				saveObserved = fileHolds
+			})
+
+			try {
+				await flushMacrotasks()
+				expect(saveObserved).toBe("not-yet")
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave the
+				// import parked inside the command-list lock, because that lock is shared by
+				// every later writer in this file and they would all queue behind it.
+				importWrite.resolve()
+			}
+
+			await imported
+			await save
+
+			expect(saveObserved).toEqual(["git", "imported"])
+		})
+
+		it("completes a save dispatched while the file dialog is open, before the dialog is answered", async () => {
+			stubValidProviderProfiles()
+			// The dialog never resolves until the test answers it, so a lock held across
+			// it would stall the save for an unbounded time.
+			const dialog = createDeferred<vscode.Uri[] | undefined>()
+			;(vscode.window.showOpenDialog as Mock).mockReturnValue(dialog.promise)
+
+			const imported = importSettingsWithFeedback({
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+				provider: feedbackProvider(),
+			})
+
+			await flushMacrotasks()
+
+			// The save runs to completion while the dialog is still unanswered.
+			let saveCompleted = false
+			try {
+				await withCommandListLock(async () => {
+					saveCompleted = true
+				})
+				expect(saveCompleted).toBe(true)
+			} finally {
+				// The release is unconditional. An unanswered dialog would otherwise leave
+				// the import pending with nothing left to settle it.
+				dialog.resolve(undefined)
+			}
+
+			// Answering the dialog lets the import take the lock and proceed.
+			await imported
+		})
+
+		it("keeps the lock off the file dialog, so a rejected dialog leaves it free", async () => {
+			// The dialog rejects before `importSettingsFromPath` is reached, and that
+			// function is the only one that takes the lock. So no writer can be
+			// waiting on a human's answer to the dialog: the next writer must find
+			// the lock free even though the import failed.
+			stubValidProviderProfiles()
+			;(vscode.window.showOpenDialog as Mock).mockRejectedValueOnce(new Error("dialog unavailable"))
+
+			await expect(
+				importSettingsWithFeedback({
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+					provider: feedbackProvider(),
+				}),
+			).rejects.toThrow("dialog unavailable")
+
+			let nextRan = false
+			await withCommandListLock(async () => {
+				nextRan = true
+			})
+			expect(nextRan).toBe(true)
+		})
+
+		it("releases the lock when the callback rejects, so the queued writer still runs", async () => {
+			// The holder parks inside the lock, so everything created below it is
+			// queued behind a lock that is genuinely held.
+			const gate = createDeferred<void>()
+			let holderInside = false
+			const holder = withCommandListLock(async () => {
+				holderInside = true
+				await gate.promise
+			})
+
+			let rejectingRan = false
+			const rejecting = withCommandListLock(async () => {
+				rejectingRan = true
+				throw new Error("write failed")
+			})
+
+			// The rejection is observed from the start, so a lock that fails to queue
+			// reports a failed assertion here rather than an unhandled rejection.
+			let rejectionMessage: string | undefined
+			const rejectionObserved = rejecting.then(
+				() => undefined,
+				(error: unknown) => {
+					rejectionMessage = error instanceof Error ? error.message : String(error)
+				},
+			)
+
+			let thirdRan = false
+			const third = withCommandListLock(async () => {
+				thirdRan = true
+			})
+
+			try {
+				await flushMacrotasks()
+				expect(holderInside).toBe(true)
+				// The lock is still held, so nothing behind it has run. This is the
+				// assertion that fails if the lock stops serialising; without it the
+				// assertions after the release would pass on a lock that held nothing.
+				expect(thirdRan).toBe(false)
+				// The rejecting callback is behind the holder too, so it will run inside
+				// the lock. That is the fact a case which never takes the lock cannot show.
+				expect(rejectingRan).toBe(false)
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave
+				// the holder parked on the gate, because the lock it holds is shared by
+				// every later writer in this file and they would all queue behind it.
+				gate.resolve()
+			}
+
+			await holder
+			// The queue is first-in-first-out, so the rejecting callback can only run
+			// once the holder releases. Its error reaches this caller unswallowed.
+			await rejectionObserved
+			expect(rejectionMessage).toBe("write failed")
+
+			await third
+			expect(thirdRan).toBe(true)
+		})
+
+		it("frees the lock for a later writer when an assertion fails while the holder is parked", async () => {
+			// The holder parks inside the lock, and a second writer is queued before the
+			// release, so the lock's held state is observed from the queue.
+			const gate = createDeferred<void>()
+			let holderInside = false
+			const holder = withCommandListLock(async () => {
+				holderInside = true
+				await gate.promise
+			})
+
+			let laterWriterRan = false
+			let laterWriterSawHolderInside: boolean | undefined
+			const laterWriter = withCommandListLock(async () => {
+				laterWriterSawHolderInside = holderInside
+				laterWriterRan = true
+			})
+
+			let assertionFailure: Error | undefined
+			// An assertion inside the guarded region, forced to fail. The release below
+			// must run anyway, and this is the failure the case reports.
+			const deliberateFailureMessage = "the queued writer ran while the holder was parked"
+			try {
+				await flushMacrotasks()
+				expect(holderInside).toBe(true)
+				// The probe states the observed fact: the queued writer has not run, so
+				// the lock is held. Asserting the opposite is the deliberate failure this
+				// case is built around.
+				expect(laterWriterRan, deliberateFailureMessage).toBe(true)
+			} catch (error) {
+				assertionFailure = error instanceof Error ? error : undefined
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave
+				// the holder parked, because the lock is shared by every later writer in
+				// this file and they would all queue behind a gate nothing resolves.
+				gate.resolve()
+			}
+			// The deliberate failure is reported by its own token, so a different error
+			// raised inside the held window cannot satisfy this case.
+			expect(assertionFailure).toBeInstanceOf(Error)
+			expect(assertionFailure?.message).toContain(deliberateFailureMessage)
+
+			await holder
+			// Bounded, so a stranded lock reports a named failure instead of hanging
+			// the case. A released lock lets the queued writer run.
+			const ranAfterRelease = await Promise.race([
+				laterWriter.then(() => true),
+				(async () => {
+					await flushMacrotasks()
+					return false
+				})(),
+			])
+			expect(ranAfterRelease).toBe(true)
+			// The later writer saw the holder inside, so it was serialised behind this
+			// holder instead of running on a fresh lock beside it.
+			expect(laterWriterSawHolderInside).toBe(true)
+		})
+
+		it("holds a second import back until the first released the lock", async () => {
+			const first = createDeferred<void>()
+			let secondRan = false
+
+			const firstImport = withCommandListLock(async () => {
+				await first.promise
+			})
+			const secondImport = withCommandListLock(async () => {
+				secondRan = true
+			})
+
+			await flushMacrotasks()
+			try {
+				expect(secondRan).toBe(false)
+			} finally {
+				// The release is unconditional. A failed assertion above must not leave the
+				// first import parked inside the command-list lock, because that lock is
+				// shared by every later writer in this file and they would all queue behind it.
+				first.resolve()
+			}
+
+			await Promise.all([firstImport, secondImport])
+			expect(secondRan).toBe(true)
 		})
 
 		it("should handle import when reasoning budget fields are missing from config", async () => {

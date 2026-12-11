@@ -13,9 +13,86 @@ import {
 
 export type BedrockModelId = keyof typeof bedrockModels
 
+export const BedrockModelsMessageType = {
+	requestBedrockModels: "requestBedrockModels",
+	bedrockModels: "bedrockModels",
+} as const
+
+export interface BedrockCatalogEntry {
+	arn: string
+	name: string
+	kind: "regional" | "geographic" | "global" | "application"
+	/** The regions where AWS can process the requests of a geographic or application profile, from the ARNs of its models. */
+	regions?: string[]
+}
+
 export const bedrockDefaultModelId: BedrockModelId = "anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 export const bedrockDefaultPromptRouterModelId: BedrockModelId = "anthropic.claude-3-sonnet-20240229-v1:0"
+
+// US inference prices per million tokens. The registry entry uses Global prices.
+export const BEDROCK_ERGO_US_PRICES = {
+	inputPrice: 1.1,
+	outputPrice: 3.3,
+	cacheReadsPrice: 0.033,
+	cacheWritesPrice: 1.375,
+} satisfies Partial<ModelInfo>
+
+export function getBedrockInferenceRegionPrefix(region?: string): string | undefined {
+	return AWS_INFERENCE_PROFILE_MAPPING.find(([pattern]) => region?.startsWith(pattern))?.[1]
+}
+
+export type BedrockErgoRoute = {
+	kind: "alias" | "profile" | "opaque"
+	region: string | undefined
+	requestId: string
+	profile: "global" | "us" | undefined
+	valid: boolean
+}
+
+// Save, requests, and prices use the same route. An opaque ARN does not identify its target profile.
+export function resolveBedrockErgoRoute(options: {
+	apiModelId?: string
+	awsCustomArn?: string
+	awsCustomArnBaseModelId?: string
+	awsRegion?: string
+	awsUseGlobalInference?: boolean
+	awsUseCrossRegionInference?: boolean
+}): BedrockErgoRoute | undefined {
+	const arn = options.awsCustomArn?.trim()
+	const modelId = arn ? resolveBedrockCustomArnBaseModelId(arn, options.awsCustomArnBaseModelId) : options.apiModelId
+	if (modelId !== "amazon.ergo-1.0") return undefined
+
+	const parts = arn?.split(":")
+	const region = parts?.[3] || options.awsRegion
+	if (!arn || isBedrockFoundationModelArn(arn)) {
+		const profile = options.awsUseGlobalInference
+			? "global"
+			: options.awsUseCrossRegionInference && getBedrockInferenceRegionPrefix(region) === "us."
+				? "us"
+				: undefined
+		return {
+			kind: "alias",
+			region,
+			profile,
+			valid: !!profile,
+			requestId: profile ? `${profile}.amazon.ergo-1.0` : "amazon.ergo-1.0",
+		}
+	}
+
+	const [resourceType, resourceId] = parts?.slice(5).join(":").split("/") ?? []
+	const kind = resourceType === "inference-profile" ? "profile" : "opaque"
+	const prefix = kind === "profile" ? resourceId?.split(".")[0] : undefined
+	const profile = prefix === "us" || prefix === "global" ? prefix : undefined
+	return { kind, region, profile, valid: true, requestId: arn }
+}
+
+// Regional prices are estimates only when an opaque ARN does not expose its target profile.
+export function getBedrockModelInfoWithPrices(info: ModelInfo, route?: BedrockErgoRoute): ModelInfo {
+	const useUsPrices =
+		route?.profile === "us" || (route?.kind === "opaque" && getBedrockInferenceRegionPrefix(route.region) === "us.")
+	return useUsPrices ? { ...info, ...BEDROCK_ERGO_US_PRICES } : info
+}
 
 // March, 12 2025 - updated prices to match US-West-2 list price shown at
 // https://aws.amazon.com/bedrock/pricing, including older models that are part
@@ -31,6 +108,7 @@ export const bedrockModels = {
 		inputPrice: 3.0,
 		outputPrice: 15.0,
 		cacheWritesPrice: 3.75,
+		cacheWritesPrice1h: 6, // $6.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.3,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -45,6 +123,7 @@ export const bedrockModels = {
 		inputPrice: 3.0, // $3 per million input tokens (≤200K context)
 		outputPrice: 15.0, // $15 per million output tokens (≤200K context)
 		cacheWritesPrice: 3.75, // $3.75 per million tokens
+		cacheWritesPrice1h: 6, // $6.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.3, // $0.30 per million tokens
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -56,6 +135,7 @@ export const bedrockModels = {
 				inputPrice: 6.0, // $6 per million input tokens (>200K context)
 				outputPrice: 22.5, // $22.50 per million output tokens (>200K context)
 				cacheWritesPrice: 7.5, // $7.50 per million tokens (>200K context)
+				cacheWritesPrice1h: 12, // $12.00 per million tokens (2x tier input price, 1h cache writes)
 				cacheReadsPrice: 0.6, // $0.60 per million tokens (>200K context)
 			},
 		],
@@ -72,12 +152,33 @@ export const bedrockModels = {
 		inputPrice: 2.0, // $2 per million input tokens (introductory pricing through Aug 31, 2026)
 		outputPrice: 10.0, // $10 per million output tokens (introductory pricing through Aug 31, 2026)
 		cacheWritesPrice: 2.5, // $2.50 per million tokens (introductory pricing through Aug 31, 2026)
+		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.2, // $0.20 per million tokens (introductory pricing through Aug 31, 2026)
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
 		cachableFields: ["system", "messages", "tools"],
 		description:
 			"Claude Sonnet 5 is the best combination of speed and intelligence, optimized for coding, tool use, and agentic workflows.",
+	},
+	"anthropic.claude-sonnet-5-5": {
+		maxTokens: 128_000,
+		supportsMaxTokens: true,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.5,
+		cacheWritesPrice1h: 4,
+		cacheReadsPrice: 0.1,
+		minTokensPerCachePoint: 512,
+		maxCachePoints: 4,
+		cachableFields: ["system", "messages", "tools"],
+		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
 	},
 	"amazon.nova-pro-v1:0": {
 		maxTokens: 5000,
@@ -143,6 +244,21 @@ export const bedrockModels = {
 		maxCachePoints: 1,
 		cachableFields: ["system"],
 	},
+	"amazon.ergo-1.0": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		inputPrice: 1,
+		outputPrice: 3,
+		cacheReadsPrice: 0.03,
+		cacheWritesPrice: 1.25,
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+		minTokensPerCachePoint: 1024,
+		maxCachePoints: 4,
+		cachableFields: ["system", "tools"],
+		description: "Amazon Ergo 1.0",
+	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
 		maxTokens: 8192,
 		contextWindow: 200_000,
@@ -152,6 +268,7 @@ export const bedrockModels = {
 		inputPrice: 3.0,
 		outputPrice: 15.0,
 		cacheWritesPrice: 3.75,
+		cacheWritesPrice1h: 6, // $6.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.3,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -166,6 +283,7 @@ export const bedrockModels = {
 		inputPrice: 15.0,
 		outputPrice: 75.0,
 		cacheWritesPrice: 18.75,
+		cacheWritesPrice1h: 30, // $30.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 1.5,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -180,6 +298,7 @@ export const bedrockModels = {
 		inputPrice: 5.0, // $5 per million input tokens (≤200K context)
 		outputPrice: 25.0, // $25 per million output tokens (≤200K context)
 		cacheWritesPrice: 6.25, // $6.25 per million tokens
+		cacheWritesPrice1h: 10, // $10.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.5, // $0.50 per million tokens
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -191,6 +310,7 @@ export const bedrockModels = {
 				inputPrice: 10.0, // $10 per million input tokens (>200K context)
 				outputPrice: 37.5, // $37.50 per million output tokens (>200K context)
 				cacheWritesPrice: 12.5, // $12.50 per million tokens (>200K context)
+				cacheWritesPrice1h: 20, // $20.00 per million tokens (2x tier input price, 1h cache writes)
 				cacheReadsPrice: 1.0, // $1.00 per million tokens (>200K context)
 			},
 		],
@@ -204,6 +324,7 @@ export const bedrockModels = {
 		inputPrice: 5.0, // $5 per million input tokens (≤200K context) — verify against Bedrock console
 		outputPrice: 25.0, // $25 per million output tokens (≤200K context) — verify against Bedrock console
 		cacheWritesPrice: 6.25, // $6.25 per million tokens
+		cacheWritesPrice1h: 10, // $10.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.5, // $0.50 per million tokens
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -215,6 +336,7 @@ export const bedrockModels = {
 				inputPrice: 10.0, // $10 per million input tokens (>200K context)
 				outputPrice: 37.5, // $37.50 per million output tokens (>200K context)
 				cacheWritesPrice: 12.5, // $12.50 per million tokens (>200K context)
+				cacheWritesPrice1h: 20, // $20.00 per million tokens (2x tier input price, 1h cache writes)
 				cacheReadsPrice: 1.0, // $1.00 per million tokens (>200K context)
 			},
 		],
@@ -228,6 +350,7 @@ export const bedrockModels = {
 		inputPrice: 5.0, // $5 per million input tokens (≤200K context) — verify against Bedrock console
 		outputPrice: 25.0, // $25 per million output tokens (≤200K context) — verify against Bedrock console
 		cacheWritesPrice: 6.25, // $6.25 per million tokens
+		cacheWritesPrice1h: 10, // $10.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.5, // $0.50 per million tokens
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -241,6 +364,7 @@ export const bedrockModels = {
 				inputPrice: 10.0, // $10 per million input tokens (>200K context)
 				outputPrice: 37.5, // $37.50 per million output tokens (>200K context)
 				cacheWritesPrice: 12.5, // $12.50 per million tokens (>200K context)
+				cacheWritesPrice1h: 20, // $20.00 per million tokens (2x tier input price, 1h cache writes)
 				cacheReadsPrice: 1.0, // $1.00 per million tokens (>200K context)
 			},
 		],
@@ -257,6 +381,7 @@ export const bedrockModels = {
 		inputPrice: 5.0, // $5 per million input tokens
 		outputPrice: 25.0, // $25 per million output tokens
 		cacheWritesPrice: 6.25, // $6.25 per million tokens
+		cacheWritesPrice1h: 10, // $10.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.5, // $0.50 per million tokens
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -277,6 +402,7 @@ export const bedrockModels = {
 		inputPrice: 4.0, // $4 per million input tokens
 		outputPrice: 20.0, // $20 per million output tokens
 		cacheWritesPrice: 5.0, // $5 per million tokens
+		cacheWritesPrice1h: 8, // $8.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.2, // $0.20 per million tokens
 		// The same Bedrock model card lists 512 as the minimum tokens per cache
 		// checkpoint for Opus 5.5 (matching the Fable 5.1 entry below).
@@ -306,6 +432,7 @@ export const bedrockModels = {
 		inputPrice: 0.1, // $0.10 per million input tokens
 		outputPrice: 0.5, // $0.50 per million output tokens
 		cacheWritesPrice: 0.125, // $0.125 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 0.2, // $0.20 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.01, // $0.01 per million tokens (cache hits / refreshes)
 		// The same Bedrock model card lists 512 as the minimum tokens per cache
 		// checkpoint for Haiku 5.5 (matching the Opus 5.5 entry above).
@@ -326,6 +453,7 @@ export const bedrockModels = {
 		inputPrice: 10.0,
 		outputPrice: 50.0,
 		cacheWritesPrice: 12.5,
+		cacheWritesPrice1h: 20, // $20.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.25,
 		minTokensPerCachePoint: 512,
 		maxCachePoints: 4,
@@ -344,6 +472,7 @@ export const bedrockModels = {
 		inputPrice: 10.0,
 		outputPrice: 50.0,
 		cacheWritesPrice: 12.5,
+		cacheWritesPrice1h: 20, // $20.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 1.0,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -360,6 +489,7 @@ export const bedrockModels = {
 		inputPrice: 5.0,
 		outputPrice: 25.0,
 		cacheWritesPrice: 6.25,
+		cacheWritesPrice1h: 10, // $10.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.5,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -374,6 +504,7 @@ export const bedrockModels = {
 		inputPrice: 15.0,
 		outputPrice: 75.0,
 		cacheWritesPrice: 18.75,
+		cacheWritesPrice1h: 30, // $30.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 1.5,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -388,6 +519,7 @@ export const bedrockModels = {
 		inputPrice: 3.0,
 		outputPrice: 15.0,
 		cacheWritesPrice: 3.75,
+		cacheWritesPrice1h: 6, // $6.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.3,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -401,6 +533,7 @@ export const bedrockModels = {
 		inputPrice: 3.0,
 		outputPrice: 15.0,
 		cacheWritesPrice: 3.75,
+		cacheWritesPrice1h: 6, // $6.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.3,
 		minTokensPerCachePoint: 1024,
 		maxCachePoints: 4,
@@ -414,6 +547,7 @@ export const bedrockModels = {
 		inputPrice: 0.8,
 		outputPrice: 4.0,
 		cacheWritesPrice: 1.0,
+		cacheWritesPrice1h: 1.6, // $1.60 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.08,
 		minTokensPerCachePoint: 2048,
 		maxCachePoints: 4,
@@ -428,6 +562,7 @@ export const bedrockModels = {
 		inputPrice: 1.0,
 		outputPrice: 5.0,
 		cacheWritesPrice: 1.25, // 5m cache writes
+		cacheWritesPrice1h: 2, // $2.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.1, // cache hits / refreshes
 		minTokensPerCachePoint: 2048,
 		maxCachePoints: 4,
@@ -661,8 +796,8 @@ export const AWS_INFERENCE_PROFILE_MAPPING: Array<[string, string]> = [
 	["ap-southeast-4", "au."],
 	// Japan regions (Tokyo and Osaka) → jp. inference profile (13 chars)
 	["ap-northeast-", "jp."],
-	// US Government Cloud → ug. inference profile (7 chars)
-	["us-gov-", "ug."],
+	// US GovCloud regions → us-gov. inference profile (7 chars)
+	["us-gov-", "us-gov."],
 	// Americas regions → us. inference profile (3 chars)
 	["us-", "us."],
 	// Europe regions → eu. inference profile (3 chars)
@@ -731,11 +866,13 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 ] as const
 
 // Amazon Bedrock models that support Global Inference profiles
-// As of Nov 2025, AWS supports Global Inference for:
+// AWS supports Global Inference for:
+// - Amazon Ergo 1.0
 // - Claude Sonnet 4
 // - Claude Sonnet 4.5
 // - Claude Sonnet 4.6
 // - Claude Sonnet 5
+// - Claude Sonnet 5.5
 // - Claude Haiku 4.5
 // - Claude Opus 4.5
 // - Claude Opus 4.6
@@ -745,10 +882,12 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 // - Claude Haiku 5.5
 // - Claude Fable 5 and 5.1 (cross-region inference only — can only be used through an inference profile)
 export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
+	"amazon.ergo-1.0",
 	"anthropic.claude-sonnet-4-20250514-v1:0",
 	"anthropic.claude-sonnet-4-5-20250929-v1:0",
 	"anthropic.claude-sonnet-4-6",
 	"anthropic.claude-sonnet-5",
+	"anthropic.claude-sonnet-5-5",
 	"anthropic.claude-haiku-4-5-20251001-v1:0",
 	"anthropic.claude-opus-4-5-20251101-v1:0",
 	"anthropic.claude-opus-4-6-v1",
@@ -789,13 +928,60 @@ export const BEDROCK_SERVICE_TIER_PRICING = {
 	PRIORITY: 1.75, // 75% premium over standard
 } as const
 
+/** Removes a geographic or global inference-profile prefix, for example `eu.` or `global.`. */
+export function stripBedrockInferencePrefix(modelId: string): string {
+	// Zoo Code used "ug." for GovCloud before AWS's "us-gov.", so a model ID with "ug." still works.
+	const prefix = ["global.", "ug.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
+		modelId.startsWith(prefix),
+	)
+	return prefix ? modelId.slice(prefix.length) : modelId
+}
+
+/** Resolve the bundled model selection without silently opting into a routing geography. */
+export function getBedrockInferenceModelId(
+	modelId: string,
+	region?: string,
+	crossRegion?: boolean,
+	global?: boolean,
+): string {
+	modelId = stripBedrockInferencePrefix(modelId)
+	if (global && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.some((id) => id === modelId)) {
+		return `global.${modelId}`
+	}
+	const prefix = crossRegion ? getBedrockInferenceRegionPrefix(region) : undefined
+	return prefix ? `${prefix}${modelId}` : modelId
+}
+
+/**
+ * The model ID or ARN that the handler sends to Bedrock. The settings preview uses the same function.
+ * Returns undefined while the custom ARN is empty or when the Amazon Ergo route is not valid.
+ */
+export function resolveBedrockRequestModelId(
+	options: Parameters<typeof resolveBedrockErgoRoute>[0],
+): string | undefined {
+	const customArn = options.awsCustomArn?.trim()
+	if (!customArn && options.apiModelId === "custom-arn") return undefined
+	const ergoRoute = resolveBedrockErgoRoute(options)
+	if (ergoRoute) return ergoRoute.valid ? ergoRoute.requestId : undefined
+	if (customArn) {
+		// A custom ARN controls routing; a foundation-model ARN sends the model it names.
+		return isBedrockFoundationModelArn(customArn) ? customArn.split(":foundation-model/")[1] : customArn
+	}
+	return getBedrockInferenceModelId(
+		options.apiModelId || bedrockDefaultModelId,
+		options.awsRegion,
+		options.awsUseCrossRegionInference,
+		options.awsUseGlobalInference,
+	)
+}
+
 const isBedrockModelId = (id: string): id is BedrockModelId => Object.prototype.hasOwnProperty.call(bedrockModels, id)
 
 /** Stored in `awsCustomArnBaseModelId` when the user explicitly chooses "Other" for a custom ARN. */
 export const BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL = "other"
 
 export const isBedrockFoundationModelArn = (arn: string | undefined): boolean =>
-	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn)
+	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn.trim())
 
 /**
  * Resolves the registry model a custom ARN points to:
@@ -809,13 +995,14 @@ export const resolveBedrockCustomArnBaseModelId = (
 	customArn: string | undefined,
 	baseModelId: string | undefined,
 ): BedrockModelId | undefined => {
-	const namedModelId = customArn
+	const arn = customArn?.trim()
+	const namedModelId = arn
 		? (Object.keys(bedrockModels) as BedrockModelId[]).find(
-				(id) => customArn.endsWith(`/${id}`) || customArn.endsWith(`.${id}`),
+				(id) => arn.endsWith(`/${id}`) || arn.endsWith(`.${id}`),
 			)
 		: undefined
 
-	if (isBedrockFoundationModelArn(customArn)) {
+	if (isBedrockFoundationModelArn(arn)) {
 		return namedModelId
 	}
 

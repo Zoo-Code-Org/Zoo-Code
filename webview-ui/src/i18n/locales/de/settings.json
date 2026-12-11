@@ -6,7 +6,8 @@
 		"cancel": "Abbrechen",
 		"select": "Auswählen",
 		"add": "Header hinzufügen",
-		"remove": "Entfernen"
+		"remove": "Entfernen",
+		"milliseconds": "{{value}} ms"
 	},
 	"search": {
 		"placeholder": "Einstellungen durchsuchen...",
@@ -80,7 +81,9 @@
 			"detailTasksImported_other": "{{count}} von {{total}} Aufgabenverläufe importiert.",
 			"detailPreparing": "Roo Code-Verlaufsimport wird vorbereitet.",
 			"progressAriaLabel": "Fortschritt des Roo Code-Verlaufsimports"
-		}
+		},
+		"version": "Version: {{version}}",
+		"versionWithCommit": "Version: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Verwalte deine Slash-Befehle, um benutzerdefinierte Workflows und Aktionen schnell auszuführen. <DocsLink>Mehr erfahren</DocsLink>",
@@ -388,12 +391,6 @@
 		"getOpencodeGoApiKey": "Opencode Go API-Schlüssel erhalten",
 		"kenariApiKey": "Kenari API-Schlüssel",
 		"getKenariApiKey": "Kenari API-Schlüssel erhalten",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "IO Intelligence API-Schlüssel",
-			"getApiKey": "IO Intelligence API-Schlüssel holen",
-			"model": "Modell"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API-Schlüssel",
@@ -446,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Benutzerdefinierte Basis-URL verwenden",
+		"useCustomDeploymentName": "Benutzerdefinierten Bereitstellungsnamen verwenden",
+		"openAiNativeDeploymentName": "Bereitstellungsname",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Wird in API-Anfragen anstelle des ausgewählten Modells als Modell gesendet. Verwenden Sie diese Option, wenn Ihr Endpunkt Modelle über einen Bereitstellungsnamen adressiert, etwa Azure AI Foundry. Funktionen und Preise stammen weiterhin vom ausgewählten Modell.",
 		"useReasoning": "Reasoning aktivieren",
 		"customHeaders": "Benutzerdefinierte Headers",
 		"headerName": "Header-Name",
@@ -470,6 +471,10 @@
 		"anthropicUseAuthToken": "Anthropic API-Schlüssel als Authorization-Header anstelle von X-Api-Key übergeben",
 		"anthropic1MContextBetaLabel": "1M Kontextfenster aktivieren (Beta)",
 		"anthropic1MContextBetaDescription": "Erweitert das Kontextfenster für Claude Sonnet 4.x / Claude Opus 4.6 auf 1 Million Token",
+		"promptCacheTtlLabel": "Lebensdauer des Prompt-Caches",
+		"promptCacheTtl5m": "5 Minuten (Standard)",
+		"promptCacheTtl1h": "1 Stunde",
+		"promptCacheTtlDescription": "Wie lange zwischengespeicherte Prompt-Präfixe gültig bleiben. Die Lebensdauer von 1 Stunde kostet mehr pro Cache-Schreibvorgang, übersteht aber längere Pausen zwischen Anfragen. Lass sie bei 5 Minuten, es sei denn, du sendest denselben langen Kontext wiederholt erneut.",
 		"awsBedrock1MContextBetaLabel": "1M Kontextfenster aktivieren (Beta)",
 		"awsBedrock1MContextBetaDescription": "Erweitert das Kontextfenster für Claude Sonnet 4.x / Claude Opus 4.6 auf 1 Million Token",
 		"vertex1MContextBetaLabel": "1M Kontextfenster aktivieren (Beta)",
@@ -522,6 +527,8 @@
 		"openAiBaseUrl": "Basis-URL",
 		"openAiStrictToolSchemas": "Strikte Tool-Schemas (strict: true)",
 		"openAiStrictToolSchemasDescription": "Sendet strict: true mit den Tool-Schemas, um die strikte Schema-Treue zu aktivieren. Deaktiviere, um nicht-striktes Tool-Calling zu nutzen.",
+		"openAiUseResponsesApi": "Responses API verwenden",
+		"openAiUseResponsesApiDescription": "Sendet Anfragen an /responses statt an /chat/completions. Erforderlich für einige Reasoning-Modelle an OpenAI-kompatiblen Endpunkten. Reasoning und Tools bleiben aktiviert.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure-Bereitstellungsname",
 		"azureOpenAiDeploymentNameDescription": "Gib den Bereitstellungsnamen aus Azure AI Studio ein, nicht den Namen des zugrunde liegenden Modells.",
@@ -532,6 +539,13 @@
 		"codestralBaseUrlDesc": "Legen Sie eine alternative URL für das Codestral-Modell fest.",
 		"xaiApiKey": "xAI API-Schlüssel",
 		"getXaiApiKey": "xAI API-Schlüssel erhalten",
+		"litellmPreserveReasoning": {
+			"label": "Denkprozess an das Modell zurücksenden",
+			"auto": "Automatisch",
+			"on": "Ein",
+			"off": "Aus",
+			"description": "Sendet frühere Denkprozesse als Klartext an das Modell zurück. Automatisch folgt der Modellerkennung; Ein sendet sie immer; Aus sendet sie nie. Aktiviert weder die Erzeugung von Denkprozessen noch blendet es sie im Chat aus."
+		},
 		"litellmApiKey": "LiteLLM API-Schlüssel",
 		"litellmBaseUrl": "LiteLLM Basis-URL",
 		"awsCredentials": "AWS Anmeldedaten",
@@ -542,8 +556,24 @@
 		"awsSecretKey": "AWS Geheimschlüssel",
 		"awsSessionToken": "AWS Sitzungstoken",
 		"awsRegion": "AWS Region",
-		"awsCrossRegion": "Regionsübergreifende Inferenz verwenden",
-		"awsGlobalInference": "Globale Inferenz verwenden (optimale AWS-Region automatisch auswählen)",
+		"awsCrossRegion": "Geografische regionsübergreifende Inferenz verwenden",
+		"awsGlobalInference": "Globale Inferenz verwenden (weltweites Routing)",
+		"awsCrossRegionDescription": "AWS verarbeitet Anfragen in den Regionen einer Geografie, zum Beispiel Europa für eu-west-3. Ist keine der beiden Routing-Optionen aktiviert, fügt Zoo Code kein Präfix hinzu: Eine Modell-ID ohne Präfix wird nur in der ausgewählten Region verarbeitet. Einige Modelle, darunter Claude Sonnet 4.5, benötigen geografische oder globale Inferenz.",
+		"awsGlobalInferenceDescription": "AWS kann Anfragen in jeder kommerziellen AWS-Region weltweit verarbeiten. Diese Option hat Vorrang vor der geografischen Inferenz.",
+		"awsRequestModelId": "An AWS gesendet:",
+		"awsRequestArnRegion": "(Region {{region}}, aus dem ARN)",
+		"awsArnRouting": "Der ausgewählte ARN legt fest, wo AWS Anfragen verarbeitet, daher gelten die Routing-Optionen nicht. Ein Anwendungsprofil nutzt das Routing des Modells oder Profils, das es enthält.",
+		"awsCatalogOpen": "ARN aus deinem AWS-Konto auswählen",
+		"awsCatalogLoading": "Modelle werden von AWS geladen…",
+		"awsCatalogDescription": "Zeigt die Modelle und Inferenzprofile, die AWS für dein Konto in der ausgewählten Region auflistet. Erfordert IAM-Anmeldedaten oder ein Profil mit bedrock:ListFoundationModels und bedrock:ListInferenceProfiles. Die Liste prüft weder die Berechtigung zur Nutzung eines Modells noch die Tool-Unterstützung.",
+		"awsCatalogError": "Die Modelle konnten nicht geladen werden. Prüfe IAM-Anmeldedaten/Profil, Netzwerkzugriff und Listenberechtigungen.",
+		"awsCatalogEmpty": "AWS hat kein nutzbares Modell für diese Region zurückgegeben.",
+		"awsCatalogKinds": {
+			"regional": "Nur in {{region}} verarbeitet",
+			"geographic": "In den unter jedem Profil angegebenen Regionen verarbeitet",
+			"global": "Weltweit verarbeitet",
+			"application": "Anwendungs-Inferenzprofile"
+		},
 		"awsServiceTier": "Service-Stufe",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (50% Rabatt)",
@@ -681,6 +711,17 @@
 			"signInDescription": "Melde dich an, um Zoo Gateway mit deinem Konto zu nutzen",
 			"authenticated": "Authentifiziert",
 			"authenticatedAs": "Authentifiziert als {{name}}"
+		},
+		"awsAuthMethod": "Authentifizierungsmethode",
+		"qwenCode": {
+			"oauthPathLabel": "Pfad zu den OAuth-Anmeldedaten",
+			"oauthPathDescription": "Pfad zu deiner Qwen-OAuth-Anmeldedatei. Wenn du ihn leer lässt, wird {{defaultPath}} verwendet.",
+			"description": "Qwen Code ist eine OAuth-basierte API, die eine Authentifizierung über den offiziellen Qwen-Client erfordert. Du musst zuerst OAuth-Anmeldedaten einrichten.",
+			"gettingStarted": "So legst du los:",
+			"step1": "1. Installiere den offiziellen Qwen-Client",
+			"step2": "2. Melde dich mit deinem Konto an",
+			"step3": "3. Die OAuth-Anmeldedaten werden automatisch gespeichert",
+			"setupInstructions": "Einrichtungsanleitung"
 		}
 	},
 	"checkpoints": {
@@ -789,7 +830,7 @@
 		},
 		"advanced": {
 			"label": "Terminal-Einstellungen: Erweitert",
-			"description": "Diese Einstellungen gelten nur, wenn 'Inline-Terminal verwenden' deaktiviert ist. Sie betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
+			"description": "Die Einstellungen zum Inline-Terminal in diesem Bereich gelten nur, wenn 'Inline-Terminal verwenden' aktiviert ist. Die übrigen Einstellungen hier gelten nur, wenn es deaktiviert ist. Diese Einstellungen betreffen nur das VS Code-Terminal und können einen IDE-Neustart erfordern."
 		},
 		"outputPreviewSize": {
 			"label": "Befehlsausgabe-Vorschaugröße",
@@ -842,6 +883,10 @@
 			"description": "Standardmäßig verwendet Zoo Code die in VS Code konfigurierte Shell. Wähle ein Shell-Profil aus der Liste, um ein pfadbasiertes Shell-Profil zu verwenden, das VS Code bereitstellt. Quellenbasierte Profile (z. B. der integrierte PowerShell-Eintrag) können hier nicht aufgelistet werden. <0>Mehr erfahren</0>",
 			"configureButton": "Standardprofil in VS Code auswählen",
 			"noProfiles": "(keine pfadbasierten Profile in terminal.integrated.profiles gefunden)"
+		},
+		"execaShellPath": {
+			"label": "Shell für das Inline-Terminal",
+			"description": "Absoluter Pfad zur Shell-Datei, in der das Inline-Terminal Befehle ausführt, zum Beispiel /bin/bash oder C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leer lassen, um die Standard-Shell der Plattform zu verwenden, nicht die Standard-Shell von VS Code. Die Standard-Shell der Plattform ist /bin/sh unter Linux und macOS und cmd.exe unter Windows."
 		}
 	},
 	"advancedSettings": {
@@ -912,7 +957,12 @@
 			"refreshing": "Aktualisieren...",
 			"refreshSuccess": "Tools erfolgreich aktualisiert",
 			"refreshError": "Fehler beim Aktualisieren der Tools",
-			"toolParameters": "Parameter"
+			"toolParameters": "Parameter",
+			"required": "erforderlich"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Dynamische Denkintensität",
+			"description": "Bereitet das set_thinking_effort-Tool für spätere Unterstützung vor: Diese Einstellung speichert nur die Präferenz, das Verhalten pro Anfrage folgt in späterer Arbeit. (experimentell)"
 		}
 	},
 	"temperature": {
@@ -943,10 +993,16 @@
 		"useAzure": "Azure verwenden",
 		"azureApiVersion": "Azure API-Version festlegen",
 		"gemini": {
-			"freeRequests": "* Kostenlos bis zu {{count}} Anfragen pro Minute. Danach hängt die Abrechnung von der Prompt-Größe ab.",
+			"freeRequests_one": "* Kostenlos bis zu {{count}} Anfrage pro Minute. Danach hängt die Abrechnung von der Prompt-Größe ab.",
+			"freeRequests_other": "* Kostenlos bis zu {{count}} Anfragen pro Minute. Danach hängt die Abrechnung von der Prompt-Größe ab.",
 			"pricingDetails": "Weitere Informationen finden Sie unter Preisdetails.",
 			"billingEstimate": "* Die Abrechnung ist eine Schätzung - die genauen Kosten hängen von der Prompt-Größe ab."
-		}
+		},
+		"tokensValue_one": "{{count, number}} Token",
+		"tokensValue_other": "{{count, number}} Token",
+		"pricePerMillionTokens": "{{price}} / 1 Mio. Token",
+		"showMore": "Mehr",
+		"showLess": "Weniger"
 	},
 	"modelPicker": {
 		"automaticFetch": "Die Erweiterung ruft automatisch die neueste Liste der auf <serviceLink>{{serviceName}}</serviceLink> verfügbaren Modelle ab. Wenn du dir nicht sicher bist, welches Modell du wählen sollst, funktioniert Zoo Code am besten mit <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Du kannst auch versuchen, nach \"kostenlos\" zu suchen, um die derzeit verfügbaren kostenlosen Optionen zu finden.",
@@ -992,7 +1048,9 @@
 		"modelNotAllowed": "Modell '{{model}}' ist für Anbieter '{{provider}}' von deiner Organisation nicht erlaubt",
 		"profileInvalid": "Dieses Profil enthält einen Anbieter oder ein Modell, das von deiner Organisation nicht erlaubt ist",
 		"qwenCodeOauthPath": "Du musst einen gültigen OAuth-Anmeldedaten-Pfad angeben",
-		"zooGatewaySignIn": "Melde dich bei Zoo Code an, um Zoo Gateway zu verwenden."
+		"zooGatewaySignIn": "Melde dich bei Zoo Code an, um Zoo Gateway zu verwenden.",
+		"bedrockErgoArnInference": "Für Amazon Ergo 1.0 musst du „{{globalOption}}“ aktivieren oder eine ARN aus einer US-Region mit „{{crossRegionOption}}“ verwenden.",
+		"bedrockErgoInference": "Wähle für Amazon Ergo 1.0 „{{globalOption}}“ oder eine US-Region mit „{{crossRegionOption}}“."
 	},
 	"placeholders": {
 		"apiKey": "API-Schlüssel eingeben...",
@@ -1011,7 +1069,8 @@
 			"inputPrice": "z.B. 0.0001",
 			"outputPrice": "z.B. 0.0002",
 			"cacheWritePrice": "z.B. 0.00005"
-		}
+		},
+		"defaultValue": "Standard: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Standard: http://localhost:11434",
@@ -1040,7 +1099,9 @@
 			"input": "Eingabe",
 			"output": "Ausgabe",
 			"cacheReads": "Cache-Lesevorgänge"
-		}
+		},
+		"label": "Service-Stufe",
+		"tooltip": "Für eine schnellere Verarbeitung von API-Anfragen probier die Priority-Service-Stufe aus. Für niedrigere Preise bei höherer Latenz probier die Flex-Stufe aus."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1114,5 +1175,41 @@
 			"descriptionTooLong": "Beschreibung muss 1024 Zeichen oder weniger sein"
 		},
 		"footer": "Erstelle deine eigenen Skills mit dem Skill Writer Modus, verfügbar im <MarketplaceLink>Modes Marketplace</MarketplaceLink>."
+	},
+	"language": {
+		"description": "Sprache sowie Datums- und Zeitanzeige.",
+		"languageTitle": "Sprache",
+		"displayLanguage": "Anzeigesprache",
+		"displayLanguageDescription": "Sprache der Zoo-Code-Oberfläche.",
+		"dateTimeTitle": "Datum und Uhrzeit",
+		"timeFormat": {
+			"label": "Zeitformat",
+			"description": "Automatisch folgt deiner Anzeigesprache.",
+			"options": {
+				"auto": "Automatisch",
+				"12h": "12-Stunden",
+				"24h": "24-Stunden"
+			}
+		},
+		"dateFormat": {
+			"label": "Datumsformat",
+			"example": "z. B. {{example}}",
+			"options": {
+				"auto": "Automatisch",
+				"mdy": "MM/TT/JJJJ",
+				"dmy": "TT/MM/JJJJ",
+				"ymd": "JJJJ-MM-TT"
+			}
+		},
+		"relativeTimes": {
+			"label": "Relative Zeiten („vor 5 Min.“) im Aufgabenverlauf anzeigen"
+		},
+		"preview": {
+			"title": "Vorschau",
+			"chat": "Chat-Nachricht",
+			"history": "Aufgabenverlauf",
+			"relative": "vor 5 Min.",
+			"hover": "(Hover: {{value}})"
+		}
 	}
 }

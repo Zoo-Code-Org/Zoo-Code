@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Apakah kamu yakin ingin mereset semua state dan secret storage di ekstensi? Ini tidak dapat dibatalkan.",
-		"delete_config_profile": "Apakah kamu yakin ingin menghapus profil konfigurasi ini?"
+		"delete_config_profile": "Apakah kamu yakin ingin menghapus profil konfigurasi ini?",
+		"requesty_deep_link": "Aktifkan kredensial Requesty dari tautan eksternal?",
+		"requesty_deep_link_detail": "Ini akan mengganti penyedia aktif. Permintaan berikutnya dapat mengirim konten percakapan dan ruang kerja Anda ke:\n{{url}}\n\nLanjutkan hanya jika Anda meminta kredensial ini dan mempercayai tujuan ini."
 	},
 	"errors": {
 		"invalid_data_uri": "Format data URI tidak valid",
@@ -17,6 +19,9 @@
 		"could_not_open_file_generic": "Tidak dapat membuka file!",
 		"checkpoint_timeout": "Timeout saat mencoba memulihkan checkpoint.",
 		"checkpoint_failed": "Gagal memulihkan checkpoint.",
+		"checkpoint_restore_failed": "Terjadi kesalahan saat memulihkan checkpoint: {{error}}",
+		"checkpoint_missing": "Tidak dapat memulihkan checkpoint {{commitHash}}: checkpoint ini sudah tidak ada di repositori checkpoint. Tidak ada file yang diubah.",
+		"checkpoint_invalid_hash": "Tidak dapat memulihkan atau membandingkan checkpoint: referensi ini bukan checkpoint yang valid untuk tugas ini. Tidak ada file yang diubah.",
 		"git_not_installed": "Git diperlukan untuk fitur checkpoint. Silakan instal Git untuk mengaktifkan checkpoint.",
 		"checkpoint_no_first": "Tidak ada checkpoint pertama untuk dibandingkan.",
 		"checkpoint_no_previous": "Tidak ada checkpoint sebelumnya untuk dibandingkan.",
@@ -47,6 +52,8 @@
 		"mistake_limit_guidance": "Ini mungkin menunjukkan kegagalan dalam proses pemikiran model atau ketidakmampuan untuk menggunakan tool dengan benar, yang dapat diatasi dengan beberapa panduan pengguna (misalnya \"Coba bagi tugas menjadi langkah-langkah yang lebih kecil\").",
 		"violated_organization_allowlist": "Gagal menjalankan tugas: profil saat ini tidak kompatibel dengan pengaturan organisasi kamu",
 		"condense_failed": "Gagal mengompres konteks",
+		"condense_failed_with_reason": "Gagal mengompres konteks: {{reason}}",
+		"condense_task_unavailable": "Tugas yang dipilih sudah tidak tersedia",
 		"condense_not_enough_messages": "Tidak cukup pesan untuk mengompres konteks",
 		"condensed_recently": "Konteks baru saja dikompres; melewati percobaan ini",
 		"condense_handler_invalid": "Handler API untuk mengompres konteks tidak valid",
@@ -113,12 +120,15 @@
 		},
 		"rooHistoryImport": "Gagal mengimpor riwayat Roo Code: {{error}}"
 	},
+	"checkpoints": {
+		"restart_after_restore_failure": "Pemulihan checkpoint gagal dan tugas dihentikan. Mau memulainya ulang?",
+		"restart": "Mulai ulang"
+	},
 	"warnings": {
 		"no_terminal_content": "Tidak ada konten terminal yang dipilih",
 		"auto_import_failed": "Gagal mengimpor pengaturan ZooCode secara otomatis: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Tidak ada riwayat tugas Roo Code yang ditemukan untuk diimpor dari {{domain}}.",
-			"alreadyImported_one": "Semua {{count}} riwayat tugas Roo Code sudah diimpor ke Zoo Code.",
 			"alreadyImported_other": "Semua {{count}} riwayat tugas Roo Code sudah diimpor ke Zoo Code."
 		}
 	},
@@ -136,12 +146,12 @@
 			"signInUnavailable": "Masuk ke Roo Code Cloud saat ini tidak tersedia. Konfigurasikan penyedia lain untuk melanjutkan."
 		},
 		"rooHistoryImport": {
-			"success_one": "{{count}} riwayat tugas Roo Code berhasil diimpor ke Zoo Code.",
 			"success_other": "{{count}} riwayat tugas Roo Code berhasil diimpor ke Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Ya"
+		"yes": "Ya",
+		"activate_requesty": "Aktifkan Requesty"
 	},
 	"buttons": {
 		"learn_more": "Pelajari Lebih Lanjut"

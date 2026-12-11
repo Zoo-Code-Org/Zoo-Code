@@ -20,7 +20,9 @@
 	"unpin": "Lösen von oben",
 	"pin": "Anheften",
 	"fileChangesInConversation": {
-		"header": "{{count}} Datei(en) in dieser Unterhaltung geändert"
+		"header_one": "{{count}} Datei in dieser Unterhaltung geändert",
+		"header_other": "{{count}} Dateien in dieser Unterhaltung geändert",
+		"lineStatsAriaLabel": "Hinzugefügte Zeilen: {{added}}, entfernte Zeilen: {{removed}}"
 	},
 	"tokenProgress": {
 		"availableSpace": "Verfügbarer Speicher: {{amount}} Tokens",
@@ -231,7 +233,9 @@
 		"addToAllowed": "Zur erlaubten Liste hinzufügen",
 		"removeFromAllowed": "Von der erlaubten Liste entfernen",
 		"addToDenied": "Zur verweigerten Liste hinzufügen",
-		"removeFromDenied": "Von der verweigerten Liste entfernen"
+		"removeFromDenied": "Von der verweigerten Liste entfernen",
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Klicken, um das Muster zu bearbeiten"
 	},
 	"text": {
 		"rooSaid": "Zoo hat gesagt"
@@ -287,13 +291,19 @@
 		"triggerLabelOff": "Automatische Genehmigung aus",
 		"triggerLabelOffShort": "Aus",
 		"triggerLabel_zero": "0 automatisch genehmigt",
-		"triggerLabel_one": "1 automatisch genehmigt",
+		"triggerLabel_one": "{{count}} automatisch genehmigt",
 		"triggerLabel_other": "{{count}} automatisch genehmigt",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Aktiviert",
+		"toggleAriaLabel": "Automatische Genehmigung umschalten"
 	},
 	"reasoning": {
 		"thinking": "Denke nach",
 		"seconds": "{{count}}s"
+	},
+	"instructionRefresh": {
+		"warningHeader": "Einige Anweisungen konnten nicht erneut geladen werden",
+		"description": "Es geht mit den Anweisungen weiter, die geladen werden konnten. Betroffene Quellen:"
 	},
 	"contextManagement": {
 		"tokens": "Tokens",
@@ -305,7 +315,7 @@
 		"truncation": {
 			"title": "Kontext gekürzt",
 			"inProgress": "Kontext wird gekürzt...",
-			"messagesRemoved": "{{count}} Nachricht entfernt",
+			"messagesRemoved_one": "{{count}} Nachricht entfernt",
 			"messagesRemoved_other": "{{count}} Nachrichten entfernt",
 			"description": "Ältere Nachrichten wurden aus der Konversation entfernt, um innerhalb des Kontextfenster-Limits zu bleiben. Dies ist ein schnellerer, aber weniger kontexterhaltender Ansatz im Vergleich zur Komprimierung."
 		}
@@ -322,10 +332,12 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Was ist neu in Zoo Code v3.94.0",
-			"highlight1": "✨ Breitere Modell- und Providerunterstützung: Nutze Claude Haiku 5.5 über Anthropic, schicke Bilder an kompatible VS Code LM-Modelle, stelle die Temperatur für OpenCode Go Responses-Modelle ein und brich Anfragen sauber bei mehr Providern ab.",
-			"highlight2": "🔐 Flexibleres MCP OAuth: Konfiguriere statische OAuth-Client-Einstellungen, nutze eigene Callback-Pfade, ermittle Authentifizierungsdetails aus WWW-Authenticate und sieh Callback-Fehler, bevor du es erneut versuchst.",
-			"highlight3": "🧭 Flüssigere Chats und lange Sessions: Benenne Aufgaben im Verlauf um, ziehe Dateien per Drag-and-drop in den Chat, ohne Shift gedrückt zu halten, reduziere den Speicherbedarf bei langen Sessions und halte Subtask-Links und ausgetauschte Webviews stabil."
+			"heading": "Neu in Zoo Code v3.100.0",
+			"highlight0": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.",
+			"highlight2": "🔧 Tool-Aufrufe: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt.",
+			"highlight3": "🛠️ Korrekturen: Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
 		}
 	},
 	"costs": {
@@ -349,7 +361,8 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "Limit für automatisch genehmigte Anfragen erreicht",
-			"description": "Zoo hat das automatisch genehmigte Limit von {{count}} API-Anfrage(n) erreicht. Möchtest du den Zähler zurücksetzen und mit der Aufgabe fortfahren?",
+			"description_one": "Zoo hat das automatisch genehmigte Limit von {{count}} API-Anfrage erreicht. Möchtest du den Zähler zurücksetzen und mit der Aufgabe fortfahren?",
+			"description_other": "Zoo hat das automatisch genehmigte Limit von {{count}} API-Anfragen erreicht. Möchtest du den Zähler zurücksetzen und mit der Aufgabe fortfahren?",
 			"button": "Zurücksetzen und fortfahren"
 		},
 		"autoApprovedCostLimitReached": {
@@ -361,9 +374,10 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zoo möchte den Codebase nach <code>{{query}}</code> durchsuchen",
 		"wantsToSearchWithPath": "Zoo möchte den Codebase nach <code>{{query}}</code> in <code>{{path}}</code> durchsuchen",
-		"didSearch_one": "1 Ergebnis gefunden",
+		"didSearch_one": "{{count}} Ergebnis gefunden",
 		"didSearch_other": "{{count}} Ergebnisse gefunden",
-		"resultTooltip": "Ähnlichkeitswert: {{score}} (klicken zum Öffnen der Datei)"
+		"resultTooltip": "Ähnlichkeitswert: {{score}} (klicken zum Öffnen der Datei)",
+		"displayError": "Fehler beim Anzeigen der Suchergebnisse."
 	},
 	"read-batch": {
 		"approve": {
@@ -415,7 +429,17 @@
 		"noResults": "Keine Ergebnisse",
 		"problems": "Probleme",
 		"terminal": "Terminal",
-		"url": "URL einfügen, um Inhalte abzurufen"
+		"url": "URL einfügen, um Inhalte abzurufen",
+		"gitCommits": "Git-Commits",
+		"gitCommitsDescription": "Repository-Verlauf durchsuchen",
+		"workingChanges": "Arbeitsänderungen",
+		"workingChangesDescription": "Aktuelle nicht committete Änderungen",
+		"commit": "Commit {{hash}}",
+		"commitHashDescription": "Git-Commit-Hash",
+		"addFile": "Datei hinzufügen",
+		"addFolder": "Ordner hinzufügen",
+		"commands": "Befehle",
+		"modes": "Modi"
 	},
 	"queuedMessages": {
 		"title": "Warteschlange Nachrichten",
@@ -428,7 +452,28 @@
 	"todo": {
 		"partial": "{{completed}} von {{total}} To-Dos erledigt",
 		"complete": "{{total}} To-Dos erledigt",
-		"updated": "Die To-Do-Liste wurde aktualisiert"
+		"updated": "Die To-Do-Liste wurde aktualisiert",
+		"listUpdated": "To-do-Liste aktualisiert",
+		"userEdit": "Benutzeränderung",
+		"userEdits": "Benutzeränderungen",
+		"edit": "Bearbeiten",
+		"done": "Fertig",
+		"itemPlaceholder": "To-do eingeben",
+		"newItemPlaceholder": "To-do eingeben, mit Enter hinzufügen",
+		"remove": "Entfernen",
+		"add": "Hinzufügen",
+		"cancel": "Abbrechen",
+		"addTodo": "+ To-do hinzufügen",
+		"status": {
+			"notStarted": "Nicht begonnen",
+			"inProgress": "In Bearbeitung",
+			"completed": "Abgeschlossen"
+		},
+		"deleteDialog": {
+			"title": "To-do löschen",
+			"description": "Möchtest du dieses To-do wirklich löschen?",
+			"confirm": "Löschen"
+		}
 	},
 	"tooManyTools": {
 		"title": "Zu viele Tools aktiviert",
@@ -450,5 +495,25 @@
 		"title": "Anbieter wird nicht mehr unterstützt",
 		"message": "Dieser Anbieter ist nicht mehr verfügbar. Wähle einen unterstützten Anbieter aus, um fortzufahren.",
 		"openSettings": "Einstellungen öffnen"
+	},
+	"zooCodeAuth": {
+		"signIn": "Bei Zoo Code anmelden",
+		"goToDashboard": "Zum Dashboard",
+		"signOut": "Abmelden",
+		"avatarAlt": "Avatar",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Verbunden"
+	},
+	"arguments": "Argumente:",
+	"copyAsMarkdown": "Als Markdown kopieren",
+	"openInPreview": "In der Vorschau öffnen",
+	"codeAccordion": {
+		"userEdits": "Benutzeränderungen",
+		"consoleLogs": "Konsolenprotokolle",
+		"openFileAriaLabel": "Datei öffnen: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} ausgeblendete Zeile",
+		"hiddenLines_other": "{{count}} ausgeblendete Zeilen"
 	}
 }

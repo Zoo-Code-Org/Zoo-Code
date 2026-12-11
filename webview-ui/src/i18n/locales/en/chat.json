@@ -20,7 +20,9 @@
 	"unpin": "Unpin",
 	"pin": "Pin",
 	"fileChangesInConversation": {
-		"header": "{{count}} file(s) changed in this conversation"
+		"header_one": "{{count}} file changed in this conversation",
+		"header_other": "{{count}} files changed in this conversation",
+		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}"
 	},
 	"retry": {
 		"title": "Retry",
@@ -207,6 +209,10 @@
 		},
 		"current": "Current"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Some instructions could not be reloaded",
+		"description": "Continuing with the instructions that could be loaded. Affected sources:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -217,7 +223,7 @@
 		"truncation": {
 			"title": "Context Truncated",
 			"inProgress": "Truncating context...",
-			"messagesRemoved": "{{count}} message removed",
+			"messagesRemoved_one": "{{count}} message removed",
 			"messagesRemoved_other": "{{count}} messages removed",
 			"description": "Older messages were removed from the conversation to stay within the context window limit. This is a fast but less context-preserving approach compared to condensation."
 		}
@@ -260,9 +266,10 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zoo wants to search the codebase for <code>{{query}}</code>",
 		"wantsToSearchWithPath": "Zoo wants to search the codebase for <code>{{query}}</code> in <code>{{path}}</code>",
-		"didSearch_one": "Found 1 result",
+		"didSearch_one": "Found {{count}} result",
 		"didSearch_other": "Found {{count}} results",
-		"resultTooltip": "Similarity score: {{score}} (click to open file)"
+		"resultTooltip": "Similarity score: {{score}} (click to open file)",
+		"displayError": "Error displaying search results."
 	},
 	"commandExecution": {
 		"abort": "Abort",
@@ -274,7 +281,9 @@
 		"addToAllowed": "Add to allowed list",
 		"removeFromAllowed": "Remove from allowed list",
 		"addToDenied": "Add to denied list",
-		"removeFromDenied": "Remove from denied list"
+		"removeFromDenied": "Remove from denied list",
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Click to edit pattern"
 	},
 	"text": {
 		"rooSaid": "Zoo said"
@@ -333,18 +342,22 @@
 		"triggerLabelOff": "Auto-approve off",
 		"triggerLabelOffShort": "Off",
 		"triggerLabel_zero": "0 auto-approve",
-		"triggerLabel_one": "1 auto-approved",
+		"triggerLabel_one": "{{count}} auto-approved",
 		"triggerLabel_other": "{{count}} auto-approved",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Enabled",
+		"toggleAriaLabel": "Toggle auto-approval"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Released",
 		"support": "Please support Zoo Code by starring us on <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "What is new in Zoo Code v3.94.0",
-			"highlight1": "✨ Broader model and provider support: Use Claude Haiku 5.5 through Anthropic, send images to compatible VS Code LM models, tune temperature for OpenCode Go Responses models, and cancel requests cleanly across more providers.",
-			"highlight2": "🔐 More flexible MCP OAuth: Configure static OAuth client settings, use custom callback paths, discover authentication details from WWW-Authenticate, and see callback failures before retrying.",
-			"highlight3": "🧭 Smoother chats and long sessions: Rename tasks in history, drag files into chat without holding Shift, reduce memory retained during long sessions, and keep subtask links and replaced webviews stable."
+			"heading": "What is new in Zoo Code v3.100.0",
+			"highlight0": "💬 Long chats: Save large conversation histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Models: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.",
+			"highlight2": "🔧 Tool calls: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls.",
+			"highlight3": "🛠️ Fixes: Keep the context window field editable when cleared."
 		}
 	},
 	"reasoning": {
@@ -376,7 +389,8 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "Auto-Approved Request Limit Reached",
-			"description": "Zoo has reached the auto-approved limit of {{count}} API request(s). Would you like to reset the count and proceed with the task?",
+			"description_one": "Zoo has reached the auto-approved limit of {{count}} API request. Would you like to reset the count and proceed with the task?",
+			"description_other": "Zoo has reached the auto-approved limit of {{count}} API requests. Would you like to reset the count and proceed with the task?",
 			"button": "Reset and Continue"
 		},
 		"autoApprovedCostLimitReached": {
@@ -411,12 +425,43 @@
 		"noResults": "No results",
 		"problems": "Problems",
 		"terminal": "Terminal",
-		"url": "Paste URL to fetch contents"
+		"url": "Paste URL to fetch contents",
+		"gitCommits": "Git Commits",
+		"gitCommitsDescription": "Search repository history",
+		"workingChanges": "Working changes",
+		"workingChangesDescription": "Current uncommitted changes",
+		"commit": "Commit {{hash}}",
+		"commitHashDescription": "Git commit hash",
+		"addFile": "Add File",
+		"addFolder": "Add Folder",
+		"commands": "Commands",
+		"modes": "Modes"
 	},
 	"todo": {
 		"partial": "{{completed}} of {{total}} to-dos done",
 		"complete": "{{total}} to-dos done",
-		"updated": "Updated the to-do list"
+		"updated": "Updated the to-do list",
+		"listUpdated": "Todo List Updated",
+		"userEdit": "User Edit",
+		"userEdits": "User Edits",
+		"edit": "Edit",
+		"done": "Done",
+		"itemPlaceholder": "Enter todo item",
+		"newItemPlaceholder": "Enter todo item, press Enter to add",
+		"remove": "Remove",
+		"add": "Add",
+		"cancel": "Cancel",
+		"addTodo": "+ Add Todo",
+		"status": {
+			"notStarted": "Not Started",
+			"inProgress": "In Progress",
+			"completed": "Completed"
+		},
+		"deleteDialog": {
+			"title": "Delete todo item",
+			"description": "Are you sure you want to delete this todo item?",
+			"confirm": "Delete"
+		}
 	},
 	"tooManyTools": {
 		"title": "Too many tools enabled",
@@ -438,5 +483,25 @@
 		"title": "Provider no longer supported",
 		"message": "This provider is no longer available. Select a supported provider to continue.",
 		"openSettings": "Open Settings"
+	},
+	"zooCodeAuth": {
+		"signIn": "Sign in to Zoo Code",
+		"goToDashboard": "Go to Dashboard",
+		"signOut": "Sign out",
+		"avatarAlt": "Avatar",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Connected"
+	},
+	"arguments": "Arguments:",
+	"copyAsMarkdown": "Copy as markdown",
+	"openInPreview": "Open in preview",
+	"codeAccordion": {
+		"userEdits": "User Edits",
+		"consoleLogs": "Console Logs",
+		"openFileAriaLabel": "Open file: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} hidden line",
+		"hiddenLines_other": "{{count}} hidden lines"
 	}
 }

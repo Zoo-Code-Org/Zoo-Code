@@ -6,7 +6,8 @@
 		"cancel": "रद्द करें",
 		"select": "चुनें",
 		"add": "हेडर जोड़ें",
-		"remove": "हटाएं"
+		"remove": "हटाएं",
+		"milliseconds": "{{value}} मि.से."
 	},
 	"search": {
 		"placeholder": "सेटिंग्स खोजें...",
@@ -80,7 +81,9 @@
 			"detailTasksImported_other": "{{total}} में से {{count}} कार्य इतिहास आयात किए।",
 			"detailPreparing": "Roo Code इतिहास आयात की तैयारी हो रही है।",
 			"progressAriaLabel": "Roo Code इतिहास आयात की प्रगति"
-		}
+		},
+		"version": "संस्करण: {{version}}",
+		"versionWithCommit": "संस्करण: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "कस्टम वर्कफ़्लो और क्रियाओं को तेज़ी से निष्पादित करने के लिए अपने स्लैश कमांड प्रबंधित करें। <DocsLink>और जानें</DocsLink>",
@@ -388,12 +391,6 @@
 		"getOpencodeGoApiKey": "Opencode Go API कुंजी प्राप्त करें",
 		"kenariApiKey": "Kenari API कुंजी",
 		"getKenariApiKey": "Kenari API कुंजी प्राप्त करें",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "IO Intelligence API कुंजी",
-			"getApiKey": "IO Intelligence API कुंजी प्राप्त करें",
-			"model": "मॉडल"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API कुंजी",
@@ -446,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "कस्टम बेस URL का उपयोग करें",
+		"useCustomDeploymentName": "कस्टम डिप्लॉयमेंट नाम का उपयोग करें",
+		"openAiNativeDeploymentName": "डिप्लॉयमेंट नाम",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "चयनित मॉडल के बजाय API अनुरोधों में मॉडल के रूप में भेजा जाता है। इसका उपयोग तब करें जब आपका एंडपॉइंट मॉडल को डिप्लॉयमेंट नाम से संबोधित करता है, जैसे Azure AI Foundry। क्षमताएं और मूल्य निर्धारण अभी भी चयनित मॉडल से आते हैं।",
 		"useReasoning": "तर्क सक्षम करें",
 		"customHeaders": "कस्टम हेडर्स",
 		"headerName": "हेडर नाम",
@@ -470,6 +471,10 @@
 		"anthropicUseAuthToken": "X-Api-Key के बजाय Anthropic API कुंजी को Authorization हेडर के रूप में पास करें",
 		"anthropic1MContextBetaLabel": "1M संदर्भ विंडो सक्षम करें (बीटा)",
 		"anthropic1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6 के लिए संदर्भ विंडो को 1 मिलियन टोकन तक बढ़ाता है",
+		"promptCacheTtlLabel": "प्रॉम्प्ट कैश जीवनकाल",
+		"promptCacheTtl5m": "5 मिनट (डिफ़ॉल्ट)",
+		"promptCacheTtl1h": "1 घंटा",
+		"promptCacheTtlDescription": "कैश किए गए प्रॉम्प्ट प्रीफ़िक्स कितने समय तक मान्य रहते हैं। 1 घंटे का जीवनकाल प्रति कैश लेखन में अधिक खर्च करता है लेकिन अनुरोधों के बीच लंबे अंतराल में भी बना रहता है। इसे 5 मिनट पर ही रखें जब तक कि आप बार-बार वही लंबा संदर्भ न भेजें।",
 		"awsBedrock1MContextBetaLabel": "1M संदर्भ विंडो सक्षम करें (बीटा)",
 		"awsBedrock1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6 के लिए संदर्भ विंडो को 1 मिलियन टोकन तक बढ़ाता है",
 		"vertex1MContextBetaLabel": "1M संदर्भ विंडो सक्षम करें (बीटा)",
@@ -522,6 +527,8 @@
 		"openAiBaseUrl": "बेस URL",
 		"openAiStrictToolSchemas": "कड़े टूल स्कीमा (strict: true)",
 		"openAiStrictToolSchemasDescription": "strict schema adherence को सक्षम करने के लिए टूल स्कीमा के साथ strict: true भेजें। गैर-कड़े टूल कॉलिंग के लिए अक्षम करें।",
+		"openAiUseResponsesApi": "Responses API का उपयोग करें",
+		"openAiUseResponsesApiDescription": "अनुरोध /chat/completions के बजाय /responses पर भेजें। OpenAI-संगत एंडपॉइंट पर कुछ तर्क मॉडल के लिए आवश्यक है। तर्क और टूल दोनों सक्रिय रहते हैं।",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure परिनियोजन नाम",
 		"azureOpenAiDeploymentNameDescription": "अंतर्निहित मॉडल नाम के बजाय Azure AI Studio में दिया गया परिनियोजन नाम दर्ज करें।",
@@ -532,6 +539,13 @@
 		"codestralBaseUrlDesc": "Codestral मॉडल के लिए वैकल्पिक URL सेट करें।",
 		"xaiApiKey": "xAI API कुंजी",
 		"getXaiApiKey": "xAI API कुंजी प्राप्त करें",
+		"litellmPreserveReasoning": {
+			"label": "तर्क को मॉडल को वापस भेजें",
+			"auto": "स्वचालित",
+			"on": "चालू",
+			"off": "बंद",
+			"description": "पिछले तर्क को सादे टेक्स्ट में मॉडल को वापस भेजें। स्वचालित मॉडल की पहचान के अनुसार काम करता है; चालू हमेशा भेजता है; बंद कभी नहीं भेजता। यह तर्क उत्पन्न करना चालू नहीं करता और चैट में तर्क को छिपाता नहीं है।"
+		},
 		"litellmApiKey": "LiteLLM API कुंजी",
 		"litellmBaseUrl": "LiteLLM आधार URL",
 		"awsCredentials": "AWS क्रेडेंशियल्स",
@@ -542,8 +556,24 @@
 		"awsSecretKey": "AWS सीक्रेट कुंजी",
 		"awsSessionToken": "AWS सत्र टोकन",
 		"awsRegion": "AWS क्षेत्र",
-		"awsCrossRegion": "क्रॉस-क्षेत्र अनुमान का उपयोग करें",
-		"awsGlobalInference": "वैश्विक अनुमान का उपयोग करें (स्वचालित रूप से श्रेष्ठ AWS क्षेत्र चुनें)",
+		"awsCrossRegion": "भौगोलिक क्रॉस-क्षेत्र अनुमान का उपयोग करें",
+		"awsGlobalInference": "वैश्विक अनुमान का उपयोग करें (दुनिया भर में रूटिंग)",
+		"awsCrossRegionDescription": "AWS अनुरोधों को एक भौगोलिक क्षेत्र के क्षेत्रों में संसाधित करता है, उदाहरण के लिए eu-west-3 के लिए यूरोप। यदि कोई भी रूटिंग विकल्प चालू नहीं है, तो Zoo Code कोई प्रीफ़िक्स नहीं जोड़ता: बिना प्रीफ़िक्स वाली मॉडल ID केवल चयनित क्षेत्र में संसाधित होती है। Claude Sonnet 4.5 सहित कुछ मॉडलों को भौगोलिक या वैश्विक अनुमान की आवश्यकता होती है।",
+		"awsGlobalInferenceDescription": "AWS अनुरोधों को दुनिया भर के किसी भी व्यावसायिक AWS क्षेत्र में संसाधित कर सकता है। यह विकल्प भौगोलिक अनुमान पर प्राथमिकता रखता है।",
+		"awsRequestModelId": "AWS को भेजा गया:",
+		"awsRequestArnRegion": "(क्षेत्र {{region}}, ARN से)",
+		"awsArnRouting": "चयनित ARN तय करता है कि AWS अनुरोधों को कहाँ संसाधित करता है, इसलिए रूटिंग विकल्प लागू नहीं होते। एक एप्लिकेशन प्रोफ़ाइल उसमें शामिल मॉडल या प्रोफ़ाइल की रूटिंग का उपयोग करती है।",
+		"awsCatalogOpen": "अपने AWS खाते से एक ARN चुनें",
+		"awsCatalogLoading": "AWS से मॉडल लोड हो रहे हैं…",
+		"awsCatalogDescription": "चयनित क्षेत्र में आपके खाते के लिए AWS द्वारा सूचीबद्ध मॉडल और इन्फ़रेंस प्रोफ़ाइल दिखाता है। bedrock:ListFoundationModels और bedrock:ListInferenceProfiles वाले IAM क्रेडेंशियल या प्रोफ़ाइल आवश्यक हैं। सूची किसी मॉडल के उपयोग की अनुमति या टूल समर्थन की जाँच नहीं करती।",
+		"awsCatalogError": "मॉडल लोड नहीं हो सके। IAM क्रेडेंशियल/प्रोफ़ाइल, नेटवर्क एक्सेस और सूची अनुमतियाँ जाँचें।",
+		"awsCatalogEmpty": "AWS ने इस क्षेत्र के लिए कोई उपयोग योग्य मॉडल नहीं लौटाया।",
+		"awsCatalogKinds": {
+			"regional": "केवल {{region}} में प्रोसेस किया गया",
+			"geographic": "प्रत्येक प्रोफ़ाइल के नीचे दिखाए गए क्षेत्रों में प्रोसेस किया गया",
+			"global": "दुनिया भर में प्रोसेस किया गया",
+			"application": "एप्लिकेशन इन्फ़रेंस प्रोफ़ाइल"
+		},
 		"awsServiceTier": "सेवा स्तर",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (50% छूट)",
@@ -681,6 +711,17 @@
 			"signInDescription": "अपने खाते के साथ Zoo Gateway का उपयोग करने के लिए साइन इन करें",
 			"authenticated": "प्रमाणित",
 			"authenticatedAs": "{{name}} के रूप में प्रमाणित"
+		},
+		"awsAuthMethod": "प्रमाणीकरण विधि",
+		"qwenCode": {
+			"oauthPathLabel": "OAuth क्रेडेंशियल्स पाथ",
+			"oauthPathDescription": "तुम्हारी Qwen OAuth क्रेडेंशियल्स फ़ाइल का पाथ। खाली छोड़ने पर {{defaultPath}} इस्तेमाल होगा।",
+			"description": "Qwen Code एक OAuth-आधारित API है, जिसके लिए आधिकारिक Qwen क्लाइंट से प्रमाणीकरण ज़रूरी है। तुम्हें पहले OAuth क्रेडेंशियल्स सेट करने होंगे।",
+			"gettingStarted": "शुरू करने के लिए:",
+			"step1": "1. आधिकारिक Qwen क्लाइंट इंस्टॉल करो",
+			"step2": "2. अपने खाते से प्रमाणीकरण करो",
+			"step3": "3. OAuth क्रेडेंशियल्स अपने आप सेव हो जाएँगे",
+			"setupInstructions": "सेटअप निर्देश"
 		}
 	},
 	"checkpoints": {
@@ -789,7 +830,7 @@
 		},
 		"advanced": {
 			"label": "टर्मिनल सेटिंग्स: उन्नत",
-			"description": "ये सेटिंग्स केवल तभी लागू होती हैं जब 'इनलाइन टर्मिनल उपयोग करें' अक्षम हो। ये केवल VS Code टर्मिनल को प्रभावित करती हैं और IDE को पुनरारंभ की आवश्यकता हो सकती है।"
+			"description": "इस सेक्शन की इनलाइन टर्मिनल सेटिंग्स केवल तभी लागू होती हैं जब 'इनलाइन टर्मिनल का उपयोग करें' सक्षम हो। यहां की बाकी सेटिंग्स केवल तभी लागू होती हैं जब यह अक्षम हो। ये सेटिंग्स केवल VS Code टर्मिनल को प्रभावित करती हैं और IDE को पुनरारंभ करने की आवश्यकता हो सकती है।"
 		},
 		"outputPreviewSize": {
 			"label": "कमांड आउटपुट पूर्वावलोकन आकार",
@@ -842,6 +883,10 @@
 			"description": "डिफ़ॉल्ट रूप से Zoo Code VS Code में कॉन्फ़िगर की गई शेल का उपयोग करता है। VS Code द्वारा प्रदर्शित पथ-आधारित शेल प्रोफ़ाइल चुनने के लिए सूची से एक शेल प्रोफ़ाइल चुनें। केवल-स्रोत प्रोफ़ाइल (जैसे, अंतर्निर्मित PowerShell प्रविष्टि) यहाँ सूचीबद्ध नहीं किए जा सकते। <0>अधिक जानें</0>",
 			"configureButton": "VS Code में डिफ़ॉल्ट प्रोफ़ाइल चुनें",
 			"noProfiles": "(terminal.integrated.profiles में कोई पथ-आधारित प्रोफ़ाइल नहीं मिली)"
+		},
+		"execaShellPath": {
+			"label": "इनलाइन टर्मिनल शेल",
+			"description": "शेल एग्ज़ेक्यूटेबल का निरपेक्ष पथ जिसमें इनलाइन टर्मिनल कमांड चलाता है, उदाहरण के लिए /bin/bash या C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. प्लेटफ़ॉर्म के डिफ़ॉल्ट शेल का उपयोग करने के लिए इसे खाली छोड़ें, VS Code के डिफ़ॉल्ट शेल का नहीं। प्लेटफ़ॉर्म डिफ़ॉल्ट Linux और macOS पर /bin/sh है, और Windows पर cmd.exe है।"
 		}
 	},
 	"advancedSettings": {
@@ -912,7 +957,12 @@
 			"refreshing": "रिफ्रेश हो रहा है...",
 			"refreshSuccess": "टूल्स सफलतापूर्वक रिफ्रेश हुए",
 			"refreshError": "टूल्स रिफ्रेश करने में विफल",
-			"toolParameters": "पैरामीटर्स"
+			"toolParameters": "पैरामीटर्स",
+			"required": "आवश्यक"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "डायनामिक चिंतन प्रयास",
+			"description": "set_thinking_effort टूल को बाद के समर्थन के लिए तैयार करता है: यह सेटिंग केवल प्राथमिकता सहेजती है, प्रति-अनुरोध व्यवहार आगे के काम में आएगा। (प्रयोगात्मक)"
 		}
 	},
 	"temperature": {
@@ -943,10 +993,16 @@
 		"useAzure": "Azure का उपयोग करें",
 		"azureApiVersion": "Azure API संस्करण सेट करें",
 		"gemini": {
-			"freeRequests": "* प्रति मिनट {{count}} अनुरोधों तक मुफ्त। उसके बाद, बिलिंग प्रॉम्प्ट आकार पर निर्भर करती है।",
+			"freeRequests_one": "* प्रति मिनट {{count}} अनुरोध तक मुफ्त। उसके बाद, बिलिंग प्रॉम्प्ट आकार पर निर्भर करती है।",
+			"freeRequests_other": "* प्रति मिनट {{count}} अनुरोधों तक मुफ्त। उसके बाद, बिलिंग प्रॉम्प्ट आकार पर निर्भर करती है।",
 			"pricingDetails": "अधिक जानकारी के लिए, मूल्य निर्धारण विवरण देखें।",
 			"billingEstimate": "* बिलिंग एक अनुमान है - सटीक लागत प्रॉम्प्ट आकार पर निर्भर करती है।"
-		}
+		},
+		"tokensValue_one": "{{count, number}} टोकन",
+		"tokensValue_other": "{{count, number}} टोकन",
+		"pricePerMillionTokens": "{{price}} / 1M टोकन",
+		"showMore": "और देखें",
+		"showLess": "कम देखें"
 	},
 	"modelPicker": {
 		"automaticFetch": "एक्सटेंशन <serviceLink>{{serviceName}}</serviceLink> पर उपलब्ध मॉडलों की नवीनतम सूची स्वचालित रूप से प्राप्त करता है। यदि आप अनिश्चित हैं कि कौन सा मॉडल चुनना है, तो Zoo Code <defaultModelLink>{{defaultModelId}}</defaultModelLink> के साथ सबसे अच्छा काम करता है। आप वर्तमान में उपलब्ध निःशुल्क विकल्पों के लिए \"free\" भी खोज सकते हैं।",
@@ -992,7 +1048,9 @@
 		"modelNotAllowed": "मॉडल '{{model}}' प्रदाता '{{provider}}' के लिए आपके संगठन द्वारा अनुमत नहीं है",
 		"profileInvalid": "इस प्रोफ़ाइल में एक प्रदाता या मॉडल शामिल है जो आपके संगठन द्वारा अनुमत नहीं है",
 		"qwenCodeOauthPath": "आपको एक वैध OAuth क्रेडेंशियल पथ प्रदान करना होगा",
-		"zooGatewaySignIn": "Zoo Gateway का उपयोग करने के लिए Zoo Code में साइन इन करें।"
+		"zooGatewaySignIn": "Zoo Gateway का उपयोग करने के लिए Zoo Code में साइन इन करें।",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 के लिए \"{{globalOption}}\" चुनें या अमेरिकी क्षेत्र का ARN इस्तेमाल करें और \"{{crossRegionOption}}\" चुनें।",
+		"bedrockErgoInference": "Amazon Ergo 1.0 के लिए \"{{globalOption}}\" चुनें या अमेरिकी क्षेत्र में \"{{crossRegionOption}}\" चुनें।"
 	},
 	"placeholders": {
 		"apiKey": "API कुंजी दर्ज करें...",
@@ -1011,7 +1069,8 @@
 			"inputPrice": "उदा. 0.0001",
 			"outputPrice": "उदा. 0.0002",
 			"cacheWritePrice": "उदा. 0.00005"
-		}
+		},
+		"defaultValue": "डिफ़ॉल्ट: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "डिफ़ॉल्ट: http://localhost:11434",
@@ -1040,7 +1099,9 @@
 			"input": "इनपुट",
 			"output": "आउटपुट",
 			"cacheReads": "कैश रीड"
-		}
+		},
+		"label": "सेवा स्तर",
+		"tooltip": "API अनुरोधों की तेज़ प्रोसेसिंग के लिए प्राथमिकता प्रोसेसिंग सेवा स्तर आज़माओ। अधिक विलंबता के साथ कम कीमतों के लिए फ़्लेक्स प्रोसेसिंग स्तर आज़माओ।"
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1114,5 +1175,41 @@
 			"descriptionTooLong": "विवरण 1024 वर्णों से अधिक नहीं होना चाहिए"
 		},
 		"footer": "Skill Writer मोड के साथ अपने स्वयं के Skills बनाएं, <MarketplaceLink>Modes Marketplace</MarketplaceLink> में उपलब्ध।"
+	},
+	"language": {
+		"description": "भाषा और तारीख़/समय का प्रदर्शन।",
+		"languageTitle": "भाषा",
+		"displayLanguage": "प्रदर्शन भाषा",
+		"displayLanguageDescription": "Zoo Code के इंटरफ़ेस की भाषा।",
+		"dateTimeTitle": "तारीख़ और समय",
+		"timeFormat": {
+			"label": "समय प्रारूप",
+			"description": "ऑटो आपकी प्रदर्शन भाषा का पालन करता है।",
+			"options": {
+				"auto": "ऑटो",
+				"12h": "12-घंटे",
+				"24h": "24-घंटे"
+			}
+		},
+		"dateFormat": {
+			"label": "तारीख़ प्रारूप",
+			"example": "उदा. {{example}}",
+			"options": {
+				"auto": "ऑटो",
+				"mdy": "MM/DD/YYYY",
+				"dmy": "DD/MM/YYYY",
+				"ymd": "YYYY-MM-DD"
+			}
+		},
+		"relativeTimes": {
+			"label": "टास्क इतिहास में सापेक्ष समय (\"5 मिनट पहले\") दिखाएँ"
+		},
+		"preview": {
+			"title": "पूर्वावलोकन",
+			"chat": "चैट संदेश",
+			"history": "टास्क इतिहास",
+			"relative": "5 मिनट पहले",
+			"hover": "(होवर: {{value}})"
+		}
 	}
 }

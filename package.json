@@ -10,17 +10,22 @@
 		"install": "node scripts/bootstrap.mjs",
 		"install:all": "node scripts/bootstrap.mjs",
 		"lint": "turbo lint --log-order grouped --output-logs new-only",
+		"lint:ci": "pnpm lint --force --filter=!zoo-code && pnpm --dir src lint:ci",
 		"check-types": "tsc -p tsconfig.json --noEmit && turbo check-types --log-order grouped --output-logs new-only",
 		"test": "turbo test --log-order grouped --output-logs new-only",
-		"test:code-qa-ci": "node --test scripts/code-qa-workflow.test.mjs",
+		"test:local": "node scripts/test-local.mjs",
+		"test:local-runner": "node --test scripts/test-local.test.mjs scripts/test-local.integration.test.mjs",
+		"test:code-qa-ci": "node --test scripts/code-qa-workflow.test.mjs scripts/test-local.test.mjs scripts/test-local.integration.test.mjs",
 		"solheim:smoke": "node --import tsx scripts/solheim-smoke/driver.mts",
 		"test:solheim-smoke-ci": "node --test scripts/solheim-smoke-workflow.test.mjs",
 		"test:solheim-smoke:unit": "node --import tsx --test scripts/solheim-smoke/*.test.ts",
 		"solheim-smoke:check-types": "tsc -p scripts/solheim-smoke/tsconfig.json",
 		"test:agent-evals:unit": "node --import tsx --test scripts/agent-evals/*.test.ts",
 		"agent-evals:check-types": "tsc -p scripts/agent-evals/tsconfig.json",
+		"coding-evals:side": "node --import tsx scripts/agent-evals/coding-side.mts",
+		"coding-evals:compare": "node --import tsx scripts/agent-evals/coding-compare.mts",
 		"test:mutation-ci": "node --test scripts/stryker-diff.test.mjs",
-		"lifecycle:model-check": "tsx scripts/check-task-lifecycle.ts && tsx scripts/check-task-store-concurrency.ts && tsx scripts/check-provider-handoff-scheduler.ts && pnpm cleanup-protocol:model-check && pnpm parser-scope:model-check && tsx scripts/check-completion-persistence.ts && tsx scripts/check-delegated-mode-readers.ts && pnpm tool-turn:model-check",
+		"lifecycle:model-check": "tsx scripts/check-task-lifecycle.ts && tsx scripts/check-task-store-concurrency.ts && tsx scripts/check-provider-handoff-scheduler.ts && pnpm cleanup-protocol:model-check && pnpm parser-scope:model-check && tsx scripts/check-completion-persistence.ts && tsx scripts/check-file-replacement-restart.ts && tsx scripts/check-delegated-mode-readers.ts && pnpm tool-turn:model-check && tsx scripts/check-queue-ask-landing.ts && tsx scripts/check-run-state-kernel.ts",
 		"webview-recovery:model-check": "node --import tsx scripts/check-webview-recovery.ts",
 		"webview-recovery:check-types": "tsc -p scripts/tsconfig.webview-recovery.json",
 		"fanout-protocol:model-check": "tsx scripts/check-task-fanout-protocol.ts",
@@ -41,7 +46,8 @@
 		"knip": "knip --treat-config-hints-as-errors",
 		"npm:publish:types": "pnpm --filter @roo-code/types npm:publish",
 		"knip:production": "knip --production --treat-config-hints-as-errors",
-		"test:knip-policy": "node --test scripts/knip-policy.test.mjs"
+		"test:knip-policy": "node --test scripts/knip-policy.test.mjs",
+		"test:translations-check": "node --test scripts/find-missing-translations.test.mjs scripts/validate-plural-forms.test.mjs"
 	},
 	"devDependencies": {
 		"@changesets/cli": "2.31.1",
@@ -52,6 +58,7 @@
 		"@stryker-mutator/core": "10.0.0",
 		"@stryker-mutator/vitest-runner": "10.0.0",
 		"@types/node": "catalog:",
+		"@types/proper-lockfile": "catalog:",
 		"@vscode/vsce": "3.9.2",
 		"esbuild": "0.28.2",
 		"eslint": "9.39.5",
@@ -60,6 +67,7 @@
 		"lint-staged": "16.4.0",
 		"ovsx": "0.10.12",
 		"prettier": "3.9.10",
+		"proper-lockfile": "catalog:",
 		"rimraf": "6.0.1",
 		"tsx": "4.23.15",
 		"turbo": "catalog:",
@@ -68,7 +76,7 @@
 	},
 	"lint-staged": {
 		"src/**/*.ts": [
-			"pnpm --dir src exec eslint --max-warnings=0 --no-warn-ignored"
+			"pnpm --dir src exec eslint --max-warnings=0 --no-warn-ignored --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache-staged"
 		],
 		"webview-ui/src/**/*.{ts,tsx}": [
 			"pnpm --dir webview-ui exec eslint --max-warnings=0 --no-warn-ignored"
@@ -116,8 +124,8 @@
 			"vite": "catalog:",
 			"undici": "6.29.1",
 			"@ai-sdk/provider@3": "3.0.19",
-			"@ai-sdk/provider-utils@4": "4.0.62",
-			"@ai-sdk/openai-compatible@2": "2.0.87",
+			"@ai-sdk/provider-utils@4": "4.0.67",
+			"@ai-sdk/openai-compatible@2": "2.0.94",
 			"form-data": ">=4.0.4",
 			"bluebird": ">=3.7.2",
 			"glob": "11.1.0",
@@ -127,7 +135,7 @@
 			"csstype": "3.2.3",
 			"zod": "4.6.7",
 			"@lmstudio/sdk>zod": "3.25.76",
-			"katex": "0.18.2"
+			"katex": "0.19.1"
 		}
 	}
 }

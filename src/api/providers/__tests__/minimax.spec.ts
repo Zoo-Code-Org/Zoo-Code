@@ -375,6 +375,38 @@ describe("MiniMaxHandler", () => {
 			expect(firstChunk.value).toEqual({ type: "usage", inputTokens: 10, outputTokens: 20 })
 		})
 
+		it("createMessage should surface the 1h cache-write split from cache_creation", async () => {
+			mockCreate.mockResolvedValueOnce(
+				asyncStreamFrom([
+					{
+						type: "message_start",
+						message: {
+							usage: {
+								input_tokens: 10,
+								output_tokens: 0,
+								cache_creation_input_tokens: 100_000,
+								cache_creation: {
+									ephemeral_5m_input_tokens: 40_000,
+									ephemeral_1h_input_tokens: 60_000,
+								},
+								cache_read_input_tokens: 0,
+							},
+						},
+					},
+				]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const firstChunk = await stream.next()
+
+			expect(firstChunk.done).toBe(false)
+			expect(firstChunk.value).toMatchObject({
+				type: "usage",
+				cacheWriteTokens: 100_000,
+				cacheWrite1hTokens: 60_000,
+			})
+		})
+
 		it("createMessage should adopt cumulative message_delta output tokens for the final totalCost", async () => {
 			mockCreate.mockResolvedValueOnce(
 				asyncStreamFrom([
@@ -478,6 +510,91 @@ describe("MiniMaxHandler", () => {
 
 			expect(firstChunk.done).toBe(false)
 			expect(firstChunk.value).toEqual({ type: "reasoning", text: thinkingContent })
+		})
+
+		it("captures thinking signatures for the next tool-loop request", async () => {
+			mockCreate.mockResolvedValueOnce(
+				asyncStreamFrom([
+					{
+						type: "content_block_delta",
+						index: 0,
+						delta: { type: "thinking_delta", thinking: "Inspect the file." },
+					},
+					{
+						type: "content_block_delta",
+						index: 0,
+						delta: { type: "signature_delta", signature: "signed-reasoning" },
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "reasoning", text: "Inspect the file." }])
+			expect(handler.getThoughtSignature()).toBe("signed-reasoning")
+		})
+
+		it("clears stale thinking signatures before the next request", async () => {
+			mockCreate
+				.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "content_block_delta",
+							index: 0,
+							delta: { type: "signature_delta", signature: "signed-reasoning" },
+						},
+					]),
+				)
+				.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "content_block_delta",
+							index: 0,
+							delta: { type: "thinking_delta", thinking: "Continue without a signature." },
+						},
+					]),
+				)
+
+			await collectStream(handler.createMessage("system prompt", []))
+			expect(handler.getThoughtSignature()).toBe("signed-reasoning")
+
+			// Check the signature while the second request is still streaming, not only after it ends.
+			const secondStream = handler.createMessage("system prompt", [])
+			const firstChunk = await secondStream.next()
+			expect(firstChunk.value).toEqual({ type: "reasoning", text: "Continue without a signature." })
+			expect(handler.getThoughtSignature()).toBeUndefined()
+
+			await collectStream(secondStream)
+			expect(handler.getThoughtSignature()).toBeUndefined()
+		})
+
+		it("filters legacy reasoning blocks while preserving signed thinking blocks", async () => {
+			mockCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+			// The Anthropic SDK does not model Zoo Code's legacy internal reasoning block,
+			// which can still be present in persisted conversation history.
+			const messages = [
+				{
+					role: "assistant",
+					content: [
+						{ type: "reasoning", text: "legacy unsigned reasoning", summary: [] },
+						{ type: "thinking", thinking: "signed reasoning", signature: "signature" },
+						{ type: "text", text: "I will inspect the file." },
+					],
+				},
+			] as unknown as Anthropic.Messages.MessageParam[]
+
+			await collectStream(handler.createMessage("system prompt", messages))
+
+			const request = mockCreate.mock.calls[0][0] as Anthropic.Messages.MessageCreateParams
+			expect(request.messages).toEqual([
+				{
+					role: "assistant",
+					content: [
+						{ type: "thinking", thinking: "signed reasoning", signature: "signature" },
+						{ type: "text", text: "I will inspect the file." },
+					],
+				},
+			])
 		})
 
 		it("should handle tool calls in stream", async () => {

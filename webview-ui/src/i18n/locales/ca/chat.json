@@ -20,7 +20,10 @@
 	"unpin": "Desfixar",
 	"pin": "Fixar",
 	"fileChangesInConversation": {
-		"header": "{{count}} fitxer(s) canviat(s) en aquesta conversa"
+		"header_one": "{{count}} fitxer canviat en aquesta conversa",
+		"header_many": "{{count}} fitxers canviats en aquesta conversa",
+		"header_other": "{{count}} fitxers canviats en aquesta conversa",
+		"lineStatsAriaLabel": "Línies afegides: {{added}}, línies eliminades: {{removed}}"
 	},
 	"tokenProgress": {
 		"availableSpace": "Espai disponible: {{amount}} tokens",
@@ -231,7 +234,9 @@
 		"addToAllowed": "Afegeix a la llista permesa",
 		"removeFromAllowed": "Elimina de la llista permesa",
 		"addToDenied": "Afegeix a la llista denegada",
-		"removeFromDenied": "Elimina de la llista denegada"
+		"removeFromDenied": "Elimina de la llista denegada",
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Fes clic per editar el patró"
 	},
 	"text": {
 		"rooSaid": "En Zoo ha dit"
@@ -287,13 +292,20 @@
 		"triggerLabelOff": "Aprovació automàtica desactivada",
 		"triggerLabelOffShort": "Off",
 		"triggerLabel_zero": "0 aprovacions automàtiques",
-		"triggerLabel_one": "1 aprovació automàtica",
+		"triggerLabel_one": "{{count}} aprovació automàtica",
+		"triggerLabel_many": "{{count}} aprovacions automàtiques",
 		"triggerLabel_other": "{{count}} aprovacions automàtiques",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Activat",
+		"toggleAriaLabel": "Commuta l'aprovació automàtica"
 	},
 	"reasoning": {
 		"thinking": "Pensant",
 		"seconds": "{{count}}s"
+	},
+	"instructionRefresh": {
+		"warningHeader": "No s'han pogut tornar a carregar algunes instruccions",
+		"description": "Continuant amb les instruccions que s'han pogut carregar. Fonts afectades:"
 	},
 	"contextManagement": {
 		"tokens": "tokens",
@@ -305,7 +317,8 @@
 		"truncation": {
 			"title": "Context truncat",
 			"inProgress": "Truncant context...",
-			"messagesRemoved": "{{count}} missatge eliminat",
+			"messagesRemoved_one": "{{count}} missatge eliminat",
+			"messagesRemoved_many": "{{count}} missatges eliminats",
 			"messagesRemoved_other": "{{count}} missatges eliminats",
 			"description": "S'han eliminat missatges més antics de la conversa per mantenir-se dins del límit de la finestra de context. Aquest és un enfocament ràpid però menys conservador del context en comparació amb la condensació."
 		}
@@ -322,10 +335,12 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Què hi ha de nou al Zoo Code v3.94.0",
-			"highlight1": "✨ Compatibilitat més àmplia amb models i proveïdors: Utilitza Claude Haiku 5.5 mitjançant Anthropic, envia imatges a models VS Code LM compatibles, ajusta la temperatura per als models OpenCode Go Responses i cancel·la sol·licituds de forma neta a més proveïdors.",
-			"highlight2": "🔐 MCP OAuth més flexible: Configura opcions estàtiques de client OAuth, usa rutes de callback personalitzades, descobreix detalls d'autenticació de WWW-Authenticate i veu els errors de callback abans de tornar-ho a provar.",
-			"highlight3": "🧭 Xats i sessions llargues més fluides: Reanomena tasques a l'historial, arrossega fitxers al xat sense mantenir premut Shift, redueix la memòria que es conserva durant les sessions llargues i mantén estables els enllaços de subtasques i els webviews substituïts."
+			"heading": "Novetats de Zoo Code v3.100.0",
+			"highlight0": "💬 Xats llargs: Desa historials de conversa grans amb molta menys memòria. Els arguments d'eines en streaming grans i les transcripcions llargues es mantenen àgils.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Models: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. Afegeix Amazon Ergo 1.0 a Bedrock.",
+			"highlight2": "🔧 Crides d'eines: El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini.",
+			"highlight3": "🛠️ Correccions: El camp de la finestra de context es manté editable quan l'esborres."
 		}
 	},
 	"costs": {
@@ -349,7 +364,9 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "S'ha arribat al límit de sol·licituds aprovades automàticament",
-			"description": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licitud(s) d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_one": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licitud d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_many": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licituds d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_other": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licituds d'API. Vols reiniciar el comptador i continuar amb la tasca?",
 			"button": "Reiniciar i continuar"
 		},
 		"autoApprovedCostLimitReached": {
@@ -361,9 +378,11 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zoo vol cercar a la base de codi <code>{{query}}</code>",
 		"wantsToSearchWithPath": "Zoo vol cercar a la base de codi <code>{{query}}</code> a <code>{{path}}</code>",
-		"didSearch_one": "S'ha trobat 1 resultat",
+		"didSearch_one": "S'ha trobat {{count}} resultat",
+		"didSearch_many": "S'han trobat {{count}} resultats",
 		"didSearch_other": "S'han trobat {{count}} resultats",
-		"resultTooltip": "Puntuació de similitud: {{score}} (fes clic per obrir el fitxer)"
+		"resultTooltip": "Puntuació de similitud: {{score}} (fes clic per obrir el fitxer)",
+		"displayError": "Error en mostrar els resultats de la cerca."
 	},
 	"read-batch": {
 		"approve": {
@@ -423,18 +442,51 @@
 		"noResults": "Sense resultats",
 		"problems": "Problemes",
 		"terminal": "Terminal",
-		"url": "Enganxa la URL per obtenir-ne el contingut"
+		"url": "Enganxa la URL per obtenir-ne el contingut",
+		"gitCommits": "Commits de Git",
+		"gitCommitsDescription": "Cerca a l'historial del repositori",
+		"workingChanges": "Canvis en curs",
+		"workingChangesDescription": "Canvis actuals sense confirmar",
+		"commit": "Commit {{hash}}",
+		"commitHashDescription": "Hash del commit de Git",
+		"addFile": "Afegeix un fitxer",
+		"addFolder": "Afegeix una carpeta",
+		"commands": "Ordres",
+		"modes": "Modes"
 	},
 	"todo": {
 		"partial": "{{completed}} de {{total}} tasques pendents fetes",
 		"complete": "{{total}} tasques pendents fetes",
-		"updated": "S'ha actualitzat la llista de tasques pendents"
+		"updated": "S'ha actualitzat la llista de tasques pendents",
+		"listUpdated": "Llista de tasques actualitzada",
+		"userEdit": "Edició de l'usuari",
+		"userEdits": "Edicions de l'usuari",
+		"edit": "Edita",
+		"done": "Fet",
+		"itemPlaceholder": "Introdueix una tasca",
+		"newItemPlaceholder": "Introdueix una tasca i prem Retorn per afegir-la",
+		"remove": "Elimina",
+		"add": "Afegeix",
+		"cancel": "Cancel·la",
+		"addTodo": "+ Afegeix una tasca",
+		"status": {
+			"notStarted": "No iniciada",
+			"inProgress": "En curs",
+			"completed": "Completada"
+		},
+		"deleteDialog": {
+			"title": "Elimina la tasca",
+			"description": "Segur que vols eliminar aquesta tasca?",
+			"confirm": "Elimina"
+		}
 	},
 	"tooManyTools": {
 		"title": "Massa eines habilitades",
 		"toolsPart_one": "{{count}} eina",
+		"toolsPart_many": "{{count}} eines",
 		"toolsPart_other": "{{count}} eines",
 		"serversPart_one": "{{count}} servidor MCP",
+		"serversPart_many": "{{count}} servidors MCP",
 		"serversPart_other": "{{count}} servidors MCP",
 		"messageTemplate": "Tens {{tools}} habilitades via {{servers}}. Un nombre tant alt pot confondre el model i portar a errors. Intenta mantenir-lo per sota de {{threshold}}.",
 		"openMcpSettings": "Obrir configuració de MCP"
@@ -450,5 +502,26 @@
 		"title": "Proveïdor ja no compatible",
 		"message": "Aquest proveïdor ja no està disponible. Selecciona un proveïdor compatible per continuar.",
 		"openSettings": "Obrir configuració"
+	},
+	"zooCodeAuth": {
+		"signIn": "Inicia sessió a Zoo Code",
+		"goToDashboard": "Ves al tauler",
+		"signOut": "Tanca la sessió",
+		"avatarAlt": "Avatar",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Connectat"
+	},
+	"arguments": "Arguments:",
+	"copyAsMarkdown": "Copia com a Markdown",
+	"openInPreview": "Obre a la previsualització",
+	"codeAccordion": {
+		"userEdits": "Edicions de l'usuari",
+		"consoleLogs": "Registres de la consola",
+		"openFileAriaLabel": "Obre el fitxer: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} línia oculta",
+		"hiddenLines_many": "{{count}} de línies ocultes",
+		"hiddenLines_other": "{{count}} línies ocultes"
 	}
 }

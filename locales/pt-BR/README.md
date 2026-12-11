@@ -47,11 +47,11 @@ O Zoo Code aproveita a base criada pelo Roo Code e continua ampliando-a com:
 - **Workflows de terminal e edição mais confiáveis** — correções para encerramento prematuro do terminal, race conditions no estado das tarefas, gerenciamento de contexto, edição de diff e uso de ferramentas específicas de cada provider.
 - **Mais controle sobre seu workspace** — gerenciamento de regras, restrições de MCP por modo, controles de caminhos multi-root, opções de reasoning dos modelos e ações para revisar alterações ao concluir uma tarefa.
 
-## Novidades na v3.94.0
+## Novidades do Zoo Code v3.100.0
 
-- ✨ **Suporte mais amplo a modelos e provedores:** Use Claude Haiku 5.5 pela Anthropic, envie imagens para modelos VS Code LM compatíveis, ajuste a temperatura para modelos OpenCode Go Responses e cancele solicitações de forma limpa em mais provedores.
-- 🔐 **MCP OAuth mais flexível:** Configure definições estáticas de cliente OAuth, use caminhos de callback personalizados, descubra detalhes de autenticação no `WWW-Authenticate` e veja falhas de callback antes de tentar de novo.
-- 🧭 **Chats mais fluidos e sessões longas:** Renomeie tarefas no histórico, arraste arquivos para o chat sem segurar Shift, reduza a memória retida durante sessões longas e mantenha estáveis os links de subtarefas e as webviews substituídas.
+- 💬 Chats longos: Salve históricos de conversa grandes com muito menos memória. Argumentos de ferramentas em streaming grandes e transcrições longas continuam responsivos.
+- 🔌 Modelos e provedores: Use Z.AI GLM-5.4 com janela de contexto de 1M. Enderece modelos do Azure AI Foundry por nome de implantação no OpenAI nativo. Adicionado o Amazon Ergo 1.0 no Bedrock.
+- 🛠️ Correções: O raciocínio do provedor permanece intacto através das chamadas de ferramentas do Bedrock e do proxy Gemini. O campo de janela de contexto continua editável quando limpo.
 
 ## O que o Zoo Code pode fazer por VOCÊ?
 

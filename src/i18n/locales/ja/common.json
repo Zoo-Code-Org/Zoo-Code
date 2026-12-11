@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "拡張機能のすべての状態とシークレットストレージをリセットしてもよろしいですか？この操作は元に戻せません。",
-		"delete_config_profile": "この設定プロファイルを削除してもよろしいですか？"
+		"delete_config_profile": "この設定プロファイルを削除してもよろしいですか？",
+		"requesty_deep_link": "外部リンクからRequestyの資格情報を有効にしますか？",
+		"requesty_deep_link_detail": "これによりアクティブなプロバイダーが置き換えられます。以降のリクエストで会話やワークスペースの内容が次の場所に送信される可能性があります：\n{{url}}\n\nこれらの資格情報を自分で要求した場合、およびこの送信先を信頼できる場合のみ続行してください。"
 	},
 	"errors": {
 		"invalid_data_uri": "データURIフォーマットが無効です",
@@ -17,6 +19,9 @@
 		"could_not_open_file_generic": "ファイルを開けませんでした！",
 		"checkpoint_timeout": "チェックポイントの復元を試みる際にタイムアウトしました。",
 		"checkpoint_failed": "チェックポイントの復元に失敗しました。",
+		"checkpoint_restore_failed": "チェックポイントの復元中にエラーが発生しました: {{error}}",
+		"checkpoint_missing": "チェックポイント {{commitHash}} を復元できません。このチェックポイントはチェックポイントリポジトリに存在しなくなっています。ファイルは変更されていません。",
+		"checkpoint_invalid_hash": "チェックポイントを復元または比較できません。この参照はこのタスクの有効なチェックポイントではありません。ファイルは変更されていません。",
 		"git_not_installed": "チェックポイント機能にはGitが必要です。チェックポイントを有効にするにはGitをインストールしてください。",
 		"checkpoint_no_first": "比較する最初のチェックポイントがありません。",
 		"checkpoint_no_previous": "比較する前のチェックポイントがありません。",
@@ -47,6 +52,8 @@
 		"mistake_limit_guidance": "これは、モデルの思考プロセスの失敗やツールを適切に使用できないことを示している可能性があり、ユーザーのガイダンスによって軽減できます（例：「タスクをより小さなステップに分割してみてください」）。",
 		"violated_organization_allowlist": "タスクの実行に失敗しました: 現在のプロファイルは組織の設定と互換性がありません",
 		"condense_failed": "コンテキストの圧縮に失敗しました",
+		"condense_failed_with_reason": "コンテキストの圧縮に失敗しました: {{reason}}",
+		"condense_task_unavailable": "選択したタスクは利用できなくなりました",
 		"condense_not_enough_messages": "コンテキストを圧縮するのに十分なメッセージがありません",
 		"condensed_recently": "コンテキストは最近圧縮されました；この試行をスキップします",
 		"condense_handler_invalid": "コンテキストを圧縮するためのAPIハンドラーが無効です",
@@ -113,12 +120,15 @@
 		},
 		"rooHistoryImport": "Roo Codeの履歴のインポートに失敗しました: {{error}}"
 	},
+	"checkpoints": {
+		"restart_after_restore_failure": "チェックポイントの復元に失敗し、タスクが停止しています。再開する？",
+		"restart": "再開"
+	},
 	"warnings": {
 		"no_terminal_content": "選択されたターミナルコンテンツがありません",
 		"auto_import_failed": "ZooCode設定の自動インポートに失敗しました：{{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "{{domain}}からインポートするRoo Codeのタスク履歴が見つかりませんでした。",
-			"alreadyImported_one": "{{count}}件のRoo Codeタスク履歴はすでにZoo Codeにインポート済みです。",
 			"alreadyImported_other": "{{count}}件のRoo Codeタスク履歴はすでにZoo Codeにインポート済みです。"
 		}
 	},
@@ -136,12 +146,12 @@
 			"signInUnavailable": "Roo Code Cloud へのサインインは現在利用できません。続行するには別のプロバイダーを設定してください。"
 		},
 		"rooHistoryImport": {
-			"success_one": "{{count}}件のRoo CodeタスクをZoo Codeにインポートしました。",
 			"success_other": "{{count}}件のRoo CodeタスクをZoo Codeにインポートしました。"
 		}
 	},
 	"answers": {
-		"yes": "はい"
+		"yes": "はい",
+		"activate_requesty": "Requestyを有効にする"
 	},
 	"buttons": {
 		"learn_more": "詳細"

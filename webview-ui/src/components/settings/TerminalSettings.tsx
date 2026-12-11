@@ -1,7 +1,7 @@
 import { HTMLAttributes, useState, useCallback, useEffect } from "react"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { vscode } from "@/utils/vscode"
-import { VSCodeCheckbox, VSCodeLink } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeCheckbox, VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { Trans } from "react-i18next"
 import { buildDocLink } from "@src/utils/docLinks"
 import { useEvent, useMount } from "react-use"
@@ -33,6 +33,7 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	terminalZshP10k?: boolean
 	terminalZdotdir?: boolean
 	terminalProfile?: string
+	execaShellPath?: string
 	onTerminalProfilePickerOpened?: () => void
 	setCachedStateField: SetCachedStateField<
 		| "terminalOutputPreviewSize"
@@ -46,6 +47,7 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "terminalZshP10k"
 		| "terminalZdotdir"
 		| "terminalProfile"
+		| "execaShellPath"
 	>
 }
 
@@ -65,6 +67,7 @@ export const TerminalSettings = ({
 	terminalZshP10k,
 	terminalZdotdir,
 	terminalProfile,
+	execaShellPath,
 	onTerminalProfilePickerOpened,
 	setCachedStateField,
 	className,
@@ -205,7 +208,7 @@ export const TerminalSettings = ({
 								</span>
 							</VSCodeCheckbox>
 							<div className="text-vscode-descriptionForeground text-sm mt-1">
-								<Trans i18nKey="settings:terminal.shellIntegrationDisabled.description">
+								<Trans t={t} i18nKey="settings:terminal.shellIntegrationDisabled.description">
 									<VSCodeLink
 										href={buildDocLink(
 											"features/shell-integration#use-inline-terminal-recommended",
@@ -217,6 +220,32 @@ export const TerminalSettings = ({
 								</Trans>
 							</div>
 						</SearchableSetting>
+
+						{/* Inline Terminal shell override — only relevant while Inline Terminal is active. */}
+						{!isVSCodeTerminalEnabled && (
+							<SearchableSetting
+								settingId="terminal-execa-shell-path"
+								section="terminal"
+								label={t("settings:terminal.execaShellPath.label")}>
+								<label className="block font-medium mb-1" htmlFor="terminal-execa-shell-path-input">
+									{t("settings:terminal.execaShellPath.label")}
+								</label>
+								<VSCodeTextField
+									id="terminal-execa-shell-path-input"
+									value={execaShellPath || ""}
+									placeholder="/bin/bash"
+									className="w-full"
+									onInput={(event) =>
+										setCachedStateField("execaShellPath", (event.target as HTMLInputElement).value)
+									}
+									data-testid="terminal-execa-shell-path-input"
+								/>
+								{/* break-words keeps the long Windows example path inside the panel at narrow widths. */}
+								<div className="text-vscode-descriptionForeground text-sm mt-1 break-words">
+									{t("settings:terminal.execaShellPath.description")}
+								</div>
+							</SearchableSetting>
+						)}
 
 						{isVSCodeTerminalEnabled && (
 							<>
@@ -277,7 +306,7 @@ export const TerminalSettings = ({
 									)}
 
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.profile.description">
+										<Trans t={t} i18nKey="settings:terminal.profile.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration",
@@ -308,7 +337,7 @@ export const TerminalSettings = ({
 										<span className="font-medium">{t("settings:terminal.inheritEnv.label")}</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.inheritEnv.description">
+										<Trans t={t} i18nKey="settings:terminal.inheritEnv.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#inherit-environment-variables",
@@ -346,7 +375,7 @@ export const TerminalSettings = ({
 										</span>
 									</div>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.shellIntegrationTimeout.description">
+										<Trans t={t} i18nKey="settings:terminal.shellIntegrationTimeout.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#terminal-shell-integration-timeout",
@@ -379,10 +408,12 @@ export const TerminalSettings = ({
 												)
 											}
 										/>
-										<span className="w-10">{terminalCommandDelay ?? 0}ms</span>
+										<span className="w-10">
+											{t("settings:common.milliseconds", { value: terminalCommandDelay ?? 0 })}
+										</span>
 									</div>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.commandDelay.description">
+										<Trans t={t} i18nKey="settings:terminal.commandDelay.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#terminal-command-delay",
@@ -410,7 +441,7 @@ export const TerminalSettings = ({
 										</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.powershellCounter.description">
+										<Trans t={t} i18nKey="settings:terminal.powershellCounter.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#enable-powershell-counter-workaround",
@@ -438,7 +469,7 @@ export const TerminalSettings = ({
 										</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.zshClearEolMark.description">
+										<Trans t={t} i18nKey="settings:terminal.zshClearEolMark.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#clear-zsh-eol-mark",
@@ -462,7 +493,7 @@ export const TerminalSettings = ({
 										<span className="font-medium">{t("settings:terminal.zshOhMy.label")}</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.zshOhMy.description">
+										<Trans t={t} i18nKey="settings:terminal.zshOhMy.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#enable-oh-my-zsh-integration",
@@ -486,7 +517,7 @@ export const TerminalSettings = ({
 										<span className="font-medium">{t("settings:terminal.zshP10k.label")}</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.zshP10k.description">
+										<Trans t={t} i18nKey="settings:terminal.zshP10k.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#enable-powerlevel10k-integration",
@@ -510,7 +541,7 @@ export const TerminalSettings = ({
 										<span className="font-medium">{t("settings:terminal.zdotdir.label")}</span>
 									</VSCodeCheckbox>
 									<div className="text-vscode-descriptionForeground text-sm mt-1">
-										<Trans i18nKey="settings:terminal.zdotdir.description">
+										<Trans t={t} i18nKey="settings:terminal.zdotdir.description">
 											<VSCodeLink
 												href={buildDocLink(
 													"features/shell-integration#enable-zdotdir-handling",

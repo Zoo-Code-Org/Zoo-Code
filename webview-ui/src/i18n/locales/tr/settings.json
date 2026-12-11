@@ -6,7 +6,8 @@
 		"cancel": "İptal",
 		"select": "Seç",
 		"add": "Başlık Ekle",
-		"remove": "Kaldır"
+		"remove": "Kaldır",
+		"milliseconds": "{{value}} ms"
 	},
 	"search": {
 		"placeholder": "Ayarları ara...",
@@ -80,7 +81,9 @@
 			"detailTasksImported_other": "{{total}} görev geçmişinden {{count}} tanesi içe aktarıldı.",
 			"detailPreparing": "Roo Code geçmişi içe aktarma hazırlanıyor.",
 			"progressAriaLabel": "Roo Code geçmişi içe aktarma ilerlemesi"
-		}
+		},
+		"version": "Sürüm: {{version}}",
+		"versionWithCommit": "Sürüm: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Özel iş akışlarını ve eylemleri hızlı bir şekilde yürütmek için eğik çizgi komutlarınızı yönetin. <DocsLink>Daha fazla bilgi edinin</DocsLink>",
@@ -388,12 +391,6 @@
 		"getOpencodeGoApiKey": "Opencode Go API Anahtarı Al",
 		"kenariApiKey": "Kenari API Anahtarı",
 		"getKenariApiKey": "Kenari API Anahtarı Al",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "IO Intelligence API Anahtarı",
-			"getApiKey": "IO Intelligence API Anahtarı Al",
-			"model": "Model"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API Anahtarı",
@@ -446,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Özel temel URL kullan",
+		"useCustomDeploymentName": "Özel dağıtım adı kullan",
+		"openAiNativeDeploymentName": "Dağıtım adı",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "API isteklerinde seçili model yerine model olarak gönderilir. Uç noktanız Azure AI Foundry gibi modelleri dağıtım adıyla adresliyorsa kullanın. Özellikler ve fiyatlandırma yine seçili modelden gelir.",
 		"useReasoning": "Akıl yürütmeyi etkinleştir",
 		"customHeaders": "Özel Başlıklar",
 		"headerName": "Başlık adı",
@@ -470,6 +471,10 @@
 		"anthropicUseAuthToken": "Anthropic API Anahtarını X-Api-Key yerine Authorization başlığı olarak geçir",
 		"anthropic1MContextBetaLabel": "1M bağlam penceresini etkinleştir (Beta)",
 		"anthropic1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6 için bağlam penceresini 1 milyon token'a genişletir",
+		"promptCacheTtlLabel": "İstem önbelleği ömrü",
+		"promptCacheTtl5m": "5 dakika (varsayılan)",
+		"promptCacheTtl1h": "1 saat",
+		"promptCacheTtlDescription": "Önbelleğe alınmış istem öneklerinin ne kadar süre geçerli kaldığı. 1 saatlik ömür, önbellek yazma başına daha pahalıdır ancak istekler arasındaki daha uzun aralıklara dayanır. Aynı uzun bağlamı tekrar tekrar göndermiyorsanız 5 dakikada bırakın.",
 		"awsBedrock1MContextBetaLabel": "1M bağlam penceresini etkinleştir (Beta)",
 		"awsBedrock1MContextBetaDescription": "Claude Sonnet 4.x / Claude Opus 4.6 için bağlam penceresini 1 milyon token'a genişletir",
 		"vertex1MContextBetaLabel": "1M bağlam penceresini etkinleştir (Beta)",
@@ -522,6 +527,8 @@
 		"openAiBaseUrl": "Temel URL",
 		"openAiStrictToolSchemas": "Katı araç şemaları (strict: true)",
 		"openAiStrictToolSchemasDescription": "Şema uyumunu etkinleştirmek için araç şemalarıyla strict: true gönderir. Katı olmayan araç çağırmak için devre dışı bırakın.",
+		"openAiUseResponsesApi": "Responses API kullan",
+		"openAiUseResponsesApiDescription": "İstekleri /chat/completions yerine /responses adresine gönderir. OpenAI uyumlu uç noktalardaki bazı akıl yürütme modelleri için gereklidir. Akıl yürütme ve araçlar etkin kalır.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Azure dağıtım adı",
 		"azureOpenAiDeploymentNameDescription": "Temel model adı yerine Azure AI Studio'daki dağıtım adını girin.",
@@ -532,6 +539,13 @@
 		"codestralBaseUrlDesc": "Codestral modeli için alternatif URL ayarlayın.",
 		"xaiApiKey": "xAI API Anahtarı",
 		"getXaiApiKey": "xAI API Anahtarı Al",
+		"litellmPreserveReasoning": {
+			"label": "Akıl yürütmeyi modele geri gönder",
+			"auto": "Otomatik",
+			"on": "Açık",
+			"off": "Kapalı",
+			"description": "Önceki akıl yürütmeyi düz metin olarak modele geri gönderir. Otomatik, model algılamasını izler; Açık her zaman gönderir; Kapalı hiçbir zaman göndermez. Akıl yürütme üretimini etkinleştirmez veya sohbetteki akıl yürütmeyi gizlemez."
+		},
 		"litellmApiKey": "LiteLLM API Anahtarı",
 		"litellmBaseUrl": "LiteLLM Temel URL",
 		"awsCredentials": "AWS Kimlik Bilgileri",
@@ -542,8 +556,24 @@
 		"awsSecretKey": "AWS Gizli Anahtarı",
 		"awsSessionToken": "AWS Oturum Belirteci",
 		"awsRegion": "AWS Bölgesi",
-		"awsCrossRegion": "Bölgeler arası çıkarım kullan",
-		"awsGlobalInference": "Genel çıkarımı kullan (en uygun AWS Bölgesini otomatik seç)",
+		"awsCrossRegion": "Coğrafi bölgeler arası çıkarım kullan",
+		"awsGlobalInference": "Küresel çıkarım kullan (dünya çapında yönlendirme)",
+		"awsCrossRegionDescription": "AWS, istekleri tek bir coğrafyadaki bölgelerde işler; örneğin eu-west-3 için Avrupa. Hiçbir yönlendirme seçeneği açık değilse Zoo Code önek eklemez: öneki olmayan bir model kimliği yalnızca seçilen bölgede işlenir. Claude Sonnet 4.5 dahil bazı modeller coğrafi veya küresel çıkarım gerektirir.",
+		"awsGlobalInferenceDescription": "AWS, istekleri dünyadaki herhangi bir ticari AWS bölgesinde işleyebilir. Bu seçenek coğrafi çıkarıma göre önceliklidir.",
+		"awsRequestModelId": "AWS'ye gönderilen:",
+		"awsRequestArnRegion": "(bölge {{region}}, ARN'den)",
+		"awsArnRouting": "Seçilen ARN, AWS'nin istekleri nerede işlediğini belirler; bu nedenle yönlendirme seçenekleri uygulanmaz. Bir uygulama profili, içerdiği modelin veya profilin yönlendirmesini kullanır.",
+		"awsCatalogOpen": "AWS hesabınızdan bir ARN seçin",
+		"awsCatalogLoading": "Modeller AWS'den yükleniyor…",
+		"awsCatalogDescription": "AWS'nin seçili bölgede hesabınız için listelediği modelleri ve çıkarım profillerini gösterir. bedrock:ListFoundationModels ve bedrock:ListInferenceProfiles izinlerine sahip IAM kimlik bilgileri veya bir profil gerekir. Liste, bir modeli kullanma iznini veya araç desteğini kontrol etmez.",
+		"awsCatalogError": "Modeller yüklenemedi. IAM kimlik bilgilerini/profilini, ağ erişimini ve listeleme izinlerini kontrol edin.",
+		"awsCatalogEmpty": "AWS bu bölge için kullanılabilir bir model döndürmedi.",
+		"awsCatalogKinds": {
+			"regional": "Yalnızca {{region}} içinde işlenir",
+			"geographic": "Her profilin altında gösterilen bölgelerde işlenir",
+			"global": "Dünya genelinde işlenir",
+			"application": "Uygulama çıkarım profilleri"
+		},
 		"awsServiceTier": "Hizmet seviyesi",
 		"awsServiceTierStandard": "Standart",
 		"awsServiceTierFlex": "Esnek (%50 indirim)",
@@ -681,6 +711,17 @@
 			"signInDescription": "Hesabınızla Zoo Gateway kullanmak için giriş yapın",
 			"authenticated": "Kimlik doğrulandı",
 			"authenticatedAs": "{{name}} olarak kimlik doğrulandı"
+		},
+		"awsAuthMethod": "Kimlik doğrulama yöntemi",
+		"qwenCode": {
+			"oauthPathLabel": "OAuth kimlik bilgileri yolu",
+			"oauthPathDescription": "Qwen OAuth kimlik bilgileri dosyanın yolu. Boş bırakırsan {{defaultPath}} kullanılır.",
+			"description": "Qwen Code, resmi Qwen istemcisi üzerinden kimlik doğrulama gerektiren OAuth tabanlı bir API'dir. Önce OAuth kimlik bilgilerini ayarlaman gerekir.",
+			"gettingStarted": "Başlamak için:",
+			"step1": "1. Resmi Qwen istemcisini yükle",
+			"step2": "2. Hesabınla kimlik doğrula",
+			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
+			"setupInstructions": "Kurulum talimatları"
 		}
 	},
 	"checkpoints": {
@@ -789,7 +830,7 @@
 		},
 		"advanced": {
 			"label": "Terminal Ayarları: Gelişmiş",
-			"description": "Bu ayarlar yalnızca 'Satır İçi Terminal Kullan' devre dışı bırakıldığında geçerlidir. Sadece VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
+			"description": "Bu bölümdeki Satır İçi Terminal ayarları yalnızca 'Satır İçi Terminal Kullan' etkinleştirildiğinde geçerlidir. Bu bölümdeki diğer ayarlar yalnızca devre dışı bırakıldığında geçerlidir. Bu ayarlar yalnızca VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
 		},
 		"outputPreviewSize": {
 			"label": "Komut çıktısı önizleme boyutu",
@@ -842,6 +883,10 @@
 			"description": "Varsayılan olarak Zoo Code, VS Code'da yapılandırılmış kabuğu kullanır. VS Code'un sunduğu yol tabanlı bir kabuk profili seçmek için listeden bir kabuk profili seçin. Yalnızca kaynak profiller (örn. yerleşik PowerShell girişi) burada listelenemez. <0>Daha fazla bilgi</0>",
 			"configureButton": "VS Code'da varsayılan profili seç",
 			"noProfiles": "(terminal.integrated.profiles'da yol tabanlı profil bulunamadı)"
+		},
+		"execaShellPath": {
+			"label": "Satır İçi Terminal kabuğu",
+			"description": "Satır İçi Terminal'in komutları çalıştırdığı kabuk dosyasının tam yolu; örneğin /bin/bash veya C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code'un varsayılan kabuğu yerine platformun varsayılan kabuğunu kullanmak için boş bırakın. Platformun varsayılan kabuğu Linux ve macOS'ta /bin/sh, Windows'ta cmd.exe'dir."
 		}
 	},
 	"advancedSettings": {
@@ -912,7 +957,12 @@
 			"refreshing": "Yenileniyor...",
 			"refreshSuccess": "Araçlar başarıyla yenilendi",
 			"refreshError": "Araçlar yenilenemedi",
-			"toolParameters": "Parametreler"
+			"toolParameters": "Parametreler",
+			"required": "zorunlu"
+		},
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Dinamik düşünme çabası",
+			"description": "set_thinking_effort aracını sonraki destek için hazırlar: bu ayar yalnızca tercihi saklar, istek başına davranış sonraki çalışmada gelir. (deneysel)"
 		}
 	},
 	"temperature": {
@@ -943,10 +993,16 @@
 		"useAzure": "Azure kullan",
 		"azureApiVersion": "Azure API sürümünü ayarla",
 		"gemini": {
-			"freeRequests": "* Dakikada {{count}} isteğe kadar ücretsiz. Bundan sonra, ücretlendirme istem boyutuna bağlıdır.",
+			"freeRequests_one": "* Dakikada {{count}} isteğe kadar ücretsiz. Bundan sonra, ücretlendirme istem boyutuna bağlıdır.",
+			"freeRequests_other": "* Dakikada {{count}} isteğe kadar ücretsiz. Bundan sonra, ücretlendirme istem boyutuna bağlıdır.",
 			"pricingDetails": "Daha fazla bilgi için fiyatlandırma ayrıntılarına bakın.",
 			"billingEstimate": "* Ücretlendirme bir tahmindir - kesin maliyet istem boyutuna bağlıdır."
-		}
+		},
+		"tokensValue_one": "{{count, number}} token",
+		"tokensValue_other": "{{count, number}} token",
+		"pricePerMillionTokens": "{{price}} / 1 milyon token",
+		"showMore": "Daha fazla",
+		"showLess": "Daha az"
 	},
 	"modelPicker": {
 		"automaticFetch": "Uzantı <serviceLink>{{serviceName}}</serviceLink> üzerinde bulunan mevcut modellerin en güncel listesini otomatik olarak alır. Hangi modeli seçeceğinizden emin değilseniz, Zoo Code <defaultModelLink>{{defaultModelId}}</defaultModelLink> ile en iyi şekilde çalışır. Şu anda mevcut olan ücretsiz seçenekleri bulmak için \"free\" araması da yapabilirsiniz.",
@@ -992,7 +1048,9 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
-		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın."
+		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini etkinleştirin veya \"{{crossRegionOption}}\" ile bir ABD bölgesindeki ARN’yi kullanın.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini veya \"{{crossRegionOption}}\" ile bir ABD bölgesini seçin."
 	},
 	"placeholders": {
 		"apiKey": "API anahtarını girin...",
@@ -1011,7 +1069,8 @@
 			"inputPrice": "örn. 0.0001",
 			"outputPrice": "örn. 0.0002",
 			"cacheWritePrice": "örn. 0.00005"
-		}
+		},
+		"defaultValue": "Varsayılan: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Varsayılan: http://localhost:11434",
@@ -1040,7 +1099,9 @@
 			"input": "Giriş",
 			"output": "Çıkış",
 			"cacheReads": "Önbellek okumaları"
-		}
+		},
+		"label": "Hizmet seviyesi",
+		"tooltip": "API isteklerinin daha hızlı işlenmesi için öncelikli işleme hizmet seviyesini dene. Daha yüksek gecikmeyle daha düşük fiyatlar için esnek işleme seviyesini dene."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1114,5 +1175,41 @@
 			"descriptionTooLong": "Açıklama en fazla 1024 karakter olmalıdır"
 		},
 		"footer": "Skill Writer modu ile kendi becerilerinizi oluşturun. <MarketplaceLink>Modes Marketplace</MarketplaceLink>'de mevcut."
+	},
+	"language": {
+		"description": "Dil ile tarih/saat gösterimi.",
+		"languageTitle": "Dil",
+		"displayLanguage": "Görüntüleme dili",
+		"displayLanguageDescription": "Zoo Code arayüzünün dili.",
+		"dateTimeTitle": "Tarih ve saat",
+		"timeFormat": {
+			"label": "Saat biçimi",
+			"description": "Otomatik, görüntüleme dilini izler.",
+			"options": {
+				"auto": "Otomatik",
+				"12h": "12 saatlik",
+				"24h": "24 saatlik"
+			}
+		},
+		"dateFormat": {
+			"label": "Tarih biçimi",
+			"example": "ör. {{example}}",
+			"options": {
+				"auto": "Otomatik",
+				"mdy": "AA/GG/YYYY",
+				"dmy": "GG/AA/YYYY",
+				"ymd": "YYYY-AA-GG"
+			}
+		},
+		"relativeTimes": {
+			"label": "Görev geçmişinde göreli zamanları (\"5 dk önce\") göster"
+		},
+		"preview": {
+			"title": "Önizleme",
+			"chat": "Sohbet mesajı",
+			"history": "Görev geçmişi",
+			"relative": "5 dk önce",
+			"hover": "(üzerine gelince: {{value}})"
+		}
 	}
 }

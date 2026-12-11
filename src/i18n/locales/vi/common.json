@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Bạn có chắc chắn muốn đặt lại tất cả trạng thái và lưu trữ bí mật trong tiện ích mở rộng không? Hành động này không thể hoàn tác.",
-		"delete_config_profile": "Bạn có chắc chắn muốn xóa hồ sơ cấu hình này không?"
+		"delete_config_profile": "Bạn có chắc chắn muốn xóa hồ sơ cấu hình này không?",
+		"requesty_deep_link": "Kích hoạt thông tin xác thực Requesty từ liên kết bên ngoài?",
+		"requesty_deep_link_detail": "Thao tác này sẽ thay thế nhà cung cấp hiện tại. Các yêu cầu tiếp theo có thể gửi nội dung cuộc trò chuyện và không gian làm việc của bạn đến:\n{{url}}\n\nChỉ tiếp tục nếu bạn đã yêu cầu các thông tin xác thực này và tin tưởng đích đến này."
 	},
 	"errors": {
 		"invalid_data_uri": "Định dạng URI dữ liệu không hợp lệ",
@@ -17,6 +19,9 @@
 		"could_not_open_file_generic": "Không thể mở tệp!",
 		"checkpoint_timeout": "Đã hết thời gian khi cố gắng khôi phục điểm kiểm tra.",
 		"checkpoint_failed": "Không thể khôi phục điểm kiểm tra.",
+		"checkpoint_restore_failed": "Lỗi khi khôi phục điểm kiểm tra: {{error}}",
+		"checkpoint_missing": "Không thể khôi phục điểm kiểm tra {{commitHash}}: điểm kiểm tra này không còn tồn tại trong kho lưu trữ điểm kiểm tra. Không có tệp nào bị thay đổi.",
+		"checkpoint_invalid_hash": "Không thể khôi phục hoặc so sánh điểm kiểm tra: tham chiếu này không phải là điểm kiểm tra hợp lệ của tác vụ này. Không có tệp nào bị thay đổi.",
 		"git_not_installed": "Yêu cầu Git cho tính năng điểm kiểm tra. Vui lòng cài đặt Git để bật điểm kiểm tra.",
 		"checkpoint_no_first": "Không có điểm kiểm tra đầu tiên để so sánh.",
 		"checkpoint_no_previous": "Không có điểm kiểm tra trước đó để so sánh.",
@@ -47,6 +52,8 @@
 		"mistake_limit_guidance": "Điều này có thể cho thấy sự thất bại trong quá trình suy nghĩ của mô hình hoặc không thể sử dụng công cụ đúng cách, có thể được giảm thiểu bằng hướng dẫn của người dùng (ví dụ: \"Hãy thử chia nhỏ nhiệm vụ thành các bước nhỏ hơn\").",
 		"violated_organization_allowlist": "Không thể chạy tác vụ: hồ sơ hiện tại không tương thích với cài đặt của tổ chức của bạn",
 		"condense_failed": "Không thể nén ngữ cảnh",
+		"condense_failed_with_reason": "Không thể nén ngữ cảnh: {{reason}}",
+		"condense_task_unavailable": "Tác vụ đã chọn không còn khả dụng",
 		"condense_not_enough_messages": "Không đủ tin nhắn để nén ngữ cảnh",
 		"condensed_recently": "Ngữ cảnh đã được nén gần đây; bỏ qua lần thử này",
 		"condense_handler_invalid": "Trình xử lý API để nén ngữ cảnh không hợp lệ",
@@ -113,12 +120,15 @@
 		},
 		"rooHistoryImport": "Không thể nhập lịch sử Roo Code: {{error}}"
 	},
+	"checkpoints": {
+		"restart_after_restore_failure": "Khôi phục điểm kiểm tra thất bại và tác vụ đã dừng. Bạn muốn khởi động lại tác vụ không?",
+		"restart": "Khởi động lại"
+	},
 	"warnings": {
 		"no_terminal_content": "Không có nội dung terminal được chọn",
 		"auto_import_failed": "Không thể tự động nhập cài đặt ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Không tìm thấy lịch sử nhiệm vụ Roo Code nào để nhập từ {{domain}}.",
-			"alreadyImported_one": "{{count}} lịch sử nhiệm vụ Roo Code đã được nhập vào Zoo Code.",
 			"alreadyImported_other": "Tất cả {{count}} lịch sử nhiệm vụ Roo Code đã được nhập vào Zoo Code."
 		}
 	},
@@ -136,12 +146,12 @@
 			"signInUnavailable": "Đăng nhập Roo Code Cloud hiện không khả dụng. Hãy cấu hình nhà cung cấp khác để tiếp tục."
 		},
 		"rooHistoryImport": {
-			"success_one": "Đã nhập {{count}} lịch sử nhiệm vụ Roo Code vào Zoo Code.",
 			"success_other": "Đã nhập {{count}} lịch sử nhiệm vụ Roo Code vào Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Có"
+		"yes": "Có",
+		"activate_requesty": "Kích hoạt Requesty"
 	},
 	"buttons": {
 		"learn_more": "Tìm hiểu thêm"

@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Êtes-vous sûr de vouloir réinitialiser le global state et le stockage de secrets de l'extension ? Cette action est irréversible.",
-		"delete_config_profile": "Êtes-vous sûr de vouloir supprimer ce profil de configuration ?"
+		"delete_config_profile": "Êtes-vous sûr de vouloir supprimer ce profil de configuration ?",
+		"requesty_deep_link": "Activer les identifiants Requesty depuis un lien externe ?",
+		"requesty_deep_link_detail": "Cela remplacera le fournisseur actif. Les requêtes suivantes peuvent envoyer le contenu de votre conversation et de votre espace de travail vers :\n{{url}}\n\nContinuez uniquement si vous avez demandé ces identifiants et si vous faites confiance à cette destination."
 	},
 	"errors": {
 		"invalid_data_uri": "Format d'URI de données invalide",
@@ -17,6 +19,9 @@
 		"could_not_open_file_generic": "Impossible d'ouvrir le fichier !",
 		"checkpoint_timeout": "Expiration du délai lors de la tentative de rétablissement du checkpoint.",
 		"checkpoint_failed": "Échec du rétablissement du checkpoint.",
+		"checkpoint_restore_failed": "Erreur lors du rétablissement du checkpoint : {{error}}",
+		"checkpoint_missing": "Impossible de rétablir le checkpoint {{commitHash}} : ce checkpoint n'existe plus dans le dépôt de checkpoints. Aucun fichier n'a été modifié.",
+		"checkpoint_invalid_hash": "Impossible de rétablir ou de comparer le checkpoint : la référence ne correspond à aucun checkpoint valide de cette tâche. Aucun fichier n'a été modifié.",
 		"git_not_installed": "Git est requis pour la fonctionnalité des points de contrôle. Veuillez installer Git pour activer les points de contrôle.",
 		"checkpoint_no_first": "Aucun premier point de contrôle à comparer.",
 		"checkpoint_no_previous": "Aucun point de contrôle précédent à comparer.",
@@ -47,6 +52,8 @@
 		"mistake_limit_guidance": "Cela peut indiquer un échec dans le processus de réflexion du modèle ou une incapacité à utiliser un outil correctement, ce qui peut être atténué avec des conseils de l'utilisateur (par ex. \"Essaie de diviser la tâche en étapes plus petites\").",
 		"violated_organization_allowlist": "Échec de l'exécution de la tâche : le profil actuel n'est pas compatible avec les paramètres de votre organisation",
 		"condense_failed": "Échec de la condensation du contexte",
+		"condense_failed_with_reason": "Échec de la condensation du contexte : {{reason}}",
+		"condense_task_unavailable": "La tâche sélectionnée n’est plus disponible",
 		"condense_not_enough_messages": "Pas assez de messages pour condenser le contexte",
 		"condensed_recently": "Le contexte a été condensé récemment ; cette tentative est ignorée",
 		"condense_handler_invalid": "Le gestionnaire d'API pour condenser le contexte est invalide",
@@ -113,12 +120,17 @@
 		},
 		"rooHistoryImport": "Échec de l'importation de l'historique Roo Code : {{error}}"
 	},
+	"checkpoints": {
+		"restart_after_restore_failure": "Le rétablissement du checkpoint a échoué et la tâche est arrêtée. Veux-tu la redémarrer ?",
+		"restart": "Redémarrer"
+	},
 	"warnings": {
 		"no_terminal_content": "Aucun contenu de terminal sélectionné",
 		"auto_import_failed": "Échec de l'importation automatique des paramètres ZooCode : {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Aucun historique de tâches Roo Code trouvé à importer depuis {{domain}}.",
 			"alreadyImported_one": "L'historique de {{count}} tâche Roo Code a déjà été importé dans Zoo Code.",
+			"alreadyImported_many": "Les {{count}} historiques de tâches Roo Code ont déjà été importés dans Zoo Code.",
 			"alreadyImported_other": "Les {{count}} historiques de tâches Roo Code ont déjà été importés dans Zoo Code."
 		}
 	},
@@ -137,11 +149,13 @@
 		},
 		"rooHistoryImport": {
 			"success_one": "{{count}} historique de tâche Roo Code importé dans Zoo Code.",
+			"success_many": "{{count}} historiques de tâches Roo Code importés dans Zoo Code.",
 			"success_other": "{{count}} historiques de tâches Roo Code importés dans Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Oui"
+		"yes": "Oui",
+		"activate_requesty": "Activer Requesty"
 	},
 	"buttons": {
 		"learn_more": "En savoir plus"

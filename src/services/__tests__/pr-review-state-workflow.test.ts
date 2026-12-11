@@ -788,16 +788,18 @@ describe("PR review-state workflow", () => {
 		expect(latestGuide(result)).toContain("Review-state labels are managed by this workflow")
 	})
 
-	it("starts CodeRabbit for zoomote-authored PRs after required CI passes", async () => {
+	it("routes zoomote-authored PRs directly to maintainer review", async () => {
 		const result = await runWorkflow({
 			prAuthor: { login: "zoomote[bot]", type: "Bot" },
 		})
 
-		expect(result.addLabels).toHaveBeenCalledWith(expect.objectContaining({ labels: ["coderabbit-review-active"] }))
-		expect(result.addLabels).toHaveBeenCalledWith(expect.objectContaining({ labels: ["awaiting-coderabbit"] }))
-		expect(latestGateStatus(result)?.state).toBe("pending")
-		expect(latestGateStatus(result)?.description).toContain("Waiting for automated review")
-		expect(result.info).toHaveBeenCalledWith(expect.stringContaining("coderabbit=pending"))
+		expect(result.addLabels).toHaveBeenCalledWith(expect.objectContaining({ labels: ["awaiting-maintainer"] }))
+		expect(result.addLabels).not.toHaveBeenCalledWith(
+			expect.objectContaining({ labels: ["coderabbit-review-active"] }),
+		)
+		expect(latestGateStatus(result)?.state).toBe("success")
+		expect(latestGateStatus(result)?.description).toContain("Awaiting fresh human maintainer")
+		expect(result.info).toHaveBeenCalledWith(expect.stringContaining("coderabbit=optional"))
 	})
 
 	it("does not start CodeRabbit for draft zoomote-authored PRs", async () => {
@@ -853,6 +855,24 @@ describe("PR review-state workflow", () => {
 		})
 
 		expect(latestGateStatus(result)?.state).toBe("success")
+	})
+
+	it("completes zoomote-authored release review after human maintainer approval", async () => {
+		const result = await runWorkflow({
+			prAuthor: { login: "zoomote[bot]", type: "Bot" },
+			permissions: { maintainer: "write" },
+			reviews: [
+				{
+					login: "maintainer",
+					type: "User",
+					state: "APPROVED",
+					submittedAt: REVIEWED_AT,
+				},
+			],
+		})
+
+		expect(latestGateStatus(result)?.state).toBe("success")
+		expect(latestGateStatus(result)?.description).toContain("The required review sequence passed")
 	})
 
 	it("honors manually requested CodeRabbit changes on bot-authored PRs", async () => {

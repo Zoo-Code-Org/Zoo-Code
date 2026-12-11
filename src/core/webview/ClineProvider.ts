@@ -67,9 +67,11 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
+	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 	getModelId,
 	isRetiredProvider,
 	modelIdKeys,
@@ -84,12 +86,13 @@ import {
 	type TaskExecutionContext,
 } from "../task/providerHandoff"
 import { aggregateTaskCostsRecursive, type AggregatedCosts } from "./aggregateTaskCosts"
-import { TelemetryService } from "@roo-code/telemetry"
+import { TelemetryService, hashDistinctId } from "@roo-code/telemetry"
 import { CloudService, getRooCodeApiUrl } from "@roo-code/cloud"
 
 import { Package } from "../../shared/package"
 import { findLast } from "../../shared/array"
 import { supportPrompt } from "../../shared/support-prompt"
+import { generatedSegments, joinSegments } from "../../shared/mentionSegments"
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { Mode, defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import { experimentDefault } from "../../shared/experiments"
@@ -118,7 +121,6 @@ import {
 	type DiagnosticsProviderSourceSnapshot,
 } from "../../services/diagnostics"
 
-import { fileExistsAtPath } from "../../utils/fs"
 import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
@@ -132,13 +134,20 @@ import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
 import { ContextProxy } from "../config/ContextProxy"
+import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
+import {
+	readCommandListScopes,
+	readLiveGlobalCommandList,
+	resolveEffectiveCommandLists,
+	workspaceCommandListsEnabled,
+} from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
-import type { ClineMessage, TodoItem } from "@roo-code/types"
+import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
 import {
 	type ApiMessage,
 	readApiMessages,
@@ -150,8 +159,12 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentAwaitsChild,
+	parentStillAwaitsChild,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
+import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
+import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
@@ -227,6 +240,14 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 
 type GetStateOptions = {
 	includeTaskHistory?: boolean
+}
+
+function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
+	const cleanupFunctions = listeners.get(task)
+	if (cleanupFunctions) {
+		cleanupFunctions.forEach((cleanup) => cleanup())
+		listeners.delete(task)
+	}
 }
 
 export class ClineProvider
@@ -318,6 +339,7 @@ export class ClineProvider
 
 	private recentTasksCache?: string[]
 	public readonly taskHistoryStore: TaskHistoryStore
+	private readonly taskTitleService: TaskTitleService
 	private taskHistoryStoreInitialized = false
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
@@ -408,9 +430,23 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "oct-2026-v3.94.0-models-oauth-chat" // v3.94.0 model support, MCP OAuth, and chat reliability
+	public readonly latestAnnouncementId = "dec-2026-v3.100.0-long-chats-models-fixes" // v3.100.0 stable long chats, model/provider controls, and fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
+
+	/**
+	 * Mode -> profile id choices made by this window. The persisted mode map in
+	 * `providerSettingsManager` is shared by every VS Code window, so reading it
+	 * alone lets another window's profile selection leak into this window's tasks.
+	 */
+	private readonly localModeConfigIds = new Map<string, string>()
+
+	/**
+	 * The shared mode map as it was when this window opened. Modes this window has not changed
+	 * resolve against it, so another window's later selection cannot reach this window's tasks
+	 * (including delegated subtasks).
+	 */
+	private initialModeConfigIds: Promise<Record<string, string>> = Promise.resolve({})
 
 	constructor(
 		readonly context: vscode.ExtensionContext,
@@ -439,6 +475,34 @@ export class ClineProvider
 			this.log(`Failed to initialize TaskHistoryStore: ${error}`)
 		})
 
+		this.taskTitleService = new TaskTitleService({
+			getHistoryItem: (taskId) => this.taskHistoryStore.get(taskId),
+			setAutoTitle: (taskId, autoTitle) => this.setAutoTitle(taskId, autoTitle),
+			getSettings: async () => {
+				const { taskTitleGenerationEnabled, taskTitleApiConfigId, customSupportPrompts } = await this.getState({
+					includeTaskHistory: false,
+				})
+				return {
+					enabled: taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+					apiConfigId: taskTitleApiConfigId,
+					customSupportPrompts,
+				}
+			},
+			resolveProfile: async (apiConfigId) => {
+				const { listApiConfigMeta = [] } = await this.getState({ includeTaskHistory: false })
+				if (!listApiConfigMeta.some(({ id }) => id === apiConfigId)) {
+					return undefined
+				}
+				const { name: _name, ...profile } = await this.providerSettingsManager.getProfile({ id: apiConfigId })
+				return profile.apiProvider ? profile : undefined
+			},
+			isProfileAllowed: async (profile) => {
+				const { organizationAllowList } = await this.getState({ includeTaskHistory: false })
+				return ProfileValidator.isProfileAllowed(profile, organizationAllowList)
+			},
+			log: (message) => this.log(message),
+		})
+
 		// Start configuration loading (which might trigger indexing) in the background.
 		// Don't await, allowing activation to continue immediately.
 
@@ -448,7 +512,12 @@ export class ClineProvider
 
 		this._workspaceTracker = new WorkspaceTracker(this)
 
-		this.providerSettingsManager = new ProviderSettingsManager(this.context)
+		this.providerSettingsManager = new ProviderSettingsManager(this.context, (modeConfigIds) => {
+			// Manual and automatic imports replace this provider's previous mode choices.
+			this.localModeConfigIds.clear()
+			this.initialModeConfigIds = Promise.resolve(modeConfigIds)
+		})
+		this.captureInitialModeConfigIds()
 
 		this.customModesManager = new CustomModesManager(this.context, async () => {
 			await this.postStateToWebviewWithoutClineMessages()
@@ -476,6 +545,7 @@ export class ClineProvider
 		// We do something fairly similar for the IPC-based API.
 		this.taskCreationCallback = (instance: Task) => {
 			this.emit(RooCodeEventName.TaskCreated, instance)
+			this.taskTitleService.onTaskCreated(instance)
 
 			// Create named listener functions so we can remove them later.
 			const onTaskStarted = () => this.emit(RooCodeEventName.TaskStarted, instance.taskId)
@@ -485,9 +555,16 @@ export class ClineProvider
 				// saveClineMessages() omits the status field for top-level tasks, which causes
 				// the store's merge to preserve a stale "interrupted" status after completion.
 				// interrupted → completed is a valid VALID_TRANSITIONS path.
+				// A child whose parent still awaits it is exempt (#2677): recording it
+				// "completed" outside completeDelegatedChild makes every later
+				// attempt_completion skip the handoff as a stale replay.
 				try {
 					const existing = this.taskHistoryStore.get(taskId)
-					if (existing && existing.status !== "completed") {
+					if (
+						existing &&
+						existing.status !== "completed" &&
+						!parentStillAwaitsChild(existing, (parentId) => this.taskHistoryStore.get(parentId))
+					) {
 						await this.updateTaskHistory({ ...existing, status: "completed" })
 					}
 				} catch (err) {
@@ -497,7 +574,12 @@ export class ClineProvider
 				}
 				this.emit(RooCodeEventName.TaskCompleted, taskId, tokenUsage, toolUsage)
 			}
-			const onTaskAborted = () => this.emit(RooCodeEventName.TaskAborted, instance.taskId)
+			const onTaskAborted = () => {
+				if (instance.abortReason === "user_cancelled") {
+					this.taskTitleService.cancel(instance.taskId, "user")
+				}
+				this.emit(RooCodeEventName.TaskAborted, instance.taskId)
+			}
 			const onTaskFocused = () => this.emit(RooCodeEventName.TaskFocused, instance.taskId)
 			const onTaskUnfocused = () => this.emit(RooCodeEventName.TaskUnfocused, instance.taskId)
 			const onTaskActive = (taskId: string) => this.emit(RooCodeEventName.TaskActive, taskId)
@@ -508,8 +590,10 @@ export class ClineProvider
 			const onTaskUnpaused = (taskId: string) => this.emit(RooCodeEventName.TaskUnpaused, taskId)
 			const onTaskSpawned = (taskId: string) => this.emit(RooCodeEventName.TaskSpawned, taskId)
 			const onTaskUserMessage = (taskId: string) => this.emit(RooCodeEventName.TaskUserMessage, taskId)
-			const onTaskTokenUsageUpdated = (taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage) =>
+			const onTaskTokenUsageUpdated = (taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage) => {
+				this.taskTitleService.onTokenUsageUpdated(taskId, tokenUsage)
 				this.emit(RooCodeEventName.TaskTokenUsageUpdated, taskId, tokenUsage, toolUsage)
+			}
 
 			// Attach the listeners.
 			instance.on(RooCodeEventName.TaskStarted, onTaskStarted)
@@ -543,6 +627,7 @@ export class ClineProvider
 				() => instance.off(RooCodeEventName.TaskUnpaused, onTaskUnpaused),
 				() => instance.off(RooCodeEventName.TaskSpawned, onTaskSpawned),
 				() => instance.off(RooCodeEventName.TaskTokenUsageUpdated, onTaskTokenUsageUpdated),
+				() => this.taskTitleService.forget(instance.taskId),
 			])
 		}
 	}
@@ -717,11 +802,7 @@ export class ClineProvider
 		this.taskRegistry.remove(task.taskId)
 		task.emit(RooCodeEventName.TaskUnfocused)
 
-		const cleanupFunctions = this.taskEventListeners.get(task)
-		if (cleanupFunctions) {
-			cleanupFunctions.forEach((cleanup) => cleanup())
-			this.taskEventListeners.delete(task)
-		}
+		removeTaskEventListeners(this.taskEventListeners, task)
 
 		try {
 			await task.dispose()
@@ -867,8 +948,8 @@ export class ClineProvider
 	/**
 	 * Sets a pending edit operation with automatic timeout cleanup
 	 */
-	public setPendingEditOperation(operationId: string, editData: PendingEditOperationInput): void {
-		this.pendingEditOperations.set(operationId, editData)
+	public setPendingEditOperation(operationId: string, editData: PendingEditOperationInput): object {
+		return this.pendingEditOperations.set(operationId, editData)
 	}
 
 	/**
@@ -881,8 +962,8 @@ export class ClineProvider
 	/**
 	 * Clears a specific pending edit operation
 	 */
-	private clearPendingEditOperation(operationId: string): boolean {
-		return this.pendingEditOperations.clear(operationId)
+	public clearPendingEditOperation(operationId: string, owner?: object): boolean {
+		return this.pendingEditOperations.clear(operationId, owner)
 	}
 
 	/**
@@ -995,6 +1076,7 @@ export class ClineProvider
 		this.skillsManager = undefined
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
+		this.taskTitleService.dispose()
 		this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
@@ -1063,19 +1145,22 @@ export class ClineProvider
 		const { customSupportPrompts } = await this.getState()
 
 		// TODO: Improve type safety for promptType.
-		const prompt = supportPrompt.create(promptType, params, customSupportPrompts)
+		// Only the typed input is a user segment. The template and its other params are generated.
+		const segments = supportPrompt.createSegments(promptType, params, customSupportPrompts)
+		const prompt = joinSegments(segments)
 
 		if (command === "addToContext") {
 			await this.postMessageToWebview({
 				type: "invoke",
 				invoke: "setChatBoxMessage",
 				text: `${prompt}\n\n`,
+				segments: [...segments, ...generatedSegments("\n\n")],
 			})
 			await this.postMessageToWebview({ type: "action", action: "focusInput" })
 			return
 		}
 
-		await this.createTask(prompt)
+		await this.createTask(prompt, undefined, undefined, { segments })
 	}
 
 	public static async handleTerminalAction(
@@ -1092,20 +1177,22 @@ export class ClineProvider
 		}
 
 		const { customSupportPrompts } = await visibleProvider.getState()
-		const prompt = supportPrompt.create(promptType, params, customSupportPrompts)
+		const segments = supportPrompt.createSegments(promptType, params, customSupportPrompts)
+		const prompt = joinSegments(segments)
 
 		if (command === "terminalAddToContext") {
 			await visibleProvider.postMessageToWebview({
 				type: "invoke",
 				invoke: "setChatBoxMessage",
 				text: `${prompt}\n\n`,
+				segments: [...segments, ...generatedSegments("\n\n")],
 			})
 			await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput" })
 			return
 		}
 
 		try {
-			await visibleProvider.createTask(prompt)
+			await visibleProvider.createTask(prompt, undefined, undefined, { segments })
 		} catch (error) {
 			if (error instanceof OrganizationAllowListViolationError) {
 				// Errors from terminal commands seem to get swallowed / ignored.
@@ -1217,8 +1304,6 @@ export class ClineProvider
 			return
 		}
 
-		webviewView.webview.html = html
-
 		// Initialize out-of-scope variables that need to receive persistent
 		// global state values.
 		await this.getState().then(
@@ -1245,20 +1330,28 @@ export class ClineProvider
 				Terminal.setPowershellCounter(terminalPowershellCounter)
 				Terminal.setTerminalZdotdir(terminalZdotdir)
 				Terminal.setTerminalProfile(terminalProfile)
+				// getState() snapshots its settings before it awaits. If another webview
+				// saves this setting during those awaits, the snapshot holds the older
+				// value. Read the current value here so hydration cannot roll it back.
+				Terminal.setExecaShellPath(this.contextProxy.getValue("execaShellPath"))
 				setTtsEnabled(ttsEnabled ?? false)
 				setTtsSpeed(ttsSpeed ?? 1)
 			},
 		)
 
 		// State hydration can also finish after the view was disposed or replaced.
-		// A stale resolve must not install listeners on a view the provider no longer owns.
+		// A stale resolve must not assign HTML or install listeners on a view the
+		// provider no longer owns.
 		if (this.isStaleViewResolve(webviewView, epoch)) {
 			return
 		}
 
-		// Sets up an event listener to listen for messages passed from the webview view context
-		// and executes code based on the message that is received.
+		// Listen before assigning HTML: the webview posts webviewDidLaunch as soon as
+		// it mounts, and VS Code drops messages that arrive before a listener exists.
+		// Assigning HTML only after hydration also keeps webview messages from racing
+		// the settings snapshot applied above.
 		this.setWebviewMessageListener(webviewView)
+		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
 
 		// Detect a dead webview renderer process (gray screen) via heartbeat timeout.
@@ -1409,11 +1502,38 @@ export class ClineProvider
 		// transition so both callers cannot observe the same previous registry
 		// state and schedule distinct Task instances for one history item.
 		// Fail forward so one rejected restoration does not poison the queue.
+		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
+			ClineProvider,
+			[() => Promise<Task>],
+			Promise<Task>
+		>(this, () => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options))
+	}
+
+	/**
+	 * Rehydrates `task` from history only if it is still current when the queued
+	 * step runs, so a navigation queued earlier is never evicted.
+	 */
+	public restartTaskIfCurrent(task: Task): Promise<boolean> {
+		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
+			ClineProvider,
+			[() => Promise<boolean>],
+			Promise<boolean>
+		>(this, async () => {
+			if (this.getCurrentTask() !== task) {
+				return false
+			}
+			const { historyItem } = await this.getTaskWithId(task.taskId)
+			if (this.getCurrentTask() !== task) {
+				return false
+			}
+			await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem)
+			return true
+		})
+	}
+
+	private enqueueHistoryTaskTransition<T>(transition: () => Promise<T>): Promise<T> {
 		const previous = this.historyTaskCreationQueue ?? Promise.resolve()
-		const run = previous.then(
-			() => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options),
-			() => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options),
-		)
+		const run = previous.then(transition, transition)
 		this.historyTaskCreationQueue = run.then(
 			() => {},
 			() => {},
@@ -1461,7 +1581,7 @@ export class ClineProvider
 			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 
 			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes && !skipProfileRestoreFromHistory) {
-				const savedConfigId = await this.providerSettingsManager.getModeConfigId(historyItem.mode)
+				const savedConfigId = await this.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
 				// Update listApiConfigMeta first to ensure UI has latest data.
@@ -1481,7 +1601,10 @@ export class ClineProvider
 							const hasActualSettings = !!fullProfile.apiProvider
 
 							if (hasActualSettings) {
-								await this.activateProviderProfile({ name: profile.name })
+								await this.activateProviderProfile(
+									{ name: profile.name },
+									{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+								)
 							} else {
 								// The task will continue with the current/default configuration.
 							}
@@ -1513,7 +1636,11 @@ export class ClineProvider
 					if (profile.apiProvider) {
 						await this.activateProviderProfile(
 							{ name: profile.name },
-							{ persistModeConfig: false, persistTaskHistory: false },
+							{
+								persistModeConfig: false,
+								persistTaskHistory: false,
+								expectedCurrentTaskId: historyItem.id,
+							},
 						)
 					}
 				} catch (error) {
@@ -1563,6 +1690,13 @@ export class ClineProvider
 			// Replace the current task in-place to avoid UI flicker
 			const oldTask = this.taskRegistry.current
 
+			// The current task may have changed or been removed during the awaits above; never touch it.
+			if (oldTask !== currentTask) {
+				removeTaskEventListeners(this.taskEventListeners, task)
+				await task.abortTask(true).catch(() => {})
+				return task
+			}
+
 			if (oldTask) {
 				// Abort the old task to stop running processes and mark as abandoned
 				try {
@@ -1573,12 +1707,7 @@ export class ClineProvider
 					)
 				}
 
-				// Remove event listeners from the old task
-				const cleanupFunctions = this.taskEventListeners.get(oldTask)
-				if (cleanupFunctions) {
-					cleanupFunctions.forEach((cleanup) => cleanup())
-					this.taskEventListeners.delete(oldTask)
-				}
+				removeTaskEventListeners(this.taskEventListeners, oldTask)
 
 				// Replace in-place: preserves stack index and current pointer
 				this.taskRegistry.replace(oldTask.taskId, task)
@@ -1805,12 +1934,6 @@ export class ClineProvider
 
 		const nonce = getNonce()
 
-		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration } = await this.getState()
-		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
-		// Extract the domain for CSP
-		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^/]+)/)?.[1] || "https://openrouter.ai"
-
 		const stylesUri = getUri(webview, this.contextProxy.extensionUri, [
 			"webview-ui",
 			"build",
@@ -1847,7 +1970,7 @@ export class ClineProvider
 			`img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:`,
 			`media-src ${webview.cspSource}`,
 			`script-src 'unsafe-eval' ${webview.cspSource} https://*.posthog.com http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
-			`connect-src ${webview.cspSource} ${openRouterDomain} https://* https://*.posthog.com ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
+			`connect-src ${webview.cspSource} https://* https://*.posthog.com ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
 		]
 
 		return /*html*/ `
@@ -1921,12 +2044,6 @@ export class ClineProvider
 		*/
 		const nonce = getNonce()
 
-		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration } = await this.getState()
-		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
-		// Extract the domain for CSP
-		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^/]+)/)?.[1] || "https://openrouter.ai"
-
 		// Tip: Install the es6-string-html VS Code extension to enable code highlighting below
 		return /*html*/ `
         <!DOCTYPE html>
@@ -1935,7 +2052,7 @@ export class ClineProvider
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
             <meta name="theme-color" content="#000000">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:; media-src ${webview.cspSource}; script-src ${webview.cspSource} 'wasm-unsafe-eval' 'nonce-${nonce}' 'strict-dynamic'; connect-src ${webview.cspSource} ${openRouterDomain} https://api.requesty.ai https://us.i.posthog.com;">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:; media-src ${webview.cspSource}; script-src ${webview.cspSource} 'wasm-unsafe-eval' 'nonce-${nonce}' 'strict-dynamic'; connect-src ${webview.cspSource} https://us.i.posthog.com;">
             <link rel="stylesheet" type="text/css" href="${stylesUri}">
 			<link href="${codiconsUri}" rel="stylesheet" />
 			<script nonce="${nonce}">
@@ -2057,7 +2174,7 @@ export class ClineProvider
 		if (signal?.aborted) return
 
 		// Load the saved API config for the new mode if it exists.
-		const savedConfigId = await this.providerSettingsManager.getModeConfigId(newMode)
+		const savedConfigId = await this.getModeConfigId(newMode)
 		const listApiConfig = await this.providerSettingsManager.listConfig()
 
 		if (signal?.aborted) return
@@ -2082,7 +2199,7 @@ export class ClineProvider
 				if (hasActualSettings) {
 					await this.activateProviderProfileUnlocked(
 						{ name: profile.name },
-						targetTask === null ? { skipCurrentTaskRebuild: true } : undefined,
+						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
 						signal,
 					)
 				} else {
@@ -2092,14 +2209,14 @@ export class ClineProvider
 				// The task will continue with the current/default configuration.
 			}
 		} else {
-			// If no saved config for this mode, save current config as default.
+			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
 			const currentApiConfigNameAfter = this.getGlobalState("currentApiConfigName")
 
 			if (currentApiConfigNameAfter) {
 				const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
 
 				if (config?.id) {
-					await this.providerSettingsManager.setModeConfig(newMode, config.id)
+					this.localModeConfigIds.set(newMode, config.id)
 				}
 			}
 		}
@@ -2110,6 +2227,28 @@ export class ClineProvider
 	}
 
 	// Provider Profile Management
+
+	private captureInitialModeConfigIds(): void {
+		this.initialModeConfigIds = this.providerSettingsManager.getModeConfigIds().catch((error) => {
+			this.log(`Failed to snapshot mode profile choices: ${error instanceof Error ? error.message : error}`)
+			return {}
+		})
+	}
+
+	private async getModeConfigId(mode: Mode): Promise<string | undefined> {
+		const cachedId = this.localModeConfigIds.get(mode) ?? (await this.initialModeConfigIds)[mode]
+		// An unmapped mode keeps this provider's current profile, even if another window maps it later.
+		if (!cachedId) return undefined
+		if ((await this.providerSettingsManager.listConfig()).some(({ id }) => id === cachedId)) {
+			return cachedId
+		}
+		return this.providerSettingsManager.getModeConfigId(mode)
+	}
+
+	public async setModeConfig(mode: Mode, id: string): Promise<void> {
+		await this.providerSettingsManager.setModeConfig(mode, id)
+		this.localModeConfigIds.set(mode, id)
+	}
 
 	/**
 	 * Updates the current task's API handler.
@@ -2122,11 +2261,11 @@ export class ClineProvider
 	 */
 	private updateTaskApiHandlerIfNeeded(
 		providerSettings: ProviderSettings,
-		options: { forceRebuild?: boolean; skipCurrentTaskRebuild?: boolean } = {},
+		options: { forceRebuild?: boolean; skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
 	): void {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
-		if (!task) return
+		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) return
 
 		const { forceRebuild = false } = options
 
@@ -2227,7 +2366,7 @@ export class ClineProvider
 					if (storedProvider === providerIdentifiers.bedrock) {
 						if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
 							// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
-							if (!merged.awsCustomArn) {
+							if (typeof merged.awsCustomArn !== "string" || !merged.awsCustomArn.trim()) {
 								throw new Error(
 									`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
 								)
@@ -2316,7 +2455,7 @@ export class ClineProvider
 			const activationResults = await Promise.allSettled([
 				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
 				this.updateGlobalState("currentApiConfigName", name),
-				this.providerSettingsManager.setModeConfig(mode, id),
+				this.setModeConfig(mode, id),
 				this.contextProxy.setProviderSettings(providerSettings),
 			])
 			const failedActivation = activationResults.find(
@@ -2368,11 +2507,11 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
-		options: { skipCurrentTaskRebuild?: boolean } = {},
+		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
-		if (!task) {
+		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) {
 			return
 		}
 
@@ -2402,6 +2541,8 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			/** Rebuild and sticky-write only when this task is still current. */
+			expectedCurrentTaskId?: string
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -2415,6 +2556,7 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
@@ -2438,16 +2580,24 @@ export class ClineProvider
 		const { mode } = await this.getState()
 
 		if (id && persistModeConfig) {
-			await this.providerSettingsManager.setModeConfig(mode, id)
+			await this.setModeConfig(mode, id)
 		}
 
 		// Change the provider for the current task.
-		this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true, skipCurrentTaskRebuild })
+		const expectedCurrentTaskId = options?.expectedCurrentTaskId
+		this.updateTaskApiHandlerIfNeeded(providerSettings, {
+			forceRebuild: true,
+			skipCurrentTaskRebuild,
+			expectedCurrentTaskId,
+		})
 
 		// Update the current task's sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
 		if (persistTaskHistory) {
-			await this.persistStickyProviderProfileToCurrentTask(name, { skipCurrentTaskRebuild })
+			await this.persistStickyProviderProfileToCurrentTask(name, {
+				skipCurrentTaskRebuild,
+				expectedCurrentTaskId,
+			})
 		}
 
 		if (!skipCurrentTaskRebuild) {
@@ -2667,21 +2817,13 @@ export class ClineProvider
 		const taskDirPath = await getTaskDirectoryPath(globalStoragePath, id)
 		const apiConversationHistoryFilePath = path.join(taskDirPath, GlobalFileNames.apiConversationHistory)
 		const uiMessagesFilePath = path.join(taskDirPath, GlobalFileNames.uiMessages)
-		const fileExists = await fileExistsAtPath(apiConversationHistoryFilePath)
-
 		let apiConversationHistory: Anthropic.MessageParam[] = []
 
-		if (fileExists) {
-			try {
-				apiConversationHistory = JSON.parse(await fs.readFile(apiConversationHistoryFilePath, "utf8"))
-			} catch (error) {
-				console.warn(
-					`[getTaskWithId] api_conversation_history.json corrupted for task ${id}, returning empty history: ${error instanceof Error ? error.message : String(error)}`,
-				)
-			}
-		} else {
+		try {
+			apiConversationHistory = JSON.parse(await readFileWithMissingRetry(apiConversationHistoryFilePath))
+		} catch (error) {
 			console.warn(
-				`[getTaskWithId] api_conversation_history.json missing for task ${id}, returning empty history`,
+				`[getTaskWithId] Could not read API conversation history for task ${id}, returning empty history: ${error instanceof Error ? error.message : String(error)}`,
 			)
 		}
 
@@ -2698,11 +2840,13 @@ export class ClineProvider
 		historyItem: HistoryItem
 		aggregatedCosts: AggregatedCosts
 	}> {
-		const { historyItem } = await this.getTaskWithId(taskId)
+		const historyItem = this.getTaskHistoryItem(taskId)
+		if (!historyItem) throw new Error("Task not found")
 
 		const aggregatedCosts = await aggregateTaskCostsRecursive(taskId, async (id: string) => {
-			const result = await this.getTaskWithId(id)
-			return result.historyItem
+			const item = this.getTaskHistoryItem(id)
+			if (!item) throw new Error("Task not found")
+			return item
 		})
 
 		return { historyItem, aggregatedCosts }
@@ -2785,14 +2929,50 @@ export class ClineProvider
 		}
 	}
 
-	/* Condenses a task's message history to use fewer tokens. */
-	async condenseTaskContext(taskId: string) {
-		const task = this.taskRegistry.getById(taskId)
-		if (!task) {
-			throw new Error(`Task with id ${taskId} not found in stack`)
+	/*
+	 * Records a generated title unless the task already has one. The store decides under its lock
+	 * against the persisted record, so a deleted or already-titled task is left untouched.
+	 */
+	async setAutoTitle(id: string, autoTitle: string) {
+		const { item } = await this.taskHistoryStore.setAutoTitleIfAbsent(id, autoTitle)
+		this.recentTasksCache = undefined
+
+		if (item && this.isViewLaunched) {
+			await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: item })
 		}
-		await task.condenseContext()
-		await this.postMessageToWebview({ type: "condenseTaskContextResponse", text: taskId })
+	}
+
+	/**
+	 * Condenses a task's message history and always posts a terminal response for `taskId`.
+	 *
+	 * 1. Unknown task: show `condense_task_unavailable`; no Task exists to say on.
+	 * 2. Expected rejection or provider failure: the task already said `condense_context_error`.
+	 * 3. Cancellation: a throw on an aborted or abandoned task is not reported as a failure.
+	 * 4. Unexpected throw: show `condense_failed_with_reason`.
+	 *
+	 * Never rejects, so the webview handler needs no try.
+	 */
+	async condenseTaskContext(taskId: string): Promise<void> {
+		const task = this.taskRegistry.getById(taskId)
+		try {
+			if (!task) {
+				void vscode.window.showErrorMessage(t("common:errors.condense_task_unavailable"))
+				return
+			}
+			await task.condenseContext()
+		} catch (error) {
+			this.log(`Failed to condense task ${taskId}: ${String(error)}`)
+			if (!task?.abort && !task?.abandoned) {
+				const reason = error instanceof Error ? error.message : String(error)
+				void vscode.window.showErrorMessage(t("common:errors.condense_failed_with_reason", { reason }))
+			}
+		} finally {
+			try {
+				await this.postMessageToWebview({ type: "condenseTaskContextResponse", text: taskId })
+			} catch (postError) {
+				this.log(`Failed to post condense response for task ${taskId}: ${String(postError)}`)
+			}
+		}
 	}
 
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
@@ -2831,6 +3011,10 @@ export class ClineProvider
 					await this.removeClineFromStack()
 					break
 				}
+			}
+
+			for (const taskId of allIdsToDelete) {
+				this.taskTitleService.cancel(taskId, "deleted")
 			}
 
 			// Delete all tasks from state in one batch
@@ -2876,6 +3060,7 @@ export class ClineProvider
 	}
 
 	async deleteTaskFromState(id: string) {
+		this.taskTitleService.cancel(id, "deleted")
 		await this.taskHistoryStore.delete(id)
 		this.recentTasksCache = undefined
 
@@ -2994,62 +3179,6 @@ export class ClineProvider
 		}
 	}
 
-	/**
-	 * Merges allowed commands from global state and workspace configuration
-	 * with proper validation and deduplication
-	 */
-	private mergeAllowedCommands(globalStateCommands?: string[]): string[] {
-		return this.mergeCommandLists("allowedCommands", "allowed", globalStateCommands)
-	}
-
-	/**
-	 * Merges denied commands from global state and workspace configuration
-	 * with proper validation and deduplication
-	 */
-	private mergeDeniedCommands(globalStateCommands?: string[]): string[] {
-		return this.mergeCommandLists("deniedCommands", "denied", globalStateCommands)
-	}
-
-	/**
-	 * Common utility for merging command lists from global state and workspace configuration.
-	 * Implements the Command Denylist feature's merging strategy with proper validation.
-	 *
-	 * @param configKey - VSCode workspace configuration key
-	 * @param commandType - Type of commands for error logging
-	 * @param globalStateCommands - Commands from global state
-	 * @returns Merged and deduplicated command list
-	 */
-	private mergeCommandLists(
-		configKey: "allowedCommands" | "deniedCommands",
-		commandType: "allowed" | "denied",
-		globalStateCommands?: string[],
-	): string[] {
-		try {
-			// Validate and sanitize global state commands
-			const validGlobalCommands = Array.isArray(globalStateCommands)
-				? globalStateCommands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			// Get workspace configuration commands
-			const workspaceCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>(configKey) || []
-
-			// Validate and sanitize workspace commands
-			const validWorkspaceCommands = Array.isArray(workspaceCommands)
-				? workspaceCommands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			// Combine and deduplicate commands
-			// Global state takes precedence over workspace configuration
-			const mergedCommands = [...new Set([...validGlobalCommands, ...validWorkspaceCommands])]
-
-			return mergedCommands
-		} catch (error) {
-			console.error(`Error merging ${commandType} commands:`, error)
-			// Return empty array as fallback to prevent crashes
-			return []
-		}
-	}
-
 	async getStateToPostToWebview({ includeTaskHistory = true }: GetStateOptions = {}): Promise<ExtensionState> {
 		// Ensure the store is initialized before reading task history
 		await this.taskHistoryStore.initialized
@@ -3070,6 +3199,9 @@ export class ClineProvider
 			alwaysDenyUnapprovedCommands,
 			allowedCommands,
 			deniedCommands,
+			globalAllowedCommands,
+			globalDeniedCommands,
+			workspaceCommandListsEnabled: gateEnabled,
 			alwaysAllowMcp,
 			alwaysAllowModeSwitch,
 			alwaysAllowSubtasks,
@@ -3095,6 +3227,7 @@ export class ClineProvider
 			terminalZshP10k,
 			terminalZdotdir,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled,
 			currentApiConfigName,
 			listApiConfigMeta,
@@ -3118,6 +3251,9 @@ export class ClineProvider
 			historyPreviewCollapsed,
 			reasoningBlockCollapsed,
 			chatFontSize,
+			timeFormat,
+			dateFormat,
+			showRelativeTimes,
 			enterBehavior,
 			cloudUserInfo,
 			cloudIsAuthenticated,
@@ -3134,6 +3270,8 @@ export class ClineProvider
 			includeDiagnosticMessages,
 			maxDiagnosticMessages,
 			includeTaskHistoryInEnhance,
+			taskTitleGenerationEnabled,
+			taskTitleApiConfigId,
 			includeCurrentTime,
 			includeCurrentCost,
 			maxGitStatusFiles,
@@ -3170,10 +3308,10 @@ export class ClineProvider
 		}
 
 		const telemetryKey = process.env.POSTHOG_API_KEY
-		const machineId = vscode.env.machineId
+		// The webview uses this value as its PostHog distinct ID, so it must be the
+		// salted hash: the raw machine ID never crosses the webview boundary (issue #830).
+		const machineId = hashDistinctId(vscode.env.machineId)
 		const vscodeTelemetryEnabled = vscode.env.isTelemetryEnabled
-		const mergedAllowedCommands = this.mergeAllowedCommands(allowedCommands)
-		const mergedDeniedCommands = this.mergeDeniedCommands(deniedCommands)
 		const cwd = this.cwd
 		const currentTask = this.getCurrentTask()
 		let currentTaskMode: string | undefined
@@ -3253,8 +3391,15 @@ export class ClineProvider
 			checkpointTimeout: checkpointTimeout ?? DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 			shouldShowAnnouncement:
 				telemetrySetting !== "unset" && lastShownAnnouncementId !== this.latestAnnouncementId,
-			allowedCommands: mergedAllowedCommands,
-			deniedCommands: mergedDeniedCommands,
+			// These lists are never undefined; getState() resolves them.
+			allowedCommands,
+			deniedCommands,
+			// Raw global layers, before the workspace composition above. The settings
+			// dialog stamps its save baseline from these, so a save can tell a global
+			// entry the dialog never showed apart from one it did.
+			globalAllowedCommands,
+			globalDeniedCommands,
+			workspaceCommandListsEnabled: gateEnabled ?? DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 			soundVolume: soundVolume ?? 0.5,
 			writeDelayMs: writeDelayMs ?? DEFAULT_WRITE_DELAY_MS,
 			diffFuzzyThreshold: diffFuzzyThreshold ?? DEFAULT_DIFF_FUZZY_THRESHOLD,
@@ -3269,6 +3414,7 @@ export class ClineProvider
 			terminalZshP10k: terminalZshP10k ?? false,
 			terminalZdotdir: terminalZdotdir ?? false,
 			terminalProfile,
+			execaShellPath,
 			mcpEnabled: mcpEnabled ?? true,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
@@ -3299,6 +3445,9 @@ export class ClineProvider
 			historyPreviewCollapsed: historyPreviewCollapsed ?? false,
 			reasoningBlockCollapsed: reasoningBlockCollapsed ?? true,
 			chatFontSize,
+			timeFormat: timeFormat ?? "auto",
+			dateFormat: dateFormat ?? "auto",
+			showRelativeTimes: showRelativeTimes ?? true,
 			enterBehavior: enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated: cloudIsAuthenticated ?? false,
@@ -3336,6 +3485,8 @@ export class ClineProvider
 			includeDiagnosticMessages: includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: maxDiagnosticMessages ?? 50,
 			includeTaskHistoryInEnhance: includeTaskHistoryInEnhance ?? true,
+			taskTitleGenerationEnabled: taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+			taskTitleApiConfigId,
 			includeCurrentTime: includeCurrentTime ?? true,
 			includeCurrentCost: includeCurrentCost ?? true,
 			maxGitStatusFiles: maxGitStatusFiles ?? 0,
@@ -3456,37 +3607,97 @@ export class ClineProvider
 
 		const taskSyncEnabled: boolean = false
 
+		// The approval-policy inputs read here are grouped after the last await, so a
+		// save landing mid-call cannot produce a decision from mismatched values;
+		// otherwise `checkAutoApproval` could approve under a policy the user just
+		// replaced. `allowedCommands`, `deniedCommands`, and `mcpServers` are read
+		// outside this block and carry no such guarantee. `autoApprovalEnabled` gates
+		// the ask types that reach it, so the per-tool flags it governs are read
+		// beside it rather than beside the lists. `contextProxy.getValue` is
+		// synchronous, so nothing can suspend between these reads.
+		const approvalPolicy = {
+			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
+			destructiveCommandGuardEnabled:
+				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
+				DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
+			alwaysDenyUnapprovedCommands:
+				this.contextProxy.getValue("alwaysDenyUnapprovedCommands") ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
+			alwaysAllowReadOnly: this.contextProxy.getValue("alwaysAllowReadOnly") ?? false,
+			alwaysAllowReadOnlyOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowReadOnlyOutsideWorkspace") ?? false,
+			allowedReadFiles: this.contextProxy.getValue("allowedReadFiles") ?? [],
+			alwaysAllowWrite: this.contextProxy.getValue("alwaysAllowWrite") ?? false,
+			alwaysAllowWriteOutsideWorkspace: this.contextProxy.getValue("alwaysAllowWriteOutsideWorkspace") ?? false,
+			alwaysAllowWriteProtected: this.contextProxy.getValue("alwaysAllowWriteProtected") ?? false,
+			allowedWriteFiles: this.contextProxy.getValue("allowedWriteFiles") ?? [],
+			alwaysAllowMcp: this.contextProxy.getValue("alwaysAllowMcp") ?? false,
+			alwaysAllowModeSwitch: this.contextProxy.getValue("alwaysAllowModeSwitch") ?? false,
+			alwaysAllowSubtasks: this.contextProxy.getValue("alwaysAllowSubtasks") ?? false,
+			alwaysAllowFollowupQuestions: this.contextProxy.getValue("alwaysAllowFollowupQuestions") ?? false,
+			followupAutoApproveTimeoutMs: this.contextProxy.getValue("followupAutoApproveTimeoutMs") ?? 60000,
+		}
+
+		// One gate read and one resolver pass per call, so the effective lists
+		// and the gate value always describe one configuration state.
+		const gateEnabled = workspaceCommandListsEnabled()
+		// The two raw layers are read here, not from `stateValues`: two awaits
+		// (`getCustomModes`, `getAllowList`) sit between that snapshot and this
+		// point, and these layers feed `checkAutoApproval`. A save landing during
+		// either await would otherwise mix a pre-save global layer with a
+		// post-save workspace layer. The global layer is read live, through the
+		// same helper enforcement calls, so the dialog displays and stamps the
+		// layer a decision reads; a copy-sourced display would show a list that
+		// enforcement no longer uses.
+		const allowLive = readLiveGlobalCommandList("allowedCommands", this.contextProxy.getValue("allowedCommands"))
+		const denyLive = readLiveGlobalCommandList("deniedCommands", this.contextProxy.getValue("deniedCommands"))
+		const allowScopes = readCommandListScopes("allowedCommands", allowLive)
+		const denyScopes = readCommandListScopes("deniedCommands", denyLive)
+		const effectiveCommandLists = resolveEffectiveCommandLists(allowScopes, denyScopes, gateEnabled)
+
 		// Return the same structure as before.
 		return {
 			apiConfiguration: providerSettings,
 			lastShownAnnouncementId: stateValues.lastShownAnnouncementId,
 			customInstructions: stateValues.customInstructions,
 			apiModelId: stateValues.apiModelId,
-			alwaysAllowReadOnly: stateValues.alwaysAllowReadOnly ?? false,
-			alwaysAllowReadOnlyOutsideWorkspace: stateValues.alwaysAllowReadOnlyOutsideWorkspace ?? false,
-			allowedReadFiles: stateValues.allowedReadFiles ?? [],
-			alwaysAllowWrite: stateValues.alwaysAllowWrite ?? false,
-			alwaysAllowWriteOutsideWorkspace: stateValues.alwaysAllowWriteOutsideWorkspace ?? false,
-			alwaysAllowWriteProtected: stateValues.alwaysAllowWriteProtected ?? false,
-			allowedWriteFiles: stateValues.allowedWriteFiles ?? [],
-			alwaysAllowExecute: stateValues.alwaysAllowExecute ?? false,
-			destructiveCommandGuardEnabled:
-				stateValues.destructiveCommandGuardEnabled ?? DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
-			alwaysDenyUnapprovedCommands:
-				stateValues.alwaysDenyUnapprovedCommands ?? DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
-			alwaysAllowMcp: stateValues.alwaysAllowMcp ?? false,
-			alwaysAllowModeSwitch: stateValues.alwaysAllowModeSwitch ?? false,
-			alwaysAllowSubtasks: stateValues.alwaysAllowSubtasks ?? false,
-			alwaysAllowFollowupQuestions: stateValues.alwaysAllowFollowupQuestions ?? false,
-			followupAutoApproveTimeoutMs: stateValues.followupAutoApproveTimeoutMs ?? 60000,
+			alwaysAllowReadOnly: approvalPolicy.alwaysAllowReadOnly,
+			alwaysAllowReadOnlyOutsideWorkspace: approvalPolicy.alwaysAllowReadOnlyOutsideWorkspace,
+			allowedReadFiles: approvalPolicy.allowedReadFiles,
+			alwaysAllowWrite: approvalPolicy.alwaysAllowWrite,
+			alwaysAllowWriteOutsideWorkspace: approvalPolicy.alwaysAllowWriteOutsideWorkspace,
+			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
+			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
+			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			destructiveCommandGuardEnabled: approvalPolicy.destructiveCommandGuardEnabled,
+			alwaysDenyUnapprovedCommands: approvalPolicy.alwaysDenyUnapprovedCommands,
+			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
+			alwaysAllowModeSwitch: approvalPolicy.alwaysAllowModeSwitch,
+			alwaysAllowSubtasks: approvalPolicy.alwaysAllowSubtasks,
+			alwaysAllowFollowupQuestions: approvalPolicy.alwaysAllowFollowupQuestions,
+			followupAutoApproveTimeoutMs: approvalPolicy.followupAutoApproveTimeoutMs,
 			diagnosticsEnabled: stateValues.diagnosticsEnabled ?? true,
 			allowedMaxRequests: stateValues.allowedMaxRequests,
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
 			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
-			allowedCommands: stateValues.allowedCommands,
-			deniedCommands: stateValues.deniedCommands,
+			// Composed from the global and workspace layers, scoped to the window's first
+			// folder. Display shows exactly these values. Enforcement re-composes the pair
+			// from the raw global layers below, so a task in another folder is judged by
+			// that folder's lists.
+			allowedCommands: effectiveCommandLists.allowed,
+			deniedCommands: effectiveCommandLists.denied,
+			workspaceCommandListsEnabled: gateEnabled,
+			// Raw global layers, before workspace composition, plus any copy entry
+			// the live layer dropped: the baseline a save deletes from. Enforcement
+			// re-composes them against each task's folder.
+			// The live global layer the dialog shows. The save counts these entries as
+			// displayed, so the field must not name a state-copy entry the dialog never
+			// showed: the save would read the user's retype of it as a stale entry and
+			// drop it.
+			globalAllowedCommands: allowScopes.global,
+			globalDeniedCommands: denyScopes.global,
 			soundEnabled: stateValues.soundEnabled ?? false,
 			ttsEnabled: stateValues.ttsEnabled ?? false,
 			ttsSpeed: stateValues.ttsSpeed ?? 1.0,
@@ -3507,6 +3718,7 @@ export class ClineProvider
 			terminalZshP10k: stateValues.terminalZshP10k ?? false,
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
+			execaShellPath: stateValues.execaShellPath ?? "",
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,
@@ -3519,7 +3731,7 @@ export class ClineProvider
 			customSupportPrompts: stateValues.customSupportPrompts ?? {},
 			enhancementApiConfigId: stateValues.enhancementApiConfigId,
 			experiments: stateValues.experiments ?? experimentDefault,
-			autoApprovalEnabled: stateValues.autoApprovalEnabled ?? false,
+			autoApprovalEnabled: approvalPolicy.autoApprovalEnabled,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
 			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
@@ -3532,6 +3744,9 @@ export class ClineProvider
 			historyPreviewCollapsed: stateValues.historyPreviewCollapsed ?? false,
 			reasoningBlockCollapsed: stateValues.reasoningBlockCollapsed ?? true,
 			chatFontSize: stateValues.chatFontSize,
+			timeFormat: stateValues.timeFormat ?? "auto",
+			dateFormat: stateValues.dateFormat ?? "auto",
+			showRelativeTimes: stateValues.showRelativeTimes ?? true,
 			enterBehavior: stateValues.enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated,
@@ -3565,6 +3780,8 @@ export class ClineProvider
 			includeDiagnosticMessages: stateValues.includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: stateValues.maxDiagnosticMessages ?? 50,
 			includeTaskHistoryInEnhance: stateValues.includeTaskHistoryInEnhance ?? true,
+			taskTitleGenerationEnabled: stateValues.taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+			taskTitleApiConfigId: stateValues.taskTitleApiConfigId,
 			includeCurrentTime: stateValues.includeCurrentTime ?? true,
 			includeCurrentCost: stateValues.includeCurrentCost ?? true,
 			maxGitStatusFiles: stateValues.maxGitStatusFiles ?? 0,
@@ -3582,9 +3799,10 @@ export class ClineProvider
 	 * Updates a task in the task history and optionally broadcasts the updated history to the webview.
 	 * Now delegates to TaskHistoryStore for per-task file persistence.
 	 *
-	 * This writer never owns the `title` field: `title` is written only by the rename path
-	 * (`renameTaskWithId` via `taskHistoryStore.atomicReadAndUpdate`). Callers here build items
-	 * from snapshots read before taking the store lock, so any title they carry can be stale.
+	 * This writer never owns the `title` or `autoTitle` fields: `title` is written only by the rename
+	 * path (`renameTaskWithId` via `taskHistoryStore.atomicReadAndUpdate`) and `autoTitle` only by
+	 * `setAutoTitle`. Callers here build items from snapshots read before taking the store lock,
+	 * so any title they carry can be stale.
 	 *
 	 * @param item The history item to update or add
 	 * @param options.broadcast Whether to broadcast the updated history to the webview (default: true)
@@ -3593,9 +3811,9 @@ export class ClineProvider
 	async updateTaskHistory(item: HistoryItem, options: { broadcast?: boolean } = {}): Promise<HistoryItem[]> {
 		const { broadcast = true } = options
 
-		// Drop the snapshot's title so upsertCore preserves the value held under the store lock
-		// instead of treating a stale title as a changed field and reverting a concurrent rename.
-		const { title: _title, ...itemWithoutTitle } = item
+		// Drop the snapshot's titles so upsertCore preserves the values held under the store lock
+		// instead of treating a stale title as a changed field and reverting a concurrent write.
+		const { title: _title, autoTitle: _autoTitle, ...itemWithoutTitle } = item
 
 		const history = await this.taskHistoryStore.upsert(itemWithoutTitle)
 		this.recentTasksCache = undefined
@@ -3658,7 +3876,9 @@ export class ClineProvider
 	}
 
 	public async setValues(values: RooCodeSettings) {
-		await this.contextProxy.setValues(values)
+		await this.contextProxy.setValues(
+			withoutInvalidDisplaySettings(values, (key) => this.log(`[setValues] Ignored an invalid value for ${key}`)),
+		)
 	}
 
 	// dev
@@ -3688,6 +3908,9 @@ export class ClineProvider
 
 		await this.contextProxy.resetAllState()
 		await this.providerSettingsManager.resetAllConfigs()
+		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
+		this.localModeConfigIds.clear()
+		this.captureInitialModeConfigIds()
 		await this.customModesManager.resetCustomModes()
 		await this.removeClineFromStack()
 		await this.postStateToWebview()
@@ -4211,12 +4434,17 @@ export class ClineProvider
 		text?: string,
 		images?: string[],
 		parentTask?: Task,
-		options: CreateTaskOptions & { handoffExecutionContext?: DelegatedChildContext } = {},
+		options: CreateTaskOptions & {
+			handoffExecutionContext?: DelegatedChildContext
+			segments?: MentionSegment[]
+		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
 		if (configuration) {
 			await this.setValues(configuration)
 
+			// Global target on purpose: these writes set the global layer only. A workspace layer still
+			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
 			if (configuration.allowedCommands) {
 				await vscode.workspace
 					.getConfiguration(Package.name)
@@ -4703,7 +4931,7 @@ export class ClineProvider
 			mode !== parentMode && this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 		let savedModeProfile: { name?: string; apiConfiguration: ProviderSettings } | undefined
 		if (mode !== parentMode && !lockApiConfigAcrossModes) {
-			const savedConfigId = await this.providerSettingsManager.getModeConfigId(mode as Mode)
+			const savedConfigId = await this.getModeConfigId(mode as Mode)
 			if (savedConfigId) {
 				try {
 					const {
@@ -4984,17 +5212,20 @@ export class ClineProvider
 			// (setting status → "active", awaitingChildId → undefined) while the user was
 			// approving the subtask finish.  If the parent no longer awaits this child,
 			// routing output back would corrupt an unrelated task.
-			if (
-				this.cancelledDelegationChildIds.has(childTaskId) ||
-				(historyItem.status !== "delegated" && historyItem.status !== "active") ||
-				historyItem.awaitingChildId !== childTaskId
-			) {
+			if (this.cancelledDelegationChildIds.has(childTaskId) || !parentAwaitsChild(historyItem, childTaskId)) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: parent ${parentTaskId} is no longer delegated to child ${childTaskId} ` +
 						`(status=${historyItem.status}, awaitingChildId=${historyItem.awaitingChildId})`,
 				)
 				return false
 			}
+
+			if (!childHistory) {
+				return false
+			}
+			// Validate with the shared reducer before writing parent messages. Approval
+			// can outlive a child delegation. The atomic update validates again at commit.
+			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
 
 			let parentClineMessages: ClineMessage[] = []
 			try {

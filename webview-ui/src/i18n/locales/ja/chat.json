@@ -20,7 +20,8 @@
 	"unpin": "ピン留めを解除",
 	"pin": "ピン留め",
 	"fileChangesInConversation": {
-		"header": "この会話で {{count}} 個のファイルが変更されました"
+		"header_other": "この会話で {{count}} 個のファイルが変更されました",
+		"lineStatsAriaLabel": "追加行: {{added}}、削除行: {{removed}}"
 	},
 	"tokenProgress": {
 		"availableSpace": "利用可能な空き容量: {{amount}} トークン",
@@ -231,7 +232,9 @@
 		"addToAllowed": "許可リストに追加",
 		"removeFromAllowed": "許可リストから削除",
 		"addToDenied": "拒否リストに追加",
-		"removeFromDenied": "拒否リストから削除"
+		"removeFromDenied": "拒否リストから削除",
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "クリックしてパターンを編集"
 	},
 	"text": {
 		"rooSaid": "Zooの発言"
@@ -287,13 +290,18 @@
 		"triggerLabelOff": "自動承認オフ",
 		"triggerLabelOffShort": "オフ",
 		"triggerLabel_zero": "0個の自動承認",
-		"triggerLabel_one": "1個の自動承認済み",
 		"triggerLabel_other": "{{count}}個の自動承認済み",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "有効",
+		"toggleAriaLabel": "自動承認を切り替える"
 	},
 	"reasoning": {
 		"thinking": "考え中",
 		"seconds": "{{count}}秒"
+	},
+	"instructionRefresh": {
+		"warningHeader": "一部の指示を再読み込みできませんでした",
+		"description": "読み込めた指示で続行します。読み込めなかったソース："
 	},
 	"contextManagement": {
 		"tokens": "トークン",
@@ -305,7 +313,6 @@
 		"truncation": {
 			"title": "コンテキスト切り詰め",
 			"inProgress": "コンテキストを切り詰め中...",
-			"messagesRemoved": "{{count}}件のメッセージを削除",
 			"messagesRemoved_other": "{{count}}件のメッセージを削除",
 			"description": "コンテキストウィンドウの制限内に収めるため、古いメッセージが会話から削除されました。これは圧縮と比較して高速ですが、コンテキストの保持性が低いアプローチです。"
 		}
@@ -322,10 +329,12 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.94.0 の新機能",
-			"highlight1": "✨ さらに広がるモデルとプロバイダーのサポート: Anthropic 経由で Claude Haiku 5.5 を使用し、対応する VS Code LM モデルに画像を送信し、OpenCode Go Responses モデルの temperature を調整し、より多くのプロバイダーでリクエストをクリーンにキャンセルできます。",
-			"highlight2": "🔐 より柔軟な MCP OAuth: 静的な OAuth クライアント設定を構成し、カスタムコールバックパスを使用し、WWW-Authenticate から認証の詳細を取得し、再試行前にコールバックの失敗を確認できます。",
-			"highlight3": "🧭 よりスムーズなチャットと長時間セッション: 履歴でタスク名を変更し、Shift を押さずにファイルをチャットにドラッグし、長時間セッション中に保持されるメモリを削減し、サブタスクのリンクと置き換えられた webview を安定して維持できます。"
+			"heading": "Zoo Code v3.100.0 の新機能",
+			"highlight0": "💬 長いチャット：大きな会話履歴をはるかに少ないメモリで保存できます。大きなストリーミングされたツール引数や長いトランスクリプトも応答性を保てます。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 モデル：1M のコンテキストウィンドウを持つ Z.AI GLM-5.4 を利用できます。ネイティブ OpenAI で Azure AI Foundry のモデルをデプロイメント名で指定できます。Bedrock に Amazon Ergo 1.0 を追加しました。",
+			"highlight2": "🔧 ツール呼び出し：Bedrock と Gemini プロキシのツール呼び出しを通してもプロバイダーの推論が壊れません。",
+			"highlight3": "🛠️ 修正：コンテキストウィンドウの項目はクリアしても編集できます。"
 		}
 	},
 	"costs": {
@@ -349,7 +358,7 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "自動承認リクエスト制限に達しました",
-			"description": "Zooは{{count}}件のAPI自動承認リクエスト制限に達しました。カウントをリセットしてタスクを続行しますか？",
+			"description_other": "Zooは{{count}}件のAPI自動承認リクエスト制限に達しました。カウントをリセットしてタスクを続行しますか？",
 			"button": "リセットして続行"
 		},
 		"autoApprovedCostLimitReached": {
@@ -361,9 +370,9 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zooはコードベースで <code>{{query}}</code> を検索したい",
 		"wantsToSearchWithPath": "Zooは <code>{{path}}</code> 内のコードベースで <code>{{query}}</code> を検索したい",
-		"didSearch_one": "1件の結果が見つかりました",
 		"didSearch_other": "{{count}}件の結果が見つかりました",
-		"resultTooltip": "類似度スコア: {{score}} (クリックしてファイルを開く)"
+		"resultTooltip": "類似度スコア: {{score}} (クリックしてファイルを開く)",
+		"displayError": "検索結果の表示中にエラーが発生しました。"
 	},
 	"read-batch": {
 		"approve": {
@@ -415,7 +424,17 @@
 		"noResults": "結果なし",
 		"problems": "問題",
 		"terminal": "ターミナル",
-		"url": "URLを貼り付けてコンテンツを取得"
+		"url": "URLを貼り付けてコンテンツを取得",
+		"gitCommits": "Git コミット",
+		"gitCommitsDescription": "リポジトリの履歴を検索",
+		"workingChanges": "作業中の変更",
+		"workingChangesDescription": "未コミットの現在の変更",
+		"commit": "コミット {{hash}}",
+		"commitHashDescription": "Git コミットハッシュ",
+		"addFile": "ファイルを追加",
+		"addFolder": "フォルダーを追加",
+		"commands": "コマンド",
+		"modes": "モード"
 	},
 	"queuedMessages": {
 		"title": "キューメッセージ",
@@ -428,13 +447,32 @@
 	"todo": {
 		"partial": "{{total}}件中{{completed}}件のTo-Doが完了",
 		"complete": "{{total}}件のTo-Doが完了",
-		"updated": "To-Doリストを更新しました"
+		"updated": "To-Doリストを更新しました",
+		"listUpdated": "ToDo リストを更新しました",
+		"userEdit": "ユーザーによる編集",
+		"userEdits": "ユーザーによる編集",
+		"edit": "編集",
+		"done": "完了",
+		"itemPlaceholder": "ToDo 項目を入力",
+		"newItemPlaceholder": "ToDo 項目を入力し、Enter で追加",
+		"remove": "削除",
+		"add": "追加",
+		"cancel": "キャンセル",
+		"addTodo": "+ ToDo を追加",
+		"status": {
+			"notStarted": "未着手",
+			"inProgress": "進行中",
+			"completed": "完了"
+		},
+		"deleteDialog": {
+			"title": "ToDo 項目を削除",
+			"description": "この ToDo 項目を削除してもよろしいですか？",
+			"confirm": "削除"
+		}
 	},
 	"tooManyTools": {
 		"title": "有効になっているツールが多すぎます",
-		"toolsPart_one": "{{count}} ツール",
 		"toolsPart_other": "{{count}} ツール",
-		"serversPart_one": "{{count}} MCP サーバー",
 		"serversPart_other": "{{count}} MCP サーバー",
 		"messageTemplate": "{{servers}}経由で{{tools}}が有効になっています。このような高い数は、モデルを混乱させてエラーを引き起こす可能性があります。{{threshold}}以下に保つようにしてください。",
 		"openMcpSettings": "MCP 設定を開く"
@@ -450,5 +488,24 @@
 		"title": "プロバイダーのサポート終了",
 		"message": "このプロバイダーは現在利用できません。続行するには、サポートされているプロバイダーを選択してください。",
 		"openSettings": "設定を開く"
+	},
+	"zooCodeAuth": {
+		"signIn": "Zoo Code にサインイン",
+		"goToDashboard": "ダッシュボードへ",
+		"signOut": "サインアウト",
+		"avatarAlt": "アバター",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "接続済み"
+	},
+	"arguments": "引数:",
+	"copyAsMarkdown": "Markdown としてコピー",
+	"openInPreview": "プレビューで開く",
+	"codeAccordion": {
+		"userEdits": "ユーザーによる編集",
+		"consoleLogs": "コンソールログ",
+		"openFileAriaLabel": "ファイルを開く: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_other": "{{count}} 行が非表示"
 	}
 }
