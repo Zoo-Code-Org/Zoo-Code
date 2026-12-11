@@ -40,7 +40,9 @@
 \* Input rule (review thread 4848117269): `ptag` = TRUE means the rejected
 \* non-array payload carries legacy wrapper tags of the parameter form.
 \* Input rule (review thread 4853594703): `mal` = TRUE means a bounded
-\* malformed payload (a completion exists, the parse fails) encloses a
+\* malformed payload (a completion exists, and the payload cannot parse
+\* at a closing boundary — whether a failed parse or trailing invalid
+\* text proven by the whitespace proof) encloses a
 \* nested opening whose own payload parses to an array. `after` = TRUE
 \* means a valid standalone wrapper follows the malformed payload, so
 \* `parses` reads that wrapper.
@@ -179,6 +181,25 @@
 \* is shared by every fallback walk, so a crafted quote-shadowed run
 \* that drains it drops a later in-string block; the drop is the
 \* documented cost bound and a regression test pins it.
+\* Round 10 (PR 2651, threads 4883298053, 4883298065, 4883298076,
+\* 4883298083): 0 added, 2 covered, 2 gap. Covered: NoRecoverInsideMalformed
+\* already names the failure of thread 4883298076 — the code's whitespace
+\* proof skipped the span recording, and the fix records the span there;
+\* the mal rule's wording now admits the proof path. Covered: ShownPlain's
+\* KeepsRejectedMarkup already requires the rejected spans verbatim, and
+\* thread 4883298053 only asked the test layer to assert the full shown
+\* question; the string-span and scalar-span tests now pin it with exact
+\* question assertions. Gap: the timeout-versus-scan semantics of thread
+\* 4883298065 and the cleanup scan cost of thread 4883298083 are cost and
+\* test-suite properties outside the outcome-level model, like rounds 5
+\* to 7; the reworded stress tests carry deterministic work counts with
+\* the wall-clock lines described as post-parse checks, and the new
+\* cleanup stress test pins the bounded tag scan on the real parser.
+\* The span recording also flips the round-7 quote-shadowed budget-drain
+\* test: the dead openings are content of the first proof-recorded span,
+\* no walk drains the budget for them, and the real block recovers —
+\* the bounded loss this test pinned is gone; the unterminated-string
+\* test still pins the drain for shapes the span guard cannot skip.
 
 CONSTANT Variant                  \* "Fixed", "NoRecover", "NoStrip", "NaiveBoundary", "FirstOpenOnly", "FirstCopyRemoval", "StripRejected", "NestedRecover", "Overreject"
 

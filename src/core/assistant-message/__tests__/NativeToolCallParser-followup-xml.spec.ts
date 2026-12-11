@@ -569,6 +569,10 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 		expect(nativeArgs).not.toBeNull()
 		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		// The full returned question keeps the rejected parameter block
+		// verbatim, not only the later recovered array (review thread
+		// 4883298053).
+		expect(nativeArgs?.question).toBe('Q?<parameter name="follow_up">"just a string" </parameter> then')
 	})
 
 	it("keeps an in-string closing tag out of the horizon (review 4848586559)", () => {
@@ -594,6 +598,10 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 			expect(nativeArgs).not.toBeNull()
 			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			// The full returned question keeps the rejected parameter
+			// block verbatim for each scalar span (review thread
+			// 4883298053).
+			expect(nativeArgs?.question).toBe(`Q?<parameter name="follow_up">${payload} </parameter> then`)
 		}
 
 		// A scalar payload with no standalone wrapper stays rejected.
@@ -664,8 +672,8 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		// closes before the single closing tag. The completion walk must
 		// prove each opening dead in constant work instead of scanning the
 		// remaining tail once per opening (a quadratic loop count). N is
-		// sized so the unbounded walk exceeds this test's timeout on any
-		// plausible runner, keeping the wall-clock net red on regression.
+		// sized so the unbounded walk needs minutes on any plausible
+		// runner, keeping the work-count net red on a regression.
 		const openings = "<follow_up>[".repeat(65536)
 		const question = `Q?${openings}</follow_up><parameter name='follow_up'>[{"text":"A"}]</parameter>`
 
@@ -683,10 +691,12 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			// for the real payload. A dead opening that reached
 			// JSON.parse would add a call and fail this assertion.
 			expect(parseSpy.mock.calls.length).toBe(2)
-			// Primary regression net: the unbounded walk needs ~2.6e10
-			// loop iterations (minutes) for this input, so a regression
-			// dies on this test's 30s timeout. The wall-clock line is the
-			// secondary net with wide headroom over the linear fix.
+			// The work count above is the primary regression net: the
+			// unbounded walk needs ~2.6e10 loop iterations (minutes) for
+			// this input and would add parse calls that fail it. The
+			// wall-clock line is a check performed AFTER parsing returns
+			// — the test timeout cannot stop a synchronous scan — with
+			// wide headroom over the linear fix.
 			expect(elapsed).toBeLessThan(10000)
 		} finally {
 			parseSpy.mockRestore()
@@ -718,10 +728,12 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			// dead opening past the first that reached JSON.parse would
 			// add a call and fail this assertion.
 			expect(parseSpy.mock.calls.length).toBe(3)
-			// Primary regression net: the unbounded walk needs ~2.8e10
-			// loop iterations (minutes) for this input, so a regression
-			// dies on this test's 30s timeout. The wall-clock line is
-			// the secondary net with wide headroom over the linear fix.
+			// The work count above is the primary regression net: the
+			// unbounded walk needs ~2.8e10 loop iterations (minutes) for
+			// this input and would add parse calls that fail it. The
+			// wall-clock line is a check performed AFTER parsing returns
+			// — the test timeout cannot stop a synchronous scan — with
+			// wide headroom over the linear fix.
 			expect(elapsed).toBeLessThan(10000)
 		} finally {
 			parseSpy.mockRestore()
@@ -746,8 +758,7 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		// walk re-reads the shared tail as code. The per-recovery budget
 		// must bound that total scan work, and the later valid block
 		// outside the quote must still recover. On the unbounded pre-fix
-		// walk this input needs ~416 million loop iterations (minutes),
-		// so a regression dies on the 30s timeout.
+		// walk this input needs ~416 million loop iterations (minutes).
 		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8000) + "</follow_up>" + '"'
 		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>`
 
@@ -761,6 +772,12 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
 			expect(nativeArgs?.question).toContain("Q?")
 			expect(nativeArgs?.question).not.toContain('"text"')
+			// Deterministic work count: one parse for the tool arguments,
+			// one for the dead payload, one for the real payload. A
+			// second dead attempt would add a call and fail it.
+			expect(parseSpy.mock.calls.length).toBe(3)
+			// The wall-clock line is a check performed AFTER parsing
+			// returns; the test timeout cannot stop a synchronous scan.
 			expect(elapsed).toBeLessThan(10000)
 		} finally {
 			parseSpy.mockRestore()
@@ -793,28 +810,38 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		}
 	}, 30000)
 
-	it("drops an in-string block only after the budget drains (review 4850454150)", () => {
-		// The budget bounds the total fallback walk work. A quoted dead
-		// run drains it, so a later block inside the same quote cannot
-		// walk: the drop is the documented cost bound for inputs that
-		// would otherwise repeat the tail scans. A block outside the
-		// quote still recovers (the quoted dead run test pins that
-		// side). On the unbounded pre-fix walk this input needs minutes,
-		// so a regression dies on the 30s timeout. The run holds one
-		// closer more than openers, so every dead opening stops at the
-		// whitespace proof before a parse: no malformed span records it,
-		// the walks stay the budget's only drain (review thread
-		// 4853594703).
+	it("recovers the real block behind a quote-shadowed dead run (review 4850454150)", () => {
+		// An unmatched quote shadows N dead openings, each holding one
+		// closer more than openers, so every dead opening's walk stops
+		// at the whitespace proof with trailing `]` text before the
+		// shared close. The proof records that malformed span without a
+		// parse (review thread 4883298076), so the later dead openings
+		// are content of the first span and no walk drains the budget
+		// for them. The real block outside the span still recovers. On
+		// the pre-fix code every dead opening walked the shared tail,
+		// the budget drained, and the real block dropped: a documented
+		// cost bound this span recording removes. The unterminated-
+		// string test still pins the budget drain for shapes the span
+		// guard cannot skip.
 		const dead = '"' + "<follow_up>[".repeat(8000) + "]".repeat(8001) + "</follow_up>"
 		const question = `Q?${dead}<follow_up>[{"text":"A"}]</follow_up>"`
-
 		const parseSpy = vi.spyOn(JSON, "parse")
 		try {
 			const started = Date.now()
-			const result = NativeToolCallParser.parseToolCall(makeToolCall({ question }))
+			const nativeArgs = nativeArgsOf({ question })
 			const elapsed = Date.now() - started
 
-			expect(result).toBeNull()
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			// Deterministic work count: one parse for the tool arguments,
+			// one for the real payload. No dead opening reaches
+			// JSON.parse: the proof records its span without a parse.
+			expect(parseSpy.mock.calls.length).toBe(2)
+			// On the unbounded pre-fix walk this input needs minutes.
+			// The wall-clock line is a check performed AFTER parsing
+			// returns; the test timeout cannot stop a synchronous scan.
 			expect(elapsed).toBeLessThan(10000)
 		} finally {
 			parseSpy.mockRestore()
@@ -841,11 +868,74 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 		// N rejected string payloads each add a span, and one final
 		// wrapper recovers. The guard must read only the latest span:
 		// reading every span per opening is a quadratic loop count
-		// (~5e9 comparisons at N = 100000), which dies on this test's
-		// timeout or wall-clock net. The linear guard runs in well
-		// under a second.
+		// (~5e9 comparisons at N = 100000). The linear guard runs in
+		// well under a second.
+		const blocks = 100000
 		const dead = '<parameter name="follow_up">"s"</parameter>'
-		const question = `Q?${dead.repeat(100000)}<follow_up>[{"text":"A"}]</follow_up>`
+		const question = `Q?${dead.repeat(blocks)}<follow_up>[{"text":"A"}]</follow_up>`
+
+		const parseSpy = vi.spyOn(JSON, "parse")
+		try {
+			const started = Date.now()
+			const nativeArgs = nativeArgsOf({ question })
+			const elapsed = Date.now() - started
+
+			expect(nativeArgs).not.toBeNull()
+			expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+			expect(nativeArgs?.question).toContain("Q?")
+			expect(nativeArgs?.question).not.toContain('"text"')
+			// Deterministic work count: one parse per dead payload plus
+			// the real payload and the tool arguments. A double pass
+			// over the spans adds no calls, so the wall-clock line
+			// stays the net for the guard itself: a check performed
+			// AFTER parsing returns, not a limit on the scan.
+			expect(parseSpy.mock.calls.length).toBe(blocks + 2)
+			expect(elapsed).toBeLessThan(10000)
+		} finally {
+			parseSpy.mockRestore()
+		}
+	}, 30000)
+
+	it("rejects a nested wrapper inside a payload with trailing invalid text (review 4883298076)", () => {
+		// The completion scan stops after `[]`; the trailing `x` sits
+		// before the known `</parameter>` boundary. The bounded payload
+		// is malformed, so the nested <follow_up> inside it is content,
+		// not a wrapper.
+		const result = NativeToolCallParser.parseToolCall(
+			makeToolCall({
+				question: 'Q?<parameter name="follow_up">[]x<follow_up>[{"text":"A"}]</follow_up></parameter>',
+			}),
+		)
+
+		expect(result).toBeNull()
+	})
+
+	it("keeps a standalone wrapper after a trailing-invalid-text payload eligible (review 4883298076)", () => {
+		// The dead payload records its span without a parse; the wrapper
+		// after the span still recovers, and the dead block survives
+		// verbatim in the shown question.
+		const nativeArgs = nativeArgsOf({
+			question: 'Q?<parameter name="follow_up">[]x</parameter> then <follow_up>[{"text":"A"}]</follow_up>',
+		})
+
+		expect(nativeArgs).not.toBeNull()
+		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
+		expect(nativeArgs?.question).toBe('Q?<parameter name="follow_up">[]x</parameter> then')
+	})
+
+	it("bounds the tag cleanup work on repeated incomplete tag starts (review 4883298083)", () => {
+		// After recovery, the cleanup replacements run over the
+		// remaining text. A repeated incomplete tag start must not
+		// rescan the same suffix at every start: each failed tag scan
+		// stops at the next `<`. Complete tags with attributes stay
+		// removable. On the unbounded pre-fix scan this input needs
+		// ~17 s, so the wall-clock line — a check performed AFTER
+		// parsing returns, not a limit on the scan — goes red on a
+		// regression.
+		const dead = "<invoke ".repeat(40000)
+		const question =
+			`Q?${dead}<follow_up>[{"text":"A"}]</follow_up>` +
+			'<parameter name="other">v</parameter><invoke name="x">c</invoke>'
 
 		const started = Date.now()
 		const nativeArgs = nativeArgsOf({ question })
@@ -853,8 +943,12 @@ describe("NativeToolCallParser - ask_followup_question legacy XML recovery", () 
 
 		expect(nativeArgs).not.toBeNull()
 		expect(nativeArgs?.follow_up).toEqual([{ text: "A" }])
-		expect(nativeArgs?.question).toContain("Q?")
-		expect(nativeArgs?.question).not.toContain('"text"')
+		// The incomplete starts are not tags and survive verbatim; the
+		// complete tags with attributes are removed.
+		expect(nativeArgs?.question).toContain("<invoke <invoke ")
+		expect(nativeArgs?.question).toContain("vc")
+		expect(nativeArgs?.question).not.toContain('<parameter name="other">')
+		expect(nativeArgs?.question).not.toContain('<invoke name="x">')
 		expect(elapsed).toBeLessThan(10000)
-	}, 30000)
+	}, 90000)
 })

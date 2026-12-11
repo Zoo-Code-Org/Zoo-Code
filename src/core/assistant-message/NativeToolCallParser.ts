@@ -576,6 +576,14 @@ export class NativeToolCallParser {
 				// retesting the rest. At most one parse attempt runs
 				// per opening.
 				if (firstNonWs !== -1 && firstNonWs < closePos) {
+					// Trailing invalid text between the completed value
+					// and this closing boundary marks the bounded payload
+					// malformed: the proof fails every later tag for this
+					// opening, so record the span here instead of leaving
+					// the payload eligible (review thread 4883298076).
+					// Openings inside the span are its content; openings
+					// after it still recover.
+					rejectedSpans.push([openMatch.index, closePos + pattern.closeSource.length])
 					break
 				}
 
@@ -615,13 +623,17 @@ export class NativeToolCallParser {
 				// thread 4848117269). Rejected spans end before the selected
 				// block, so the tail needs no protection.
 				// Strip the remaining legacy wrapper tags. The `\s` (not
-				// `\s+`) before the attribute is enough: the `[^>]*` that
-				// follows absorbs any further whitespace.
+				// `\s+`) before the attribute is enough: the `[^<>]*` that
+				// follows absorbs any further whitespace. The scan stops at
+				// the next `<` (not `>`): a repeated incomplete tag start
+				// would otherwise rescan the same suffix at every start,
+				// a quadratic cost (review thread 4883298083). Complete
+				// tags with attributes still match.
 				const stripLegacyTags = (text: string): string =>
 					text
 						.replace(/<\/?question>/g, "")
-						.replace(/<\/?invoke(?:\s[^>]*)?>/g, "")
-						.replace(/<\/?parameter(?:\s[^>]*)?>/g, "")
+						.replace(/<\/?invoke(?:\s[^<>]*)?>/g, "")
+						.replace(/<\/?parameter(?:\s[^<>]*)?>/g, "")
 
 				let head = ""
 				let cursor = 0
