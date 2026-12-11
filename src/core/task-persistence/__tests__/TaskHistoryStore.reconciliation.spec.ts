@@ -1214,5 +1214,102 @@ describe("TaskHistoryStore session claims", () => {
 			expect(parentItem?.status).toBe("active")
 			expect(parentItem?.awaitingChildId).toBeUndefined()
 		})
+
+		it("collects a dead claim during startup reconciliation", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { parent, child } = livePair()
+			await seedItems([parent, child])
+			await writeClaim(child.id, { ...liveClaim(child.id), pid: 0 })
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", `${child.id}.json`)
+
+			await store.initialize()
+
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+	})
+
+	describe("claim ownership", () => {
+		// A real foreign live pid: a short-lived node child that stays alive
+		// for the duration of the test.
+		async function spawnLiveForeignPid(): Promise<{ pid: number; stop: () => Promise<void> }> {
+			const { spawn } = await import("child_process")
+			const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "ignore" })
+			const stop = async () => {
+				child.kill()
+				await new Promise<void>((resolve) => child.once("exit", () => resolve()))
+			}
+			return { pid: child.pid!, stop }
+		}
+
+		const claimPathFor = (taskId: string): string => path.join(tmpDir, "tasks", "_sessions", `${taskId}.json`)
+
+		it("acquire keeps a foreign live claim instead of overwriting it", async () => {
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { pid, stop } = await spawnLiveForeignPid()
+			try {
+				await writeClaim("owned-task", {
+					version: 1,
+					taskId: "owned-task",
+					instanceId: "host-a",
+					pid,
+					ts: Date.now(),
+				})
+
+				await store.acquireSessionClaim("owned-task")
+
+				const parsed = JSON.parse(await fs.readFile(claimPathFor("owned-task"), "utf8"))
+				expect(parsed.pid).toBe(pid)
+				expect(parsed.instanceId).toBe("host-a")
+				expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("pid"))
+			} finally {
+				await stop()
+			}
+		})
+
+		it("acquire overwrites a foreign dead claim", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			await writeClaim("dead-owner-task", {
+				version: 1,
+				taskId: "dead-owner-task",
+				instanceId: "host-a",
+				pid: 0,
+				ts: Date.now(),
+			})
+
+			await store.acquireSessionClaim("dead-owner-task")
+
+			const parsed = JSON.parse(await fs.readFile(claimPathFor("dead-owner-task"), "utf8"))
+			expect(parsed.pid).toBe(process.pid)
+		})
+
+		it("release leaves a foreign live claim in place", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { pid, stop } = await spawnLiveForeignPid()
+			try {
+				await writeClaim("foreign-task", {
+					version: 1,
+					taskId: "foreign-task",
+					instanceId: "host-a",
+					pid,
+					ts: Date.now(),
+				})
+
+				await store.releaseSessionClaim("foreign-task")
+
+				const parsed = JSON.parse(await fs.readFile(claimPathFor("foreign-task"), "utf8"))
+				expect(parsed.pid).toBe(pid)
+			} finally {
+				await stop()
+			}
+		})
+
+		it("acquire retries a transient claim write failure", async () => {
+			safeWriteJsonMock.mockImplementationOnce(async () => {
+				throw new Error("EIO")
+			})
+			await store.acquireSessionClaim("retry-task")
+			const parsed = JSON.parse(await fs.readFile(claimPathFor("retry-task"), "utf8"))
+			expect(parsed.pid).toBe(process.pid)
+		})
 	})
 })

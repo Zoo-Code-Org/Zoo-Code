@@ -18,12 +18,14 @@ type ProviderStubFields = {
 	runDelegationTransition?: unknown
 	removeClineFromStack?: unknown
 	evictCurrentTask?: unknown
+	performPreparationTasks?: (this: unknown, task: Task) => Promise<void>
 }
 
 type PrivateProviderMethods = {
 	runDelegationTransition: (this: unknown, ...args: unknown[]) => unknown
 	removeClineFromStack: (this: unknown, ...args: unknown[]) => unknown
 	evictCurrentTask: (this: unknown, ...args: unknown[]) => unknown
+	performPreparationTasks: (this: unknown, task: Task) => Promise<void>
 }
 
 /**
@@ -61,5 +63,6 @@ export function makeProviderStub<T extends object>(stub: T): ClineProvider {
 	s.runDelegationTransition ??= proto.runDelegationTransition.bind(s)
 	s.removeClineFromStack ??= proto.removeClineFromStack.bind(s)
 	s.evictCurrentTask ??= proto.evictCurrentTask.bind(s)
+	s.performPreparationTasks ??= proto.performPreparationTasks.bind(s)
 	return s as unknown as ClineProvider
 }

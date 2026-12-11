@@ -1,13 +1,19 @@
 // npx vitest run __tests__/removeClineFromStack-delegation.spec.ts
 
+import * as fs from "fs/promises"
+import * as os from "os"
+import * as path from "path"
+
 import { describe, it, expect, vi } from "vitest"
 import { ClineProvider } from "../core/webview/ClineProvider"
+import { TaskHistoryStore } from "../core/task-persistence/TaskHistoryStore"
 import { TaskRegistry } from "../core/task/TaskRegistry"
 import { PendingActionSettlementError, type Task } from "../core/task/Task"
 import { makeProviderStub } from "./helpers/provider-stub"
 
 type PrivateClineProviderMethods = {
 	removeClineFromStack: (this: ClineProvider) => ReturnType<ClineProvider["removeClineFromStack"]>
+	addClineToStack: (this: ClineProvider, task: Task) => ReturnType<ClineProvider["addClineToStack"]>
 	cleanupFailedHistoryTask: (this: ClineProvider, task: Task, error: unknown) => Promise<void>
 	markDelegatedChildInterrupted: (
 		this: ClineProvider,
@@ -760,5 +766,80 @@ describe("onTaskCompleted callback — writes completed status before re-emittin
 		await expect(onTaskCompleted("task-1")).resolves.not.toThrow()
 
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("[onTaskCompleted] Failed to write"))
+	})
+})
+
+describe("ClineProvider session claim wiring (#2918)", () => {
+	it("claims the session when a task joins the stack and releases it when it leaves", async () => {
+		const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "claim-wire-"))
+		const store = new TaskHistoryStore(tmpDir)
+		try {
+			const task = {
+				taskId: "wire-1",
+				instanceId: "wire-inst",
+				emit: vi.fn(),
+				abortTask: vi.fn().mockResolvedValue(undefined),
+			}
+			const provider = makeProviderStub({
+				tasks: [task as unknown as Task],
+				taskEventListeners: new Map(),
+				log: vi.fn(),
+				taskHistoryStore: store,
+				getState: (async () => ({ mode: "code" })) as unknown as ClineProvider["getState"],
+				getTaskWithId: vi.fn(),
+				updateTaskHistory: vi.fn(),
+			})
+
+			await privateClineProvider.addClineToStack.call(provider, task as unknown as Task)
+
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "wire-1.json")
+			const claim = JSON.parse(await fs.readFile(claimPath, "utf8"))
+			expect(claim.version).toBe(1)
+			expect(claim.taskId).toBe("wire-1")
+			expect(claim.pid).toBe(process.pid)
+
+			await privateClineProvider.removeClineFromStack.call(provider)
+
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		} finally {
+			store.dispose()
+			await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+		}
+	})
+
+	it("releases the claim on failed-history cleanup", async () => {
+		const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "claim-wire-fail-"))
+		const store = new TaskHistoryStore(tmpDir)
+		try {
+			const cleanupListener = vi.fn()
+			const task = {
+				taskId: "wire-fail-1",
+				instanceId: "wire-inst",
+				emit: vi.fn(),
+				dispose: vi.fn().mockResolvedValue(undefined),
+			} as unknown as Task
+			const taskRegistry = new TaskRegistry()
+			taskRegistry.push(task)
+			const taskEventListeners = new Map([[task, [cleanupListener]]])
+			const provider = {
+				taskRegistry,
+				taskEventListeners,
+				log: vi.fn(),
+				taskHistoryStore: store,
+			} as unknown as ClineProvider
+			await store.acquireSessionClaim("wire-fail-1")
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "wire-fail-1.json")
+
+			await privateClineProvider.cleanupFailedHistoryTask.call(
+				provider,
+				task,
+				new PendingActionSettlementError("settlement failed"),
+			)
+
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		} finally {
+			store.dispose()
+			await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+		}
 	})
 })

@@ -852,6 +852,16 @@ export class TaskHistoryStore {
 		try {
 			const sessionsDir = await this.getSessionsDir()
 			await fs.mkdir(sessionsDir, { recursive: true })
+			const existing = await this.readSessionClaim(taskId)
+			if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
+				// Another live host owns this session. Overwriting would let a
+				// later release from this host delete that host's guard, so
+				// leave the claim alone.
+				console.warn(
+					`[TaskHistoryStore] Kept existing session claim for task ${taskId}: pid ${existing.pid} is still live`,
+				)
+				return
+			}
 			const claim: SessionClaim = {
 				version: 1,
 				taskId,
@@ -859,7 +869,18 @@ export class TaskHistoryStore {
 				pid: process.pid,
 				ts: Date.now(),
 			}
-			await safeWriteJson(await this.getSessionClaimPath(taskId), claim)
+			// One retry: a transient write failure must not silently leave a
+			// live session without its guard (#2918 review round 0).
+			for (let attempt = 0; ; attempt++) {
+				try {
+					await safeWriteJson(await this.getSessionClaimPath(taskId), claim)
+					break
+				} catch (writeError) {
+					if (attempt > 0) {
+						throw writeError
+					}
+				}
+			}
 			this.heldSessionClaims.add(taskId)
 		} catch (error) {
 			console.warn(`[TaskHistoryStore] Failed to write session claim for task ${taskId}:`, error)
@@ -869,6 +890,8 @@ export class TaskHistoryStore {
 	/**
 	 * Remove this host's session claim for `taskId`. Best-effort: the file
 	 * may already be gone, and a dead pid reads as no live session anyway.
+	 * A claim owned by a different live pid is left alone, so releasing a
+	 * re-acquired task cannot strip another host's guard.
 	 */
 	async releaseSessionClaim(taskId: string): Promise<void> {
 		this.heldSessionClaims.delete(taskId)
@@ -881,6 +904,13 @@ export class TaskHistoryStore {
 			// locked delete instead of paying the lock-retry cost for ENOENT.
 			const sessionsDirStat = await fs.stat(path.dirname(claimPath)).catch(() => null)
 			if (!sessionsDirStat) {
+				return
+			}
+			const existing = await this.readSessionClaim(taskId)
+			if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
+				console.warn(
+					`[TaskHistoryStore] Left session claim for task ${taskId} in place: pid ${existing.pid} is still live`,
+				)
 				return
 			}
 			await deleteJsonFile(claimPath)
@@ -900,26 +930,64 @@ export class TaskHistoryStore {
 	/**
 	 * True when a session claim for `taskId` exists and its owning process
 	 * still runs. A missing, malformed, or dead-pid claim reads as not live,
-	 * so startup reconciliation keeps its crash-repair path.
+	 * so startup reconciliation keeps its crash-repair path. A valid claim
+	 * whose pid is dead is collected on read.
 	 */
 	private async hasLiveSessionClaim(taskId: string): Promise<boolean> {
 		if (!this.isSafeTaskId(taskId)) {
 			return false
 		}
+		const claimPath = await this.getSessionClaimPath(taskId)
 		let raw: string
 		try {
-			raw = await fs.readFile(await this.getSessionClaimPath(taskId), "utf8")
+			raw = await fs.readFile(claimPath, "utf8")
 		} catch {
 			return false
 		}
+		const parsed = this.parseSessionClaim(raw, taskId)
+		if (!parsed) {
+			return false
+		}
+		if (isProcessAlive(parsed.pid)) {
+			return true
+		}
+		// The owning host is gone. Collect the dead claim so the sessions
+		// directory does not grow without bound. Re-read first: a newer
+		// claim from a re-acquiring host must survive.
+		await this.gcDeadSessionClaim(claimPath, raw)
+		return false
+	}
+
+	private parseSessionClaim(raw: string, taskId: string): SessionClaim | null {
 		try {
 			const parsed = JSON.parse(raw) as SessionClaim
 			if (parsed?.version !== 1 || parsed.taskId !== taskId) {
-				return false
+				return null
 			}
-			return isProcessAlive(parsed.pid)
+			return parsed
 		} catch {
-			return false
+			return null
+		}
+	}
+
+	private async readSessionClaim(taskId: string): Promise<SessionClaim | null> {
+		try {
+			return this.parseSessionClaim(await fs.readFile(await this.getSessionClaimPath(taskId), "utf8"), taskId)
+		} catch {
+			return null
+		}
+	}
+
+	/** Delete a dead claim only when its content is unchanged on re-read. */
+	private async gcDeadSessionClaim(claimPath: string, deadRaw: string): Promise<void> {
+		try {
+			const current = await fs.readFile(claimPath, "utf8")
+			if (current !== deadRaw) {
+				return
+			}
+			await fs.unlink(claimPath)
+		} catch {
+			// Already gone.
 		}
 	}
 
