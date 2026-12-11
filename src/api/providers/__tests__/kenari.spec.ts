@@ -410,10 +410,15 @@ describe("KenariHandler", () => {
 					return Promise.resolve(okStream()) // the real SDK returns a thenable, which the race awaits
 				})
 
-				const chunks = await collectStream(streamWith(handler, caller.signal))
+				const stream = streamWith(handler, caller.signal)
+				await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "ok" } })
 				expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
 				expect(requestOptions?.signal).not.toBe(caller.signal)
-				expect(chunks).toEqual([{ type: "text", text: "ok" }])
+				// An unlinked fresh signal would also pass the assertions above: the captured
+				// signal must abort with the caller, which proves it is the caller's bridge.
+				caller.abort()
+				expect(requestOptions?.signal?.aborted).toBe(true)
+				await stream.return(undefined)
 			})
 
 			it("detaches the SDK abort listener the stream request attached", async () => {
@@ -425,6 +430,21 @@ describe("KenariHandler", () => {
 				const stream = streamWith(handler, caller.signal)
 
 				expect(await collectStream(stream)).toEqual([{ type: "text", text: "ok" }])
+				const attached = added.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)
+				expect(attached).toHaveLength(1)
+				expect(removed.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)).toEqual(attached)
+			})
+
+			it("detaches the bridge when the consumer returns the stream early", async () => {
+				const handler = new KenariHandler(mockOptions)
+				const caller = new AbortController()
+				const added = vitest.spyOn(caller.signal, "addEventListener")
+				const removed = vitest.spyOn(caller.signal, "removeEventListener")
+				mockCreate.mockResolvedValue(okStream())
+				const stream = streamWith(handler, caller.signal)
+
+				await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "ok" } })
+				await stream.return(undefined)
 				const attached = added.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)
 				expect(attached).toHaveLength(1)
 				expect(removed.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)).toEqual(attached)
@@ -450,6 +470,40 @@ describe("KenariHandler", () => {
 				vitest.mocked(getModels).mockRejectedValueOnce(new Error("catalog unavailable"))
 
 				await expect(collectStream(streamWith(handler, caller.signal))).rejects.toThrow("catalog unavailable")
+
+				const attached = added.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)
+				expect(attached).toHaveLength(1)
+				expect(removed.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)).toEqual(attached)
+			})
+
+			it("detaches the bridge when the request build throws after the model lookup", async () => {
+				const handler = new KenariHandler(mockOptions)
+				const caller = new AbortController()
+				const added = vitest.spyOn(caller.signal, "addEventListener")
+				const removed = vitest.spyOn(caller.signal, "removeEventListener")
+				// A tool whose name getter throws: convertToolsForOpenAI reads it after the
+				// lookup, and the throw must not escape with the bridge still attached.
+				const tools: OpenAI.Chat.ChatCompletionTool[] = [
+					{
+						type: "function",
+						function: {
+							get name(): string {
+								throw new Error("tool conversion failed")
+							},
+						},
+					},
+				]
+
+				await expect(
+					collectStream(
+						handler.createMessage(
+							"sys",
+							messages,
+							makeCreateMessageMetadata({ abortSignal: caller.signal, tools }),
+						),
+					),
+				).rejects.toThrow("tool conversion failed")
+				expect(mockCreate).not.toHaveBeenCalled()
 
 				const attached = added.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)
 				expect(attached).toHaveLength(1)
@@ -535,15 +589,31 @@ describe("KenariHandler", () => {
 			it("does not pull a buffered chunk once the caller cancels", async () => {
 				const handler = new KenariHandler(mockOptions)
 				const caller = new AbortController()
-				const buffered = { choices: [{ delta: { content: "buffered" }, index: 0 }], usage: null }
-				mockCreate.mockResolvedValue(
-					asyncStreamFrom([{ choices: [{ delta: { content: "ok" }, index: 0 }], usage: null }, buffered]),
-				)
+				let pulls = 0
+				let sourceClosed = false
+				const source = (async function* () {
+					try {
+						pulls++
+						yield { choices: [{ delta: { content: "ok" }, index: 0 }], usage: null }
+						pulls++
+						yield { choices: [{ delta: { content: "buffered" }, index: 0 }], usage: null }
+						pulls++
+						yield { choices: [{ delta: { content: "tail" }, index: 0 }], usage: null }
+					} finally {
+						sourceClosed = true
+					}
+				})()
+				mockCreate.mockResolvedValue(source)
 				const stream = streamWith(handler, caller.signal)
 
 				await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "ok" } })
 				caller.abort()
 				await expect(stream.next()).rejects.toMatchObject(aborted("Kenari"))
+				// The for-await mechanism pulls the buffered chunk before the top-of-loop check;
+				// the break must stop there: the tail is never pulled (a continue would drain it),
+				// and the source's finally proves the stream was closed by return(), not drained.
+				expect(pulls).toBe(2)
+				expect(sourceClosed).toBe(true)
 			})
 			it("propagates an ordinary mid-iteration failure unchanged while the caller signal is live", async () => {
 				const handler = new KenariHandler(mockOptions)
@@ -590,11 +660,27 @@ describe("KenariHandler", () => {
 			it("forwards a timeout alone as an SDK timeout and its own abort signal", async () => {
 				const handler = new KenariHandler(mockOptions)
 
-				expect(await handler.completePrompt("ping", { timeoutMs: 1_200 })).toBe("the answer")
+				// A fractional timeout proves the value passes through toSdkTimeoutMs: an
+				// identity replacement would forward 1_200.4, which the SDK rejects.
+				expect(await handler.completePrompt("ping", { timeoutMs: 1_200.4 })).toBe("the answer")
 
 				const requestOptions = mockCreate.mock.calls[0][1] as { signal?: AbortSignal; timeout?: number }
-				expect(requestOptions.timeout).toBe(1_200)
+				expect(requestOptions.timeout).toBe(1_201) // toSdkTimeoutMs rounds fractions up
 				expect(requestOptions.signal).toBeInstanceOf(AbortSignal)
+			})
+
+			it("bridges the caller signal and drops a zero timeout from the SDK options", async () => {
+				const handler = new KenariHandler(mockOptions)
+				const caller = new AbortController()
+
+				expect(await handler.completePrompt("ping", { abortSignal: caller.signal, timeoutMs: 0 })).toBe(
+					"the answer",
+				)
+
+				const requestOptions = mockCreate.mock.calls[0][1] as { signal?: AbortSignal; timeout?: number }
+				expect(requestOptions.signal).toBeInstanceOf(AbortSignal)
+				expect(requestOptions.signal).not.toBe(caller.signal)
+				expect(requestOptions.timeout).toBeUndefined() // hasUsableTimeout(0) is false: no SDK timeout
 			})
 
 			it("returns an empty string when the completion carries no choices", async () => {
@@ -680,6 +766,30 @@ describe("KenariHandler", () => {
 				await expect(handler.completePrompt("ping", { abortSignal: caller.signal })).rejects.toMatchObject(
 					{ name: "AbortError" }, // the entry guard rethrows the caller's own abort reason
 				)
+			})
+
+			it("reports a plain failure after the caller aborts as an AbortError, not a completion error", async () => {
+				const handler = new KenariHandler(mockOptions)
+				const caller = new AbortController()
+				let rejectCreate!: (error: Error) => void
+				mockCreate.mockImplementationOnce(() => {
+					const pending = new Promise<never>((_resolve, reject) => {
+						rejectCreate = reject
+					})
+					// Abort from a handler on the source promise - queued one step ahead of the
+					// provider's race handler - so the plain failure reaches the catch while the
+					// caller signal is already aborted and isRequestAborted decides the outcome.
+					void pending.catch(() => {
+						queueMicrotask(() => caller.abort())
+					})
+					return pending
+				})
+
+				const promise = handler.completePrompt("ping", { abortSignal: caller.signal })
+				await vitest.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+				rejectCreate(new Error("socket closed"))
+
+				await expect(promise).rejects.toMatchObject(aborted("Kenari"))
 			})
 
 			it("normalizes an SDK abort raised by the completion into the provider AbortError", async () => {

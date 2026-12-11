@@ -89,39 +89,40 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 		// generator bridges the caller signal and detaches the bridge in its finally, as completePrompt does.
 		const { signal: bridgedCallerSignal, dispose: removeCallerAbortListener } =
 			bridgeExternalAbortSignal(callerSignal)
-		const { id: modelId, info } = await resolveModelWithAbort(
-			() => this.fetchModel(),
-			bridgedCallerSignal,
-			KENARI_PROVIDER_NAME,
-		).catch((error: unknown) => {
-			removeCallerAbortListener()
-			throw error
-		})
 
-		const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-			{ role: "system", content: systemPrompt },
-			...convertToOpenAiMessages(messages),
-		]
-
-		const body: OpenAI.Chat.ChatCompletionCreateParams = {
-			model: modelId,
-			messages: openAiMessages,
-			temperature: this.supportsTemperature(modelId)
-				? (this.options.modelTemperature ?? KENARI_DEFAULT_TEMPERATURE)
-				: undefined,
-			max_completion_tokens: info.maxTokens,
-			stream: true,
-			stream_options: { include_usage: true },
-			tools: this.convertToolsForOpenAI(metadata?.tools),
-			tool_choice: metadata?.tool_choice,
-			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
-		}
-
-		const streamRequestOptions: [] | [OpenAI.RequestOptions] = bridgedCallerSignal
-			? [{ signal: bridgedCallerSignal }]
-			: []
-
+		// The lookup and the whole request build share this try so the single finally detaches
+		// the bridge on every exit path: a conversion that throws after the lookup must not
+		// leave the listener attached to the caller's long-lived signal.
 		try {
+			const { id: modelId, info } = await resolveModelWithAbort(
+				() => this.fetchModel(),
+				bridgedCallerSignal,
+				KENARI_PROVIDER_NAME,
+			)
+
+			const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+				{ role: "system", content: systemPrompt },
+				...convertToOpenAiMessages(messages),
+			]
+
+			const body: OpenAI.Chat.ChatCompletionCreateParams = {
+				model: modelId,
+				messages: openAiMessages,
+				temperature: this.supportsTemperature(modelId)
+					? (this.options.modelTemperature ?? KENARI_DEFAULT_TEMPERATURE)
+					: undefined,
+				max_completion_tokens: info.maxTokens,
+				stream: true,
+				stream_options: { include_usage: true },
+				tools: this.convertToolsForOpenAI(metadata?.tools),
+				tool_choice: metadata?.tool_choice,
+				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+			}
+
+			const streamRequestOptions: [] | [OpenAI.RequestOptions] = bridgedCallerSignal
+				? [{ signal: bridgedCallerSignal }]
+				: []
+
 			const pendingCompletion = this.client.chat.completions.create(body, ...streamRequestOptions)
 			const completion = bridgedCallerSignal
 				? await rejectOnAbort(pendingCompletion, bridgedCallerSignal, KENARI_PROVIDER_NAME)
