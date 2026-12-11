@@ -3,8 +3,9 @@ import * as autoApprovalModule from "../../auto-approval"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 // Contract test for issue 2906: Task.ask must hand checkAutoApproval the
-// asking task's own mode. The cross-mode new_task rule cannot fire without
-// it, so a deleted currentMode argument would silently reopen the issue.
+// asking task's own mode. Without it every new_task ask counts as
+// cross-mode, so same-mode delegations stop auto-approving on the subtask
+// setting alone. This test pins that wiring.
 vi.mock("../../auto-approval", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../auto-approval")>()
 	return { ...actual, checkAutoApproval: vi.fn(actual.checkAutoApproval) }
