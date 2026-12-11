@@ -146,6 +146,7 @@ import { MessageQueueService } from "../message-queue/MessageQueueService"
 import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../auto-approval"
 import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
+import { ensureToolResultCoverage } from "./ensureToolResultCoverage"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
@@ -6492,7 +6493,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		return cleanConversationHistory
+		// Issue 2362: restore the tool_result coverage the contract requires before
+		// the history reaches any handler (anthropic native or OpenAI-compatible).
+		return ensureToolResultCoverage(cleanConversationHistory)
 	}
 	public async checkpointRestore(options: CheckpointRestoreOptions) {
 		return checkpointRestore(this, options)
