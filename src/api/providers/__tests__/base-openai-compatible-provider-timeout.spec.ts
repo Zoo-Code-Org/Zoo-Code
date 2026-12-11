@@ -12,6 +12,7 @@ vitest.mock("../utils/timeout-config", () => ({
 import { getApiRequestTimeout } from "../utils/timeout-config"
 
 import { clearAllMocks } from "../../../test-utils/reset"
+import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 
 // Mock OpenAI and capture constructor calls. The abort error class must stay the
 // real one: error-handler classifies it with instanceof, so a stand-in would make
@@ -69,7 +70,11 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 	it.each([undefined, Number.NaN])("keeps the SDK timeout untouched for %s", async (timeoutMs) => {
 		const provider = new TestOpenAiCompatibleProvider("test-key")
 		const signal = new AbortController().signal
-		await provider["createStream"]("system", [], { taskId: "task", timeoutMs, abortSignal: signal })
+		// createStream no longer composes the abort wiring itself: createMessage builds the
+		// per-request config and hands it over as the SDK options. These rows pin the option
+		// createStream still owns - the per-request SDK timeout - and that the config it was
+		// given is forwarded untouched.
+		await provider["createStream"]("system", [], { taskId: "task", timeoutMs, abortSignal: signal }, { signal })
 
 		expect(mockCreate.mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ signal }))
 		expect(mockCreate.mock.calls.at(-1)?.[1]).not.toHaveProperty("timeout")
@@ -80,15 +85,22 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 	it("passes the caller-owned deadline and cancellation signal through to the SDK", async () => {
 		const provider = new TestOpenAiCompatibleProvider("test-key")
 		const controller = new AbortController()
-		await provider["createStream"]("system", [], {
-			taskId: "task",
-			timeoutMs: 86_400_000,
-			abortSignal: controller.signal,
-		})
-		expect(mockCreate).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ timeout: 86_400_000, signal: controller.signal }),
+		// The route is composed in createMessage, so the deadline and the cancellation are read
+		// back from where they are wired: the SDK gets the per-request timeout and a request-local
+		// signal, never the caller's own controller.
+		mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+		await collectStream(
+			provider.createMessage("system", [], {
+				taskId: "task",
+				timeoutMs: 86_400_000,
+				abortSignal: controller.signal,
+			}),
 		)
+		const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { timeout?: number; signal?: AbortSignal }
+		expect(requestConfig?.timeout).toBe(86_400_000)
+		expect(requestConfig?.signal).toBeInstanceOf(AbortSignal)
+		expect(requestConfig?.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+		expect(requestConfig?.signal?.aborted).toBe(false)
 	})
 
 	beforeEach(() => {

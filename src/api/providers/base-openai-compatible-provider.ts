@@ -16,11 +16,10 @@ import { calculateApiCostOpenAI } from "../../shared/cost"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import {
-	hasUsableTimeout,
+	bridgeExternalAbortSignal,
 	mergeAbortSignalAndTimeout,
 	rejectOnAbort,
 	throwIfAborted,
-	toSdkTimeoutMs,
 } from "./utils/abort-signal"
 import { getRequestTimeoutMs } from "./utils/request-timeout"
 
@@ -128,17 +127,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// Creation errors are normalized once in createMessage: subclasses can override this
 		// method and return the SDK promise without awaiting it, so a catch here would not
 		// cover every provider.
-		const effectiveOptions =
-			hasUsableTimeout(metadata?.timeoutMs) || metadata?.abortSignal
-				? {
-						...requestOptions,
-						...(hasUsableTimeout(metadata?.timeoutMs)
-							? { timeout: toSdkTimeoutMs(metadata.timeoutMs) }
-							: {}),
-						...(metadata?.abortSignal ? { signal: metadata.abortSignal } : {}),
-					}
-				: requestOptions
-		return await this.client.chat.completions.create(params, effectiveOptions)
+		return await this.client.chat.completions.create(params, requestOptions)
 	}
 
 	override async *createMessage(
@@ -150,8 +139,14 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const signal = metadata?.abortSignal
 
 		// Per-request abort wiring (RequestConfigBuilder adoption): subclasses inherit
-		// it by receiving the built config as createStream's requestOptions.
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>().setAbortSignal(metadata).build()
+		// it by receiving the built config as createStream's requestOptions. The bridge, not the
+		// caller's signal, is what the SDK receives: OpenAI 5.23.2 attaches an anonymous abort
+		// listener to whichever signal it is handed and never removes it, so a task-level signal
+		// would carry one more retained listener for every request that completed. The per-request
+		// SDK timeout rides along beside the bridge so a caller-supplied deadline still overrides
+		// the client default. Disposal runs on each completion path below.
+		const abortBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
+		const requestConfig = this.buildRequestConfig(abortBridge.signal, getRequestTimeoutMs(metadata?.timeoutMs))
 		// Request creation can reject before the stream exists. Some subclasses return the
 		// SDK promise without awaiting it (e.g. FriendliHandler.createStream), so their own
 		// catch cannot fire; normalize creation-time failures here so an abort during request
@@ -165,6 +160,8 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			const createdSignal = requestConfig?.signal
 			stream = createdSignal ? await rejectOnAbort(created(), createdSignal, this.providerName) : await created()
 		} catch (error) {
+			// The request ended before a stream existed, so nothing is left to forward to.
+			abortBridge.dispose()
 			throw handleOpenAIRequestError(error, this.providerName, signal)
 		}
 
@@ -280,6 +277,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 					? error
 					: handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 			streamFailed = true
+		} finally {
+			// Every exit of the consumption block lands here: normal end, an iterator
+			// error, the abort-driven break, and the early return() of a caller that stops
+			// mid-stream - which resumes at this finally instead of running the rest of the
+			// generator. The bridge is released the moment the stream is over, never before.
+			abortBridge.dispose()
 		}
 
 		// Usage before the verdict: a captured usage record must reach the caller ahead of an
@@ -328,6 +331,20 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		}
 	}
 
+	/**
+	 * The per-request SDK options for the abort wiring: the bridge's signal, plus the
+	 * per-request SDK timeout when the caller supplied one. Both routes build the same
+	 * object, and subclasses reuse it so a request never hands the SDK the caller's own
+	 * signal. The builder omits every option given as undefined, so a request with
+	 * neither stays option-less and build() yields undefined.
+	 */
+	protected buildRequestConfig(signal?: AbortSignal, timeout?: number): OpenAiRequestConfig | undefined {
+		return new RequestConfigBuilder<OpenAiRequestConfig>()
+			.setOption("signal", signal)
+			.setOption("timeout", timeout)
+			.build()
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		throwIfAborted(options?.abortSignal)
 
@@ -348,12 +365,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// timeoutMs <= 0 as "no explicit timeout". The per-request timeout is
 		// forwarded as well: without it the SDK falls back to the client-level
 		// default, which can still expire before a larger per-request timeoutMs.
-		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
-		const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
-			.setOption("signal", requestSignal)
-			.setOption("timeout", requestTimeout)
-			.build()
+		// Bridged rather than handed over directly: see the note in createMessage. The timeout
+		// still merges in beside the bridge, so a deadline stays classifiable as a timeout while
+		// the caller stays free of the SDK's per-request listener.
+		const abortBridge = bridgeExternalAbortSignal(options?.abortSignal)
+		const requestSignal = mergeAbortSignalAndTimeout(abortBridge.signal, options?.timeoutMs)
+		const requestConfig = this.buildRequestConfig(requestSignal, getRequestTimeoutMs(options?.timeoutMs))
 
 		try {
 			const response = await this.client.chat.completions.create(params, requestConfig)
@@ -373,6 +390,10 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
 			throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+		} finally {
+			// Completion, HTTP failure and the abort-driven throw all leave the request
+			// through here, so the bridge is released on whichever path the request took.
+			abortBridge.dispose()
 		}
 	}
 

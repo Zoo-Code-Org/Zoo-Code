@@ -1,5 +1,7 @@
 // npx vitest run api/providers/__tests__/base-openai-compatible-provider.spec.ts
 
+import { getEventListeners } from "node:events"
+
 import { Anthropic } from "@anthropic-ai/sdk"
 import { APIUserAbortError } from "openai"
 
@@ -381,19 +383,33 @@ describe("BaseOpenAiCompatibleProvider", () => {
 	})
 
 	describe("abort signal wiring", () => {
-		it("should pass the metadata abort signal to the client request", async () => {
+		it("should hand the client a per-request signal that follows the caller's abort", async () => {
 			const controller = new AbortController()
-			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+			// The double records the request options it received, and the assertions below go by
+			// non-identity plus forwarding while the request is live: the provider hands the SDK a
+			// disposable bridge signal rather than the caller's own, and comparing by identity would
+			// pin the leak the bridge exists to remove. A chunk is yielded so the generator is still
+			// suspended - the request still live - when the caller aborts.
+			let sentOptions: { signal?: AbortSignal } | undefined
+			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
+				sentOptions = options
+				return asyncStreamFrom([{ choices: [{ delta: { content: "a" } }] }])
+			})
 
 			const stream = handler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await stream.next()
+			const first = await stream.next()
+			controller.abort()
 
+			expect(first.value).toMatchObject({ type: "text", text: "a" })
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(sentOptions?.signal).toBeDefined()
+			expect(sentOptions?.signal).not.toBe(controller.signal)
+			expect(sentOptions?.signal?.aborted).toBe(true)
 		})
 
 		it("should reject before issuing any request when the abort signal is already aborted", async () => {
@@ -695,33 +711,68 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(result.message).toBe("TestProvider completion error: boom")
 		})
 
-		it("should pass the completePrompt abort signal to the client request", async () => {
+		it("should hand the completePrompt request a per-request signal and release it on completion", async () => {
 			const controller = new AbortController()
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			let sentOptions: { signal?: AbortSignal } | undefined
+			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
+				sentOptions = options
+				return Promise.resolve({ choices: [{ message: { content: "response" } }] })
+			})
 
 			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
 
 			expect(result).toBe("response")
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(sentOptions?.signal).toBeDefined()
+			expect(sentOptions?.signal).not.toBe(controller.signal)
+			// The request has completed by this point, so the bridge listener must already be gone from
+			// the caller's signal: that count is what a long task pays for every completed request.
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 		})
 
 		it("should merge the completePrompt abort signal and timeoutMs into one request signal", async () => {
 			const controller = new AbortController()
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+			// Emulate the OpenAI SDK: the pending request rejects when its signal aborts, so the
+			// assertions below observe the request while it is still in flight.
+			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			mockCreate.mockImplementationOnce(
+				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					capturedOptions = options
+					await new Promise<void>((resolve) => {
+						if (options?.signal?.aborted) {
+							resolve()
+						} else {
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+						}
+					})
+					throw new APIUserAbortError()
+				},
+			)
 
-			await handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+			const requestPromise = handler.completePrompt("test prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 5000,
+			})
+			const resultPromise = captureError(requestPromise)
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
 
-			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			const requestOptions = capturedOptions
+			// The request signal is the request's own - not the caller's - and it still follows the
+			// caller's stop, which is what keeps the SDK's per-request listener off the caller.
 			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal.aborted).toBe(false)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
+			expect(requestOptions?.signal?.aborted).toBe(false)
 			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
 			expect(requestOptions?.timeout).toBe(5000)
 			// A timeout-only merged signal would still pass the assertions above;
 			// aborting the caller's controller proves caller cancellation survives.
 			controller.abort()
-			expect(requestOptions?.signal.aborted).toBe(true)
+			expect(requestOptions?.signal?.aborted).toBe(true)
+
+			const result = await resultPromise
+			expect(result.name).toBe("AbortError")
 		})
 
 		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {

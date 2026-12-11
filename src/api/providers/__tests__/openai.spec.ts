@@ -19,6 +19,7 @@ import {
 } from "@roo-code/types"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions, makeCreateMessageMetadata } from "../../../test-utils/api"
+import { getEventListeners } from "node:events"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { captureError } from "../../../test-utils/errors"
 
@@ -438,8 +439,14 @@ describe("OpenAiHandler", () => {
 
 			expect(mockCreate).toHaveBeenCalledWith(
 				expect.objectContaining({ model: openAiModelId }),
-				expect.objectContaining({ timeout: 86_400_000, signal }),
+				expect.objectContaining({ timeout: 86_400_000 }),
 			)
+			// The signal handed to the SDK is the request-local bridge, not the caller's own object:
+			// a task reuses one controller across requests and the SDK never removes the listener it
+			// attaches, so the deadline row still has to observe a request-local signal here.
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal } | undefined
+			expect(requestConfig?.signal, "the SDK is not handed the caller's own signal").not.toBe(signal)
+			expect(requestConfig?.signal?.aborted).toBe(false)
 			expect(mockCreate.mock.calls.at(-1)?.[0]?.stream ?? false).toBe(openAiStreamingEnabled)
 		})
 
@@ -709,9 +716,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("should forward the task abortSignal to non-streaming requests", async () => {
@@ -729,9 +742,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: mockOptions.openAiModelId }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("adds Extra Body fields to streaming requests without allowing reserved field overrides", async () => {
@@ -1433,9 +1452,16 @@ describe("OpenAiHandler", () => {
 		const capturedRequestOptions = () =>
 			mockCreate.mock.calls.at(-1)?.[1] as { path?: string; signal?: AbortSignal } | undefined
 
-		it("should pass the metadata abort signal to the streaming createMessage request", async () => {
+		it("bridges the metadata abort signal onto a request-local signal for the streaming chat request", async () => {
 			const controller = new AbortController()
 			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			let handedSignal: AbortSignal | undefined
+			const addSpy = vi.spyOn(controller.signal, "addEventListener")
+			const removeSpy = vi.spyOn(controller.signal, "removeEventListener")
+			mockCreate.mockImplementationOnce(async (_params: unknown, options?: { signal?: AbortSignal }) => {
+				handedSignal = options?.signal
+				return asyncStreamFrom([{ choices: [{ delta: { content: "Test response" }, index: 0 }], usage: null }])
+			})
 			const gen = handler.createMessage("system prompt", [], metadata)
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "Test response" })
@@ -1443,10 +1469,37 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: mockOptions.openAiModelId, stream: true }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = handedSignal as AbortSignal
+			expect(requestSignal, "the SDK was handed a signal").toBeDefined()
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped yet").toBe(false)
+			// One listener rides on the caller's signal while this request is in flight. A task reuses
+			// that signal across requests, so this is exactly the count the SDK would pay for every
+			// completed call if the route handed it the caller's own signal.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the bridge is attached while the stream is open",
+			).toHaveLength(1)
+			// The stream is still open here, so the caller's stop has to keep reaching the SDK through
+			// the request-local signal: releasing the bridge with the create call instead of with the
+			// stream loop strands a cancellation mid-response.
+			controller.abort()
+			expect(requestSignal.aborted, "the caller's stop reaches the request-local signal").toBe(true)
+			await expect(collectStream(gen)).rejects.toMatchObject({ name: "AbortError" })
+			// Detach the exact listener this route registered. Counting listeners cannot prove this
+			// half after the abort: the bridge registers with { once: true }, so the fired listener is
+			// already off the signal whether or not the route released it.
+			const registeredListener = addSpy.mock.calls.find(([type]) => type === "abort")?.[1]
+			expect(registeredListener).toBeDefined()
+			expect(removeSpy, "the released bridge detaches the listener it registered").toHaveBeenCalledWith(
+				"abort",
+				registeredListener,
+			)
+			addSpy.mockRestore()
+			removeSpy.mockRestore()
 		})
 
-		it("should pass the metadata abort signal to the non-streaming createMessage request", async () => {
+		it("bridges the metadata abort signal onto a request-local signal for the non-streaming chat request", async () => {
 			const nonStreamingHandler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: false })
 			const controller = new AbortController()
 			const metadata = { taskId: "test-task", abortSignal: controller.signal }
@@ -1457,10 +1510,18 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: mockOptions.openAiModelId }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// A non-streaming response is read to the end by the time create() resolves, so the route
+			// has already released its bridge and the caller's signal carries nothing back from it.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
-		it("should pass the metadata abort signal to the o3-family streaming request", async () => {
+		it("bridges the metadata abort signal onto a request-local signal for the o3-family streaming request", async () => {
 			const o3Handler = new OpenAiHandler({ ...mockOptions, openAiModelId: "o3-mini" })
 			const controller = new AbortController()
 			const metadata = { taskId: "test-task", abortSignal: controller.signal }
@@ -1471,10 +1532,15 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: "o3-mini", stream: true }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// Released with the stream loop, so the caller's stop still reaches the SDK mid-stream.
+			controller.abort()
+			expect(requestSignal.aborted, "the caller's stop reaches the request-local signal").toBe(true)
 		})
 
-		it("should pass the metadata abort signal to the o3-family non-streaming request", async () => {
+		it("bridges the metadata abort signal onto a request-local signal for the o3-family non-streaming request", async () => {
 			const o3Handler = new OpenAiHandler({
 				...mockOptions,
 				openAiModelId: "o3-mini",
@@ -1486,10 +1552,18 @@ describe("OpenAiHandler", () => {
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "Test response" })
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), expect.anything())
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// A non-streaming response is read to the end by the time create() resolves, so the route
+			// has already released its bridge and the caller's signal carries nothing back from it.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
-		it("should keep the Azure AI Inference path while passing the abort signal", async () => {
+		it("keeps the Azure AI Inference path on a request-local abort signal", async () => {
 			const azureHandler = new OpenAiHandler({
 				...mockOptions,
 				openAiBaseUrl: "https://test.services.ai.azure.com",
@@ -1497,16 +1571,25 @@ describe("OpenAiHandler", () => {
 			})
 			const controller = new AbortController()
 			const metadata = { taskId: "test-task", abortSignal: controller.signal }
-			const gen = azureHandler.createMessage("system prompt", [], metadata)
-			await gen.next()
+			// The streaming route releases its bridge with the stream loop, so the request is read to
+			// the end before the listener count is checked.
+			await collectStream(azureHandler.createMessage("system prompt", [], metadata))
 			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted, "the caller had not stopped").toBe(false)
+			// The Azure route shares the bridge with the plain chat route, so the path option and the
+			// request-local signal have to survive together rather than one replacing the other.
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		// The Azure path test above covers createMessage and the completePrompt signal test
 		// uses a non-Azure handler; neither pins both options in one request config, which is
 		// what the Azure completePrompt branch composes (path + merged signal).
-		it("should keep the Azure AI Inference path while passing the completePrompt abort signal", async () => {
+		it("should keep the Azure AI Inference path and release the request-local signal when the request settles", async () => {
 			const azureHandler = new OpenAiHandler({
 				...mockOptions,
 				openAiBaseUrl: "https://test.services.ai.azure.com",
@@ -1520,14 +1603,23 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			// Compared by identity the other way round this row would pin the very reuse the bridge
+			// exists to remove: the SDK gets a request-local controller, and by the time the prompt
+			// returns the caller's signal must already carry no abort listener.
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted).toBe(false)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 		})
-		it("should pass the completePrompt abort signal to the request", async () => {
+		it("should hand completePrompt a request-local signal and release it when the request settles", async () => {
 			const controller = new AbortController()
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
 			expect(result).toBe("response")
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			const requestSignal = capturedRequestOptions()?.signal as AbortSignal
+			expect(requestSignal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(requestSignal.aborted).toBe(false)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 		})
 
 		it("should merge the completePrompt abort signal and timeout into a single request signal", async () => {
@@ -1537,13 +1629,14 @@ describe("OpenAiHandler", () => {
 			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
 			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
 			expect(requestOptions?.signal.aborted).toBe(false)
-			// The merged signal must follow the caller's controller: a regression
-			// that drops options.abortSignal (keeping only the timeout signal)
-			// would stop aborting here and fail the test.
-			controller.abort()
-			expect(requestOptions?.signal.aborted).toBe(true)
+			// The merged signal is request-local, not the caller's controller, and it is released when
+			// the request settles: a stop made after this point is deliberately not forwarded, so the
+			// in-flight half is proved by the aborted-request rows below, and the release half by the
+			// listener count the caller would otherwise pay per completed request.
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
 			expect(requestOptions?.timeout).toBe(5000)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 		})
 
 		it("should abort the merged request signal on the deadline while the caller signal stays live", async () => {
@@ -2252,10 +2345,16 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				path: "/models/chat/completions",
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it("should handle non-streaming responses with Azure AI Inference Service", async () => {
@@ -2511,9 +2610,15 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini", stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it.each([
@@ -2535,10 +2640,16 @@ describe("OpenAiHandler", () => {
 				),
 			)
 
+			const requestConfig = mockCreate.mock.calls.at(-1)?.[1] as { signal?: AbortSignal; path?: string }
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				...(baseUrl ? { path: "/models/chat/completions" } : {}),
 			})
+			expect(requestConfig.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(
+				getEventListeners(controller.signal, "abort"),
+				"the released bridge leaves no listener",
+			).toHaveLength(0)
 		})
 
 		it.each([true, false])("adds Extra Body fields to O3 requests when streaming is %s", async (streaming) => {
@@ -3474,13 +3585,17 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 				}),
 				expect.anything(),
 			)
-			// The request carries the merged caller and deadline signal, so the caller's abort
-			// propagates to the request while it is still in flight.
+			// The request carries a request-local merge of the caller signal and the deadline, so the
+			// deadline stays armed while the SDK reads the JSON body. The bridge is disposed once the
+			// request settles, so what the caller would otherwise pay per completed request is the
+			// listener count left on its own signal - and in-flight cancellation is proved by the
+			// aborted-completion rows below, which stop the caller from inside the request.
 			const responseOptions = mockResponsesCreate.mock.calls[0][1]
 			expect(responseOptions.timeout).toBe(1234)
+			expect(responseOptions.signal).toBeInstanceOf(AbortSignal)
+			expect(responseOptions.signal).not.toBe(controller.signal)
 			expect(responseOptions.signal?.aborted).toBe(false)
-			controller.abort()
-			expect(responseOptions.signal?.aborted).toBe(true)
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 			expectNoLoneSurrogates(mockResponsesCreate.mock.calls[0][0])
 
 			// The deadline side, observed instead of asserted from the caller's own abort: a fresh
@@ -3704,7 +3819,11 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
 			name: "AbortError",
 		})
-		expect(mockResponsesCreate.mock.calls[0][1].signal).toBe(controller.signal)
+		const responseOptions = mockResponsesCreate.mock.calls[0][1]
+		// The stop lands while the request is in flight, so it still reaches the SDK even though the
+		// signal it was handed is request-local rather than the caller's own object.
+		expect(responseOptions.signal).not.toBe(controller.signal)
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
 	})
 
 	it("settles the Responses deadline during an SDK retry wait while the caller stays live", async () => {

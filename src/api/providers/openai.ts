@@ -51,8 +51,6 @@ import {
 	bridgeExternalAbortSignal,
 	createAbortError,
 	isRequestAborted,
-	hasUsableTimeout,
-	toSdkTimeoutMs,
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
 	rejectOnAbort,
@@ -290,13 +288,26 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
 
+			// Bridged onto a request-local controller for the reason the completePrompt paths state:
+			// the SDK attaches one abort listener per attempt and never removes it, so the caller's own
+			// signal - which a task reuses across requests - would retain a controller for every
+			// completed stream. The bridge is released with the stream loop below rather than with this
+			// call, because the SDK keeps reading the response body after create() resolves, and a stop
+			// must still reach that body. On a create failure there is no body to read, so the catch
+			// releases it.
+			const callerBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
 			let stream
 			try {
 				stream = await this.client.chat.completions.create(
 					requestOptions,
-					this.buildChatRequestConfig(isAzureAiInference, metadata),
+					this.buildRequestConfig(
+						isAzureAiInference,
+						callerBridge.signal,
+						getRequestTimeoutMs(metadata?.timeoutMs),
+					),
 				)
 			} catch (error) {
+				callerBridge.dispose()
 				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 			}
 
@@ -361,6 +372,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// must still see this failure instead of an AbortError from its own later stop.
 				streamError = handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				streamFailed = true
+			} finally {
+				// The stream is drained, broken, or abandoned by now, so nothing is left that can read
+				// the request signal: release the caller's signal here rather than after the buffered
+				// matcher content and the usage record below, which never touch the SDK.
+				callerBridge.dispose()
 			}
 
 			// Usage before the verdict: a stream that recorded usage and then observed the cancellation
@@ -407,15 +423,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
 
-			let response
-			try {
-				response = await this.client.chat.completions.create(
-					requestOptions,
-					this.buildChatRequestConfig(this._isAzureAiInference(modelUrl), metadata),
-				)
-			} catch (error) {
-				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
-			}
+			// Request-local signal for the reason the streaming branch above states. A non-streaming
+			// response is fully read by the time create() resolves, so releasing in the shared route's
+			// finally covers success, failure, and a stop that lands while the response body is in
+			// flight; the content yields after it are guarded by the caller's own signal, not by this one.
+			const response = await this.chatWithBridge(
+				requestOptions,
+				metadata?.abortSignal,
+				this._isAzureAiInference(modelUrl),
+				getRequestTimeoutMs(metadata?.timeoutMs),
+			)
 
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
@@ -626,17 +643,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				})
 				// The SDK clears its own fetch timer once the headers arrive and then reads the body, so the
 				// deadline only stays armed if it is forwarded as this request's signal.
-				const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
+				// Bridged onto a request-local controller for the reason the chat branch below states: the
+				// SDK keeps one abort listener per attempt, so the caller's own signal would retain a
+				// controller for every completed prompt.
+				const callerBridge = bridgeExternalAbortSignal(options?.abortSignal)
+				const requestSignal = mergeAbortSignalAndTimeout(callerBridge.signal, options?.timeoutMs)
 				let response
 				try {
 					const create = this.client.responses.create(
 						{ ...body, stream: false },
-						{
-							...(requestSignal ? { signal: requestSignal } : {}),
-							...(hasUsableTimeout(options?.timeoutMs)
-								? { timeout: toSdkTimeoutMs(options.timeoutMs) }
-								: {}),
-						},
+						this.buildRequestConfig(false, requestSignal, getRequestTimeoutMs(options?.timeoutMs)),
 					)
 					// The SDK sleeps between retries without observing the merged signal: race the call so
 					// a deadline still settles the prompt while a 429 backoff is pending (chat-path parity).
@@ -651,6 +667,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 					}
 					throw error
+				} finally {
+					callerBridge.dispose()
 				}
 				assertResponsesApiSuccess(response)
 				return response.output
@@ -678,25 +696,32 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			requestOptions = this.withExtraBody(requestOptions)
 
 			let response
-			const requestConfig = this.buildCompletePromptRequestConfig(isAzureAiInference, options)
+			// Bridged onto a request-local controller: the SDK attaches one abort listener per attempt
+			// and does not detach it when the call settles, so handing it the caller's own signal would
+			// retain a controller for every completed prompt on a signal that outlives this request. The
+			// bridge is disposed in the finally below, which runs on completion, on failure and when the
+			// abort race settles the call first.
+			const callerBridge = bridgeExternalAbortSignal(options?.abortSignal)
+			const requestSignal = mergeAbortSignalAndTimeout(callerBridge.signal, options?.timeoutMs)
+			const requestConfig = this.buildRequestConfig(
+				isAzureAiInference,
+				requestSignal,
+				getRequestTimeoutMs(options?.timeoutMs),
+			)
 			try {
 				const create = this.client.chat.completions.create(requestOptions, requestConfig)
 				// The SDK sleeps between retries and does not observe the merged signal: race the call so
 				// a deadline still settles the prompt while a 429 backoff is pending.
-				const requestSignal = requestConfig.signal as AbortSignal | undefined
 				response = requestSignal ? await rejectOnAbort(create, requestSignal, this.providerName) : await create
 			} catch (error) {
-				throw handleOpenAIRequestError(
-					error,
-					this.providerName,
-					options?.abortSignal,
-					requestConfig.signal ?? undefined,
-				)
+				throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+			} finally {
+				callerBridge.dispose()
 			}
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
-			throwIfCancelled(this.providerName, options?.abortSignal, requestConfig.signal ?? undefined)
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
@@ -734,43 +759,54 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 	}
 
 	/**
-	 * Builds the per-request OpenAI SDK options for a chat completions create
-	 * (createMessage paths): the Azure AI Inference path when applicable, plus
-	 * the caller's abort signal and the per-request SDK timeout, via
-	 * RequestConfigBuilder adoption.
+	 * Builds the per-request OpenAI SDK options: the Azure AI Inference path for the
+	 * chat completions routes when applicable, plus the request-local signal each route
+	 * issues its request on and, for completePrompt, the per-request SDK timeout. The
+	 * caller's own signal is never handed over: the SDK keeps one abort listener per
+	 * attempt and does not remove it when the call settles, and a task reuses one
+	 * controller across requests. CompletePromptOptions is not ApiHandlerCreateMessage-
+	 * Metadata (required taskId), so the merged abort/timeout signal and the timeout (a
+	 * positive timeoutMs overrides the client-level default) go through setOption here
+	 * too; the builder skips both when the caller supplied neither, which is how the
+	 * routes end up with no per-request options at all.
 	 */
-	private buildChatRequestConfig(
+	private buildRequestConfig(
 		isAzureAiInference: boolean,
-		metadata?: ApiHandlerCreateMessageMetadata,
+		requestSignal?: AbortSignal,
+		requestTimeout?: number,
 	): OpenAI.RequestOptions {
 		return (
 			new RequestConfigBuilder<OpenAiRequestConfig>()
 				.setOption("path", isAzureAiInference ? OPENAI_AZURE_AI_INFERENCE_PATH : undefined)
-				.setAbortSignal(metadata)
-				.setOption("timeout", getRequestTimeoutMs(metadata?.timeoutMs))
+				.setOption("signal", requestSignal)
+				.setOption("timeout", requestTimeout)
 				.build() ?? {}
 		)
 	}
 
 	/**
-	 * Builds the per-request options for completePrompt. CompletePromptOptions
-	 * is not ApiHandlerCreateMessageMetadata (required taskId), so the merged
-	 * abort/timeout signal and the per-request SDK timeout (a positive timeoutMs
-	 * overrides the client-level default) go through setOption instead of
-	 * setAbortSignal.
+	 * Issue a non-streaming chat completions request on a request-local bridge, normalize
+	 * its failures against the caller's signal, and release the bridge whichever path the
+	 * request took: the two non-streaming routes built exactly this wiring, so they share it.
+	 * The bridge, not the caller's signal, is what the SDK receives; see buildRequestConfig.
+	 * The per-request SDK timeout rides along so a caller-owned deadline keeps overriding the
+	 * client default, exactly as both routes did before the bridge.
 	 */
-	private buildCompletePromptRequestConfig(
+	private async chatWithBridge(
+		requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+		callerSignal: AbortSignal | undefined,
 		isAzureAiInference: boolean,
-		options?: CompletePromptOptions,
-	): OpenAI.RequestOptions {
-		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
-		return (
-			new RequestConfigBuilder<OpenAiRequestConfig>()
-				.setOption("path", isAzureAiInference ? OPENAI_AZURE_AI_INFERENCE_PATH : undefined)
-				.setOption("signal", mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs))
-				.setOption("timeout", requestTimeout)
-				.build() ?? {}
-		)
+		requestTimeout?: number,
+	): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+		const callerBridge = bridgeExternalAbortSignal(callerSignal)
+		try {
+			const requestConfig = this.buildRequestConfig(isAzureAiInference, callerBridge.signal, requestTimeout)
+			return await this.client.chat.completions.create(requestOptions, requestConfig)
+		} catch (error) {
+			throw handleOpenAIRequestError(error, this.providerName, callerSignal)
+		} finally {
+			callerBridge.dispose()
+		}
 	}
 
 	private async *handleO3FamilyMessage(
@@ -813,13 +849,23 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
 
+			// Bridged onto a request-local controller for the reason the chat routes in
+			// createMessage state. Released with the stream below, not with this call: the SDK keeps
+			// reading the body after create() resolves, so a stop has to keep reaching the stream until
+			// it is drained, broken, or abandoned.
+			const callerBridge = bridgeExternalAbortSignal(metadata?.abortSignal)
 			let stream
 			try {
 				stream = await this.client.chat.completions.create(
 					requestOptions,
-					this.buildChatRequestConfig(methodIsAzureAiInference, metadata),
+					this.buildRequestConfig(
+						methodIsAzureAiInference,
+						callerBridge.signal,
+						getRequestTimeoutMs(metadata?.timeoutMs),
+					),
 				)
 			} catch (error) {
+				callerBridge.dispose()
 				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 			}
 
@@ -829,6 +875,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// The creation-site catch does not cover errors raised by the async
 				// iterator itself (e.g. a mid-stream abort); normalize them the same way.
 				throw handleOpenAIRequestError(error, this.providerName, signal)
+			} finally {
+				callerBridge.dispose()
 			}
 
 			// Post-loop abort defense: a signal that aborted while the loop was running
@@ -859,15 +907,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			this.addMaxTokensIfNeeded(requestOptions, modelInfo)
 			requestOptions = this.withExtraBody(requestOptions)
 
-			let response
-			try {
-				response = await this.client.chat.completions.create(
-					requestOptions,
-					this.buildChatRequestConfig(methodIsAzureAiInference, metadata),
-				)
-			} catch (error) {
-				throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
-			}
+			// Request-local signal for the reason the streaming branch above states, released in the
+			// finally because a non-streaming response is fully read when create() resolves.
+			const response = await this.chatWithBridge(
+				requestOptions,
+				metadata?.abortSignal,
+				methodIsAzureAiInference,
+				getRequestTimeoutMs(metadata?.timeoutMs),
+			)
 
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
