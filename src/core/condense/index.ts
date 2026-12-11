@@ -18,6 +18,49 @@ const TOOL_RESULT_TEXT_PREFIX = "[Tool Result"
 
 const MIN_TRIMMED_TOOL_RESULT_CHARS = 2000
 
+/**
+ * Consume an async iterable only until `signal` aborts. Many providers
+ * (notably the OpenAI-compatible base handler) never forward
+ * `metadata.abortSignal` into their SDK call, so a cancelled summarization
+ * would otherwise run to completion — streaming for many seconds — before the
+ * caller could discard its result. Racing each `next()` against the signal
+ * makes the wait end as soon as the user cancels, provider-independent.
+ */
+async function* takeUntilAbort<T>(source: AsyncIterable<T>, signal?: AbortSignal): AsyncGenerator<T> {
+	if (!signal) {
+		yield* source
+		return
+	}
+	const iterator = source[Symbol.asyncIterator]()
+	try {
+		for (;;) {
+			if (signal.aborted) {
+				return
+			}
+			let onAbort!: () => void
+			const abortRace = new Promise<"aborted">((resolve) => {
+				onAbort = () => resolve("aborted")
+				signal.addEventListener("abort", onAbort, { once: true })
+			})
+			try {
+				const result = await Promise.race([iterator.next(), abortRace])
+				if (result === "aborted") {
+					return
+				}
+				if (result.done) {
+					return
+				}
+				yield result.value
+			} finally {
+				signal.removeEventListener("abort", onAbort)
+			}
+		}
+	} finally {
+		// Close the generator the provider handed us so its own cleanup runs.
+		void iterator.return?.()
+	}
+}
+
 function trimMiddle(text: string, maxChars: number): string {
 	if (text.length <= maxChars) {
 		return text
@@ -311,6 +354,12 @@ export type SummarizeConversationOptions = {
 	filesReadByRoo?: string[]
 	cwd?: string
 	rooIgnoreController?: RooIgnoreController
+	/**
+	 * Abandon the summary as soon as the user cancels: many providers do not
+	 * forward `metadata.abortSignal` into their SDK call, so without this the
+	 * stream would run to completion before the caller could discard it.
+	 */
+	abortSignal?: AbortSignal
 }
 
 /**
@@ -344,6 +393,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 		filesReadByRoo,
 		cwd,
 		rooIgnoreController,
+		abortSignal,
 	} = options
 	TelemetryService.instance.captureContextCondensed(
 		taskId,
@@ -413,7 +463,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 	let cost = 0
 
 	try {
-		const stream = apiHandler.createMessage(promptToUse, requestMessages, metadata)
+		const stream = takeUntilAbort(apiHandler.createMessage(promptToUse, requestMessages, metadata), abortSignal)
 
 		for await (const chunk of stream) {
 			if (chunk.type === "text") {
@@ -463,6 +513,12 @@ export async function summarizeConversation(options: SummarizeConversationOption
 			error: t("common:errors.condense_api_failed", { message: errorMessage }),
 			errorDetails,
 		}
+	}
+
+	// A cancel that landed mid-stream leaves a partial summary: discard it so a
+	// caller without its own abort check cannot commit half a summary.
+	if (abortSignal?.aborted) {
+		return { ...response, cost, error: t("common:errors.condense_failed") }
 	}
 
 	summary = summary.trim()

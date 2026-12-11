@@ -5508,11 +5508,29 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})()
 	}
 
-	private getCurrentProfileId(state: any): string {
-		return (
-			state?.listApiConfigMeta?.find((profile: any) => profile.name === state?.currentApiConfigName)?.id ??
-			"default"
-		)
+	/**
+	 * Resolve the profile id for this task's own provider profile. Delegated or
+	 * reopened tasks keep a task-local profile that may differ from the
+	 * provider's current profile, so profile-scoped overrides must follow the
+	 * profile actually in use. When the task's saved profile no longer exists
+	 * (it was deleted), fall back to the provider's current profile before
+	 * "default", so overrides follow the profile in use rather than an
+	 * unrelated "default" profile entry.
+	 */
+	private async getTaskProfileId(
+		state:
+			| {
+					currentApiConfigName?: string
+					listApiConfigMeta?: Array<{ id: string; name: string }>
+			  }
+			| undefined,
+	): Promise<string> {
+		const apiConfigName = (await this.getTaskApiConfigName()) ?? state?.currentApiConfigName
+		const findId = (name?: string) =>
+			name === undefined ? undefined : state?.listApiConfigMeta?.find((profile) => profile.name === name)?.id
+		// The task's own name first, then the provider's current name (covers a
+		// deleted task profile), then "default".
+		return findId(apiConfigName) ?? findId(state?.currentApiConfigName) ?? "default"
 	}
 
 	/**
@@ -5653,8 +5671,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
 		const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
 
-		// Get the current profile ID using the helper method
-		const currentProfileId = this.getCurrentProfileId(state)
+		// Profile overrides follow the task's own provider profile: a delegated
+		// child or reopened task may condense under a different profile than the
+		// provider's current selection.
+		const currentProfileId = await this.getTaskProfileId(state)
 
 		// Log the context window error for debugging
 		console.warn(
@@ -5766,17 +5786,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private async maybeWaitForProviderRateLimit(retryAttempt: number): Promise<void> {
 		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
-
-		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
-		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+		const rateLimitDelay = Math.ceil(Math.min(rateLimitSeconds, this.rateLimitWindowWaitMs() / 1000))
+		if (rateLimitDelay <= 0) {
 			return
 		}
-
-		const now = performance.now()
-		const timeSinceLastRequest = now - lastRequestTime
-		const rateLimitDelay = Math.ceil(
-			Math.min(rateLimitSeconds, Math.max(0, rateLimitSeconds * 1000 - timeSinceLastRequest) / 1000),
-		)
 
 		// Only show the countdown UX on the first attempt. Retry flows have their own delay messaging.
 		if (rateLimitDelay > 0 && retryAttempt === 0) {
@@ -5789,6 +5802,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Finalize the partial message so the UI doesn't keep rendering an in-progress spinner.
 			await this.say("api_req_rate_limit_wait", undefined, undefined, false)
 		}
+	}
+
+	/**
+	 * Milliseconds remaining in the provider rate-limit window since the last
+	 * recorded request: 0 when no limit is configured, no request has been
+	 * recorded yet, or the window already elapsed. The single source of the
+	 * window math shared by the interactive request loop and any condense path
+	 * that obeys the same limit.
+	 */
+	private rateLimitWindowWaitMs(): number {
+		const rateLimitSeconds = this.apiConfiguration?.rateLimitSeconds ?? 0
+		const lastRequestTime = this.rateLimitClock.getLastRequestTime()
+		if (rateLimitSeconds <= 0 || !lastRequestTime) {
+			return 0
+		}
+		return Math.max(0, rateLimitSeconds * 1000 - (performance.now() - lastRequestTime))
 	}
 
 	public async *attemptApiRequest(
@@ -5900,8 +5929,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
 			const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
 
-			// Get the current profile ID using the helper method
-			const currentProfileId = this.getCurrentProfileId(state)
+			// Profile overrides follow the task's own provider profile: a delegated
+			// child or reopened task may use a different profile than the provider's
+			// current selection.
+			const currentProfileId = await this.getTaskProfileId(state)
 			// Check if context management will likely run (threshold check)
 			// This allows us to show an in-progress indicator to the user
 			// We use the centralized willManageContext helper to avoid duplicating threshold logic
