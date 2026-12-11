@@ -3233,6 +3233,7 @@ export class ClineProvider
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
 			"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName,
 			listApiConfigMeta,
 			pinnedApiConfigs,
@@ -3362,6 +3363,7 @@ export class ClineProvider
 			mcpDynamicLoadThreshold,
 			mcpDynamicLoadInitialK,
 			mcpDynamicLoadSearchTurns,
+			mcpDynamicLoadSearchK,
 		)
 
 		return {
@@ -3429,6 +3431,7 @@ export class ClineProvider
 			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
 			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoad.searchK,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
@@ -3674,6 +3677,7 @@ export class ClineProvider
 			stateValues["mcp.dynamicLoad.threshold"],
 			stateValues["mcp.dynamicLoad.initialK"],
 			stateValues["mcp.dynamicLoad.searchTurns"],
+			stateValues["mcp.dynamicLoad.searchK"],
 		)
 
 		// Return the same structure as before.
@@ -3746,6 +3750,7 @@ export class ClineProvider
 			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
 			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoad.searchK,
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],

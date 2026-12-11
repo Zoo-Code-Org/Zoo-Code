@@ -38,6 +38,7 @@ import { newTaskTool } from "../tools/NewTaskTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
+import { mcpLoadTool } from "../tools/McpLoadTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
 import { isValidToolName, validateToolUse } from "../tools/validateToolUse"
@@ -59,6 +60,10 @@ export function toTelemetryToolName(
 ): ToolName {
 	if (isCustomTool) {
 		return "custom_tool"
+	}
+
+	if (toolName === "mcp_load") {
+		return toolName
 	}
 
 	if (toolName.startsWith("mcp_")) {
@@ -528,6 +533,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return `[${block.name} for '${block.params.server_name}']`
 					case "access_mcp_resource":
 						return `[${block.name} for '${block.params.server_name}']`
+					case "mcp_load":
+						return `[${block.name} for '${block.params.query}']`
 					case "ask_followup_question":
 						return `[${block.name} for '${block.params.question}']`
 					case "attempt_completion":
@@ -1023,6 +1030,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "access_mcp_resource":
 					await accessMcpResourceTool.handle(cline, block as ToolUse<"access_mcp_resource">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "mcp_load":
+					await mcpLoadTool.handle(cline, block as ToolUse<"mcp_load">, {
 						askApproval,
 						handleError,
 						pushToolResult,

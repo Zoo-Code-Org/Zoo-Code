@@ -120,17 +120,34 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		modelInfo,
 	}
 
+	// Resolve mode config to get allowedMcpServers for MCP server filtering.
+	const modeConfig = getModeBySlug(mode ?? defaultModeSlug, customModes)
+	const allowedMcpServers = modeConfig?.allowedMcpServers
+
+	// Filter MCP tools based on mode restrictions and the effective tool policy:
+	// the same disabledTools/modelInfo the native filter consumes also gate the
+	// dynamic mcp--* declarations, which all represent use_mcp_tool.
+	const mcpTools = getMcpServerTools(mcpHub, allowedMcpServers)
+	let filteredMcpTools = filterMcpToolsForMode(mcpTools, mode, customModes, experiments, {
+		disabledTools,
+		modelInfo,
+	})
+	const { threshold, initialK, searchTurns } = resolveMcpDynamicLoadSettings(
+		options.mcpDynamicLoadThreshold,
+		options.mcpDynamicLoadInitialK,
+		options.mcpDynamicLoadSearchTurns,
+	)
+	const totalScoped = filteredMcpTools.length
+	const gated = options.task !== undefined && searchTurns > 0 && totalScoped > threshold
+
 	// Check if the model supports images for read_file tool description.
 	const supportsImages = modelInfo?.supportsImages ?? false
 
 	// Build native tools with dynamic read_file tool based on settings.
 	const nativeTools = getNativeTools({
 		supportsImages,
+		mcpLoad: gated,
 	})
-
-	// Resolve mode config to get allowedMcpServers for MCP server filtering.
-	const modeConfig = getModeBySlug(mode ?? defaultModeSlug, customModes)
-	const allowedMcpServers = modeConfig?.allowedMcpServers
 
 	// Filter native tools based on mode restrictions. The allowlist is forwarded so the
 	// access_mcp_resource availability check only considers resources from allowed servers;
@@ -146,22 +163,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		allowedMcpServers,
 	)
 
-	// Filter MCP tools based on mode restrictions and the effective tool policy:
-	// the same disabledTools/modelInfo the native filter consumes also gate the
-	// dynamic mcp--* declarations, which all represent use_mcp_tool.
-	const mcpTools = getMcpServerTools(mcpHub, allowedMcpServers)
-	let filteredMcpTools = filterMcpToolsForMode(mcpTools, mode, customModes, experiments, {
-		disabledTools,
-		modelInfo,
-	})
 	let advertisedMcpTools = mcpTools
-	const { threshold, initialK, searchTurns } = resolveMcpDynamicLoadSettings(
-		options.mcpDynamicLoadThreshold,
-		options.mcpDynamicLoadInitialK,
-		options.mcpDynamicLoadSearchTurns,
-	)
-	const totalScoped = filteredMcpTools.length
-	const gated = options.task !== undefined && searchTurns > 0 && totalScoped > threshold
 	if (options.task && gated) {
 		const scopedNames = new Set(filteredMcpTools.map(getToolName))
 		const scopedTools = getMcpToolCatalog(mcpHub, allowedMcpServers)
@@ -176,7 +178,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		advertisedMcpTools = inAttachOrder(mcpTools, attached)
 	}
 	const partial = gated && filteredMcpTools.length < totalScoped
-	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null)
+	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null, gated)
 
 	// Add custom tools if they are available and the experiment is enabled.
 	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []

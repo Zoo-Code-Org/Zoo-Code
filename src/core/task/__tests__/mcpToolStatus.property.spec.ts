@@ -2,13 +2,16 @@
 import type { McpToolStatus } from "@roo-code/types"
 import { McpToolStatusTracker } from "../mcpToolStatus"
 
-const results: (McpToolStatus | null)[] = [
-	null,
-	{ attachedToolNames: ["mcp--s--a"], totalScoped: 60 },
-	{ attachedToolNames: ["mcp--s--b"], totalScoped: 60 },
+type Result = { status: McpToolStatus | null; gated: boolean }
+
+const results: Result[] = [
+	{ status: null, gated: false },
+	{ status: null, gated: true },
+	{ status: { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }, gated: true },
+	{ status: { attachedToolNames: ["mcp--s--b"], totalScoped: 60 }, gated: true },
 ]
 
-type Step = { kind: "begin" } | { kind: "finish"; build: number; result: McpToolStatus | null }
+type Step = { kind: "begin" } | { kind: "finish"; build: number; result: Result }
 
 /** Every interleaving of three builds, with each possible result. */
 function* schedules(steps: Step[] = [], started = 0, pending: number[] = []): Generator<Step[]> {
@@ -31,21 +34,23 @@ describe("McpToolStatusTracker", () => {
 		for (const schedule of schedules()) {
 			let published: McpToolStatus | null = null
 			const tracker: McpToolStatusTracker = new McpToolStatusTracker(() => (published = tracker.value))
-			const reports: ((status: McpToolStatus | null) => void)[] = []
-			const finished = new Map<number, McpToolStatus | null>()
+			const reports: ((status: McpToolStatus | null, gated: boolean) => void)[] = []
+			const finished = new Map<number, Result>()
 			for (const step of schedule) {
 				if (step.kind === "begin") {
 					reports.push(tracker.begin())
 				} else {
-					const before = tracker.value
-					reports[step.build](step.result)
+					const before = { status: tracker.value, gated: tracker.gated }
+					reports[step.build](step.result.status, step.result.gated)
 					finished.set(step.build, step.result)
 					// ObsoleteIgnored: it holds while the newest build is pending too.
-					if (step.build !== reports.length - 1) expect(tracker.value).toBe(before)
+					if (step.build !== reports.length - 1)
+						expect({ status: tracker.value, gated: tracker.gated }).toEqual(before)
 				}
 				// LatestWins: it holds from the end of the newest build until the next build starts.
 				const newest = reports.length - 1
-				if (finished.has(newest)) expect(tracker.value).toEqual(finished.get(newest))
+				if (finished.has(newest))
+					expect({ status: tracker.value, gated: tracker.gated }).toEqual(finished.get(newest))
 				expect(published).toEqual(tracker.value)
 			}
 			checked++
