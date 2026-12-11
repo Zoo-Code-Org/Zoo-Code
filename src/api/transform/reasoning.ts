@@ -64,6 +64,14 @@ export const ADAPTIVE_OUTPUT_CONFIG_EFFORTS: readonly ReasoningEffortExtended[] 
  * so this states what a caller gets rather than claiming providers already
  * apply an override. The override is transient (next request only) and is never
  * persisted to settings.
+ *
+ * The returned value is a pre-gating value. This function reads no capability
+ * flag and no setting. A caller must still apply `shouldUseReasoningBudget` and
+ * `shouldUseReasoningEffort` from `src/shared/api.ts`, and a provider may still
+ * clamp an unsupported effort to the model default. `shouldUseReasoningEffort`
+ * returns false when the selected effort is "disable", so an override that wins
+ * over a "disable" setting changes a request only where the caller consults
+ * this function.
  * @internal Exported for focused implementation tests.
  */
 export const resolveEffectiveReasoningEffort = ({

@@ -1,5 +1,8 @@
 // npx vitest run src/api/transform/__tests__/dte-effective-reasoning-effort.spec.ts
 
+import { type ModelInfo } from "@roo-code/types"
+
+import { getModelParams } from "../model-params"
 import { ADAPTIVE_OUTPUT_CONFIG_EFFORTS, resolveEffectiveReasoningEffort } from "../reasoning"
 
 describe("resolveEffectiveReasoningEffort per-request precedence", () => {
@@ -54,5 +57,26 @@ describe("resolveEffectiveReasoningEffort per-request precedence", () => {
 
 	it("exposes exactly the in-range adaptive envelope efforts", () => {
 		expect([...ADAPTIVE_OUTPUT_CONFIG_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"])
+	})
+
+	it("stays aligned with the precedence site that request builders use", () => {
+		// `getModelParams` resolves the effort for every request that goes through
+		// the model-params path. This pins the two resolutions to the same value, so
+		// a change to that site fails here instead of drifting silently.
+		const model: ModelInfo = {
+			contextWindow: 16000,
+			supportsPromptCache: true,
+			supportsReasoningEffort: true,
+			reasoningEffort: "medium",
+		}
+		const options = { format: "openai" as const, modelId: "test", defaultTemperature: 0, model }
+
+		const fromSettings = getModelParams({ ...options, settings: { reasoningEffort: "high" } })
+		expect(fromSettings.reasoningEffort).toBe(
+			resolveEffectiveReasoningEffort({ settingsReasoningEffort: "high", modelDefaultEffort: "medium" }),
+		)
+
+		const fromModelDefault = getModelParams({ ...options, settings: {} })
+		expect(fromModelDefault.reasoningEffort).toBe(resolveEffectiveReasoningEffort({ modelDefaultEffort: "medium" }))
 	})
 })

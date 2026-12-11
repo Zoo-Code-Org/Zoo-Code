@@ -131,10 +131,11 @@ export interface ApiHandlerCreateMessageMetadata {
 	abortSignal?: AbortSignal
 	/**
 	 * Per-request thinking effort override, carried in request metadata.
-	 * When defined, takes precedence over the settings-derived `reasoningEffort`
-	 * wherever the effective effort is resolved (see `resolveEffectiveReasoningEffort`).
-	 * Task-scoped and transient: it applies to this request only (the next request
-	 * after being set — no mid-stream effect) and is never persisted to settings.
+	 * A caller that resolves an effective effort reads this field through
+	 * `resolveEffectiveReasoningEffort`, where it outranks the settings-derived
+	 * `reasoningEffort`. No caller reads it in this change yet.
+	 * Task-scoped and transient: it applies to the request that carries it and is
+	 * never persisted to settings.
 	 */
 	reasoningEffort?: ReasoningEffortExtended
 }
