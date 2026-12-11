@@ -185,6 +185,8 @@ export interface ExtensionMessage {
 	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
+	/** Echoes `values.requestId` of the `requestLmStudioModels` message this reply answers. */
+	lmStudioRequestId?: number
 	vsCodeLmModels?: {
 		vendor?: string
 		family?: string
