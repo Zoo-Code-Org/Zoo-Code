@@ -19,6 +19,38 @@ export { assertValidTransition, type HistoryItemStatus } from "./taskLifecycle"
 export { DeltaRejectedError } from "./taskStoreConcurrency"
 
 /**
+ * A per-host marker that a live task session owns a task. The file lives in
+ * `<tasks>/_sessions/<taskId>.json` so other extension hosts sharing the same
+ * storage can read it during startup reconciliation (#2918). Liveness is the
+ * writing process: a claim from a dead pid reads as absent, so a crash
+ * self-heals without a heartbeat.
+ */
+interface SessionClaim {
+	version: 1
+	taskId: string
+	instanceId: string
+	pid: number
+	ts: number
+}
+
+/**
+ * True when the process behind `pid` can still be signalled. A pid of 0 or
+ * less never reads as alive. EPERM counts as alive because the process
+ * exists but may deny the signal.
+ */
+export function isProcessAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) {
+		return false
+	}
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch (error) {
+		return getErrorCode(error) === "EPERM"
+	}
+}
+
+/**
  * Build a `safeWriteJson` merge callback that applies only `delta` to the
  * current disk state, preserving fields written by another process.
  */
@@ -102,6 +134,15 @@ export class TaskHistoryStore {
 	/** Periodic reconciliation interval in milliseconds. */
 	private static readonly RECONCILE_INTERVAL_MS = 5 * 60 * 1000
 
+	/** Session claim files live under this reserved tasks subdirectory. */
+	private static readonly SESSIONS_DIR_NAME = "_sessions"
+
+	/** Identifies this store instance in session claims. */
+	private readonly hostInstanceId = crypto.randomUUID()
+
+	/** Task IDs whose session claim this store currently holds. */
+	private heldSessionClaims = new Set<string>()
+
 	constructor(globalStoragePath: string, options?: TaskHistoryStoreOptions) {
 		this.globalStoragePath = globalStoragePath
 		this.onWrite = options?.onWrite
@@ -163,6 +204,10 @@ export class TaskHistoryStore {
 			this.fsWatcher.close()
 			this.fsWatcher = null
 		}
+
+		// Best-effort claim release. A missed release self-heals: the owning
+		// host pid dies with the window, so the claim reads as dead.
+		void this.releaseAllSessionClaims().catch(() => {})
 	}
 
 	// ────────────────────────────── Reads ──────────────────────────────
@@ -434,7 +479,9 @@ export class TaskHistoryStore {
 	 *
 	 * A parent awaiting an `interrupted` or `delegated` child is left as-is — the child is
 	 * resumable. An `active` child is treated as orphaned during startup recovery because
-	 * no live task session exists to own it.
+	 * no live task session exists to own it — unless the child still holds a live session
+	 * claim from an extension host running it right now (#2918); then every repair is
+	 * skipped and the pair is left untouched.
 	 */
 	private async reconcileDelegationState(persistedActiveIds: ReadonlySet<string>): Promise<void> {
 		return this.withLock(() => this.reconcileDelegationStateCore(persistedActiveIds))
@@ -480,6 +527,17 @@ export class TaskHistoryStore {
 					}
 
 					const child = byId.get(item.awaitingChildId)
+
+					// A live session claim means an extension host still owns a
+					// running session for this child (#2918). Every repair below
+					// would destroy that live handoff, so leave the pair as-is
+					// this pass. A dead or missing claim keeps the repair path.
+					if (await this.hasLiveSessionClaim(item.awaitingChildId)) {
+						console.warn(
+							`[TaskHistoryStore] Left delegation of task ${item.id} intact: child ${item.awaitingChildId} has a live session claim`,
+						)
+						continue
+					}
 
 					if (!child) {
 						await this.upsertCore(
@@ -777,6 +835,101 @@ export class TaskHistoryStore {
 	private async getDelegationRepairIntentPath(): Promise<string> {
 		const tasksDir = await this.getTasksDir()
 		return path.join(tasksDir, GlobalFileNames.delegationRepairIntent)
+	}
+
+	// ────────────────────────────── Session claims ──────────────────────────────
+
+	/**
+	 * Record that a live task session in this host owns `taskId` (#2918).
+	 * Other extension hosts read this marker during startup reconciliation
+	 * and leave the delegation pair alone while the claim reads as live.
+	 * Best-effort: a failed write only weakens the guard for this session.
+	 */
+	async acquireSessionClaim(taskId: string): Promise<void> {
+		if (!this.isSafeTaskId(taskId)) {
+			return
+		}
+		try {
+			const sessionsDir = await this.getSessionsDir()
+			await fs.mkdir(sessionsDir, { recursive: true })
+			const claim: SessionClaim = {
+				version: 1,
+				taskId,
+				instanceId: this.hostInstanceId,
+				pid: process.pid,
+				ts: Date.now(),
+			}
+			await safeWriteJson(await this.getSessionClaimPath(taskId), claim)
+			this.heldSessionClaims.add(taskId)
+		} catch (error) {
+			console.warn(`[TaskHistoryStore] Failed to write session claim for task ${taskId}:`, error)
+		}
+	}
+
+	/**
+	 * Remove this host's session claim for `taskId`. Best-effort: the file
+	 * may already be gone, and a dead pid reads as no live session anyway.
+	 */
+	async releaseSessionClaim(taskId: string): Promise<void> {
+		this.heldSessionClaims.delete(taskId)
+		if (!this.isSafeTaskId(taskId)) {
+			return
+		}
+		try {
+			const claimPath = await this.getSessionClaimPath(taskId)
+			// A missing sessions directory cannot hold a claim file. Skip the
+			// locked delete instead of paying the lock-retry cost for ENOENT.
+			const sessionsDirStat = await fs.stat(path.dirname(claimPath)).catch(() => null)
+			if (!sessionsDirStat) {
+				return
+			}
+			await deleteJsonFile(claimPath)
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT") {
+				console.warn(`[TaskHistoryStore] Failed to remove session claim for task ${taskId}:`, error)
+			}
+		}
+	}
+
+	private async releaseAllSessionClaims(): Promise<void> {
+		for (const taskId of Array.from(this.heldSessionClaims)) {
+			await this.releaseSessionClaim(taskId)
+		}
+	}
+
+	/**
+	 * True when a session claim for `taskId` exists and its owning process
+	 * still runs. A missing, malformed, or dead-pid claim reads as not live,
+	 * so startup reconciliation keeps its crash-repair path.
+	 */
+	private async hasLiveSessionClaim(taskId: string): Promise<boolean> {
+		if (!this.isSafeTaskId(taskId)) {
+			return false
+		}
+		let raw: string
+		try {
+			raw = await fs.readFile(await this.getSessionClaimPath(taskId), "utf8")
+		} catch {
+			return false
+		}
+		try {
+			const parsed = JSON.parse(raw) as SessionClaim
+			if (parsed?.version !== 1 || parsed.taskId !== taskId) {
+				return false
+			}
+			return isProcessAlive(parsed.pid)
+		} catch {
+			return false
+		}
+	}
+
+	private async getSessionsDir(): Promise<string> {
+		const tasksDir = await this.getTasksDir()
+		return path.join(tasksDir, TaskHistoryStore.SESSIONS_DIR_NAME)
+	}
+
+	private async getSessionClaimPath(taskId: string): Promise<string> {
+		return path.join(await this.getSessionsDir(), `${taskId}.json`)
 	}
 
 	// ────────────────────────────── Cache invalidation ──────────────────────────────

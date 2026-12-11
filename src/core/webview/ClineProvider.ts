@@ -704,6 +704,11 @@ export class ClineProvider
 		this.taskRegistry.push(task)
 		task.emit(RooCodeEventName.TaskFocused)
 
+		// Claim the task session in shared storage (#2918). A second window's
+		// startup reconciliation reads the claim and leaves the delegation of
+		// a task this host runs live alone.
+		await this.taskHistoryStore.acquireSessionClaim(task.taskId)
+
 		// Perform special setup provider specific tasks.
 		await this.performPreparationTasks(task)
 
@@ -750,6 +755,12 @@ export class ClineProvider
 		if (task) {
 			task.emit(RooCodeEventName.TaskUnfocused)
 
+			// Release the session claim before the abort completes so the
+			// shared store stops advertising this host as the session owner
+			// (#2918). Awaited: a later acquire for the same task id (parent
+			// reopen) must not be undone by a stale release.
+			await this.taskHistoryStore.releaseSessionClaim(task.taskId)
+
 			try {
 				// Abort the running task and set isAbandoned to true so
 				// all running promises will exit as well.
@@ -785,6 +796,8 @@ export class ClineProvider
 
 		this.taskRegistry.remove(task.taskId)
 		task.emit(RooCodeEventName.TaskUnfocused)
+
+		await this.taskHistoryStore.releaseSessionClaim(task.taskId)
 
 		removeTaskEventListeners(this.taskEventListeners, task)
 
