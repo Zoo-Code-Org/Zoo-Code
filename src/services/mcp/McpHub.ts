@@ -6,7 +6,7 @@ import * as vscode from "vscode"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import ReconnectingEventSource from "reconnecting-eventsource"
 import {
 	CallToolResultSchema,
@@ -189,6 +189,9 @@ export class McpHub {
 	private providerRef: WeakRef<ClineProvider>
 	private disposables: vscode.Disposable[] = []
 	private settingsWatcher?: vscode.FileSystemWatcher
+	// File watchers are keyed by `${name}:${source}`: a project and a global
+	// server can share a name, and a source-scoped teardown must not close
+	// the other source's watchers.
 	private fileWatchers: Map<string, FSWatcher[]> = new Map()
 	private projectMcpWatcher?: vscode.FileSystemWatcher
 	private isDisposed: boolean = false
@@ -202,6 +205,7 @@ export class McpHub {
 	private initializationPromise: Promise<void>
 	private secretStorage?: SecretStorageService
 	private reauthPromises: Map<string, Promise<void>> = new Map()
+	private sessionRecoveryPromises: Map<string, Promise<void>> = new Map()
 	private _oauthWatchers: Map<string, { unsubscribe: () => void; abortHandle: NodeJS.Timeout }> = new Map()
 
 	constructor(provider: ClineProvider, secretStorage?: SecretStorageService) {
@@ -722,6 +726,10 @@ export class McpHub {
 	): Promise<void> {
 		// Remove existing connection if it exists with the same source
 		await this.deleteConnection(name, source)
+		// Identity of the entry this attempt creates; hoisted so the failure
+		// catch below can only mark failure state on the attempt's own entry,
+		// never a concurrent settings-refresh replacement under the same name.
+		let attemptConnection: ConnectedMcpConnection | undefined
 
 		// Register the sanitized name for O(1) lookup
 		const sanitizedName = sanitizeMcpName(name)
@@ -729,6 +737,11 @@ export class McpHub {
 
 		// Check if MCP is globally enabled
 		const mcpEnabled = await this.isMcpEnabled()
+		// Disposal may complete while the enablement read is awaited. A hub
+		// that is gone must not get a placeholder entry back.
+		if (this.isDisposed) {
+			return
+		}
 		if (!mcpEnabled) {
 			// Still create a connection object to track the server, but don't actually connect
 			const connection = this.createPlaceholderConnection(name, config, source, DisableReason.MCP_DISABLED)
@@ -888,6 +901,15 @@ export class McpHub {
 					requestInit: { headers: configInjected.headers },
 				})
 
+				// Disposal raced the registration: close the fresh transport and
+				// client so nothing outlives the hub, and register nothing.
+				if (this.isDisposed) {
+					await transport.close()
+					await client.close()
+					await authProvider.close()
+					return
+				}
+
 				// Set up Streamable HTTP specific error handling
 				transport.onerror = async (error) => {
 					console.error(`Transport error for "${name}" (streamable-http):`, error)
@@ -1021,6 +1043,7 @@ export class McpHub {
 				authProvider: streamableHttpAuthProvider,
 			}
 			this.connections.push(connection)
+			attemptConnection = connection
 			pendingAuthProvider = undefined
 
 			// Connect (this will automatically start the transport)
@@ -1077,11 +1100,15 @@ export class McpHub {
 			connection.server.resourceTemplates = await this.fetchResourceTemplatesList(name, source)
 		} catch (error) {
 			await pendingAuthProvider?.close()
-			// Update status with error
-			const connection = this.findConnection(name, source)
-			if (connection) {
-				connection.server.status = "disconnected"
-				this.appendErrorMessage(connection, error instanceof Error ? error.message : `${error}`)
+			// Update status with error, but only on the entry this attempt
+			// created. A settings refresh may have replaced the entry under
+			// the same name+source while connect was in flight; its healthy
+			// replacement must not be marked disconnected. attemptConnection
+			// is undefined when the failure happened before the entry was
+			// pushed (the stale entry is already deleted; nothing to mark).
+			if (attemptConnection && this.findConnection(name, source) === attemptConnection) {
+				attemptConnection.server.status = "disconnected"
+				this.appendErrorMessage(attemptConnection, error instanceof Error ? error.message : `${error}`)
 			}
 			throw error
 		}
@@ -1455,7 +1482,11 @@ export class McpHub {
 	private findConnection(serverName: string, source?: "global" | "project"): McpConnection | undefined {
 		// If source is specified, only find servers with that source
 		if (source !== undefined) {
-			return this.connections.find((conn) => conn.server.name === serverName && conn.server.source === source)
+			// An absent server.source is a global server (see the fallback
+			// below), so an explicit "global" lookup must match it too.
+			return this.connections.find(
+				(conn) => conn.server.name === serverName && (conn.server.source || "global") === source,
+			)
 		}
 
 		// If no source is specified, first look for project servers, then global servers
@@ -1605,8 +1636,9 @@ export class McpHub {
 			this._oauthWatchers.delete(watcherKey)
 		}
 
-		// Clean up file watchers for this server
-		this.removeFileWatchersForServer(name)
+		// Clean up file watchers for this server, scoped to the source when one
+		// is given; both sources when it is not.
+		this.removeFileWatchersForServer(name, source)
 
 		// If source is provided, only delete connections from that source
 		const connections = source
@@ -1714,12 +1746,13 @@ export class McpHub {
 		config: z.infer<typeof ServerConfigSchema>,
 		source: "global" | "project" = "global",
 	) {
-		// Initialize an empty array for this server if it doesn't exist
-		if (!this.fileWatchers.has(name)) {
-			this.fileWatchers.set(name, [])
+		// Initialize an empty array for this server+source if it doesn't exist
+		const watcherKey = `${name}:${source}`
+		if (!this.fileWatchers.has(watcherKey)) {
+			this.fileWatchers.set(watcherKey, [])
 		}
 
-		const watchers = this.fileWatchers.get(name) || []
+		const watchers = this.fileWatchers.get(watcherKey) || []
 
 		// Only stdio type has args
 		if (config.type === "stdio") {
@@ -1765,9 +1798,9 @@ export class McpHub {
 				watchers.push(indexJsWatcher)
 			}
 
-			// Update the fileWatchers map with all watchers for this server
+			// Update the fileWatchers map with all watchers for this server+source
 			if (watchers.length > 0) {
-				this.fileWatchers.set(name, watchers)
+				this.fileWatchers.set(watcherKey, watchers)
 			}
 		}
 	}
@@ -1777,11 +1810,16 @@ export class McpHub {
 		this.fileWatchers.clear()
 	}
 
-	private removeFileWatchersForServer(serverName: string) {
-		const watchers = this.fileWatchers.get(serverName)
-		if (watchers) {
-			watchers.forEach((watcher) => watcher.close())
-			this.fileWatchers.delete(serverName)
+	private removeFileWatchersForServer(serverName: string, source?: "global" | "project") {
+		// A source-scoped removal closes only that source's watchers; an
+		// unscoped removal tears down both sources of the server.
+		const keys = source ? [`${serverName}:${source}`] : [`${serverName}:global`, `${serverName}:project`]
+		for (const key of keys) {
+			const watchers = this.fileWatchers.get(key)
+			if (watchers) {
+				watchers.forEach((watcher) => watcher.close())
+				this.fileWatchers.delete(key)
+			}
 		}
 	}
 
@@ -1981,7 +2019,7 @@ export class McpHub {
 					// If disabling a connected server, disconnect it
 					if (disabled && connection.server.status === "connected") {
 						// Clean up file watchers when disabling
-						this.removeFileWatchersForServer(serverName)
+						this.removeFileWatchersForServer(serverName, serverSource)
 						await this.deleteConnection(serverName, serverSource)
 						// Re-add as a disabled connection
 						// Re-read config from file to get updated disabled state
@@ -2283,6 +2321,13 @@ export class McpHub {
 			timeout = 60 * 1000
 		}
 
+		// The session id this POST carries. The SDK stores a 404 response's
+		// Mcp-Session-Id before it checks the response status, so the
+		// post-error transport id cannot tell a sessioned 404 from a
+		// stateless one.
+		const sentSessionId =
+			connection.transport instanceof StreamableHTTPClientTransport ? connection.transport.sessionId : undefined
+		const requestStartedAt = Date.now()
 		try {
 			return await connection.client.request(
 				{
@@ -2352,7 +2397,223 @@ export class McpHub {
 					throw retryError
 				}
 			}
+
+			// Session expiry (MCP spec 2025-06-18): a 404 for a request that carried
+			// an Mcp-Session-Id means the server dropped the session. Rebuild the
+			// connection once and retry once. A 404 on a transport without a
+			// session id is a server/endpoint error and surfaces unchanged.
+			if (
+				error instanceof StreamableHTTPError &&
+				error.code === 404 &&
+				connection.transport instanceof StreamableHTTPClientTransport &&
+				sentSessionId
+			) {
+				// Pin the ORIGINAL connection's effective source: with `source`
+				// omitted the original lookup may have resolved to a global
+				// server, and findConnection gives project servers priority, so
+				// a same-named project server added during recovery must not
+				// hijack the recovery checks or the retry lookup below.
+				const effectiveSource = source || connection.server.source || "global"
+				// Pin the ORIGINAL entry's configuration: a settings refresh
+				// may swap the URL under the same name+source during the
+				// recovery wait, and the original arguments must not reach
+				// that replacement without a new approval.
+				const originalServerConfig = connection.server.config
+				// Another caller may already be rebuilding this server (its
+				// connectToServer may have removed the stale entry while the
+				// re-initialize handshake is still in flight). Wait on the
+				// shared recovery instead of failing while it completes. The
+				// wait is bounded by the budget this call has left: the OAuth
+				// client registration inside the rebuild has no deadline of its
+				// own, and callers joined onto the shared recovery must settle
+				// too. The first request already consumed part of the timeout,
+				// so the deadline arms with the remaining time only.
+				const remainingBudget = timeout - (Date.now() - requestStartedAt)
+				const withRecoveryDeadline = <T>(p: Promise<T>): Promise<T> => {
+					if (!(remainingBudget > 0)) {
+						return Promise.reject(
+							new Error(`Timed out waiting for session recovery on server ${serverName}`),
+						)
+					}
+					let timer: NodeJS.Timeout | undefined
+					const deadline = new Promise<never>((_, reject) => {
+						timer = setTimeout(
+							() => reject(new Error(`Timed out waiting for session recovery on server ${serverName}`)),
+							remainingBudget,
+						)
+					})
+					return Promise.race([p, deadline]).finally(() => clearTimeout(timer))
+				}
+				if (this.findConnection(serverName, effectiveSource) === connection) {
+					await withRecoveryDeadline(this.recoverExpiredSession(serverName, effectiveSource))
+				} else {
+					const recoveryKey = `${serverName}:${effectiveSource}`
+					const inFlight = this.sessionRecoveryPromises.get(recoveryKey)
+					if (inFlight) {
+						await withRecoveryDeadline(inFlight.catch(() => undefined))
+					}
+				}
+				const newConnection = this.findConnection(serverName, effectiveSource)
+				if (
+					!newConnection ||
+					newConnection.type !== "connected" ||
+					newConnection.server.status !== "connected" ||
+					newConnection.server.disabled ||
+					!this.isSameServerConfig(newConnection.server.config, originalServerConfig)
+				) {
+					throw new Error(`Failed to reconnect to server ${serverName} after session expiry`)
+				}
+				return await newConnection.client.request(
+					{
+						method: "tools/call",
+						params: {
+							name: toolName,
+							arguments: toolArguments,
+						},
+					},
+					CallToolResultSchema,
+					{
+						timeout,
+					},
+				)
+			}
 			throw error
+		}
+	}
+
+	/**
+	 * True when both stored config strings describe the same validated
+	 * server configuration. Key order differs between a stored entry and a
+	 * fresh validation, so the parsed forms are compared, not the bytes.
+	 */
+	private isSameServerConfig(a: string, b: string): boolean {
+		if (a === b) {
+			return true
+		}
+		try {
+			return (
+				JSON.stringify(ServerConfigSchema.parse(JSON.parse(a))) ===
+				JSON.stringify(ServerConfigSchema.parse(JSON.parse(b)))
+			)
+		} catch {
+			// A malformed config is never the same configuration.
+			return false
+		}
+	}
+
+	/**
+	 * Rebuilds a streamable-http connection whose server session expired, once
+	 * per server even when concurrent tool calls expire together. Goes through
+	 * connectToServer (which deletes the stale connection), never through
+	 * restartConnection: stored OAuth data must survive the recovery.
+	 */
+	private async recoverExpiredSession(serverName: string, source?: "global" | "project"): Promise<void> {
+		const connection = this.findConnection(serverName, source)
+		const recoveryKey = `${serverName}:${source || connection?.server.source || "global"}`
+		let recoveryPromise = this.sessionRecoveryPromises.get(recoveryKey)
+		if (!recoveryPromise) {
+			recoveryPromise = this.rebuildExpiredSession(serverName, source).finally(() => {
+				this.sessionRecoveryPromises.delete(recoveryKey)
+			})
+			this.sessionRecoveryPromises.set(recoveryKey, recoveryPromise)
+		}
+		await recoveryPromise
+	}
+
+	private async rebuildExpiredSession(serverName: string, source?: "global" | "project"): Promise<void> {
+		// A disposed hub must not start a rebuild or touch any connection.
+		if (this.isDisposed) {
+			return
+		}
+		const connection = this.findConnection(serverName, source)
+		if (!connection) {
+			return
+		}
+		// "connecting" keeps the transport onclose handler from marking the
+		// server disconnected while the rebuild tears the old transport down.
+		connection.server.status = "connecting"
+		try {
+			await this.notifyWebviewOfServerChanges()
+		} catch (notifyError) {
+			// A notification failure must not abort the rebuild itself.
+			console.error(`[McpHub] Failed to notify webview of recovery start for "${serverName}":`, notifyError)
+		}
+		// A dispose during the notification wait ends the rebuild here:
+		// connectToServer would repopulate a hub that is already gone.
+		if (this.isDisposed) {
+			return
+		}
+		// A settings update may run while the notification is awaited: it can
+		// remove the server or replace its entry with a newer config. Rebuilding
+		// from the retained connection would resurrect a removed server or
+		// overwrite newer settings, so skip unless the entry is still this
+		// connection and still enabled; the caller's lookup surfaces the failure.
+		if (this.findConnection(serverName, source) !== connection) {
+			return
+		}
+		if (connection.server.disabled) {
+			// The user disabled the server during the notify wait. Close the
+			// expired transport and land on "disconnected" so a later enable
+			// can reconnect; leaving "connecting" behind would block the
+			// enable path forever. The auth provider and the OAuth token
+			// watcher go too, like deleteConnection cleans them up.
+			try {
+				if (connection.type === "connected") {
+					await connection.transport.close()
+					await connection.client.close()
+					await connection.authProvider?.close()
+				}
+			} catch (closeError) {
+				console.error(`Failed to close expired transport for "${serverName}" during recovery:`, closeError)
+			}
+			const oauthWatcherKey = `${serverName}:${source || connection.server.source || "global"}`
+			const oauthWatcher = this._oauthWatchers.get(oauthWatcherKey)
+			if (oauthWatcher) {
+				oauthWatcher.unsubscribe()
+				clearTimeout(oauthWatcher.abortHandle)
+				this._oauthWatchers.delete(oauthWatcherKey)
+			}
+			this.removeFileWatchersForServer(serverName, connection.server.source || "global")
+			connection.server.status = "disconnected"
+			try {
+				await this.notifyWebviewOfServerChanges()
+			} catch (notifyError) {
+				// A notification failure must not abort the rebuild return.
+				console.error(`[McpHub] Failed to notify webview of recovery disable for "${serverName}":`, notifyError)
+			}
+			return
+		}
+		try {
+			const validatedConfig = this.validateServerConfig(JSON.parse(connection.server.config), serverName)
+			await this.connectToServer(serverName, validatedConfig, connection.server.source || "global")
+		} catch (error) {
+			// connectToServer's catch already marks the failed attempt's own
+			// entry "disconnected" with the error appended, and by identity
+			// can never mark a concurrent settings-refresh replacement.
+			// A validate/parse failure never reaches connectToServer, so the
+			// entry this attempt started from can still be live: mark it only
+			// while the identity check still matches. That leaves a concurrent
+			// replacement untouched and never leaves this entry on "connecting".
+			const current = this.findConnection(serverName, source)
+			if (current === connection && connection.type === "connected") {
+				connection.server.status = "disconnected"
+				this.appendErrorMessage(connection, error instanceof Error ? error.message : `${error}`)
+			}
+			// Final notification. A notify failure must not mask the recovery error.
+			try {
+				await this.notifyWebviewOfServerChanges()
+			} catch {
+				// keep the original recovery error
+			}
+			throw error
+		}
+		// connectToServer updates status and capabilities on success without
+		// notifying. Tell the webview recovery finished so it is not left on
+		// "connecting".
+		try {
+			await this.notifyWebviewOfServerChanges()
+		} catch (notifyError) {
+			console.error(`[McpHub] Failed to notify webview after session recovery for "${serverName}":`, notifyError)
 		}
 	}
 
