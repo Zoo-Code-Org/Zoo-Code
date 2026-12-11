@@ -2,7 +2,9 @@ import fs from "fs/promises"
 import path from "path"
 
 import type { DiffResult, ToolResponse } from "../../../shared/tools"
+import type { FileObservation } from "../../task/observationRegistry"
 import type { Task } from "../../task/Task"
+import { ObservationRegistry } from "../../task/observationRegistry"
 import { fileExistsAtPath } from "../../../utils/fs"
 import { MultiSearchReplaceDiffStrategy } from "../../diff/strategies/multi-search-replace"
 import type { ToolCallbacks } from "../BaseTool"
@@ -12,11 +14,55 @@ vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: { instance: { captureDiffApplicationError: vi.fn() } },
 }))
 
-vi.mock("fs/promises", () => ({
-	default: {
+vi.mock("fs/promises", () => {
+	const doubles = {
 		readFile: vi.fn().mockResolvedValue(""),
-	},
-}))
+		// apply_diff stats around its own read (same contract as ApplyPatchTool's hunk
+		// read): without this double the stat call throws and every failure-path test
+		// sees a spurious handleError("applying diff", TypeError).
+		stat: vi.fn().mockResolvedValue({
+			dev: 7n,
+			ino: 4242n,
+			size: 1234n,
+			mtimeNs: 1_700_000_000_123_456_789n,
+			ctimeNs: 1_700_000_000_789_999_999n,
+		}),
+		// Thread 4558320078: a read now runs through one open handle, so the module has to answer
+		// that call too. installHandleDouble below arms it with a handle that defers to the doubles
+		// in this object; they are named once so the module's default export (which apply_diff
+		// imports) and its named "open" (which the read primitive imports) are the same mock.
+		open: vi.fn(),
+	}
+	return { default: doubles, ...doubles }
+})
+// The read primitive imports "open" by name and apply_diff reaches the module through its
+// default export; both spellings are the same mock, because the factory spreads one doubles
+// object. Reached through this narrow view because the doubles answer with the shapes this spec
+// makes up, which the static module type does not declare.
+const handleDoubles = fs as unknown as {
+	readFile: (target: string, options?: unknown) => Promise<unknown>
+	stat: (target: string, options?: unknown) => Promise<unknown>
+	open: ReturnType<typeof vi.fn>
+}
+
+/**
+ * The handle a read runs through, doubled as the file its path names at the moment of the
+ * open: its stat and its readFile are this file's stat and readFile doubles, called with the
+ * path the open resolved, so a row that re-arms either one still decides what a read sees.
+ */
+function handleDoubleFor(target: string) {
+	return {
+		stat: () => handleDoubles.stat(target),
+		readFile: (options?: { encoding?: "utf-8" }) => handleDoubles.readFile(target, options?.encoding ?? "utf-8"),
+		close: () => Promise.resolve(),
+	}
+}
+
+function installHandleDouble() {
+	handleDoubles.open.mockImplementation((target: unknown) => Promise.resolve(handleDoubleFor(String(target))))
+}
+
+installHandleDouble()
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
@@ -85,6 +131,11 @@ describe("ApplyDiffTool failure reporting", () => {
 						experiments: {},
 					}),
 				}),
+			},
+			observationRegistry: {
+				get: vi.fn().mockReturnValue(undefined),
+				observe: vi.fn(),
+				forget: vi.fn(),
 			},
 			diffViewProvider: {
 				editType: undefined,
@@ -516,6 +567,100 @@ describe("ApplyDiffTool failure reporting", () => {
 			expect(output).toContain("Applied 2 of 3")
 			expect(output).toContain("FAILURE-MARKER-1")
 			expect(output).not.toContain("--- Diff block")
+		})
+	})
+	describe("partial-observation cleanup on a failure exit", () => {
+		// The tool's own read is not a model read: it records a partial observation of the version
+		// the hunks were computed against, and a failure exit revokes exactly that observation.
+		// A matching token is not the same entry - a concurrent complete read can carry the same
+		// token and deserve to stay.
+		// Every case installs a real registry, so the entry the tool creates is the object the registry
+		// actually stores. A stand-in that builds a fresh object on each lookup never hands the failure
+		// exit the entry it is deciding about, and an identity-based cleanup would then fail whatever
+		// the implementation did. The concurrent read replaces that stored object through observe and
+		// carries the very version the tool recorded.
+		function installRealRegistry(concurrentComplete?: boolean) {
+			const observeForReal = ObservationRegistry.prototype.observe
+			const forgetForReal = ObservationRegistry.prototype.forget
+			const registry = new ObservationRegistry()
+			let observedPath: string | undefined
+			let created: FileObservation | undefined
+			let concurrent: FileObservation | undefined
+			let entryAtForget: FileObservation | undefined
+			const observeSpy = vi.spyOn(registry, "observe").mockImplementation((absolutePath, version, complete) => {
+				observeForReal.call(registry, absolutePath, version, complete)
+				observedPath = absolutePath
+				if (created !== undefined) {
+					return
+				}
+				created = registry.get(absolutePath)
+				if (concurrentComplete !== undefined) {
+					observeForReal.call(registry, absolutePath, version, concurrentComplete)
+					concurrent = registry.get(absolutePath)
+				}
+			})
+			const forgetSpy = vi.spyOn(registry, "forget").mockImplementation((absolutePath) => {
+				entryAtForget = registry.get(absolutePath)
+				return forgetForReal.call(registry, absolutePath)
+			})
+			// Task declares the registry read-only, so installing one per case needs a mutable view.
+			const taskWithRegistry = mockTask as { observationRegistry: ObservationRegistry }
+			taskWithRegistry.observationRegistry = registry
+			const observedPathOfTool = (): string => {
+				if (observedPath === undefined) {
+					throw new Error("the tool never recorded an observation")
+				}
+				return observedPath
+			}
+			return {
+				registry,
+				observeSpy,
+				forgetSpy,
+				observedPathOfTool,
+				created: () => created,
+				concurrent: () => concurrent,
+				entryAtForget: () => entryAtForget,
+			}
+		}
+
+		it("keeps the entry a concurrent complete read recorded on the same version", async () => {
+			const recorded = installRealRegistry(true)
+			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)
+
+			expect(output).toContain("FAILURE-MARKER-1")
+			expect(recorded.observeSpy.mock.calls[0]?.[2]).toBe(false)
+			expect(recorded.created()?.complete).toBe(false)
+			expect(recorded.concurrent()?.complete).toBe(true)
+			expect(recorded.concurrent()?.version).toBe(recorded.created()?.version)
+			expect(recorded.forgetSpy).not.toHaveBeenCalled()
+			expect(recorded.registry.get(recorded.observedPathOfTool())).toBe(recorded.concurrent())
+		})
+
+		it("forgets the entry this call created while it is still the recorded one", async () => {
+			const recorded = installRealRegistry()
+			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)
+
+			expect(output).toContain("FAILURE-MARKER-1")
+			expect(recorded.concurrent()).toBeUndefined()
+			expect(recorded.entryAtForget()).toBe(recorded.created())
+			expect(recorded.forgetSpy).toHaveBeenCalledWith(recorded.observedPathOfTool())
+			expect(recorded.registry.get(recorded.observedPathOfTool())).toBeUndefined()
+		})
+
+		// This is where ownership and matching fields part company: the entry the failure exit
+		// compares is not the one this call created, yet its version and completeness match, so
+		// production forgets it. Recorded as it behaves, with no production change.
+		it("forgets the entry a partial concurrent read left behind the same version", async () => {
+			const recorded = installRealRegistry(false)
+			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)
+
+			expect(output).toContain("FAILURE-MARKER-1")
+			expect(recorded.concurrent()?.version).toBe(recorded.created()?.version)
+			expect(recorded.concurrent()?.complete).toBe(false)
+			expect(recorded.entryAtForget()).toBeDefined()
+			expect(recorded.entryAtForget()).not.toBe(recorded.created())
+			expect(recorded.forgetSpy).toHaveBeenCalledWith(recorded.observedPathOfTool())
+			expect(recorded.registry.get(recorded.observedPathOfTool())).toBeUndefined()
 		})
 	})
 })

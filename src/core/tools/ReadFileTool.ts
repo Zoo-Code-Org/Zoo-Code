@@ -17,6 +17,8 @@ import type { ReadFileParams, ReadFileMode, ReadFileToolParams, FileEntry, LineR
 import { isLegacyReadFileParams, type ClineSayTool } from "@roo-code/types"
 
 import { Task } from "../task/Task"
+import { versionTokenOfStat } from "../../utils/versionToken"
+import { readThroughHandle, type HandleRead } from "../../utils/handleRead"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -24,7 +26,7 @@ import { getReadablePath } from "../../utils/path"
 import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
-import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
+import { DEFAULT_LINE_LIMIT, MAX_LINE_LENGTH } from "../prompts/tools/native-tools/read_file"
 import type { ToolUse, PushToolResult } from "../../shared/tools"
 
 import {
@@ -216,14 +218,45 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read text file content with lossy UTF-8 conversion
 					// Reading as Buffer first allows graceful handling of non-UTF8 bytes
 					// (they become U+FFFD replacement characters instead of throwing)
-					const buffer = await fs.readFile(fullPath)
+					// A2 (epic #1375) + thread 4558320078: the bytes and the version recorded below
+					// come from one open. A stat of the path here would describe whatever the path
+					// named at that instant, and a symbolic link is followed by stat and by open
+					// alike, so a link that points at A when the path is stat'd and at B when the
+					// file is opened would hand back A's token with B's content. The identity is
+					// taken through the handle that reads. The stat of the path after the read stays:
+					// it answers whether the path still names the file this read landed on, and a
+					// mismatch withholds the observation. The annotation on the read names the shape
+					// the primitive returns, so the handle identity is visible at the call site.
+					const { bytes: buffer, identity: preReadStats }: HandleRead<Buffer> =
+						await readThroughHandle(fullPath)
 					const fileContent = buffer.toString("utf-8")
-					const result = this.processTextFile(fileContent, entry)
+					// A lossy decode is not the whole file: the model never saw those bytes.
+					const lossyDecode = !Buffer.from(fileContent).equals(buffer)
+					// S4b follow-up (#46 / epic #1375): processTextFile reports whether the
+					// returned content is the whole file; the observation below records that
+					// scope so the write guard can deny full-file updates built on a partial view.
+					const processed = this.processTextFile(fileContent, entry)
 
 					await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
 
+					// A2 (plan #33 / epic #1375): record the observed on-disk version for the future write guard.
+					// Two looks are compared - the identity of the file the handle read from, and the
+					// path after the read - and the target is observed only when both name one
+					// version. A mutation in between, or a link that pointed elsewhere when the file
+					// was opened, means the content the model received is not the state of the file
+					// whose name would carry the token, and observing it would let a later write match
+					// a token no read ever saw. A stat failure leaves the target unobserved and never
+					// fails the read.
+					const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
+					if (preReadStats && postReadStats) {
+						const preReadToken = versionTokenOfStat(preReadStats)
+						if (preReadToken === versionTokenOfStat(postReadStats)) {
+							task.observationRegistry.observe(fullPath, preReadToken, processed.complete && !lossyDecode)
+						}
+					}
+
 					updateFileResult(relPath, {
-						nativeContent: `File: ${relPath}\n${result}`,
+						nativeContent: `File: ${relPath}\n${processed.content}`,
 					})
 				} catch (error) {
 					const errorMsg = error instanceof Error ? error.message : String(error)
@@ -267,8 +300,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 	/**
 	 * Process a text file according to the requested mode.
+	 *
+	 * Returns the content string plus whether that content is the complete
+	 * file (S4b follow-up #46 / epic #1375): slice mode is complete only
+	 * when it starts at line 1, returns every line, and was not truncated;
+	 * indentation mode is never complete because it returns semantic blocks
+	 * of the file, not the file itself.
 	 */
-	private processTextFile(content: string, entry: InternalFileEntry): string {
+	private processTextFile(content: string, entry: InternalFileEntry): { content: string; complete: boolean } {
 		const mode = entry.mode || "slice"
 
 		if (mode === "indentation") {
@@ -301,7 +340,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				output += `\n\nIncluded ranges: ${rangeStr} (total: ${result.totalLines} lines)`
 			}
 
-			return output
+			// Indentation mode returns semantic blocks: never a complete file view.
+			return { content: output, complete: false }
 		}
 
 		// Slice mode (default): simple offset/limit reading
@@ -324,11 +364,44 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	To read more: Use the read_file tool with offset=${nextOffset} and limit=${limit}.
 	
 	${result.content}`
+			if (result.hasClippedLines) {
+				// The slice cut lines off and also clipped long lines inside it, so both
+				// notices belong to the response.
+				output += `\nNote: Some lines in this view exceed ${MAX_LINE_LENGTH} characters and were clipped in this view.`
+			}
+		} else if (result.hasClippedLines) {
+			// Nothing was omitted, so there is no later offset to read: report the clipping
+			// without a next-offset hint, and keep the read incomplete so a full-file
+			// replacement cannot be built from a clipped line. "In full" is only true when the
+			// slice covered the whole file - a slice that started past line 1 and stopped at the
+			// last line is not truncated, but it is not the file either, and saying "read in
+			// full" would hide the lines before the offset from the reader.
+			const covered = result.includedRanges.map(([start, end]) => `${start}-${end}`).join(", ")
+			const coversWholeFile =
+				result.includedRanges.length > 0 &&
+				result.includedRanges[0][0] === 1 &&
+				result.includedRanges[result.includedRanges.length - 1][1] === result.totalLines
+			const scope = coversWholeFile
+				? "The file was read in full, but the clipped lines were not shown in full."
+				: `Lines ${covered} of ${result.totalLines} total lines were shown, and the clipped lines were not shown in full.`
+			// The notice and the read are joined with a single newline: an indented template
+			// continuation here would put the indentation into the response itself, so the first
+			// numbered line would arrive carrying tabs an exact-match edit then has to reproduce.
+			output = [
+				`IMPORTANT: Some lines exceed ${MAX_LINE_LENGTH} characters and were clipped in this view. ${scope}`,
+				result.content,
+			].join("\n")
 		} else if (result.returnedLines === 0 && result.totalLines === 0) {
 			output = "Note: File is empty"
 		}
 
-		return output
+		// Complete only when the slice starts at line 1, returned every line, and
+		// showed every line in full (returnedLines === totalLines follows from the
+		// first two conditions): a partial start, a truncated tail, or a clipped
+		// line means the model did not see the whole file.
+		const complete = offset0 === 0 && !result.wasTruncated && !result.hasClippedLines
+
+		return { content: output, complete }
 	}
 
 	/**
@@ -775,9 +848,22 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				}
 
 				// Read text file
-				const rawContent = await fs.readFile(fullPath, "utf8")
+				// A2 (epic #1375) + thread 4558320078: same contract as the native path above -
+				// one open supplies the bytes and the version the observation would carry, so a
+				// link that moved when the file was opened cannot attach A's token to content
+				// that arrived from B. The stat of the path after the read answers whether the
+				// path still names the file this read landed on.
+				const { bytes: rawBuffer, identity: preReadStats } = await readThroughHandle(fullPath)
+				const rawContent = rawBuffer.toString("utf-8")
+				// Same contract: a lossy decode is a partial view.
+				const lossyDecode = !Buffer.from(rawContent).equals(rawBuffer)
 
 				// Handle line ranges if specified
+				// S4b follow-up (#46 / epic #1375): a line-range read returns only the requested
+				// ranges, and a slice truncated to DEFAULT_LINE_LIMIT returns only the head of
+				// the file — record such observations as partial so the write guard denies a
+				// full-file update built on them.
+				let readComplete = false
 				let content: string
 				if (entry.lineRanges && entry.lineRanges.length > 0) {
 					const lines = rawContent.split("\n")
@@ -797,8 +883,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read with default limits using slice mode
 					const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
 					content = result.content
+					readComplete = !result.wasTruncated && !result.hasClippedLines
 					if (result.wasTruncated) {
 						content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
+						if (result.hasClippedLines) {
+							// Both notices: the slice was truncated and a line inside it was
+							// clipped.
+							content += `\n\n[Some lines exceed the per-line length cap and were clipped in this view]`
+						}
+					} else if (result.hasClippedLines) {
+						content += `\n\n[Some lines exceed the per-line length cap and were clipped in this view]`
 					}
 				}
 
@@ -806,6 +900,21 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
+
+				// A2 (plan #33 / epic #1375): mirror the native path - record the observed
+				// on-disk version so legacy-format reads also feed the future write guard.
+				// Observe only when the identity the read came through and the path after the
+				// read name one version (a mutation in between, or a link that moved while the
+				// file was opened, means the returned content is not the state of the file whose
+				// name would carry the token). A stat failure leaves the target unobserved and
+				// never fails the read.
+				const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
+				if (preReadStats && postReadStats) {
+					const preReadToken = versionTokenOfStat(preReadStats)
+					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						task.observationRegistry.observe(fullPath, preReadToken, readComplete && !lossyDecode)
+					}
+				}
 			} catch (error) {
 				const errorMsg = error instanceof Error ? error.message : String(error)
 				results.push(`File: ${relPath}\nError: ${errorMsg}`)

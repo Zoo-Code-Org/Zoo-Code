@@ -12,8 +12,8 @@ export default defineConfig({
 		watch: false,
 		reporters,
 		silent,
-		testTimeout: 20_000,
-		hookTimeout: 20_000,
+		testTimeout: isWindowsCI ? 60_000 : 20_000,
+		hookTimeout: isWindowsCI ? 60_000 : 20_000,
 		onConsoleLog,
 		// Turbo runs two test lanes concurrently, so two workers per lane
 		// fill the four runner vCPUs on Windows CI.

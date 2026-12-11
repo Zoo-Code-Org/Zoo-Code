@@ -5,6 +5,7 @@ import { getErrorCode } from "./errorCode"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
 
 import { withFileLock } from "./fileLock"
+import { resolveLockKey } from "../services/file-safety/safeWriteText"
 
 function getTempFilePrefix(absoluteFilePath: string, kind: "new" | "bak"): string {
 	return `.${path.basename(absoluteFilePath)}.${kind}_`
@@ -22,12 +23,19 @@ function isReplacementLeftover(absoluteFilePath: string, entry: string): boolean
  * Recover a missing canonical file for a reader or startup scan, without a new
  * write. A live writer retains its lock; a crashed writer's lock must age out.
  * The unlocked scan is only a hint: recovery rechecks everything under the lock.
+ *
+ * The lock is taken on the key resolveLockKey produces, the way deleteJsonFile below
+ * takes it: recovery through an alias serializes with a writer holding the referent's
+ * lock, and the leftover scan is named after the referent spelling too. Leftovers named
+ * for another spelling - the alias the caller passed - are outside this pass's view: a
+ * delete sweeps them ahead of its unlink, and restoring from a copy only the alias name
+ * remembers would resurrect content somebody deleted on purpose.
  */
 export async function recoverMissingJsonFile(
 	filePath: string,
 	options: { waitForStaleLock?: boolean } = {},
 ): Promise<boolean> {
-	const absoluteFilePath = path.resolve(filePath)
+	const absoluteFilePath = await resolveLockKey(path.resolve(filePath))
 	let entries: string[]
 	try {
 		entries = await fs.readdir(path.dirname(absoluteFilePath))
@@ -75,21 +83,62 @@ export async function recoverMissingJsonFile(
  * Delete recoverable leftovers before the canonical file under the writer's
  * lock. Failure preserves the canonical copy, rather than authorizing recovery
  * of a stale backup after a successful deletion. Missing files are harmless.
+ *
+ * The lock is taken on the key `safeWriteJson` publishes under - `resolveLockKey`,
+ * which follows an existing symlink to the file it refers to - so a delete asked for
+ * through an alias contends with the writer that holds the referent's lock, and what
+ * the unlink removes is the referent: the link the caller named survives as a dangling
+ * symlink, and a caller that wants its own spelling removed has to remove it itself.
+ * The sweep covers both namings - the referent's basename and the spelling the caller
+ * handed in - because a writer that published through an alias named its backups after
+ * that alias, and neither pass would ever read those copies again once the referent is
+ * gone.
+ * Computing that key is fail-closed. If the filesystem will not answer what the path
+ * refers to, the delete does not happen at all and the caller receives that error
+ * rather than an unlocked deletion under a key that names something else.
  */
 export async function deleteJsonFile(filePath: string): Promise<void> {
-	await withFileLock(filePath, async (absoluteFilePath) => {
+	// Resolved before the lock is taken, the way guardedWrite resolves for a publish and the way
+	// DiffViewProvider resolves for its teardown write. The key below is the one the writer holds,
+	// so the contention is real, and every name the loop unlinks comes from the key it resolved
+	// to: for an alias that is the referent plus the leftovers named from the referent's basename.
+	// The spelling the caller handed in contributes a second set of names, because a writer asked
+	// to publish through the alias named its backups after the alias, and those copies do not match
+	// the referent-named prefix - so they are swept in the same pass, ahead of the unlink, instead
+	// of being left beside a referent that no longer exists.
+	const requestedPath = path.resolve(filePath)
+	await withFileLock(await resolveLockKey(requestedPath), async (absoluteFilePath) => {
+		const referentDirectory = path.dirname(absoluteFilePath)
 		let entries: string[]
 		try {
-			entries = await fs.readdir(path.dirname(absoluteFilePath))
+			entries = await fs.readdir(referentDirectory)
 		} catch (error: unknown) {
 			if (getErrorCode(error) === "ENOENT") return
 			throw error
 		}
-		const leftovers = entries.filter((entry) => isReplacementLeftover(absoluteFilePath, entry))
-		for (const target of [
-			...leftovers.map((entry) => path.join(path.dirname(absoluteFilePath), entry)),
-			absoluteFilePath,
-		]) {
+		const leftovers = entries
+			.filter((entry) => isReplacementLeftover(absoluteFilePath, entry))
+			.map((entry) => path.join(referentDirectory, entry))
+		if (requestedPath !== absoluteFilePath) {
+			const requestedDirectory = path.dirname(requestedPath)
+			let requestedEntries = entries
+			if (requestedDirectory !== referentDirectory) {
+				try {
+					requestedEntries = await fs.readdir(requestedDirectory)
+				} catch (error: unknown) {
+					// A directory the caller's spelling sits in that is not there gives the same answer
+					// as an empty listing: nothing was ever named after that spelling.
+					if (getErrorCode(error) !== "ENOENT") throw error
+					requestedEntries = []
+				}
+			}
+			for (const entry of requestedEntries) {
+				if (isReplacementLeftover(requestedPath, entry)) {
+					leftovers.push(path.join(requestedDirectory, entry))
+				}
+			}
+		}
+		for (const target of [...leftovers, absoluteFilePath]) {
 			try {
 				await fs.unlink(target)
 			} catch (error: unknown) {
