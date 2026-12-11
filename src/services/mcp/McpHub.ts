@@ -221,7 +221,7 @@ export class McpHub {
 	private readonly serverToggleLocks = new Map<string, { lock: Mutex; users: number }>()
 	private refreshRun?: Promise<void>
 	private refreshAgain = false
-	/** Tracks rejected-token retries by server, source, URL, and configured OAuth client. */
+	/** Rejected-token retries by server and source. A successful tool call or a user restart clears the count. */
 	private oauthTokenRetries: Map<string, number> = new Map()
 
 	constructor(provider: ClineProvider, secretStorage?: SecretStorageService) {
@@ -1269,7 +1269,7 @@ export class McpHub {
 				await this._failOAuthFlow(connection, flow, t("mcp:oauth.flow.retriesExhausted", { name }))
 				return
 			}
-			// Only a successful call resets this budget. Another window's refresh changes the token at any time.
+			// A new token keeps this budget, because another window's refresh changes the token at any time.
 			this.oauthTokenRetries.set(retryKey, attempt)
 			console.info(`[McpHub] OAuth token retry ${attempt} for "${name}" (${source})`)
 			const rejectedAccessToken = tokenToUse.tokens?.access_token
@@ -1832,6 +1832,7 @@ export class McpHub {
 					if (validatedConfig.type === "streamable-http" && this.secretStorage) {
 						const expandedConfig = await this.expandServerConfig(validatedConfig)
 						await this.secretStorage.deleteOAuthData(expandedConfig.url, expandedConfig.oauth?.clientId)
+						this.oauthTokenRetries.delete(key)
 					}
 
 					if (this.connectionRemovals.get(key) !== revision) {

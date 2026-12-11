@@ -3980,25 +3980,41 @@ describe("McpHub", () => {
 			}
 		})
 
+		// Invariant: McpOAuthRetry.Bounded. Another window's refresh must not start a new budget.
 		it("keeps the retry budget when the stored access token changes", async () => {
-			await setupRejectingServer(0)
-			const hub = await createHubWithSavedToken(() => "another token")
+			const { connectCount } = await setupRejectingServer(Number.POSITIVE_INFINITY)
+			let reads = 0
+			const hub = await createHubWithSavedToken(() => `token-${++reads}`)
 			try {
-				hub["oauthTokenRetries"].set(`${serverName}:global`, OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
-				const connection = hub.connections[0]
-				if (!connection || connection.type !== "connected" || !connection.authProvider)
-					throw new Error("Missing connection")
-				connection.server.status = "connecting"
-				await hub["_initiateOAuthFlow"](
-					serverName,
-					"global",
-					hub["validateServerConfig"](JSON.parse(connection.server.config), serverName),
-					connection.authProvider,
-					connection,
-				)
-				expect(hub.connections[0]?.server.error).toBe(
-					t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
-				)
+				await vi.waitFor(() => {
+					expect(hub.connections[0]?.server.error).toBe(
+						t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
+					)
+				})
+				expect(reads).toBeGreaterThan(OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
+				expect(connectCount()).toBe(1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		// Invariant: McpOAuthRetry.Fresh. Only rejections since the last user restart count.
+		it("gives a restarted server a new retry budget after the budget runs out", async () => {
+			const exhaustingConnects = 1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS
+			const { connectCount } = await setupRejectingServer(exhaustingConnects + 1)
+			const hub = await createHubWithSavedToken()
+			try {
+				await vi.waitFor(() => {
+					expect(hub.connections[0]?.server.error).toBe(
+						t("mcp:oauth.flow.retriesExhausted", { name: serverName }),
+					)
+				})
+				expect(connectCount()).toBe(exhaustingConnects)
+				await hub.restartConnection(serverName, "global")
+				await vi.waitFor(() => {
+					expect(hub.connections[0]?.server.status).toBe("connected")
+				})
+				expect(connectCount()).toBe(exhaustingConnects + 2)
 			} finally {
 				await hub.dispose()
 			}
