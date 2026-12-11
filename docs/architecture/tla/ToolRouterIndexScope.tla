@@ -48,7 +48,15 @@
 \* | ToolRouterIndexScope.cfg      | implemented behavior           | holds (276 distinct states) |
 \* | ...PreDedup.cfg               | records before the dedup       | fails OneLivePair (2 states) |
 \* | ...NoRotation.cfg             | a key change keeps the scope   | fails OneKeyPerScope (5 states) |
-\* | ...WrongScope.cfg             | the rank records the current scope | fails HoldInBuildScope (47 states) |
+\* | ...WrongScope.cfg             | the rank records the current scope | fails HoldInBuildScope (47 states; only invariant checked) |
+\* Cost (measured 2026-12-11 on this box: Temurin 21 user-space JRE,
+\* tla2tools 1.7.4, -XX:+UseParallelGC, one JVM run per cfg): base 1.5 s
+\* for 276 states, PreDedup 1.6 s for 2, NoRotation 1.7 s for 5,
+\* WrongScope 1.6 s for 47. One full trial, all four cfgs, is about
+\* 7 s of TLC runtime. Implementation footprint: one 251-line contract
+\* module, one 61-line MC module, four cfgs, first written and verified
+\* in PR 2669 round 7; round 8 changed cfg invariants and this header
+\* only.
 \* Expected before the fixes: PreDedup and NoRotation leave two live
 \* pairs under one name, so a call refuses; WrongScope leaves the stale
 \* hold in the replacement scope.
@@ -62,6 +70,16 @@
 \* outside this spec's source and sink, and the resolution refusal it
 \* surfaces is AmbiguousNamesRefuse in McpToolNameLedger; pinned by
 \* Task.streaming-tool-calls.spec.ts and the presenter tests).
+\* Review ratchet (PR 2669 round 8): 2 added (CR 4865735345: the
+\* WrongScope sabotage now checks only HoldInBuildScope, so a competing
+\* OneLivePair failure cannot mask a vacuous HoldInBuildScope; CR
+\* 4865735332: this header records the measured runtime and cost), 1
+\* covered (CR 4865735366: the scope-race test drives the real ranker
+\* through the search await this spec's HoldInBuildScope models), 1 gap
+\* (CR 4865735354: the presenter replays the refusal stored on the
+\* placeholder, which sits outside this spec's source and sink; pinned
+\* by Task.streaming-tool-calls.spec.ts). Totals over rounds 7-8:
+\* covered 2, added 5, gap 2.
 
 EXTENDS Naturals, FiniteSets
 

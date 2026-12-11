@@ -568,8 +568,11 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				if (isKnownTool && !block.nativeArgs && !customTool) {
 					// A ledger-refused MCP name reaches this guard after the
 					// parser refused it; answer with the ambiguity, not the
-					// generic streaming message (CR thread 4747545511).
-					const mcpRejection = getMcpToolNameRejection(String(block.name))
+					// generic streaming message (CR thread 4747545511). The
+					// placeholder's stored refusal wins over a fresh lookup,
+					// which the ledger may no longer answer (CR thread
+					// 4865735354).
+					const mcpRejection = block.mcpNameRejection ?? getMcpToolNameRejection(String(block.name))
 					const errorMessage =
 						mcpRejection ??
 						`Invalid tool call for '${block.name}': missing nativeArgs. ` +
@@ -760,10 +763,12 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// guard above skips the block and validateToolUse would
 				// answer its generic unknown-tool error before the default
 				// case's rejection lookup ever runs (CR thread 4802034435).
-				// Return the ambiguity as the error result without running a
-				// handler; ordinary unknown-tool names keep the validator's
-				// error unchanged.
-				const mcpRejection = getMcpToolNameRejection(String(block.name))
+				// The placeholder's stored refusal is replayed first: the
+				// ledger can change between stream and presentation, so a
+				// fresh lookup would miss the ambiguity it reported (CR
+				// thread 4865735354). Ordinary unknown-tool names keep the
+				// validator's error unchanged.
+				const mcpRejection = block.mcpNameRejection ?? getMcpToolNameRejection(String(block.name))
 				if (mcpRejection) {
 					cline.consecutiveMistakeCount++
 					try {

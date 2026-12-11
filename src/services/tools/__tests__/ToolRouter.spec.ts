@@ -183,6 +183,10 @@ describe("ToolRouter", () => {
 		// old index's pair inside the replacement scope, where the new
 		// generation's colliding pair made the shared name ambiguous until
 		// the next server-list change.
+		// CR thread 4865735366: the real Bm25Ranker.rank keeps its sync
+		// contract. search's own await suspends the call, so both searches
+		// start and the invalidate lands between them before any record
+		// does - the scope boundary is tested without a ranker double.
 		clearMcpToolAliases()
 		const router = ToolRouter.getInstance()
 		let fireServerListChanged: (() => void) | undefined
@@ -192,45 +196,32 @@ describe("ToolRouter", () => {
 				return { dispose: () => undefined }
 			},
 		})
-		const releases: Array<() => void> = []
-		const held = [0, 1].map(
-			() =>
-				new Promise<void>((resolve) => {
-					releases.push(resolve)
-				}),
-		)
-		const rank = vi.spyOn(Bm25Ranker.prototype, "rank")
-		rank.mockImplementation((_query: string, items: ToolDoc[]) => {
-			const index = rank.mock.calls.length - 1
-			// The search path awaits rank's return, so a thenable here holds
-			// the rank open until the test releases it. Double cast: the
-			// Ranker interface types rank as sync, the await accepts any
-			// thenable.
-			return held[index].then(() => items) as unknown as ToolDoc[]
-		})
 
+		// Start the first search: its body runs to the rank await and
+		// suspends with the record unlanded.
 		const first = router.search(
 			"tool",
 			[{ serverName: "one.server", toolName: "tool", description: "read files" }],
 			1,
 		)
+		// End the first search's scope while its record is unlanded, then
+		// start the replacement generation's search.
 		fireServerListChanged?.()
 		const second = router.search(
 			"tool",
 			[{ serverName: "oneserver", toolName: "tool", description: "read files" }],
 			1,
 		)
-		releases[0]()
 		const staleNames = await first
 		expect(staleNames).toEqual(["mcp--oneserver--tool"])
-		releases[1]()
 		const names = await second
 		expect(names).toEqual(["mcp--oneserver--tool"])
+		// The stale record was refused under its ended scope, so the name
+		// resolves to the replacement generation's pair alone.
 		expect(parseMcpToolName("mcp--oneserver--tool")).toStrictEqual({
 			serverName: "oneserver",
 			toolName: "tool",
 		})
-		rank.mockRestore()
 		clearMcpToolAliases()
 	})
 

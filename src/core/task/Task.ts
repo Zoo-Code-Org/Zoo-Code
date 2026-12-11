@@ -4496,8 +4496,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 									// vanish: push a final placeholder block so the provider
 									// receives a matching tool_result for the tool_use id
 									// and the presenter emits the ambiguity as an explicit
-									// tool error (CR thread 4747545511). Other parse
-									// failures keep the pre-existing log-only behavior.
+									// tool error (CR thread 4747545511). The block retains
+									// the refusal so presentation replays it even when the
+									// ledger changed in between (CR thread 4865735354).
+									// Other parse failures keep the pre-existing log-only
+									// behavior.
 									const rejection = getMcpToolNameRejection(chunk.name)
 									if (rejection) {
 										this.assistantMessageContent.push({
@@ -4506,6 +4509,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 											name: chunk.name as ToolName,
 											params: {},
 											partial: false,
+											mcpNameRejection: rejection,
 										})
 										this.userMessageContentReady = false
 										/* v8 ignore next -- streaming presenter; .catch lives in presentAssistantMessageSafe (covered) */

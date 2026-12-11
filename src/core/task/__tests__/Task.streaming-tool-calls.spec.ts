@@ -1154,6 +1154,67 @@ describe("Task - Streaming Tool Call Handling", () => {
 			clearMcpToolAliases()
 		})
 
+		it("a placeholder presented after a scope change keeps its stored refusal", async () => {
+			// CR thread 4865735354: the placeholder must retain the rejection
+			// reason. The ledger can change between stream and presentation
+			// (one conflicting server leaves and the tools rebuild), so the
+			// presenter's fresh name lookup returns nothing and the dashed
+			// block reaches validation, which answers its generic error. The
+			// stored refusal answers instead; ordinary unknown names keep
+			// that path.
+			clearMcpToolAliases()
+			buildMcpToolName("one.server", "tool")
+			buildMcpToolName("oneserver", "tool")
+
+			const task = await createStreamingTask()
+
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+				asyncStreamFrom<ApiStreamChunk>([
+					{
+						type: "tool_call",
+						id: "call_refused_C",
+						name: "mcp--oneserver--tool",
+						arguments: "{}",
+					},
+				]),
+			)
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "test" }])
+
+			const access = getTaskStreamingAccess(task)
+			const content = access.assistantMessageContent as Array<{
+				type?: string
+				id?: string
+				mcpNameRejection?: string
+			}>
+			const refused = content.find((block) => block.type === "tool_use" && block.id === "call_refused_C")
+			expect(refused?.mcpNameRejection).toContain("ambiguous")
+
+			// The scope changes before presentation: the ledger empties, so
+			// a fresh name lookup no longer returns any refusal.
+			clearMcpToolAliases()
+
+			vi.mocked(access.presentAssistantMessageSafe).mockRestore()
+			;(access as unknown as { requestPolicySnapshot: unknown }).requestPolicySnapshot = {
+				disabledTools: [],
+				customModes: [],
+			}
+			access.userMessageContentReady = false
+			access.presentAssistantMessageSafe()
+
+			await vi.waitFor(() => {
+				expect(task.userMessageContent).toContainEqual(
+					expect.objectContaining({
+						type: "tool_result",
+						tool_use_id: "call_refused_C",
+						is_error: true,
+						content: expect.stringContaining("ambiguous"),
+					}),
+				)
+			})
+			clearMcpToolAliases()
+		})
+
 		it("the presenter answers a refused dashed MCP name before validation", async () => {
 			// CR thread 4802034435: the refused name arrives as a completed
 			// placeholder tool_use without nativeArgs. isValidToolName
