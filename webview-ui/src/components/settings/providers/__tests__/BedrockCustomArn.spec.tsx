@@ -1,8 +1,16 @@
 import type { FormEvent, ReactNode } from "react"
 
-import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
+import {
+	BedrockModelsMessageType,
+	providerIdentifiers,
+	type OrganizationAllowList,
+	type ProviderSettings,
+} from "@roo-code/types"
 
-import { render, screen, fireEvent } from "@/utils/test-utils"
+import userEvent from "@testing-library/user-event"
+
+import { act, render, screen, fireEvent } from "@/utils/test-utils"
+import { vscode } from "@/utils/vscode"
 
 import { BedrockCustomArn } from "../BedrockCustomArn"
 
@@ -19,7 +27,13 @@ type TextFieldMockProps = {
 	"data-testid"?: string
 }
 
-vi.mock("@src/components/ui", () => ({
+vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
+
+Element.prototype.scrollIntoView = vi.fn()
+
+// Only the Radix Select is replaced; the AWS account list uses the real popover and command components.
+vi.mock("@src/components/ui", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@src/components/ui")>()),
 	Select: ({ children, value, onValueChange, disabled }: SelectMockProps) => (
 		<select
 			data-testid="base-model-select"
@@ -46,20 +60,52 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 	),
 }))
 
-describe("BedrockCustomArn base model", () => {
-	const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
+const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
+const otherArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/other1234567"
 
-	const renderCustomArn = (settings: Partial<ProviderSettings> = {}) => {
+// Sets the full value in one input event, as a paste does, so the tests can compare every setting change.
+const typeArn = (arn: string) => fireEvent.input(screen.getByTestId("custom-arn-input"), { target: { value: arn } })
+// Opens the AWS account list, answers the catalog request as the extension host does, and selects the ARN.
+const chooseArn = async (arn: string) => {
+	const user = userEvent.setup()
+	await user.click(screen.getByTestId("bedrock-arn-list-button"))
+	const [request] = vi.mocked(vscode.postMessage).mock.calls.at(-1) ?? []
+	act(() =>
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: {
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId: request?.requestId,
+					bedrockModels: [
+						{ arn: appProfileArn, name: "Current profile", kind: "application" },
+						{ arn: otherArn, name: "Other profile", kind: "application" },
+					],
+				},
+			}),
+		),
+	)
+	await user.click(screen.getByRole("option", { name: arn === otherArn ? "Other profile" : "Current profile" }))
+}
+
+beforeEach(() => vi.clearAllMocks())
+
+describe("BedrockCustomArn base model", () => {
+	const renderCustomArn = (
+		settings: Partial<ProviderSettings> = {},
+		organizationAllowList?: OrganizationAllowList,
+	) => {
 		const setApiConfigurationField = vi.fn()
 		render(
 			<BedrockCustomArn
 				apiConfiguration={{
 					apiProvider: providerIdentifiers.bedrock,
 					apiModelId: "custom-arn",
+					awsRegion: "us-west-2",
 					awsCustomArn: appProfileArn,
 					...settings,
 				}}
 				setApiConfigurationField={setApiConfigurationField}
+				organizationAllowList={organizationAllowList}
 			/>,
 		)
 		return setApiConfigurationField
@@ -133,15 +179,17 @@ describe("BedrockCustomArn base model", () => {
 		expect(screen.getByTestId("base-model-select")).toBeEnabled()
 	})
 
-	it("clears the base model and per-ARN limits when the ARN changes", () => {
+	it.each([
+		["typed", typeArn],
+		["chosen from the AWS account list", chooseArn],
+	])("clears the base model and per-ARN limits when the ARN changes (%s)", async (_name, enterArn) => {
 		const setApiConfigurationField = renderCustomArn({
 			awsCustomArnBaseModelId: "anthropic.claude-opus-5-5",
 			awsModelContextWindow: 32_000,
 			modelMaxTokens: 2048,
 		})
-		const otherArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/other1234567"
 
-		fireEvent.input(screen.getByTestId("custom-arn-input"), { target: { value: otherArn } })
+		await enterArn(otherArn)
 
 		expect(setApiConfigurationField).toHaveBeenCalledWith("awsCustomArn", otherArn)
 		expect(setApiConfigurationField).toHaveBeenCalledWith("awsCustomArnBaseModelId", "")
@@ -160,12 +208,39 @@ describe("BedrockCustomArn base model", () => {
 		expect(setApiConfigurationField).toHaveBeenCalledWith("awsCustomArnBaseModelId", "")
 	})
 
-	it("keeps the base model when the ARN input doesn't change the ARN", () => {
+	it.each([
+		["typed", typeArn],
+		["chosen from the AWS account list", chooseArn],
+	])("keeps the base model when the ARN does not change (%s)", async (_name, enterArn) => {
 		const setApiConfigurationField = renderCustomArn({ awsCustomArnBaseModelId: "anthropic.claude-opus-5-5" })
 
-		fireEvent.input(screen.getByTestId("custom-arn-input"), { target: { value: appProfileArn } })
+		await enterArn(appProfileArn)
 
 		expect(setApiConfigurationField).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["typed", typeArn],
+		["chosen from the AWS account list", chooseArn],
+	])("keeps the base model and limits when only spaces around the ARN change (%s)", async (_name, enterArn) => {
+		const setApiConfigurationField = renderCustomArn({
+			awsCustomArn: `${appProfileArn} `,
+			awsCustomArnBaseModelId: "anthropic.claude-opus-5-5",
+		})
+
+		await enterArn(appProfileArn)
+
+		expect(setApiConfigurationField.mock.calls).toEqual([["awsCustomArn", appProfileArn]])
+	})
+
+	it.each<[OrganizationAllowList | undefined, boolean]>([
+		[undefined, true],
+		[{ allowAll: false, providers: { bedrock: { allowAll: false, models: ["amazon.nova-pro-v1:0"] } } }, false],
+	])("offers the AWS account list only when the organization allows all Bedrock models: %j", (allowList, shown) => {
+		renderCustomArn({}, allowList)
+
+		expect(screen.getByTestId("custom-arn-input")).toBeInTheDocument()
+		expect(!!screen.queryByTestId("bedrock-arn-list-button")).toBe(shown)
 	})
 
 	it("stores positive integer limits and clears invalid input", () => {

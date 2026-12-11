@@ -47,13 +47,11 @@ Zoo Code baut auf dem von Roo Code geschaffenen Fundament auf und erweitert es f
 - **Zuverlässigere Terminal- und Bearbeitungsabläufe** — Korrekturen für vorzeitige Terminalabschlüsse, Race Conditions beim Aufgabenstatus, Kontextverwaltung, diff-Bearbeitung und anbieterspezifische Tool-Nutzung.
 - **Mehr Kontrolle über deinen Workspace** — Regelverwaltung, MCP-Beschränkungen pro Modus, Pfadsteuerung für Multi-Root-Workspaces, Reasoning-Optionen für Modelle und Aktionen zur Prüfung von Änderungen nach Abschluss.
 
-## Neu in Zoo Code v3.98.2
+## Neu in Zoo Code v3.100.0
 
-- 💫Teste den Zoo Pass mit unbegrenztem GLM-5.3-Flash kostenlos bis zum 1. Dezember, wenn du einen beliebigen Geldbetrag auf deinem Zoo Gateway-Konto hast.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modelle: Nutze Gemini 3.8 Flash und die neuen Modelle Gemini 4 Carbon, Hydrogen und Neon. Stelle xhigh-Denkstufen für Gemini ein.
-- 🌐 Responses API: Aktiviere die Responses-API-Unterstützung für OpenAI-Compatible-Anbieter. Reasoning mit Tool-Nutzung funktioniert auf Endpunkten, die sie verlangen.
-- 🔧 Korrekturen: Vertex-Gemini-Anfragen enden nicht mehr mit einem Modellzug. Thought-Signaturen von Gemini bleiben über LiteLLM intakt. Ollama-Aufgaben kondensieren am konfigurierten Kontextlimit.
+- 💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.
+- 🔌 Modelle und Anbieter: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.
+- 🛠️ Korrekturen: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt. Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst.
 
 ## Was kann Zoo Code für DICH tun?
 
