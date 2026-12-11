@@ -318,7 +318,7 @@ jobs:
                       // automated-review wait (issue #2867). No bot login is
                       // eligible today; keep the set so a login can re-enroll
                       // if automated review for bot PRs returns.
-                      const codeRabbitEligibleBotLogins = new Set([]);
+                      const codeRabbitEligibleBotLogins = new Set();
                       // Advisory priority signal only — kept outside stateLabels so it never
                       // replaces or blocks the review-state queue labels.
                       const communityApprovedLabel = 'community-approved';
