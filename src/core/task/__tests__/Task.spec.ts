@@ -3368,6 +3368,148 @@ describe("Cline", () => {
 			})
 		})
 
+		describe("emergency condense honors the auto-condense setting (issue 2321)", () => {
+			const ctxModelInfo: ModelInfo = { contextWindow: 50_000, maxTokens: 1024, supportsPromptCache: false }
+
+			// Five visible messages so the disabled fallback has a pair to hide
+			// (floor(4 * 0.5) = 2), mirroring the recovery truncation coverage above.
+			const overflowingHistory = () =>
+				["a", "b", "c", "d", "e"].map((text, index) => ({
+					role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+					content: [{ type: "text" as const, text }],
+					ts: index + 1,
+				}))
+
+			// contextTokens is the previous request's usage: the recovery reads it
+			// before the retry, so it never counts the prompt the provider rejected.
+			const createRestoredTask = async (state: ProviderState, contextTokens = 100_000) => {
+				vi.spyOn(mockProvider, "getState").mockResolvedValue(state)
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				await task.getTaskMode()
+				vi.spyOn(task, "getTokenUsage").mockReturnValue({
+					totalCost: 0,
+					totalTokensIn: 0,
+					totalTokensOut: 0,
+					contextTokens,
+				})
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "ctx-model", info: ctxModelInfo })
+				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				// The restored, uncompacted history: large and visible again.
+				task.apiConversationHistory = overflowingHistory()
+				const say = vi.spyOn(task, "say").mockResolvedValue(undefined)
+				return { task, say }
+			}
+
+			it.each([
+				{
+					autoCondenseContext: true,
+					label: "condenses the restored context when auto-condense is enabled",
+				},
+				{
+					autoCondenseContext: false,
+					label: "never condenses after restore when auto-condense is disabled",
+				},
+			])("$label", async ({ autoCondenseContext }) => {
+				const { task, say } = await createRestoredTask(providerStateWith({ autoCondenseContext }))
+				// Call history accumulates across this file's tests, so count the
+				// delta around the recovery call instead of asserting on the total.
+				const summarize = vi.mocked(summarizeConversation)
+				const callsBefore = summarize.mock.calls.length
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				if (autoCondenseContext) {
+					expect(summarize.mock.calls.length).toBe(callsBefore + 1)
+					expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(true)
+					expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(false)
+				} else {
+					// The disable gates the emergency recovery too: it falls back to the
+					// reversible sliding-window truncation instead of a summary.
+					expect(summarize.mock.calls.length).toBe(callsBefore)
+					expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+					expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(true)
+				}
+			})
+
+			// allowedTokens here is 50_000 * 0.9 - 1_024 = 43_976. The usage count after
+			// a rejection undercounts the prompt (previous usage plus an estimate), so
+			// it can sit below that line while the prompt does not fit. The recovery
+			// must still reduce the history, or the retry resends the rejected prompt
+			// until the retry cap (PR 2860 review).
+			it.each([
+				{ autoCondenseContext: false, label: "auto-condense disabled" },
+				{ autoCondenseContext: true, label: "auto-condense enabled under the forced threshold" },
+			])("truncates below the allowed line with $label", async ({ autoCondenseContext }) => {
+				const { task, say } = await createRestoredTask(providerStateWith({ autoCondenseContext }), 30_000)
+				const summarize = vi.mocked(summarizeConversation)
+				const callsBefore = summarize.mock.calls.length
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				// 30_000 of 50_000 is 60%: under the forced 75% threshold, so no condense runs.
+				expect(summarize.mock.calls.length).toBe(callsBefore)
+				expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+				const truncationCall = say.mock.calls.find(([type]) => type === "sliding_window_truncation")
+				const reported = requireDefined(requireDefined(truncationCall)[8])
+				expect(reported.messagesRemoved).toBe(2)
+				expect(reported.prevContextTokens).toBeLessThan(43_976)
+				const truncatedHistory = requireDefined(
+					vi.mocked(task.overwriteApiConversationHistory).mock.calls.at(-1),
+				)[0]
+				// Pin which pair the forced fallback hides: the oldest eligible pair
+				// after the first message, not the newest (PR 2860 review body).
+				expect(truncatedHistory).toHaveLength(6) // 5 original + 1 marker
+				expect(truncatedHistory.map((message) => message.truncationParent === reported.truncationId)).toEqual([
+					false,
+					true,
+					true,
+					false,
+					false,
+					false,
+				])
+				const markerIndex = truncatedHistory.findIndex((message) => message.isTruncationMarker)
+				expect(markerIndex).toBe(3)
+				expect(truncatedHistory[markerIndex]?.truncationId).toBe(reported.truncationId)
+				// The survivors keep their identity and order.
+				expect(truncatedHistory[0]).toEqual(overflowingHistory()[0])
+				expect(truncatedHistory[4]).toEqual(overflowingHistory()[3])
+				expect(truncatedHistory[5]).toEqual(overflowingHistory()[4])
+			})
+
+			// A cancellation while the recovery runs must leave the history alone:
+			// say rejects once abort is set, so the reduced history would persist
+			// without its truncation notice (PR 2860 review thread 4810146242).
+			it("keeps the history unchanged when the task cancels during the recovery", async () => {
+				const { task, say } = await createRestoredTask(
+					providerStateWith({ autoCondenseContext: false }),
+					30_000,
+				)
+				const overwrite = vi.mocked(task.overwriteApiConversationHistory)
+				vi.mocked(manageContext).mockImplementationOnce(async (options) => {
+					// The real recovery runs; the cancel lands while its token count is pending.
+					const actual =
+						await vi.importActual<typeof import("../../context-management")>("../../context-management")
+					// Start the recovery call, then cancel while it is still
+					// pending, so the latch lands inside the recovery window.
+					const pending = actual.manageContext(options)
+					setAbortLatch(task, true)
+					return await pending
+				})
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
+
+				expect(overwrite).not.toHaveBeenCalled()
+				expect(say.mock.calls.some(([type]) => type === "sliding_window_truncation")).toBe(false)
+				expect(say.mock.calls.some(([type]) => type === "condense_context")).toBe(false)
+			})
+		})
+
 		it("uses the task mode when manually condensing after focused state changes", async () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith({ mode: "architect" }))
 			const task = new Task({

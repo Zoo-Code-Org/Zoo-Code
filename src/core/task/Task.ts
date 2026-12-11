@@ -5604,7 +5604,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async handleContextWindowExceededError(requestModelInfo: ModelInfo): Promise<void> {
 		const state = await this.providerRef.deref()?.getState()
-		const { profileThresholds = {} } = state ?? {}
+		const { profileThresholds = {}, autoCondenseContext = true } = state ?? {}
 		// Use task-local values, not provider state, to prevent cross-task configuration leaks.
 		const mode = await this.getTaskMode()
 		const apiConfiguration = this.apiConfiguration
@@ -5680,15 +5680,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const environmentDetails = await getEnvironmentDetails(this, true)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
-			// Force aggressive truncation by keeping only 75% of the conversation history
+			// Force aggressive truncation by keeping only 75% of the conversation history.
+			// A disabled auto-condense gates the emergency condense too (issue 2321):
+			// manageContext then falls back to the reversible sliding-window truncation.
+			// The provider already rejected this request, and contextTokens is the previous
+			// usage (an undercount of the rejected prompt), so the fallback truncation must
+			// not be gated on the allowedTokens line (PR 2860 review).
 			const truncateResult = await manageContext({
 				messages: this.apiConversationHistory,
 				totalTokens: contextTokens || 0,
 				maxTokens,
 				contextWindow,
 				apiHandler: this.api,
-				autoCondenseContext: true,
+				autoCondenseContext,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
+				forceFallbackTruncation: true,
 				// Pending refresh: read errors are tolerated here too; the refresh request reports them.
 				systemPrompt: this.pendingInstructionRefresh
 					? await this.getSystemPrompt(state, modelInfo, [])
@@ -5706,6 +5712,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
+			// A cancellation while the recovery ran must not persist a reduced
+			// history the user never saw reported: say rejects once abort is
+			// set, so the write would land without its notice (PR 2860 review).
+			if (this.abort || this.abandoned) {
+				return
+			}
 			if (truncateResult.summary) {
 				this.armInstructionRefresh()
 			}
