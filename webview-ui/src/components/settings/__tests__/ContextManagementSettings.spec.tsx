@@ -4,13 +4,14 @@ import { render, screen, fireEvent, waitFor } from "@/utils/test-utils"
 import { ContextManagementSettings } from "../ContextManagementSettings"
 import { vscode } from "@/utils/vscode"
 
-// Mock the translation hook
-vi.mock("@/hooks/useAppTranslation", () => ({
+// Mock the translation hook at its real source; every other key keeps
+// rendering verbatim, matching the un-mocked behavior the tests assert.
+vi.mock("@/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
-		t: (key: string) => {
-			// Return specific translations for our test cases
-			if (key === "settings:contextManagement.diagnostics.maxMessages.unlimitedLabel") {
-				return "Unlimited"
+		t: (key: string, opts?: Record<string, unknown>) => {
+			if (key === "settings:contextManagement.condensingThreshold.usesGlobal") {
+				// Interpolate so the sentinel assertion observes the threshold.
+				return `(uses global ${String(opts?.["threshold"] ?? "")}%)`
 			}
 			return key
 		},
@@ -379,6 +380,42 @@ describe("ContextManagementSettings", () => {
 			expect(screen.getByTestId("condense-threshold-slider")).toBeInTheDocument()
 			// One combobox for profile selection
 			expect(screen.getAllByRole("combobox")).toHaveLength(1)
+		})
+
+		it("does not render an empty-value select item for an id-less profile", () => {
+			// A profile listed with id "" would feed SelectItem an empty value,
+			// which Radix rejects at render time (issue #2207).
+			const props = {
+				...autoCondenseProps,
+				listApiConfigMeta: [
+					{ id: "config-1", name: "Config 1" },
+					{ id: "", name: "Ghost Profile" },
+				],
+			}
+			render(<ContextManagementSettings {...props} />)
+
+			// The id-less profile is filtered out of the select entirely.
+			expect(screen.queryByText("Ghost Profile")).not.toBeInTheDocument()
+			// No rendered select item carries an empty value attribute.
+			expect(document.querySelectorAll('[value=""]')).toHaveLength(0)
+			// The real profile still renders.
+			expect(screen.getByText("Config 1")).toBeInTheDocument()
+		})
+
+		it.each([
+			["a per-profile threshold", { "config-1": 65 }, /Config 1 \(65%\)/],
+			["the global-threshold sentinel", { "config-1": -1 }, /Config 1 \(uses global 75%\)/],
+		])("renders %s in the profile select item", (_label, thresholds, match) => {
+			// The threshold display rides the same select items that carry
+			// profile ids; every branch of the display must stay reachable.
+			const props = {
+				...autoCondenseProps,
+				listApiConfigMeta: [{ id: "config-1", name: "Config 1" }],
+				profileThresholds: thresholds,
+			}
+			render(<ContextManagementSettings {...props} />)
+
+			expect(screen.getByText(match)).toBeInTheDocument()
 		})
 
 		it("updates auto condense context percent", () => {

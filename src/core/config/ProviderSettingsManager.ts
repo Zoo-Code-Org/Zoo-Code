@@ -95,10 +95,13 @@ export class ProviderSettingsManager {
 	}
 
 	// Synchronize readConfig/writeConfig operations to avoid data loss.
-	private _lock = Promise.resolve()
+	// The lock is shared across manager instances: each ClineProvider view
+	// owns one manager, and a repair minted by one list must not diverge
+	// from a concurrent list in another view.
+	private static _lock = Promise.resolve()
 	private lock<T>(cb: () => Promise<T>) {
-		const next = this._lock.then(cb)
-		this._lock = next.catch(() => {}) as Promise<void>
+		const next = ProviderSettingsManager._lock.then(cb)
+		ProviderSettingsManager._lock = next.catch(() => {}) as Promise<void>
 		return next
 	}
 
@@ -401,6 +404,20 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+
+				// The schema keeps id optional; an id-less profile lists as ""
+				// and breaks webview selects that use it as a SelectItem value.
+				// Mint and persist a repair so later lists carry real ids.
+				let repaired = false
+				for (const apiConfig of Object.values(providerProfiles.apiConfigs)) {
+					if (!apiConfig.id) {
+						apiConfig.id = this.generateId()
+						repaired = true
+					}
+				}
+				if (repaired) {
+					await this.store(providerProfiles)
+				}
 
 				return Object.entries(providerProfiles.apiConfigs).map(([name, apiConfig]) => ({
 					name,
