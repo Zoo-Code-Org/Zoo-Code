@@ -6766,11 +6766,13 @@ describe("Cline", () => {
 						expect(names.filter((name) => name.startsWith("mcp--"))).toHaveLength(expected)
 						if (historyCall) expect(names).toContain("mcp--catalog--tool_99")
 						expect(names).toContain("read_file")
-						expect(names).not.toContain("mcp_load")
-						if (provider === providerIdentifiers.gemini)
+						expect(names.includes("mcp_load")).toBe(expected < 100)
+						if (provider === providerIdentifiers.gemini) {
 							expect(metadata?.allowedFunctionNames?.filter((name) => name.startsWith("mcp--"))).toEqual(
 								names.filter((name) => name.startsWith("mcp--")),
 							)
+							expect(metadata?.allowedFunctionNames?.includes("mcp_load")).toBe(expected < 100)
+						}
 					},
 				)
 
