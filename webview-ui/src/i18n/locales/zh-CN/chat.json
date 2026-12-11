@@ -300,6 +300,10 @@
 		"thinking": "思考中",
 		"seconds": "{{count}}秒"
 	},
+	"instructionRefresh": {
+		"warningHeader": "部分指令无法重新加载",
+		"description": "将使用已成功加载的指令继续。受影响的来源："
+	},
 	"contextManagement": {
 		"tokens": "Token",
 		"condensation": {
@@ -326,12 +330,12 @@
 		"title": "Zoo Code {{version}} 已发布",
 		"support": "请在 <githubLink>GitHub</githubLink> 上为 Zoo Code 点星支持我们。",
 		"release": {
-			"heading": "Zoo Code v3.98.2 新增内容",
-			"highlight0": "💫预览 Zoo Pass：只要你的 Zoo Gateway 账户中有任意金额的余额，即可在 12 月 1 日前免费无限使用 GLM-5.3-Flash。",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 模型：支持 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可为 Gemini 设置 xhigh 思考级别。",
-			"highlight2": "🌐 Responses API：可为 OpenAI Compatible 提供商启用 Responses API 支持。在需要该 API 的端点上，带工具使用的推理也能正常工作。",
-			"highlight3": "🔧 修复：Vertex 的 Gemini 请求不再以模型轮次结尾；LiteLLM 下的 Gemini 思考签名保持完整；Ollama 任务会在配置的上下文限制处压缩。"
+			"heading": "Zoo Code v3.100.0 新增内容",
+			"highlight0": "💬 长对话：保存大型对话历史时占用的内存大幅减少。大型流式工具参数和长记录依然保持响应流畅。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 模型：使用拥有 1M 上下文窗口的 Z.AI GLM-5.4。原生 OpenAI 上可按部署名称指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。",
+			"highlight2": "🔧 工具调用：Bedrock 和 Gemini 代理工具调用中的提供商推理保持完整。",
+			"highlight3": "🛠️ 修复：上下文窗口字段清空后仍可编辑。"
 		}
 	},
 	"costs": {

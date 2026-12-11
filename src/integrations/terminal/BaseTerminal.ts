@@ -318,8 +318,15 @@ export abstract class BaseTerminal implements RooTerminal {
 		return BaseTerminal.terminalProfile
 	}
 
+	/**
+	 * Sets the absolute path to the shell executable used by execa (the Inline
+	 * Terminal). An empty/whitespace/undefined value falls back to the
+	 * auto-detected shell.
+	 * @param shellPath The shell executable path, or undefined for auto-detection
+	 */
 	public static setExecaShellPath(shellPath: string | undefined): void {
-		BaseTerminal.execaShellPath = shellPath
+		const normalized = shellPath?.trim()
+		BaseTerminal.execaShellPath = normalized && normalized.length > 0 ? normalized : undefined
 	}
 
 	public static getExecaShellPath(): string | undefined {

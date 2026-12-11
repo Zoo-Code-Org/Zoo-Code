@@ -15,6 +15,21 @@ import {
 } from "@roo-code/types"
 
 import { BaseTelemetryClient } from "./BaseTelemetryClient"
+import { hashDistinctId } from "./distinct-id"
+
+/** Copy the error and normalize its message without changing the caller's error. */
+function normalizeTelemetryError(error: Error, message: string): Error {
+	const stack = error.stack
+	const telemetryError = new Error()
+	Object.setPrototypeOf(telemetryError, Object.getPrototypeOf(error))
+	Object.defineProperties(telemetryError, {
+		...Object.getOwnPropertyDescriptors(error),
+		// Set normalized fields before a frozen source can make them read-only.
+		stack: { value: stack, writable: true, configurable: true },
+		message: { value: message, writable: true, configurable: true },
+	})
+	return telemetryError
+}
 
 /**
  * PostHogTelemetryClient handles telemetry event tracking for the Roo Code extension.
@@ -23,7 +38,9 @@ import { BaseTelemetryClient } from "./BaseTelemetryClient"
  */
 export class PostHogTelemetryClient extends BaseTelemetryClient {
 	private client: PostHog
-	private distinctId: string = vscode.env.machineId
+	// Pseudonymous distinct ID: salted SHA-256 of the machine ID, never the raw
+	// value (issue #830).
+	private distinctId: string = hashDistinctId(vscode.env.machineId)
 	// Git repository properties that should be filtered out
 	private readonly gitPropertyNames = ["repositoryUrl", "repositoryName", "defaultBranch"]
 
@@ -116,8 +133,7 @@ export class PostHogTelemetryClient extends BaseTelemetryClient {
 			mergedProperties = { ...extractedProperties, ...additionalProperties }
 		}
 
-		// Override the error message with the extracted error message.
-		error.message = errorMessage
+		const telemetryError = normalizeTelemetryError(error, errorMessage)
 
 		const provider = this.providerRef?.deref()
 		let telemetryProperties: TelemetryProperties | undefined = undefined
@@ -135,7 +151,7 @@ export class PostHogTelemetryClient extends BaseTelemetryClient {
 			$app_version: telemetryProperties?.appVersion,
 		}
 
-		this.client.captureException(error, this.distinctId, exceptionProperties)
+		this.client.captureException(telemetryError, this.distinctId, exceptionProperties)
 	}
 
 	/**
