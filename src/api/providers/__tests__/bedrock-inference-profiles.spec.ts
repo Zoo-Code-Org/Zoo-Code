@@ -35,7 +35,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 				["ap-southeast-2", "au."],
 				["ap-southeast-4", "au."],
 				["ap-northeast-", "jp."],
-				["us-gov-", "ug."],
+				["us-gov-", "us-gov."],
 				["us-", "us."],
 				["eu-", "eu."],
 				["ap-", "apac."],
@@ -53,15 +53,15 @@ describe("Amazon Bedrock Inference Profiles", () => {
 		it("should have valid inference profile prefixes", () => {
 			AWS_INFERENCE_PROFILE_MAPPING.forEach(([regionPattern, inferenceProfile]) => {
 				expect(regionPattern).toMatch(/^[a-z0-9-]+$/)
-				expect(inferenceProfile).toMatch(/^[a-z]+\.$/)
+				expect(inferenceProfile).toMatch(/^[a-z-]+\.$/)
 			})
 		})
 	})
 
 	describe("getBedrockInferenceRegionPrefix", () => {
 		it.each([
-			["us-gov-east-1", "ug."],
-			["us-gov-west-1", "ug."],
+			["us-gov-east-1", "us-gov."],
+			["us-gov-west-1", "us-gov."],
 			["us-east-1", "us."],
 			["us-west-1", "us."],
 			["us-west-2", "us."],
@@ -89,7 +89,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 	})
 
 	describe("Cross-region inference integration", () => {
-		it("should apply ug. prefix for US government regions", () => {
+		it("should apply us-gov. prefix for US GovCloud regions", () => {
 			const handler = createHandler({
 				awsUseCrossRegionInference: true,
 				awsRegion: "us-gov-east-1",
@@ -97,7 +97,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 			})
 
 			const model = handler.getModel()
-			expect(model.id).toBe("ug.anthropic.claude-3-sonnet-20240229-v1:0")
+			expect(model.id).toBe("us-gov.anthropic.claude-3-sonnet-20240229-v1:0")
 		})
 
 		it("should apply us. prefix for US commercial regions", () => {
@@ -199,7 +199,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 		})
 
 		it("should prioritize us-gov- over us- in cross-region inference", () => {
-			// Test that us-gov-east-1 gets ug. prefix, not us.
+			// Test that us-gov-east-1 gets us-gov. prefix, not us.
 			const govHandler = createHandler({
 				awsUseCrossRegionInference: true,
 				awsRegion: "us-gov-east-1",
@@ -207,7 +207,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 			})
 
 			const govModel = govHandler.getModel()
-			expect(govModel.id).toBe("ug.anthropic.claude-3-sonnet-20240229-v1:0")
+			expect(govModel.id).toBe("us-gov.anthropic.claude-3-sonnet-20240229-v1:0")
 
 			// Test that regular us-east-1 still gets us. prefix
 			const usHandler = createHandler({

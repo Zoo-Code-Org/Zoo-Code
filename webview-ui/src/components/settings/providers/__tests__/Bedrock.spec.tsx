@@ -1,7 +1,9 @@
 import React from "react"
+import userEvent from "@testing-library/user-event"
+
 import { render, screen, fireEvent } from "@/utils/test-utils"
-import { Bedrock } from "../Bedrock"
-import { ProviderSettings } from "@roo-code/types"
+import { Bedrock, BedrockRequestModel } from "../Bedrock"
+import { type ProviderSettings } from "@roo-code/types"
 
 // Mock the vscrui Checkbox component
 vi.mock("vscrui", () => ({
@@ -85,13 +87,84 @@ describe("Bedrock Component", () => {
 		vi.clearAllMocks()
 	})
 
+	const requestModel = (apiConfiguration: ProviderSettings) => {
+		render(<BedrockRequestModel apiConfiguration={apiConfiguration} />)
+		return screen.queryByTestId("bedrock-request-model")
+	}
+
+	const ergoArn = "arn:aws:bedrock:eu-west-3::foundation-model/amazon.ergo-1.0"
+
+	// Columns: settings, model ID sent to AWS (null when the preview is hidden), and the ARN region note.
+	it.each<[ProviderSettings, string | null, boolean]>([
+		[
+			{ awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/amazon.nova-pro-v1:0" },
+			"amazon.nova-pro-v1:0",
+			true,
+		],
+		[{ apiModelId: "custom-arn", awsCustomArn: undefined }, "—", false],
+		[{ apiModelId: "custom-arn", awsCustomArn: "   " }, "—", false],
+		// The preview would only repeat the selected model.
+		[{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }, null, false],
+		[
+			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseCrossRegionInference: true },
+			"eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			false,
+		],
+		[
+			{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0", awsUseGlobalInference: true },
+			"global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			false,
+		],
+		// Amazon Ergo 1.0 has only US and Global profiles, so the preview follows its own route.
+		[{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true }, "—", false],
+		[{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true }, "global.amazon.ergo-1.0", false],
+		[
+			{ apiModelId: "amazon.ergo-1.0", awsRegion: "us-east-1", awsUseCrossRegionInference: true },
+			"us.amazon.ergo-1.0",
+			false,
+		],
+		// An invalid route sends nothing, and a global route does not stay in the ARN's region.
+		[{ awsCustomArn: ergoArn }, "—", false],
+		[{ awsCustomArn: ergoArn, awsUseGlobalInference: true }, "global.amazon.ergo-1.0", false],
+	])("previews the model ID sent to AWS for %j", (settings, expected, region) => {
+		const preview = requestModel({ awsRegion: "eu-west-3", ...settings })
+		expect(preview?.querySelector("code")?.textContent ?? null).toBe(expected)
+		expect(!!screen.queryByText(/settings:providers.awsRequestArnRegion/)).toBe(region)
+	})
+
+	it("hides the preview when the ARN is sent unchanged", () => {
+		expect(
+			requestModel({
+				awsCustomArn: " arn:aws:bedrock:eu-west-3:123456789012:application-inference-profile/custom ",
+				awsUseGlobalInference: true,
+			}),
+		).toBeNull()
+	})
+
+	it.each(["awsGlobalInference", "awsCrossRegion"])("buffers explicit routing opt-in: %s", async (label) => {
+		render(
+			<Bedrock
+				apiConfiguration={{ apiModelId: "anthropic.claude-sonnet-4-5-20250929-v1:0" }}
+				setApiConfigurationField={mockSetApiConfigurationField}
+			/>,
+		)
+		expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
+		await userEvent.setup().click(screen.getByLabelText(`settings:providers.${label}`))
+		expect(mockSetApiConfigurationField).toHaveBeenCalledWith(
+			label === "awsGlobalInference" ? "awsUseGlobalInference" : "awsUseCrossRegionInference",
+			true,
+		)
+	})
+
 	it.each([
 		["foundation-model/amazon.ergo-1.0", true],
+		// A typed ARN keeps its spaces; the route must still match.
+		["foundation-model/amazon.ergo-1.0 ", true],
 		["foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0", false],
 		["inference-profile/us.amazon.ergo-1.0", false],
 		["application-inference-profile/opaque", false],
 		["prompt-router/opaque", false],
-	] as const)("shows Global inference for ARN %s: %s", (resource, visible) => {
+	] as const)("shows Global inference and matching routing guidance for ARN %s: %s", (resource, visible) => {
 		render(
 			<Bedrock
 				apiConfiguration={{
@@ -107,8 +180,13 @@ describe("Bedrock Component", () => {
 			expect(checkbox).toBeInTheDocument()
 			fireEvent.click(checkbox!)
 			expect(mockSetApiConfigurationField).toHaveBeenCalledWith("awsUseGlobalInference", true)
+			// The checkboxes route an Ergo foundation-model ARN, so the "ARN controls routing" note is wrong here.
+			expect(screen.queryByText("settings:providers.awsArnRouting")).not.toBeInTheDocument()
 		} else {
 			expect(checkbox).not.toBeInTheDocument()
+			// The ARN sets the route, so the geographic checkbox has no effect either.
+			expect(screen.queryByTestId("checkbox-input-settings:providers.awscrossregion")).not.toBeInTheDocument()
+			expect(screen.getByText("settings:providers.awsArnRouting")).toBeInTheDocument()
 		}
 	})
 
