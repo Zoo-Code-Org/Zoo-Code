@@ -3146,6 +3146,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Spec: McpLoadScope LoadNotCancelled. Take the generation before the first await. */
 	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
 		const generation = this.cancellationGeneration
+		const live = () => !this.abort && !this.abandoned && this.cancellationGeneration === generation
+		if (!live()) return undefined
 		const state = await this.providerRef.deref()?.getState()
 		const { searchK } = resolveMcpDynamicLoadSettings(
 			undefined,
@@ -3153,11 +3155,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			undefined,
 			state?.["mcp.dynamicLoad.searchK"],
 		)
-		return this.mcpToolSelection.load(
-			query,
-			searchK,
-			() => this.cancellationGeneration === generation && this.mcpToolStatus.gated,
-		)
+		return this.mcpToolSelection.load(query, searchK, () => live() && this.mcpToolStatus.gated)
 	}
 
 	private async persistMcpToolSelection(): Promise<void> {
