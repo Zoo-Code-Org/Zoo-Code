@@ -5,7 +5,8 @@
 \* keeps as its stop-button handle.
 \* Modeled: the two abort paths (already-aborted at call time, abort during the
 \* request), the detach performed by dispose, and one hook that may throw.
-\* Oracle: the hook body and the reason value. No provider code is copied here.
+\* Oracle: the hook body. The reason value passes through the model unchanged;
+\* no provider code is copied here.
 \*
 \* EXPECTED (written before the run, per the trial policy): TLC will find an
 \* interleaving on the already-aborted path where the hook runs before the
@@ -48,7 +49,8 @@
 \* DetachSkipped returns a dispose that never removes the listener:
 \* NoAbortAfterDispose must fail.
 \*
-\* FOUND (read off the gate output, written after the run):
+\* FOUND (read off the raw TLC output, written after the run): the gate reports
+\* the first violated invariant and TLC stops there, so each row is that failure.
 \* Fixed violates none of the seven invariants over 48 distinct states.
 \* Unfixed violates CallerHasDispose on the already-aborted path with a throwing
 \* hook, over 22 states: the call does not return, so the caller never holds
@@ -56,10 +58,9 @@
 \* asymmetry the review comment described.
 \* NotifyFirst violates HookSeesAbortFirst over 21 states: nothing in the structure
 \* forces controller.abort() before the hook; only the statement order does.
-\* SwallowAbort violates HookSeesAbortFirst over 21 states: an early
-\* hook error drops the controller abort as well. The gate reports the first
-\* violated invariant and TLC stops there, so the expected AbortNotLost failure for
-\* this variant is a design expectation, not a measurement read off the run.
+\* SwallowAbort violates AbortNotLost over 22 states: the hook runs first, its
+\* error is dropped, and the controller abort is dropped with it. Its config
+\* checks AbortNotLost alone, so the gate measures that one failure.
 \* DoubleRun violates HookAtMostOnce over 29 states; DetachSkipped violates
 \* NoAbortAfterDispose over 42 states. Both are injected, not found: the guarded
 \* model produced no behavior that runs the hook twice and no behavior that leaves
@@ -71,19 +72,21 @@
 \* before. They state the failure, not the guard: only Variant selects the guard.
 \*
 \* Cost (caliber declared before the run and applied to the same run): wall clock is
-\* the start/stop stamps around the six java invocations: 5.141030673 s total, one
+\* the start/stop stamps around the six java invocations: 5.698701717 s total, one
 \* invocation per config, six configs. States explored per config are printed above.
 \* Host that ran the gate: WSL bash + WSL java (openjdk 21.0.13.1) + tlc2.TLC 2.19 of
 \* 08 August 2024 (rev 5a47802) from /mnt/c/tools/tla2tools.jar (2274532 bytes).
-\* Runner: check.sh AbortBridge. The run reproduced check.sh's java invocation and
-\* verdict strings (pass on "No error has been found", fail on "violated"); check.sh
-\* reports pass/fail only and never pins which invariant a variant violated, so the
-\* FOUND section below records what the gate could show, not more.
+\* Runner: check.sh AbortBridge, which ran on this host for the fix commit.
+\* check.sh prints the verdict and the state count; the invariant names come from
+\* the raw TLC output. The FOUND section above records what the gate could show.
 \* Review: PR 2626 round 2 (edelauna), four inline findings: 4690260914 (should the
 \* bridge catch an onAbort error), 4690260919 (tests for a throwing hook on both
 \* paths), 4690260925 (record the request signal inside the hook), 4690260930
-\* (controller-only branch). Covered 4, added 0, gap 0: each finding maps to one
-\* invariant and one focused test in abort-signal.spec.ts.
+\* (controller-only branch). Covered 4, added 0, gap 0: each finding maps to at
+\* least one invariant and one focused test in abort-signal.spec.ts.
+\* Round 3 flags (separate code review, not GitHub): reason passthrough is covered
+\* by a test; the caller-aborts-first interleaving is a gap, the model has no
+\* caller-abort action, and a test pins that the hook still runs once.
 
 EXTENDS Naturals, TLC
 CONSTANT Variant

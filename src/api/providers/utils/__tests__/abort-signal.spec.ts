@@ -883,7 +883,7 @@ describe("bridgeExternalAbortSignal", () => {
 		}
 		// Providers pass their own controller exactly this way, so the hook can observe
 		// it directly instead of a mutable local.
-		bridgeExternalAbortSignal(external.signal, {
+		const bridge = bridgeExternalAbortSignal(external.signal, {
 			controller: requestController,
 			onAbort: (hookReason) => {
 				seen.calls += 1
@@ -897,6 +897,9 @@ describe("bridgeExternalAbortSignal", () => {
 		// so the controller aborts first.
 		expect(seen.abortedDuringHook).toBe(true)
 		expect(seen.hookReason).toBe(reason)
+		// The request signal keeps the caller's reason: the hook and the signal
+		// see the same value.
+		expect(bridge.controller.signal.reason).toBe(reason)
 	})
 
 	it("keeps aborting and detaching when a live-path onAbort hook throws", () => {
@@ -1005,6 +1008,22 @@ describe("bridgeExternalAbortSignal", () => {
 		expect(seen.calls).toBe(1)
 		expect(seen.abortedDuringHook).toBe(true)
 		expect(seen.hookReason).toBe(reason)
+		// The pre-aborted path keeps the caller's reason on the request signal too.
+		expect(requestController.signal.reason).toBe(reason)
+	})
+
+	it("runs the hook once when the external signal aborts after the caller aborted the controller", () => {
+		const external = new AbortController()
+		const requestController = new AbortController()
+		const hook = vitest.fn()
+		const bridge = bridgeExternalAbortSignal(external.signal, { controller: requestController, onAbort: hook })
+		// The caller's own stop is not the external signal: the hook follows the
+		// external abort and must still run once when that abort lands.
+		requestController.abort()
+		external.abort(new Error("caller stop"))
+		expect(hook).toHaveBeenCalledTimes(1)
+		expect(bridge.controller.signal.aborted).toBe(true)
+		bridge.dispose()
 	})
 
 	it("neither aborts nor runs the hook for an abort that lands after dispose", () => {

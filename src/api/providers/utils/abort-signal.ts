@@ -113,6 +113,12 @@ export type AbortBridgeHooks = {
  * path, so a caller can always detach the listener. A throwing hook is a provider
  * bug, not a cancellation mechanism - the bridge never lets it decide whether the
  * abort lands or whether the caller can clean up.
+ *
+ * The controller keeps the external signal's reason: the bridge passes it to
+ * `controller.abort()`, so the request signal and the hook see the same value.
+ * The hook runs once per external abort even when the caller already aborted
+ * the controller itself: the hook follows the external abort, not the first
+ * abort of the controller.
  */
 export function bridgeExternalAbortSignal(
 	externalSignal?: AbortSignal,
@@ -146,7 +152,7 @@ export function bridgeExternalAbortSignal(
 	}
 
 	if (externalSignal.aborted) {
-		controller.abort()
+		controller.abort(externalSignal.reason)
 		notify(externalSignal.reason)
 		return { signal: controller.signal, controller, dispose: () => {} }
 	}
@@ -156,7 +162,7 @@ export function bridgeExternalAbortSignal(
 	// outlive the request and retain the per-request controller.
 	const onExternalAbort = (): void => {
 		const reason = externalSignal.reason
-		controller.abort()
+		controller.abort(reason)
 		notify(reason)
 	}
 	externalSignal.addEventListener("abort", onExternalAbort, { once: true })
