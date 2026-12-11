@@ -11,9 +11,10 @@ Naming(_) models the payload named set. SinkInput(_) models the decision input t
 Sabotage cfgs override these two constants.
 FixedNaming names both files on a move. MsgOmitsDest is the pre-fix payload: it names the source only.
 FullInput consumes every named file. SrcOnlyInput is a sink that loses the destination entry. *)
-(* Expect: the base cfg passes both invariants. MsgOmitsDest fails MessageNamesEveryWrite.
-SinkIgnoresDest fails AutoApprovedCoversEveryWrite. Both sabotage runs bite only on a move
-with an uncovered destination, so neither invariant is vacuous. *)
+(* Expect: the base cfg passes both invariants. MsgOmitsDest fails MessageNamesEveryWrite
+on any move state (coverage is irrelevant to Failure 1). SinkIgnoresDest fails
+AutoApprovedCoversEveryWrite only when a move's destination is uncovered: its failing
+trace needs matcher[Src] = TRUE and matcher[Dst] = FALSE, so the invariant is non-vacuous. *)
 (* Results: base cfg passes both invariants and TypeOK in 16 distinct states.
 MsgOmitsDest fails MessageNamesEveryWrite on the first move state (an initial state, as injected).
 SinkIgnoresDest fails AutoApprovedCoversEveryWrite after the decision step. *)

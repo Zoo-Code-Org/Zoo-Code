@@ -1,5 +1,7 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
+import path from "path"
+
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -195,12 +197,13 @@ describe("ApplyPatchTool.execute - update file approval naming", () => {
 		const context = mockAskApproval.mock.calls[0][4] as
 			{ fileTargets?: { absolutePath: string; isOutsideWorkspace: boolean }[] } | undefined
 		expect(context?.fileTargets).toHaveLength(2)
+		// Compute the expected paths with the same resolver, so the assertions hold on every platform.
 		expect(context?.fileTargets?.[0]).toEqual({
-			absolutePath: "/workspace/project/drafts/note.md",
+			absolutePath: path.resolve("/workspace/project", "drafts/note.md"),
 			isOutsideWorkspace: false,
 		})
 		expect(context?.fileTargets?.[1]).toEqual({
-			absolutePath: "/workspace/project/src/app.ts",
+			absolutePath: path.resolve("/workspace/project", "src/app.ts"),
 			isOutsideWorkspace: false,
 		})
 	})
