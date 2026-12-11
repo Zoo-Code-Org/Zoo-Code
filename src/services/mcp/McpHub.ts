@@ -2097,7 +2097,9 @@ export class McpHub {
 			throw new Error("Settings file not accessible")
 		}
 
-		// Read and parse the config file
+		// Read and parse the config file. This read only refuses missing
+		// and corrupt files before the lock is taken; the written content
+		// is derived from the read under the lock below.
 		const content = await fs.readFile(configPath, "utf-8")
 		const config = JSON.parse(content)
 
@@ -2106,39 +2108,50 @@ export class McpHub {
 			throw new Error("Invalid config structure")
 		}
 
-		if (!config.mcpServers || typeof config.mcpServers !== "object") {
-			config.mcpServers = {}
-		}
-
-		if (!config.mcpServers[serverName]) {
-			config.mcpServers[serverName] = {}
-		}
-
-		// Create a new server config object to ensure clean structure
-		const serverConfig = {
-			...config.mcpServers[serverName],
-			...configUpdate,
-		}
-
-		// Ensure required fields exist
-		if (!serverConfig.alwaysAllow) {
-			serverConfig.alwaysAllow = []
-		}
-
-		config.mcpServers[serverName] = serverConfig
-
-		// Write the entire config back
-		const updatedConfig = {
-			mcpServers: config.mcpServers,
-		}
-
 		// Set flag to prevent file watcher from triggering server restart
 		if (this.flagResetTimer) {
 			clearTimeout(this.flagResetTimer)
 		}
 		this.isProgrammaticUpdate = true
 		try {
-			await safeWriteJson(configPath, updatedConfig, { prettyPrint: true })
+			// The merge callback runs under safeWriteJson's advisory lock and
+			// applies the update to the content read there, so an update
+			// another window committed between our unlocked read and this
+			// write is preserved instead of erased (see #2173).
+			await safeWriteJson(
+				configPath,
+				{ serverName, configUpdate },
+				{
+					prettyPrint: true,
+					merge: (existing, incoming) => {
+						const fresh = existing as Record<string, unknown> | null
+						if (!fresh || typeof fresh !== "object") {
+							throw new Error("Invalid config structure")
+						}
+						const update = incoming as { serverName: string; configUpdate: Record<string, unknown> }
+						if (!fresh.mcpServers || typeof fresh.mcpServers !== "object") {
+							fresh.mcpServers = {}
+						}
+						const servers = fresh.mcpServers as Record<string, Record<string, unknown>>
+						if (!servers[update.serverName]) {
+							servers[update.serverName] = {}
+						}
+						// Create a new server config object to ensure clean structure
+						const serverConfig = {
+							...servers[update.serverName],
+							...update.configUpdate,
+						}
+
+						// Ensure required fields exist
+						if (!serverConfig.alwaysAllow) {
+							serverConfig.alwaysAllow = []
+						}
+
+						servers[update.serverName] = serverConfig
+						return { mcpServers: servers }
+					},
+				},
+			)
 		} finally {
 			// Reset flag after watcher debounce period (non-blocking)
 			this.flagResetTimer = setTimeout(() => {
@@ -2218,15 +2231,37 @@ export class McpHub {
 			if (config.mcpServers[serverName]) {
 				delete config.mcpServers[serverName]
 
-				// Write the entire config back
-				const updatedConfig = {
-					mcpServers: config.mcpServers,
-				}
+				// The merge callback runs under safeWriteJson's advisory lock and
+				// deletes the server from the content read there, so an update
+				// another window committed between our unlocked read and this
+				// write is preserved instead of erased (see #2173).
+				let mergedMcpServers: Record<string, unknown> | undefined
+				await safeWriteJson(
+					configPath,
+					{ serverName },
+					{
+						prettyPrint: true,
+						merge: (existing, incoming) => {
+							const fresh = existing as Record<string, unknown> | null
+							if (!fresh || typeof fresh !== "object") {
+								throw new Error("Invalid config structure")
+							}
+							const update = incoming as { serverName: string }
+							if (!fresh.mcpServers || typeof fresh.mcpServers !== "object") {
+								fresh.mcpServers = {}
+							}
+							const servers = fresh.mcpServers as Record<string, unknown>
+							delete servers[update.serverName]
+							mergedMcpServers = servers
+							return { mcpServers: servers }
+						},
+					},
+				)
 
-				await safeWriteJson(configPath, updatedConfig, { prettyPrint: true })
-
-				// Update server connections with the correct source
-				await this.updateServerConnections(config.mcpServers, serverSource)
+				// Update server connections from the content the file now holds
+				// (the merged servers), not from the pre-lock read, so the
+				// connection list cannot diverge from the written file.
+				await this.updateServerConnections(mergedMcpServers ?? config.mcpServers, serverSource)
 
 				vscode.window.showInformationMessage(t("mcp:info.server_deleted", { serverName }))
 			} else {
@@ -2397,42 +2432,61 @@ export class McpHub {
 		// Use a consistent path format for both reading and writing
 		const normalizedPath = process.platform === "win32" ? configPath.replace(/\\/g, "/") : configPath
 
-		// Read the appropriate config file
-		const content = await fs.readFile(normalizedPath, "utf-8")
-		const config = JSON.parse(content)
-
-		if (!config.mcpServers) {
-			config.mcpServers = {}
-		}
-
-		if (!config.mcpServers[serverName]) {
-			config.mcpServers[serverName] = {
-				type: "stdio",
-				command: "node",
-				args: [], // Default to an empty array; can be set later if needed
-			}
-		}
-
-		if (!config.mcpServers[serverName][listName]) {
-			config.mcpServers[serverName][listName] = []
-		}
-
-		const targetList = config.mcpServers[serverName][listName]
-		const toolIndex = targetList.indexOf(toolName)
-
-		if (addTool && toolIndex === -1) {
-			targetList.push(toolName)
-		} else if (!addTool && toolIndex !== -1) {
-			targetList.splice(toolIndex, 1)
-		}
-
 		// Set flag to prevent file watcher from triggering server restart
 		if (this.flagResetTimer) {
 			clearTimeout(this.flagResetTimer)
 		}
 		this.isProgrammaticUpdate = true
 		try {
-			await safeWriteJson(normalizedPath, config, { prettyPrint: true })
+			// The merge callback runs under safeWriteJson's advisory lock and
+			// applies the list change to the content read there, so an update
+			// another window committed between the last unlocked read and this
+			// write is preserved instead of erased (see #2173).
+			await safeWriteJson(
+				normalizedPath,
+				{ serverName, listName, toolName, addTool },
+				{
+					prettyPrint: true,
+					merge: (existing, incoming) => {
+						const fresh = existing as Record<string, unknown> | null
+						if (!fresh || typeof fresh !== "object") {
+							throw new Error("Invalid config structure")
+						}
+						const update = incoming as {
+							serverName: string
+							listName: "alwaysAllow" | "disabledTools"
+							toolName: string
+							addTool: boolean
+						}
+						if (!fresh.mcpServers || typeof fresh.mcpServers !== "object") {
+							fresh.mcpServers = {}
+						}
+						const servers = fresh.mcpServers as Record<string, Record<string, unknown>>
+						if (!servers[update.serverName]) {
+							servers[update.serverName] = {
+								type: "stdio",
+								command: "node",
+								args: [], // Default to an empty array; can be set later if needed
+							}
+						}
+
+						const server = servers[update.serverName]
+						if (!server[update.listName]) {
+							server[update.listName] = []
+						}
+
+						const targetList = server[update.listName] as string[]
+						const toolIndex = targetList.indexOf(update.toolName)
+
+						if (update.addTool && toolIndex === -1) {
+							targetList.push(update.toolName)
+						} else if (!update.addTool && toolIndex !== -1) {
+							targetList.splice(toolIndex, 1)
+						}
+						return fresh
+					},
+				},
+			)
 		} finally {
 			// Reset flag after watcher debounce period (non-blocking)
 			this.flagResetTimer = setTimeout(() => {
