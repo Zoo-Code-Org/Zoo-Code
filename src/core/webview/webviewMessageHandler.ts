@@ -2333,7 +2333,18 @@ export const webviewMessageHandler = async (
 				const exists = await fileExistsAtPath(mcpPath)
 
 				if (!exists) {
-					await safeWriteJson(mcpPath, { mcpServers: {} }, { prettyPrint: true })
+					// The unlocked check above can miss settings that the writer's
+					// recovery pass restores or that a peer commits meanwhile. The
+					// merge read runs under the file lock after recovery, so valid
+					// settings win over the defaults.
+					await safeWriteJson(
+						mcpPath,
+						{ mcpServers: {} },
+						{
+							prettyPrint: true,
+							merge: (existing, incoming) => existing ?? incoming,
+						},
+					)
 				}
 
 				await openFile(mcpPath)
