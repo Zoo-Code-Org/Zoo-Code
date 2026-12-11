@@ -60,6 +60,7 @@ import {
 	requestyDefaultModelId,
 	openRouterDefaultModelId,
 	resolveMcpDynamicLoadSettings,
+	type McpDynamicLoadSettings,
 	DEFAULT_WRITE_DELAY_MS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
@@ -3359,13 +3360,6 @@ export class ClineProvider
 			// Keep the default unauthenticated state if the optional Zoo Code auth service is unavailable.
 		}
 
-		const mcpDynamicLoad = resolveMcpDynamicLoadSettings(
-			mcpDynamicLoadThreshold,
-			mcpDynamicLoadInitialK,
-			mcpDynamicLoadSearchTurns,
-			mcpDynamicLoadSearchK,
-		)
-
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
@@ -3428,10 +3422,10 @@ export class ClineProvider
 			terminalProfile,
 			execaShellPath,
 			mcpEnabled: mcpEnabled ?? true,
-			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
-			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
-			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
-			"mcp.dynamicLoad.searchK": mcpDynamicLoad.searchK,
+			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
+			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
+			"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurns,
+			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
@@ -3557,7 +3551,8 @@ export class ClineProvider
 		Omit<
 			ExtensionState,
 			"clineMessages" | "renderContext" | "hasOpenedModeSelector" | "version" | "shouldShowAnnouncement"
-		>
+		> &
+			McpDynamicLoadSettings
 	> {
 		const stateValues = this.contextProxy.getValues()
 		const customModes = await this.customModesManager.getCustomModes()
@@ -3673,13 +3668,6 @@ export class ClineProvider
 		const denyScopes = readCommandListScopes("deniedCommands", denyLive)
 		const effectiveCommandLists = resolveEffectiveCommandLists(allowScopes, denyScopes, gateEnabled)
 
-		const mcpDynamicLoad = resolveMcpDynamicLoadSettings(
-			stateValues["mcp.dynamicLoad.threshold"],
-			stateValues["mcp.dynamicLoad.initialK"],
-			stateValues["mcp.dynamicLoad.searchTurns"],
-			stateValues["mcp.dynamicLoad.searchK"],
-		)
-
 		// Return the same structure as before.
 		return {
 			apiConfiguration: providerSettings,
@@ -3747,10 +3735,7 @@ export class ClineProvider
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,
-			"mcp.dynamicLoad.threshold": mcpDynamicLoad.threshold,
-			"mcp.dynamicLoad.initialK": mcpDynamicLoad.initialK,
-			"mcp.dynamicLoad.searchTurns": mcpDynamicLoad.searchTurns,
-			"mcp.dynamicLoad.searchK": mcpDynamicLoad.searchK,
+			...resolveMcpDynamicLoadSettings(stateValues),
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
