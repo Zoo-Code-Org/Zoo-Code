@@ -30,6 +30,13 @@ type RooCodeSettingsKey = keyof RooCodeSettings
 
 const PASS_THROUGH_STATE_KEYS = ["taskHistory"]
 
+/**
+ * Keys that older releases stored in plaintext global state and now store as
+ * secrets. `initialize` moves a legacy value into secret storage, and
+ * `resetAllState` clears any leftover plaintext copy.
+ */
+const LEGACY_PLAINTEXT_SECRET_KEYS = ["mimoApiKey"] as const
+
 /** `ContextProxy.setValues` could not store every key: which ones it stored, which it did not, and the first failure. */
 export class SettingsWriteError extends Error {
 	constructor(
@@ -99,13 +106,21 @@ export class ContextProxy {
 			}
 		}
 
+		// Track keys whose secret read failed: a legacy plaintext value must not
+		// overwrite a secret that exists but could not be read.
+		const failedSecretReads = new Set<string>()
+
 		const promises = [
 			...SECRET_STATE_KEYS.map(async (key) => {
 				try {
 					this.secretCache[key] = await this.originalContext.secrets.get(key)
 				} catch (error) {
-					logger.error(
-						`Error loading secret ${key}: ${error instanceof Error ? error.message : String(error)}`,
+					failedSecretReads.add(key)
+					// The logger is a no-op outside tests; a failed read now changes behavior, so keep it visible.
+					console.error(
+						`[ContextProxy] Error loading secret ${key}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
 					)
 				}
 			}),
@@ -113,14 +128,20 @@ export class ContextProxy {
 				try {
 					this.secretCache[key] = await this.originalContext.secrets.get(key)
 				} catch (error) {
-					logger.error(
-						`Error loading global secret ${key}: ${error instanceof Error ? error.message : String(error)}`,
+					failedSecretReads.add(key)
+					console.error(
+						`[ContextProxy] Error loading global secret ${key}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
 					)
 				}
 			}),
 		]
 
 		await Promise.all(promises)
+
+		// Migration: Move keys that are now secrets out of legacy plaintext global state
+		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
 
 		// Migration: Check for old nested image generation settings and migrate them
 		await this.migrateImageGenerationSettings()
@@ -138,6 +159,49 @@ export class ContextProxy {
 		await this.migrateOldDefaultCondensingPrompt()
 
 		this._isInitialized = true
+	}
+
+	/**
+	 * Moves each legacy plaintext secret into secret storage.
+	 *
+	 * A key listed in LEGACY_PLAINTEXT_SECRET_KEYS was stored in plaintext
+	 * global state before it became a secret-state key. The secret value wins
+	 * when both exist. The plaintext copy is deleted only after the secret is
+	 * stored, so a failed write keeps the only copy. A key whose secret read
+	 * failed is skipped: the plaintext value must not overwrite an unreadable
+	 * secret.
+	 *
+	 * Invariants LegacyKeyNotLost and ReadFailureBlocksMigration
+	 * (docs/architecture/tla/ProviderSecretGate.tla) pin this path.
+	 */
+	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>) {
+		for (const key of LEGACY_PLAINTEXT_SECRET_KEYS) {
+			if (failedSecretReads.has(key)) {
+				continue
+			}
+
+			try {
+				const plaintextValue = this.originalContext.globalState.get<string>(key)
+
+				if (!plaintextValue) {
+					continue
+				}
+
+				if (!this.secretCache[key]) {
+					await this.originalContext.secrets.store(key, plaintextValue)
+					this.secretCache[key] = plaintextValue
+				}
+
+				await this.originalContext.globalState.update(key, undefined)
+			} catch (error) {
+				// The logger is a no-op outside tests; keep the diagnostic visible in the extension host log.
+				console.error(
+					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
+		}
 	}
 
 	/**
@@ -724,6 +788,8 @@ export class ContextProxy {
 
 		await Promise.all([
 			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
+			// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
+			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
 			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 		])
