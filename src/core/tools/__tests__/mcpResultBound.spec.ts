@@ -136,6 +136,9 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed).toMatch(MARKER_PATTERN)
 			expect(pushed.startsWith(HEAD)).toBe(true)
 			expect(pushed.endsWith(TAIL)).toBe(true)
+			// The bounded text is what reaches model-facing history.
+			expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
 		})
 
 		it("reports the original and retained sizes in the marker", async () => {
@@ -159,6 +162,8 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed.startsWith("Error:\n")).toBe(true)
 			expect(pushed).toMatch(MARKER_PATTERN)
 			expect(pushed.length).toBeLessThanOrEqual("Error:\n".length + CEILING)
+			// The error state is preserved on the history call too.
+			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
 		})
 
 		it("keeps images with a bounded text block", async () => {
@@ -234,6 +239,9 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed).toMatch(MARKER_PATTERN)
 			expect(pushed.startsWith(HEAD)).toBe(true)
 			expect(pushed.endsWith(TAIL)).toBe(true)
+			// The bounded text is what reaches model-facing history.
+			expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
 		})
 
 		it("keeps the webview response payload unchanged", async () => {
