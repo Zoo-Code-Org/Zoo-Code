@@ -103,25 +103,16 @@ Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 
 ## Dynamic MCP Tool Loading
 
-When a mode can use many MCP tools, Zoo Code sends only the best matches for the task instead of every tool. This keeps each request small.
+When a mode can use many MCP tools, Zoo Code sends only the tools that best match the task. The model can call `mcp_load` to attach more tools.
 
-> **Kill-switch:** to turn off dynamic tool loading, set **Search turns** (`mcp.dynamicLoad.searchTurns`) to `0`. Zoo Code then sends all allowed MCP tools.
+To turn off dynamic tool loading, set **Search turns** to `0`. Change these settings in **Settings > MCP Servers > Dynamic tool loading**. Each setting shows its help text there.
 
-1. When a task starts, Zoo Code ranks the MCP tools with BM25 keyword search and attaches the best matches.
-2. During the search window, Zoo Code ranks the tools again for new user messages with text and adds the best new matches.
-3. The model can also call the `mcp_load` tool with a query to attach more tools.
-4. When the context condenses, Zoo Code clears the selection and ranks the tools again.
-
-Set these values in **Settings > MCP Servers > Dynamic tool loading**:
-
-| Setting                                               | Default | Meaning                                                                                                   |
-| ----------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       | The length of the search window. `0` turns off dynamic loading. `1` stops the additions for new messages. |
-| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      | Dynamic loading starts when the mode can use more MCP tools than this number.                             |
-| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      | The maximum number of tools attached at the start of a task and after the context condenses.              |
-| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      | The maximum number of tools that one `mcp_load` call attaches.                                            |
-
-The search window stops adding tools at 60 attached tools. `mcp_load` can attach more.
+| Setting                                               | Default |
+| ----------------------------------------------------- | ------- |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      |
 
 ## Resources
 
