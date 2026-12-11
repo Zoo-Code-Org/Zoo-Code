@@ -75,7 +75,7 @@ The same `pnpm lifecycle:model-check` command also runs a second bounded explore
 - a write delta is computed relative to that host's cache;
 - revalidation under the per-file disk lock checks only status-transition legality;
 - the rejected-delegation settlement compare-and-clear decides inside the disk merge callback, so a replacement action persisted by another host is never cleared;
-- fields absent from the delta preserve the current disk value, `childIds` are unioned, and other same-field conflicts are last-writer-wins;
+- fields absent from the delta preserve the current disk value, `childIds` are unioned, MCP selection fields follow `mergeHistoryDelta` in `taskStoreConcurrency.ts`, and other same-field conflicts are last-writer-wins;
 - `atomicUpdatePair` commits its files in order, with another host able to act between file commits;
 - successful pair-operation cache entries publish together after both file writes; if the second write fails, the cache publishes only the first committed record;
 - cache refresh is explicit and may occur after an external live-task snapshot was captured.
