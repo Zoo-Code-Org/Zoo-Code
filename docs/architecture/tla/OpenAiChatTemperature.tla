@@ -5,9 +5,10 @@
 \* still gets one, an unset one is forced, or the deepseek-reasoner default is
 \* lost. One invariant is the opposite of one failure.
 \* Rules: Mirror, SupportsGuard, Passthrough, UnsetOmit, R1Default.
-\* Scope: the standard chat-completions route. The o-series route and the
-\* Responses API builder are separate sinks; OSeriesRecognition and
-\* ResponsesRequestParameters cover them.
+\* Scope: the standard chat-completions route. The o-series route, the
+\* Responses API builder, and completePrompt are separate sinks;
+\* OSeriesRecognition and ResponsesRequestParameters cover the first two.
+\* completePrompt predates this rule and is not named by the issue.
 \* Message conversion, tools, and max tokens are oracles. No parser is copied.
 \* Unit gate: src/api/providers/__tests__/openai.spec.ts (streaming temperature
 \* set and the new non-streaming mirror set).
@@ -22,7 +23,9 @@
 \* Sequence: Unfixed cfg ran red before the code fix; the base cfg ran green
 \* after the fix. TLC checks the model; the replay and tests carry the code claim.
 \* Red gate: the six new non-streaming tests failed on the pre-fix code
-\* (value cases only). All 528 tests in the file pass after the fix.
+\* (value cases only). All 532 tests in the file pass after the fix.
+\* Dry run: two minor findings fixed pre-push (precedence matrix cells,
+\* guard test strength). Closes stays per lane brief.
 \* Cost: 36 states; each cfg runs in under 1 second.
 \* Ratchet: 0 covered, 0 added, 0 gap (first version).
 CONSTANT ParameterBoundary

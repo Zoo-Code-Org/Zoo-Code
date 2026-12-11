@@ -892,9 +892,12 @@ describe("OpenAiHandler", () => {
 		})
 
 		it("should omit temperature in non-streaming mode when the model sets supportsTemperature to false", async () => {
+			// modelTemperature is set on purpose: the omission must come from the guard,
+			// not from a missing value.
 			const noTempOptions: ApiHandlerOptions = {
 				...mockOptions,
 				openAiStreamingEnabled: false,
+				modelTemperature: 0.9,
 				openAiCustomModelInfo: {
 					contextWindow: 128_000,
 					supportsPromptCache: false,
@@ -966,6 +969,12 @@ describe("OpenAiHandler", () => {
 				r1: true,
 				expected: DEEP_SEEK_DEFAULT_TEMPERATURE,
 			},
+			// Precedence cells: a user value beats the deepseek-reasoner default,
+			// and the supportsTemperature guard beats both.
+			{ streaming: true, modelTemperature: 0.9, supportsTemperature: undefined, r1: true, expected: 0.9 },
+			{ streaming: false, modelTemperature: 0.9, supportsTemperature: undefined, r1: true, expected: 0.9 },
+			{ streaming: true, modelTemperature: 0.9, supportsTemperature: false, r1: true, expected: "omitted" },
+			{ streaming: false, modelTemperature: 0.9, supportsTemperature: false, r1: true, expected: "omitted" },
 		])(
 			"mirrors the temperature decision for streaming=$streaming, temp=$modelTemperature, supports=$supportsTemperature, r1=$r1",
 			async ({ streaming, modelTemperature, supportsTemperature, r1, expected }) => {
