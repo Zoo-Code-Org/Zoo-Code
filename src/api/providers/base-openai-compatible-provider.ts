@@ -6,7 +6,7 @@ import { type ModelInfo, openAiModelInfoSaneDefaults } from "@roo-code/types"
 import { type ApiHandlerOptions, getModelMaxOutputTokens } from "../../shared/api"
 import { TagMatcher } from "../../utils/tag-matcher"
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
-import { handleOpenAIRequestError } from "./utils/error-handler"
+import { handleOpenAIRequestError, throwIfCancelled } from "./utils/error-handler"
 import { convertToOpenAiMessages } from "../transform/openai-format"
 
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
@@ -16,7 +16,6 @@ import { calculateApiCostOpenAI } from "../../shared/cost"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import {
-	createAbortError,
 	hasUsableTimeout,
 	mergeAbortSignalAndTimeout,
 	rejectOnAbort,
@@ -297,9 +296,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// Post-loop abort defense: a signal that aborted while the loop was running must
 		// surface the Task.ts abort contract instead of letting the stream end normally
 		// with the matcher.final() content below.
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-		}
+		throwIfCancelled(this.providerName, signal)
 
 		// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
 		// update, so final() yields at most one buffered chunk: the post-flush re-check below
@@ -308,9 +305,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		for (const processedChunk of matcher.final()) {
 			yield processedChunk
 		}
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-		}
+		throwIfCancelled(this.providerName, signal)
 	}
 
 	protected processUsageMetrics(usage: any, modelInfo?: ModelInfo): ApiStreamUsageChunk {
@@ -365,14 +360,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the response is discarded and the abort contract is raised instead.
-			if (options?.abortSignal?.aborted) {
-				throw handleOpenAIRequestError(
-					createAbortError(this.providerName),
-					this.providerName,
-					options.abortSignal,
-					requestSignal,
-				)
-			}
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
 
 			// Check for provider-specific error responses (e.g., MiniMax base_resp)
 			const responseAny = response as any

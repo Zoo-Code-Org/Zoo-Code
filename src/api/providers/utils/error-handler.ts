@@ -211,3 +211,17 @@ export function handleOpenAIRequestError(
 	}
 	return handleOpenAIError(error, providerName)
 }
+
+/**
+ * Raise this provider's abort contract when the caller cancelled while the request was
+ * already in flight and a response came back anyway.
+ *
+ * The request-local signal rides along so a deadline that fired first keeps the timeout
+ * contract instead of being re-labelled a cancellation; it is deliberately not tested
+ * here, because a timeout must stay the timeout contract.
+ */
+export function throwIfCancelled(providerName: string, abortSignal?: AbortSignal, requestSignal?: AbortSignal): void {
+	if (abortSignal?.aborted) {
+		throw handleOpenAIRequestError(createAbortError(providerName), providerName, abortSignal, requestSignal)
+	}
+}

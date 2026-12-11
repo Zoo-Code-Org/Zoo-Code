@@ -39,7 +39,12 @@ import { getModelParams } from "../transform/model-params"
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
-import { handleOpenAIError, handleOpenAIRequestError, hasNumericHttpStatus } from "./utils/error-handler"
+import {
+	handleOpenAIError,
+	handleOpenAIRequestError,
+	hasNumericHttpStatus,
+	throwIfCancelled,
+} from "./utils/error-handler"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
@@ -372,9 +377,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// Post-loop abort defense: a signal that aborted while the loop was running must
 			// surface the Task.ts abort contract instead of letting the stream end normally
 			// with the buffered matcher content below.
-			if (signal?.aborted) {
-				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-			}
+			throwIfCancelled(this.providerName, signal)
 
 			// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
 			// update, so final() yields at most one buffered chunk: the post-flush re-check below
@@ -383,9 +386,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			for (const chunk of matcher.final()) {
 				yield chunk
 			}
-			if (signal?.aborted) {
-				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-			}
+			throwIfCancelled(this.providerName, signal)
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
@@ -419,7 +420,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
 			// is raised instead, so Task.ts never sees content the caller already cancelled.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 
 			const message = response.choices?.[0]?.message
 			signatureReader.update(message?.tool_calls)
@@ -428,7 +429,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
 						// A yield suspends this generator: the caller can cancel before the next piece of content.
-						this.throwIfRequestAborted(signal)
+						throwIfCancelled(this.providerName, signal)
 						yield {
 							type: "tool_call",
 							id: toolCall.id,
@@ -440,14 +441,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			// A yield suspends this generator: the caller can cancel before the next piece of content.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield {
 				type: "text",
 				text: message?.content || "",
 			}
 
 			// A cancellation after the last content chunk must not be reported as usage metrics.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield this.processUsageMetrics(response.usage, modelInfo)
 		}
 	}
@@ -695,16 +696,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
-			// A cancellation that lands while the response is in flight must not be reported as a
-			// completed prompt: the answer is discarded and the abort contract is raised instead.
-			if (options?.abortSignal?.aborted) {
-				throw handleOpenAIRequestError(
-					createAbortError(this.providerName),
-					this.providerName,
-					options.abortSignal,
-					requestConfig.signal ?? undefined,
-				)
-			}
+			throwIfCancelled(this.providerName, options?.abortSignal, requestConfig.signal ?? undefined)
 
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
@@ -842,9 +834,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// Post-loop abort defense: a signal that aborted while the loop was running
 			// must surface the Task.ts abort contract instead of letting the stream end
 			// normally with the buffered content it may have pulled.
-			if (signal?.aborted) {
-				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-			}
+			throwIfCancelled(this.providerName, signal)
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
@@ -882,14 +872,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// A cancellation that lands while the response is in flight must not be reported as
 			// completed work: the arrived text and tool calls are discarded and the abort contract
 			// is raised instead, so Task.ts never sees content the caller already cancelled.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 
 			const message = response.choices?.[0]?.message
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
 						// A yield suspends this generator: the caller can cancel before the next piece of content.
-						this.throwIfRequestAborted(signal)
+						throwIfCancelled(this.providerName, signal)
 						yield {
 							type: "tool_call",
 							id: toolCall.id,
@@ -901,27 +891,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			// A yield suspends this generator: the caller can cancel before the next piece of content.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield {
 				type: "text",
 				text: message?.content || "",
 			}
 			// A cancellation after the last content chunk must not be reported as usage metrics.
-			this.throwIfRequestAborted(signal)
+			throwIfCancelled(this.providerName, signal)
 			yield this.processUsageMetrics(response.usage)
-		}
-	}
-
-	/**
-	 * Raise the normalized abort contract for this provider when the caller has cancelled.
-	 *
-	 * A `yield` suspends this generator, so the caller can cancel between yields. Each piece of
-	 * content a non-streaming response hands over is therefore re-checked before it is yielded, not
-	 * only the first piece after the response arrives.
-	 */
-	private throwIfRequestAborted(signal?: AbortSignal): void {
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
 		}
 	}
 
