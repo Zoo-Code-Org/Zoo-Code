@@ -866,5 +866,35 @@ describe("extension.ts", () => {
 				expect(context.globalState.update).not.toHaveBeenCalledWith("allowedCommands", expect.anything())
 			},
 		)
+
+		test(
+			"keeps activation non-fatal when the allowedCommands init write rejects",
+			{ timeout: activationTestTimeout },
+			async () => {
+				const context = createMockContext()
+				vi.mocked(context.globalState.update).mockImplementation((key: string) => {
+					if (key === "allowedCommands") {
+						return Promise.reject(new Error("ENOSPC: no space left on device"))
+					}
+					return Promise.resolve()
+				})
+				const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+				vi.resetModules()
+				try {
+					const { activate } = await import("../extension")
+					// A failed init write must not abort activation: the next
+					// activation retries it. If the non-fatal catch in activate()
+					// were removed, the rejection would propagate and this
+					// assertion would fail.
+					await expect(activate(context)).resolves.toBeDefined()
+					expect(errorSpy).toHaveBeenCalledWith(
+						"Failed to initialize allowedCommands global state:",
+						expect.any(Error),
+					)
+				} finally {
+					errorSpy.mockRestore()
+				}
+			},
+		)
 	})
 })

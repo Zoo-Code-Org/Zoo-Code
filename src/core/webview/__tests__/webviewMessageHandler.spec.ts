@@ -2996,6 +2996,184 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 	})
 })
 
+describe("webviewMessageHandler - webviewDidLaunch profile recovery on a read-only host", () => {
+	// `roo list modes` runs webviewDidLaunch on a persistent-storage host with
+	// persistSettings: false. The marker is the same one activate() uses to
+	// skip its allowedCommands init write (src/extension.ts).
+	const launchProvider = () =>
+		mockClineProvider as unknown as {
+			getMcpHub: ReturnType<typeof vi.fn>
+			providerSettingsManager: {
+				listConfig: ReturnType<typeof vi.fn>
+				hasConfig: ReturnType<typeof vi.fn>
+				saveConfig: ReturnType<typeof vi.fn>
+			}
+			activateProviderProfile: ReturnType<typeof vi.fn>
+		}
+	// The mock provider is shared module-level: restore every reassigned
+	// property and reset the poisoned implementations so later describes see
+	// the original doubles again (clearAllMocks keeps implementations).
+	const original = launchProvider()
+	const originalGetState = mockClineProvider.getState
+	const originalSettings = original.providerSettingsManager
+	const originalGetMcpHub = original.getMcpHub
+	const originalActivate = original.activateProviderProfile
+	afterEach(() => {
+		const restored = launchProvider()
+		restored.providerSettingsManager = originalSettings
+		restored.getMcpHub = originalGetMcpHub
+		restored.activateProviderProfile = originalActivate
+		mockClineProvider.getState = originalGetState
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockReset()
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReset()
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockReset()
+	})
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		// Same reassignment shape the Copilot describe uses: a bare vi.fn()
+		// dodges the full ExtensionState return type of the typed property.
+		mockClineProvider.getState = vi.fn().mockResolvedValue({ apiConfiguration: {} })
+	})
+
+	it("does not run the profile recovery chain on the read-only listing host", async () => {
+		const providerForLaunch = launchProvider()
+		providerForLaunch.getMcpHub = vi.fn().mockReturnValue(undefined)
+		providerForLaunch.providerSettingsManager = {
+			listConfig: vi.fn().mockResolvedValue([{ name: "remaining-profile" }]),
+			hasConfig: vi.fn().mockResolvedValue(false),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		providerForLaunch.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+		// A stale saved profile name: on a writable host the recovery path
+		// selects the first remaining profile and writes it to saved state.
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "currentApiConfigName" ? "deleted-profile" : undefined,
+		)
+
+		process.env.ROO_CLI_READ_ONLY_HOST = "1"
+		try {
+			await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
+		} finally {
+			delete process.env.ROO_CLI_READ_ONLY_HOST
+		}
+
+		// The recovery chain is fire-and-forget from the handler's point of
+		// view: flush a macrotask so a reverted guard's .then() writes would
+		// have landed by now and the not-called assertions below stay
+		// non-vacuous.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		// The reads still run, but none of the writes in the chain does: no
+		// first-time init save, no saved active profile write, no provider
+		// activation, no listApiConfigMeta write.
+		expect(providerForLaunch.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		expect(providerForLaunch.activateProviderProfile).not.toHaveBeenCalled()
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith(
+			"currentApiConfigName",
+			expect.anything(),
+		)
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
+	})
+
+	it("still recovers a stale saved profile on a writable host", async () => {
+		const providerForLaunch = launchProvider()
+		providerForLaunch.getMcpHub = vi.fn().mockReturnValue(undefined)
+		providerForLaunch.providerSettingsManager = {
+			listConfig: vi.fn().mockResolvedValue([{ name: "remaining-profile" }]),
+			hasConfig: vi.fn().mockResolvedValue(false),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		providerForLaunch.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
+			key === "currentApiConfigName" ? "deleted-profile" : undefined,
+		)
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
+
+		// The recovery chain is fire-and-forget from the handler's point of
+		// view -- flush a macrotask so its .then() callbacks settle.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
+		expect(providerForLaunch.providerSettingsManager.listConfig).toHaveBeenCalled()
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith(
+			"currentApiConfigName",
+			"remaining-profile",
+		)
+	})
+})
+
+describe("webviewDidLaunch custom-modes save failure", () => {
+	// The CLI dispatches messages through EventEmitter.emit(), which drops the
+	// listener's promise, so a rejection escaping webviewMessageHandler for
+	// webviewDidLaunch is unhandled and `roo run` exits 1. The load and its
+	// state write both run through Memento.update, which rejects on a failed
+	// save (e.g. ENOSPC).
+	const launchProvider = () =>
+		mockClineProvider as unknown as {
+			getMcpHub: ReturnType<typeof vi.fn>
+			providerSettingsManager: {
+				listConfig: ReturnType<typeof vi.fn>
+				hasConfig: ReturnType<typeof vi.fn>
+				saveConfig: ReturnType<typeof vi.fn>
+			}
+			activateProviderProfile: ReturnType<typeof vi.fn>
+		}
+	// The mock provider is shared module-level: the rejections mocked below
+	// must not leak into later describes (clearAllMocks keeps implementations),
+	// and every reassigned property is restored, not just getState.
+	const original = launchProvider()
+	const originalGetState = mockClineProvider.getState
+	const originalSettings = original.providerSettingsManager
+	const originalGetMcpHub = original.getMcpHub
+	const originalActivate = original.activateProviderProfile
+	afterEach(() => {
+		const restored = launchProvider()
+		restored.providerSettingsManager = originalSettings
+		restored.getMcpHub = originalGetMcpHub
+		restored.activateProviderProfile = originalActivate
+		mockClineProvider.getState = originalGetState
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockReset()
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReset()
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockReset()
+	})
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mockClineProvider.getState = vi.fn().mockResolvedValue({ apiConfiguration: {} })
+		const providerForLaunch = launchProvider()
+		providerForLaunch.getMcpHub = vi.fn().mockReturnValue(undefined)
+		providerForLaunch.providerSettingsManager = {
+			listConfig: vi.fn().mockResolvedValue(undefined),
+			hasConfig: vi.fn().mockResolvedValue(true),
+			saveConfig: vi.fn().mockResolvedValue(undefined),
+		}
+		providerForLaunch.activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+	})
+
+	it("logs the getCustomModes rejection via provider.log and still resolves", async () => {
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockRejectedValue(
+			new Error("ENOSPC: no space left on device"),
+		)
+
+		await expect(webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })).resolves.toBeUndefined()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Custom modes initialization error"))
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+
+	it("logs a failing customModes state write and still resolves", async () => {
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockRejectedValue(
+			new Error("ENOSPC: no space left on device"),
+		)
+
+		await expect(webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })).resolves.toBeUndefined()
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("Custom modes initialization error"))
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+})
+
 describe("webviewMessageHandler - experiments", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()

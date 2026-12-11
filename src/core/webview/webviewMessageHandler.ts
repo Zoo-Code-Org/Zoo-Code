@@ -603,8 +603,16 @@ export const webviewMessageHandler = async (
 			break
 		case "webviewDidLaunch":
 			// Load custom modes first
-			const customModes = await provider.customModesManager.getCustomModes()
-			await updateGlobalState("customModes", customModes)
+			try {
+				const customModes = await provider.customModesManager.getCustomModes()
+				await updateGlobalState("customModes", customModes)
+			} catch (error) {
+				// A failed save (e.g. ENOSPC) must not abort startup; the
+				// modes already loaded stay in state for the webview. The
+				// rejection stays in FileMemento.update; its pending write
+				// lands on the next save.
+				provider.log(`Custom modes initialization error: ${error}`)
+			}
 
 			await provider.postStateToWebview()
 			void provider.workspaceTracker
@@ -626,6 +634,15 @@ export const webviewMessageHandler = async (
 			provider.providerSettingsManager
 				.listConfig()
 				.then(async (listApiConfig) => {
+					// A read-only listing host must not change saved profile
+					// state: the first-time init and the stale-name recovery
+					// below write currentApiConfigName, provider settings and
+					// the mode-profile association. The marker is the same one
+					// activate() uses to skip its allowedCommands init write.
+					if (process.env.ROO_CLI_READ_ONLY_HOST === "1") {
+						return
+					}
+
 					if (!listApiConfig) {
 						return
 					}
