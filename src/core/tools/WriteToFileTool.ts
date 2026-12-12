@@ -112,20 +112,21 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 	}
 
 	/**
-	 * Clear a task's partial-stream state from a disposal path that does not abort first.
-	 * Task.dispose() removes every listener, so a task disposed directly (for example
-	 * ClineProvider.cleanupFailedHistoryTask()) never fires the TaskAborted cleanup and
-	 * this singleton would keep the disposed task and its diff-view provider.
-	 */
-	/**
 	 * The streaming failure retained for this task, if any. presentAssistantMessage's
-	 * missing-nativeArgs guard runs before handle(), so it must surface this error itself
-	 * before clearTaskState() releases the state that holds it.
+	 * missing-nativeArgs guard runs before handle(), so it must surface this error
+	 * itself - and before teardownAfterInvalidToolCall() (or clearTaskState()) releases
+	 * the state that holds it.
 	 */
 	public getRetainedStreamError(task: Task): Error | undefined {
 		return this.taskPartialStreamState.get(this.getPartialStreamFailureKey(task))?.streamError
 	}
 
+	/**
+	 * Clear a task's partial-stream state from a disposal path that does not abort first.
+	 * Task.dispose() removes every listener, so a task disposed directly (for example
+	 * ClineProvider.cleanupFailedHistoryTask()) never fires the TaskAborted cleanup and
+	 * this map would keep the disposed task and its diff-view provider.
+	 */
 	public clearTaskState(task: Task): void {
 		// Identity-checked, like the teardown release above: the entry is dropped only when the map
 		// still holds THIS task's state object. The key is taskId + instanceId and instanceId is
@@ -141,6 +142,41 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		this.resetTaskPartialState(task)
 	}
 
+	/**
+	 * One teardown for a write_to_file call that never reached handle(): the
+	 * missing-nativeArgs guard in presentAssistantMessage and the parse-failure
+	 * boundary in onParameterParseFailure. Both must do the same steps in the same
+	 * order, and neither may skip the revert:
+
+	 * 1. revert the streamed diff, so a user save cannot persist content the task
+	 *    never approved (reset() alone leaves the document dirty with it),
+	 * 2. release this task's per-task stream state, so the abort listener and the
+	 *    streamFailed guard do not outlive a call that will never run execute(),
+	 * 3. reset the diff view provider,
+	 * 4. report the hazard only when the revert failed: the editor may still show
+	 *    unapproved content, and the user has to be able to tell that from the UI.
+
+	 * The revert runs before the state release because, when it fails, the document
+	 * can still hold that unapproved content and the recovery state has to exist
+	 * while the outcome is decided and reported.
+
+	 * Identity-checked like clearTaskState: when the map holds another task's state,
+	 * nothing is released, so a teardown for a disposed task cannot drop an entry a
+	 * live stream for the same history item just created. Every step catches its own
+	 * failure, so a later step still runs when an earlier one throws.
+	 */
+	public async teardownAfterInvalidToolCall(task: Task): Promise<void> {
+		const state = this.taskPartialStreamState.get(this.getPartialStreamFailureKey(task))
+		if (state && state.task !== task) {
+			return
+		}
+		const reverted = await this.revertDiffChangesBeforeReset(task)
+		this.resetTaskPartialState(task)
+		await this.resetDiffViewAfterWrite(task)
+		if (!reverted) {
+			await this.reportRevertFailure(task)
+		}
+	}
 	/**
 	 * Release this task's stream entry only while the map still holds THIS object.
 	 * A newer stream for the same task must not be dropped by an older failure's
@@ -263,23 +299,13 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		if (!state) {
 			return false
 		}
-		// Streaming may have opened the diff view with unapproved partial content.
-		// execute() never runs on this path, so its error cleanup (revert + reset)
-		// never fires: restore the document here so a user save cannot persist
-		// content the write never completed (the same invariant the denial and
-		// streaming-failure paths maintain). Both helpers no-op when no view is open.
-		// The revert runs BEFORE the per-task state is torn down: when it fails, the
-		// document can still hold that unapproved content, and the recovery state has
-		// to exist while the outcome is decided and reported.
-		const reverted = await this.revertDiffChangesBeforeReset(task)
-		this.resetTaskPartialState(task)
-		await this.resetDiffViewAfterWrite(task)
-		if (!reverted) {
-			// Do not report a completed teardown: the editor may still show content this
-			// task never approved, and saving it would land a write the user never
-			// authorized. The user has to be able to tell that from the UI.
-			await this.reportRevertFailure(task)
-		}
+		// Streaming may have opened the diff view with unapproved partial content and
+		// execute() never runs on this path, so its error cleanup never fires. Run the
+		// one teardown this file owns: revert, release this task's stream state, reset
+		// the view, then report only a failed revert. Both helpers no-op when no view is
+		// open. `state` stays readable after the map entry is dropped: it is a live
+		// object reference, and its streamError is reported below.
+		await this.teardownAfterInvalidToolCall(task)
 		if (!state.streamError) {
 			return false
 		}
@@ -662,10 +688,11 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 						await task.diffViewProvider.open(relPath!)
 					}
 
-					// Cancellation may land while open() is in flight: its abort handler has
-					// already torn the stream down (and may have reverted or closed this very
-					// diff view), so streaming the partial content into it now would resurrect a
-					// view for a task that no longer exists.
+					// Cancellation may land while open() is in flight. The TaskAborted listener
+					// released this task's stream state, and the abort path reverted or closed the
+					// diff view (Task.abortStream(), and diffReversionPromise queued in abortTaskOnce());
+					// neither is this call's work. Streaming the partial content into the view now
+					// would resurrect a view for a task the user cancelled.
 					if (!this.isPartialStreamStillLive(task, partialStreamState)) {
 						return
 					}
@@ -675,13 +702,13 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 						false,
 					)
 				} catch (error) {
-					// A cancellation that lands while open() or update() is in flight runs the
-					// TaskAborted teardown - which releases this task's stream state, reverts or
-					// closes this very diff view, and reports the failure itself - and it can also
-					// reject the call in flight. Marking the already-released state failed, finalizing
-					// the ask, or running the failed-stream cleanup a second time would resurrect UI
-					// and roll back twice for a task the user cancelled, so the teardown owns the
-					// outcome here.
+					// A cancellation that lands while open() or update() is in flight can also
+					// reject the call in flight. The TaskAborted listener (abortCleanup) only
+					// releases this task's stream state; the diff view is reverted or closed by the
+					// abort path in Task (abortStream / diffReversionPromise). Marking the
+					// already-released state failed, finalizing the ask, or running the failed-stream
+					// cleanup a second time would resurrect UI and roll back twice for a task the
+					// user cancelled, so the abort path owns the outcome here.
 					if (!this.isPartialStreamStillLive(task, partialStreamState)) {
 						console.error(`Error streaming write_to_file diff view:`, error)
 						return
