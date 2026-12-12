@@ -1,4 +1,4 @@
-import { safeWriteJson } from "../../utils/safeWriteJson"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
@@ -163,6 +163,12 @@ export const webviewMessageHandler = async (
 	const getGlobalState = <K extends keyof GlobalState>(key: K) => provider.contextProxy.getValue(key)
 	const updateGlobalState = async <K extends keyof GlobalState>(key: K, value: GlobalState[K]) =>
 		await provider.contextProxy.setValue(key, value)
+
+	const reportMcpWriteError = (message: string, error: unknown, logMessage?: string) => {
+		const errorMessage = `${message}: ${error instanceof Error ? error.message : String(error)}`
+		provider.log(logMessage ?? errorMessage)
+		void vscode.window.showErrorMessage(errorMessage)
+	}
 
 	const getCurrentCwd = () => {
 		return provider.getCurrentTask()?.cwd || provider.cwd
@@ -1175,11 +1181,6 @@ export const webviewMessageHandler = async (
 						newValue = parsed.data
 					} else if (key === "mcpEnabled") {
 						newValue = value ?? true
-						const mcpHub = provider.getMcpHub()
-
-						if (mcpHub) {
-							await mcpHub.handleMcpEnabledChange(newValue as boolean)
-						}
 					} else if (key === "experiments") {
 						if (!value) {
 							continue
@@ -1216,6 +1217,9 @@ export const webviewMessageHandler = async (
 						}
 					} else {
 						await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+					}
+					if (key === "mcpEnabled") {
+						await provider.getMcpHub()?.handleMcpEnabledChange(newValue as boolean)
 					}
 				}
 
@@ -2329,11 +2333,18 @@ export const webviewMessageHandler = async (
 			const mcpPath = path.join(rooDir, "mcp.json")
 
 			try {
-				await fs.mkdir(rooDir, { recursive: true })
 				const exists = await fileExistsAtPath(mcpPath)
 
 				if (!exists) {
-					await safeWriteJson(mcpPath, { mcpServers: {} }, { prettyPrint: true })
+					await safeWriteJson(
+						mcpPath,
+						{ mcpServers: {} },
+						{
+							prettyPrint: true,
+							allowedRoot: workspaceFolder,
+							merge: (existing, incoming) => (existing === null ? incoming : SKIP_JSON_WRITE),
+						},
+					)
 				}
 
 				await openFile(mcpPath)
@@ -2356,9 +2367,7 @@ export const webviewMessageHandler = async (
 				// Refresh the webview state
 				await provider.postStateToWebview()
 			} catch (error) {
-				const errorMessage = error instanceof Error ? error.message : String(error)
-				provider.log(`Failed to delete MCP server: ${errorMessage}`)
-				// Error messages are already handled by McpHub.deleteServer
+				reportMcpWriteError("Failed to delete MCP server", error)
 			}
 			break
 		}
@@ -2383,7 +2392,9 @@ export const webviewMessageHandler = async (
 						Boolean(message.alwaysAllow),
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change tool auto-approve",
+					error,
 					`Failed to toggle auto-approve for tool ${message.toolName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2400,7 +2411,9 @@ export const webviewMessageHandler = async (
 						Boolean(message.isEnabled),
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change tool prompt setting",
+					error,
 					`Failed to toggle enabled for prompt for tool ${message.toolName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2416,7 +2429,9 @@ export const webviewMessageHandler = async (
 						message.source as "global" | "project",
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change MCP server",
+					error,
 					`Failed to toggle MCP server ${message.serverName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2980,10 +2995,11 @@ export const webviewMessageHandler = async (
 							message.source as "global" | "project",
 						)
 				} catch (error) {
-					provider.log(
+					reportMcpWriteError(
+						t("common:errors.update_server_timeout"),
+						error,
 						`Failed to update timeout for ${message.serverName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.update_server_timeout"))
 				}
 			}
 			break
@@ -4047,10 +4063,7 @@ export const webviewMessageHandler = async (
 				} catch (error) {
 					console.error(`Error removing marketplace item: ${error}`)
 
-					// Show error message to user
-					vscode.window.showErrorMessage(
-						`Failed to remove marketplace item: ${error instanceof Error ? error.message : String(error)}`,
-					)
+					// MarketplaceManager shows the removal error once.
 
 					// Send error message to webview
 					await provider.postMessageToWebview({
