@@ -288,6 +288,21 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("mode")).toBe("test-mode")
 		})
 
+		it("refuses a host-owned viewStates value written through setValues", async () => {
+			// The host mints viewStates and the claim token it holds. A write of that key from
+			// another owner must not reach the stores, the way the import path already refuses it.
+			const setValueSpy = vi.spyOn(proxy, "setValue")
+
+			await proxy.setValues({
+				viewStates: { "view-1": { mode: "act" } },
+				apiModelId: "gpt-4",
+			})
+
+			expect(setValueSpy).toHaveBeenCalledTimes(1)
+			expect(setValueSpy).toHaveBeenCalledWith("apiModelId", "gpt-4")
+			expect(proxy.getGlobalState("viewStates")).toBeUndefined()
+		})
+
 		it("is not a transaction: if one store rejects, the others stay, the cache is read back, and the keys are reported", async () => {
 			// Storage that really holds values: what was stored before, and what a failed store leaves behind.
 			const storage = new Map<string, unknown>([
