@@ -4932,6 +4932,44 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	test("getStateToPostToWebview sends the MCP tool status of the current task, or null", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toBeNull()
+
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const task = new Task(defaultTaskOptions)
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(Object.assign(task, { mcpToolStatus: { value: status } }))
+
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
+	})
+
+	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const { kimiCodeOAuthManager } = await import("../../../integrations/kimi-code/oauth")
+		let releaseAuth!: (authenticated: boolean) => void
+		const auth = vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockReturnValue(
+			new Promise((resolve) => {
+				releaseAuth = resolve
+			}),
+		)
+		let settled = false
+		const posted = provider.getStateToPostToWebview().finally(() => {
+			settled = true
+		})
+
+		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
+		expect(settled).toBe(false)
+		task.mcpToolStatus.value = status
+		releaseAuth(false)
+
+		expect((await posted).mcpToolStatus).toEqual(status)
+	})
+
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -5045,6 +5083,83 @@ describe("ClineProvider", () => {
 
 		expect(state.allowedWriteFiles).toEqual([])
 	})
+
+	test.each([
+		{
+			threshold: undefined,
+			initialK: undefined,
+			turns: undefined,
+			searchK: undefined,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: 0,
+			initialK: 7,
+			turns: 0,
+			searchK: 1,
+			expectedThreshold: 0,
+			expectedK: 7,
+			expectedTurns: 0,
+			expectedSearchK: 1,
+		},
+		{
+			threshold: 100,
+			initialK: 20,
+			turns: 3,
+			searchK: 25,
+			expectedThreshold: 100,
+			expectedK: 20,
+			expectedTurns: 3,
+			expectedSearchK: 25,
+		},
+		{
+			threshold: -1,
+			initialK: NaN,
+			turns: -1,
+			searchK: 0,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: Infinity,
+			initialK: 0,
+			turns: NaN,
+			searchK: 1.5,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+	])(
+		"round-trips MCP routing settings ($threshold, $initialK, $turns, $searchK)",
+		async ({
+			threshold,
+			initialK,
+			turns,
+			searchK,
+			expectedThreshold,
+			expectedK,
+			expectedTurns,
+			expectedSearchK,
+		}) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.threshold", threshold)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.initialK", initialK)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchTurns", turns)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchK", searchK)
+			for (const state of [await provider.getState(), await provider.getStateToPostToWebview()]) {
+				expect(state["mcp.dynamicLoad.threshold"]).toBe(expectedThreshold)
+				expect(state["mcp.dynamicLoad.initialK"]).toBe(expectedK)
+				expect(state["mcp.dynamicLoad.searchTurns"]).toBe(expectedTurns)
+				expect(state["mcp.dynamicLoad.searchK"]).toBe(expectedSearchK)
+			}
+		},
+	)
 
 	test("getStateToPostToWebview returns the saved destructive command guard setting", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
@@ -7213,7 +7328,10 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			removeInstalledMarketplaceItem: vi
 				.fn()
 				.mockResolvedValueOnce(undefined)
-				.mockRejectedValueOnce(new Error("remove failed")),
+				.mockImplementationOnce(async () => {
+					vscode.window.showErrorMessage("remove failed")
+					throw new Error("remove failed")
+				}),
 		}
 		const managerArgument = marketplaceManager as unknown as NonNullable<
 			Parameters<typeof webviewMessageHandler>[2]
@@ -7229,11 +7347,13 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
 		await webviewMessageHandler(
 			provider,
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1)
 		await webviewMessageHandler(provider, {
 			type: "removeInstalledMarketplaceItem",
 			mpItem: item,
@@ -7363,12 +7483,16 @@ describe("Project MCP Settings", () => {
 		const expectedRooDir = path.join("/test/workspace", ".roo")
 		const expectedMcpPath = path.join(expectedRooDir, "mcp.json")
 
-		// Check that fs.mkdir was called with the correct path
-		expect(mockedFs.mkdir).toHaveBeenCalledWith(expectedRooDir, { recursive: true })
+		// safeWriteJson owns directory creation after it checks the resolved target.
+		expect(mockedFs.mkdir).not.toHaveBeenCalled()
 		expect(pathUtils.getWorkspacePath).toHaveBeenCalled()
 
 		// Verify file was created with default content
-		expect(safeWriteJson).toHaveBeenCalledWith(expectedMcpPath, { mcpServers: {} }, { prettyPrint: true })
+		expect(safeWriteJson).toHaveBeenCalledWith(
+			expectedMcpPath,
+			{ mcpServers: {} },
+			{ prettyPrint: true, allowedRoot: "/test/workspace", merge: expect.any(Function) },
+		)
 
 		// Check that openFile was called
 		expect(openFileSpy).toHaveBeenCalledWith(expectedMcpPath)
@@ -7388,28 +7512,28 @@ describe("Project MCP Settings", () => {
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.no_workspace")
 	})
 
-	test("handles openProjectMcpSettings file creation error", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+	test.each(["Failed to create directory", "MCP settings path is outside the workspace"])(
+		"handles openProjectMcpSettings error: %s",
+		async (error) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-		// Mock workspace folders
-		;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
-		const pathUtils = await import("../../../utils/path")
-		vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
+			// Mock workspace folders
+			;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
+			const pathUtils = await import("../../../utils/path")
+			vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
 
-		// Mock fs functions to fail
-		const fs = await import("fs/promises")
-		const mockedFs = vi.mocked(fs)
-		mockedFs.mkdir.mockRejectedValue(new Error("Failed to create directory"))
+			vi.mocked(safeWriteJson).mockRejectedValueOnce(new Error(error))
 
-		// Trigger openProjectMcpSettings
-		await messageHandler({
-			type: "openProjectMcpSettings",
-		})
+			// Trigger openProjectMcpSettings
+			await messageHandler({
+				type: "openProjectMcpSettings",
+			})
 
-		// Verify the translated error key is surfaced in test mode
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
-	})
+			// Verify the translated error key is surfaced in test mode
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
+		},
+	)
 })
 
 describe("getTelemetryProperties", () => {

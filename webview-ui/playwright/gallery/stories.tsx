@@ -332,6 +332,27 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"dynamic-tools-status": async () => {
+		const [{ AppProviders }, { DynamicToolsStatus }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/DynamicToolsStatus"),
+		])
+		const mcpToolStatus: import("@roo-code/types").McpToolStatus = {
+			attachedToolNames: [
+				"mcp--github--create_pull_request",
+				"mcp--github--list_issues",
+				"mcp--analytics_warehouse--query_monthly_active_users_by_region_and_plan",
+			],
+			totalScoped: 305,
+		}
+		return (
+			<AppProviders initialState={{ mcpToolStatus }}>
+				<div className="w-[360px] py-1 bg-vscode-editor-background">
+					<DynamicToolsStatus />
+				</div>
+			</AppProviders>
+		)
+	},
 	"ignored-disabled-tools-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
@@ -609,6 +630,30 @@ export const stories: Record<string, Story> = {
 		const { ExperimentalSettingsStory } =
 			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
 		return <ExperimentalSettingsStory />
+	},
+	"mcp-dynamic-load-settings": async () => {
+		const [{ AppProviders }, { McpDynamicLoadSettings }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/mcp/McpDynamicLoadSettings"),
+		])
+		function Settings() {
+			const [values, setValues] = useState({})
+			return (
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="mcp-dynamic-load-settings-story">
+					<McpDynamicLoadSettings
+						values={values}
+						setValue={(key, value) => setValues((previous) => ({ ...previous, [key]: value }))}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Settings />
+			</AppProviders>
+		)
 	},
 	"ui-settings-long-locale": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")

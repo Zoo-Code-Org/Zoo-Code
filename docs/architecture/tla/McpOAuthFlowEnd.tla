@@ -1,0 +1,142 @@
+---- MODULE McpOAuthFlowEnd ----
+EXTENDS Naturals
+\* Source: McpHub.createOAuthFlow registers one McpOAuthFlow in oauthFlows. deleteConnection(),
+\* flow replacement, dispose(), and a reconnect error end it through McpOAuthFlow.finish.
+\* Sink: McpHub.callTool awaits the re-auth promise, and the flow promise resolves
+\* through McpOAuthFlow.finish.
+\* Failure: a removed flow stays pending, so the notification stays
+\* open and tool calls that wait on the flow stay blocked (issue 2761).
+\* Failure: an old flow removes a newer flow, so the newer flow
+\* can never time out or resolve.
+\* Failure: a reconnect that throws in the token watcher leaves the flow pending.
+\* Invariants: NoDuplicateFlow, NoOrphanFlow, ToolNotOrphaned, NoErrorLeak.
+\* Fix rule: every removal ends the flow through one shared path, and a reconnect error ends the flow with a visible error.
+\* Scope: FlowEnds folds the cancel and toast paths. Secret storage is an oracle.
+\* Scope: at most two flows and one registered flow per key. One tool call waits at a time.
+\* Expect: Fixed holds. ReplaceLeak, DeleteLeak, DisposeLeak and ErrorLeak each fail.
+\* Result: Fixed holds in 504 states. ReplaceLeak, DeleteLeak, DisposeLeak, and ErrorLeak fail at 69.
+\* DoubleClaim fails at 60, IgnoreOutcome at 40, StaleContinuation at 64, ClaimTimer at 3, FinishTimer at 2.
+\* Property test: src/services/mcp/__tests__/mcp-oauth-flow.property.spec.ts.
+
+\* Review ratchet: PR #2762, supplied review findings #1, #2, #3, #8 and #29.
+\* Added: stale work must not reconnect or change a replacement connection.
+\* Expect: the ownership guard blocks a stale continuation after each wait.
+\* Cost: one agent, about 20 minutes across four models and their code tests.
+\* Replay: 25 ownership cases and eight real HTTP cases pass. Guard sabotage fails.
+\* Findings #42 and #44: corrected the invariant name, tool-wait check, and header.
+\* Ratchet: covered 0, added 8. Retry and redirect findings have their own model.
+\* Gap: task abort and scope step-up need separate source and sink models.
+\* Simplification expectation: one flow owns cleanup and settlement; only one callback can claim its work.
+\* Failure: token and toast callbacks both start reconnect work for the same flow.
+\* Invariants: OneContinuation claims work once. ToolRequiresSuccess accepts only a connected outcome.
+\* Scope: the claim and outcome oracles each describe one flow episode.
+\* Sources: https://stately.ai/docs/invoke and https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal
+\* Cost: one agent; shared flow object and synchronous registry removal.
+\* Findings: one terminal outcome also closes review #10. No new legacy runtime defect was found.
+\* Runtime sabotage: claim and outcome guards fail five and four tests when removed.
+\* Replay: synchronous removal fails before the refactor. The new HTTP cancellation cases pass.
+\* Covered: NoStaleWrite also requires a current-connection check after the panel update.
+\* Review ratchet: PR #2762 follow-ups A and D. Added 2 timer rules, covered 0, gap 0.
+\* Failure: the approval timer cuts short browser authentication or reconnect setup.
+\* Expect: TimerOnlyWhileWaiting fails when a claim keeps the timer armed.
+\* Cost: one agent; two timer transitions and fake-time properties.
+\* Replay: a late Authenticate click fails before the fix; waiting, browser, and reconnect tests pass.
+\* Runtime sabotage: removing either timer cleanup fails its phase test.
+\* Simplification: McpOAuthFlow.transitionTo owns the timer exit action for every phase change.
+\* Failure: a terminal transition leaves the approval timer armed.
+\* Invariant: TimerOnlyWhileWaiting includes ended flows as well as claimed work.
+\* Expect: no new runtime defect. FinishTimer sabotage must fail; the existing guards must still hold.
+\* Cost: one agent; one timer transition and terminal-outcome property cases.
+\* Null result: terminal timer properties passed before and after extraction. No new runtime defect was found.
+\* Runtime sabotage: removing shared timer cleanup or the terminal guard fails the phase tests.
+\* The second PR #2762 review (#48) found stale watcher text in this header. Added 0, covered 0.
+\* Simplification: browser and reconnect work had the same timer effect, so one claim replaces both.
+\* No new defect was found.
+
+\* Simplification: no action or invariant reads two of the ownership, continuation, claim, outcome, and timer groups.
+\* The timer moves to McpOAuthFlowTimer. Continuation, claim, and outcome move to McpOAuthFlowContinuation as assumptions.
+\* Expect: ownership passes in fewer states. The four leak variants fail the same invariants as before.
+\* NoErrorLeak keeps its latch. Without the fix, the error step changes no other variable, so an action property would pass.
+\* Result: ownership passes in 3 states. Each leak variant fails at 4. ReplaceLeak fails NoDuplicateFlow.
+\* DeleteLeak and DisposeLeak fail NoOrphanFlow. ErrorLeak fails NoErrorLeak. Cost: one agent. Ratchet: added 0, covered 0, gap 0. No new defect was found.
+CONSTANTS ReplaceEndsFlow   \* TRUE when a replacement flow ends the replaced flow
+CONSTANTS DeleteEndsFlow    \* TRUE when deleteConnection ends the flow
+CONSTANTS DisposeEndsFlows  \* TRUE when dispose ends all flows
+CONSTANTS ErrorEndsFlow     \* TRUE when a reconnect error ends the flow
+
+VARIABLES watcher     \* a watcher entry is registered for this key
+VARIABLES pending     \* number of flows not yet ended (0 to 2)
+VARIABLES toolWait    \* a tool call waits on the re-auth promise
+VARIABLES errorLeak   \* latch: a reconnect error left its flow pending
+vars == <<watcher, pending, toolWait, errorLeak>>
+
+Init ==
+    /\ watcher = FALSE
+    /\ pending = 0
+    /\ toolWait = FALSE
+    /\ errorLeak = FALSE
+
+\* A replacement ends the old flow through the shared path. Without that rule the replaced flow stays pending forever.
+RegisterFlow ==
+    /\ pending' = IF watcher /\ ReplaceEndsFlow THEN pending
+                  ELSE IF pending < 2 THEN pending + 1 ELSE 2
+    /\ watcher' = TRUE
+    /\ UNCHANGED errorLeak
+
+\* connectToServer starts a flow.
+StartFlow == RegisterFlow /\ UNCHANGED toolWait
+
+\* callTool hits a 401 and starts the re-auth flow it waits on.
+CallTool == RegisterFlow /\ toolWait' = TRUE
+
+\* deleteConnection removes the watcher. The shared path also ends the flow and releases the waiting tool call.
+DeleteConnection ==
+    /\ watcher' = FALSE
+    /\ pending' = IF watcher /\ DeleteEndsFlow THEN pending - 1 ELSE pending
+    /\ toolWait' = IF watcher /\ DeleteEndsFlow THEN FALSE ELSE toolWait
+    /\ UNCHANGED errorLeak
+
+\* The token watcher catches a reconnect error. The fix ends the flow and shows the error. The old code only logged it.
+WatcherError ==
+    /\ pending >= 1
+    /\ errorLeak' = (errorLeak \/ ~ErrorEndsFlow)
+    /\ pending' = IF ErrorEndsFlow THEN pending - 1 ELSE pending
+    /\ watcher' = IF ErrorEndsFlow THEN FALSE ELSE watcher
+    /\ toolWait' = IF ErrorEndsFlow THEN FALSE ELSE toolWait
+
+\* A flow ends inside itself: timeout, cancel, or a completed sign-in.
+FlowEnds ==
+    /\ pending >= 1
+    /\ pending' = pending - 1
+    /\ watcher' = FALSE
+    /\ toolWait' = FALSE
+    /\ UNCHANGED errorLeak
+
+\* The hub is disposed. The shared path ends every flow and releases every wait.
+Dispose ==
+    /\ watcher' = FALSE
+    /\ pending' = IF DisposeEndsFlows THEN 0 ELSE pending
+    /\ toolWait' = IF DisposeEndsFlows THEN FALSE ELSE toolWait
+    /\ UNCHANGED errorLeak
+
+Next == StartFlow \/ CallTool \/ DeleteConnection \/ WatcherError \/ FlowEnds \/ Dispose
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+    /\ watcher \in BOOLEAN
+    /\ pending \in 0 .. 2
+    /\ toolWait \in BOOLEAN
+    /\ errorLeak \in BOOLEAN
+
+\* A watcher entry belongs to exactly one pending flow, and a replaced flow ends instead of piling up.
+NoDuplicateFlow == pending <= 1
+
+\* A pending flow always still owns its watcher. A removal without a flow end orphans the flow.
+NoOrphanFlow == pending >= 1 => watcher
+
+\* A waiting tool call either waits on a live flow or was released by its end.
+ToolNotOrphaned == toolWait => (watcher /\ pending = 1)
+
+\* A reconnect error never leaves its flow pending.
+NoErrorLeak == ~errorLeak
+====

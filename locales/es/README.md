@@ -47,11 +47,11 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 - **Flujos de terminal y edición más fiables** — correcciones para la finalización prematura del terminal, las condiciones de carrera del estado de las tareas, la gestión del contexto, la edición de diff y el uso de herramientas específicas de cada proveedor.
 - **Más control sobre tu espacio de trabajo** — gestión de reglas, restricciones de MCP por modo, controles de rutas multirraíz, opciones de razonamiento de modelos y acciones para revisar los cambios al completar una tarea.
 
-## Novedades de Zoo Code v3.100.0
+## Novedades de Zoo Code v3.102.0
 
-- 💬 Chats largos: Guarda historiales de conversación grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.
-- 🔌 Modelos y proveedores: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. Se añadió Amazon Ergo 1.0 en Bedrock.
-- 🛠️ Correcciones: El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini. El campo de ventana de contexto sigue siendo editable cuando lo borras.
+- 🤖 Nuevos modelos: Usa GPT-6.3 Astra en los proveedores OpenAI y OpenAI - ChatGPT Plus/Pro (Codex). Se añade MiniMax M4 con una ventana de contexto de 1M. Se añade Claude Fable 5.2 en el proveedor Anthropic.
+- 💻 Inline Terminal: Elige la shell que usa el Inline Terminal en Ajustes → Features → Terminal. Un valor vacío recurre a la shell predeterminada de VS Code.
+- 🧰 Herramientas MCP: Zoo Code ordena las herramientas MCP según la tarea actual y solo envía las mejores coincidencias cuando un servidor expone muchas herramientas. Las selecciones ordenadas persisten entre turnos.
 
 ## ¿Qué puede hacer Zoo Code por TI?
 

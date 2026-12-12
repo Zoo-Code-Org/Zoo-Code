@@ -46,11 +46,11 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 - **Workflow terminal dan pengeditan yang lebih andal** — perbaikan untuk terminal yang selesai terlalu dini, race condition status task, pengelolaan konteks, pengeditan diff, dan penggunaan tool khusus provider.
 - **Kontrol lebih besar atas workspace kamu** — pengelolaan rules, pembatasan MCP per mode, kontrol path multi-root, opsi reasoning model, dan tindakan untuk meninjau perubahan saat selesai.
 
-## Yang baru di Zoo Code v3.100.0
+## Yang baru di Zoo Code v3.102.0
 
-- 💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.
-- 🔌 Model dan penyedia: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Menambahkan Amazon Ergo 1.0 di Bedrock.
-- 🛠️ Perbaikan: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini. Kolom jendela konteks tetap dapat diedit saat dikosongkan.
+- 🤖 Model baru: Gunakan GPT-6.3 Astra pada penyedia OpenAI dan OpenAI - ChatGPT Plus/Pro (Codex). Menambahkan MiniMax M4 dengan jendela konteks 1M. Menambahkan Claude Fable 5.2 pada penyedia Anthropic.
+- 💻 Inline Terminal: Pilih shell yang digunakan Inline Terminal di Pengaturan → Features → Terminal. Nilai kosong kembali ke shell bawaan VS Code.
+- 🧰 Tool MCP: Zoo Code memeringkat tool MCP sesuai tugas saat ini dan hanya mengirim kecocokan terbaik saat sebuah server mengekspos banyak tool. Pilihan peringkat tetap tersimpan antar giliran.
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 
