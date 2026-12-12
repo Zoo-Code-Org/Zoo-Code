@@ -7,6 +7,7 @@ import { BaseTerminal } from "./BaseTerminal"
 import { BaseTerminalProcess } from "./BaseTerminalProcess"
 import { getShell } from "../../utils/shell"
 import { getUtf8LocaleEnv } from "./localeEnv"
+import { getProcessArgs, isWrapperShellArgs } from "./processInfo"
 
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
@@ -63,14 +64,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				this.pidUpdatePromise = new Promise<void>((resolve) => {
 					setTimeout(() => {
 						psTree(this.pid!, (err, children) => {
-							if (!err && children.length > 0) {
-								// Update PID to the first child (the actual command)
-								const actualPid = parseInt(children[0].PID)
-								if (!isNaN(actualPid)) {
-									this.pid = actualPid
-								}
-							}
-							resolve()
+							void this.refinePid(err, children)
+								.catch(() => {
+									// Keep the shell pid when the refinement fails unexpectedly.
+								})
+								.finally(() => resolve())
 						})
 					}, 100)
 				})
@@ -84,6 +82,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 					yield typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)
 				}
 			})()
+
+			// The interface shows this pid (#2813): wait for the ps-tree refinement
+			// so the emission carries the real command pid, not the wrapper shell pid.
+			if (this.pidUpdatePromise) {
+				await this.pidUpdatePromise
+			}
 
 			this.terminal.setActiveStream(stream, this.pid)
 
@@ -155,6 +159,44 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.emit("completed", this.fullOutput)
 		this.emit("continue")
 		this.subprocess = undefined
+	}
+
+	/**
+	 * Replaces the shell pid with the real command pid (#2813). A lookup error
+	 * or an empty process tree keeps the shell pid (documented fallback). A
+	 * child replaces the root pid only while the root process still looks like
+	 * the spawned wrapper shell (`<shell> -c <command>`): after an explicit
+	 * `exec` or the shell's single-command optimization, the shell became the
+	 * command itself, so the root pid already names the command and a tree
+	 * child of that command must not replace it (PR 2838 review).
+	 */
+	private async refinePid(err: Error | null, children: readonly { PID: string }[]): Promise<void> {
+		if (err || children.length === 0) {
+			return
+		}
+
+		const actualPid = parseInt(children[0].PID)
+
+		if (isNaN(actualPid)) {
+			return
+		}
+
+		const rootArgs = await getProcessArgs(this.pid!)
+
+		if (
+			rootArgs !== undefined &&
+			!isWrapperShellArgs(rootArgs, BaseTerminal.getExecaShellPath() || getShell(), this.command)
+		) {
+			// The root no longer looks like the wrapper shell running the
+			// spawned command: the shell replaced itself with the command, so
+			// keep the root pid.
+			return
+		}
+
+		// An unavailable lookup (rootArgs undefined) keeps the previous
+		// refinement: the replaced-shell case needs a POSIX shell, and every
+		// POSIX platform ships ps.
+		this.pid = actualPid
 	}
 
 	public override continue() {
