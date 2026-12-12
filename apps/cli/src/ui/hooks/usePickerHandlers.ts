@@ -18,6 +18,7 @@ export interface UsePickerHandlersOptions {
 	sendToExtension: ((msg: WebviewMessage) => void) | null
 	showInfo: (msg: string, duration?: number) => void
 	seenMessageIds: React.MutableRefObject<Set<string>>
+	finalizedReasoningIds: React.MutableRefObject<Set<string>>
 	firstTextMessageSkipped: React.MutableRefObject<boolean>
 }
 
@@ -46,6 +47,7 @@ export function usePickerHandlers({
 	sendToExtension,
 	showInfo,
 	seenMessageIds,
+	finalizedReasoningIds,
 	firstTextMessageSkipped,
 }: UsePickerHandlersOptions): UsePickerHandlersReturn {
 	const { isLoading, currentTaskId, setCurrentTaskId } = useCLIStore()
@@ -109,6 +111,7 @@ export function usePickerHandlers({
 					setCurrentTaskId(historyItem.id)
 					// Reset refs to avoid stale state across task switches
 					seenMessageIds.current.clear()
+					finalizedReasoningIds.current.clear()
 					firstTextMessageSkipped.current = false
 
 					// Send message to resume the selected task
