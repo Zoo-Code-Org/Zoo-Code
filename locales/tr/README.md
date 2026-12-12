@@ -47,11 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.100.0'deki yenilikler
+## Zoo Code v3.102.0'deki yenilikler
 
-- 💬 Uzun sohbetler: Büyük konuşma geçmişlerini çok daha az bellekle kaydet. Büyük akış halindeki araç bağımsız değişkenleri ve uzun kayıtlar duyarlı kalır.
-- 🔌 Modeller ve sağlayıcılar: 1M bağlam penceresiyle Z.AI GLM-5.4'ü kullan. Yerel OpenAI'da Azure AI Foundry modellerine dağıtım adıyla başvur. Bedrock'a Amazon Ergo 1.0 eklendi.
-- 🛠️ Düzeltmeler: Sağlayıcı akıl yürütmesi Bedrock ve Gemini proxy araç çağrılarından bozulmadan kalıyor. Bağlam penceresi alanı temizlendiğinde düzenlenebilir kalıyor.
+- 🤖 Yeni modeller: OpenAI ve OpenAI - ChatGPT Plus/Pro (Codex) sağlayıcılarında GPT-6.3 Astra'yı kullan. 1M bağlam penceresiyle MiniMax M4 eklendi. Anthropic sağlayıcısına Claude Fable 5.2 eklendi.
+- 💻 Inline Terminal: Ayarlar → Features → Terminal bölümünden Inline Terminal'ın kullanacağı kabuğu seç. Boş değer, VS Code'un varsayılan kabuğuna döner.
+- 🧰 MCP araçları: Zoo Code, MCP araçlarını geçerli göreve göre sıralar ve bir sunucu çok araç sunuyorsa yalnızca en iyi eşleşmeleri gönderir. Sıralanmış seçimler turlar arasında korunur.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

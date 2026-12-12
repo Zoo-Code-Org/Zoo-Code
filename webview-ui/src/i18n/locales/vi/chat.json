@@ -330,12 +330,11 @@
 		"title": "Zoo Code {{version}} đã phát hành",
 		"support": "Hãy ủng hộ Zoo Code bằng cách tặng sao cho chúng tôi trên <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Điểm mới trong Zoo Code v3.100.0",
-			"highlight0": "💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.",
+			"heading": "Điểm mới trong Zoo Code v3.102.0",
+			"highlight0": "🤖 Mô hình mới: Dùng GPT-6.3 Astra trên các nhà cung cấp OpenAI và OpenAI - ChatGPT Plus/Pro (Codex). Thêm MiniMax M4 với cửa sổ ngữ cảnh 1M. Thêm Claude Fable 5.2 trên nhà cung cấp Anthropic.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Mô hình: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.",
-			"highlight2": "🔧 Lệnh gọi công cụ: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini.",
-			"highlight3": "🛠️ Sửa lỗi: Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa."
+			"highlight1": "💻 Inline Terminal: Chọn shell mà Inline Terminal dùng trong Cài đặt → Features → Terminal. Giá trị trống sẽ quay về shell mặc định của VS Code.",
+			"highlight2": "🧰 Công cụ MCP: Zoo Code xếp hạng công cụ MCP theo tác vụ hiện tại và chỉ gửi các kết quả khớp tốt nhất khi máy chủ để lộ nhiều công cụ. Các lựa chọn đã xếp hạng vẫn được giữ qua các lượt."
 		}
 	},
 	"costs": {
