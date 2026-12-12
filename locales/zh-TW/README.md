@@ -43,11 +43,11 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 - **更可靠的終端機與編輯工作流程** — 修正終端機過早完成、工作狀態競爭、上下文管理、差異更新編輯和供應商專用工具使用等問題。
 - **更完整的工作區控制** — 支援規則管理、依模式限制 MCP、多根工作區路徑控制、模型推理選項，以及完成後的變更檢閱操作。
 
-## Zoo Code v3.100.0 新功能
+## Zoo Code v3.102.0 新功能
 
-- 💬 長對話：儲存大型對話歷史時佔用的記憶體大幅減少。大型串流工具參數和長記錄依然保持回應流暢。
-- 🔌 模型與供應商：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。
-- 🛠️ 修正：Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整；上下文視窗欄位清空後仍可編輯。
+- 🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商現已支援 GPT-6.3 Astra。新增具備 1M 上下文視窗的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。
+- 💻 Inline Terminal：可在設定 → Features → Terminal 中選擇 Inline Terminal 使用的 Shell。留空則回退到 VS Code 的預設 Shell。
+- 🧰 MCP 工具：Zoo Code 會根據目前任務對 MCP 工具進行排序，當伺服器暴露大量工具時只發送最符合的工具。排序後的選擇會在多輪之間保留。
 
 ## Zoo Code 能為您做什麼？
 
