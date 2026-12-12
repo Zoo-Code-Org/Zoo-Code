@@ -30,7 +30,28 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 }))
 
 vi.mock("@vscode/webview-ui-toolkit/react", () => ({
-	VSCodeTextField: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	VSCodeTextField: ({
+		children,
+		value,
+		onInput,
+		"data-testid": testId,
+	}: {
+		children: React.ReactNode
+		value?: string
+		onInput?: (e: { target: { value: string } }) => void
+		"data-testid"?: string
+	}) => (
+		<div>
+			<input
+				data-testid={testId}
+				value={value}
+				onInput={(e: React.FormEvent<HTMLInputElement>) =>
+					onInput?.({ target: { value: e.currentTarget.value } })
+				}
+			/>
+			{children}
+		</div>
+	),
 	VSCodeCheckbox: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 
@@ -91,6 +112,50 @@ describe("LiteLLM", () => {
 			})
 			expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["routerModels", allRouterModelsProvider] })
 		})
+	})
+
+	it("binds max output tokens to the shared modelMaxTokens profile field", () => {
+		const setApiConfigurationField = vi.fn()
+		const queryClient = createTestQueryClient()
+
+		renderWithExtensionState(
+			<LiteLLM
+				apiConfiguration={{ apiProvider: providerIdentifiers.litellm, modelMaxTokens: 16_384 }}
+				setApiConfigurationField={setApiConfigurationField}
+				organizationAllowList={organizationAllowList}
+			/>,
+			{ queryClient },
+		)
+
+		expect(screen.getByText("settings:providers.litellmMaxOutputTokens.label")).toBeInTheDocument()
+
+		const input = screen.getByTestId("litellm-max-output-tokens") as HTMLInputElement
+		expect(input.value).toBe("16384")
+
+		fireEvent.input(input, { target: { value: "8192" } })
+		expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxTokens", 8192)
+
+		fireEvent.input(input, { target: { value: "" } })
+		expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxTokens", undefined)
+	})
+
+	it.each(["-1", "0", "1.5", "abc"])("rejects invalid max output token value %s", (value) => {
+		const setApiConfigurationField = vi.fn()
+		const queryClient = createTestQueryClient()
+
+		renderWithExtensionState(
+			<LiteLLM
+				apiConfiguration={{ apiProvider: providerIdentifiers.litellm }}
+				setApiConfigurationField={setApiConfigurationField}
+				organizationAllowList={organizationAllowList}
+			/>,
+			{ queryClient },
+		)
+
+		const input = screen.getByTestId("litellm-max-output-tokens") as HTMLInputElement
+		fireEvent.input(input, { target: { value } })
+
+		expect(setApiConfigurationField).toHaveBeenCalledWith("modelMaxTokens", undefined)
 	})
 
 	it("recognizes failed refresh responses for the canonical LiteLLM provider", () => {

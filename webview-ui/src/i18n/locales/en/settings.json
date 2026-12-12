@@ -619,6 +619,10 @@
 			"off": "Off",
 			"description": "Send earlier plain-text reasoning back to the model. Auto follows model detection; On always sends; Off never sends. Does not enable reasoning generation or hide reasoning in chat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Max output tokens",
+			"description": "Overrides the output limit sent with each request. A value at or above the model's context window is ignored, and the request carries no output cap."
+		},
 		"litellmApiKey": "LiteLLM API Key",
 		"litellmBaseUrl": "LiteLLM Base URL",
 		"awsCredentials": "AWS Credentials",

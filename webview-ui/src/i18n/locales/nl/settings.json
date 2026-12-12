@@ -546,6 +546,10 @@
 			"off": "Uit",
 			"description": "Stuur eerdere redeneringen als platte tekst terug naar het model. Automatisch volgt de modeldetectie; Aan stuurt ze altijd terug; Uit stuurt ze nooit terug. Dit schakelt het genereren van redeneringen niet in en verbergt ze niet in de chat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Maximale uitvoertokens",
+			"description": "Vervangt de uitvoerlimiet die met elk verzoek wordt meegezonden. Een waarde gelijk aan of boven het contextvenster wordt genegeerd, en het verzoek wordt zonder uitvoerlimiet verzonden."
+		},
 		"litellmApiKey": "LiteLLM API-sleutel",
 		"litellmBaseUrl": "LiteLLM basis-URL",
 		"awsCredentials": "AWS-inloggegevens",
