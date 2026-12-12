@@ -5913,8 +5913,10 @@ describe("Cline", () => {
 			startTask: false,
 		})
 		const initial = task.transcriptGeneration
-		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
-		task.clineMessages.push(first)
+		vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+		await task.say("text", "first")
+		expect(task.clineMessages).toEqual([expect.objectContaining({ type: "say", say: "text", text: "first" })])
+		const [first] = task.clineMessages
 		expect(task.transcriptGeneration).toBe(initial)
 		await task.overwriteClineMessages([{ ...first, text: "replacement" }], false)
 		expect(task.clineMessages[0].text).toBe("replacement")

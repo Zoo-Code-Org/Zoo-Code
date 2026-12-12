@@ -30,7 +30,11 @@ describe("incremental transcript delivery", () => {
 		expect(delivery.prepare(state)?.state?.clineMessages).toHaveLength(10000)
 		const added = message(10000, "new")
 		messages.push(added)
+		const stringify = vi.spyOn(JSON, "stringify")
 		const result = delivery.prepare({ ...state, clineMessagesSeq: 2 })
+		const serializedRows = stringify.mock.calls.map(([value]) => value)
+		stringify.mockRestore()
+		expect(serializedRows).toEqual([added])
 		expect(result?.state?.clineMessages).toBeUndefined()
 		expect(result?.clineMessagesDelta).toEqual({
 			taskId: "task",
@@ -40,6 +44,23 @@ describe("incremental transcript delivery", () => {
 			updates: [{ index: 10000, message: added }],
 		})
 		expect(JSON.stringify(result).length).toBeLessThan(500)
+	})
+
+	it("detects nested changes and does no hashing for compatibility sends", () => {
+		const delivery = new ClineMessageDelivery()
+		const imageRow = { ...message(1), images: ["first"] }
+		const state = { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [imageRow] }
+		const stringify = vi.spyOn(JSON, "stringify")
+		const legacy = delivery.prepare(state, false, undefined, false)
+		const serializedRows = stringify.mock.calls.length
+		stringify.mockRestore()
+		expect(serializedRows).toBe(0)
+		expect(legacy).toEqual({ type: "state", state })
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 2 })?.state?.clineMessages).toEqual([imageRow])
+		imageRow.images[0] = "changed"
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 3 })?.clineMessagesDelta?.updates).toEqual([
+			{ index: 0, message: { ...message(1), images: ["changed"] } },
+		])
 	})
 
 	it("detects in-place edits and preserves the baseline after a stale async snapshot", () => {
@@ -94,10 +115,8 @@ describe("incremental transcript delivery", () => {
 		expect(delivery.prepare({ ...state, currentTaskId: "b", clineMessagesSeq: 2 })?.state?.clineMessages).toEqual(
 			state.clineMessages,
 		)
-		expect(
-			delivery.prepare({ ...state, currentTaskId: "b", clineMessagesSeq: 3, clineMessages: [message(1)] })
-				?.clineMessagesDelta,
-		).toBeUndefined()
+		const shrunk = { ...state, currentTaskId: "b", clineMessagesSeq: 3, clineMessages: [message(1)] }
+		expect(delivery.prepare(shrunk)).toEqual({ type: "state", state: shrunk })
 		const sameTask = { currentTaskId: "b", clineMessagesSeq: 4, clineMessages: [message(1)] }
 		expect(delivery.prepare(sameTask)?.clineMessagesDelta?.updates).toEqual([])
 		const recovered = delivery.prepare({ ...sameTask, clineMessagesSeq: 5 }, true)

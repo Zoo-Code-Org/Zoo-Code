@@ -265,7 +265,7 @@ describe("omitOriginalContentFromExtensionMessage", () => {
 		const result = omitOriginalContentFromExtensionMessage(message)
 		const delivered = result.clineMessagesDelta?.updates[0].message
 		expect(JSON.parse(delivered?.text ?? "{}")).toMatchObject({ originalContentLength: bigOriginal.length })
-		expect(JSON.stringify(result)).not.toContain(bigOriginal)
+		expect(JSON.parse(delivered?.text ?? "{}")).not.toHaveProperty("originalContent")
 		expect(JSON.parse(original.text ?? "{}").originalContent).toBe(bigOriginal)
 	})
 

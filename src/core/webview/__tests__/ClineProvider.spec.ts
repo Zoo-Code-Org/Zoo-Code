@@ -3713,6 +3713,37 @@ describe("ClineProvider", () => {
 		expect(post).not.toHaveBeenCalled()
 	})
 
+	test("a recovery snapshot can close a delta gap even when a new delta overtakes the state read", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview()
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const last = { ...first, ts: 2, text: "appended" }
+		const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first] }
+		let releasePending!: (state: ExtensionState) => void
+		const pending = new Promise<ExtensionState>((resolve) => {
+			releasePending = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(initial)
+			.mockReturnValueOnce(pending)
+			.mockResolvedValueOnce({ ...initial, clineMessages: [first, last] })
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		const recovery = provider.postStateToWebview({ recoverTranscript: true })
+		task.clineMessages.push(first, last)
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[1]?.[0].clineMessagesDelta).toMatchObject({ baseSeq: 1, length: 2 })
+		releasePending({ ...initial })
+		await recovery
+		expect(post.mock.calls[2]?.[0]).toMatchObject({
+			type: "state",
+			state: { clineMessagesSeq: 4, clineMessages: [first, last] },
+		})
+		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toBeUndefined()
+	})
+
 	test("delivers saved history when a newer transcript-only post finishes before launch", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -3794,7 +3825,7 @@ describe("ClineProvider", () => {
 
 			await provider.postStateToWebview()
 
-			if (changed !== "transcript") {
+			if (changed === "webview") {
 				expect(getState.mock.calls).toEqual([[], []])
 				expect(post).not.toHaveBeenCalled()
 				return
@@ -3921,8 +3952,10 @@ describe("ClineProvider", () => {
 		release(older)
 		await pending
 		expect(post).not.toHaveBeenCalled()
-		await postState()
-		expect(post).not.toHaveBeenCalled()
+		if (!full) {
+			await postState()
+			expect(post).not.toHaveBeenCalled()
+		}
 		await postState()
 		expect(post).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({

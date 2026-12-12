@@ -789,7 +789,7 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		const completed = vi.fn()
 		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
 		try {
-			expect(post).toHaveBeenCalledExactlyOnceWith()
+			expect(post).toHaveBeenCalledExactlyOnceWith({ recoverTranscript: true })
 			await Promise.resolve()
 			expect(completed).not.toHaveBeenCalled()
 		} finally {

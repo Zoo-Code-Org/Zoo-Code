@@ -622,7 +622,7 @@ export const webviewMessageHandler = async (
 
 	switch (message.type) {
 		case "requestClineMessagesSync":
-			await provider.postStateToWebview()
+			await provider.postStateToWebview({ recoverTranscript: true })
 			break
 		case "themeFixtureProbeResponse":
 			if (process.env.ROO_CODE_THEME_FIXTURE_PROBE === "1" && message.requestId && message.themeFixture) {

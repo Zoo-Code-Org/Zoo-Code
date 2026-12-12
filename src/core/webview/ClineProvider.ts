@@ -3077,25 +3077,30 @@ export class ClineProvider
 		await this.postStateToWebview()
 	}
 
-	async postStateToWebview() {
-		const owner = this.getCurrentTask()
+	async postStateToWebview({ recoverTranscript = false } = {}) {
 		const viewEpoch = this.webviewRecoveryEpoch
 		while (!this._disposed) {
+			const owner = this.getCurrentTask()
 			const clineMessagesSeq = ++this.clineMessagesSeq
 			const generation = owner?.transcriptGeneration
 			const state = await this.getStateToPostToWebview()
-			if (
-				this._disposed ||
-				viewEpoch !== this.webviewRecoveryEpoch ||
-				owner !== this.getCurrentTask() ||
-				state.currentTaskId !== owner?.taskId
-			) {
-				return
-			}
+			if (this._disposed || viewEpoch !== this.webviewRecoveryEpoch) return
+			if (owner !== this.getCurrentTask()) continue
+			if (state.currentTaskId !== owner?.taskId) return
 			// A history-free post can replace the transcript but cannot finish full-state hydration.
 			if (generation !== owner?.transcriptGeneration) continue
-			state.clineMessagesSeq = clineMessagesSeq
-			const message = this.clineMessageDelivery.prepare(state, true, generation)
+			if (recoverTranscript && clineMessagesSeq !== this.clineMessagesSeq) {
+				// The renderer may have rejected the intervening deltas. Refresh
+				// the live transcript before giving recovery a newer sequence.
+				state.clineMessages = owner?.clineMessages ?? []
+				state.currentTaskTodos = owner?.todoList ?? []
+				state.messageQueue = owner?.messageQueueService?.messages
+				state.mcpToolStatus = owner?.mcpToolStatus?.value ?? null
+				state.clineMessagesSeq = ++this.clineMessagesSeq
+			} else {
+				state.clineMessagesSeq = clineMessagesSeq
+			}
+			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
 			if (message) await this.postMessageToWebview(message)
 			return
 		}
@@ -3122,7 +3127,7 @@ export class ClineProvider
 		)
 			return
 		state.clineMessagesSeq = clineMessagesSeq
-		const message = this.clineMessageDelivery.prepare(state, !this.supportsClineMessagesDelta, generation)
+		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
 		if (message) await this.postMessageToWebview(message)
 	}
 
