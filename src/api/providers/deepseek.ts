@@ -10,7 +10,7 @@ import {
 	DeepSeekModelId,
 } from "@roo-code/types"
 
-import type { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
+import { type ApiHandlerOptions, type GetModelsOptions, withReasoningEffortOverride } from "../../shared/api"
 
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
@@ -139,7 +139,8 @@ export class DeepSeekHandler extends OpenAiHandler {
 		const modelId = (this.options.apiModelId as DeepSeekModelId) ?? deepSeekDefaultModelId
 		const { info: modelInfo, temperature, reasoningEffort, maxTokens } = this.getModel()
 
-		const isThinkingModel = isDeepSeekThinkingEnabled(modelId, this.options)
+		const effectiveOptions = withReasoningEffortOverride(this.options, modelInfo)
+		const isThinkingModel = isDeepSeekThinkingEnabled(modelId, effectiveOptions)
 		const thinking = supportsDeepSeekThinkingToggle(modelId)
 			? ({ type: isThinkingModel ? "enabled" : "disabled" } as const)
 			: isThinkingModel

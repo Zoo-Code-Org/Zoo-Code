@@ -12,7 +12,6 @@ import {
 
 import { getRouterRemovalMessage } from "../core/config/routerRemoval"
 import type { GetModelsOptions } from "../shared/api"
-import { withReasoningEffortOverride } from "../shared/api"
 import { ApiStream } from "./transform/stream"
 
 import {
@@ -213,13 +212,7 @@ export { disposeApiHandler } from "./dispose-api-handler"
 
 export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 	const { apiProvider, ...options } = configuration
-	const handler = buildApiHandlerFromOptions(apiProvider, options)
-
-	if (options.reasoningEffortOverride !== undefined) {
-		Object.assign(options, withReasoningEffortOverride(options, handler.getModel().info))
-	}
-
-	return handler
+	return buildApiHandlerFromOptions(apiProvider, options)
 }
 
 function buildApiHandlerFromOptions(

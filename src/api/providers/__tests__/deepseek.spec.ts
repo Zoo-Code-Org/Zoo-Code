@@ -131,10 +131,17 @@ vi.mock("openai", () => {
 import OpenAI from "openai"
 import type { Anthropic } from "@anthropic-ai/sdk"
 
-import { deepSeekDefaultModelId, DEEP_SEEK_DEFAULT_TEMPERATURE, type ModelInfo, DeepSeekModelId } from "@roo-code/types"
+import {
+	deepSeekDefaultModelId,
+	DEEP_SEEK_DEFAULT_TEMPERATURE,
+	type ModelInfo,
+	DeepSeekModelId,
+	providerIdentifiers,
+} from "@roo-code/types"
 
 import type { ApiHandlerOptions } from "../../../shared/api"
 
+import { buildApiHandler } from "../../index"
 import { DeepSeekHandler, normalizeDeepSeekReasoningEffort } from "../deepseek"
 
 describe("DeepSeekHandler", () => {
@@ -152,6 +159,24 @@ describe("DeepSeekHandler", () => {
 	})
 
 	describe("completePrompt reasoning", () => {
+		it("applies a supported override through the factory when the superclass copies options", async () => {
+			const builtHandler = buildApiHandler({
+				apiProvider: providerIdentifiers.deepseek,
+				apiModelId: "deepseek-v4-flash",
+				deepSeekApiKey: "test-api-key",
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await collectStream(builtHandler.createMessage("System", [{ role: "user", content: "Hello" }]))
+
+			expect(mockCreate.mock.calls[0][0]).toMatchObject({
+				thinking: { type: "enabled" },
+				reasoning_effort: "high",
+			})
+		})
+
 		it.each([
 			{ apiModelId: "custom-deepseek-model", enableReasoningEffort: true, expected: undefined },
 			{ apiModelId: "deepseek-v4-flash", enableReasoningEffort: false, expected: undefined },

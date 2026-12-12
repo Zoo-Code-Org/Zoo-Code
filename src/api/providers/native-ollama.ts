@@ -449,7 +449,11 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 		}
 
 		const effectiveSettings = withReasoningEffortOverride(this.options, modelInfo)
-		const thinkParam = this.getOllamaThinkParam(effectiveSettings)
+		const hasSupportedDisableOverride =
+			this.options.reasoningEffortOverride === "disable" &&
+			effectiveSettings !== this.options &&
+			effectiveSettings.reasoningEffort === "disable"
+		const thinkParam = hasSupportedDisableOverride ? false : this.getOllamaThinkParam(effectiveSettings)
 		return [chatOptions, thinkParam]
 	}
 
