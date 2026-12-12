@@ -20,7 +20,9 @@
 \* NoFalseDisable with 10 states. .NoGuard fails NestedDisables with 9 states.
 \* .NoExclude fails SiblingsExcluded with 10 states.
 \* Replay: Unfixed gives repos = {sibling}, settled, ready = FALSE. The unit tests replay the same layout on the real code.
-\* Findings: covered 0, added 0, gap 0. This is the first version.
+\* Findings: covered 0, added 2, gap 0. The pre-ship review (zai54 cr-review)
+\* predicted tests plus a name fix. Added: a root nested guard test and a Windows
+\* backslash path test. The parameter name change is in the code only.
 
 CONSTANT Mode
 
