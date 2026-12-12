@@ -986,6 +986,12 @@
 			"toolParameters": "參數",
 			"required": "必填"
 		},
+		"SUBAGENTS": {
+			"name": "子代理程式",
+			"description": "透過獨立的模型請求執行唯讀工作。存取檔案需要自動核准讀取操作。可能會產生額外費用。",
+			"limit": "同時執行的數量上限",
+			"show": "顯示子代理程式"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "動態思考強度",
 			"description": "為後續支援準備 set_thinking_effort 工具：此設定僅儲存偏好，逐次請求的工具行為會在後續工作中提供。（實驗性）"

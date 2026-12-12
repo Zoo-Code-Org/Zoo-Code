@@ -959,6 +959,12 @@
 			"toolParameters": "Thông số",
 			"required": "bắt buộc"
 		},
+		"SUBAGENTS": {
+			"name": "Tác nhân phụ",
+			"description": "Chạy các tác vụ chỉ đọc bằng các yêu cầu riêng gửi đến mô hình. Quyền truy cập tệp cần phê duyệt đọc tự động. Có thể phát sinh phí bổ sung.",
+			"limit": "Số lượt chạy đồng thời tối đa",
+			"show": "Hiện tác nhân phụ"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Nỗ lực suy nghĩ động",
 			"description": "Chuẩn bị công cụ set_thinking_effort cho hỗ trợ sau này: cài đặt này chỉ lưu tùy chọn, hành vi theo từng yêu cầu sẽ đến trong công việc tiếp theo. (thử nghiệm)"

@@ -15,6 +15,7 @@
 	"command.terminal.fixCommand.title": "Corriger cette Commande",
 	"command.terminal.explainCommand.title": "Expliquer cette Commande",
 	"command.acceptInput.title": "Accepter l'Entrée/Suggestion",
+	"command.showSubagents.title": "Afficher les sous-agents",
 	"command.showRipgrepDiagnostic.title": "Afficher le diagnostic Ripgrep",
 	"command.createDiagnosticsReport.title": "Créer un rapport de diagnostic",
 	"command.toggleAutoApprove.title": "Basculer Auto-Approbation",

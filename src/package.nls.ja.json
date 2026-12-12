@@ -24,6 +24,7 @@
 	"command.terminal.fixCommand.title": "このコマンドを修正",
 	"command.terminal.explainCommand.title": "このコマンドを説明",
 	"command.acceptInput.title": "入力/提案を承認",
+	"command.showSubagents.title": "サブエージェントを表示",
 	"command.showRipgrepDiagnostic.title": "Ripgrep 診断を表示",
 	"command.createDiagnosticsReport.title": "診断レポートを作成",
 	"command.toggleAutoApprove.title": "自動承認を切替",

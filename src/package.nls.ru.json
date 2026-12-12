@@ -24,6 +24,7 @@
 	"command.terminal.fixCommand.title": "Исправить эту команду",
 	"command.terminal.explainCommand.title": "Объяснить эту команду",
 	"command.acceptInput.title": "Принять ввод/предложение",
+	"command.showSubagents.title": "Показать субагентов",
 	"command.showRipgrepDiagnostic.title": "Показать диагностику Ripgrep",
 	"command.createDiagnosticsReport.title": "Создать диагностический отчёт",
 	"command.toggleAutoApprove.title": "Переключить Авто-Подтверждение",

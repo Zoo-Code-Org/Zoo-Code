@@ -961,6 +961,12 @@
 			"toolParameters": "Paràmetres",
 			"required": "obligatori"
 		},
+		"SUBAGENTS": {
+			"name": "Subagents",
+			"description": "Executa tasques de només lectura amb peticions independents al model. L'accés als fitxers requereix l'aprovació automàtica de lectura. Pot comportar costos addicionals.",
+			"limit": "Nombre màxim d'execucions simultànies",
+			"show": "Mostra els subagents"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforç de pensament dinàmic",
 			"description": "Prepara l'eina set_thinking_effort per a un suport posterior: aquest paràmetre només desa la preferència i el comportament per sol·licitud arribarà en una feina posterior. (experimental)"

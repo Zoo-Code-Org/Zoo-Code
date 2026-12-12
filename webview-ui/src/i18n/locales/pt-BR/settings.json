@@ -961,6 +961,12 @@
 			"toolParameters": "Parâmetros",
 			"required": "obrigatório"
 		},
+		"SUBAGENTS": {
+			"name": "Subagentes",
+			"description": "Execute tarefas somente de leitura com solicitações separadas ao modelo. O acesso aos arquivos requer aprovação automática de leitura. Pode haver cobranças adicionais.",
+			"limit": "Máximo de execuções simultâneas",
+			"show": "Mostrar subagentes"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforço de pensamento dinâmico",
 			"description": "Prepara a ferramenta set_thinking_effort para suporte posterior: esta configuração apenas salva a preferência, o comportamento por solicitação chegará em trabalho futuro. (experimental)"

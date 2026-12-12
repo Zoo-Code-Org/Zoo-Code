@@ -960,6 +960,12 @@
 			"toolParameters": "Parameters",
 			"required": "verplicht"
 		},
+		"SUBAGENTS": {
+			"name": "Subagenten",
+			"description": "Voer alleen-lezen taken uit met afzonderlijke modelverzoeken. Voor bestandstoegang is automatische goedkeuring van leesacties vereist. Er kunnen extra kosten gelden.",
+			"limit": "Maximaal aantal gelijktijdige taken",
+			"show": "Subagenten tonen"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamisch denkwerk",
 			"description": "Bereidt het set_thinking_effort-gereedschap voor op latere ondersteuning: deze instelling slaat alleen de voorkeur op, het gedrag per verzoek volgt in later werk. (experimenteel)"
