@@ -334,7 +334,7 @@ describe("OpenAiNativeHandler", () => {
 		})
 
 		// The chat quick-switch stores its override in `reasoningEffortOverride` and
-		// `buildApiHandler` folds it into the effective settings, so these tests go
+		// the request resolver folds it into the effective settings. These tests go
 		// through `buildApiHandler` to cover the shipped request path (one shared
 		// body shapes the SDK stream and the manual SSE fallback alike).
 		describe("chat reasoning effort override", () => {
@@ -357,6 +357,58 @@ describe("OpenAiNativeHandler", () => {
 
 			it("override beats the configured effort", () => {
 				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "low" })).toBe("low")
+			})
+
+			describe.each(["SDK stream", "SSE fallback", "completion"] as const)("%s requests", (requestPath) => {
+				it.each([
+					{ override: "low", enableReasoningEffort: true, expected: "low" },
+					{ override: "low", enableReasoningEffort: false, expected: "low" },
+					{ override: "none", enableReasoningEffort: true, expected: "high" },
+					{ override: "disable", enableReasoningEffort: true, expected: "high" },
+					{ override: undefined, enableReasoningEffort: true, expected: "high" },
+				] as const)(
+					"sends $expected for override $override with reasoning enabled $enableReasoningEffort",
+					async ({ override, enableReasoningEffort, expected }) => {
+						const built = buildApiHandler(
+							makeHandlerConfig({
+								reasoningEffort: "high",
+								reasoningEffortOverride: override,
+								enableReasoningEffort,
+							}),
+						)
+						if (!(built instanceof OpenAiNativeHandler)) {
+							throw new Error("expected buildApiHandler to return an OpenAiNativeHandler")
+						}
+						const expectedBody = { reasoning: { effort: expected, summary: "auto" } }
+
+						if (requestPath === "SSE fallback") {
+							mockResponsesCreate.mockRejectedValue(new Error("SDK not available"))
+							const mockFetch = vitest.fn<typeof fetch>().mockResolvedValue(
+								new Response("data: [DONE]\n\n", {
+									headers: { "Content-Type": "text/event-stream" },
+								}),
+							)
+							global.fetch = mockFetch
+							await collectStream(built.createMessage(systemPrompt, messages))
+
+							const body = mockFetch.mock.calls[0]?.[1]?.body
+							if (typeof body !== "string") throw new Error("expected a JSON request body")
+							expect(JSON.parse(body)).toMatchObject(expectedBody)
+						} else {
+							if (requestPath === "completion") {
+								mockResponsesCreate.mockResolvedValue({ output: [] })
+								await built.completePrompt("Say hi")
+							} else {
+								mockResponsesCreate.mockResolvedValue(asyncStreamFrom([]))
+								await collectStream(built.createMessage(systemPrompt, messages))
+							}
+							expect(mockResponsesCreate).toHaveBeenCalledWith(
+								expectRequestObjectContaining(expectedBody),
+								expect.any(Object),
+							)
+						}
+					},
+				)
 			})
 
 			it("keeps the configured effort when no override is set", () => {

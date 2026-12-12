@@ -22,7 +22,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
-import type { ApiHandlerOptions } from "../../shared/api"
+import { type ApiHandlerOptions, withReasoningEffortOverride } from "../../shared/api"
 
 import { calculateApiCostOpenAI } from "../../shared/cost"
 
@@ -1663,12 +1663,15 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 	}
 
 	private getReasoningEffort(model: OpenAiNativeModel): ReasoningEffortExtended | undefined {
+		// Responses requests resolve effort separately from the shared model params.
+		// Apply the same capability-validated chat override without changing saved options.
+		const settings = withReasoningEffortOverride(this.options, model.info)
 		const supported = model.info.supportsReasoningEffort
-		const configured = this.options.reasoningEffort
+		const configured = settings.reasoningEffort
 		const fallback = model.info.reasoningEffort
 
 		if (configured === "disable" && !model.info.requiredReasoningEffort) return undefined
-		if (this.options.enableReasoningEffort === false && !model.info.requiredReasoningEffort) return undefined
+		if (settings.enableReasoningEffort === false && !model.info.requiredReasoningEffort) return undefined
 
 		if (Array.isArray(supported)) {
 			if (configured && configured !== "disable" && supported.includes(configured)) return configured
