@@ -162,7 +162,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const pendingScrollRef = useRef<{ scrollTop: number; maxScroll: number; isAtBottom: boolean } | null>(null)
 
 	// Toast notifications for ephemeral messages (e.g., mode changes).
-	const { currentToast, showInfo } = useToast()
+	const { currentToast, showInfo, showToast } = useToast()
 
 	const {
 		handleExtensionMessage,
@@ -211,6 +211,9 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const { cancelCountdown } = useFollowupCountdown({
 		pendingAsk,
 		onAutoSubmit: handleSubmit,
+		// A toast replaces the countdown row in every hint row; hold the
+		// countdown while it hides the counter (PR #2851 round 2).
+		paused: currentToast !== null,
 	})
 
 	// Initialize picker handlers hook
@@ -234,6 +237,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 		mode,
 		sendToExtension,
 		showInfo,
+		showToast,
 		exit,
 		cleanup,
 		toggleFocus,
@@ -445,6 +449,10 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 		<Text color={theme.dimText}>? for shortcuts</Text>
 	) : null
 
+	// The followup suggestion list, the TODO viewer and the open picker replace the
+	// status bar, so they show a toast in their own hint row (PR #2851 review).
+	const toastLine = currentToast ? <ToastDisplay toast={currentToast} /> : null
+
 	const getPickerRenderItem = () => {
 		if (pickerState.activeTrigger) {
 			return pickerState.activeTrigger.renderItem
@@ -511,12 +519,16 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 									}}
 								/>
 								<HorizontalLine active={true} />
-								<Text color={theme.dimText}>
-									↑↓ navigate • Enter select
-									{countdownSeconds !== null && (
-										<Text color="yellow"> • Auto-select in {countdownSeconds}s</Text>
+								<Box height={1}>
+									{toastLine ?? (
+										<Text color={theme.dimText}>
+											↑↓ navigate • Enter select
+											{countdownSeconds !== null && (
+												<Text color="yellow"> • Auto-select in {countdownSeconds}s</Text>
+											)}
+										</Text>
 									)}
-								</Text>
+								</Box>
 							</Box>
 						) : (
 							<Box flexDirection="column" marginTop={1}>
@@ -551,6 +563,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 											isActive={isInputAreaActive && pickerState.isOpen}
 											isLoading={pickerState.isLoading}
 										/>
+										{toastLine && <Box height={1}>{toastLine}</Box>}
 									</Box>
 								) : (
 									<Box height={1}>{statusBarMessage}</Box>
@@ -583,9 +596,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 						{showTodoViewer ? (
 							<Box flexDirection="column" height={PICKER_HEIGHT}>
 								<TodoDisplay todos={currentTodos} showProgress={true} title="TODO List" />
-								<Box height={1}>
-									<Text color={theme.dimText}>Ctrl+T to close</Text>
-								</Box>
+								<Box height={1}>{toastLine ?? <Text color={theme.dimText}>Ctrl+T to close</Text>}</Box>
 							</Box>
 						) : pickerState.isOpen ? (
 							<Box flexDirection="column" height={PICKER_HEIGHT}>
@@ -601,6 +612,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 									isActive={isInputAreaActive && pickerState.isOpen}
 									isLoading={pickerState.isLoading}
 								/>
+								{toastLine && <Box height={1}>{toastLine}</Box>}
 							</Box>
 						) : (
 							<Box height={1}>{statusBarMessage}</Box>
