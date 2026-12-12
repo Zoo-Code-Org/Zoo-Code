@@ -228,6 +228,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 						? { ...prev, [fc.path]: { ...request, content: fc.content ?? null } }
 						: { ...prev },
 				)
+			} else if (message.type === "fileEditCommitted" && message.fileEdit && message.fileEdit.taskId === taskId) {
+				const path = normalizeFilePath(message.fileEdit.path)
+				const pending = pendingPathsRef.current.get(path)
+				if (pending && pending.taskId === taskId) pending.invalidated = true
+				setFinalContentByPath((prev) => {
+					if (!Object.hasOwn(prev, path)) return prev
+					const next = { ...prev }
+					delete next[path]
+					return next
+				})
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
 				const key = originalKey(id)

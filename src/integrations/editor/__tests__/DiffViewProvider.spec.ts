@@ -7,6 +7,7 @@ import delay from "delay"
 import { DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { makePosition, makeRange, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
+import { getReadablePath } from "../../../utils/path"
 
 // Mock delay
 vi.mock("delay", () => ({
@@ -175,8 +176,11 @@ describe("DiffViewProvider", () => {
 	// Task double provides providerRef.deref() -> getState() with provider settings.
 	const makeTaskDouble = (stateOverrides: Record<string, unknown> = {}): Task =>
 		({
+			taskId: "file-edit-task",
 			providerRef: {
 				deref: vi.fn().mockReturnValue({
+					getCurrentTask: vi.fn(),
+					postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 					getState: vi.fn().mockResolvedValue({
 						includeDiagnosticMessages: true,
 						maxDiagnosticMessages: 50,
@@ -776,6 +780,48 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
 		})
 
+		it.each(["saved", "failed", "replaced"])(
+			"notifies only after a current direct write is saved (%s)",
+			async (outcome) => {
+				const fs = await import("fs/promises")
+				const provider = mockTask.providerRef.deref()!
+				vi.mocked(provider.getCurrentTask).mockReturnValue(mockTask)
+				let finishWrite!: () => void
+				let rejectWrite!: (error: Error) => void
+				const written = new Promise<void>((resolve, reject) => {
+					finishWrite = resolve
+					rejectWrite = reject
+				})
+				let markStarted!: () => void
+				const started = new Promise<void>((resolve) => {
+					markStarted = resolve
+				})
+				vi.mocked(fs.writeFile).mockImplementationOnce(() => {
+					markStarted()
+					return written
+				})
+				const saving = diffViewProvider.saveDirectly("test.ts", "new content", true, false)
+				await started
+				expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+				if (outcome === "failed") {
+					rejectWrite(new Error("write failed"))
+					await expect(saving).rejects.toThrow("write failed")
+				} else {
+					if (outcome === "replaced") vi.mocked(provider.getCurrentTask).mockReturnValue(undefined)
+					finishWrite()
+					await saving
+				}
+				if (outcome === "saved") {
+					expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+						type: "fileEditCommitted",
+						fileEdit: { path: getReadablePath(mockCwd, "test.ts"), taskId: "file-edit-task" },
+					})
+				} else {
+					expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+				}
+			},
+		)
+
 		it("should write content directly to file without opening diff view", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
@@ -864,6 +910,33 @@ describe("DiffViewProvider", () => {
 			// Mock vscode functions
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
+		})
+
+		it.each([true, false])("waits for the document save before notifying (saved=%s)", async (saved) => {
+			const provider = mockTask.providerRef.deref()!
+			vi.mocked(provider.getCurrentTask).mockReturnValue(mockTask)
+			let finishSave!: (saved: boolean) => void
+			const result = new Promise<boolean>((resolve) => {
+				finishSave = resolve
+			})
+			const save = vi.fn().mockReturnValue(result)
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ save, isDirty: true, getText: () => "new content" }),
+			})
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			const saving = diffViewProvider.saveChanges(false)
+			expect(save).toHaveBeenCalledOnce()
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			finishSave(saved)
+			await saving
+			if (saved) {
+				expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+					type: "fileEditCommitted",
+					fileEdit: { path: getReadablePath(mockCwd, "test.ts"), taskId: "file-edit-task" },
+				})
+			} else {
+				expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			}
 		})
 
 		it("should apply diagnostic delay when diagnosticsEnabled is true", async () => {

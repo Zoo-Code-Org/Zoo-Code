@@ -1,7 +1,8 @@
 import { expect, test } from "../../../../playwright/coverage-fixture"
+import { expectBoundedLayout } from "../../../../playwright/layout-contracts"
 import { mountedStory } from "../../../../playwright/mounted-story"
 
-test("expanded file changes scroll while the summary header remains visible", async ({ mount }) => {
+test("expanded file changes scroll while the summary header remains visible", async ({ mount, page }) => {
 	const story = mountedStory(await mount("file-changes-long-list"))
 	const header = story.getByRole("button", { name: /40 file/ })
 	await header.click()
@@ -20,5 +21,18 @@ test("expanded file changes scroll while the summary header remains visible", as
 	await list.press("End")
 	await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
 	await expect(header).toBeInViewport()
+	await expect(story.getByText("src/file-39.ts")).toBeInViewport()
+
+	// Check the controls outside the intentionally clipped scrollport, then
+	// check the expanded list again at the narrower viewport.
+	await header.click()
+	await expectBoundedLayout(page, story, { focusedControl: header })
+	await header.press("Space")
+	await expect(list).toBeVisible()
+	await expect
+		.poll(() => list.evaluate((element) => element.scrollWidth - element.clientWidth))
+		.toBeLessThanOrEqual(1)
+	await list.focus()
+	await list.press("End")
 	await expect(story.getByText("src/file-39.ts")).toBeInViewport()
 })

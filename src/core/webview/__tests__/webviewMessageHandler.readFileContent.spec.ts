@@ -119,7 +119,8 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		)
 	})
 
-	it("does not read from the new task when a previous task's request arrives late", async () => {
+	it.each([true, false])("rejects a previous task's read even when no task is active (active=%s)", async (active) => {
+		if (!active) vi.mocked(mockProvider.getCurrentTask).mockReturnValue(undefined)
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
 			text: "src/index.ts",

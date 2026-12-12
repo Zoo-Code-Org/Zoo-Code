@@ -387,6 +387,27 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("the recorded diff")
 		})
 
+		it.each([false, true])("refreshes after the write with no next API turn (pending=%s)", (pending) => {
+			const edit = createEditWithOriginal({ originalContent: "original\n" })
+			renderPanel([edit], "task-1")
+			expandRow()
+			const reply = (content: string) =>
+				respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			if (!pending) reply("before write\n")
+			respond({ type: "fileEditCommitted", fileEdit: { path: "src/foo.ts", taskId: "other-task" } })
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			respond({ type: "fileEditCommitted", fileEdit: { path: "src/foo.ts", taskId: "task-1" } })
+			if (pending) {
+				expect(requestsOfType("readFileContent")).toHaveLength(1)
+				reply("before write\n")
+			}
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("before write")
+			reply("after write\n")
+			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+after write")
+		})
+
 		it("normalizes only the leading relative path prefix", () => {
 			const plain = createEditWithOriginal({ path: "./src/foo.ts", originalContent: "foo\n" })
 			const internalParent = createEditWithOriginal({ path: "src/../bar.ts", originalContent: "bar\n" })
