@@ -826,7 +826,8 @@ items:
             content: |
                 {
                   "type": "streamable-http",
-                  "url": "https://app.kinlab.ai/mcp"
+                  "url": "https://app.kinlab.ai/mcp",
+                  "timeout": 180
                 }
     - id: laravel-boost
       name: Laravel Boost
