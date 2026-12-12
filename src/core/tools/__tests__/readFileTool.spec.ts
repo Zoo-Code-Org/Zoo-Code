@@ -12,20 +12,25 @@
  * - Output structure formatting
  */
 
+import type { LegacyReadFileParams, ReadFileToolParams } from "@roo-code/types"
+import type { Stats } from "fs"
 import os from "os"
 import path from "path"
 import * as vscode from "vscode"
-
 import type { ToolUse } from "../../../shared/tools"
 import type { Task, ToolExecutionContext } from "../../task/Task"
-
 import { isBinaryFile } from "isbinaryfile"
 
 import { readFileTool } from "../ReadFileTool"
+import { ObservationRegistry } from "../../task/observationRegistry"
 import { formatResponse } from "../../prompts/responses"
 import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
 import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
-import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
+import {
+	readWithIndentation,
+	readWithSlice,
+	type IndentationReadResult,
+} from "../../../integrations/misc/indentation-reader"
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -136,6 +141,7 @@ interface MockTaskOptions {
 	rooIgnoreAllowed?: boolean
 	maxImageFileSize?: number
 	maxTotalImageSize?: number
+	observationRegistry?: ObservationRegistry
 }
 
 function createMockTask(options: MockTaskOptions = {}) {
@@ -143,6 +149,9 @@ function createMockTask(options: MockTaskOptions = {}) {
 
 	return {
 		cwd: "/test/workspace",
+		// Mirror Task: every task always owns an observation registry (A2, #1375).
+		// Tests asserting on observations pass their own instance via options.
+		observationRegistry: options.observationRegistry ?? new ObservationRegistry(),
 		api: {
 			getModel: vi.fn().mockReturnValue({
 				info: { supportsImages },
@@ -204,7 +213,18 @@ describe("ReadFileTool", () => {
 		vi.clearAllMocks()
 
 		// Default mock implementations
-		mockedFsStat.mockResolvedValue({ isDirectory: () => false } as any)
+		// The stat default carries BigIntStats fields (A2, epic #1375): reads now
+		// token-ize the pre/post stats, so the default must look like a real bigint stat.
+		// Tests overriding it do so per-call with mockResolvedValue(Once).
+		mockedFsStat.mockResolvedValue({
+			isDirectory: () => false,
+			dev: BigInt(1),
+			ino: BigInt(2),
+			size: BigInt(300),
+			mtimeNs: BigInt(4_000_000_000n),
+			ctimeNs: BigInt(5_000_000_000n),
+			// Cast: the mock only implements the members the tool and versionToken read.
+		} as unknown as Stats)
 		mockedIsBinaryFile.mockResolvedValue(false)
 		mockedFsReadFile.mockResolvedValue(Buffer.from("test content"))
 		mockedReadWithSlice.mockReturnValue({
@@ -1749,6 +1769,557 @@ describe("ReadFileTool", () => {
 			await readFileTool.execute({ path: "src/" }, mockTask as any, callbacks)
 
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+		})
+
+		describe("observation registry", () => {
+			it("records an observation on successful read of an existing file", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				// Override the beforeEach default stat mock with proper BigIntStats.
+				mockedFsStat.mockResolvedValue({
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+					// Cast: the mock only implements the members the tool and versionToken read.
+				} as unknown as Stats)
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				// Spy on observe to capture the exact key used (Windows path.resolve may use backslashes).
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "existing.ts" }, mockTask as unknown as Task, callbacks)
+
+				// Verify the tool called observe exactly once with a valid token.
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, calledVersion] = observeSpy.mock.calls[0]
+				expect(calledPath).toBe(path.resolve("/test/workspace", "existing.ts"))
+				expect(calledVersion).toBe("1:2:300:4000000000:5000000000")
+
+				// Verify get() returns the same data using the spy-captured key.
+				const obs = reg.get(calledPath)
+				expect(obs).toBeDefined()
+				expect(obs!.version).toBe(calledVersion)
+			})
+
+			/**
+			 * Runs one native read through a given reader result and reports the completeness the
+			 * tool handed to observe. The readers are mocked here, so each row states the view the
+			 * model got and says nothing about the host filesystem.
+			 */
+			async function completenessOfNativeRead(
+				params: ReadFileToolParams,
+				readerResult: IndentationReadResult,
+			): Promise<boolean | undefined> {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const callbacks = createMockCallbacks()
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				if ("mode" in params && params.mode === "indentation") {
+					mockedReadWithIndentation.mockReturnValue(readerResult)
+				} else {
+					mockedReadWithSlice.mockReturnValue(readerResult)
+				}
+
+				await readFileTool.execute(params, mockTask as unknown as Task, callbacks)
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const calledPath = observeSpy.mock.calls[0]?.[0]
+				return calledPath === undefined ? undefined : reg.get(calledPath)?.complete
+			}
+
+			it("passes completeness explicitly, and a whole-file slice read reports complete", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a\n2 | b",
+					returnedLines: 2,
+					totalLines: 2,
+					wasTruncated: false,
+					includedRanges: [[1, 2]],
+				}
+				await expect(completenessOfNativeRead({ path: "whole.txt" }, view)).resolves.toBe(true)
+			})
+
+			it("hands the completeness to observe as an argument instead of leaning on the default", async () => {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				await readFileTool.execute(
+					{ path: "slice.txt", offset: 10 },
+					mockTask as unknown as Task,
+					createMockCallbacks(),
+				)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				// Three arguments: path, version token, and the completeness of the view the model
+				// got. Two would mean the registry default decided the answer.
+				expect(observeSpy.mock.calls[0]).toHaveLength(3)
+			})
+
+			it("records an incomplete observation for a read that started past the first line", async () => {
+				const view: IndentationReadResult = {
+					content: "10 | j\n11 | k",
+					returnedLines: 2,
+					totalLines: 20,
+					wasTruncated: true,
+					includedRanges: [[10, 11]],
+				}
+				await expect(completenessOfNativeRead({ path: "slice.txt", offset: 10, limit: 2 }, view)).resolves.toBe(
+					false,
+				)
+			})
+
+			it("records an incomplete observation for a whole-file read the line limit cut short", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a\n2 | b",
+					returnedLines: 2,
+					totalLines: 5,
+					wasTruncated: true,
+					includedRanges: [[1, 2]],
+				}
+				await expect(completenessOfNativeRead({ path: "cut.txt" }, view)).resolves.toBe(false)
+			})
+
+			it("records a complete observation for an indentation block that covers the whole file", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | class Foo {",
+					returnedLines: 9,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [[1, 9]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "flat.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(true)
+			})
+
+			it("records an incomplete observation for an indentation block that leaves lines out", async () => {
+				const view: IndentationReadResult = {
+					content: "3 |   method() {",
+					returnedLines: 2,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [[3, 4]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "block.ts", mode: "indentation", indentation: { anchor_line: 3 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation when the ranges skip a line although they end at the last one", async () => {
+				const view: IndentationReadResult = {
+					content: "1 | a",
+					returnedLines: 8,
+					totalLines: 9,
+					wasTruncated: false,
+					includedRanges: [
+						[1, 4],
+						[6, 9],
+					],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "gaps.ts", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation when the reader reports full coverage it also truncated", async () => {
+				// The ranges alone would read as complete; the truncation the reader reports names the
+				// line that was withheld, so both halves have to answer.
+				const view: IndentationReadResult = {
+					content: "1 | a",
+					returnedLines: 9,
+					totalLines: 9,
+					wasTruncated: true,
+					includedRanges: [[1, 9]],
+				}
+				await expect(
+					completenessOfNativeRead(
+						{ path: "told.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+						view,
+					),
+				).resolves.toBe(false)
+			})
+
+			it("records a complete observation for an empty file: nothing was withheld", async () => {
+				const view: IndentationReadResult = {
+					content: "",
+					returnedLines: 0,
+					totalLines: 0,
+					wasTruncated: false,
+					includedRanges: [],
+				}
+				await expect(completenessOfNativeRead({ path: "empty.txt" }, view)).resolves.toBe(true)
+			})
+
+			/**
+			 * Runs one legacy-format (multi-file, line-range) read and reports the completeness it
+			 * recorded. The content is handed over as text because that branch slices it directly
+			 * instead of going through the mocked reader.
+			 */
+			async function completenessOfLegacyRead(
+				fileEntry: LegacyReadFileParams["files"][number],
+				fileContent: string,
+			): Promise<boolean | undefined> {
+				const reg = new ObservationRegistry()
+				const mockTask = createMockTask({ observationRegistry: reg })
+				const callbacks = createMockCallbacks()
+				const observeSpy = vi.spyOn(reg, "observe")
+				mockedFsReadFile.mockResolvedValue(fileContent)
+
+				const legacyParams: LegacyReadFileParams = { files: [fileEntry], _legacyFormat: true }
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const calledPath = observeSpy.mock.calls[0]?.[0]
+				return calledPath === undefined ? undefined : reg.get(calledPath)?.complete
+			}
+
+			it("records a complete observation for legacy ranges that cover every line", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 1, end: 3 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(true)
+			})
+
+			it("records a complete observation for adjacent legacy ranges that together cover every line", async () => {
+				await expect(
+					completenessOfLegacyRead(
+						{
+							path: "legacy.txt",
+							lineRanges: [
+								{ start: 1, end: 2 },
+								{ start: 3, end: 3 },
+							],
+						},
+						"l1\nl2\nl3",
+					),
+				).resolves.toBe(true)
+			})
+
+			it("records an incomplete observation for a legacy range that leaves the head of the file out", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 2, end: 3 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation for a legacy range that stops short of the last line", async () => {
+				await expect(
+					completenessOfLegacyRead({ path: "legacy.txt", lineRanges: [{ start: 1, end: 2 }] }, "l1\nl2\nl3"),
+				).resolves.toBe(false)
+			})
+
+			it("records an incomplete observation for a legacy read the line limit cut short", async () => {
+				mockedReadWithSlice.mockReturnValue({
+					content: "1 | l1",
+					returnedLines: 1,
+					totalLines: 9,
+					wasTruncated: true,
+					includedRanges: [[1, 1]],
+				})
+				await expect(completenessOfLegacyRead({ path: "legacy.txt" }, "l1")).resolves.toBe(false)
+			})
+
+			it("a failed read (absent path) leaves the registry size 0 and does not throw", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				mockedFsReadFile.mockRejectedValue(new Error("ENOENT"))
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "missing.ts" }, mockTask as unknown as Task, callbacks)
+
+				// observationRegistry is guaranteed present because we passed it in createMockTask.
+				const reg = mockTask.observationRegistry
+				expect(reg).toBeDefined()
+				expect(reg!.size).toBe(0)
+			})
+
+			it("records an observation for legacy-format reads of existing files", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				mockedFsStat.mockResolvedValue({
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+					// Cast: the mock only implements the members the tool and versionToken read.
+				} as unknown as Stats)
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Typed legacy (pre-refactor) params: the multi-file format with the
+				// _legacyFormat discriminant (see LegacyReadFileParams).
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy.ts" }],
+					_legacyFormat: true,
+				}
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).toHaveBeenCalledTimes(1)
+				const [calledPath, calledVersion] = observeSpy.mock.calls[0]
+				// Exact key and token, mirroring the native-format test: a mismatch between the
+				// key the read side records under and the key the guard looks up would otherwise
+				// still pass a substring/regex assertion.
+				expect(calledPath).toBe(path.resolve("/test/workspace", "legacy.ts"))
+				expect(calledVersion).toBe("1:2:300:4000000000:5000000000")
+				// The observation is retrievable under that exact key.
+				const obs = reg.get(calledPath)
+				expect(obs).toBeDefined()
+				expect(obs!.version).toBe(calledVersion)
+			})
+
+			it("does not observe when the file mutates between the pre-read and post-read stats", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const preStats = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				// A mutation lands mid-read: the post-read stat differs.
+				const postStats = { ...preStats, size: BigInt(301) }
+
+				// Call order: directory check, pre-read stat, post-read stat.
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockResolvedValueOnce(preStats as unknown as Stats)
+					.mockResolvedValueOnce(postStats as unknown as Stats)
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "mutated.ts" }, mockTask as unknown as Task, callbacks)
+
+				// The read itself succeeded, but the target stays unobserved: the content the
+				// model received is not the on-disk state, so observing it would let a later
+				// write match a token the model never saw.
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+			})
+
+			it("leaves the target unobserved without failing the read when the pre-read stat fails", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				// Directory check OK; the pre-read stat fails (caught, target unobserved).
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockRejectedValueOnce(new Error("EACCES"))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "stat-fail.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				// The read still succeeds — a stat failure never fails the read.
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The pushed result is the file content, not an error substituted for it.
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: stat-fail.ts"))
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+				expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Error"))
+			})
+
+			it("leaves the target unobserved without failing the read when the post-read stat fails", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const okStats = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				// Directory check and pre-read stat OK; the post-read stat fails.
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockResolvedValueOnce(okStats as unknown as Stats)
+					.mockRejectedValueOnce(new Error("EACCES"))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute({ path: "post-stat-fail.ts" }, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The pushed result is the file content, not an error substituted for it.
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.stringContaining("File: post-stat-fail.ts"),
+				)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+				expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Error"))
+			})
+
+			it("legacy format: does not observe when the file mutates between the pre-read and post-read stats", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const preStats = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				// Call order: directory check, pre-read stat, post-read stat (mutated).
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockResolvedValueOnce(preStats as unknown as Stats)
+					.mockResolvedValueOnce({ ...preStats, size: BigInt(301) } as unknown as Stats)
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-mutated.ts" }],
+					_legacyFormat: true,
+				}
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+			})
+
+			it("legacy format: leaves the target unobserved when a stat fails without failing the read", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				// Directory check OK; the pre-read stat fails (caught, target unobserved).
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockRejectedValueOnce(new Error("EACCES"))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-stat-fail.ts" }],
+					_legacyFormat: true,
+				}
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The pushed result is the file content, not an error substituted for it.
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.stringContaining("File: legacy-stat-fail.ts"),
+				)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+				expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Error"))
+			})
+			it("legacy format: leaves the target unobserved when the post-read stat fails", async () => {
+				const mockTask = createMockTask({
+					observationRegistry: new ObservationRegistry(),
+				})
+				const callbacks = createMockCallbacks()
+
+				const okStats = {
+					isDirectory: () => false,
+					dev: BigInt(1),
+					ino: BigInt(2),
+					size: BigInt(300),
+					mtimeNs: BigInt(4_000_000_000n),
+					ctimeNs: BigInt(5_000_000_000n),
+				}
+				// Directory check and pre-read stat OK; the post-read stat fails.
+				mockedFsStat
+					.mockResolvedValueOnce({ isDirectory: () => false } as unknown as Stats)
+					.mockResolvedValueOnce(okStats as unknown as Stats)
+					.mockRejectedValueOnce(new Error("EACCES"))
+				mockedIsBinaryFile.mockResolvedValue(false)
+
+				const reg = mockTask.observationRegistry!
+				const observeSpy = vi.spyOn(reg, "observe")
+
+				const legacyParams: LegacyReadFileParams = {
+					files: [{ path: "legacy-post-stat-fail.ts" }],
+					_legacyFormat: true,
+				}
+
+				// Cast: the mock task only implements the members ReadFileTool.execute touches.
+				await readFileTool.execute(legacyParams, mockTask as unknown as Task, callbacks)
+
+				expect(observeSpy).not.toHaveBeenCalled()
+				expect(reg.size).toBe(0)
+				expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+				// The pushed result is the file content, not an error substituted for it.
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.stringContaining("File: legacy-post-stat-fail.ts"),
+				)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+				expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Error"))
+			})
+			it("two separate Task-owned registries are independent", async () => {
+				const regA = new ObservationRegistry()
+				const regB = new ObservationRegistry()
+				regA.observe("/shared.ts", "v1")
+				expect(regA.get("/shared.ts")!.version).toBe("v1")
+				expect(regB.get("/shared.ts")).toBeUndefined()
+				regB.observe("/shared.ts", "v2")
+				expect(regA.get("/shared.ts")!.version).toBe("v1")
+				expect(regB.get("/shared.ts")!.version).toBe("v2")
+			})
 		})
 	})
 })
