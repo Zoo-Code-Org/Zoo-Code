@@ -1521,15 +1521,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				markFollowUpAsAnswered()
 			}
 
-			// Check if we need to switch modes
+			// Check if we need to switch modes. The Switch modes toggle
+			// gates every path, manual and auto alike (Closes #2328).
+			// A shift click copies the text only. It never switches.
 			const suggestionMode = getSuggestionMode(suggestion.mode)
-			if (suggestionMode) {
-				// Only switch modes if it's a manual click (event exists) or auto-approval is allowed
-				const isManualClick = !!event
-				if (isManualClick || alwaysAllowModeSwitch) {
-					// Switch mode without waiting
-					switchToMode(suggestionMode)
-				}
+			if (suggestionMode && !event?.shiftKey && alwaysAllowModeSwitch === true) {
+				switchToMode(suggestionMode)
 			}
 
 			if (event?.shiftKey) {
