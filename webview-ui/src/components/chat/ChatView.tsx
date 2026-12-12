@@ -1522,7 +1522,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 
 			// Check if we need to switch modes. The Switch modes toggle
-			// gates every path, manual and auto alike (Closes #2328).
+			// gates the click path only (Closes #2328). The host timer
+			// path never calls this handler. It records the answer only.
 			// A shift click copies the text only. It never switches.
 			const suggestionMode = getSuggestionMode(suggestion.mode)
 			if (suggestionMode && !event?.shiftKey && alwaysAllowModeSwitch === true) {
