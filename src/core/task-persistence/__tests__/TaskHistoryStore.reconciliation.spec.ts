@@ -8,7 +8,7 @@ import * as recovery from "../../../utils/jsonFileRecovery"
 import type { HistoryItem } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../../shared/globalFileNames"
-import { TaskHistoryStore, assertValidTransition } from "../TaskHistoryStore"
+import { TaskHistoryStore, assertValidTransition, isProcessAlive } from "../TaskHistoryStore"
 
 vi.mock("../../../utils/storage", () => ({
 	getStorageBasePath: vi.fn().mockImplementation((defaultPath: string) => defaultPath),
@@ -1041,5 +1041,432 @@ describe("TaskHistoryStore upsert transition guard", () => {
 				status: "completed" as const,
 			})),
 		).rejects.toThrow("Invalid task status transition: delegated → completed")
+	})
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Session claim guard — cross-window startup reconciliation (#2918)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("TaskHistoryStore session claims", () => {
+	let tmpDir: string
+	let store: TaskHistoryStore
+	const disposables = new Set<TaskHistoryStore>()
+
+	function registerStore(nextStore: TaskHistoryStore): TaskHistoryStore {
+		disposables.add(nextStore)
+		return nextStore
+	}
+
+	async function seedItems(items: HistoryItem[]): Promise<void> {
+		const tasksDir = path.join(tmpDir, "tasks")
+		await fs.mkdir(tasksDir, { recursive: true })
+		for (const item of items) {
+			const taskDir = path.join(tasksDir, item.id)
+			await fs.mkdir(taskDir, { recursive: true })
+			await fs.writeFile(path.join(taskDir, "history_item.json"), JSON.stringify(item))
+		}
+	}
+
+	async function writeClaim(taskId: string, claim: unknown): Promise<void> {
+		const sessionsDir = path.join(tmpDir, "tasks", "_sessions")
+		await fs.mkdir(sessionsDir, { recursive: true })
+		const body = typeof claim === "string" ? claim : JSON.stringify(claim)
+		await fs.writeFile(path.join(sessionsDir, `${taskId}.json`), body)
+	}
+
+	// A claim whose pid is this test process reads as live. A pid of 0 never
+	// reads as alive, which stands in for a dead owning host.
+	function liveClaim(taskId: string): object {
+		return { version: 1, taskId, instanceId: "host-a", pid: process.pid, ts: Date.now() }
+	}
+
+	function livePair(): { parent: HistoryItem; child: HistoryItem } {
+		const child = makeItem({
+			id: "claim-child",
+			status: "active",
+			parentTaskId: "claim-parent",
+			rootTaskId: "claim-parent",
+		})
+		const parent = makeItem({
+			id: "claim-parent",
+			status: "delegated",
+			awaitingChildId: "claim-child",
+			delegatedToId: "claim-child",
+			childIds: ["claim-child"],
+		})
+		return { parent, child }
+	}
+
+	beforeEach(async () => {
+		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "claim-test-"))
+		store = registerStore(new TaskHistoryStore(tmpDir))
+	})
+
+	afterEach(async () => {
+		vi.restoreAllMocks()
+		for (const disposable of disposables) disposable.dispose()
+		disposables.clear()
+		await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+	})
+
+	describe("isProcessAlive", () => {
+		it("treats the current process as alive", () => {
+			expect(isProcessAlive(process.pid)).toBe(true)
+		})
+
+		it("treats pid 0 and negative pids as not alive", () => {
+			expect(isProcessAlive(0)).toBe(false)
+			expect(isProcessAlive(-1)).toBe(false)
+		})
+
+		// A coded throw from process.kill is the liveness signal for a foreign
+		// pid: ESRCH means gone, EPERM means alive but not ours. afterEach restores.
+		it("treats an ESRCH throw from process.kill as not alive", () => {
+			vi.spyOn(process, "kill").mockImplementation(() => {
+				throw Object.assign(new Error("no such process"), { code: "ESRCH" })
+			})
+			expect(isProcessAlive(424242)).toBe(false)
+		})
+
+		it("treats an EPERM throw from process.kill as alive", () => {
+			vi.spyOn(process, "kill").mockImplementation(() => {
+				throw Object.assign(new Error("operation not permitted"), { code: "EPERM" })
+			})
+			expect(isProcessAlive(424242)).toBe(true)
+		})
+	})
+
+	describe("claim round trip", () => {
+		it("acquireSessionClaim writes a readable claim and releaseSessionClaim removes it", async () => {
+			const claimStore = registerStore(new TaskHistoryStore(tmpDir))
+			await claimStore.acquireSessionClaim("roundtrip-task")
+
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "roundtrip-task.json")
+			const parsed = JSON.parse(await fs.readFile(claimPath, "utf8"))
+			expect(parsed.version).toBe(1)
+			expect(parsed.taskId).toBe("roundtrip-task")
+			expect(parsed.pid).toBe(process.pid)
+
+			await claimStore.releaseSessionClaim("roundtrip-task")
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+
+		it("dispose releases held claims", async () => {
+			const claimStore = registerStore(new TaskHistoryStore(tmpDir))
+			await claimStore.acquireSessionClaim("dispose-task")
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "dispose-task.json")
+
+			await claimStore.dispose()
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+
+		it("dispose during a pending acquire leaves no claim file", async () => {
+			// Gate the claim write so the store is disposed while the acquire is pending.
+			let releaseWrite: (() => void) | undefined
+			const gate = new Promise<void>((resolve) => {
+				releaseWrite = () => resolve()
+			})
+			safeWriteJsonMock.mockImplementationOnce(async (filePath: string, data: unknown) => {
+				await gate
+				await writeJson(filePath, data)
+			})
+
+			const acquire = store.acquireSessionClaim("pending-dispose-task")
+			await vi.waitFor(() => expect(releaseWrite).toBeDefined())
+
+			const disposed = store.dispose()
+			releaseWrite!()
+			await acquire
+			await disposed
+
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "pending-dispose-task.json")
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+
+		it("release during a pending acquire leaves no claim file", async () => {
+			// Gate the claim write so the task is released while the acquire is pending.
+			let releaseWrite: (() => void) | undefined
+			const gate = new Promise<void>((resolve) => {
+				releaseWrite = () => resolve()
+			})
+			safeWriteJsonMock.mockImplementationOnce(async (filePath: string, data: unknown) => {
+				await gate
+				await writeJson(filePath, data)
+			})
+
+			const acquire = store.acquireSessionClaim("pending-release-task")
+			await vi.waitFor(() => expect(releaseWrite).toBeDefined())
+
+			const released = store.releaseSessionClaim("pending-release-task")
+			releaseWrite!()
+			await acquire
+			await released
+
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "pending-release-task.json")
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+
+		it("dispose returns a promise that settles after held claims release", async () => {
+			const claimStore = registerStore(new TaskHistoryStore(tmpDir))
+			await claimStore.acquireSessionClaim("awaited-dispose-task")
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", "awaited-dispose-task.json")
+
+			// The caller awaits the release; no waitFor polling may be needed.
+			const disposed = claimStore.dispose()
+			expect(disposed).toBeInstanceOf(Promise)
+			await disposed
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+	})
+
+	describe("startup reconcile guard", () => {
+		it.each([
+			{ kind: "live pid", claim: (id: string) => liveClaim(id), expectIntact: true, killError: undefined },
+			{
+				kind: "invalid pid",
+				claim: (id: string) => ({ ...liveClaim(id), pid: 0 }),
+				expectIntact: false,
+				killError: undefined,
+			},
+			{ kind: "no claim", claim: undefined, expectIntact: false, killError: undefined },
+			{ kind: "malformed claim", claim: (_id: string) => "{not json", expectIntact: false, killError: undefined },
+			{
+				kind: "partial claim, missing instanceId",
+				claim: (id: string) => ({ version: 1, taskId: id, pid: process.pid, ts: Date.now() }),
+				expectIntact: false,
+				killError: undefined,
+			},
+			{
+				kind: "partial claim, empty instanceId",
+				claim: (id: string) => ({ ...liveClaim(id), instanceId: "" }),
+				expectIntact: false,
+				killError: undefined,
+			},
+			{
+				kind: "partial claim, missing ts",
+				claim: (id: string) => ({ version: 1, taskId: id, instanceId: "host-a", pid: process.pid }),
+				expectIntact: false,
+				killError: undefined,
+			},
+			{
+				kind: "foreign pid, ESRCH",
+				claim: (id: string) => ({ ...liveClaim(id), pid: 424242 }),
+				expectIntact: false,
+				killError: "ESRCH",
+			},
+			{
+				kind: "foreign pid, EPERM",
+				claim: (id: string) => ({ ...liveClaim(id), pid: 424242 }),
+				expectIntact: true,
+				killError: "EPERM",
+			},
+		])(
+			"pair survives startup iff the child session claim proves liveness ($kind)",
+			async ({ kind: _kind, claim, expectIntact, killError }) => {
+				const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+				if (killError) {
+					// A coded throw stands in for the real signal from a foreign pid.
+					vi.spyOn(process, "kill").mockImplementation(() => {
+						throw Object.assign(new Error("process.kill failed"), { code: killError })
+					})
+				}
+				const { parent, child } = livePair()
+				await seedItems([parent, child])
+				if (claim) {
+					await writeClaim(child.id, claim(child.id))
+				}
+
+				await store.initialize()
+
+				const parentItem = store.get("claim-parent")
+				const childItem = store.get("claim-child")
+				if (expectIntact) {
+					expect(parentItem?.status).toBe("delegated")
+					expect(parentItem?.awaitingChildId).toBe("claim-child")
+					expect(childItem?.status).toBe("active")
+					expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("live session claim"))
+				} else {
+					expect(parentItem?.status).toBe("active")
+					expect(parentItem?.awaitingChildId).toBeUndefined()
+					expect(childItem?.status).toBe("interrupted")
+					if (claim) {
+						// Repair and cleanup are one pass: a dead or partial claim goes with it.
+						const claimPath = path.join(tmpDir, "tasks", "_sessions", `${child.id}.json`)
+						await expect(fs.access(claimPath)).rejects.toThrow()
+					}
+				}
+			},
+		)
+
+		it("leaves the parent delegated when a missing child still holds a live claim", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const parent = makeItem({
+				id: "claim-missing-parent",
+				status: "delegated",
+				awaitingChildId: "claim-missing-child",
+				delegatedToId: "claim-missing-child",
+			})
+			await seedItems([parent])
+			await writeClaim("claim-missing-child", liveClaim("claim-missing-child"))
+
+			await store.initialize()
+
+			const parentItem = store.get("claim-missing-parent")
+			expect(parentItem?.status).toBe("delegated")
+			expect(parentItem?.awaitingChildId).toBe("claim-missing-child")
+		})
+
+		it("frees the parent when a missing child holds a dead claim", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const parent = makeItem({
+				id: "claim-missing-parent-2",
+				status: "delegated",
+				awaitingChildId: "claim-missing-child-2",
+				delegatedToId: "claim-missing-child-2",
+			})
+			await seedItems([parent])
+			await writeClaim("claim-missing-child-2", { ...liveClaim("claim-missing-child-2"), pid: 0 })
+
+			await store.initialize()
+
+			const parentItem = store.get("claim-missing-parent-2")
+			expect(parentItem?.status).toBe("active")
+			expect(parentItem?.awaitingChildId).toBeUndefined()
+		})
+
+		it("collects a dead claim during startup reconciliation", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { parent, child } = livePair()
+			await seedItems([parent, child])
+			await writeClaim(child.id, { ...liveClaim(child.id), pid: 0 })
+			const claimPath = path.join(tmpDir, "tasks", "_sessions", `${child.id}.json`)
+
+			await store.initialize()
+
+			await expect(fs.access(claimPath)).rejects.toThrow()
+		})
+
+		// F4 (PR 2927 review): the compare+unlink race in gcDeadSessionClaim has
+		// no injectable seam between its re-read and its unlink.
+		// ORACLE-GAP: an fs or lock seam is needed for a true interleaving test.
+		// This scan test pins the weaker invariant: stale claims never survive.
+		it.each([
+			{
+				kind: "invalid pid",
+				claim: { version: 1, taskId: "scan-orphan-task", instanceId: "host-a", pid: 0, ts: 1700000000000 },
+				killError: undefined,
+			},
+			{ kind: "partial record", claim: { version: 1, taskId: "scan-orphan-task" }, killError: undefined },
+			{
+				kind: "dead foreign pid",
+				claim: { version: 1, taskId: "scan-orphan-task", instanceId: "host-a", pid: 424242, ts: 1700000000000 },
+				killError: "ESRCH",
+			},
+		])(
+			"startup scan removes a $kind claim for a task outside any delegation pair",
+			async ({ claim, killError }) => {
+				if (killError) {
+					// A coded throw stands in for the real signal from a foreign pid.
+					vi.spyOn(process, "kill").mockImplementation(() => {
+						throw Object.assign(new Error("process.kill failed"), { code: killError })
+					})
+				}
+				// The scan must cover claims no reconcile pass will ever visit.
+				const orphan = makeItem({ id: "scan-orphan-task", status: "active" })
+				await seedItems([orphan])
+				await writeClaim(orphan.id, claim)
+				const claimPath = path.join(tmpDir, "tasks", "_sessions", `${orphan.id}.json`)
+
+				await store.initialize()
+
+				await expect(fs.access(claimPath)).rejects.toThrow()
+			},
+		)
+	})
+
+	describe("claim ownership", () => {
+		// A real foreign live pid: a short-lived node child that stays alive
+		// for the duration of the test.
+		async function spawnLiveForeignPid(): Promise<{ pid: number; stop: () => Promise<void> }> {
+			const { spawn } = await import("child_process")
+			const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: "ignore" })
+			const stop = async () => {
+				child.kill()
+				await new Promise<void>((resolve) => child.once("exit", () => resolve()))
+			}
+			return { pid: child.pid!, stop }
+		}
+
+		const claimPathFor = (taskId: string): string => path.join(tmpDir, "tasks", "_sessions", `${taskId}.json`)
+
+		it("acquire keeps a foreign live claim instead of overwriting it", async () => {
+			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { pid, stop } = await spawnLiveForeignPid()
+			try {
+				await writeClaim("owned-task", {
+					version: 1,
+					taskId: "owned-task",
+					instanceId: "host-a",
+					pid,
+					ts: Date.now(),
+				})
+
+				await store.acquireSessionClaim("owned-task")
+
+				const parsed = JSON.parse(await fs.readFile(claimPathFor("owned-task"), "utf8"))
+				expect(parsed.pid).toBe(pid)
+				expect(parsed.instanceId).toBe("host-a")
+				expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("pid"))
+			} finally {
+				await stop()
+			}
+		})
+
+		it("acquire overwrites a foreign dead claim", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			await writeClaim("dead-owner-task", {
+				version: 1,
+				taskId: "dead-owner-task",
+				instanceId: "host-a",
+				pid: 0,
+				ts: Date.now(),
+			})
+
+			await store.acquireSessionClaim("dead-owner-task")
+
+			const parsed = JSON.parse(await fs.readFile(claimPathFor("dead-owner-task"), "utf8"))
+			expect(parsed.pid).toBe(process.pid)
+		})
+
+		it("release leaves a foreign live claim in place", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {})
+			const { pid, stop } = await spawnLiveForeignPid()
+			try {
+				await writeClaim("foreign-task", {
+					version: 1,
+					taskId: "foreign-task",
+					instanceId: "host-a",
+					pid,
+					ts: Date.now(),
+				})
+
+				await store.releaseSessionClaim("foreign-task")
+
+				const parsed = JSON.parse(await fs.readFile(claimPathFor("foreign-task"), "utf8"))
+				expect(parsed.pid).toBe(pid)
+			} finally {
+				await stop()
+			}
+		})
+
+		it("acquire retries a transient claim write failure", async () => {
+			safeWriteJsonMock.mockImplementationOnce(async () => {
+				throw new Error("EIO")
+			})
+			await store.acquireSessionClaim("retry-task")
+			const parsed = JSON.parse(await fs.readFile(claimPathFor("retry-task"), "utf8"))
+			expect(parsed.pid).toBe(process.pid)
+		})
 	})
 })
