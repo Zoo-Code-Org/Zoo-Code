@@ -1795,12 +1795,13 @@ export class ClineProvider
 	public async postMessageToWebview(message: ExtensionMessage) {
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
+		const stateSequence = message.state?.clineMessagesSeq
 		this.diagnosticsRecorder.record({
 			boundary: "webview-out",
 			phase: "start",
 			type: message.type,
 			action: message.action,
-			stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
+			stateSequence,
 			taskId,
 		})
 		if (this._disposed) {
@@ -1823,7 +1824,7 @@ export class ClineProvider
 				type: message.type,
 				action: message.action,
 				elapsedMs: Date.now() - startedAt,
-				stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
+				stateSequence,
 				taskId,
 			})
 		} catch {
@@ -3077,7 +3078,7 @@ export class ClineProvider
 		await this.postStateToWebview()
 	}
 
-	async postStateToWebview({ recoverTranscript = false } = {}) {
+	async postStateToWebview() {
 		const viewEpoch = this.webviewRecoveryEpoch
 		while (!this._disposed) {
 			const owner = this.getCurrentTask()
@@ -3089,21 +3090,29 @@ export class ClineProvider
 			if (state.currentTaskId !== owner?.taskId) return
 			// A history-free post can replace the transcript but cannot finish full-state hydration.
 			if (generation !== owner?.transcriptGeneration) continue
-			if (recoverTranscript && clineMessagesSeq !== this.clineMessagesSeq) {
-				// The renderer may have rejected the intervening deltas. Refresh
-				// the live transcript before giving recovery a newer sequence.
-				state.clineMessages = owner?.clineMessages ?? []
-				state.currentTaskTodos = owner?.todoList ?? []
-				state.messageQueue = owner?.messageQueueService?.messages
-				state.mcpToolStatus = owner?.mcpToolStatus?.value ?? null
-				state.clineMessagesSeq = ++this.clineMessagesSeq
-			} else {
-				state.clineMessagesSeq = clineMessagesSeq
-			}
+			state.clineMessagesSeq = clineMessagesSeq
 			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
 			if (message) await this.postMessageToWebview(message)
 			return
 		}
+	}
+
+	async postClineMessagesSync() {
+		if (this._disposed || !this.supportsClineMessagesDelta) return
+		// Read the current transcript without awaiting unrelated settings or
+		// history. Only a regular state post can advance settings delivery.
+		const owner = this.getCurrentTask()
+		const state = {
+			clineMessagesSeq: ++this.clineMessagesSeq,
+			clineMessages: owner?.clineMessages ?? [],
+			currentTaskId: owner?.taskId,
+			currentTaskItem: owner ? this.taskHistoryStore.get(owner.taskId) : undefined,
+			currentTaskTodos: owner?.todoList ?? [],
+			messageQueue: owner?.messageQueueService?.messages,
+			mcpToolStatus: owner?.mcpToolStatus?.value ?? null,
+		}
+		const message = this.clineMessageDelivery.prepareRecovery(state, owner?.transcriptGeneration)
+		if (message) await this.postMessageToWebview(message)
 	}
 
 	/**

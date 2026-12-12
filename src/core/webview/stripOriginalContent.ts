@@ -70,7 +70,7 @@ export function findOriginalContent(
 
 /** The webview gets `originalContent` on demand (`readOriginalContent`) instead of inside every chat message. */
 export function omitOriginalContentFromExtensionMessage(message: ExtensionMessage): ExtensionMessage {
-	if (message.type === "state") {
+	if (message.type === "state" || message.type === "clineMessagesSync") {
 		let outbound = message
 		if (message.state?.clineMessages?.length) {
 			outbound = {

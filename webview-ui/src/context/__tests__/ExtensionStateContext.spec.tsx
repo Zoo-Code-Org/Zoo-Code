@@ -30,6 +30,7 @@ const TestComponent = () => {
 		allowedCommands,
 		setAllowedCommands,
 		soundEnabled,
+		showWelcome,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
 		clineMessages,
@@ -46,6 +47,7 @@ const TestComponent = () => {
 			<div data-testid="current-task-id">{currentTaskId ?? "no-task"}</div>
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
+			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
 				Update Commands
@@ -1206,6 +1208,31 @@ describe("incremental transcript integration", () => {
 		vi.restoreAllMocks()
 	})
 
+	it("applies delayed settings after recovery without changing the recovered task or showing onboarding", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test" }
+		receive({
+			type: "state",
+			state: { apiConfiguration, soundEnabled: false, clineMessagesSeq: 1, clineMessages: [] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		const recovered: ClineMessage = { ts: 1, type: "say", say: "text", text: "recovered" }
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "recovered-task", clineMessagesSeq: 3, clineMessages: [recovered] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("false")
+		receive({ type: "state", state: { apiConfiguration, soundEnabled: true, taskHistory: [] } })
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("recovered-task")
+		expectMessages([recovered])
+	})
+
 	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
 		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")
@@ -1293,7 +1320,10 @@ describe("incremental transcript integration", () => {
 			vi.advanceTimersByTime(5000)
 		})
 		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
-		receive({ type: "state", state: { currentTaskId: "b", clineMessagesSeq: 5, clineMessages: [second] } })
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "b", clineMessagesSeq: 5, clineMessages: [second] },
+		})
 		post.mockClear()
 		act(() => {
 			vi.advanceTimersByTime(5000)

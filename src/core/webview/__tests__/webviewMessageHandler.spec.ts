@@ -151,6 +151,7 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	postClineMessagesSync: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -778,7 +779,7 @@ describe("webviewMessageHandler - transcript recovery", () => {
 	})
 
 	it("requests a full snapshot when the webview cannot apply an update", async () => {
-		const post = vi.mocked(mockClineProvider.postStateToWebview)
+		const post = vi.mocked(mockClineProvider.postClineMessagesSync)
 		post.mockClear()
 		let release!: () => void
 		post.mockReturnValueOnce(
@@ -789,7 +790,7 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		const completed = vi.fn()
 		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
 		try {
-			expect(post).toHaveBeenCalledExactlyOnceWith({ recoverTranscript: true })
+			expect(post).toHaveBeenCalledExactlyOnceWith()
 			await Promise.resolve()
 			expect(completed).not.toHaveBeenCalled()
 		} finally {

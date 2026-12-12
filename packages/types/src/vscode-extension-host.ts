@@ -69,6 +69,7 @@ export interface ExtensionMessage {
 	type:
 		| "action"
 		| "state"
+		| "clineMessagesSync"
 		| "taskHistoryUpdated"
 		| "taskHistoryItemUpdated"
 		| "selectedImages"

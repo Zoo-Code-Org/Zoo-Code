@@ -1,0 +1,56 @@
+---- MODULE TranscriptRecovery ----
+EXTENDS Naturals, FiniteSets
+
+CONSTANT DropSettingsAfterRecovery
+
+VARIABLES issued, pending, finished, recovered, settingsSeq, transcriptSeq, renderedSeq
+vars == <<issued, pending, finished, recovered, settingsSeq, transcriptSeq, renderedSeq>>
+
+\* The host sent a delta that the renderer could not apply. Full state reads
+\* reserve a sequence before awaiting, while recovery reads and posts immediately.
+Init ==
+    /\ issued = 1
+    /\ pending = {}
+    /\ finished = {}
+    /\ recovered = FALSE
+    /\ settingsSeq = 1
+    /\ transcriptSeq = 1
+    /\ renderedSeq = 0
+
+StartSettings ==
+    /\ Cardinality(pending \cup finished) < 2
+    /\ issued' = issued + 1
+    /\ pending' = pending \cup {issued'}
+    /\ UNCHANGED <<finished, recovered, settingsSeq, transcriptSeq, renderedSeq>>
+
+FinishSettings(seq) ==
+    /\ seq \in pending
+    /\ pending' = pending \ {seq}
+    /\ finished' = finished \cup {seq}
+    /\ LET AcceptSettings == seq > settingsSeq
+                             /\ (~DropSettingsAfterRecovery \/ seq > transcriptSeq)
+           AcceptTranscript == seq > transcriptSeq
+       IN /\ settingsSeq' = IF AcceptSettings THEN seq ELSE settingsSeq
+          /\ transcriptSeq' = IF AcceptTranscript THEN seq ELSE transcriptSeq
+          /\ renderedSeq' = IF AcceptTranscript THEN seq ELSE renderedSeq
+    /\ UNCHANGED <<issued, recovered>>
+
+Recover ==
+    /\ ~recovered
+    /\ recovered' = TRUE
+    /\ issued' = issued + 1
+    /\ transcriptSeq' = issued'
+    /\ renderedSeq' = issued'
+    /\ UNCHANGED <<pending, finished, settingsSeq>>
+
+Next == StartSettings \/ (\E seq \in pending : FinishSettings(seq)) \/ Recover
+Spec == Init /\ [][Next]_vars
+
+LatestSettingsDelivered ==
+    /\ settingsSeq \in finished \cup {1}
+    /\ \A seq \in finished : settingsSeq >= seq
+
+RecoveryPreserved ==
+    /\ renderedSeq <= transcriptSeq
+    /\ (recovered => renderedSeq = transcriptSeq)
+====

@@ -418,6 +418,7 @@ export const ExtensionStateContextProvider: React.FC<{
 		(event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 			switch (message.type) {
+				case "clineMessagesSync":
 				case "state": {
 					let newState = message.state ?? {}
 					const delta = message.clineMessagesDelta
@@ -481,6 +482,7 @@ export const ExtensionStateContextProvider: React.FC<{
 								? false
 								: prevState.clineMessagesSyncNeeded,
 					}))
+					if (message.type === "clineMessagesSync") break
 					setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					setDidHydrateState(true)
 					recordDiagnosticsHydration(true)

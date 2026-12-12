@@ -3713,7 +3713,7 @@ describe("ClineProvider", () => {
 		expect(post).not.toHaveBeenCalled()
 	})
 
-	test("a recovery snapshot can close a delta gap even when a new delta overtakes the state read", async () => {
+	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		provider.supportsClineMessagesDelta = true
@@ -3725,23 +3725,44 @@ describe("ClineProvider", () => {
 		const pending = new Promise<ExtensionState>((resolve) => {
 			releasePending = resolve
 		})
-		vi.spyOn(provider, "getStateToPostToWebview")
+		const buildState = vi
+			.spyOn(provider, "getStateToPostToWebview")
 			.mockResolvedValueOnce(initial)
-			.mockReturnValueOnce(pending)
 			.mockResolvedValueOnce({ ...initial, clineMessages: [first, last] })
+			.mockReturnValueOnce(pending)
 		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		await provider.postStateToWebview()
-		const recovery = provider.postStateToWebview({ recoverTranscript: true })
 		task.clineMessages.push(first, last)
 		await provider.postStateToWebviewWithoutTaskHistory()
 		expect(post.mock.calls[1]?.[0].clineMessagesDelta).toMatchObject({ baseSeq: 1, length: 2 })
-		releasePending({ ...initial })
-		await recovery
+		const settings = provider.postStateToWebview()
+		expect(buildState).toHaveBeenCalledTimes(3)
+		await provider.postClineMessagesSync()
+		expect(buildState).toHaveBeenCalledTimes(3)
 		expect(post.mock.calls[2]?.[0]).toMatchObject({
-			type: "state",
+			type: "clineMessagesSync",
 			state: { clineMessagesSeq: 4, clineMessages: [first, last] },
 		})
-		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toBeUndefined()
+		expect(post.mock.calls[2]?.[0].state).not.toHaveProperty("soundEnabled")
+		const saved = { id: "earlier", number: 1, ts: 1, task: "Earlier", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+		releasePending({ ...initial, soundEnabled: true, taskHistory: [saved] })
+		await settings
+		const output = post.mock.calls[3]?.[0]
+		expect(output).toMatchObject({ type: "state", state: { soundEnabled: true, taskHistory: [saved] } })
+		for (const field of [
+			"clineMessages",
+			"clineMessagesSeq",
+			"currentTaskId",
+			"currentTaskTodos",
+			"mcpToolStatus",
+		]) {
+			expect(output?.state).not.toHaveProperty(field)
+		}
+		await provider.postClineMessagesSync()
+		expect(post.mock.calls[4]?.[0]).toMatchObject({
+			type: "clineMessagesSync",
+			state: { clineMessagesSeq: 5, clineMessages: [first, last] },
+		})
 	})
 
 	test("delivers saved history when a newer transcript-only post finishes before launch", async () => {
