@@ -1625,6 +1625,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 		mockPostMessage({
 			mode: "ask",
 			customModes: [],
+			alwaysAllowModeSwitch: true,
 			clineMessages: [
 				{
 					type: "say",
