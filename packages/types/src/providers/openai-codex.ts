@@ -27,7 +27,7 @@ export const openAiCodexDefaultModelId: OpenAiCodexModelId = "gpt-5.6-sol"
 
 const gpt62CodexModelInfo = {
 	maxTokens: 128_000,
-	// Zoo Code uses the Codex catalog's max_context_window for both models.
+	// Zoo Code uses the Codex catalog's max_context_window for these models.
 	contextWindow: 872_000,
 	includedTools: ["apply_patch"],
 	excludedTools: ["apply_diff", "write_to_file"],
@@ -50,20 +50,7 @@ const gpt62CodexModelInfo = {
 export const openAiCodexModels = {
 	// https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json
 	"gpt-6.3-astra": {
-		maxTokens: 128_000,
-		// Use Codex's supported maximum rather than its 272K default compaction budget.
-		contextWindow: 872_000,
-		includedTools: ["apply_patch"],
-		excludedTools: ["apply_diff", "write_to_file"],
-		supportsImages: true,
-		supportsPromptCache: true,
-		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
-		requiredReasoningEffort: true,
-		reasoningEffort: "low",
-		inputPrice: 0,
-		outputPrice: 0,
-		supportsVerbosity: true,
-		supportsTemperature: false,
+		...gpt62CodexModelInfo,
 		description: "GPT-6.3 Astra for complex software engineering and professional work via ChatGPT subscription",
 	},
 	"gpt-6.2-sol": {
