@@ -1,3 +1,5 @@
+import { showSubagents } from "../core/subagents/panel"
+import { subagents } from "../core/subagents/manager"
 import * as vscode from "vscode"
 import delay from "delay"
 
@@ -69,7 +71,7 @@ export const registerCommands = (options: RegisterCommandOptions) => {
 		context.subscriptions.push(vscode.commands.registerCommand(command, callback))
 	}
 
-	context.subscriptions.push(registerRipgrepDiagnosticCommand())
+	context.subscriptions.push(registerRipgrepDiagnosticCommand(), subagents)
 }
 
 // `showRipgrepDiagnostic` is registered separately by
@@ -107,6 +109,10 @@ const getCommandsMap = ({
 		TelemetryService.instance.captureTitleButtonClicked("popout")
 
 		return openClineInNewTab({ context, outputChannel, webviewFocusTracker: provider.webviewFocusTracker })
+	},
+	showSubagents: () => {
+		const source = ClineProvider.getVisibleInstance() ?? provider
+		showSubagents(context, () => source.getCurrentTask())
 	},
 	openInNewTab: () =>
 		openClineInNewTab({ context, outputChannel, webviewFocusTracker: provider.webviewFocusTracker }),

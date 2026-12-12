@@ -1221,6 +1221,31 @@ describe("SettingsView - Experimental Settings", () => {
 		vi.clearAllMocks()
 	})
 
+	it.each([true, false])("buffers subagent edits until save (initial state %s)", (enabled) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="experimental" />, {
+			state: { experiments: { ...experimentDefault, subagents: enabled }, subagentMaxConcurrency: 3 },
+		})
+		const content = within(screen.getByTestId("settings-content"))
+		const label = content.getByText("settings:experimental.SUBAGENTS.name").closest("label")!
+		const checkbox = within(label).getByRole("checkbox")
+		if (!enabled) fireEvent.click(checkbox)
+		const select = content.getByRole("combobox", { name: "settings:experimental.SUBAGENTS.limit" })
+		expect(select).toHaveValue("3")
+		fireEvent.change(select, { target: { value: "5" } })
+		if (enabled) fireEvent.click(checkbox)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.objectContaining({ subagents: !enabled }),
+					subagentMaxConcurrency: 5,
+				}),
+			}),
+		)
+	})
+
 	it("includes the dynamic thinking effort toggle in the updateSettings payload on save", () => {
 		const { activateTab, getSettingsContent } = renderSettingsView({ experiments: experimentDefault })
 		activateTab("experimental")

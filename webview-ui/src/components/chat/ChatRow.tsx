@@ -895,6 +895,21 @@ export const ChatRowContent = ({
 						</div>
 					</>
 				)
+			case "spawnAgent":
+				return (
+					<div className="flex flex-col gap-2">
+						<div className="flex items-center gap-2 font-semibold">
+							<Split className="size-4" />
+							{t("settings:experimental.SUBAGENTS.name")}
+						</div>
+						<div className="whitespace-pre-wrap break-words">{tool.content}</div>
+						<button
+							className="self-start text-vscode-textLink-foreground hover:underline"
+							onClick={() => vscode.postMessage({ type: "showSubagents" })}>
+							{t("settings:experimental.SUBAGENTS.show")}
+						</button>
+					</div>
+				)
 			case "newTask":
 				const childTaskId = getLinkedChildTaskId(message, clineMessages, currentTaskItem?.childIds ?? [])
 

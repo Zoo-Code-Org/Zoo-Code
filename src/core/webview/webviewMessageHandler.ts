@@ -89,6 +89,8 @@ import { MessageEnhancer } from "./messageEnhancer"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 import { checkExistKey } from "../../shared/checkExistApiConfig"
 import { getRouterRemovalMessage, getRouterUnavailableSignInMessage } from "../config/routerRemoval"
+import { showSubagents } from "../subagents/panel"
+import { subagentConcurrencySchema } from "@roo-code/types"
 import { experimentDefault } from "../../shared/experiments"
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
@@ -1181,6 +1183,10 @@ export const webviewMessageHandler = async (
 						newValue = parsed.data
 					} else if (key === "mcpEnabled") {
 						newValue = value ?? true
+					} else if (key === "subagentMaxConcurrency") {
+						const parsed = subagentConcurrencySchema.safeParse(value)
+						if (!parsed.success) continue
+						newValue = parsed.data
 					} else if (key === "experiments") {
 						if (!value) {
 							continue
@@ -2050,6 +2056,9 @@ export const webviewMessageHandler = async (
 					await saveLastExportPath(provider.contextProxy, "lastImageSavePath", savedUri)
 				}
 			}
+			break
+		case "showSubagents":
+			showSubagents(provider.context, () => provider.getCurrentTask())
 			break
 		case "openFile": {
 			const rawPath = message.text || ""

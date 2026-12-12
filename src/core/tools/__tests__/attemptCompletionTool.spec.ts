@@ -1,5 +1,6 @@
 import { RooCodeEventName, TodoItem } from "@roo-code/types"
 
+import { subagents } from "../../subagents/manager"
 import { ToolUse } from "../../../shared/tools"
 
 // Mock the formatResponse module before importing the tool
@@ -80,6 +81,35 @@ describe("attemptCompletionTool", () => {
 			setPendingTaskAction: vi.fn(),
 			persistQueuedFeedbackAndAcknowledge: vi.fn().mockResolvedValue(true),
 			waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
+		}
+	})
+
+	it("keeps the parent open until its subagents finish or stop", async () => {
+		const task = mockTask as Task
+		subagents.configure(true, 1)
+		try {
+			const id = subagents.spawn(
+				task,
+				"call",
+				"research",
+				(signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve("late"))),
+			)
+			const callbacks = {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "complete",
+				askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+				toolDescription: mockToolDescription,
+			}
+			await attemptCompletionTool.execute({ result: "early" }, task, callbacks)
+			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining(id))
+			expect(task.ask).not.toHaveBeenCalled()
+			subagents.stop(id, task)
+			await attemptCompletionTool.execute({ result: "ready" }, task, callbacks)
+			expect(task.ask).toHaveBeenCalledOnce()
+		} finally {
+			subagents.dispose()
 		}
 	})
 

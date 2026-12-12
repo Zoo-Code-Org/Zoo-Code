@@ -6450,6 +6450,16 @@ describe("webviewMessageHandler - experiments", () => {
 		vi.clearAllMocks()
 	})
 
+	it.each([1, 8, 0, 9, 1.5])("validates the subagent limit %s", async (limit) => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { subagentMaxConcurrency: limit },
+		})
+		if (limit === 1 || limit === 8)
+			expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("subagentMaxConcurrency", limit)
+		else expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalled()
+	})
+
 	it("persists dynamicThinkingEffort true merged with the saved experiments", async () => {
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
 			key === "experiments" ? { preventFocusDisruption: true } : undefined,

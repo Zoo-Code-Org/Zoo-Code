@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { finishedSubagentSchema } from "./experiment.js"
 
 /**
  * ClineAsk
@@ -275,6 +276,7 @@ export const clineMessageSchema = z.object({
 	contextTruncation: contextTruncationSchema.optional(),
 	// Older delegation messages lack this stamp and require positional link resolution.
 	childTaskId: z.string().optional(),
+	subagentResult: finishedSubagentSchema.optional(),
 	isProtected: z.boolean().optional(),
 	apiProtocol: z.union([z.literal("openai"), z.literal("anthropic")]).optional(),
 	isAnswered: z.boolean().optional(),

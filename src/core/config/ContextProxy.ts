@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { subagents } from "../subagents/manager"
 import { ZodError } from "zod"
 
 import {
@@ -640,6 +641,14 @@ export class ContextProxy {
 	 */
 
 	public async setValue<K extends RooCodeSettingsKey>(key: K, value: RooCodeSettings[K]) {
+		if (key === "experiments" || key === "subagentMaxConcurrency") {
+			await this.updateGlobalState(key, value as GlobalState["experiments" | "subagentMaxConcurrency"])
+			subagents.configure(
+				this.getGlobalState("experiments")?.subagents === true,
+				this.getGlobalState("subagentMaxConcurrency"),
+			)
+			return
+		}
 		return isSecretStateKey(key)
 			? this.storeSecret(key as SecretStateKey, value as string)
 			: this.updateGlobalState(key as GlobalStateKey, value)

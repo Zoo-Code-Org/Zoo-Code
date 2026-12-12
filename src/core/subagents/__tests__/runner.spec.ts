@@ -1,0 +1,218 @@
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { asyncStreamFrom } from "../../../test-utils/stream"
+import type { ApiStreamChunk } from "../../../api/transform/stream"
+import { runAgent } from "../runner"
+import { inspectWorkspace } from "../workspace"
+import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
+import { validateToolUse } from "../../tools/validateToolUse"
+import { subagentTools } from "../../../shared/tools"
+
+function options(chunks: ApiStreamChunk[]) {
+	const controller = new AbortController()
+	return {
+		id: "test",
+		signal: controller.signal,
+		message: "find",
+		rules: "rules",
+		allowed: ["read_file" as const],
+		reserve: vi.fn(),
+		charge: vi.fn(),
+		report: vi.fn(),
+		inspect: vi.fn(async () => "file text"),
+		api: {
+			createMessage: vi
+				.fn()
+				.mockReturnValueOnce(asyncStreamFrom(chunks))
+				.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "found" }])),
+		},
+		controller,
+	}
+}
+
+describe("subagent research", () => {
+	it.each(subagentTools)("gates %s at execution and parses native arguments", (name) => {
+		expect(() => validateToolUse(name, "code", [], {}, undefined, {})).toThrow()
+		expect(() => validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true })).toThrow()
+		expect(() => validateToolUse(name, "code", [], {}, undefined, { subagents: true })).not.toThrow()
+		expect(() => validateToolUse(name, "code", [], { [name]: false }, undefined, { subagents: true })).toThrow()
+		expect(NativeToolCallParser.parseToolCall({ id: "a", name, arguments: '{"message":"test"}' })).toMatchObject({
+			name,
+			nativeArgs: { message: "test" },
+		})
+	})
+	it.each([408, 429, 503, 401, 403])("handles HTTP %i without replaying a partial tool", async (status) => {
+		const request = options([])
+		request.api.createMessage
+			.mockReset()
+			.mockReturnValueOnce(
+				(async function* () {
+					yield { type: "tool_call", id: "unfinished", name: "read_file", arguments: '{"path":"x"}' }
+					throw Object.assign(new Error("private response"), { status })
+				})(),
+			)
+			.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "recovered" }]))
+		const result = runAgent({ ...request, canRetry: () => true, retryDelayMs: 1 })
+		if (status === 401 || status === 403) {
+			await expect(result).rejects.toThrow("HTTP " + status)
+			expect(request.reserve).toHaveBeenCalledOnce()
+		} else {
+			expect(await result).toBe("recovered")
+			expect(request.reserve).toHaveBeenCalledTimes(2)
+			expect(request.report).toHaveBeenCalledWith({ phase: "retry" })
+		}
+		expect(request.inspect).not.toHaveBeenCalled()
+	})
+
+	it("stops retries after two attempts", async () => {
+		const request = options([])
+		request.api.createMessage.mockReset().mockImplementation(() => asyncStreamFrom([]))
+		await expect(runAgent({ ...request, canRetry: () => true, retryDelayMs: 1 })).rejects.toThrow("no answer")
+		expect(request.reserve).toHaveBeenCalledTimes(3)
+	})
+
+	it("can be stopped while waiting for a retry", async () => {
+		const request = options([])
+		request.report.mockImplementation(({ phase }: { phase?: string }) => {
+			if (phase === "retry") request.controller.abort()
+		})
+		await expect(runAgent({ ...request, canRetry: () => true })).rejects.toThrow()
+		expect(request.reserve).toHaveBeenCalledOnce()
+	})
+
+	it("recovers from a missing file with a safe error result", async () => {
+		const request = options([{ type: "tool_call", id: "missing", name: "read_file", arguments: '{"path":"file"}' }])
+		request.inspect.mockRejectedValueOnce(new Error("private path"))
+		expect(await runAgent(request)).toBe("found")
+		const history = request.api.createMessage.mock.calls[1][1]
+		expect(history[2].content[0]).toMatchObject({ type: "tool_result", tool_use_id: "missing", is_error: true })
+		expect(JSON.stringify(history)).not.toContain("private path")
+	})
+
+	it("reserves the last request for the answer and bounds long output", async () => {
+		const request = options([])
+		request.api.createMessage
+			.mockReset()
+			.mockImplementation((_prompt: string, _messages: unknown, metadata: { tools?: unknown }) =>
+				metadata.tools
+					? asyncStreamFrom([
+							{ type: "tool_call", id: "call", name: "read_file", arguments: '{"path":"file"}' },
+						])
+					: asyncStreamFrom([{ type: "text", text: "a".repeat(25000) }]),
+			)
+		const result = await runAgent(request)
+		expect(result).toContain("[Output truncated]")
+		expect(result.length).toBeLessThanOrEqual(12000)
+		expect(request.reserve).toHaveBeenCalledTimes(12)
+		expect(request.inspect).toHaveBeenCalledTimes(11)
+	})
+
+	it("streams a split read call and does not publish reasoning", async () => {
+		const request = options([
+			{ type: "reasoning", text: "private" },
+			{ type: "tool_call_partial", index: 0, arguments: '{"path":' },
+			{ type: "tool_call_partial", index: 0, name: "read_file", id: "call", arguments: '"file"}' },
+			{ type: "usage", inputTokens: 20, outputTokens: 10 },
+		])
+		expect(await runAgent(request)).toBe("found")
+		expect(request.inspect).toHaveBeenCalledWith("read_file", { path: "file" })
+		expect(request.reserve).toHaveBeenCalledTimes(2)
+		expect(request.charge).toHaveBeenCalledOnce()
+		expect(JSON.stringify(request.report.mock.calls)).not.toContain("private")
+	})
+	it.each(["spawn_agent", "execute_command", "write_to_file", "search_files"])("blocks %s", async (name) => {
+		const request = options([{ type: "tool_call", name, id: "a", arguments: "{}" }])
+		await expect(runAgent(request)).rejects.toThrow()
+		expect(request.inspect).not.toHaveBeenCalled()
+	})
+	it("does not expose provider exceptions in the monitor", async () => {
+		const request = options([])
+		request.api.createMessage.mockReset().mockReturnValue(
+			(async function* () {
+				yield { type: "text", text: "starting" }
+				throw new Error("private response")
+			})(),
+		)
+		await expect(runAgent(request)).rejects.toThrow("The subagent model request failed.")
+		expect(JSON.stringify(request.report.mock.calls)).not.toContain("private response")
+	})
+
+	it("keeps synchronous provider errors out of the saved result", async () => {
+		const request = options([])
+		request.api.createMessage.mockReset().mockImplementation(() => {
+			throw new Error("private request headers")
+		})
+		await expect(runAgent(request)).rejects.toThrow(/^The subagent model request failed\.$/)
+	})
+
+	it("settles cancellation when the provider ignores its signal", async () => {
+		const request = options([])
+		request.api.createMessage.mockReset().mockReturnValue(
+			(async function* () {
+				await new Promise<void>(() => {})
+				yield { type: "text", text: "late" }
+			})(),
+		)
+		const pending = runAgent(request)
+		request.controller.abort()
+		await expect(pending).rejects.toThrow()
+		expect(request.inspect).not.toHaveBeenCalled()
+	})
+
+	it("aborts before sending another request", async () => {
+		const request = options([{ type: "tool_call", name: "read_file", id: "a", arguments: '{"path":"file"}' }])
+		request.inspect.mockImplementation(async () => {
+			request.controller.abort()
+			return ""
+		})
+		await expect(runAgent(request)).rejects.toThrow()
+		expect(request.reserve).toHaveBeenCalledOnce()
+	})
+	it.each(["list_files", "search_files", "read_file"] as const)(
+		"excludes Git metadata from %s",
+		async (operation) => {
+			const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-")))
+			try {
+				await fs.mkdir(path.join(root, ".git"))
+				await fs.writeFile(path.join(root, ".git", "config"), "private")
+				await fs.writeFile(path.join(root, ".gitignore"), "public")
+				const inspect = (requested: string) =>
+					inspectWorkspace(
+						root,
+						operation,
+						{ path: requested, query: "private" },
+						() => true,
+						new AbortController().signal,
+					)
+				await expect(inspect(operation === "read_file" ? ".git/config" : ".git")).rejects.toThrow(
+					"Access denied",
+				)
+				const visible = await inspect(operation === "read_file" ? ".gitignore" : ".")
+				expect(visible).toBe({ list_files: ".gitignore\n", search_files: "", read_file: "public" }[operation])
+			} finally {
+				await fs.rm(root, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it("limits file operations to permitted paths and excludes symlinks", async () => {
+		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-")))
+		try {
+			await fs.writeFile(path.join(root, "permitted"), "finding")
+			await fs.writeFile(path.join(root, "hidden"), "secret finding")
+			await fs.symlink(path.join(root, "hidden"), path.join(root, "link"))
+			const allowed = (file: string) => !file.endsWith("hidden")
+			const signal = new AbortController().signal
+			for (const file of ["../", "hidden", "link"])
+				await expect(inspectWorkspace(root, "read_file", { path: file }, allowed, signal)).rejects.toThrow()
+			expect(await inspectWorkspace(root, "list_files", { path: "." }, allowed, signal)).toBe("permitted\n")
+			expect(await inspectWorkspace(root, "search_files", { path: ".", query: "finding" }, allowed, signal)).toBe(
+				"permitted:1:finding\n",
+			)
+			expect(await inspectWorkspace(root, "read_file", { path: "permitted" }, allowed, signal)).toBe("finding")
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	})
+})

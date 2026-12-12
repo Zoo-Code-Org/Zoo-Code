@@ -96,6 +96,11 @@
 				"icon": "$(settings-gear)"
 			},
 			{
+				"command": "zoo-code.showSubagents",
+				"title": "%command.showSubagents.title%",
+				"category": "Zoo Code"
+			},
+			{
 				"command": "zoo-code.openInNewTab",
 				"title": "%command.openInNewTab.title%",
 				"category": "%configuration.title%"

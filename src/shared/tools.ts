@@ -67,6 +67,10 @@ export interface TextContent {
 }
 
 export const toolParamNames = [
+	"title",
+	"id",
+	"ids",
+	"timeout_ms",
 	"command",
 	"path",
 	"content",
@@ -145,6 +149,10 @@ export type NativeToolArgs = {
 	edit_file: { file_path: string; old_string: string; new_string: string; expected_replacements?: number }
 	apply_patch: { patch: string }
 	list_files: { path: string; recursive?: boolean }
+	spawn_agent: { message: string; title?: string | null }
+	get_agent_status: { ids?: string[] | null }
+	wait_agent: { ids: string[]; mode?: "all" | "any" | null; timeout_ms?: number | null }
+	stop_agent: { id: string }
 	new_task: { mode: string; message: string; todos?: string }
 	ask_followup_question: {
 		question: string
@@ -216,6 +224,13 @@ export type ToolGroupConfig = {
 	alwaysAvailable?: boolean // Whether this group is always available and shouldn't show in prompts view
 	customTools?: readonly string[] // Opt-in only tools - only available when explicitly included via model's includedTools
 }
+
+export const subagentTools = [
+	"spawn_agent",
+	"get_agent_status",
+	"wait_agent",
+	"stop_agent",
+] as const satisfies readonly ToolName[]
 
 // Define available tool groups.
 export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {

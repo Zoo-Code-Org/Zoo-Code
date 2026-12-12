@@ -1,3 +1,4 @@
+import { subagents } from "../subagents/manager"
 import * as vscode from "vscode"
 
 import { RooCodeEventName, type HistoryItem, type PendingTaskAction } from "@roo-code/types"
@@ -56,6 +57,17 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			await task.say("error", errorMsg)
 			pushToolResult(formatResponse.toolError(errorMsg))
+			return
+		}
+
+		// Accepting completion releases all runs owned by this task. Let the model collect their results first.
+		const pending = subagents.pendingIds(task)
+		if (pending.length) {
+			pushToolResult(
+				formatResponse.toolError(
+					`Subagents are still active. Use wait_agent or stop_agent before completion. Pending IDs: ${pending.slice(0, 8).join(", ")}`,
+				),
+			)
 			return
 		}
 
@@ -364,6 +376,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		// This ensures the latest stats are captured regardless of throttle timer.
 		task.emitFinalTokenUsageUpdate()
 
+		subagents.release(task)
 		task.emit(RooCodeEventName.TaskCompleted, task.taskId, task.getTokenUsage(), task.toolUsage)
 	}
 }

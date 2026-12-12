@@ -1081,6 +1081,12 @@ export class NativeToolCallParser {
 					}
 					break
 
+				case "spawn_agent":
+				case "get_agent_status":
+				case "wait_agent":
+				case "stop_agent":
+					nativeArgs = args as NativeArgsFor<TName>
+					break
 				case "new_task":
 					if (args.mode !== undefined && args.message !== undefined) {
 						nativeArgs = {

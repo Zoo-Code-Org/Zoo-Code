@@ -62,6 +62,7 @@ import {
 import { TelemetryService } from "@roo-code/telemetry"
 
 // api
+import { subagents } from "../subagents/manager"
 import { ApiHandler, ApiHandlerCreateMessageMetadata, buildApiHandler } from "../../api"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, GroundingSource } from "../../api/transform/stream"
@@ -232,7 +233,7 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 	if (type === "tool") {
 		try {
 			const tool = JSON.parse(text || "{}") as { tool?: string }
-			if (tool.tool === "newTask" || tool.tool === "finishTask") {
+			if (tool.tool === "newTask" || tool.tool === "spawnAgent" || tool.tool === "finishTask") {
 				return { response: "messageResponse", requiresDurableAck: true }
 			}
 		} catch {
@@ -472,7 +473,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Handlers replaced during in-flight work; disposed when that work settles, or with the task. */
 	private retiredApis = new Set<ApiHandler>()
 	private rateLimitClock: RateLimitClock
-	private autoApprovalHandler: AutoApprovalHandler
+	readonly autoApprovalHandler: AutoApprovalHandler
 
 	toolRepetitionDetector: ToolRepetitionDetector
 	rooIgnoreController?: RooIgnoreController
@@ -1780,6 +1781,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
 		this.hydrateClineMessages(newMessages)
+		subagents.restore(this, this.clineMessages, this.apiConversationHistory)
 		if (persist) {
 			await this.saveClineMessages(false)
 		}
@@ -1794,6 +1796,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
 		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
+		subagents.restore(this, this.clineMessages, this.apiConversationHistory)
 	}
 
 	/**
@@ -3647,6 +3650,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbort(isAbandoned: boolean): void {
+		subagents.release(this)
 		if (isAbandoned) {
 			this.abandoned = true
 		}
@@ -3661,11 +3665,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbandon(): void {
+		subagents.release(this)
 		this.abandoned = true
 		this.driveRunEvent({ tag: "abandonRequested" })
 	}
 
 	requestDispose(): void {
+		subagents.release(this)
 		// A host teardown never calls abortTask(): disposal has to raise the same
 		// counter, or a write still parked on its path chain publishes after the
 		// task is gone.

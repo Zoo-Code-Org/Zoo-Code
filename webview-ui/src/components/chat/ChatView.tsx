@@ -104,6 +104,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const modeShortcutText = `${isMac ? "⌘" : "Ctrl"} + . ${t("chat:forNextMode")}, ${isMac ? "⌘" : "Ctrl"} + Shift + . ${t("chat:forPreviousMode")}`
 
 	const {
+		experiments,
 		clineMessages: messages,
 		currentTaskId,
 		currentTaskItem,
@@ -1961,6 +1962,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						onAction={() => vscode.postMessage({ type: "switchTab", tab: "settings" })}
 					/>
 				</div>
+			)}
+			{experiments?.subagents && (
+				<button
+					className="mx-4 mb-1 self-start text-vscode-textLink-foreground hover:underline"
+					onClick={() => vscode.postMessage({ type: "showSubagents" })}>
+					{t("settings:experimental.SUBAGENTS.show")}
+				</button>
 			)}
 			<ChatTextArea
 				ref={textAreaRef}

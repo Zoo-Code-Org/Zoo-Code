@@ -959,6 +959,12 @@
 			"toolParameters": "매개변수",
 			"required": "필수"
 		},
+		"SUBAGENTS": {
+			"name": "서브 에이전트",
+			"description": "별도의 모델 요청으로 읽기 전용 작업을 실행합니다. 파일 접근에는 읽기 자동 승인이 필요합니다. 추가 비용이 발생할 수 있습니다.",
+			"limit": "최대 동시 실행 수",
+			"show": "서브 에이전트 보기"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "동적 사고 노력",
 			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"

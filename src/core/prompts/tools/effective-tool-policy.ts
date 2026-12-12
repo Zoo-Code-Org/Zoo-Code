@@ -1,6 +1,6 @@
 import type { ModeConfig, ToolGroup, ModelInfo, GroupEntry } from "@roo-code/types"
 import { getModeBySlug, defaultModeSlug, getGroupName, getToolsForMode } from "../../../shared/modes"
-import { TOOL_ALIASES, TOOL_GROUPS } from "../../../shared/tools"
+import { subagentTools, TOOL_ALIASES, TOOL_GROUPS } from "../../../shared/tools"
 import type { CodeIndexManager } from "../../../services/code-index/manager"
 import { isToolAllowedForMode } from "../../../core/tools/validateToolUse"
 
@@ -264,6 +264,9 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 
 	// 2. Start from all tools granted by the mode's groups (including always-available tools).
 	const allowedToolNames = new Set<string>(getToolsForMode(modeConfig.groups))
+	if (experiments?.subagents) {
+		for (const name of subagentTools) allowedToolNames.add(name)
+	}
 
 	// 3. Filter through per-mode permission checks (feature/experiment flags, custom-mode overrides).
 	for (const tool of Array.from(allowedToolNames)) {

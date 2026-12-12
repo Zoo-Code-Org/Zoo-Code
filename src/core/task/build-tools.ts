@@ -1,3 +1,4 @@
+import { agentDefinitions } from "../subagents/definitions"
 import path from "path"
 
 import type OpenAI from "openai"
@@ -145,6 +146,8 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		supportsImages,
 		mcpLoad: gated,
 	})
+
+	if (experiments?.subagents) nativeTools.push(...agentDefinitions)
 
 	// Filter native tools based on mode restrictions. The allowlist is forwarded so the
 	// access_mcp_resource availability check only considers resources from allowed servers;

@@ -416,6 +416,7 @@ export type ExtensionState = Pick<
 	maxImageFileSize: number // Maximum size of image files to process in MB
 	maxTotalImageSize: number // Maximum total size for all images in a single read operation in MB
 
+	subagentMaxConcurrency?: number
 	experiments: Experiments // Map of experiment IDs to their enabled state
 
 	mcpEnabled: boolean
@@ -626,6 +627,9 @@ export interface WebviewMessage {
 		| typeof VsCodeLmModelsMessageType.githubCopilotManageAccount
 		| "openImage"
 		| "saveImage"
+		| "subagentMonitorReady"
+		| "stopSubagent"
+		| "showSubagents"
 		| "openFile"
 		| "readFileContent"
 		| "readOriginalContent"
@@ -1012,6 +1016,7 @@ export interface ClineSayTool {
 		| "searchFiles"
 		| "switchMode"
 		| "newTask"
+		| "spawnAgent"
 		| "finishTask"
 		| "generateImage"
 		| "imageGenerated"

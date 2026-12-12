@@ -12,6 +12,10 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"subagent-monitor": async () => {
+		const { SubagentMonitor } = await import("@/components/SubagentMonitor")
+		return <SubagentMonitor />
+	},
 	"bedrock-routing": async ({ global = false, customArn = false }) => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),

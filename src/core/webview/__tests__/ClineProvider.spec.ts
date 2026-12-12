@@ -5178,6 +5178,20 @@ describe("ClineProvider", () => {
 		expect(state.destructiveCommandGuardEnabled).toBe(false)
 	})
 
+	it.each([
+		[true, 4],
+		[false, 1],
+		[undefined, undefined],
+	] as const)("returns subagents %s with limit %s", async (enabled, limit) => {
+		await provider.resolveWebviewView(mockWebviewView)
+		if (enabled !== undefined) await provider.contextProxy.setValue("experiments", { subagents: enabled })
+		if (limit !== undefined) await provider.contextProxy.setValue("subagentMaxConcurrency", limit)
+		for (const state of [await provider.getState(), await provider.getStateToPostToWebview()]) {
+			expect(state.experiments.subagents).toBe(enabled ?? false)
+			expect(state.subagentMaxConcurrency).toBe(limit ?? 2)
+		}
+	})
+
 	test("getStateToPostToWebview returns the saved dynamicThinkingEffort experiment when enabled", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		await provider.contextProxy.setValue("experiments", {
