@@ -6,33 +6,40 @@
 \* Failure 1: two asks share one askTs, so the older ask does not exit as superseded.
 \* Failure 2: a newer interactive write leaves lastTs equal to the askTs of an older pending ask.
 \* Failure 3: a new row reuses the ts of a restored row. Lookup by ts then finds the wrong row.
-\* Invariants: AskTsUnique, AllocationsUnique, AboveRestoredFloor, NoStaleCurrent.
+\* Failure 4: an edit removes the chat row but keeps its API turn.
+\* Invariants: AskTsUnique, AllocationsUnique, AboveRestoredFloor.
+\* NoStaleCurrent, CurrentReadsCurrent, EditRemovesApiTurn.
 \* Property: LastMonotone. lastTs never falls. NoStaleCurrent checks the sink.
 \* Expected before the run: the base config passes. Plain fails AskTsUnique.
 \* AskOnlyGuard fails AllocationsUnique. NoGuardSupersede fails AllocationsUnique.
 \* NoSeed fails AboveRestoredFloor.
+\* OldBoundary fails EditRemovesApiTurn. The base run checks the fixed boundary.
 \* Result: AskTsIdentity.cfg passes with 1385 distinct states.
 \* NonInteractiveSay is in the model. The base config checks it.
 \* AskTsIdentity.Plain.cfg fails AskTsUnique. It shows two asks with one askTs.
 \* AskTsIdentity.AskOnlyGuard.cfg fails AllocationsUnique. A say reuses an ask ts.
 \* AskTsIdentity.NoGuardSupersede.cfg fails AllocationsUnique. A supersede step reuses an ask ts.
 \* AskTsIdentity.NoSeed.cfg fails AboveRestoredFloor. A resumed task reuses a restored ts.
+\* AskTsIdentity.OldBoundary.cfg fails EditRemovesApiTurn. It keeps the edited turn.
 \* hiredWatermark: a non-interactive say allocates from hires and leaves lastTs alone.
 \* The model holds NonInteractiveSay. It checks that the allocation stays unique.
 \* Null result: the model adds no new failure. The defect is the missing guard in the source.
 \* Replay: Plain gives the real-code trace. Two asks in one millisecond share one askTs.
 \* The unit test replays that trace on Task#ask and sees one shared ts before the fix.
-\* Review ratchet: covered 0, added 0, gap 0. No review round yet.
-\* Cost: Clocks is {1, 2, 3}. MaxAllocs is 3. The base config has 1385 states.
+\* The rewind replay: an old save keeps its turn. A fresh save drops it.
+\* Review ratchet: covered 0, added 4, gap 0. PR 2940 round 1.
+\* Added: clock domain to MC, hydration seed, partial test, edit boundary.
+\* Cost: SmallClocks is {1, 2, 3}. MaxAllocs is 3. The base config has 1385 states.
 
 EXTENDS Naturals, Sequences
 
 VARIABLES lastTs, hires, floor, allocs, now, nAsks, tsOf, writeOf, w, pending
 vars == <<lastTs, hires, floor, allocs, now, nAsks, tsOf, writeOf, w, pending>>
 
-\* Clocks is the wall clock domain. Each read returns one value from it.
+\* Clocks is the wall clock domain. The MC module sets its values.
+\* Each read returns one value from it.
 \* The clock can stay equal across reads. It cannot go back.
-Clocks == {1, 2, 3}
+CONSTANT Clocks
 
 \* FloorDomain is the set of restored floors. The MC module sets it per config.
 \* The base config sets FloorDomain to {0} \cup Clocks. Zero marks a fresh task.
@@ -45,6 +52,7 @@ NextTs == IF now > hires THEN now ELSE hires + 1
 SayNextTs == NextTs
 SupersedeNextTs == NextTs
 \* SeedLastTs sets the watermark at a resumed task. The MC module can override it.
+\* A resumed task seeds hires from the floor.
 SeedLastTs(f) == f
 
 InitFresh ==
@@ -187,5 +195,19 @@ CurrentReadsCurrent ==
 
 \* The guard makes lastTs rise at each interactive allocation. It never falls.
 LastMonotone == [][lastTs' >= lastTs]_vars
+
+
+\* RewindCheck is a static boundary check. It models no rewind action.
+\* keepsTurn is the boundary predicate. The MC module overrides it.
+\* The base run uses the fixed predicate. The old run uses the raw tick.
+\* chatTs is the chat row ts. apiTs is the API turn ts.
+keepsTurn(chatTs, apiTs) == apiTs < chatTs /\ \E c \in Clocks: apiTs = c
+\* EditRemovesApiTurn: the boundary drops the edited turn value.
+\* The edited turn takes the chat row value in a fresh save.
+\* The fixed boundary drops it. The old boundary can keep it.
+\* The guard needs one chat row. It keeps vacuous runs clear.
+\* The guard is static. The unit tests check the live rewind path.
+EditRemovesApiTurn ==
+    Len(allocs) >= 1 => (\A chatTs \in Clocks: ~keepsTurn(chatTs, chatTs))
 
 ====

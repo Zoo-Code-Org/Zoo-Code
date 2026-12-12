@@ -22,6 +22,8 @@ interface PrepareApiConversationMessageOptions {
 	api: ApiHandler
 	apiConfiguration: ProviderSettings
 	apiConversationHistory: ApiMessage[]
+	/** The task allocator. A prepared turn takes its ts from this source. */
+	allocateTs?: () => number
 }
 
 export function prepareApiConversationMessage({
@@ -30,12 +32,13 @@ export function prepareApiConversationMessage({
 	api,
 	apiConfiguration,
 	apiConversationHistory,
+	allocateTs,
 }: PrepareApiConversationMessageOptions): ApiMessage {
 	if (message.role === "assistant") {
-		return prepareAssistantMessage(message, reasoning, api as ApiHistoryHandler, apiConfiguration)
+		return prepareAssistantMessage(message, reasoning, api as ApiHistoryHandler, apiConfiguration, allocateTs)
 	}
 
-	return prepareUserMessage(message, apiConversationHistory)
+	return prepareUserMessage(message, apiConversationHistory, allocateTs)
 }
 
 function prepareAssistantMessage(
@@ -43,6 +46,7 @@ function prepareAssistantMessage(
 	reasoning: string | undefined,
 	handler: ApiHistoryHandler,
 	apiConfiguration: ProviderSettings,
+	allocateTs?: () => number,
 ): ApiMessage {
 	const responseId = handler.getResponseId?.()
 	const reasoningData = handler.getEncryptedContent?.()
@@ -62,7 +66,7 @@ function prepareAssistantMessage(
 		...message,
 		messageId: crypto.randomUUID(),
 		...(responseId ? { id: responseId } : {}),
-		ts: Date.now(),
+		ts: allocateTs ? allocateTs() : Date.now(),
 	}
 
 	if (reasoningDetails) {
@@ -118,7 +122,11 @@ function prepareAssistantMessage(
 	return messageWithTs
 }
 
-function prepareUserMessage(message: Anthropic.MessageParam, apiConversationHistory: ApiMessage[]): ApiMessage {
+function prepareUserMessage(
+	message: Anthropic.MessageParam,
+	apiConversationHistory: ApiMessage[],
+	allocateTs?: () => number,
+): ApiMessage {
 	const effectiveHistoryForValidation = getEffectiveApiHistory(apiConversationHistory)
 	const lastEffective = effectiveHistoryForValidation[effectiveHistoryForValidation.length - 1]
 	const historyForValidation = lastEffective?.role === "assistant" ? effectiveHistoryForValidation : []
@@ -142,7 +150,7 @@ function prepareUserMessage(message: Anthropic.MessageParam, apiConversationHist
 	return {
 		...validatedMessage,
 		messageId: crypto.randomUUID(),
-		ts: Date.now(),
+		ts: allocateTs ? allocateTs() : Date.now(),
 	}
 }
 

@@ -508,6 +508,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * A non-interactive say leaves `lastMessageTs` alone. It still takes
 	 * a fresh row timestamp from the allocation watermark. A partial
 	 * completion reuses its row timestamp. It allocates nothing.
+	 * The hydration path seeds the watermark from the largest restored
+	 * row ts. A resumed task then allocates after every restored row.
+	 * An API user turn takes its ts from this allocator. The chat row
+	 * and its API turn then share one boundary for the rewind filter.
 	 */
 	private lastAllocatedTs?: number
 	private nextMessageTs(): number {
@@ -1493,6 +1497,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				api: source.api,
 				apiConfiguration: source.apiConfiguration,
 				apiConversationHistory: this.apiConversationHistory,
+				allocateTs: () => this.nextMessageTs(),
 			}),
 		)
 
@@ -1647,7 +1652,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const lastEffective = effectiveHistoryForValidation[effectiveHistoryForValidation.length - 1]
 		const historyForValidation = lastEffective?.role === "assistant" ? effectiveHistoryForValidation : []
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
-		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
+		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: this.nextMessageTs() }
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
 
 		const saved = await this.saveApiConversationHistory()
@@ -1779,6 +1784,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
+		// Seed the allocation watermark from the largest restored row ts.
+		// A resumed task then allocates after every restored row. Keep any
+		// higher value that this instance already owns.
+		for (const message of this.clineMessages) {
+			if (
+				typeof message.ts === "number" &&
+				(this.lastAllocatedTs === undefined || message.ts > this.lastAllocatedTs)
+			) {
+				this.lastAllocatedTs = message.ts
+			}
+		}
 		restoreTodoListForTask(this)
 	}
 

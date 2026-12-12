@@ -7,14 +7,17 @@
 \* MCNext bounds the trace. It does not add a production guard.
 \* MCInit keeps the fresh start. The resumed start needs the floor seed.
 \* Each override replaces one guard or effect from AskTsIdentity.
-\* The clock domain lives in the core module. It is small and fixed.
+\* The clock domain lives here. The core spec holds no finite values.
 \* FloorUnion is the base set of floors. Fresh means no restored rows.
 \* Sabotage configs set FloorDomain to one value or one stale set.
 \* Zero marks a fresh task. A value in Clocks marks a resumed task.
+\* Rewind configs check the edit boundary. Fixed holds. Old fails.
 
 EXTENDS AskTsIdentity
 
 CONSTANTS MaxAllocs
+
+SmallClocks == {1, 2, 3}
 
 FreshFloor == {0}
 ResumedFloor == Clocks
@@ -36,5 +39,8 @@ UnguardedSupersedeTs == now
 
 \* NoSeed: a resumed task forgets the restored floor.
 NoFloorSeed(f) == 0
+
+\* OldBoundary: the boundary keeps the raw-tick turn too.
+OldRewindBoundary(chatTs, apiTs) == apiTs <= chatTs
 
 ====
