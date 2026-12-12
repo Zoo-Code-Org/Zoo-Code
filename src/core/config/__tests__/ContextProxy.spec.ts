@@ -8,6 +8,7 @@ import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 
 import { logger } from "../../../utils/logging"
+import { subagents } from "../../subagents/manager"
 import { ContextProxy, SettingsWriteError } from "../ContextProxy"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
@@ -265,6 +266,23 @@ describe("ContextProxy", () => {
 	})
 
 	describe("setValues", () => {
+		it("applies only settled subagent settings and cancels the window on reset", async () => {
+			const configure = vi.spyOn(subagents, "configure")
+			try {
+				mockGlobalState.get.mockImplementation((key: string) =>
+					key === "subagentMaxConcurrency" ? 2 : undefined,
+				)
+				mockGlobalState.update.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("limit"))
+				await expect(
+					proxy.setValues({ experiments: { subagents: true }, subagentMaxConcurrency: 1 }),
+				).rejects.toThrow()
+				expect(configure).toHaveBeenCalledExactlyOnceWith(true, 2)
+				await proxy.resetAllState()
+				expect(configure).toHaveBeenCalledWith(false)
+			} finally {
+				configure.mockRestore()
+			}
+		})
 		it("should process multiple values correctly", async () => {
 			// Spy on setValue
 			const setValueSpy = vi.spyOn(proxy, "setValue")

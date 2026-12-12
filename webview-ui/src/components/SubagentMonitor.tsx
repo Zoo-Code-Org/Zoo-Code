@@ -110,7 +110,7 @@ const Answer = memo(function Answer({ text }: { text: string }) {
 
 function Detail({ agent, now }: { agent: Agent; now: number }) {
 	const container = useRef<HTMLDivElement>(null)
-	const [follow, setFollow] = useState(agent.state === "running")
+	const [follow, setFollow] = useState(agent.state === "running" || agent.state === "queued")
 	const live = active(agent)
 	const stoppable = agent.state === "running" || agent.state === "queued"
 	useLayoutEffect(() => {

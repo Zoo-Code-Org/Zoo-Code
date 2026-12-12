@@ -7,7 +7,10 @@ import type { ApiHandler } from "../../api"
 import { NativeToolCallParser } from "../assistant-message/NativeToolCallParser"
 import { operationSchema, workspaceTools, type Operation } from "./workspace"
 
+type Message = Parameters<ApiHandler["createMessage"]>[1][number]
 interface Options {
+	prepareAssistant?: (message: Message) => Message
+	cumulativeOutput?: boolean
 	id: string
 	signal: AbortSignal
 	api: Pick<ApiHandler, "createMessage">
@@ -94,6 +97,7 @@ async function collectResponse(
 				}
 				break
 			case "tool_call":
+				if (chunk.arguments.length > 4096) throw new Error("Invalid tool stream.")
 				calls.set(chunk.id, { name: chunk.name, args: chunk.arguments })
 				break
 			case "tool_call_partial":
@@ -167,12 +171,36 @@ export async function runAgent(options: Options) {
 
 		// Do not append partial messages or perform file operations until the entire turn validates.
 		let response
+		const usage: ApiStreamUsageChunk = { type: "usage", inputTokens: 0, outputTokens: 0 }
 		try {
-			response = await collectResponse(open, options, (chunk) => {
-				charge(chunk)
-				tokens += chunk.inputTokens + chunk.outputTokens
-				report({ tokens })
-			})
+			try {
+				response = await collectResponse(open, options, (chunk) => {
+					usage.inputTokens += chunk.inputTokens
+					if (options.cumulativeOutput) usage.outputTokens = chunk.outputTokens || usage.outputTokens
+					else usage.outputTokens += chunk.outputTokens
+					for (const key of [
+						"cacheWriteTokens",
+						"cacheReadTokens",
+						"cacheWrite1hTokens",
+						"cacheWrite12hTokens",
+					] as const) {
+						if (chunk[key] !== undefined) usage[key] = (usage[key] ?? 0) + chunk[key]
+					}
+					if (chunk.totalCost !== undefined) usage.totalCost = chunk.totalCost
+					report({ tokens: tokens + usage.inputTokens + usage.outputTokens })
+				})
+			} finally {
+				// A final cost-only event supersedes the estimate for the whole request.
+				tokens += usage.inputTokens + usage.outputTokens
+				if (
+					usage.totalCost !== undefined ||
+					usage.inputTokens ||
+					usage.outputTokens ||
+					usage.cacheWriteTokens ||
+					usage.cacheReadTokens
+				)
+					charge(usage)
+			}
 		} catch (error) {
 			signal.throwIfAborted()
 			if (!(error instanceof RetryableResponse) || !options.canRetry?.() || summary || retries >= 2) throw error
@@ -210,10 +238,11 @@ export async function runAgent(options: Options) {
 				is_error: failed,
 			})
 		}
-		messages.push(
-			{ role: "assistant", content: text ? [{ type: "text", text }, ...requests] : requests },
-			{ role: "user", content: results },
-		)
+		const assistant: Message = {
+			role: "assistant",
+			content: text ? [{ type: "text", text }, ...requests] : requests,
+		}
+		messages.push(options.prepareAssistant?.(assistant) ?? assistant, { role: "user", content: results })
 	}
 	throw new Error("The subagent reached its request limit.")
 }

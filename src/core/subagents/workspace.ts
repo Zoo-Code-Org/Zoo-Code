@@ -1,3 +1,4 @@
+import { getErrorCode } from "../../utils/errorCode"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { constants } from "node:fs"
@@ -46,7 +47,7 @@ export async function inspectWorkspace(
 	cwd: string,
 	operation: Operation,
 	input: unknown,
-	allowed: (file: string) => boolean,
+	allowed: (file: string, root: string) => boolean,
 	signal: AbortSignal,
 ) {
 	const { path: requested, offset: line, query } = inputSchema.parse(input)
@@ -59,58 +60,69 @@ export async function inspectWorkspace(
 	}
 	const check = async (file: string) => {
 		signal.throwIfAborted()
-		if (!contained(file) || !allowed(file)) return false
+		if (!contained(file) || !allowed(file, root)) return false
 		const real = await fs.realpath(file)
-		return real === file && contained(real) && allowed(real)
+		return real === file && contained(real) && allowed(real, root)
 	}
 	const target = path.resolve(root, requested)
 	if (!(await check(target))) throw new Error("Access denied.")
+	let incomplete = false
+	const notice = "\n[Scan incomplete. Some file content exceeds the read limit.]"
 	const read = async (file: string) => {
 		if (!(await fs.stat(file)).isFile()) return ""
 		const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
 		try {
 			signal.throwIfAborted()
-			if (!(await check(file)) || !(await handle.stat()).isFile()) throw new Error("Access denied.")
+			const stat = await handle.stat()
+			if (!(await check(file)) || !stat.isFile()) throw new Error("Access denied.")
 			const buffer = Buffer.alloc(256 * 1024)
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+			if (bytesRead < stat.size) incomplete = true
 			const bytes = buffer.subarray(0, bytesRead)
 			return bytes.includes(0) ? "" : bytes.toString("utf8")
 		} finally {
 			await handle.close()
 		}
 	}
-	if (operation === "read_file")
-		return (await read(target))
-			.split("\n")
-			.slice(offset - 1, offset + 199)
-			.join("\n")
-			.slice(0, 8000)
+	if (operation === "read_file") {
+		const lines = (await read(target)).split("\n")
+		const result = lines.slice(offset - 1, offset + 199).join("\n")
+		return incomplete || result.length > 8000 ? result.slice(0, 7800) + notice : result
+	}
 	if (operation === "search_files" && !query) throw new Error("Supply a search query.")
 	const directories = [target]
 	let output = ""
 	let remaining = 500
 	while (directories.length) {
 		const directory = directories.shift()!
-		if (!(await check(directory))) continue
-		for await (const entry of await fs.opendir(directory)) {
-			signal.throwIfAborted()
-			if (--remaining < 0 || output.length >= 7800)
-				return output.slice(0, 7800) + "\n[Limit reached. Narrow the path.]"
-			if (entry.isSymbolicLink()) continue
-			const absolute = path.join(directory, entry.name)
-			if (!(await check(absolute))) continue
-			const relative = path.relative(root, absolute)
-			if (operation === "list_files") output += relative + (entry.isDirectory() ? "/" : "") + "\n"
-			else if (entry.isDirectory()) {
-				if (entry.name !== "node_modules") directories.push(absolute)
-			} else if (entry.isFile() && query) {
-				const lines = (await read(absolute)).split("\n")
-				for (let i = 0; i < lines.length && output.length < 7800; i++) {
-					if (lines[i].includes(query))
-						output += relative + ":" + (i + 1) + ":" + lines[i].slice(0, 300) + "\n"
+		try {
+			if (!(await check(directory))) continue
+			for await (const entry of await fs.opendir(directory)) {
+				signal.throwIfAborted()
+				if (--remaining < 0 || output.length >= 7800)
+					return output.slice(0, 7800) + "\n[Limit reached. Narrow the path.]"
+				if (entry.isSymbolicLink()) continue
+				const absolute = path.join(directory, entry.name)
+				try {
+					if (!(await check(absolute))) continue
+					const relative = path.relative(root, absolute)
+					if (operation === "list_files") output += relative + (entry.isDirectory() ? "/" : "") + "\n"
+					else if (entry.isDirectory()) {
+						if (entry.name !== "node_modules") directories.push(absolute)
+					} else if (entry.isFile() && query) {
+						const lines = (await read(absolute)).split("\n")
+						for (let i = 0; i < lines.length && output.length < 7800; i++) {
+							if (lines[i].includes(query))
+								output += relative + ":" + (i + 1) + ":" + lines[i].slice(0, 300) + "\n"
+						}
+					}
+				} catch (error) {
+					if (getErrorCode(error) !== "ENOENT") throw error
 				}
 			}
+		} catch (error) {
+			if (directory === target || getErrorCode(error) !== "ENOENT") throw error
 		}
 	}
-	return output.slice(0, 8000)
+	return output.slice(0, 7800) + (incomplete ? notice : "")
 }

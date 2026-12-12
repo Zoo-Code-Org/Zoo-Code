@@ -7,6 +7,7 @@ export {
 } from "./apiMessages"
 export {
 	readTaskMessages,
+	saveSubagentResult,
 	saveTaskMessages,
 	TaskMessagesReadError,
 	type TaskMessagesReadErrorKind,

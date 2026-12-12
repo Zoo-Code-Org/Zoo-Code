@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { clineMessageSchema, type ClineMessage, type FinishedSubagent } from "@roo-code/types"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
-import { readTaskMessages, saveTaskMessages } from "../../task-persistence/taskMessages"
+import { readTaskMessages, saveSubagentResult, saveTaskMessages } from "../../task-persistence/taskMessages"
 import { SubagentManager } from "../manager"
 import { readFinishedSubagents } from "../history"
 
@@ -44,15 +44,41 @@ function exchange(name: string, content: string, asBlocks = false): ApiMessage[]
 }
 
 describe("finished subagents", () => {
-	it("keeps results on completion and restores them read-only from the saved task after restart", async () => {
+	it("forgets deleted approvals and rebinds retained runs to the restored messages", async () => {
+		const manager = new SubagentManager()
 		const owner = { taskId: "parent" }
+		manager.configure(true, 2)
+		const keep = { ...approval(), messageId: "keep" }
+		const worker = (signal: AbortSignal) =>
+			new Promise<string>((resolve) => signal.addEventListener("abort", () => resolve("late")))
+		const done = manager.spawn(owner, "done", "done", async () => "answer", approval())
+		await manager.wait(owner, [done], "all", 500)
+		const removed = manager.spawn(owner, "removed", "removed", worker, approval())
+		const retained = manager.spawn(owner, "keep", "keep", worker, keep)
+		const queued = manager.spawn(owner, "queued", "queued", worker, approval())
+		const waiting = manager.wait(owner, [removed, queued], "all", 500)
+		const copy = structuredClone(keep)
+		manager.restore(owner, [copy], [])
+		await waiting
+		expect(manager.pendingIds(owner)).toEqual([retained])
+		expect(manager.snapshots(owner).map((agent) => agent.id)).toEqual([retained])
+		manager.stop(retained, owner)
+		await manager.wait(owner, [retained], "all", 500)
+		expect(copy.subagentResult?.state).toBe("cancelled")
+		expect(keep.subagentResult).toBeUndefined()
+	})
+	it("keeps results on completion and restores them read-only from the saved task after restart", async () => {
 		const globalStoragePath = await mkdtemp(join(tmpdir(), "zoo-subagents-"))
-		const location = { ...owner, globalStoragePath }
+		const location = { taskId: "parent", globalStoragePath }
+		const owner = {
+			taskId: location.taskId,
+			persistSubagentResult: (approval: ClineMessage) => saveSubagentResult(location, approval),
+		}
 		const manager = new SubagentManager()
 		try {
 			manager.configure(true, 2)
 			const messages = [approval(), approval()]
-			await saveTaskMessages({ ...location, messages: structuredClone(messages) })
+			await saveTaskMessages({ ...location, messages })
 			const first = manager.spawn(owner, "a", "Review", async () => "final answer", messages[0])
 			const second = manager.spawn(
 				owner,
@@ -66,7 +92,7 @@ describe("finished subagents", () => {
 			)
 			const { agents } = await manager.wait(owner, [first, second], "all", 1000)
 			expect(manager.snapshots(owner)).toEqual(agents)
-			await saveTaskMessages({ ...location, messages: structuredClone(messages), merge: true })
+			expect((await readTaskMessages(location)).map((message) => message.subagentResult)).toEqual(agents)
 			manager.release(owner)
 			expect(manager.snapshots(owner)).toEqual(agents)
 			expect(manager.snapshots()).toEqual([])
@@ -79,6 +105,9 @@ describe("finished subagents", () => {
 			expect(restored.status(reopened)).toEqual([])
 			expect(() => restored.stop(first, reopened)).toThrow("Unknown subagent ID")
 			expect(restored.snapshots({ taskId: "other" })).toEqual([])
+			await saveTaskMessages({ ...location, messages: saved.slice(0, 1) })
+			await saveSubagentResult(location, saved[1])
+			expect(await readTaskMessages(location)).toHaveLength(1)
 			restored.restore(reopened, saved.slice(0, 1), [])
 			expect(restored.snapshots(reopened)).toEqual([agents[0]])
 		} finally {

@@ -55,7 +55,7 @@ function setup(apiProvider: string = providerIdentifiers.openai) {
 		if (!("id" in result)) throw new Error("Missing run ID")
 		return result.id
 	}
-	return { task, settings, policy, createMessage, dispose, budget, start, approval }
+	return { task, settings, policy, provider, createMessage, dispose, budget, start, approval }
 }
 
 afterEach(() => {
@@ -90,28 +90,90 @@ describe("subagent tool dispatch", () => {
 		},
 	)
 
-	it.each(["public", "private"])("checks the ignore policy before returning %s file content", async (name) => {
-		const { task, policy, createMessage, start } = setup()
-		const directory = await realpath(await mkdtemp(join(tmpdir(), "agent-dispatch-")))
-		try {
-			Object.assign(task, { cwd: directory })
-			await writeFile(join(directory, name), "sample content")
-			createMessage
-				.mockReturnValueOnce(
-					asyncStreamFrom([
-						{ type: "tool_call", id: "read", name: "read_file", arguments: JSON.stringify({ path: name }) },
-					]),
-				)
-				.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
-			const id = await start()
-			await dispatchSubagent(task, "wait_agent", { ids: [id], mode: "all" }, "wait", policy)
-			const history = createMessage.mock.calls[1][1]
-			expect(history[2].content).toMatchObject([{ type: "tool_result", is_error: name === "private" }])
-			expect(JSON.stringify(history).includes("sample content")).toBe(name === "public")
-		} finally {
-			await rm(directory, { recursive: true, force: true })
-		}
+	it("uses the final Anthropic cost and cumulative output once", async () => {
+		const { task, createMessage, budget, start, policy } = setup(providerIdentifiers.anthropic)
+		createMessage.mockReturnValueOnce(
+			asyncStreamFrom([
+				{ type: "usage", inputTokens: 10, outputTokens: 1 },
+				{ type: "usage", inputTokens: 0, outputTokens: 6 },
+				{ type: "usage", inputTokens: 0, outputTokens: 0, totalCost: 0.25 },
+				{ type: "text", text: "done" },
+			]),
+		)
+		const id = await start()
+		await dispatchSubagent(task, "wait_agent", { ids: [id] }, "wait", policy)
+		expect(budget.addAgentCost).toHaveBeenCalledExactlyOnceWith(0.25)
+		expect(subagents.status(task)[0].tokens).toBe(16)
 	})
+
+	it("passes the Gemini signature to the next request only", async () => {
+		const { task, createMessage, start, policy, approval } = setup(providerIdentifiers.gemini)
+		build.mockReturnValueOnce({ createMessage, getThoughtSignature: () => "signature" })
+		createMessage
+			.mockReturnValueOnce(
+				asyncStreamFrom([
+					{ type: "tool_call", id: "read", name: "read_file", arguments: '{"path":"private"}' },
+				]),
+			)
+			.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
+		const id = await start()
+		await dispatchSubagent(task, "wait_agent", { ids: [id] }, "wait", policy)
+		expect(createMessage.mock.calls[1][1][1].content).toContainEqual({
+			type: "thoughtSignature",
+			thoughtSignature: "signature",
+		})
+		expect(JSON.stringify(approval)).not.toContain("signature")
+	})
+
+	it("releases capacity when preparation never resolves", async () => {
+		const { task, provider, start, createMessage, policy } = setup()
+		vi.spyOn(provider, "getState").mockImplementationOnce(() => new Promise(() => {}))
+		createMessage.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
+		const first = await start()
+		const second = await start("second")
+		await dispatchSubagent(task, "stop_agent", { id: first }, "stop", policy)
+		expect(
+			await dispatchSubagent(task, "wait_agent", { ids: [first, second], timeout_ms: 500 }, "wait", policy),
+		).toMatchObject({ agents: [{ state: "cancelled" }, { state: "succeeded" }] })
+	})
+
+	it.each(["public", "private", "revoked"])(
+		"checks the ignore policy before returning %s file content",
+		async (name) => {
+			const { task, policy, createMessage, start, provider } = setup()
+			if (name === "revoked")
+				vi.spyOn(provider, "getState")
+					.mockResolvedValueOnce({ requestDelaySeconds: 0 })
+					.mockImplementation(async () => {
+						Object.assign(task, { taskMode: "orchestrator" })
+						return { requestDelaySeconds: 0 }
+					})
+			const directory = await realpath(await mkdtemp(join(tmpdir(), "agent-dispatch-")))
+			try {
+				Object.assign(task, { cwd: directory })
+				await writeFile(join(directory, name), "sample content")
+				createMessage
+					.mockReturnValueOnce(
+						asyncStreamFrom([
+							{
+								type: "tool_call",
+								id: "read",
+								name: "read_file",
+								arguments: JSON.stringify({ path: name }),
+							},
+						]),
+					)
+					.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
+				const id = await start()
+				await dispatchSubagent(task, "wait_agent", { ids: [id], mode: "all" }, "wait", policy)
+				const history = createMessage.mock.calls[1][1]
+				expect(history[2].content).toMatchObject([{ type: "tool_result", is_error: name !== "public" }])
+				expect(JSON.stringify(history).includes("sample content")).toBe(name === "public")
+			} finally {
+				await rm(directory, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it("withholds file tools without read approval and lets the parent stop the run", async () => {
 		const { task, settings, createMessage, policy, start } = setup()

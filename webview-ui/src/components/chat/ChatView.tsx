@@ -1,3 +1,4 @@
+import { SubagentShortcut } from "./SubagentChat"
 import React, {
 	forwardRef,
 	useCallback,
@@ -1963,13 +1964,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					/>
 				</div>
 			)}
-			{experiments?.subagents && (
-				<button
-					className="mx-4 mb-1 self-start text-vscode-textLink-foreground hover:underline"
-					onClick={() => vscode.postMessage({ type: "showSubagents" })}>
-					{t("settings:experimental.SUBAGENTS.show")}
-				</button>
-			)}
+			<SubagentShortcut enabled={experiments?.subagents} />
 			<ChatTextArea
 				ref={textAreaRef}
 				inputValue={inputValue}

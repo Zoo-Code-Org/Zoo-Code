@@ -851,8 +851,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 			}
 
-			// Check for identical consecutive tool calls.
-			if (!block.partial) {
+			// Identical waits and status queries can observe new progress.
+			if (!block.partial && block.name !== "wait_agent" && block.name !== "get_agent_status") {
 				// Use the detector to check for repetition, passing the ToolUse
 				// block directly.
 				const repetitionCheck = cline.toolRepetitionDetector.check(block)
@@ -1088,6 +1088,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 							)
 							pushToolResult(JSON.stringify(result))
 						} catch (error) {
+							cline.didToolFailInCurrentTurn = true
+							cline.recordToolError(block.name)
 							await handleError(
 								block.name,
 								error instanceof Error ? error : new Error("Subagent request failed."),

@@ -2,7 +2,7 @@ import * as path from "path"
 
 import type { ClineMessage } from "@roo-code/types"
 
-import { safeWriteJson, type SafeWriteJsonTraceStage } from "../../utils/safeWriteJson"
+import { SKIP_JSON_WRITE, safeWriteJson, type SafeWriteJsonTraceStage } from "../../utils/safeWriteJson"
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { getTaskDirectoryPath } from "../../utils/storage"
 import { ensureMessageIdentifiers, mergeClineMessageSnapshots } from "./mergeMessageSnapshots"
@@ -73,6 +73,28 @@ export async function readTaskMessages({
 	}
 
 	return parsedData
+}
+
+// A worker may finish while the parent is idle or rewinding. Patch only the
+// original approval under the same lock as normal message saves.
+export async function saveSubagentResult(
+	{ taskId, globalStoragePath }: ReadTaskMessagesOptions,
+	approval: ClineMessage,
+) {
+	const { messageId, subagentResult, ts } = approval
+	if (!messageId || !subagentResult || subagentResult.parent !== taskId) return
+	const directory = await getTaskDirectoryPath(globalStoragePath, taskId)
+	await safeWriteJson(path.join(directory, GlobalFileNames.uiMessages), subagentResult, {
+		merge: (existing) => {
+			if (!Array.isArray(existing)) return SKIP_JSON_WRITE
+			const message = existing.find(
+				(item: ClineMessage) => item?.messageId === messageId && item.ts === ts && item.ask === "tool",
+			)
+			if (!message) return SKIP_JSON_WRITE
+			message.subagentResult = subagentResult
+			return existing
+		},
+	})
 }
 
 export type SaveTaskMessagesOptions = {

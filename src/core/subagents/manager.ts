@@ -10,7 +10,7 @@ import type { ApiMessage } from "../task-persistence/apiMessages"
 import { readFinishedSubagents } from "./history"
 
 type State = SubagentSnapshot["state"]
-type Owner = { readonly taskId: string }
+type Owner = { readonly taskId: string; persistSubagentResult?: (approval: ClineMessage) => Promise<void> }
 export type SubagentWorker = (
 	signal: AbortSignal,
 	report: (change: Partial<Pick<SubagentSnapshot, "activity" | "output" | "tokens" | "phase" | "request">>) => void,
@@ -23,6 +23,7 @@ interface Run {
 	controller: AbortController
 	worker?: SubagentWorker
 	approval?: ClineMessage
+	saving?: Promise<void>
 }
 
 export function nextAgentState(state: State, event: "start" | "stop" | "success" | "failure"): State {
@@ -63,6 +64,18 @@ export class SubagentManager {
 	}
 
 	restore(owner: Owner, messages: ClineMessage[], apiHistory: ApiMessage[]) {
+		const approvals = new Set(messages)
+		const byId = new Map(messages.filter((m) => m.messageId).map((m) => [m.messageId, m]))
+		for (const [id, run] of this.runs) {
+			if (run.owner !== owner || !run.approval || approvals.has(run.approval)) continue
+			const retained = run.approval.messageId && byId.get(run.approval.messageId)
+			if (retained) {
+				run.approval = retained
+				continue
+			}
+			this.cancel(run)
+			this.runs.delete(id)
+		}
 		this.history.set(owner, readFinishedSubagents(owner.taskId, messages, apiHistory))
 		this.notify()
 	}
@@ -86,9 +99,24 @@ export class SubagentManager {
 		const state = snapshot.state === "stopping" ? "cancelled" : snapshot.state
 		if (state === "running" || state === "queued") return
 		const result = { ...snapshot, state, ended: snapshot.ended ?? Date.now() } satisfies FinishedSubagent
-		// The parent persists this message before completion. Rewinding past the
-		// approval also removes its result, without a separate history file.
-		if (approval) approval.subagentResult = result
+		if (approval) {
+			approval.subagentResult = result
+			if (owner.persistSubagentResult) {
+				const saving = owner
+					.persistSubagentResult(approval)
+					.catch(() => {
+						// Keep the in-memory result for the next normal parent save.
+						console.error("Failed to persist a subagent result for task", owner.taskId)
+					})
+					.finally(() => {
+						if (run.saving === saving) {
+							delete run.saving
+							this.notify()
+						}
+					})
+				run.saving = saving
+			}
+		}
 		const history = this.history.get(owner) ?? new Map<string, FinishedSubagent>()
 		history.set(result.id, result)
 		this.history.set(owner, history)
@@ -156,7 +184,7 @@ export class SubagentManager {
 		} finally {
 			clearTimeout(timer)
 			snapshot.ended = Date.now()
-			if (this.runs.has(snapshot.id)) this.recordResult(run)
+			if (this.runs.has(snapshot.id) && snapshot.state !== "cancelled") this.recordResult(run)
 			this.active--
 			this.pump()
 		}
@@ -218,7 +246,8 @@ export class SubagentManager {
 
 	async wait(owner: Owner, ids: string[], mode: "any" | "all", timeout: number) {
 		const runs = this.select(owner, ids)
-		const settled = () => runs[mode === "any" ? "some" : "every"]((run) => run.snapshot.ended !== undefined)
+		const settled = () =>
+			runs[mode === "any" ? "some" : "every"]((run) => run.snapshot.ended !== undefined && !run.saving)
 		if (!settled())
 			await new Promise<void>((resolve) => {
 				const finish = () => {

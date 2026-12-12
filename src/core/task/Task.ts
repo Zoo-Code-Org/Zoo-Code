@@ -127,6 +127,7 @@ import {
 	readApiMessages,
 	saveApiMessages,
 	readTaskMessages,
+	saveSubagentResult,
 	saveTaskMessages,
 	taskMetadata,
 } from "../task-persistence"
@@ -1736,6 +1737,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	// Cline Messages
+
+	public async persistSubagentResult(approval: ClineMessage) {
+		if (!this.clineMessages.includes(approval)) return
+		await saveSubagentResult({ taskId: this.taskId, globalStoragePath: this.globalStoragePath }, approval)
+	}
 
 	private async getSavedClineMessages(): Promise<ClineMessage[]> {
 		return readTaskMessages({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })

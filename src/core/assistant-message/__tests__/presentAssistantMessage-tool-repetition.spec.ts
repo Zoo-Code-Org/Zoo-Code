@@ -226,6 +226,40 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 		mockTask.assistantMessageContent = blocks
 	}
 
+	it.each(["wait_agent", "get_agent_status"] as const)(
+		"lets %s poll repeatedly and records a dispatch failure",
+		async (name) => {
+			const spy = vi.spyOn(detector, "check")
+			for (let i = 0; i < 4; i++) {
+				startNextTurn([
+					{ type: "tool_use", id: "poll" + i, name, params: {}, nativeArgs: { ids: [] }, partial: false },
+				])
+				await present()
+			}
+			expect(spy).not.toHaveBeenCalled()
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith(name)
+		},
+	)
+
+	it.each(["partial", "denied"] as const)("does not dispatch a %s spawn", async (state) => {
+		const ask = vi.fn().mockResolvedValue({ response: "noButtonClicked" })
+		mockTask.ask = ask
+		startNextTurn([
+			{
+				type: "tool_use",
+				id: "start",
+				name: "spawn_agent",
+				nativeArgs: { message: "inspect" },
+				params: {},
+				partial: state === "partial",
+			},
+		])
+		await present()
+		expect(ask).toHaveBeenCalledTimes(state === "partial" ? 0 : 1)
+		expect(mockTask.recordToolError).not.toHaveBeenCalled()
+	})
+
 	it("should execute the tool normally on the first call", async () => {
 		const toolCallId = "tool_call_allow"
 		const block = makeReadFileBlock(toolCallId)

@@ -1221,6 +1221,28 @@ describe("SettingsView - Experimental Settings", () => {
 		vi.clearAllMocks()
 	})
 
+	it("keeps a rejected concurrency edit available for retry", () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="experimental" />, {
+			state: { experiments: { ...experimentDefault, subagents: true }, subagentMaxConcurrency: 3 },
+		})
+		const select = screen.getByRole("combobox", { name: "settings:experimental.SUBAGENTS.limit" })
+		fireEvent.change(select, { target: { value: "5" } })
+		const save = screen.getByTestId("save-button")
+		fireEvent.click(save)
+		const request = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.find(([message]) => message.type === "updateSettings")?.[0]
+		expect(request?.requestId).toBeTruthy()
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: { type: "settingsSaveResult", requestId: request?.requestId, success: false },
+			}),
+		)
+		expect(select).toHaveValue("5")
+		expect(save).not.toBeDisabled()
+	})
+
 	it.each([true, false])("buffers subagent edits until save (initial state %s)", (enabled) => {
 		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="experimental" />, {
 			state: { experiments: { ...experimentDefault, subagents: enabled }, subagentMaxConcurrency: 3 },

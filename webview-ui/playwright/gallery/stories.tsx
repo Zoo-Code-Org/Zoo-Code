@@ -12,6 +12,22 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"subagent-chat": async () => {
+		const [{ AppProviders }, { SubagentCard, SubagentShortcut }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/SubagentChat"),
+		])
+		return (
+			<AppProviders>
+				<div
+					data-testid="subagent-chat"
+					className="flex flex-col gap-6 bg-vscode-editor-background p-4 text-vscode-foreground">
+					<SubagentCard content="Trace the request from the router to the storage layer." />
+					<SubagentShortcut enabled />
+				</div>
+			</AppProviders>
+		)
+	},
 	"subagent-monitor": async () => {
 		const { SubagentMonitor } = await import("@/components/SubagentMonitor")
 		return <SubagentMonitor />

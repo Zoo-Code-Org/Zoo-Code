@@ -33,7 +33,13 @@ function options(chunks: ApiStreamChunk[]) {
 
 describe("subagent research", () => {
 	it.each(subagentTools)("gates %s at execution and parses native arguments", (name) => {
-		expect(() => validateToolUse(name, "code", [], {}, undefined, {})).toThrow()
+		const disabled: Record<string, boolean>[] = [{}, { subagents: false }, { subagents: false, customTools: true }]
+		for (const flags of disabled) {
+			expect(() => validateToolUse(name, "code", [], {}, undefined, flags)).toThrow()
+		}
+		expect(() =>
+			validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true, customTools: true }),
+		).toThrow()
 		expect(() => validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true })).toThrow()
 		expect(() => validateToolUse(name, "code", [], {}, undefined, { subagents: true })).not.toThrow()
 		expect(() => validateToolUse(name, "code", [], { [name]: false }, undefined, { subagents: true })).toThrow()
@@ -106,6 +112,56 @@ describe("subagent research", () => {
 		expect(result.length).toBeLessThanOrEqual(12000)
 		expect(request.reserve).toHaveBeenCalledTimes(12)
 		expect(request.inspect).toHaveBeenCalledTimes(11)
+	})
+
+	it("rejects oversized complete arguments before inspecting files", async () => {
+		const request = options([
+			{ type: "tool_call", id: "large", name: "read_file", arguments: '{"path":"file"}' + " ".repeat(4096) },
+		])
+		await expect(runAgent(request)).rejects.toThrow("Invalid tool stream")
+		expect(request.inspect).not.toHaveBeenCalled()
+	})
+
+	it("retains other results when an entry disappears during inspection", async () => {
+		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-")))
+		try {
+			const gone = path.join(root, "gone")
+			await fs.writeFile(gone, "gone")
+			await fs.writeFile(path.join(root, "keep"), "keep")
+			const realpath = fs.realpath
+			const spy = vi.spyOn(fs, "realpath").mockImplementation(async (file) => {
+				if (file === gone) await fs.unlink(gone)
+				return realpath(file)
+			})
+			try {
+				await expect(
+					inspectWorkspace(root, "list_files", { path: "." }, () => true, new AbortController().signal),
+				).resolves.toBe("keep\n")
+				await expect(
+					inspectWorkspace(root, "list_files", { path: "missing" }, () => true, new AbortController().signal),
+				).rejects.toThrow()
+			} finally {
+				spy.mockRestore()
+			}
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it("reports incomplete reads and searches beyond the scan limit", async () => {
+		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "agent-")))
+		try {
+			await fs.writeFile(path.join(root, "large"), "line\n".repeat(60000) + "needle")
+			const signal = new AbortController().signal
+			expect(
+				await inspectWorkspace(root, "read_file", { path: "large", offset: 60001 }, () => true, signal),
+			).toContain("Scan incomplete")
+			expect(
+				await inspectWorkspace(root, "search_files", { path: ".", query: "needle" }, () => true, signal),
+			).toContain("Scan incomplete")
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
 	})
 
 	it("streams a split read call and does not publish reasoning", async () => {

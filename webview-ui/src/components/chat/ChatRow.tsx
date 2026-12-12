@@ -1,3 +1,4 @@
+import { SubagentCard } from "./SubagentChat"
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSize } from "react-use"
 import { Trans } from "react-i18next"
@@ -896,20 +897,7 @@ export const ChatRowContent = ({
 					</>
 				)
 			case "spawnAgent":
-				return (
-					<div className="flex flex-col gap-2">
-						<div className="flex items-center gap-2 font-semibold">
-							<Split className="size-4" />
-							{t("settings:experimental.SUBAGENTS.name")}
-						</div>
-						<div className="whitespace-pre-wrap break-words">{tool.content}</div>
-						<button
-							className="self-start text-vscode-textLink-foreground hover:underline"
-							onClick={() => vscode.postMessage({ type: "showSubagents" })}>
-							{t("settings:experimental.SUBAGENTS.show")}
-						</button>
-					</div>
-				)
+				return <SubagentCard content={tool.content} />
 			case "newTask":
 				const childTaskId = getLinkedChildTaskId(message, clineMessages, currentTaskItem?.childIds ?? [])
 

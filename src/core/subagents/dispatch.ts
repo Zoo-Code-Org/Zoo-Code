@@ -1,3 +1,5 @@
+import { detachOnAbort } from "../../api/providers/utils/abort-signal"
+import { prepareApiConversationMessage } from "../task/apiConversationHistory"
 import * as vscode from "vscode"
 import { z } from "zod"
 import { type ClineMessage, getApiProtocol, getModelId, isRetiredProvider } from "@roo-code/types"
@@ -74,26 +76,30 @@ export async function dispatchSubagent(
 			)
 			subagents.configure(true, context.getGlobalState("subagentMaxConcurrency"))
 			const worker: SubagentWorker = async (signal, report, id) => {
-				const state = await provider.getState({ includeTaskHistory: false })
+				const state = await detachOnAbort(provider.getState({ includeTaskHistory: false }), signal)
 				signal.throwIfAborted()
-				const rules = await addCustomInstructions(
-					state.customModePrompts?.[mode]?.customInstructions ??
-						getModeBySlug(mode, policy.customModes)?.customInstructions ??
-						"",
-					state.customInstructions ?? "",
-					task.cwd,
-					mode,
-					{
-						language: state.language,
-						rooIgnoreInstructions: task.rooIgnoreController?.getInstructions(),
-						settings: {
-							todoListEnabled: false,
-							newTaskRequireTodos: false,
-							enableSubfolderRules: state.enableSubfolderRules,
-							useAgentRules:
-								vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ?? true,
+				const rules = await detachOnAbort(
+					addCustomInstructions(
+						state.customModePrompts?.[mode]?.customInstructions ??
+							getModeBySlug(mode, policy.customModes)?.customInstructions ??
+							"",
+						state.customInstructions ?? "",
+						task.cwd,
+						mode,
+						{
+							language: state.language,
+							rooIgnoreInstructions: task.rooIgnoreController?.getInstructions(),
+							settings: {
+								todoListEnabled: false,
+								newTaskRequireTodos: false,
+								enableSubfolderRules: state.enableSubfolderRules,
+								useAgentRules:
+									vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ??
+									true,
+							},
 						},
-					},
+					),
+					signal,
 				)
 				signal.throwIfAborted()
 				const api = buildApiHandler(config)
@@ -109,6 +115,14 @@ export async function dispatchSubagent(
 						signal,
 						api,
 						message,
+						prepareAssistant: (message) =>
+							prepareApiConversationMessage({
+								message,
+								api,
+								apiConfiguration: config,
+								apiConversationHistory: [],
+							}),
+						cumulativeOutput: anthropic,
 						rules,
 						allowed,
 						canRetry: () => context.getGlobalState("autoApprovalEnabled") === true,
@@ -149,18 +163,36 @@ export async function dispatchSubagent(
 								).totalCost
 							task.autoApprovalHandler.addAgentCost(cost)
 						},
-						inspect: (operation, args) =>
-							inspectWorkspace(
+						inspect: async (operation, args) => {
+							const current = await detachOnAbort(
+								provider.getState({ includeTaskHistory: false }),
+								signal,
+							)
+							const activeMode = task.taskMode
+							if (
+								!isToolAllowedForMode(
+									operation,
+									activeMode,
+									current.customModes ?? [],
+									requirements,
+									undefined,
+									current.experiments,
+								)
+							)
+								throw new Error("Tool access denied.")
+							return inspectWorkspace(
 								task.cwd,
 								operation,
 								args,
-								(file) =>
+								(file, root) =>
+									task.taskMode === activeMode &&
 									canRead() &&
 									!context.getGlobalState("disabledTools")?.includes(operation) &&
 									!!task.rooIgnoreController &&
-									(file === task.cwd || task.rooIgnoreController.validateAccess(file)),
+									(file === root || task.rooIgnoreController.validateAccess(file, root)),
 								signal,
-							),
+							)
+						},
 					})
 				} finally {
 					disposeApiHandler(api)

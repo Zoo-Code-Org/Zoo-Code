@@ -80,6 +80,15 @@ describe("RooIgnoreController", () => {
 		controller = new RooIgnoreController(TEST_CWD)
 	})
 
+	it("matches rooted rules against the resolved worker workspace", async () => {
+		mockFileExists.mockResolvedValue(true)
+		mockReadFile.mockResolvedValue("/config/secrets.json")
+		await controller.initialize()
+		const root = path.resolve(TEST_CWD, "..", "real-project")
+		expect(controller.validateAccess(path.join(root, "config", "secrets.json"), root)).toBe(false)
+		expect(controller.validateAccess(path.join(root, "config", "public.json"), root)).toBe(true)
+	})
+
 	describe("initialization", () => {
 		/**
 		 * Tests the controller initialization when .rooignore exists
