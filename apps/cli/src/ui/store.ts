@@ -229,6 +229,13 @@ export const useCLIStore = create<CLIState & CLIActions>((set, get) => ({
 				return state
 			}
 
+			// A final supersedes any queued streaming update for this id: drop it so
+			// the debounce flush cannot restore stale partial text. Updates for
+			// other ids stay queued (same rule as the addMessage final path).
+			if (partial === false) {
+				pendingStreamUpdates.delete(id)
+			}
+
 			const existing = state.messages[index]
 
 			if (!existing) {
