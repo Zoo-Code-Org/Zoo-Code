@@ -6,8 +6,10 @@ import type { MarketplaceItem } from "@roo-code/types"
 
 import { MarketplaceManager } from "../MarketplaceManager"
 
-// Mock TelemetryService
-vi.mock("../../../../packages/telemetry/src/TelemetryService", () => ({
+// Mock the same package entry that MarketplaceManager imports so this also
+// works when mutation tests run the extension in a sandbox.
+vi.mock("@roo-code/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@roo-code/telemetry")>()),
 	TelemetryService: {
 		instance: {
 			captureMarketplaceItemInstalled: vi.fn(),
