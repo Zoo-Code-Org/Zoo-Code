@@ -2,7 +2,9 @@ import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 import type { HistoryItem, WebviewMessage } from "@roo-code/types"
 
-import type { Task } from "../../task/Task"
+import { Task } from "../../task/Task"
+import { checkpointRestore } from "../../checkpoints"
+import { TelemetryService } from "@roo-code/telemetry"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { ClineProvider } from "../ClineProvider"
 import { PendingEditOperationStore } from "../PendingEditOperationStore"
@@ -115,7 +117,7 @@ function createFixture() {
 	providerDouble.clearPendingEditOperation.mockImplementation((operationId, owner) =>
 		ClineProvider.prototype.clearPendingEditOperation.call(provider, operationId, owner),
 	)
-	return { task, taskDouble, provider, providerDouble, historyItem, store }
+	return { task, taskDouble, provider, providerDouble, store }
 }
 
 describe("webviewMessageHandler - checkpoint operations", () => {
@@ -172,6 +174,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			commitHash: LATEST_CHECKPOINT,
 			mode: "restore",
 			operation: "delete",
+			reloadTask: false,
 		})
 		expect(taskDouble.abortTask.mock.invocationCallOrder[0]).toBeLessThan(
 			taskDouble.checkpointRestore.mock.invocationCallOrder[0],
@@ -204,6 +207,33 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			"common:errors.message.error_deleting_message: Checkpoint commit is missing",
 		)
 	})
+
+	it.each(["save", "restart"] as const)(
+		"offers a guarded restart when %s fails after restoring the checkpoint",
+		async (failure) => {
+			const { task, taskDouble, provider, providerDouble } = fixture
+			const error = new Error("Delete could not be finalized")
+			if (failure === "save") vi.mocked(saveTaskMessages).mockRejectedValueOnce(error)
+			else providerDouble.restartTaskIfCurrent.mockRejectedValueOnce(error)
+			showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
+
+			await webviewMessageHandler(provider, {
+				type: "deleteMessageConfirm",
+				messageTs: 3,
+				restoreCheckpoint: true,
+			})
+
+			expect(taskDouble.checkpointRestore).toHaveBeenCalledOnce()
+			expect(saveTaskMessages).toHaveBeenCalledOnce()
+			expect(showWarningMessage).toHaveBeenCalledExactlyOnceWith(
+				"common:checkpoints.restart_after_restore_failure",
+				"common:checkpoints.restart",
+			)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledTimes(failure === "save" ? 1 : 2)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenLastCalledWith(task)
+			expect(providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+		},
+	)
 
 	it("failed edit clears the real pending operation without applying or saving the edit", async () => {
 		const { task, taskDouble, provider, providerDouble, store } = fixture
@@ -267,6 +297,109 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			globalStoragePath: "/test/storage",
 		})
 		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+	})
+
+	it.each([false, true])(
+		"deletes both histories by ID and reloads only when restoring (%s)",
+		async (restoreCheckpoint) => {
+			const { task, taskDouble, provider, providerDouble } = fixture
+			const earlier = { ...task.clineMessages[1], ts: 3, messageId: "earlier" }
+			task.clineMessages[1] = earlier
+			task.clineMessages[2].messageId = "selected"
+			task.apiConversationHistory[1] = {
+				...task.apiConversationHistory[1],
+				ts: 3,
+				content: "Keep this API turn",
+				messageId: "earlier",
+			}
+			task.apiConversationHistory.splice(2, 0, {
+				role: "user",
+				ts: 3,
+				content: "Selected turn",
+				messageId: "selected",
+			})
+			const keptUi = task.clineMessages.slice(0, 2)
+			const keptApi = task.apiConversationHistory.slice(0, 2)
+			taskDouble.overwriteClineMessages.mockImplementationOnce(async (messages) => {
+				task.clineMessages = messages
+			})
+			taskDouble.overwriteApiConversationHistory.mockImplementationOnce(async (messages) => {
+				task.apiConversationHistory = messages
+			})
+			const restoreFiles = vi.fn().mockResolvedValue(undefined)
+			if (!TelemetryService.hasInstance()) TelemetryService.createInstance([])
+			Object.assign(task, {
+				enableCheckpoints: true,
+				checkpointService: { restoreCheckpoint: restoreFiles },
+				providerRef: { deref: () => provider },
+				combineMessages: () => [],
+				say: Task.prototype.say,
+				addToClineMessages: async (message: Task["clineMessages"][number]) => {
+					task.clineMessages.push(message)
+				},
+			})
+			taskDouble.checkpointRestore.mockImplementationOnce((options) => checkpointRestore(task, options))
+
+			await webviewMessageHandler(provider, {
+				type: "deleteMessageConfirm",
+				messageTs: 3,
+				messageId: "selected",
+				restoreCheckpoint,
+			})
+
+			expect(taskDouble.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(keptApi)
+			expect(saveTaskMessages).toHaveBeenCalledExactlyOnceWith({
+				messages: restoreCheckpoint ? [...keptUi, expect.objectContaining({ say: "api_req_deleted" })] : keptUi,
+				taskId: task.taskId,
+				globalStoragePath: "/test/storage",
+			})
+			expect(providerDouble.cancelTask).not.toHaveBeenCalled()
+			expect(restoreFiles).toHaveBeenCalledTimes(restoreCheckpoint ? 1 : 0)
+			if (restoreCheckpoint) expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task)
+			else expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+		},
+	)
+
+	it("rejects an unknown delete ID even if another row has the same timestamp", async () => {
+		await webviewMessageHandler(fixture.provider, {
+			type: "deleteMessage",
+			value: 3,
+			messageId: "removed-message",
+		})
+		expect(fixture.providerDouble.postMessageToWebview).not.toHaveBeenCalledWith(
+			expect.objectContaining({ type: "showDeleteMessageDialog" }),
+		)
+		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+	})
+
+	it("uses the steering message ID through delete confirmation and checkpoint restore", async () => {
+		fixture.task.clineMessages[1].ts = 3
+		fixture.task.clineMessages[1].messageId = "other"
+		fixture.task.clineMessages[2].messageId = "steering"
+
+		await webviewMessageHandler(fixture.provider, {
+			type: "deleteMessage",
+			value: 3,
+			messageId: "steering",
+		})
+		expect(fixture.providerDouble.postMessageToWebview).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "showDeleteMessageDialog", messageId: "steering" }),
+		)
+
+		await webviewMessageHandler(fixture.provider, {
+			type: "deleteMessageConfirm",
+			messageTs: 3,
+			messageId: "steering",
+			restoreCheckpoint: true,
+		})
+		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledWith({
+			ts: 3,
+			messageId: "steering",
+			commitHash: LATEST_CHECKPOINT,
+			mode: "restore",
+			operation: "delete",
+			reloadTask: false,
+		})
 	})
 
 	it.each([
