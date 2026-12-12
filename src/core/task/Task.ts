@@ -5617,7 +5617,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async handleContextWindowExceededError(requestModelInfo: ModelInfo): Promise<void> {
 		const state = await this.providerRef.deref()?.getState()
-		const { profileThresholds = {} } = state ?? {}
 		// Use task-local values, not provider state, to prevent cross-task configuration leaks.
 		const mode = await this.getTaskMode()
 		const apiConfiguration = this.apiConfiguration
@@ -5640,9 +5639,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const contextWindow = this.api.getCondenseContextWindow?.() ?? modelInfo.contextWindow
 		const useAvailableInputForContextPercent = typeof this.api.getCondenseContextWindow === "function"
 
-		// Profile overrides follow the task's own provider profile: a delegated
-		// child or reopened task may condense under a different profile than the
-		// provider's current selection.
+		// The task's own provider profile, for task-scoped reporting only: a
+		// delegated child or reopened task may run under a different profile
+		// than the provider's current selection.
 		const currentProfileId = await this.getTaskProfileId(state)
 
 		// Log the context window error for debugging
@@ -5711,7 +5710,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				taskId: this.taskId,
 				// Recovery must summarize like the automatic path: same prompt and folded file context.
 				customCondensingPrompt: state?.customSupportPrompts?.CONDENSE,
-				profileThresholds,
+				// Overflow recovery must reduce the context, never decline it: a
+				// high profile threshold (for example 90%) could sit above the
+				// estimate the provider just proved wrong, and manageContext
+				// would then skip both summary and truncation, retrying with the
+				// unchanged history. An empty threshold map keeps the forced
+				// 75% reduction as the effective threshold.
+				profileThresholds: {},
 				currentProfileId,
 				metadata,
 				environmentDetails,
