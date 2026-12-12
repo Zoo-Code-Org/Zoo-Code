@@ -1,5 +1,6 @@
 import { providerIdentifiers } from "@roo-code/types"
 import React, { createContext, useCallback, useEffect, useRef, useState } from "react"
+import { applyClineMessagesDelta } from "./clineMessagesDelta"
 
 import {
 	type ProviderSettings,
@@ -218,12 +219,17 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 	if (messagesAreStale(newState, prevState.clineMessagesSeq)) {
 		rest.clineMessages = prevState.clineMessages
 		rest.clineMessagesSeq = prevState.clineMessagesSeq
+		rest.currentTaskId = prevState.currentTaskId
+		rest.currentTaskTodos = prevState.currentTaskTodos
+		rest.messageQueue = prevState.messageQueue
 	}
 	if (keepTaskIdentity) {
 		// Pushes without fresh messages cannot establish task identity. Keep the task item with
 		// the pinned ID when it describes another task; same-task item updates still apply.
 		if (newState.currentTaskId !== prevState.currentTaskId) {
 			rest.currentTaskItem = prevState.currentTaskItem
+			rest.currentTaskTodos = prevState.currentTaskTodos
+			rest.messageQueue = prevState.messageQueue
 			rest.mcpToolStatus = prevState.mcpToolStatus
 		}
 		rest.currentTaskId = prevState.currentTaskId
@@ -339,7 +345,7 @@ export const ExtensionStateContextProvider: React.FC<{
 	const currentTaskIdRef = useRef(initialState?.currentTaskId)
 	const clineMessagesSeqRef = useRef(initialState?.clineMessagesSeq)
 
-	const [state, setState] = useState<ExtensionState>(() => {
+	const [state, setState] = useState<ExtensionState & { clineMessagesSyncNeeded?: boolean }>(() => {
 		const mergedState = mergeExtensionState(createInitialExtensionState(), initialState ?? {})
 		for (const clineMessage of mergedState.clineMessages) {
 			messageCache.intern(clineMessage)
@@ -413,7 +419,27 @@ export const ExtensionStateContextProvider: React.FC<{
 			const message: ExtensionMessage = event.data
 			switch (message.type) {
 				case "state": {
-					const newState = message.state ?? {}
+					let newState = message.state ?? {}
+					const delta = message.clineMessagesDelta
+					if (delta && !messagesAreStale(newState, clineMessagesSeqRef.current)) {
+						const messages = applyClineMessagesDelta(
+							{
+								currentTaskId: currentTaskIdRef.current,
+								clineMessagesSeq: clineMessagesSeqRef.current,
+								clineMessages: messagesRef.current,
+							},
+							delta,
+						)
+						if (
+							!messages ||
+							newState.currentTaskId !== delta.taskId ||
+							newState.clineMessagesSeq === undefined
+						) {
+							setState((previous) => ({ ...previous, clineMessagesSyncNeeded: true }))
+							break
+						}
+						newState = { ...newState, clineMessages: messages }
+					}
 
 					const staleMessages = messagesAreStale(newState, clineMessagesSeqRef.current)
 					recordDiagnosticsStateSequence(
@@ -448,7 +474,13 @@ export const ExtensionStateContextProvider: React.FC<{
 					if (newState.currentTaskItem) {
 						historyCache.intern(newState.currentTaskItem)
 					}
-					setState((prevState) => mergeExtensionState(prevState, newState))
+					setState((prevState) => ({
+						...mergeExtensionState(prevState, newState),
+						clineMessagesSyncNeeded:
+							newState.clineMessages !== undefined && !staleMessages
+								? false
+								: prevState.clineMessagesSyncNeeded,
+					}))
 					setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					setDidHydrateState(true)
 					recordDiagnosticsHydration(true)
@@ -512,35 +544,32 @@ export const ExtensionStateContextProvider: React.FC<{
 					break
 				}
 				case "messageUpdated": {
-					const clineMessage = message.clineMessage!
-					const messageIndex = findLastIndex(messagesRef.current, (item) => item.ts === clineMessage.ts)
+					const { clineMessage, clineMessageTaskId } = message
+					if (!clineMessage || (clineMessageTaskId && clineMessageTaskId !== currentTaskIdRef.current)) break
+
+					const messages = messagesRef.current
+					const messageIndex = findLastIndex(messages, (item) =>
+						clineMessage.messageId === undefined
+							? item.messageId === undefined && item.ts === clineMessage.ts
+							: item.messageId === clineMessage.messageId,
+					)
 					if (messageIndex === -1) {
 						recordDiagnosticsUnknownMessageUpdate()
-					}
-					if (messageIndex !== -1) {
-						messageCache.intern(clineMessage)
-						messagesRef.current = messagesRef.current.map((item, index) =>
-							index === messageIndex ? clineMessage : item,
-						)
-					}
-					setState((prevState) => {
-						// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
-						const lastIndex = findLastIndex(prevState.clineMessages, (msg) => msg.ts === clineMessage.ts)
-						if (lastIndex !== -1) {
-							const newClineMessages = [...prevState.clineMessages]
-							newClineMessages[lastIndex] = clineMessage
-							return { ...prevState, clineMessages: newClineMessages }
-						}
-						// Log a warning if messageUpdated arrives for a timestamp not in the
-						// frontend's clineMessages. With the seq guard and cloud event isolation
-						// (layers 1+2), this should not happen under normal conditions. If it
-						// does, it signals a state synchronization issue worth investigating.
 						console.warn(
-							`[messageUpdated] Received update for unknown message ts=${clineMessage.ts}, dropping. ` +
-								`Frontend has ${prevState.clineMessages.length} messages.`,
+							"[messageUpdated] Received update for unknown message ts=" +
+								clineMessage.ts +
+								", dropping. Frontend has " +
+								messages.length +
+								" messages.",
 						)
-						return prevState
-					})
+						break
+					}
+
+					messageCache.intern(clineMessage)
+					const updatedMessages = messages.slice()
+					updatedMessages[messageIndex] = clineMessage
+					messagesRef.current = updatedMessages
+					setState((prevState) => ({ ...prevState, clineMessages: updatedMessages }))
 					break
 				}
 				case "skills": {
@@ -638,8 +667,20 @@ export const ExtensionStateContextProvider: React.FC<{
 	}, [handleMessage])
 
 	useEffect(() => {
-		vscode.postMessage({ type: "webviewDidLaunch" })
+		vscode.postMessage({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		// Announce launch before the first heartbeat so a recovering webview can resume liveness checks.
+		const postHeartbeat = () => vscode.postMessage({ type: "webviewHeartbeat", timestamp: Date.now() })
+		postHeartbeat()
+		const interval = setInterval(postHeartbeat, 30_000)
+		return () => clearInterval(interval)
 	}, [])
+
+	useEffect(() => {
+		if (!state.clineMessagesSyncNeeded) return
+		vscode.postMessage({ type: "requestClineMessagesSync" })
+		const timer = setInterval(() => vscode.postMessage({ type: "requestClineMessagesSync" }), 2000)
+		return () => clearInterval(timer)
+	}, [state.clineMessagesSyncNeeded])
 
 	// Apply the configurable chat font size as a CSS variable. When unset, the
 	// override is removed so the UI falls back to VS Code's `--vscode-font-size`.

@@ -68,6 +68,8 @@ type TaskTestAccess = {
 	) => Promise<void>
 	startTask: (task?: string, images?: string[]) => Promise<void>
 	resumeTaskFromHistory: () => Promise<void>
+	getSavedClineMessages: () => Promise<ClineMessage[]>
+	getSavedApiConversationHistory: () => Promise<ApiMessage[]>
 	presentAssistantMessageSafe: () => void
 	hasCompleteToolResultsForCurrentTurn: () => boolean
 	addToClineMessages: (message: import("@roo-code/types").ClineMessage) => Promise<void>
@@ -5873,6 +5875,7 @@ describe("Cline", () => {
 				startTask: false,
 			})
 			const taskAccess = getTaskTestAccess(task)
+			vi.spyOn(mockProvider, "getCurrentTask").mockReturnValue(task)
 			vi.spyOn(taskAccess, "saveClineMessages").mockResolvedValue(true)
 			const updatePostSpy = vi.mocked(mockProvider.postMessageToWebview)
 			const partialMessage = {
@@ -5893,11 +5896,62 @@ describe("Cline", () => {
 			expect(mockProvider.flushPostStateToWebviewThrottled).not.toHaveBeenCalled()
 			expect(updatePostSpy).toHaveBeenCalledWith({
 				type: "messageUpdated",
+				clineMessageTaskId: task.taskId,
 				clineMessage: {
 					...partialMessage,
 					text: "updated partial",
 				},
 			})
+		})
+	})
+
+	it("advances the transcript generation on overwrite only", async () => {
+		const task = new Task({
+			provider: mockProvider,
+			apiConfiguration: mockApiConfig,
+			task: "test",
+			startTask: false,
+		})
+		const initial = task.transcriptGeneration
+		vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+		await task.say("text", "first")
+		expect(task.clineMessages).toEqual([expect.objectContaining({ type: "say", say: "text", text: "first" })])
+		const [first] = task.clineMessages
+		expect(task.transcriptGeneration).toBe(initial)
+		await task.overwriteClineMessages([{ ...first, text: "replacement" }], false)
+		expect(task.clineMessages[0].text).toBe("replacement")
+		expect(task.transcriptGeneration).not.toBe(initial)
+	})
+
+	it("keeps late incremental messages from a replaced task instance out of the webview", async () => {
+		const historyItem = {
+			id: "restored-task",
+			number: 1,
+			ts: 1,
+			task: "test task",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const options = { provider: mockProvider, apiConfiguration: mockApiConfig, historyItem, startTask: false }
+		const retired = new Task(options)
+		const replacement = new Task(options)
+		expect(retired.taskId).toBe(replacement.taskId)
+		const emitted = vi.fn()
+		retired.on(RooCodeEventName.Message, emitted)
+		vi.spyOn(mockProvider, "getCurrentTask").mockReturnValue(replacement)
+		const post = vi.mocked(mockProvider.postMessageToWebview)
+		const late: ClineMessage = { ts: 1, type: "say", say: "text", text: "old partial" }
+		const fresh = { ...late, text: "new partial" }
+
+		await getTaskTestAccess(retired).updateClineMessage(late)
+		expect(emitted).toHaveBeenCalledWith({ action: "updated", message: late })
+		expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ clineMessage: late }))
+		await getTaskTestAccess(replacement).updateClineMessage(fresh)
+		expect(post).toHaveBeenCalledWith({
+			type: "messageUpdated",
+			clineMessageTaskId: replacement.taskId,
+			clineMessage: fresh,
 		})
 	})
 
@@ -5920,6 +5974,7 @@ describe("Cline", () => {
 				startTask: false,
 			})
 			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(mockProvider, "getCurrentTask").mockReturnValue(task)
 			return { task, messageUpdates }
 		}
 
@@ -5963,6 +6018,31 @@ describe("Cline", () => {
 				{ text: "second", partial: true },
 				{ text: "final text", partial: false },
 			])
+		})
+
+		it.each(["overwrite", "resume"])("cancels a queued partial update on transcript %s", async (operation) => {
+			const { task, messageUpdates } = createStreamingTask()
+			await task.say("text", "first", undefined, true)
+			await task.say("text", "second", undefined, true)
+			await task.say("text", "queued partial", undefined, true)
+			expect(vi.getTimerCount()).toBe(1)
+			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
+
+			const replacement: ClineMessage[] = [{ ts: 1, type: "say", say: "text", text: "restored" }]
+			if (operation === "overwrite") {
+				await task.overwriteClineMessages(replacement, false)
+			} else {
+				vi.spyOn(getTaskTestAccess(task), "getSavedClineMessages").mockResolvedValue(replacement)
+				vi.spyOn(getTaskTestAccess(task), "getSavedApiConversationHistory").mockResolvedValue([])
+				const stopAfterHydration = new Error("Stop at the resume prompt")
+				vi.spyOn(task, "ask").mockRejectedValueOnce(stopAfterHydration)
+				await expect(task["resumeTaskFromHistory"]()).rejects.toBe(stopAfterHydration)
+			}
+
+			expect(task.clineMessages).toMatchObject(replacement)
+			expect(vi.getTimerCount()).toBe(0)
+			await vi.advanceTimersByTimeAsync(500)
+			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
 		})
 
 		it("drops a queued partial ask update when the ask is finalized", async () => {

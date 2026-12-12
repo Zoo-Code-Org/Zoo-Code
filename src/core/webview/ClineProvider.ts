@@ -3,6 +3,7 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
+import { ClineMessageDelivery } from "./ClineMessageDelivery"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
@@ -429,6 +430,8 @@ export class ClineProvider
 	 * Used by the frontend to reject stale state that arrives out-of-order.
 	 */
 	private clineMessagesSeq = 0
+	public supportsClineMessagesDelta = false
+	private readonly clineMessageDelivery = new ClineMessageDelivery()
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
@@ -3074,11 +3077,33 @@ export class ClineProvider
 		await this.postStateToWebview()
 	}
 
-	async postStateToWebview() {
-		const clineMessagesSeq = ++this.clineMessagesSeq
-		const state = await this.getStateToPostToWebview()
-		state.clineMessagesSeq = clineMessagesSeq
-		await this.postMessageToWebview({ type: "state", state })
+	async postStateToWebview({ recoverTranscript = false } = {}) {
+		const viewEpoch = this.webviewRecoveryEpoch
+		while (!this._disposed) {
+			const owner = this.getCurrentTask()
+			const clineMessagesSeq = ++this.clineMessagesSeq
+			const generation = owner?.transcriptGeneration
+			const state = await this.getStateToPostToWebview()
+			if (this._disposed || viewEpoch !== this.webviewRecoveryEpoch) return
+			if (owner !== this.getCurrentTask()) continue
+			if (state.currentTaskId !== owner?.taskId) return
+			// A history-free post can replace the transcript but cannot finish full-state hydration.
+			if (generation !== owner?.transcriptGeneration) continue
+			if (recoverTranscript && clineMessagesSeq !== this.clineMessagesSeq) {
+				// The renderer may have rejected the intervening deltas. Refresh
+				// the live transcript before giving recovery a newer sequence.
+				state.clineMessages = owner?.clineMessages ?? []
+				state.currentTaskTodos = owner?.todoList ?? []
+				state.messageQueue = owner?.messageQueueService?.messages
+				state.mcpToolStatus = owner?.mcpToolStatus?.value ?? null
+				state.clineMessagesSeq = ++this.clineMessagesSeq
+			} else {
+				state.clineMessagesSeq = clineMessagesSeq
+			}
+			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
+			if (message) await this.postMessageToWebview(message)
+			return
+		}
 	}
 
 	/**
@@ -3091,10 +3116,19 @@ export class ClineProvider
 	 */
 	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
 		const clineMessagesSeq = ++this.clineMessagesSeq
-		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		const owner = this.getCurrentTask()
+		const generation = owner?.transcriptGeneration
+		// Do not count the placeholder history array as a published history snapshot.
+		const { taskHistory: _omit, ...state } = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		if (
+			owner !== this.getCurrentTask() ||
+			state.currentTaskId !== owner?.taskId ||
+			generation !== owner?.transcriptGeneration
+		)
+			return
 		state.clineMessagesSeq = clineMessagesSeq
-		const { taskHistory: _omit, ...rest } = state
-		await this.postMessageToWebview({ type: "state", state: rest })
+		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
+		if (message) await this.postMessageToWebview(message)
 	}
 
 	/**
@@ -3382,14 +3416,6 @@ export class ClineProvider
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
-			currentTaskId: currentTask?.taskId,
-			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
-			clineMessages: currentTask?.clineMessages || [],
-			currentTaskTodos: currentTask?.todoList || [],
-			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: includeTaskHistory
-				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
-				: [],
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -3532,6 +3558,15 @@ export class ClineProvider
 					return undefined
 				}
 			})(),
+			// Read task data after the auth awaits so a late snapshot cannot replay earlier history.
+			currentTaskId: currentTask?.taskId,
+			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
+			clineMessages: currentTask?.clineMessages || [],
+			currentTaskTodos: currentTask?.todoList || [],
+			messageQueue: currentTask?.messageQueueService?.messages,
+			taskHistory: includeTaskHistory
+				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
+				: [],
 			...zooCodeState,
 			platform: process.platform,
 			arch: process.arch,
