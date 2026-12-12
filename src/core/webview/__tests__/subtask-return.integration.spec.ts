@@ -142,7 +142,9 @@ describe("subtask return production contract (#2677)", () => {
 
 	beforeEach(async () => {
 		parent = undefined
-		storage = await fs.mkdtemp(path.join(os.tmpdir(), "subtask-return-"))
+		// Writes resolve the parent directory before renaming. Match its real
+		// path even when the runner's temp path uses different spelling.
+		storage = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "subtask-return-")))
 		const context = makeExtensionContext({ globalStorageUri: makeUri(storage) })
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
