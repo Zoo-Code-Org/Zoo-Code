@@ -6894,7 +6894,7 @@ describe("Cline", () => {
 						if (cancelAt === "environment")
 							vi.mocked(getEnvironmentDetails).mockImplementationOnce(async () => {
 								setAbortLatch(task, true)
-								return ""
+								return []
 							})
 						// Late-start and late-commit invariants in check-mcp-request-preparation.ts:
 						// cancellation at any preparation boundary prevents later effects.
