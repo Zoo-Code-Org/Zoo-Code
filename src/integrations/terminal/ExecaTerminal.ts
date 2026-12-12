@@ -23,6 +23,7 @@ export class ExecaTerminal extends BaseTerminal {
 		this.process = process
 
 		process.on("line", (line) => callbacks.onLine(line, process))
+		if (callbacks.onBackgroundOutput) process.on("background_output", callbacks.onBackgroundOutput)
 		process.once("completed", (output) => callbacks.onCompleted(output, process))
 		process.once("shell_execution_started", (pid) => callbacks.onShellExecutionStarted(pid, process))
 		process.once("shell_execution_complete", (details) => callbacks.onShellExecutionComplete(details, process))

@@ -1369,6 +1369,42 @@ describe("executeCommandTool", () => {
 			})
 		}
 
+		it("batches high-volume output updates and bounds the completed display snapshot", async () => {
+			vitest.useFakeTimers()
+			const provider = await mockCline.providerRef.deref()
+			const terminal = await setupControllableTerminal()
+			const handlePromise = handleCommand("emit many lines")
+			await vitest.waitFor(() => expect(terminal.callbacks).toBeDefined())
+			const callbacks = terminal.callbacks!
+			const proc = terminal.proc as unknown as RooTerminalProcess
+
+			for (let index = 0; index < 120; index++) {
+				await callbacks.onLine(`${index}: ${"x".repeat(1_000)}\n`, proc)
+			}
+			const outputUpdates = () =>
+				provider.postMessageToWebview.mock.calls
+					.map(([message]: [{ type: string; text?: string }]) => message)
+					.filter((message: { type: string }) => message.type === "commandExecutionStatus")
+					.map((message: { text?: string }) => JSON.parse(message.text ?? "{}"))
+					.filter((status: { status?: string }) => status.status === "output")
+			expect(outputUpdates()).toHaveLength(1)
+			await vitest.advanceTimersByTimeAsync(150)
+			expect(outputUpdates()).toHaveLength(2)
+
+			const compressor = vitest.spyOn(Terminal, "compressTerminalOutput")
+			const retained = "z".repeat(100_000)
+			await callbacks.onCompleted!("should not reach the compressor\n" + retained, proc)
+			expect(compressor).toHaveBeenLastCalledWith(retained)
+			compressor.mockRestore()
+			callbacks.onShellExecutionComplete!({ exitCode: 0 }, proc)
+			terminal.resolveProcess()
+			await vitest.advanceTimersByTimeAsync(100)
+			await handlePromise
+			const finalOutput = outputUpdates().at(-1)?.output as string
+			expect(finalOutput.length).toBeLessThan(60_000)
+			expect(finalOutput).toContain("z")
+		})
+
 		it("waits for Inline Terminal completion after output instead of returning it to the agent", async () => {
 			vitest.useFakeTimers()
 			const terminal = await setupControllableTerminal()
@@ -1487,8 +1523,11 @@ describe("executeCommandTool", () => {
 			callbacks.onShellExecutionStarted!(1234, proc)
 			await callbacks.onLine("server starting...\n", proc)
 
-			// An explicit tool timeout is the only foreground escape route.
-			await vitest.advanceTimersByTimeAsync(2_000)
+			// Schedule a trailing update that would ordinarily fire after backgrounding.
+			await vitest.advanceTimersByTimeAsync(1_900)
+			await callbacks.onLine("nearly ready...\n", proc)
+			await callbacks.onLine("ready before timeout\n", proc)
+			await vitest.advanceTimersByTimeAsync(100)
 			expect(terminal.proc.continue).toHaveBeenCalled()
 			expect(mockCline.supersedePendingAsk).toHaveBeenCalled()
 
@@ -1499,6 +1538,7 @@ describe("executeCommandTool", () => {
 
 			expect(mockPushToolResult).toHaveBeenCalled()
 			expect(mockPushToolResult.mock.calls[0][0]).toContain("still running")
+			expect(mockPushToolResult.mock.calls[0][0]).toContain("ready before timeout")
 		})
 	})
 })

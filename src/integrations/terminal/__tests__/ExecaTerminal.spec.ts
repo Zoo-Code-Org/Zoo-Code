@@ -4,6 +4,10 @@ import { RooTerminalCallbacks } from "../types"
 import { ExecaTerminal } from "../ExecaTerminal"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
 
+vi.mock("ps-tree", () => ({
+	default: (_pid: number, callback: (error: Error | null, children: []) => void) => callback(null, []),
+}))
+
 describe("ExecaTerminal", () => {
 	it("rejects the command promise when process startup rejects", async () => {
 		const startupError = new Error("execa startup failed")
@@ -20,6 +24,37 @@ describe("ExecaTerminal", () => {
 		await expect(commandPromise).rejects.toThrow("execa startup failed")
 		expect(runSpy).toHaveBeenCalledWith("echo test")
 		runSpy.mockRestore()
+	})
+
+	it("captures output written after continue, including a final line without a newline", async () => {
+		const terminal = new ExecaTerminal(1, process.cwd())
+		const foreground = vi.fn()
+		const background = vi.fn()
+		let finish!: (captured: unknown[][]) => void
+		const completed = new Promise<unknown[][]>((resolve) => {
+			finish = resolve
+		})
+		const script = "console.log('first'); setTimeout(() => process.stdout.write('last'), 200)"
+		const execution = terminal.runCommand('"' + process.execPath + '" -e "' + script + '"', {
+			onLine: (text, subprocess) => {
+				foreground(text)
+				subprocess.continue()
+			},
+			onBackgroundOutput: background,
+			onCompleted: () => finish(background.mock.calls.map((call) => [...call])),
+			onShellExecutionStarted: vi.fn(),
+			onShellExecutionComplete: vi.fn(),
+		})
+		let completionObserved = false
+		void completed.then(() => {
+			completionObserved = true
+		})
+		await execution
+		expect(completionObserved).toBe(false)
+		expect(await completed).toEqual([["last"]])
+		expect(foreground.mock.calls).toEqual([["first\n"]])
+		expect(background.mock.calls).toEqual([["last"]])
+		expect(execution.getUnretrievedOutput()).toBe("last")
 	})
 
 	it("should run terminal commands and collect output", async () => {

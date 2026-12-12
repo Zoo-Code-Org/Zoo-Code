@@ -1,5 +1,7 @@
 import * as fs from "fs"
 import * as path from "path"
+import { finished } from "node:stream/promises"
+import { getErrorCode } from "../../utils/errorCode"
 
 import { TerminalOutputPreviewSize, TERMINAL_PREVIEW_BYTES, PersistedCommandOutput } from "@roo-code/types"
 
@@ -15,6 +17,8 @@ export interface OutputInterceptorOptions {
 	command: string
 	/** Directory path where command output artifacts will be stored */
 	storageDir: string
+	/** Staging filename for callers that publish a reference after finalization. */
+	artifactFileName?: string
 	/** Size category for the preview buffer (small/medium/large) */
 	previewSize: TerminalOutputPreviewSize
 }
@@ -74,10 +78,12 @@ export class OutputInterceptor {
 	 */
 	private pendingChunks: string[] = []
 
-	private writeStream: fs.WriteStream | null = null
+	private outputFile?: { stream: fs.WriteStream; completion: Promise<boolean> }
+	private spillFailed = false
 	private artifactPath: string
 	private totalBytes: number = 0
-	private spilledToDisk: boolean = false
+	private overflowed = false
+	private finalized = false
 	private readonly previewBytes: number
 	/** Budget for the head buffer (50% of total preview) */
 	private readonly headBudget: number
@@ -93,7 +99,7 @@ export class OutputInterceptor {
 		this.previewBytes = TERMINAL_PREVIEW_BYTES[options.previewSize]
 		this.headBudget = Math.floor(this.previewBytes / 2)
 		this.tailBudget = this.previewBytes - this.headBudget
-		this.artifactPath = path.join(options.storageDir, `cmd-${options.executionId}.txt`)
+		this.artifactPath = path.join(options.storageDir, options.artifactFileName ?? `cmd-${options.executionId}.txt`)
 	}
 
 	/**
@@ -114,6 +120,7 @@ export class OutputInterceptor {
 	 * ```
 	 */
 	write(chunk: string): void {
+		if (this.finalized) return
 		const chunkBytes = Buffer.byteLength(chunk, "utf8")
 		this.totalBytes += chunkBytes
 
@@ -121,7 +128,7 @@ export class OutputInterceptor {
 		this.addToPreviewBuffers(chunk)
 
 		// Handle disk spilling for full output preservation
-		if (!this.spilledToDisk) {
+		if (!this.overflowed) {
 			// Accumulate ALL chunks for lossless disk storage
 			this.pendingChunks.push(chunk)
 
@@ -130,7 +137,8 @@ export class OutputInterceptor {
 			}
 		} else {
 			// Already spilling - write directly to disk
-			this.writeStream?.write(chunk)
+			const stream = this.outputFile?.stream
+			if (stream && !stream.destroyed && !this.spillFailed) stream.write(chunk)
 		}
 	}
 
@@ -179,10 +187,11 @@ export class OutputInterceptor {
 
 		// If this single chunk is larger than the tail budget, keep only the last tailBudget bytes
 		if (chunkBytes >= this.tailBudget) {
-			const dropped = this.tailBytes + (chunkBytes - this.tailBudget)
-			this.omittedBytes += dropped
-			this.tailBuffer = this.sliceByBytesFromEnd(chunk, this.tailBudget)
-			this.tailBytes = this.tailBudget
+			const tail = this.sliceByBytesFromEnd(chunk, this.tailBudget)
+			const tailBytes = Buffer.byteLength(tail, "utf8")
+			this.omittedBytes += this.tailBytes + chunkBytes - tailBytes
+			this.tailBuffer = tail
+			this.tailBytes = tailBytes
 			return
 		}
 
@@ -200,21 +209,18 @@ export class OutputInterceptor {
 	 * @private
 	 */
 	private trimTailToFit(): void {
-		while (this.tailBytes > this.tailBudget && this.tailBuffer.length > 0) {
-			const excess = this.tailBytes - this.tailBudget
-			// Remove characters from the front until we're under budget
-			// We need to be careful with multi-byte characters
-			let removed = 0
-			let removeChars = 0
-			while (removed < excess && removeChars < this.tailBuffer.length) {
-				const charBytes = Buffer.byteLength(this.tailBuffer[removeChars], "utf8")
-				removed += charBytes
-				removeChars++
-			}
-			this.omittedBytes += removed
-			this.tailBytes -= removed
-			this.tailBuffer = this.tailBuffer.slice(removeChars)
+		const excess = this.tailBytes - this.tailBudget
+		if (excess <= 0) return
+		let removed = 0
+		let removeChars = 0
+		for (const character of this.tailBuffer) {
+			removed += Buffer.byteLength(character, "utf8")
+			removeChars += character.length
+			if (removed >= excess) break
 		}
+		this.omittedBytes += removed
+		this.tailBytes -= removed
+		this.tailBuffer = this.tailBuffer.slice(removeChars)
 	}
 
 	/**
@@ -224,16 +230,13 @@ export class OutputInterceptor {
 	 */
 	private sliceByBytes(str: string, maxBytes: number): string {
 		let bytes = 0
-		let i = 0
-		while (i < str.length && bytes < maxBytes) {
-			const charBytes = Buffer.byteLength(str[i], "utf8")
-			if (bytes + charBytes > maxBytes) {
-				break
-			}
-			bytes += charBytes
-			i++
+		let end = 0
+		for (const character of str) {
+			bytes += Buffer.byteLength(character, "utf8")
+			if (bytes > maxBytes) break
+			end += character.length
 		}
-		return str.slice(0, i)
+		return str.slice(0, end)
 	}
 
 	/**
@@ -243,16 +246,16 @@ export class OutputInterceptor {
 	 */
 	private sliceByBytesFromEnd(str: string, maxBytes: number): string {
 		let bytes = 0
-		let i = str.length - 1
-		while (i >= 0 && bytes < maxBytes) {
-			const charBytes = Buffer.byteLength(str[i], "utf8")
-			if (bytes + charBytes > maxBytes) {
-				break
-			}
-			bytes += charBytes
-			i--
+		let start = str.length
+		while (start > 0 && bytes < maxBytes) {
+			const previousPair = str.codePointAt(start - 2)
+			const width = previousPair !== undefined && previousPair > 0xffff ? 2 : 1
+			const character = str.slice(start - width, start)
+			bytes += Buffer.byteLength(character, "utf8")
+			if (bytes > maxBytes) break
+			start -= width
 		}
-		return str.slice(i + 1)
+		return str.slice(start)
 	}
 
 	/**
@@ -265,24 +268,51 @@ export class OutputInterceptor {
 	 * @private
 	 */
 	private spillToDisk(): void {
-		// Ensure directory exists
-		const dir = path.dirname(this.artifactPath)
-		if (!fs.existsSync(dir)) {
-			fs.mkdirSync(dir, { recursive: true })
-		}
-
-		this.writeStream = fs.createWriteStream(this.artifactPath)
-
-		// Write ALL pending chunks to disk for lossless storage.
-		// This ensures no content is lost, even if the preview buffers have dropped middle content.
-		for (const chunk of this.pendingChunks) {
-			this.writeStream.write(chunk)
-		}
-
-		// Clear pending chunks to free memory - subsequent writes go directly to disk
+		this.overflowed = true
+		const chunks = this.pendingChunks
 		this.pendingChunks = []
+		try {
+			const dir = path.dirname(this.artifactPath)
+			if (!fs.existsSync(dir)) {
+				try {
+					// The task owns the parent directory. A late command cannot recreate it after deletion.
+					fs.mkdirSync(dir)
+				} catch (error) {
+					if (getErrorCode(error) !== "EEXIST") throw error
+				}
+			}
 
-		this.spilledToDisk = true
+			const stream = fs.createWriteStream(this.artifactPath)
+			// Observe failure before the first write, even if the command is still running.
+			let opened = false
+			stream.once("open", () => {
+				opened = true
+			})
+			const closed = new Promise<void>((resolve) => stream.once("close", resolve))
+			const completion = finished(stream, { cleanup: true }).then(
+				() => true,
+				async (error: unknown) => {
+					this.recordSpillFailure(error)
+					// Only remove output this stream opened, after releasing the file handle.
+					if (opened) {
+						await closed
+						await fs.promises.unlink(this.artifactPath).catch((cleanupError: unknown) => {
+							console.warn("[OutputInterceptor] Could not remove partial command output:", cleanupError)
+						})
+					}
+					return false
+				},
+			)
+			this.outputFile = { stream, completion }
+			for (const chunk of chunks) stream.write(chunk)
+		} catch (error) {
+			this.recordSpillFailure(error)
+		}
+	}
+
+	private recordSpillFailure(error: unknown): void {
+		this.spillFailed = true
+		console.warn("[OutputInterceptor] Could not save full command output:", error)
 	}
 
 	/**
@@ -312,12 +342,11 @@ export class OutputInterceptor {
 	async finalize(): Promise<PersistedCommandOutput> {
 		// Close write stream if open and wait for it to fully flush.
 		// This ensures the artifact is completely written before we advertise the artifact_id.
-		if (this.writeStream) {
-			await new Promise<void>((resolve, reject) => {
-				this.writeStream!.end(() => resolve())
-				this.writeStream!.on("error", reject)
-			})
+		if (!this.finalized) {
+			this.finalized = true
+			this.outputFile?.stream.end()
 		}
+		const saved = await this.outputFile?.completion
 
 		// Prepare preview: head + [omission indicator] + tail
 		let preview: string
@@ -332,8 +361,8 @@ export class OutputInterceptor {
 		return {
 			preview,
 			totalBytes: this.totalBytes,
-			artifactPath: this.spilledToDisk ? this.artifactPath : null,
-			truncated: this.spilledToDisk,
+			artifactPath: saved && !this.spillFailed ? this.artifactPath : null,
+			truncated: this.overflowed,
 		}
 	}
 
@@ -369,7 +398,7 @@ export class OutputInterceptor {
 	 * @returns `true` if output exceeded threshold and was written to disk
 	 */
 	hasSpilledToDisk(): boolean {
-		return this.spilledToDisk
+		return this.outputFile !== undefined && !this.spillFailed
 	}
 
 	/**
