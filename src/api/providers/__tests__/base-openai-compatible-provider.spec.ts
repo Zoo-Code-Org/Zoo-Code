@@ -1,18 +1,29 @@
 // npx vitest run api/providers/__tests__/base-openai-compatible-provider.spec.ts
 
 import { Anthropic } from "@anthropic-ai/sdk"
+import { APIUserAbortError } from "openai"
 
 import { type ModelInfo, openAiModelInfoSaneDefaults } from "@roo-code/types"
 
 import { BaseOpenAiCompatibleProvider } from "../base-openai-compatible-provider"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
+import { captureError } from "../../../test-utils/errors"
+import { MAX_TIMEOUT_MS } from "../utils/abort-signal"
 
 // Create mock functions
 const mockCreate = vi.fn()
 
 // Mock OpenAI module
 vi.mock("openai", () => ({
+	// Named export consumed by the provider for abort-error normalization
+	APIUserAbortError: class extends Error {
+		// Faithful to the SDK class: the real error carries the abort message, and the
+		// timeout classification in handleOpenAIRequestError keys off it.
+		constructor(message = "Request was aborted.") {
+			super(message)
+		}
+	},
 	default: vi.fn(function () {
 		return {
 			chat: {
@@ -297,6 +308,510 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(firstChunk.done).toBe(false)
 			expect(firstChunk.value).toMatchObject({ type: "usage", inputTokens: 100, outputTokens: 50 })
 		})
+
+		it("should keep the last usage when a later chunk carries none", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: {} }],
+						usage: { prompt_tokens: 10, completion_tokens: 5 },
+					},
+					{ choices: [{ delta: { content: "tail" } }] },
+				]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const chunks = await collectStream(stream)
+
+			// The recorded usage is only replaced by a chunk that actually carries
+			// usage; a later usage-less chunk must not wipe out the metrics.
+			const usageChunks = chunks.filter((chunk) => chunk.type === "usage")
+			expect(usageChunks).toHaveLength(1)
+			expect(usageChunks[0]).toMatchObject({ type: "usage", inputTokens: 10, outputTokens: 5 })
+		})
+	})
+
+	describe("stream chunk shape edge cases", () => {
+		it("should surface the choices access as the failure site for a null chunk", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([null, { choices: [{ delta: { content: "after" } }] }]),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			// A null chunk passes the base_resp guard (typeof null is "object" but
+			// the !== null check short-circuits) and only fails at the first choices
+			// access; pinning the message proves the guard is evaluated first.
+			expect(result.name).toBe("Error")
+			expect(result.message).toBe(
+				"TestProvider completion error: Cannot read properties of null (reading 'choices')",
+			)
+		})
+
+		it("should continue streaming content after a primitive chunk", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom(["unexpected-chunk", { choices: [{ delta: { content: "after" } }] }]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			// A primitive chunk fails the base_resp guard's object check and its
+			// property reads short-circuit through optional chaining, so the stream
+			// must carry on with the next real chunk.
+			expect(chunks).toEqual([{ type: "text", text: "after" }])
+		})
+
+		it("should skip an empty choices array without crashing the delta reads", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([{ choices: [] }, { choices: [{ delta: { content: "after" } }] }]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			// With no first choice, delta and finish_reason resolve to undefined;
+			// the optional chaining must keep the iteration alive for the next chunk.
+			expect(chunks).toEqual([{ type: "text", text: "after" }])
+		})
+	})
+
+	describe("abort signal wiring", () => {
+		it("should pass the metadata abort signal to the client request", async () => {
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+
+			const stream = handler.createMessage("system prompt", [], {
+				taskId: "test-task",
+				abortSignal: controller.signal,
+			})
+			await stream.next()
+
+			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
+				signal: controller.signal,
+			})
+		})
+
+		it("should reject before issuing any request when the abort signal is already aborted", async () => {
+			const controller = new AbortController()
+			controller.abort()
+
+			await expect(async () => {
+				for await (const _ of handler.createMessage("system prompt", [], {
+					taskId: "test-task",
+					abortSignal: controller.signal,
+				})) {
+					// consume
+				}
+			}).rejects.toMatchObject({ name: "AbortError", message: "This operation was aborted" })
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("should normalize the SDK APIUserAbortError from the stream path into the abort contract", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			// The SDK error has name "Error" and a message ending in a period; the
+			// provider must rethrow the Task.ts contract shape instead.
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+			expect(result.message.endsWith("aborted")).toBe(true)
+		})
+
+		it("should normalize a rejected-Promise APIUserAbortError from request creation", async () => {
+			// The provider awaits request creation so a REJECTED promise (the
+			// shape the SDK actually returns when the request is aborted before
+			// the response) reaches the abort normalization; the sync-throw test
+			// above would pass even if the await were removed.
+			mockCreate.mockRejectedValueOnce(new APIUserAbortError())
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+		})
+
+		it("should normalize a rejected-Promise abort from an overriding createStream that does not await", async () => {
+			// Subclasses such as FriendliHandler return the SDK promise without awaiting it,
+			// so their own catch cannot fire. The base createMessage must normalize the
+			// creation-time rejection for every subclass.
+			class UnawaitedCreateStreamProvider extends TestOpenAiCompatibleProvider {
+				protected override createStream() {
+					return Promise.reject(new APIUserAbortError())
+				}
+			}
+
+			const provider = new UnawaitedCreateStreamProvider("test-api-key")
+			const result = await captureError(
+				(async () => {
+					for await (const _ of provider.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+		})
+
+		it("should normalize an abort error raised during stream iteration into the abort contract", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "partial" } }] }
+					throw new APIUserAbortError()
+				})(),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			// The iterator rejects after the first chunk; the provider must normalize
+			// it to the Task.ts contract shape (name + message ending in "aborted").
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+			expect(result.message.endsWith("aborted")).toBe(true)
+		})
+
+		it("should stop yielding buffered chunks and reject with the abort contract when aborted mid-stream", async () => {
+			let releaseSecond = () => {}
+			const secondGate = new Promise<void>((resolve) => {
+				releaseSecond = resolve
+			})
+			// The second chunk is deferred: it only becomes available after the caller
+			// aborts, and its pull is started BEFORE the abort below, so the loop's next
+			// for-await pull is a suspension point only the top-of-loop break can decide
+			// on. Removing the break leaks "world"; removing the post-loop check ends the
+			// stream normally instead of rejecting.
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "hello " } }] }
+					await secondGate
+					yield { choices: [{ delta: { content: "world" } }] }
+				})(),
+			)
+
+			const controller = new AbortController()
+			const metadata = { taskId: "test-task", abortSignal: controller.signal }
+			const gen = handler.createMessage("system prompt", [], metadata)
+
+			const first = await gen.next()
+			expect(first.value).toEqual({ type: "text", text: "hello " })
+			// Start the collection's first pull BEFORE the abort: the buffered frame is already
+			// in flight when the caller cancels, which is the interleaving the break must
+			// survive - the in-flight pull rejects with the contract, not a leaked chunk.
+			const leaked: unknown[] = []
+			const collected = (async () => {
+				for await (const chunk of gen) {
+					leaked.push(chunk)
+				}
+			})()
+			const pending = await Promise.race([
+				collected.then(
+					() => "settled",
+					() => "settled",
+				),
+				Promise.resolve("pending"),
+			])
+			expect(pending).toBe("pending")
+			controller.abort()
+			releaseSecond()
+
+			// Anything yielded after the abort is a leak: the deferred second chunk
+			// must not come through an aborted stream - only the top-of-loop break
+			// stops the loop from processing content pulled after the abort. Record
+			// every event, not just text: a non-text event leaking after the cancel
+			// would otherwise slip past a text-only filter.
+			const result = await captureError(collected)
+
+			expect(leaked).toEqual([])
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+			expect(result.message.endsWith("aborted")).toBe(true)
+		})
+
+		it("should surface a non-abort base_resp stream error without double-prefixing the provider name", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "partial" } }],
+						base_resp: { status_code: 1041, status_msg: "Invalid token" },
+					},
+				]),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.message).toBe("TestProvider API Error (1041): Invalid token")
+		})
+
+		it("should fall back to an Unknown error when a base_resp stream chunk has no status_msg", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "partial" } }],
+						base_resp: { status_code: 1041 },
+					},
+				]),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.message).toBe("TestProvider API Error (1041): Unknown error")
+		})
+
+		it("should ignore a zero base_resp status_code because 0 is a success sentinel", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "ok" } }],
+						base_resp: { status_code: 0 },
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "ok" }])
+		})
+
+		it("should ignore an empty-string base_resp status_code", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "ok" } }],
+						base_resp: { status_code: "" },
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "ok" }])
+		})
+
+		it("should report a string base_resp status_code with its status_msg", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						base_resp: { status_code: "1001", status_msg: "bad token" },
+					},
+				]),
+			)
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.message).toBe("TestProvider API Error (1001): bad token")
+		})
+
+		it("should fall back to Unknown error when a base_resp status_msg is an empty string", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "ok" } }],
+						base_resp: { status_code: 1041, status_msg: "" },
+					},
+				]),
+			)
+
+			// Same fallback as the completePrompt path: an empty status_msg is not a
+			// message, so the error must not read as "API Error (1041): ".
+			await expect(collectStream(handler.createMessage("system prompt", []))).rejects.toThrow(
+				"TestProvider API Error (1041): Unknown error",
+			)
+		})
+
+		it("should still report a boolean base_resp status_code, as before the guard refactor", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "ok" } }],
+						base_resp: { status_code: true },
+					},
+				]),
+			)
+
+			// The guard refactor must not change what counts as an error status:
+			// any truthy non-zero status_code is reported, whatever its type.
+			await expect(collectStream(handler.createMessage("system prompt", []))).rejects.toThrow(
+				"TestProvider API Error (true): Unknown error",
+			)
+		})
+
+		it("should still wrap non-abort request errors with the provider prefix", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new Error("boom")
+			})
+
+			const result = await captureError(
+				(async () => {
+					for await (const _ of handler.createMessage("system prompt", [])) {
+						// consume
+					}
+				})(),
+			)
+
+			expect(result.message).toBe("TestProvider completion error: boom")
+		})
+
+		it("should pass the completePrompt abort signal to the client request", async () => {
+			const controller = new AbortController()
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
+
+			expect(result).toBe("response")
+			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
+				signal: controller.signal,
+			})
+		})
+
+		it("should merge the completePrompt abort signal and timeoutMs into one request signal", async () => {
+			const controller = new AbortController()
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			await handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+
+			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(requestOptions?.signal.aborted).toBe(false)
+			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
+			expect(requestOptions?.timeout).toBe(5000)
+			// A timeout-only merged signal would still pass the assertions above;
+			// aborting the caller's controller proves caller cancellation survives.
+			controller.abort()
+			expect(requestOptions?.signal.aborted).toBe(true)
+		})
+
+		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			await handler.completePrompt("test prompt", { timeoutMs: MAX_TIMEOUT_MS + 1 })
+
+			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			// The SDK passes this straight to a Node timer, which clamps anything past 2^31-1 ms
+			// to ~1 ms: uncapped, the request would abort at once instead of waiting.
+			expect(requestOptions?.timeout).toBe(MAX_TIMEOUT_MS)
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+		})
+
+		it("should omit the request timeout for a non-finite completePrompt timeoutMs", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			await handler.completePrompt("test prompt", { timeoutMs: Number.POSITIVE_INFINITY })
+
+			// Infinity satisfies a bare `> 0` check but is not a legal timer delay; it means
+			// "no explicit timeout", so no request options are sent at all.
+			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), undefined)
+		})
+
+		it("should abort the request when a timeout-only completePrompt timeoutMs elapses", async () => {
+			// Emulate the OpenAI SDK: the pending request rejects when its signal aborts.
+			let capturedOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			mockCreate.mockImplementationOnce(
+				async (_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					capturedOptions = options
+					await new Promise<void>((resolve) => {
+						if (options?.signal?.aborted) {
+							resolve()
+						} else {
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true })
+						}
+					})
+					throw new APIUserAbortError()
+				},
+			)
+
+			// No caller signal: the timeout branch is exercised on its own. AbortSignal.timeout
+			// is backed by a native self-managed timer (not the fakeable global), so poll with
+			// vi.waitFor the same way abort-signal.spec.ts does.
+			const requestPromise = handler.completePrompt("test prompt", { timeoutMs: 50 })
+			// Attach the rejection handler immediately so the timeout rejection
+			// is never observed as unhandled while we poll for the abort.
+			const resultPromise = captureError(requestPromise)
+
+			await vi.waitFor(() => expect(capturedOptions?.signal?.aborted).toBe(true))
+			expect(capturedOptions?.timeout).toBe(50)
+
+			const result = await resultPromise
+			// A timeout that fires through the merged signal is a timeout, not a user
+			// cancellation, so the caller must still be able to tell them apart.
+			expect(result.name).toBe("TimeoutError")
+			expect(result.message).toBe("The TestProvider completion request timed out")
+		})
+
+		it("should not set a request signal for zero completePrompt timeoutMs", async () => {
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+
+			await handler.completePrompt("test prompt", { timeoutMs: 0 })
+
+			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), undefined)
+		})
+
+		it("should reject before any request when the completePrompt signal is already aborted", async () => {
+			const controller = new AbortController()
+			controller.abort()
+
+			await expect(
+				handler.completePrompt("test prompt", { abortSignal: controller.signal }),
+			).rejects.toMatchObject({
+				name: "AbortError",
+				message: "This operation was aborted",
+			})
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("should normalize the SDK APIUserAbortError from completePrompt", async () => {
+			mockCreate.mockImplementationOnce(() => {
+				throw new APIUserAbortError()
+			})
+
+			const result = await captureError(handler.completePrompt("test prompt"))
+
+			expect(result.name).toBe("AbortError")
+			expect(result.message).toBe("The TestProvider request was aborted")
+		})
 	})
 
 	describe("getModel", () => {
@@ -364,7 +879,13 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			await customHandler.completePrompt("hello")
 
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "some/custom-model-not-in-list" }))
+			// completePrompt forwards the request config (abort signal + per-request timeout) as the
+			// SDK second argument. With no signal and no timeoutMs the builder returns undefined, so
+			// the argument is still passed - asserting it keeps the two-argument call shape pinned.
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ model: "some/custom-model-not-in-list" }),
+				undefined,
+			)
 		})
 	})
 
@@ -485,6 +1006,540 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			const endChunks = chunks.filter((chunk) => chunk.type === "tool_call_end")
 			expect(endChunks).toHaveLength(0)
+		})
+
+		it("should yield a tool_call_partial with undefined name and arguments when function is absent", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { tool_calls: [{ index: 0, id: "call_fn" }] } }],
+					},
+				]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const chunks = await collectStream(stream)
+
+			// A first-chunk tool call may carry only its id; the optional chaining
+			// on function must yield undefined fields instead of throwing.
+			expect(chunks).toEqual([
+				{ type: "tool_call_partial", index: 0, id: "call_fn", name: undefined, arguments: undefined },
+			])
+		})
+
+		it("should emit the tool_call_end after the trailing content, not before it", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [
+							{
+								delta: {
+									tool_calls: [
+										{ index: 0, id: "call_seq", function: { name: "seq_tool", arguments: "{}" } },
+									],
+								},
+							},
+						],
+					},
+					{ choices: [{ delta: { content: "between" } }] },
+					{ choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+				]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const chunks = await collectStream(stream)
+
+			// The end event must only be emitted when finish_reason arrives;
+			// emitting it on finish-less chunks would reorder this sequence.
+			expect(chunks).toEqual([
+				{ type: "tool_call_partial", index: 0, id: "call_seq", name: "seq_tool", arguments: "{}" },
+				{ type: "text", text: "between" },
+				{ type: "tool_call_end", id: "call_seq" },
+			])
+		})
+
+		it("should clear the tracked tool call ids after emitting tool_call_end", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						choices: [
+							{
+								delta: {
+									tool_calls: [
+										{ index: 0, id: "call_dup", function: { name: "dup_tool", arguments: "{}" } },
+									],
+								},
+							},
+						],
+					},
+					{ choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+					{ choices: [{ delta: { content: "more" } }] },
+					{ choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+				]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const chunks = await collectStream(stream)
+
+			// Without the clear(), the second tool_calls finish would re-emit the
+			// end event for the already-finalized call.
+			const endChunks = chunks.filter((chunk) => chunk.type === "tool_call_end")
+			expect(endChunks).toEqual([{ type: "tool_call_end", id: "call_dup" }])
+		})
+	})
+})
+
+describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer rows)", () => {
+	let handler: TestOpenAiCompatibleProvider
+
+	beforeEach(() => {
+		clearAllMocks()
+		handler = new TestOpenAiCompatibleProvider("test-api-key")
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it("releases reasoning, content and tool events from one chunk when nothing cancels", async () => {
+		// Positive control for the fixture below: with no cancellation this single chunk
+		// yields all three event kinds, so an empty post-abort list is the guards' doing
+		// and not the fixture withholding content.
+		mockCreate.mockImplementationOnce(() =>
+			asyncStreamFrom([
+				{
+					choices: [
+						{
+							delta: {
+								content: "<think>plan\n</think>\ntail",
+								tool_calls: [
+									{ index: 0, id: "call_gate", function: { name: "gate_tool", arguments: "{}" } },
+								],
+							},
+							finish_reason: "tool_calls",
+						},
+					],
+				},
+			]),
+		)
+
+		const chunks = await collectStream(handler.createMessage("system prompt", []))
+		expect(chunks.map((chunk) => chunk.type)).toEqual(["reasoning", "text", "tool_call_partial", "tool_call_end"])
+	})
+
+	it("releases none of the remaining yields from a chunk once the caller aborts", async () => {
+		// The chunk above carries reasoning, content and a tool call plus its finish reason.
+		// Cancelling after the first yield must suppress the content and both tool events
+		// already parsed out of this same chunk, and the stream must reject with the abort
+		// contract rather than end normally after the buffered events.
+		mockCreate.mockImplementationOnce(() =>
+			asyncStreamFrom([
+				{
+					choices: [
+						{
+							delta: {
+								content: "<think>plan\n</think>\ntail",
+								tool_calls: [
+									{ index: 0, id: "call_gate", function: { name: "gate_tool", arguments: "{}" } },
+								],
+							},
+							finish_reason: "tool_calls",
+						},
+					],
+				},
+			]),
+		)
+
+		const controller = new AbortController()
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const first = await gen.next()
+		expect(first.done).toBe(false)
+		expect(first.value).toMatchObject({ type: "reasoning", text: "plan\n" })
+
+		controller.abort()
+
+		const leaked: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					leaked.push(chunk)
+				}
+			})(),
+		)
+
+		expect(leaked).toEqual([])
+		expect(result.name).toBe("AbortError")
+		expect(result.message).toBe("The TestProvider request was aborted")
+	})
+
+	it("hands the captured usage record to the caller before raising the cancellation", async () => {
+		let releaseSecond!: () => void
+		const secondGate = new Promise<void>((resolve) => {
+			releaseSecond = resolve
+		})
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield {
+					choices: [{ delta: { content: "hello " } }],
+					usage: { prompt_tokens: 3, completion_tokens: 5 },
+				}
+				await secondGate
+				yield { choices: [{ delta: { content: "world" } }] }
+			})(),
+		)
+
+		const controller = new AbortController()
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const first = await gen.next()
+		expect(first.value).toMatchObject({ type: "text", text: "hello " })
+
+		controller.abort()
+		releaseSecond()
+
+		// The full post-abort list, unfiltered: the captured usage record must reach the
+		// caller and the deferred chunk must not.
+		const postAbort: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					postAbort.push(chunk)
+				}
+			})(),
+		)
+
+		expect(postAbort).toMatchObject([{ type: "usage", inputTokens: 3, outputTokens: 5 }])
+		expect(result.name).toBe("AbortError")
+		expect(result.message).toBe("The TestProvider request was aborted")
+	})
+
+	it("records usage from a frame buffered behind a cancellation", async () => {
+		// The usage-bearing frame is parked behind a gate when the caller cancels: the
+		// counters behind that frame are spent, so the final accounting yield must carry
+		// them even though the loop breaks before processing the frame.
+		let releaseSecond = () => {}
+		const secondGate = new Promise<void>((resolve) => {
+			releaseSecond = resolve
+		})
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "hello " } }] }
+				await secondGate
+				yield {
+					choices: [{ delta: {}, index: 0 }],
+					usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+				}
+			})(),
+		)
+
+		const controller = new AbortController()
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const first = await gen.next()
+		expect(first.value).toMatchObject({ type: "text", text: "hello " })
+
+		controller.abort()
+		releaseSecond()
+
+		const postAbort: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					postAbort.push(chunk)
+				}
+			})(),
+		)
+
+		expect(postAbort).toHaveLength(1)
+		expect(postAbort).toMatchObject([{ type: "usage", inputTokens: 11, outputTokens: 7 }])
+		expect(result.name).toBe("AbortError")
+	})
+
+	it("rejects with the abort contract when cancellation lands at the last buffered yield", async () => {
+		// A single-chunk final() flush: the caller cancels while holding that last chunk, so
+		// the next pull must raise the contract error instead of ending the stream normally.
+		const controller = new AbortController()
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "<think>partial</thi" }, index: 0 }] }
+			})(),
+		)
+		const gen = handler.createMessage("system prompt", [], {
+			taskId: "test-task",
+			abortSignal: controller.signal,
+		})
+		const collected: Array<{ type: string }> = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of gen) {
+					collected.push(chunk)
+					if (collected.length === 2) {
+						controller.abort()
+					}
+				}
+			})(),
+		)
+		expect(collected.map((chunk) => chunk.type)).toEqual(["reasoning", "reasoning"])
+		expect(result.name).toBe("AbortError")
+	})
+
+	it("records the captured usage before an iterator error instead of bypassing it", async () => {
+		// No cancellation at all: an async iterator that fails on the next pull used to
+		// discard the usage record captured from the first chunk, because the catch
+		// normalized the error before the usage yield was reached.
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield {
+					choices: [{ delta: { content: "hello " } }],
+					usage: { prompt_tokens: 1, completion_tokens: 2 },
+				}
+				throw new Error("upstream died")
+			})(),
+		)
+
+		const collected: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of handler.createMessage("system prompt", [])) {
+					collected.push(chunk)
+				}
+			})(),
+		)
+
+		expect(collected).toMatchObject([
+			{ type: "text", text: "hello " },
+			{ type: "usage", inputTokens: 1, outputTokens: 2 },
+		])
+		expect(result.message).toBe("TestProvider completion error: upstream died")
+	})
+
+	it("rejects when the iterator rejects with undefined instead of completing", async () => {
+		// A rejection whose reason is `undefined` is still a failure. Tracking the failure only
+		// through the captured value made the post-loop check read "no error", so the stream
+		// completed normally after the partial output it had already emitted.
+		mockCreate.mockImplementationOnce(() =>
+			(async function* () {
+				yield { choices: [{ delta: { content: "partial " } }] }
+				throw undefined
+			})(),
+		)
+
+		const collected: unknown[] = []
+		const result = await captureError(
+			(async () => {
+				for await (const chunk of handler.createMessage("system prompt", [])) {
+					collected.push(chunk)
+				}
+			})(),
+		)
+
+		expect(collected).toMatchObject([{ type: "text", text: "partial " }])
+		expect(result.message).toBe("TestProvider completion error: undefined")
+	})
+
+	it("discards a completePrompt response that arrives after the caller aborted", async () => {
+		// The create() call resolves normally while the caller's abort lands in the same
+		// window: the post-await re-check must discard the response and raise the abort
+		// contract instead of returning its content as a completed prompt.
+		const controller = new AbortController()
+		mockCreate.mockImplementationOnce(async () => {
+			controller.abort()
+			return { choices: [{ message: { content: "answer" } }] }
+		})
+
+		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
+			name: "AbortError",
+			message: "The TestProvider request was aborted",
+		})
+	})
+
+	// The thinking assignment needs supportsReasoningBinary and enableReasoningEffort together,
+	// which no fixture in this file combined, so neither arm of its guard had a row running.
+	class BinaryReasoningProvider extends BaseOpenAiCompatibleProvider<"binary-model"> {
+		constructor(options?: { enableReasoningEffort?: boolean }) {
+			const models: Record<"binary-model", ModelInfo> = {
+				"binary-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: true },
+			}
+
+			super({
+				providerName: "BinaryProvider",
+				baseURL: "https://binary.example.com/v1",
+				defaultProviderModelId: "binary-model",
+				providerModels: models,
+				apiKey: "test-api-key",
+				...options,
+			})
+		}
+	}
+
+	describe("thinking for binary-reasoning models", () => {
+		// Each half of that guard is a condition of its own, so each half gets a row of its own: the
+		// negative side has to keep thinking out of the request when only one condition holds.
+		class UnsupportedReasoningProvider extends BaseOpenAiCompatibleProvider<"plain-model"> {
+			constructor(options?: { enableReasoningEffort?: boolean }) {
+				const models: Record<"plain-model", ModelInfo> = {
+					"plain-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: false },
+				}
+
+				super({
+					providerName: "PlainProvider",
+					baseURL: "https://plain.example.com/v1",
+					defaultProviderModelId: "plain-model",
+					providerModels: models,
+					apiKey: "test-api-key",
+					...options,
+				})
+			}
+		}
+
+		it("sends thinking when streaming with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			await collectStream(reasoningHandler.createMessage("system prompt", []))
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("sends thinking when completing a prompt with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(reasoningHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("keeps thinking out of the streamed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of the streamed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+	})
+	// The base_resp envelope is how MiniMax-class providers report a failure inside a 200
+	// response, and no row in this repo ever carried one, so neither check executed. The
+	// stream throw leaves createMessage directly, while the completePrompt throw is caught
+	// by its own catch and rewrapped, which is why the two messages differ.
+	describe("provider error envelope (base_resp)", () => {
+		it("turns a base_resp carried by a streamed chunk into a provider API error", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([{ base_resp: { status_code: 1004, status_msg: "insufficient balance" } }]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (1004): insufficient balance")
+		})
+
+		it("rewraps a base_resp carried by a completed response through the error handler", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 1004, status_msg: "insufficient balance" },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (1004): insufficient balance",
+			)
+		})
+
+		it("falls back to a named unknown error when the streamed base_resp has no message", async () => {
+			// Both rows above carry a status_msg, so the right-hand side of that fallback never ran: emptying
+			// the fallback string passed mutation as a logged known-survivor shape. A code with no message is
+			// also the shape a provider returns for an unmapped code, so this row pins the contract, not a
+			// string.
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ base_resp: { status_code: 2003 } }]))
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (2003): Unknown error")
+		})
+
+		it("falls back to a named unknown error when a completed base_resp has no message", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 2003 },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (2003): Unknown error",
+			)
+		})
+
+		it("streams normally when the streamed base_resp carries the success status code", async () => {
+			// Every other row here carries a non-zero code, so nothing pinned the boundary the second half
+			// of the guard exists for: a check that rejects any base_resp at all would pass this file today.
+			// A success envelope carries 0, and it carries no status_msg here either, so a fallback string
+			// would have to show up for this row to fail.
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						base_resp: { status_code: 0 },
+						choices: [{ delta: { content: "answer" }, finish_reason: "stop" }],
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+		})
+
+		it("completes the prompt when the completed base_resp carries the success status code", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "done" } }],
+				base_resp: { status_code: 0 },
+			})
+
+			await expect(handler.completePrompt("hello")).resolves.toBe("done")
 		})
 	})
 })
