@@ -1052,6 +1052,52 @@ items:
           - name: Nia API Key
             key: NIA_API_KEY
             placeholder: your_nia_api_key_here
+    - id: opendata-best
+      name: OpenData Best
+      description:
+          Live public web data for AI agents. Get product, property, job, hotel and local business listings from 114
+          public websites as structured rows. The catalog tools are free. Data jobs cost a fixed price per delivered row
+          from a prepaid wallet.
+      author: OpenData Best
+      url: https://github.com/kaneliu120/opendata-best-mcp
+      tags:
+          - web-data
+          - data-extraction
+          - ecommerce
+          - real-estate
+          - jobs
+          - travel
+          - research
+      content:
+          - name: Remote Server (OAuth)
+            prerequisites:
+                - OpenData Best account (https://shop.opendata.best)
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://ai.opendata.best/mcp"
+                }
+          - name: Remote Server (API Key)
+            prerequisites:
+                - OpenData Best API key (https://shop.opendata.best/pages/account/ai)
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://ai.opendata.best/mcp",
+                  "headers": {
+                    "Authorization": "Bearer {{OPENDATA_API_KEY}}"
+                  }
+                }
+            parameters:
+                - name: OpenData Best API Key
+                  key: OPENDATA_API_KEY
+                  placeholder: your_opendata_api_key
+          - name: Free Catalog (No Account)
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://ai.opendata.best/public/mcp"
+                }
     - id: oxylabs
       name: Oxylabs Scraper
       description:
