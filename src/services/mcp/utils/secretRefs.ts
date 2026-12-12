@@ -43,7 +43,25 @@ export class MissingSecretError extends Error {
 	}
 }
 
-/** Resolves every `${secret:NAME}` reference in an env map. Missing references throw MissingSecretError; resolved values are never re-resolved. */
+/** Error for a stored secret value that the spawn environment cannot carry. The text names the reference, never a value. */
+export class InvalidSecretError extends Error {
+	constructor(
+		public readonly secretName: string,
+		public readonly serverName: string,
+	) {
+		super(
+			`MCP server "${serverName}" references secret "${secretName}" via \${secret:${secretName}}, but the stored value cannot be placed in the process environment (it contains a NUL character). Replace the secret value before connecting.`,
+		)
+		this.name = "InvalidSecretError"
+	}
+}
+
+/** Returns true when a value contains a NUL character. `spawn` rejects such values. Node prints the rejected value in the spawn error. The resolver rejects the value first, so no secret reaches the spawn error text. */
+function containsNul(value: string): boolean {
+	return value.includes("\0")
+}
+
+/** Resolves every `${secret:NAME}` reference in an env map. Missing references throw MissingSecretError and values with a NUL character throw InvalidSecretError. Resolved values are never re-resolved. */
 export async function resolveSecretRefsInEnv(
 	env: Record<string, string>,
 	getSecret: (name: string) => Promise<string | undefined>,
@@ -62,6 +80,9 @@ export async function resolveSecretRefsInEnv(
 			const stored = await getSecret(name)
 			if (stored === undefined) {
 				throw new MissingSecretError(name, context.serverName)
+			}
+			if (containsNul(stored)) {
+				throw new InvalidSecretError(name, context.serverName)
 			}
 			values.set(name, stored)
 		}

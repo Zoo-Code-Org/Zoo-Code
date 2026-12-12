@@ -3548,7 +3548,7 @@ describe("McpHub", () => {
 			expect(JSON.stringify(storedConfig)).not.toContain(SECRET_VALUE)
 		})
 
-		it("does not spawn when a referenced secret is missing, and names the reference", async () => {
+		it("does not spawn when a referenced secret is missing, and keeps a disconnected entry with the named error", async () => {
 			const StdioClientTransport = await mockTransportAndClient()
 
 			vi.mocked(fs.readFile).mockResolvedValue(
@@ -3570,10 +3570,22 @@ describe("McpHub", () => {
 			)
 			await hub.waitUntilReady()
 
-			// No spawn and no connected connection for the failed server.
+			// No spawn happens. The failed server stays visible as a disconnected
+			// entry. The entry keeps the literal config and carries the named,
+			// value-free error, so the webview shows the error and the retry
+			// control.
 			expect(StdioClientTransport).not.toHaveBeenCalled()
 			const connection = hub.connections.find((conn) => conn.server.name === "tavily")
-			expect(connection).toBeUndefined()
+			if (!connection || connection.type !== "disconnected") {
+				throw new Error("A disconnected entry must stay visible for the failed server")
+			}
+			expect(connection.server.status).toBe("disconnected")
+			expect(connection.server.disabled).not.toBe(true)
+			const storedConfig = JSON.parse(connection.server.config)
+			expect(storedConfig.env.TAVILY_API_KEY).toBe("${secret:MISSING_ONE}")
+			expect(connection.server.error).toContain("MISSING_ONE")
+			expect(connection.server.error).not.toContain(SECRET_VALUE)
+			expect(connection.server.errorHistory?.some((entry) => entry.message.includes("MISSING_ONE"))).toBe(true)
 
 			// The error text names the reference and carries no secret value.
 			const consoleCalls = (console.error as Mock).mock.calls
@@ -3584,6 +3596,58 @@ describe("McpHub", () => {
 			const loggedText = missingCall?.map((arg) => String(arg)).join(" ") ?? ""
 			expect(loggedText).toContain("references secret")
 			expect(loggedText).not.toContain(SECRET_VALUE)
+		})
+
+		it("creates no transport when the hub is disposed during the secret lookup", async () => {
+			const StdioClientTransport = await mockTransportAndClient()
+
+			let releaseLookup: ((value: string | undefined) => void) | undefined
+			const pendingSecretStorage = {
+				getSecret: vi.fn(
+					() =>
+						new Promise<string | undefined>((resolvePromise) => {
+							releaseLookup = resolvePromise
+						}),
+				),
+			} as unknown as SecretStorageService
+
+			// Call the connect step directly. The constructor path waits on the
+			// mocked settings file before it reaches the secret lookup.
+			const hub = new McpHub(mockProvider as ClineProvider, pendingSecretStorage)
+			await hub.waitUntilReady()
+			const callsBeforeConnect = StdioClientTransport.mock.calls.length
+			const connectPromise = (
+				hub as unknown as { connectToServer: (...args: unknown[]) => Promise<void> }
+			).connectToServer(
+				"tavily",
+				{
+					type: "stdio",
+					command: "node",
+					args: ["tavily.js"],
+					env: { TAVILY_API_KEY: "${secret:TAVILY_API_KEY}" },
+				},
+				"global",
+			)
+
+			// Wait until the secret lookup starts, then dispose the hub while the
+			// lookup is still pending.
+			for (let attempt = 0; attempt < 50 && !releaseLookup; attempt++) {
+				await Promise.resolve()
+			}
+			if (!releaseLookup) {
+				throw new Error("The secret lookup never started")
+			}
+			await hub.dispose()
+			releaseLookup(SECRET_VALUE)
+			await connectPromise
+			await Promise.resolve()
+
+			// The lookup returns after disposal. The hub must stop setup before it
+			// creates a transport or adds a connection. Count transport calls
+			// before the direct connect step, so the constructor path does not
+			// affect the check.
+			expect(StdioClientTransport).toHaveBeenCalledTimes(callsBeforeConnect)
+			expect(hub.connections.find((conn) => conn.server.name === "tavily")).toBeUndefined()
 		})
 
 		it("fails with the not-initialized error when the hub has no secret storage", async () => {

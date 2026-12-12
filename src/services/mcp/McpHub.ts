@@ -42,7 +42,7 @@ import { SecretStorageService } from "./SecretStorageService"
 import { McpOAuthClientProvider } from "./McpOAuthClientProvider"
 import { arePathsEqual, getWorkspacePath } from "../../utils/path"
 import { injectVariables } from "../../utils/config"
-import { hasSecretRefs, resolveSecretRefsInEnv } from "./utils/secretRefs"
+import { hasSecretRefs, resolveSecretRefsInEnv, MissingSecretError, InvalidSecretError } from "./utils/secretRefs"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { sanitizeMcpName, toolNamesMatch } from "../../utils/mcp-name"
 import { ToolRouter } from "../tools/ToolRouter"
@@ -69,6 +69,7 @@ export type McpConnection = ConnectedMcpConnection | DisconnectedMcpConnection
 export enum DisableReason {
 	MCP_DISABLED = "mcpDisabled",
 	SERVER_DISABLED = "serverDisabled",
+	SECRET_RESOLUTION_FAILED = "secretResolutionFailed",
 }
 
 // Base configuration schema for common settings
@@ -775,6 +776,8 @@ export class McpHub {
 			// webview and the model. Unresolved env vars keep the existing
 			// literal ${env:VAR} behavior and pass through untouched.
 			let spawnEnv: Record<string, string> = {}
+			let secretResolutionFailed = false
+			let resolutionFailureMessage = ""
 			if (configInjected.type === "stdio" && configInjected.env) {
 				const envValues = Object.values(configInjected.env)
 				if (envValues.some((value) => value !== undefined && hasSecretRefs(value))) {
@@ -784,14 +787,46 @@ export class McpHub {
 						)
 					}
 					const secretStorage = this.secretStorage
-					spawnEnv = await resolveSecretRefsInEnv(
-						configInjected.env,
-						(name) => secretStorage.getSecret(name),
-						{ serverName: name },
-					)
+					try {
+						spawnEnv = await resolveSecretRefsInEnv(
+							configInjected.env,
+							(name) => secretStorage.getSecret(name),
+							{ serverName: name },
+						)
+					} catch (resolutionError) {
+						if (!(
+							resolutionError instanceof MissingSecretError ||
+							resolutionError instanceof InvalidSecretError
+						)) {
+							throw resolutionError
+						}
+						// Keep the failed server visible. The connection keeps the
+						// literal config and carries the named, value-free error.
+						// The webview shows the error and the retry control for a
+						// non-disabled disconnected entry. No transport starts.
+						secretResolutionFailed = true
+						resolutionFailureMessage =
+							resolutionError instanceof Error ? resolutionError.message : `${resolutionError}`
+					}
+					if (this.isDisposed) {
+						return
+					}
 				} else {
 					spawnEnv = configInjected.env
 				}
+			}
+			if (secretResolutionFailed) {
+				const connection = this.createPlaceholderConnection(
+					name,
+					configInjected,
+					source,
+					DisableReason.SECRET_RESOLUTION_FAILED,
+				)
+				this.appendErrorMessage(connection, resolutionFailureMessage)
+				this.connections.push(connection)
+				await this.notifyWebviewOfServerChanges()
+				console.error(`Failed to connect to MCP server ${name}:`, new Error(resolutionFailureMessage))
+				return
 			}
 
 			if (configInjected.type === "stdio") {

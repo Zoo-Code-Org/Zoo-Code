@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest"
 
-import { MissingSecretError, extractSecretNames, hasSecretRefs, resolveSecretRefsInEnv } from "../secretRefs"
+import {
+	MissingSecretError,
+	extractSecretNames,
+	hasSecretRefs,
+	resolveSecretRefsInEnv,
+	InvalidSecretError,
+} from "../secretRefs"
 
 const SERVER_NAME = "tavily"
 const SECRET_V1 = "S3cr3t-Value-One"
@@ -124,6 +130,37 @@ describe("resolveSecretRefsInEnv missing references", () => {
 			expect(text).not.toContain(SECRET_V2)
 			expect(text).toContain("MISSING_ONE")
 		}
+	})
+})
+
+describe("resolveSecretRefsInEnv rejects values with NUL characters", () => {
+	it("rejects a stored secret that contains a NUL character and carries no value in the message", async () => {
+		const secretWithNul = `bad\0value-${SECRET_V1}`
+		const env = { KEY: "${secret:BAD_KEY}" }
+		const getWithNul = async () => secretWithNul
+
+		try {
+			await resolveSecretRefsInEnv(env, getWithNul, { serverName: SERVER_NAME })
+			expect.unreachable("resolver must throw on a value with a NUL character")
+		} catch (error) {
+			expect(error).toBeInstanceOf(InvalidSecretError)
+			const text = `${(error as Error).message}`
+			expect(text).toContain("BAD_KEY")
+			expect(text).toContain(SERVER_NAME)
+			expect(text).not.toContain(secretWithNul)
+			expect(text).not.toContain(SECRET_V1)
+			expect(text).not.toContain("\0")
+		}
+	})
+
+	it("rejects a NUL that sits inside an embedded reference and keeps the name in the message", async () => {
+		const env = { KEY: "pre-${secret:BAD_KEY}-post" }
+		const getWithNul = async () => `x\0y`
+
+		await expect(resolveSecretRefsInEnv(env, getWithNul, { serverName: SERVER_NAME })).rejects.toThrow(
+			InvalidSecretError,
+		)
+		await expect(resolveSecretRefsInEnv(env, getWithNul, { serverName: SERVER_NAME })).rejects.toThrow(/BAD_KEY/)
 	})
 })
 
