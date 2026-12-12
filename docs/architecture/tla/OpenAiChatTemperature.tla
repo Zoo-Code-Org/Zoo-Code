@@ -1,13 +1,15 @@
 ---- MODULE OpenAiChatTemperature ----
 \* Source: OpenAiHandler.createMessage chat-completions request build (streaming
 \* and non-streaming branches). Sink: the chat.completions.create payload.
-\* Failure: a configured temperature is dropped, a model that rejects the field
-\* still gets one, an unset one is forced, or the deepseek-reasoner default is
-\* lost. One invariant is the opposite of one failure.
+\* Failure: a configured temperature is dropped, a model that rejects the
+\* field still gets one, or an unset one is forced.
+\* Failure: the deepseek-reasoner default is lost. One invariant is the
+\* opposite of one failure.
 \* Rules: Mirror, SupportsGuard, Passthrough, UnsetOmit, R1Default.
 \* Scope: the standard chat-completions route. The o-series route, the
-\* Responses API builder, and completePrompt are separate sinks;
-\* OSeriesRecognition and ResponsesRequestParameters cover the first two.
+\* Responses API builder, and completePrompt are separate sinks.
+\* Scope: OSeriesRecognition and ResponsesRequestParameters cover the first
+\* two of those sinks.
 \* completePrompt predates this rule and is not named by the issue.
 \* Message conversion, tools, and max tokens are oracles. No parser is copied.
 \* Unit gate: src/api/providers/__tests__/openai.spec.ts (streaming temperature
@@ -16,16 +18,19 @@
 \* temperature models the shared custom setting: unset, explicit 0, custom.
 \* Expected: the Unfixed cfg reproduces issue 454 (custom temperature dropped
 \* with streaming off). The other three cfgs are regression guards.
-\* Results: base cfg 36 states, pass. All four sabotage cfgs fail their named
-\* invariant. The Unfixed cfg also breaks RequiredDefaultKept (the pre-fix code
-\* lost the deepseek-reasoner default in the non-streaming branch too); the cfg
-\* narrows to the defect invariant for unambiguous attribution.
+\* Results: base cfg 36 states, pass. All four sabotage cfgs fail their
+\* named invariant.
+\* Results: the Unfixed cfg also breaks RequiredDefaultKept (the pre-fix code
+\* lost the deepseek-reasoner default in the non-streaming branch too).
+\* Results: the cfg narrows to the defect invariant for unambiguous
+\* attribution.
 \* Sequence: Unfixed cfg ran red before the code fix; the base cfg ran green
 \* after the fix. TLC checks the model; the replay and tests carry the code claim.
 \* Red gate: the six new non-streaming tests failed on the pre-fix code
 \* (value cases only). All 532 tests in the file pass after the fix.
 \* Dry run: two minor findings fixed pre-push (precedence matrix cells,
 \* guard test strength). Closes stays per lane brief.
+\* Round 2: split the header and cfg comments to the one-or-two-line rule.
 \* Cost: 36 states; each cfg runs in under 1 second.
 \* Ratchet: 0 covered, 0 added, 0 gap (first version).
 CONSTANT ParameterBoundary
