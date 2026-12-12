@@ -24,7 +24,9 @@
 \* suites are the code evidence.
 \* Ratchet: 1 covered (CR 2917 round 2: a defined "false" flag is a
 \* product-run value, outside this TRUE-only domain; pinned by the unit
-\* spec "flag \"false\"" case), 0 added, 0 gap.
+\* spec "flag \"false\"" case), 0 added, 1 gap (CR 2917 round 3: the test
+\* must assert the returned catalog. The spec models request and budget,
+\* not catalog records, so it cannot express this finding).
 \* Cost: three TLC runs take under five seconds. Agent work took minutes.
 \* The model checks the guard design, not the code. Tests replay the code.
 EXTENDS Naturals
