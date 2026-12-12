@@ -21,9 +21,12 @@ export {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	repinTaskProfilePin,
+	restoredProfileOriginOf,
 	parentAwaitsChild,
 	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 	type HistoryItemStatus,
+	type RestoreProfileOrigin,
 	VALID_TASK_STATUS_TRANSITIONS,
 } from "./taskLifecycle"

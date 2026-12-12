@@ -6,6 +6,8 @@ import {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	repinTaskProfilePin,
+	restoredProfileOriginOf,
 	parentAwaitsChild,
 	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
@@ -195,6 +197,34 @@ describe("settleRejectedCreateSubtaskAction", () => {
 		expect(() => delegateTaskToChild(parent, "child")).toThrow(
 			"Invalid task status transition: interrupted → delegated",
 		)
+	})
+})
+
+describe("restored task profile pin", () => {
+	it("derives the delegation ownership origin from the record lineage", () => {
+		expect(restoredProfileOriginOf(item("root"))).toBe("user")
+		expect(restoredProfileOriginOf(item("child", { parentTaskId: "root" }))).toBe("delegated-child")
+	})
+
+	it("patches only apiConfigName and returns a fresh record", () => {
+		const record = item("task-1", {
+			tokensIn: 500,
+			tokensOut: 90,
+			ts: 1700000000000,
+			apiConfigName: "provider-1",
+		})
+
+		const repinned = repinTaskProfilePin(record, "provider-2")
+
+		expect(repinned).not.toBe(record)
+		expect(repinned).toStrictEqual({ ...record, apiConfigName: "provider-2" })
+	})
+
+	it("keeps the record unchanged when a decision carries no refresh", () => {
+		const record = item("task-1", { apiConfigName: "provider-1" })
+
+		expect(repinTaskProfilePin(record, undefined)).toBe(record)
+		expect(repinTaskProfilePin(record, "")).toBe(record)
 	})
 })
 

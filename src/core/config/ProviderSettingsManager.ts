@@ -55,6 +55,14 @@ export const providerProfilesSchema = z.object({
 
 export type ProviderProfiles = z.infer<typeof providerProfilesSchema>
 
+/**
+ * Outcome of the raw settings-file existence check for a pinned profile name.
+ * "unknown" means the check itself failed (unreadable or unparsable file), which
+ * is distinct from a confirmed "absent": only confirmed absence may overwrite a
+ * saved pin (PR 2649 CR thread on ProviderSettingsManager.ts:434).
+ */
+export type RawConfigNamePresence = "present" | "absent" | "unknown"
+
 export class ProviderSettingsManager {
 	private static readonly SCOPE_PREFIX = "roo_cline_config_"
 	private readonly defaultConfigId = this.generateId()
@@ -415,6 +423,43 @@ export class ProviderSettingsManager {
 	}
 
 	/**
+	 * Read the raw settings-file presence of a config name, including entries that
+	 * schema validation drops from listConfig on load. Unlike the boolean
+	 * `hasConfig`, the outcome is tri-state: "unknown" (read or parse failure) is
+	 * distinct from confirmed absence, so callers keep a saved pin rather than
+	 * overwriting it (PR 2649 CR thread on ProviderSettingsManager.ts:434).
+	 */
+	public async getRawConfigNamePresence(name: string): Promise<RawConfigNamePresence> {
+		try {
+			return await this.lock(async () => {
+				const content = await this.context.secrets.get(this.secretsKey)
+				if (!content) {
+					return "absent"
+				}
+				const parsed = JSON.parse(content) as { apiConfigs?: Record<string, unknown> }
+				// An invalid profile map (a missing key, null, a non-object, or an array)
+				// cannot confirm absence, and an array would answer "present" for
+				// index-like names: the caller keeps the saved pin instead (PR 2649 CR
+				// thread on ProviderSettingsManager.ts:442). A file with no apiConfigs
+				// map at all therefore reports "unknown", not "absent" - the previous
+				// code treated a missing map as confirmed absence. Individual entries
+				// stay unvalidated so a profile with invalid settings still reports
+				// "present".
+				const apiConfigs = parsed.apiConfigs
+				if (apiConfigs === null || typeof apiConfigs !== "object" || Array.isArray(apiConfigs)) {
+					return "unknown"
+				}
+				return Object.prototype.hasOwnProperty.call(apiConfigs, name) ? "present" : "absent"
+			})
+		} catch {
+			// An unreadable or unparsable file resolves nothing: report "unknown" so
+			// the caller keeps the saved pin instead of treating the profile as
+			// confirmed absent (PR 2649 CR thread on ProviderSettingsManager.ts:434).
+			return "unknown"
+		}
+	}
+
+	/**
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
@@ -490,12 +535,21 @@ export class ProviderSettingsManager {
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		signal?: AbortSignal,
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		const { name, ...providerSettings } = await this.getProfile(params)
 
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				// The abort is checked under the lock and before the store write, so an
+				// activation that outlived its queue timeout never persists the timed-out
+				// profile name over a newer choice (PR 2649 CR round on b5d9729c7,
+				// Persistence Integrity check). A store write already in progress is not
+				// cancelled.
+				if (signal?.aborted) {
+					throw new Error("Profile activation was cancelled")
+				}
 				providerProfiles.currentApiConfigName = name
 				await this.store(providerProfiles)
 				return { name, ...providerSettings }

@@ -71,7 +71,22 @@ interface DelegationRepairIntent {
 /**
  * Options for TaskHistoryStore constructor.
  */
-type AutoTitleDiskRead = { kind: "found"; item: HistoryItem } | { kind: "missing" } | { kind: "unreadable" }
+/**
+ * Thrown by an update-only write when the per-task record is gone (or replaced by
+ * a foreign record) under the per-file lock: the caller must not recreate it.
+ */
+export class RecordAbsentError extends Error {
+	constructor(public readonly taskId: string) {
+		super(`[TaskHistoryStore] task ${taskId} is gone on disk; update-only write skipped`)
+		this.name = "RecordAbsentError"
+	}
+}
+
+type AutoTitleDiskRead =
+	| { kind: "found"; item: HistoryItem }
+	| { kind: "missing" }
+	| { kind: "unreadable" }
+	| { kind: "foreign"; item: HistoryItem }
 
 export interface TaskHistoryStoreOptions {
 	/**
@@ -890,13 +905,32 @@ export class TaskHistoryStore {
 	 * process are preserved. Without a delta the full item is written
 	 * as-is (used by administrative repair paths that are authoritative).
 	 */
-	private async writeTaskFile(item: HistoryItem, delta?: Partial<HistoryItem>): Promise<HistoryItem> {
+	private async writeTaskFile(
+		item: HistoryItem,
+		delta?: Partial<HistoryItem>,
+		options: { updateOnly?: boolean } = {},
+	): Promise<HistoryItem> {
 		const filePath = await this.getTaskFilePath(item.id)
 		if (delta) {
 			let written: HistoryItem = item
 			const mergeFn = mergeWithDisk(delta)
 			await safeWriteJson(filePath, item, {
 				merge: (existing, incoming) => {
+					if (options.updateOnly) {
+						if (existing === null || existing === undefined) {
+							// Update-only write: the record vanished between the store
+							// lock's read and this per-file write; never recreate it. A
+							// corrupt-but-present file still recovers through the
+							// cache-baseline merge below.
+							if (!fsSync.existsSync(filePath)) {
+								throw new RecordAbsentError(item.id)
+							}
+						} else if (typeof existing === "object" && (existing as { id?: unknown }).id !== item.id) {
+							// The path now holds another task's record: never graft this
+							// task's fields onto it.
+							throw new RecordAbsentError(item.id)
+						}
+					}
 					const result = mergeFn(existing, incoming)
 					written = result as HistoryItem
 					return result
@@ -1027,6 +1061,77 @@ export class TaskHistoryStore {
 	}
 
 	/**
+	 * Patch the ON-DISK record under the store lock, never creating one. Unlike
+	 * `atomicReadAndUpdate` this re-reads the task file first, so a record another
+	 * window deleted is not recreated from this window's stale cache entry (the
+	 * disk merge returns the incoming record when the file is missing, and the
+	 * write would rebuild its folder). The tri-state disk read mirrors the
+	 * auto-title path: only a confirmed missing file evicts the cache, a read or
+	 * parse failure leaves it intact, and a found record becomes the delta
+	 * baseline so the caller's stale snapshot cannot drop fields.
+	 *
+	 * @returns The persisted record, or undefined when the task no longer exists
+	 * on disk (nothing was written).
+	 */
+	public async updateOnDiskRecord(
+		taskId: string,
+		updater: (current: HistoryItem) => HistoryItem,
+	): Promise<HistoryItem | undefined> {
+		return this.withLock(async () => {
+			const disk = await this.readTaskFileForAutoTitle(taskId)
+			if (disk.kind === "missing") {
+				this.cache.delete(taskId)
+				return undefined
+			}
+			if (disk.kind === "foreign") {
+				// The path holds another task's record: this task's record is gone
+				// (it was replaced, not deleted-and-recreatable), so evict and write
+				// nothing (PR 2649 CR round on 9faa6cbc1, TaskHistoryStore.ts:1065).
+				this.cache.delete(taskId)
+				return undefined
+			}
+			let baseline: HistoryItem
+			if (disk.kind === "unreadable") {
+				// The cached copy stays the delta baseline; the caller's error handling
+				// decides whether to retry or continue without the write.
+				const cached = this.cache.get(taskId)
+				if (!cached) {
+					throw new Error(`[TaskHistoryStore] updateOnDiskRecord: task ${taskId} unreadable on disk`)
+				}
+				baseline = cached
+			} else {
+				// The disk record is the delta baseline: writing against the stale
+				// cached copy would make the store drop fields the caller's snapshot
+				// does not carry.
+				this.cache.set(taskId, disk.item)
+				baseline = disk.item
+			}
+			const updated = updater(structuredClone(baseline))
+			if (updated.id !== taskId) {
+				throw new Error(
+					`[TaskHistoryStore] updateOnDiskRecord: updater changed task id from ${taskId} to ${updated.id}`,
+				)
+			}
+			try {
+				// Update-only write: a record deleted (or replaced by a foreign one)
+				// after the read above is never recreated or grafted onto; the write
+				// returns exactly this task's committed record.
+				const written = await this.writeTaskFile(updated, this.buildDelta(taskId, baseline, updated), {
+					updateOnly: true,
+				})
+				this.cache.set(taskId, written)
+				return written
+			} catch (error) {
+				if (error instanceof RecordAbsentError) {
+					this.cache.delete(taskId)
+					return undefined
+				}
+				throw error
+			}
+		})
+	}
+
+	/**
 	 * Record a generated title unless the task already has one. The persisted record is re-checked
 	 * under the per-file lock, so a task deleted by another host is never resurrected and a title
 	 * written by another host is never overwritten. Only a confirmed missing file evicts the cache:
@@ -1101,6 +1206,9 @@ export class TaskHistoryStore {
 				return { applied: false }
 			case "unreadable":
 				return { applied: false, item: this.cache.get(taskId) }
+			case "foreign":
+				// Another task's record occupies the path; nothing to title.
+				return { applied: false }
 		}
 	}
 
@@ -1118,7 +1226,11 @@ export class TaskHistoryStore {
 			const item: unknown = JSON.parse(raw)
 			const id = typeof item === "object" && item !== null ? (item as { id?: unknown }).id : undefined
 			if (id !== taskId) {
-				return this.unreadableForAutoTitle(taskId, `task file has id ${JSON.stringify(id)}`)
+				// The path holds another task's record: never write against it, or a
+				// cache-baseline merge would graft this task's fields onto that
+				// record (PR 2649 CR round on 9faa6cbc1, TaskHistoryStore.ts:1065).
+				this.unreadableForAutoTitle(taskId, `task file has id ${JSON.stringify(id)}`)
+				return { kind: "foreign", item: item as HistoryItem }
 			}
 			return { kind: "found", item: item as HistoryItem }
 		} catch (error) {
