@@ -288,6 +288,21 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("mode")).toBe("test-mode")
 		})
 
+		it("refuses a host-owned viewStates value written through setValues", async () => {
+			// The host mints viewStates and the claim token it holds. A write of that key from
+			// another owner must not reach the stores, the way the import path already refuses it.
+			const setValueSpy = vi.spyOn(proxy, "setValue")
+
+			await proxy.setValues({
+				viewStates: { "view-1": { mode: "act" } },
+				apiModelId: "gpt-4",
+			})
+
+			expect(setValueSpy).toHaveBeenCalledTimes(1)
+			expect(setValueSpy).toHaveBeenCalledWith("apiModelId", "gpt-4")
+			expect(proxy.getGlobalState("viewStates")).toBeUndefined()
+		})
+
 		it("is not a transaction: if one store rejects, the others stay, the cache is read back, and the keys are reported", async () => {
 			// Storage that really holds values: what was stored before, and what a failed store leaves behind.
 			const storage = new Map<string, unknown>([
@@ -815,6 +830,25 @@ describe("ContextProxy", () => {
 			// Verify the state cache has been cleared
 			expect(proxy.getGlobalState("apiModelId")).toBeUndefined()
 			expect(proxy.getGlobalState("openAiBaseUrl")).toBeUndefined()
+		})
+	})
+
+	describe("export()", () => {
+		it("omits host-owned viewStates from a settings export", async () => {
+			await proxy.setValue("viewStates", {
+				"export-view": { claimToken: "export-claim-token", mode: "architect" },
+			})
+			// A portable global setting the export schema keeps: without it the test would pass on an
+			// empty export, because every remaining check only asserts absence.
+			await proxy.setValue("customInstructions", "retain these instructions")
+			// The cache carries the key; only the export must not.
+			expect(Object.keys(proxy.getValues())).toContain("viewStates")
+			const exported = await proxy.export()
+			expect(exported?.customInstructions).toBe("retain these instructions")
+			expect(exported && Object.keys(exported)).not.toContain("viewStates")
+			expect(exported && "viewStates" in exported).toBe(false)
+			// The value must not escape under another name either: the claim token is host state.
+			expect(JSON.stringify(exported)).not.toContain("export-claim-token")
 		})
 	})
 
