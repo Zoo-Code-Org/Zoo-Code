@@ -6498,6 +6498,54 @@ describe("Cline", () => {
 			}
 		})
 
+		it("stops retrying a durable overwrite once a rewind supersedes the summary", async () => {
+			// The initial write fails and a rewind replaces the history during the
+			// retry window. A later retry must not save the stale summary over the
+			// newer history, and the call must report false (not durable) instead of
+			// announcing a summary that no longer exists: the caller would otherwise
+			// emit a condense_context row and suppress idle condensing for it.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+			const rewoundHistory: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: 2 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				// The initial write fails so the loop backs off; the rewind lands
+				// during the window; every later save would succeed, which is exactly
+				// what must NOT happen after the supersession.
+				const saveSpy = vi
+					.spyOn(getTaskTestAccess(task), "saveApiConversationHistory")
+					.mockResolvedValueOnce(false)
+					.mockResolvedValue(true)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				await task.overwriteApiConversationHistory(rewoundHistory, false)
+				const afterRewind = task["apiConversationHistory"]
+
+				// Run the remaining backoffs: the supersession check stops the loop
+				// before any retry write.
+				await vi.advanceTimersByTimeAsync(100 + 500 + 1500)
+				await expect(overwriting).resolves.toBe(false)
+
+				// No retry saved the stale summary over the rewound history.
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				expect(task["apiConversationHistory"]).toBe(afterRewind)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("flushes pending state before TaskAborted and disposal while queue state is intact", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -6813,8 +6861,10 @@ describe("Cline", () => {
 
 					// Captured at call time for the same reason as the test above.
 					let summarySignal: AbortSignal | undefined
+					let metadataSignal: AbortSignal | undefined
 					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
 						summarySignal = options.abortSignal
+						metadataSignal = options.metadata?.abortSignal
 						return {
 							messages: [
 								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
@@ -6828,6 +6878,10 @@ describe("Cline", () => {
 					await task.condenseContext()
 
 					expect(summarySignal).toBeDefined()
+					// The provider reads the signal from metadata: forwarding it only
+					// when a request-loop controller exists would leave a standalone
+					// manual condense unabortable, so both must carry the same signal.
+					expect(metadataSignal).toBe(summarySignal)
 					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 

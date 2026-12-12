@@ -592,6 +592,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Requests an idle re-arm deferred past an in-flight condense that a typing
 	 * signal aborted; applied when that run releases its lease. */
 	private idleCondenseRestartAfterLease = false
+	/**
+	 * A settings save that landed while an idle condense was in flight (for
+	 * example waiting on the provider rate-limit window before the summary):
+	 * the save's re-evaluation declines while the run holds the in-flight
+	 * guard, so the recheck is deferred until that run releases, then applied
+	 * if the same ask is still eligible.
+	 */
+	private idleCondenseSettingsRecheckAfterLease = false
 	/** Cuts the durable-overwrite backoff sleep short so disposal stops retrying. */
 	private durableOverwriteSleepResolve?: () => void
 	/**
@@ -609,6 +617,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * activity sequence) and restarts the countdown from the beginning.
 	 */
 	private idleCondenseExpiryEvaluating = false
+	/**
+	 * Owner token of the expiry evaluation that set
+	 * `idleCondenseExpiryEvaluating`. A typing restart clears the flag and
+	 * arms a fresh countdown; if that countdown expires while the first
+	 * evaluation is still awaiting, the second evaluation must be able to set
+	 * the flag again. Each expiry stamps its token when it starts, and the
+	 * shared finally clears the flag only while the token still matches, so a
+	 * stale expiry can never clear a newer expiry's flag and expose a
+	 * half-evaluated task to a subsequent typing signal.
+	 */
+	private idleCondenseExpiryOwner = 0
 	/**
 	 * The wait (seconds) the current countdown was armed with, kept so a
 	 * typing restart can re-arm synchronously instead of re-running the
@@ -1750,14 +1769,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const revisionBeforeHydrate = this.apiHistoryRevision
 
 		this.hydrateApiConversationHistory(newHistory)
+		// The revision this replacement owns. A retry may only re-save while the
+		// replacement still owns it: a rewind or append landing during the retry
+		// window supersedes the summary, and saving the stale history over the
+		// newer one would report a durability success for a summary that no
+		// longer exists.
+		const ownedRevision = this.apiHistoryRevision
 
 		// A cancelled or disposed task must not attempt the replacement write at
 		// all, and must not keep retrying after cancellation. The aborted result is
 		// `false`, which the caller treats as "not durable" (never a save success).
 		let durable = false
+		let superseded = false
 		if (!this.abort && !this.abandoned) {
 			durable = await this.saveApiConversationHistory(false)
-			if (!durable) {
+			// A rewind landing during the write bumps the revision: the summary
+			// this call was replacing is no longer the live history.
+			superseded = this.apiHistoryRevision !== ownedRevision
+			if (!durable && !superseded) {
 				const delays = [100, 500, 1500]
 				for (const delayMs of delays) {
 					await this.waitCancellableForDurableOverwrite(delayMs)
@@ -1765,7 +1794,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					if (this.abort || this.abandoned) {
 						break
 					}
+					// A superseding change landed during the backoff: stop
+					// retrying the stale summary instead of overwriting the
+					// newer history with it.
+					if (this.apiHistoryRevision !== ownedRevision) {
+						superseded = true
+						break
+					}
 					durable = await this.saveApiConversationHistory(false)
+					// The retry write itself may have raced a superseding
+					// change: only trust it while the revision still matches.
+					if (this.apiHistoryRevision !== ownedRevision) {
+						superseded = true
+						durable = false
+						break
+					}
 					if (durable) {
 						break
 					}
@@ -1773,7 +1816,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		if (!durable) {
+		if (!durable && !superseded) {
 			// The replacement never became durable (or the attempt was aborted):
 			// roll the in-memory history back so the task does not keep an unsaved
 			// summary that a later (merging) write could partially persist or a
@@ -1786,6 +1829,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.apiHistoryRevision++
 			}
 		}
+		// A superseded replacement is not a storage failure: the newer history
+		// stays live and untouched. Report false so the caller treats the summary
+		// as not durable (no condense_context row, no idle-condense suppression)
+		// instead of announcing a summary that no longer exists.
 		return durable
 	}
 
@@ -2868,8 +2915,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const armedSeconds = this.idleCondenseArmedSeconds
 		// Invalidate any expiry evaluation already in flight before restarting:
 		// without this the evaluation would finish its stale gate check and
-		// condense over the conversation the user is currently editing.
+		// condense over the conversation the user is currently editing. The
+		// owner token is retired with the flag so a stale expiry's finally
+		// cannot clear a newer expiry's flag (see `onIdleCondenseTimerFired`).
 		this.idleCondenseActivitySeq++
+		this.idleCondenseExpiryEvaluating = false
+		this.idleCondenseExpiryOwner++
 		this.cancelIdleCondenseTimer()
 		if (this.idleCondenseInFlight) {
 			// A condense is running and the sequence bump above makes it abort: the
@@ -2910,6 +2961,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// countdown running.
 		this.idleCondenseActivitySeq++
 		this.cancelIdleCondenseTimer()
+		if (this.idleCondenseInFlight) {
+			// An idle run is in flight (it may still be waiting on the provider
+			// rate-limit window before its summary): the shared arming path
+			// declines while the in-flight guard is set, so running the recheck
+			// now would drop the save and leave the task with no countdown when
+			// the run exits. Defer it to the run's release, where the new
+			// settings apply if the same ask is still eligible.
+			this.idleCondenseSettingsRecheckAfterLease = true
+			return
+		}
 		if (this.activeApiWork > 0) {
 			// Busy: record a deferred recheck instead of dropping the save. The last
 			// API-work release re-arms the countdown, but only while an idle-eligible
@@ -3181,7 +3242,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Publish that an expiry evaluation is mid-flight: the countdown has
 			// already been consumed here, so without this flag a prompt or typing
 			// signal arriving during the awaits below would find no timer armed
-			// and silently do nothing (see `resetIdleCondenseTimer`).
+			// and silently do nothing (see `resetIdleCondenseTimer`). The owner
+			// token marks this evaluation so the finally below clears the flag
+			// only if no newer evaluation has taken it over.
+			const expiryOwner = ++this.idleCondenseExpiryOwner
 			this.idleCondenseExpiryEvaluating = true
 			try {
 				const gate = await this.evaluateIdleCondense()
@@ -3266,12 +3330,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// (`condenseContextWithLease` set `lastActionWasCondense`), so another
 				// idle condense must not trigger until the task does something else.
 			} finally {
-				this.idleCondenseExpiryEvaluating = false
-				// A typing restart arrived while this run held the lease and was
-				// aborted by it: apply the deferred re-arm now that the lease is
-				// released, but only if the task still waits on an eligible ask (a
-				// prompt already sent must not re-arm the countdown).
-				if (this.idleCondenseRestartAfterLease) {
+				// Clear the evaluating flag only while this expiry still owns it: a
+				// typing restart during the awaits armed a fresh countdown, and if
+				// that countdown already expired, the newer evaluation owns the flag
+				// and clearing it here would hide the newer evaluation from
+				// `resetIdleCondenseTimer`.
+				if (this.idleCondenseExpiryOwner === expiryOwner) {
+					this.idleCondenseExpiryEvaluating = false
+				}
+				// A settings save landed while this run held the lease (the save's
+				// re-evaluation declined behind the in-flight guard): apply it now
+				// that the lease is released, so the newly saved thresholds or
+				// delay take effect for the waiting ask instead of being dropped.
+				// The deferred restart is superseded by the save's own recheck.
+				if (this.idleCondenseSettingsRecheckAfterLease) {
+					this.idleCondenseSettingsRecheckAfterLease = false
+					this.idleCondenseRestartAfterLease = false
+					this.reevaluateIdleCondenseAfterSettingsSave()
+				} else if (this.idleCondenseRestartAfterLease) {
+					// A typing restart arrived while this run held the lease and was
+					// aborted by it: apply the deferred re-arm now that the lease is
+					// released, but only if the task still waits on an eligible ask (a
+					// prompt already sent must not re-arm the countdown).
 					this.idleCondenseRestartAfterLease = false
 					if (!this.abort && !this.abandoned && this.hasPendingIdleEligibleAsk()) {
 						void this.maybeStartIdleCondenseTimer()

@@ -2491,14 +2491,27 @@ export class ClineProvider
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
 		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
-	): Promise<void> {
-		if (options.skipCurrentTaskRebuild) return
+	): Promise<string | undefined> {
+		if (options.skipCurrentTaskRebuild) return undefined
 		const task = this.getCurrentTask()
 		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) {
-			return
+			return undefined
 		}
+		// The task's profile may differ from the provider's (a delegated child
+		// or a reopened task keeps its own). Capture it before the switch so
+		// the caller can tell a real profile change for THIS task from a
+		// no-op: activating the profile the task already used must not
+		// re-arm its countdown. The sync getter is best-effort: doubles and
+		// pre-initialization tasks may not expose it, and an unavailable
+		// previous profile falls back to the provider's previous selection.
+		const previousTaskApiConfigName = task.taskApiConfigName
 
 		try {
+			// Invalidate any armed idle countdown before the profile change: the
+			// history persistence below awaits, and an expiry landing during that
+			// window would dispatch a condense under the old profile's settings.
+			// The caller re-arms with the new profile once the switch settles.
+			task.cancelIdleCondenseTimer?.()
 			// Update in-memory state immediately so sticky behavior works even before the task has
 			// been persisted into taskHistory (it will be captured on the next save).
 			task.setTaskApiConfigName(apiConfigName)
@@ -2516,6 +2529,7 @@ export class ClineProvider
 				}`,
 			)
 		}
+		return previousTaskApiConfigName
 	}
 
 	async activateProviderProfile(
@@ -2577,20 +2591,32 @@ export class ClineProvider
 
 		// Update the current task's sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-		if (persistTaskHistory) {
-			await this.persistStickyProviderProfileToCurrentTask(name, {
-				skipCurrentTaskRebuild,
-				expectedCurrentTaskId,
-			})
-		}
+		// The sticky write returns the task's previous profile so the idle
+		// re-arm below can compare the task's own profile with the activated
+		// one: a delegated task may use profile A while the provider selects
+		// B, and activating B changes that task to B even though the provider's
+		// selection did not change.
+		const previousTaskApiConfigName = persistTaskHistory
+			? await this.persistStickyProviderProfileToCurrentTask(name, {
+					skipCurrentTaskRebuild,
+					expectedCurrentTaskId,
+				})
+			: undefined
 
 		if (!skipCurrentTaskRebuild) {
 			// Profile-scoped idle thresholds/times changed with the activated
 			// profile, but profile activation does not flow through the
 			// updateSettings path that re-evaluates idle condensing. Re-arm an
 			// already-armed countdown so its deadline uses the new profile's
-			// settings; activating the same profile leaves it untouched.
-			if (previousApiConfigName !== name) {
+			// settings. The comparison uses the task's previous profile when
+			// the sticky write observed the task (persistTaskHistory), and the
+			// provider's previous selection otherwise; activating the same
+			// profile leaves the countdown untouched.
+			const effectivePreviousApiConfigName =
+				persistTaskHistory && previousTaskApiConfigName !== undefined
+					? previousTaskApiConfigName
+					: previousApiConfigName
+			if (effectivePreviousApiConfigName !== name) {
 				this.getCurrentTask()?.reevaluateIdleCondenseAfterSettingsSave()
 			}
 			await this.postStateToWebview()

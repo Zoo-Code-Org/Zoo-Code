@@ -161,18 +161,23 @@ describe("Task.ask queued message drain", () => {
 		task.handleWebviewAskResponse("messageResponse", "answered mid-condense")
 
 		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue()
+		// The fake-timer window is guarded so a failing assertion cannot leak
+		// fake timers into the tests that follow.
 		vi.useFakeTimers()
-		task.processQueuedMessages()
-		vi.runAllTimers()
-		expect(submitSpy).not.toHaveBeenCalled()
-		// The queued message stays unclaimed for a later turn.
-		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+		try {
+			task.processQueuedMessages()
+			vi.runAllTimers()
+			expect(submitSpy).not.toHaveBeenCalled()
+			// The queued message stays unclaimed for a later turn.
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
 
-		// Accept path: once the held response is gone, the drain proceeds again.
-		task["askResponse"] = undefined
-		task.processQueuedMessages()
-		vi.runAllTimers()
-		vi.useRealTimers()
+			// Accept path: once the held response is gone, the drain proceeds again.
+			task["askResponse"] = undefined
+			task.processQueuedMessages()
+			vi.runAllTimers()
+		} finally {
+			vi.useRealTimers()
+		}
 		expect(submitSpy).toHaveBeenCalledTimes(1)
 		expect(submitSpy).toHaveBeenCalledWith("queued while condensing", undefined, undefined, undefined, undefined)
 	})

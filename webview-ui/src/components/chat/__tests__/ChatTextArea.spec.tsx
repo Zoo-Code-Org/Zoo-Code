@@ -1737,7 +1737,92 @@ describe("ChatTextArea", () => {
 		})
 	})
 
-	// Idle-condense reset signalling moved to a single ChatView effect on
-	// [inputValue, selectedImages]; the ChatView-level coverage lives in
-	// ChatView.spec.tsx ("idle condense reset signal").
+	// For the normal chat box, idle-condense reset signalling lives in a
+	// single ChatView effect on [inputValue, selectedImages]; the
+	// ChatView-level coverage lives in ChatView.spec.tsx ("idle condense
+	// reset signal").
+	describe("edit-mode idle-condense reset signal", () => {
+		const idleSignals = () =>
+			mockPostMessage.mock.calls.filter(([message]) => message?.type === "idleCondenseReset")
+
+		// Mirrors how ChatRow renders the edit instance: the textarea is bound
+		// to ChatRow-local editedContent/editImages state that ChatView never
+		// sees, so this component must signal the countdown restart itself.
+		const renderEditMode = () => {
+			const setInputValue = vi.fn()
+			const view = render(
+				<ChatTextArea
+					{...defaultProps}
+					isEditMode={true}
+					inputValue="Earlier message"
+					setInputValue={setInputValue}
+					onCancel={vi.fn()}
+				/>,
+			)
+			const textarea = view.container.querySelector("textarea")
+			if (!textarea) {
+				throw new Error("expected the edit textarea to be rendered")
+			}
+			return { ...view, setInputValue, textarea }
+		}
+
+		it("does not signal on mount", () => {
+			renderEditMode()
+
+			// Opening the edit instance mirrors pre-existing state, not an edit.
+			expect(idleSignals()).toHaveLength(0)
+		})
+
+		it("signals once per keystroke while editing an earlier message", () => {
+			const { rerender, setInputValue, textarea } = renderEditMode()
+
+			// Typing while a follow-up waits must restart the countdown: the
+			// draft lives in ChatRow-local state, so ChatView's effect never
+			// observes it and an armed timer would otherwise expire mid-edit.
+			fireEvent.change(textarea, { target: { value: "Earlier message edited" } })
+			expect(setInputValue).toHaveBeenCalledWith("Earlier message edited")
+
+			// ChatRow re-renders the instance with the updated local state, so
+			// the draft value change reaches this component's effect.
+			rerender(
+				<ChatTextArea
+					{...defaultProps}
+					isEditMode={true}
+					inputValue="Earlier message edited"
+					setInputValue={setInputValue}
+					onCancel={vi.fn()}
+				/>,
+			)
+			expect(idleSignals()).toHaveLength(1)
+
+			// Every further keystroke restarts the countdown.
+			fireEvent.change(textarea, { target: { value: "Earlier message edited!" } })
+			rerender(
+				<ChatTextArea
+					{...defaultProps}
+					isEditMode={true}
+					inputValue="Earlier message edited!"
+					setInputValue={setInputValue}
+					onCancel={vi.fn()}
+				/>,
+			)
+			expect(idleSignals()).toHaveLength(2)
+		})
+
+		it("does not signal when typing in the normal chat box", () => {
+			const setInputValue = vi.fn()
+			const { container } = render(
+				<ChatTextArea {...defaultProps} inputValue="Draft" setInputValue={setInputValue} />,
+			)
+			const textarea = container.querySelector("textarea")
+			if (!textarea) {
+				throw new Error("expected the chat textarea to be rendered")
+			}
+
+			// The normal instance is signal-free: ChatView's single effect owns
+			// the countdown restart for the main chat box.
+			fireEvent.change(textarea, { target: { value: "Draft edited" } })
+			expect(idleSignals()).toHaveLength(0)
+		})
+	})
 })

@@ -5102,20 +5102,32 @@ describe("ClineProvider", () => {
 		test("saving an idle-condense setting re-evaluates the active task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
-			// Double only provides the member the re-evaluation call touches.
+			const cancelIdleCondenseTimer = vi.fn()
+			// Double provides the members the save path touches: the pre-write
+			// invalidation and the post-write re-evaluation.
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				cancelIdleCondenseTimer,
 				reevaluateIdleCondenseAfterSettingsSave,
 			} as unknown as Task)
 
 			await getMessageHandler()({ type: "updateSettings", updatedSettings: { idleCondenseContext: true } })
 
+			// The countdown was invalidated before the writes and the re-evaluation
+			// ran after them: an expiry landing during the awaited writes cannot
+			// dispatch a condense under the settings being replaced.
+			expect(cancelIdleCondenseTimer).toHaveBeenCalledTimes(1)
 			expect(reevaluateIdleCondenseAfterSettingsSave).toHaveBeenCalledTimes(1)
+			// The invalidation precedes the first write.
+			expect(cancelIdleCondenseTimer.mock.invocationCallOrder[0]).toBeLessThan(
+				updateGlobalStateSpy.mock.invocationCallOrder[0],
+			)
 		})
 
 		test("re-evaluates the active task when a later write fails after an idle setting was stored", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				cancelIdleCondenseTimer: vi.fn(),
 				reevaluateIdleCondenseAfterSettingsSave,
 			} as unknown as Task)
 			// The writes are not a transaction: idleCondenseContext stores, then
@@ -5145,6 +5157,7 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				cancelIdleCondenseTimer: vi.fn(),
 				reevaluateIdleCondenseAfterSettingsSave,
 			} as unknown as Task)
 
@@ -5156,12 +5169,17 @@ describe("ClineProvider", () => {
 		test("saving an unrelated setting does not re-evaluate the active task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
+			const cancelIdleCondenseTimer = vi.fn()
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				cancelIdleCondenseTimer,
 				reevaluateIdleCondenseAfterSettingsSave,
 			} as unknown as Task)
 
 			await getMessageHandler()({ type: "updateSettings", updatedSettings: { soundEnabled: true } })
 
+			// Neither the pre-write invalidation nor the re-evaluation runs for a
+			// payload with no idle-condense key.
+			expect(cancelIdleCondenseTimer).not.toHaveBeenCalled()
 			expect(reevaluateIdleCondenseAfterSettingsSave).not.toHaveBeenCalled()
 		})
 
