@@ -3,6 +3,7 @@ import { openAiNativeDefaultModelId, openAiNativeModels } from "../providers/ope
 
 describe("OpenAI native models", () => {
 	it.each([
+		{ modelId: "gpt-6.3-astra", inputPrice: 8, outputPrice: 40, cacheReadsPrice: 0.4, cacheWritesPrice: 10 },
 		{ modelId: "gpt-6.2-sol", inputPrice: 2, outputPrice: 10, cacheReadsPrice: 0.1, cacheWritesPrice: 2.5 },
 		{ modelId: "gpt-6.2-astra", inputPrice: 8, outputPrice: 40, cacheReadsPrice: 0.4, cacheWritesPrice: 10 },
 	] as const)(
@@ -58,6 +59,14 @@ describe("OpenAI native models", () => {
 			})
 		},
 	)
+
+	it("exposes GPT-6.3 Astra without persistent or ultra reasoning efforts", () => {
+		// The Codex catalog lists "persistent" and "ultra" effort levels for GPT-6.3 Astra,
+		// but request and task handling do not support them, so neither is exposed.
+		for (const model of [openAiNativeModels["gpt-6.3-astra"], openAiCodexModels["gpt-6.3-astra"]]) {
+			expect(model.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+		}
+	})
 
 	it("describes GPT-6.1 Terra pricing and optional native reasoning without changing defaults", () => {
 		expect(openAiNativeDefaultModelId).toBe("gpt-5.6-sol")

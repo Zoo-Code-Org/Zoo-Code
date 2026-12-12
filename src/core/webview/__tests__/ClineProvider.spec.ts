@@ -21,6 +21,7 @@ import {
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
+	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -32,6 +33,7 @@ import { joinSegments } from "../../../shared/mentionSegments"
 import type { MentionSegment } from "@roo-code/types"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
+import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
@@ -39,6 +41,7 @@ import { WorkspaceIndexingEnablementManager } from "../../../services/code-index
 import { Task, TaskOptions } from "../../task/Task"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 
+import { checkAutoApproval } from "../../auto-approval"
 import { ClineProvider } from "../ClineProvider"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { Terminal } from "../../../integrations/terminal/Terminal"
@@ -1271,6 +1274,42 @@ describe("ClineProvider", () => {
 		expect(setTerminalProfileSpy).toHaveBeenCalledWith("Git Bash")
 
 		setTerminalProfileSpy.mockRestore()
+	})
+
+	test("resolveWebviewView hydrates the saved execaShellPath into the process-wide Terminal state", async () => {
+		const setExecaShellPathSpy = vi.spyOn(Terminal, "setExecaShellPath").mockImplementation(() => {})
+		// Seed the persisted setting so the real getState() returns it during hydration.
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		await provider.resolveWebviewView(mockWebviewView)
+		// The hydration runs in a getState().then(...) callback, so flush microtasks.
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(setExecaShellPathSpy).toHaveBeenCalledWith("/bin/zsh")
+
+		setExecaShellPathSpy.mockRestore()
+	})
+
+	test("getStateToPostToWebview returns the saved execaShellPath", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+		// An unset override has no key to project. The state must still carry the
+		// field, because JSON.stringify drops undefined keys and the webview would
+		// then keep the path it last received.
+		await provider.contextProxy.setValue("execaShellPath", undefined)
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("")
 	})
 
 	test("resolveWebviewView sets up webview correctly", async () => {
@@ -4362,6 +4401,455 @@ describe("ClineProvider", () => {
 		expect(state.alwaysDenyUnapprovedCommands).toBe(false)
 	})
 
+	describe("command list scope merging", () => {
+		// clearAllMocks does not remove mockReturnValue defaults, so reset
+		// the configuration here. Overrides must not leak to later tests.
+		afterEach(() => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockReturnValue([]),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+			Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+		})
+
+		// The configuration double makes `get` key-aware, so only the gate key
+		// reports true. The deny-side workspace layer must come from `inspect`.
+		test("getState enforces workspace-scope denied commands even when global state is empty", async () => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getState()
+
+			expect(state.deniedCommands).toEqual(["docker"])
+		})
+
+		test("getStateToPostToWebview shows the same effective command lists as getState", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("deniedCommands", ["git"])
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// No global entry shadows the workspace entry, so display shows the global
+			// layer plus that entry, which is what getState() enforces.
+			expect(state.deniedCommands).toEqual(["git", "docker"])
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getState returns the raw global command lists when the workspace layer differs", async () => {
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			const inspect = vi.fn()
+			// The user layer the copy stands for. A double that omits `globalValue` reports
+			// an absent layer, and an absent allow layer is a deletion, not this copy.
+			inspect.mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getState()
+
+			// Per-folder enforcement re-composes from the raw global layers, so they must
+			// differ from the window-composed pair. A dropped or composed field would make
+			// enforcement use the first-folder lists.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			expect(state.globalDeniedCommands).toEqual(["curl"])
+			expect(state.allowedCommands).toEqual(["git", "docker"])
+			expect(state.deniedCommands).toEqual(["curl", "pnpm"])
+		})
+
+		test("getStateToPostToWebview posts the raw global command lists, not the composed pair", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The dialog stamps its save baseline from these two fields, so they must carry
+			// the global layer alone. The "not" half stops the composed pair passing as raw:
+			// a save fed the composed lists reports a workspace entry as one it displayed.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			expect(state.globalDeniedCommands).toEqual(["curl"])
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+			expect(state.globalDeniedCommands).not.toEqual(state.deniedCommands)
+		})
+
+		test("getStateToPostToWebview reads the user layer that enforcement reads, not the stored copy", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation and the user has since edited both lists,
+			// so a view composed from the copy would show entries enforcement no longer uses.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["echo"] : ["rm -rf"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The raw baseline fields are the live layer the dialog showed. The stale copy
+			// entries stay out, so the save does not count them as shown.
+			expect(state.globalAllowedCommands).toEqual(["echo"])
+			expect(state.globalDeniedCommands).toEqual(["rm -rf"])
+			// The display carries the live layer alone, composed with the workspace entries,
+			// so the stale copy entry stays out of what the user sees.
+			expect(state.allowedCommands).toEqual(["echo", "docker"])
+			expect(state.deniedCommands).toEqual(["rm -rf", "pnpm"])
+			// The raw and composed fields still differ, so a composed pair cannot pass as raw.
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+		})
+
+		test("getStateToPostToWebview leaves a copy entry of a user-deleted allow key out of the baseline", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation with a customized list, so it does not equal
+			// the shipped default. The user has since deleted the key from settings.json.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: false })
+			const shippedDefault = ["git log", "git diff", "git show"]
+			config.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "allowedCommands"
+						? { key, globalValue: undefined, defaultValue: shippedDefault }
+						: undefined,
+				)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// A deleted allow key approves nothing, so the dialog did not show "git". The
+			// baseline says so, and a user who types "git" again adds it.
+			expect(state.globalAllowedCommands).toEqual([])
+			// The dialog shows what enforcement reads: the live layer, which is empty here.
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getStateToPostToWebview posts empty raw global lists when only the workspace layer is set", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// An empty list is an observation, not an absent one: the save path falls back to
+			// the merged baseline when the field is undefined, so an unset global layer that
+			// posted undefined would report the workspace entry as shown at display.
+			expect(state.globalAllowedCommands).toEqual([])
+			expect(state.globalDeniedCommands).toEqual([])
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(state.allowedCommands).not.toEqual(state.globalAllowedCommands)
+		})
+
+		test("getState reads the raw global command lists after its awaits, so a save during them is kept", async () => {
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			// An unreadable configuration, so both live reads fall back to the state copy
+			// and the copy the save writes during the await is what they must return.
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockReturnValue(undefined)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			// The release runs in `finally`: a write that throws above it would otherwise
+			// leave getState parked on its held await, with nothing left to settle it.
+			try {
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+				await provider.contextProxy.setValue("deniedCommands", ["pnpm"])
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// The lists describe the state at return time, not at call time. A read from
+			// the call-time snapshot would return the pre-save entries instead.
+			expect(state.globalAllowedCommands).toEqual(["docker"])
+			expect(state.globalDeniedCommands).toEqual(["pnpm"])
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(state.deniedCommands).toEqual(["pnpm"])
+			expect(state.globalAllowedCommands).not.toContain("git")
+			expect(state.globalDeniedCommands).not.toContain("curl")
+		})
+
+		test("getState reads the command-policy flags with the lists they qualify, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("alwaysAllowExecute", true)
+			await provider.contextProxy.setValue("autoApprovalEnabled", true)
+			await provider.contextProxy.setValue("allowedCommands", [])
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("alwaysAllowExecute", false)
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// Both halves of the command policy describe the save, not the call. A flag
+			// taken from the call-time snapshot would pair `true` with the saved
+			// `["docker"]` entry and approve a command the user just disabled.
+			expect(state.alwaysAllowExecute).toBe(false)
+			expect(state.allowedCommands).toContain("docker")
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "command",
+				text: "docker ps",
+				cwd: "/root/one",
+			})
+
+			expect(result.decision).toBe("ask")
+		})
+
+		test("getState reads a per-tool approval flag beside the master switch, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("autoApprovalEnabled", false)
+			await provider.contextProxy.setValue("alwaysAllowWrite", true)
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("autoApprovalEnabled", true)
+				await provider.contextProxy.setValue("alwaysAllowWrite", false)
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// The master gate and the per-tool flag it governs describe the save, not
+			// the call. A per-tool flag taken from the call-time snapshot would stay
+			// `true` while the gate reads the saved `true`, approving a write the user
+			// just revoked.
+			expect(state.autoApprovalEnabled).toBe(true)
+			expect(state.alwaysAllowWrite).toBe(false)
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "tool",
+				text: JSON.stringify({ tool: "editedExistingFile", path: "notes.md" }),
+			})
+
+			expect(result.decision).toBe("ask")
+		})
+
+		test("getState prefers the workspace-folder value for multi-root workspaces", async () => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands"
+							? { key, workspaceValue: ["docker"], workspaceFolderValue: ["pnpm docker"] }
+							: undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getState()
+
+			// The folder value replaces the workspace value. It does not union. The
+			// effective get() value is ignored, so global entries cannot leak in.
+			expect(state.deniedCommands).toEqual(["pnpm docker"])
+		})
+
+		test("getState scopes its command-list lookups to the first workspace folder", async () => {
+			// Each folder gets its own configuration, chosen by the scope resource. An
+			// unscoped lookup reads the second folder, so only a lookup scoped to the
+			// first folder's uri returns its list.
+			const firstFolder = { uri: makeUri("/root/one"), name: "first", index: 0 }
+			const secondFolder = { uri: makeUri("/root/two"), name: "second", index: 1 }
+			// workspaceFolders is readonly-typed in the mock, so set it through
+			// defineProperty. The afterEach removes it again.
+			Reflect.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [firstFolder, secondFolder],
+			})
+
+			const firstFolderConfig = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			firstFolderConfig.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "deniedCommands"
+						? { key, workspaceValue: ["workspace docker"], workspaceFolderValue: ["pnpm docker"] }
+						: undefined,
+				)
+			const secondFolderConfig = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: false })
+			secondFolderConfig.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "deniedCommands" ? { key, workspaceFolderValue: ["curl"] } : undefined,
+				)
+			vi.mocked(vscode.workspace.getConfiguration).mockImplementation((_section?: string, scope?: unknown) =>
+				scope === firstFolder.uri ? firstFolderConfig : secondFolderConfig,
+			)
+
+			const state = await provider.getState()
+
+			expect(state.deniedCommands).toEqual(["pnpm docker"])
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		// The gate decides a workspace-only allow entry. Enabled, the entry joins the
+		// effective lists. Disabled, enforcement ignores it.
+		function mockGateConfiguration(enabled: boolean) {
+			// The gate reader reads its value through `get`. The `inspect` override supplies the allow-side workspace layer.
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: enabled })
+			const inspect = vi.fn()
+			inspect.mockImplementation((key: string) =>
+				key === "allowedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+			)
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		}
+
+		// A profile that never set the gate reports nothing, so the provider must
+		// apply the shared default. The workspace layer is present, so the default
+		// direction (workspace entries stay inert) is visible.
+		function mockUnsetGateConfiguration() {
+			const config = makeWorkspaceConfiguration()
+			const inspect = vi.fn()
+			inspect.mockImplementation((key: string) =>
+				key === "allowedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+			)
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		}
+
+		test("a workspace-only allow entry surfaces through getState and getStateToPostToWebview when the gate is on", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getState()
+			const postedState = await provider.getStateToPostToWebview()
+
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(postedState.allowedCommands).toEqual(["docker"])
+		})
+
+		test("a workspace-only allow entry is absent from getState and getStateToPostToWebview when the gate is off", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(false)
+
+			const state = await provider.getState()
+			const postedState = await provider.getStateToPostToWebview()
+
+			expect(state.allowedCommands).toEqual([])
+			expect(postedState.allowedCommands).toEqual([])
+		})
+
+		test("getState returns the saved workspace command-list gate value", async () => {
+			mockGateConfiguration(true)
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		test("getState defaults the workspace command-list gate to the shared constant", async () => {
+			mockGateConfiguration(false)
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+		})
+
+		test("getStateToPostToWebview returns the saved workspace command-list gate value", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		test("getStateToPostToWebview defaults the workspace command-list gate to the shared constant", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(false)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+		})
+
+		test("getState defaults the workspace command-list gate when the configuration is unset", async () => {
+			mockUnsetGateConfiguration()
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+			// An unset gate keeps the workspace entry out of the effective list.
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getStateToPostToWebview defaults the workspace command-list gate when the configuration is unset", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockUnsetGateConfiguration()
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+			expect(state.allowedCommands).toEqual([])
+		})
+	})
+
 	test("getState returns the saved allowed read files", async () => {
 		await provider.contextProxy.setValue("allowedReadFiles", ["notes.md"])
 
@@ -4442,6 +4930,44 @@ describe("ClineProvider", () => {
 
 			expect(posted.apiConfiguration.promptCacheTtl).toBe("1h")
 		})
+	})
+
+	test("getStateToPostToWebview sends the MCP tool status of the current task, or null", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toBeNull()
+
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const task = new Task(defaultTaskOptions)
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(Object.assign(task, { mcpToolStatus: { value: status } }))
+
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
+	})
+
+	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const { kimiCodeOAuthManager } = await import("../../../integrations/kimi-code/oauth")
+		let releaseAuth!: (authenticated: boolean) => void
+		const auth = vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockReturnValue(
+			new Promise((resolve) => {
+				releaseAuth = resolve
+			}),
+		)
+		let settled = false
+		const posted = provider.getStateToPostToWebview().finally(() => {
+			settled = true
+		})
+
+		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
+		expect(settled).toBe(false)
+		task.mcpToolStatus.value = status
+		releaseAuth(false)
+
+		expect((await posted).mcpToolStatus).toEqual(status)
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
@@ -4557,6 +5083,83 @@ describe("ClineProvider", () => {
 
 		expect(state.allowedWriteFiles).toEqual([])
 	})
+
+	test.each([
+		{
+			threshold: undefined,
+			initialK: undefined,
+			turns: undefined,
+			searchK: undefined,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: 0,
+			initialK: 7,
+			turns: 0,
+			searchK: 1,
+			expectedThreshold: 0,
+			expectedK: 7,
+			expectedTurns: 0,
+			expectedSearchK: 1,
+		},
+		{
+			threshold: 100,
+			initialK: 20,
+			turns: 3,
+			searchK: 25,
+			expectedThreshold: 100,
+			expectedK: 20,
+			expectedTurns: 3,
+			expectedSearchK: 25,
+		},
+		{
+			threshold: -1,
+			initialK: NaN,
+			turns: -1,
+			searchK: 0,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: Infinity,
+			initialK: 0,
+			turns: NaN,
+			searchK: 1.5,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+	])(
+		"round-trips MCP routing settings ($threshold, $initialK, $turns, $searchK)",
+		async ({
+			threshold,
+			initialK,
+			turns,
+			searchK,
+			expectedThreshold,
+			expectedK,
+			expectedTurns,
+			expectedSearchK,
+		}) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.threshold", threshold)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.initialK", initialK)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchTurns", turns)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchK", searchK)
+			for (const state of [await provider.getState(), await provider.getStateToPostToWebview()]) {
+				expect(state["mcp.dynamicLoad.threshold"]).toBe(expectedThreshold)
+				expect(state["mcp.dynamicLoad.initialK"]).toBe(expectedK)
+				expect(state["mcp.dynamicLoad.searchTurns"]).toBe(expectedTurns)
+				expect(state["mcp.dynamicLoad.searchK"]).toBe(expectedSearchK)
+			}
+		},
+	)
 
 	test("getStateToPostToWebview returns the saved destructive command guard setting", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
@@ -6725,7 +7328,10 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			removeInstalledMarketplaceItem: vi
 				.fn()
 				.mockResolvedValueOnce(undefined)
-				.mockRejectedValueOnce(new Error("remove failed")),
+				.mockImplementationOnce(async () => {
+					vscode.window.showErrorMessage("remove failed")
+					throw new Error("remove failed")
+				}),
 		}
 		const managerArgument = marketplaceManager as unknown as NonNullable<
 			Parameters<typeof webviewMessageHandler>[2]
@@ -6741,11 +7347,13 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
 		await webviewMessageHandler(
 			provider,
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1)
 		await webviewMessageHandler(provider, {
 			type: "removeInstalledMarketplaceItem",
 			mpItem: item,
@@ -6875,12 +7483,16 @@ describe("Project MCP Settings", () => {
 		const expectedRooDir = path.join("/test/workspace", ".roo")
 		const expectedMcpPath = path.join(expectedRooDir, "mcp.json")
 
-		// Check that fs.mkdir was called with the correct path
-		expect(mockedFs.mkdir).toHaveBeenCalledWith(expectedRooDir, { recursive: true })
+		// safeWriteJson owns directory creation after it checks the resolved target.
+		expect(mockedFs.mkdir).not.toHaveBeenCalled()
 		expect(pathUtils.getWorkspacePath).toHaveBeenCalled()
 
 		// Verify file was created with default content
-		expect(safeWriteJson).toHaveBeenCalledWith(expectedMcpPath, { mcpServers: {} }, { prettyPrint: true })
+		expect(safeWriteJson).toHaveBeenCalledWith(
+			expectedMcpPath,
+			{ mcpServers: {} },
+			{ prettyPrint: true, allowedRoot: "/test/workspace", merge: expect.any(Function) },
+		)
 
 		// Check that openFile was called
 		expect(openFileSpy).toHaveBeenCalledWith(expectedMcpPath)
@@ -6900,28 +7512,28 @@ describe("Project MCP Settings", () => {
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.no_workspace")
 	})
 
-	test("handles openProjectMcpSettings file creation error", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+	test.each(["Failed to create directory", "MCP settings path is outside the workspace"])(
+		"handles openProjectMcpSettings error: %s",
+		async (error) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-		// Mock workspace folders
-		;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
-		const pathUtils = await import("../../../utils/path")
-		vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
+			// Mock workspace folders
+			;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
+			const pathUtils = await import("../../../utils/path")
+			vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
 
-		// Mock fs functions to fail
-		const fs = await import("fs/promises")
-		const mockedFs = vi.mocked(fs)
-		mockedFs.mkdir.mockRejectedValue(new Error("Failed to create directory"))
+			vi.mocked(safeWriteJson).mockRejectedValueOnce(new Error(error))
 
-		// Trigger openProjectMcpSettings
-		await messageHandler({
-			type: "openProjectMcpSettings",
-		})
+			// Trigger openProjectMcpSettings
+			await messageHandler({
+				type: "openProjectMcpSettings",
+			})
 
-		// Verify the translated error key is surfaced in test mode
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
-	})
+			// Verify the translated error key is surfaced in test mode
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
+		},
+	)
 })
 
 describe("getTelemetryProperties", () => {

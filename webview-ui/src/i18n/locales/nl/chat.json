@@ -301,12 +301,12 @@
 		"title": "Zoo Code {{version}} uitgebracht",
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nieuw in Zoo Code v3.98.2",
-			"highlight0": "💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modellen: Gebruik Gemini 3.8 Flash en de nieuwe modellen Gemini 4 Carbon, Hydrogen en Neon. Stel xhigh-denkniveaus in voor Gemini.",
-			"highlight2": "🌐 Responses API: Zet Responses API-ondersteuning aan voor OpenAI Compatible-providers. Redeneren met toolgebruik werkt op endpoints die dit vereisen.",
-			"highlight3": "🔧 Oplossingen: Vertex Gemini-verzoeken eindigen niet langer op een modelbeurt. Gemini-thought-signatures blijven via LiteLLM intact. Ollama-taken condenseren op de ingestelde contextlimiet."
+			"heading": "Nieuw in Zoo Code v3.100.0",
+			"highlight0": "💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modellen: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Amazon Ergo 1.0 is toegevoegd aan Bedrock.",
+			"highlight2": "🔧 Toolaanroepen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen.",
+			"highlight3": "🛠️ Oplossingen: Het contextvensterveld blijft bewerkbaar na wissen."
 		}
 	},
 	"reasoning": {
@@ -475,14 +475,8 @@
 			"confirm": "Verwijderen"
 		}
 	},
-	"tooManyTools": {
-		"title": "Te veel tools ingeschakeld",
-		"toolsPart_one": "{{count}} tool",
-		"toolsPart_other": "{{count}} tools",
-		"serversPart_one": "{{count}} MCP server",
-		"serversPart_other": "{{count}} MCP servers",
-		"messageTemplate": "Je hebt {{tools}} ingeschakeld via {{servers}}. Zoveel tools kunnen het model verwarren en tot fouten leiden. Probeer dit onder {{threshold}} te houden.",
-		"openMcpSettings": "MCP-instellingen openen"
+	"dynamicToolsStatus": {
+		"summary": "MCP-tools toegevoegd in deze beurt: {{attached}} van {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Uitgeschakelde tool genegeerd",

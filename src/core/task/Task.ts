@@ -6,6 +6,7 @@ import { v7 as uuidv7 } from "uuid"
 import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
+import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
 
 import { Anthropic } from "@anthropic-ai/sdk"
@@ -53,10 +54,10 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_CHECKPOINT_TIMEOUT_SECONDS,
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
-	MAX_MCP_TOOLS_THRESHOLD,
-	countEnabledMcpTools,
 	providerIdentifiers,
 	type MentionSegment,
+	attachedMcpToolNamesSchema,
+	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -101,6 +102,9 @@ import { SYSTEM_PROMPT } from "../prompts/system"
 import type { InstructionFailureCollector } from "../prompts/sections/custom-instructions"
 import { partitionDisabledToolsForProtocol } from "../prompts/tools/effective-tool-policy"
 import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
+import { McpToolSelection, type McpSelectionLimits, type McpToolMatch } from "./mcpToolSelection"
+import { McpToolStatusTracker } from "./mcpToolStatus"
+import type { ToolDoc } from "../../services/tools/types"
 
 // core modules
 import { ToolRepetitionDetector } from "../tools/ToolRepetitionDetector"
@@ -144,6 +148,9 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
+import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
+import { detachOnAbort } from "../../api/providers/utils/abort-signal"
+import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
 import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
@@ -299,6 +306,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	readonly instanceId: string
 	readonly metadata: TaskMetadata
+	private readonly mcpToolSelection: McpToolSelection
+	readonly mcpToolStatus = new McpToolStatusTracker(() => {
+		this.providerRef
+			.deref()
+			?.postStateToWebviewWithoutClineMessages()
+			.catch((error) => console.error("Failed to post the MCP tool status:", error))
+	})
+
+	get attachedMcpToolNames(): Set<string> {
+		return this.mcpToolSelection.names
+	}
 
 	// The observed on-disk version of each file this task has read. Declared here so the
 	// read tools can record it; a write guard later compares a token against this registry.
@@ -420,7 +438,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Lets a request's first chunk end only the refresh its own prompt served, not a newer one.
 	private instructionRefreshGeneration = 0
 
-	private armInstructionRefresh(): void {
+	/** Spec: McpToolSelectionLifecycle, Condense. Each path that writes a summary calls this. */
+	private onContextCondensed(): void {
+		this.mcpToolSelection.reset()
 		this.pendingInstructionRefresh = true
 		this.instructionRefreshWarned = false
 		this.instructionRefreshGeneration++
@@ -777,6 +797,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			images: historyItem ? [] : images,
 		}
 		this._isHistoryTask = !!historyItem && !task && !images
+		const savedMcpToolNames = attachedMcpToolNamesSchema.parse(historyItem?.attachedMcpToolNames)
+		this.mcpToolSelection = new McpToolSelection(
+			savedMcpToolNames,
+			() => this.persistMcpToolSelection(),
+			undefined,
+			historyItem?.mcpToolSelectionEpoch,
+			historyItem?.mcpToolSelectionMessageIndex,
+			historyItem?.mcpToolSelectionCursorEpoch,
+		)
 
 		// Normal use-case is usually retry similar history task with new workspace.
 		this.workspacePath = parentTask
@@ -1315,10 +1344,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			text,
 			isProtected,
 			dcgDecision,
+			commandCwd,
 		}: {
 			text?: string
 			isProtected?: boolean
 			dcgDecision?: AutoApprovalContext["dcgDecision"]
+			commandCwd?: AutoApprovalContext["commandCwd"]
 		},
 		abortSignal?: AbortSignal,
 	): Promise<QueuedCommandPolicyAction> {
@@ -1347,11 +1378,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Disengaged: the queued answer is a legitimate approval, as before.
 			return { action: "consume" }
 		}
-		// Engaged: the full policy decides, with the fresh state. `cwd` and the
-		// forwarded DCG verdict match the ask-time `checkAutoApproval` call.
+		// Engaged: the full policy decides with the fresh state and the same
+		// inputs as the ask-time `checkAutoApproval` call.
 		const approval = await checkAutoApproval({
 			state: freshState,
-			cwd: this.cwd,
+			cwd: commandCwd ?? this.cwd,
 			ask: "command",
 			text,
 			isProtected,
@@ -1451,7 +1482,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Appends an API turn and records whether an assistant turn reached persistent storage.
 	 * If the message resolves a pending action, retries the save on initial failure before clearing the action.
 	 */
-	private async addToApiConversationHistory(message: Anthropic.MessageParam, reasoning?: string): Promise<void> {
+	private async addToApiConversationHistory(
+		message: Anthropic.MessageParam,
+		reasoning?: string,
+		source = { api: this.api, apiConfiguration: this.apiConfiguration },
+	): Promise<void> {
 		const resolvesPendingAction =
 			this.pendingAction &&
 			message.role === "user" &&
@@ -1463,8 +1498,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			prepareApiConversationMessage({
 				message,
 				reasoning,
-				api: this.api,
-				apiConfiguration: this.apiConfiguration,
+				api: source.api,
+				apiConfiguration: source.apiConfiguration,
 				apiConversationHistory: this.apiConversationHistory,
 			}),
 		)
@@ -1641,7 +1676,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async saveApiConversationHistory(merge = true): Promise<boolean> {
 		try {
 			await saveApiMessages({
-				messages: structuredClone(this.apiConversationHistory),
+				messages: snapshotHistory(this.apiConversationHistory),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
@@ -1756,7 +1791,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
+		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
+		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
 	}
 
 	/**
@@ -1842,11 +1879,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * `merge` (default `true`) is passed through to `saveTaskMessages`: the in-memory
 	 * snapshot is merged with the on-disk record. `overwriteClineMessages` passes `false`
 	 * to replace the stored messages outright.
+	 * MCP initialization uses strict mode to detect metadata failures, retain the
+	 * in-memory selection, and let later normal saves retry persistence.
 	 */
-	private async saveClineMessages(merge = true): Promise<boolean> {
+	private async saveClineMessages(merge = true, requireMetadataPersistence = false): Promise<boolean> {
 		try {
 			await saveTaskMessages({
-				messages: structuredClone(this.clineMessages),
+				messages: snapshotHistory(this.clineMessages),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
@@ -1872,6 +1911,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.
 				apiConfigName: this._taskApiConfigName, // Use the task's own provider profile, not the current provider profile.
 				initialStatus: this.initialStatus,
+				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,
+				mcpToolSelectionEpoch: this.mcpToolSelection.epoch,
+				mcpToolSelectionMessageIndex: this.mcpToolSelection.lastRankedMessage,
+				mcpToolSelectionCursorEpoch: this.mcpToolSelection.cursorEpoch,
 			})
 
 			// Emit token/tool usage updates using debounced function
@@ -1882,12 +1925,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.debouncedEmitTokenUsage(tokenUsage, this.toolUsage)
 
 			const provider = this.providerRef.deref()
+			if (requireMetadataPersistence && !provider)
+				throw new Error("Provider lost while saving MCP tool selection")
 			const existingStatus = provider?.taskHistoryStore.get(this.taskId)?.status
 			await provider?.updateTaskHistory(existingStatus ? { ...historyItem, status: existingStatus } : historyItem)
 		} catch (error) {
 			// The message array was persisted above; a metadata or task-history failure must
 			// not mask that write (see the method docs). The next saveClineMessages() call
 			// recomputes and re-emits the metadata update.
+			if (requireMetadataPersistence) throw error
 			console.error("Failed to save task metadata:", error)
 		}
 
@@ -1981,12 +2027,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// `this.cwd`, not `provider.cwd`:
 		// The path inside `text` was made relative to this task's workspace,
 		// which for a resumed or child task need not be the one the provider
-		// currently reports.
+		// currently reports. A forwarded `commandCwd` overrides that for policy:
+		// the command lists judge the directory the command actually runs in.
 		const approval = queuedAskResolution
 			? ({ decision: "ask" } as const)
 			: await checkAutoApproval({
 					state,
-					cwd: this.cwd,
+					cwd: autoApprovalContext?.commandCwd ?? this.cwd,
 					ask: type,
 					text,
 					isProtected,
@@ -2260,6 +2307,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							text,
 							isProtected,
 							dcgDecision: autoApprovalContext?.dcgDecision,
+							commandCwd: autoApprovalContext?.commandCwd,
 						},
 						recheckAbort.signal,
 					)
@@ -2333,6 +2381,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						isProtected,
 						dcgDecision: autoApprovalContext?.dcgDecision,
+						commandCwd: autoApprovalContext?.commandCwd,
 					},
 					recheckAbort.signal,
 				)
@@ -2732,6 +2781,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		let allTools: import("openai").default.Chat.ChatCompletionTool[] = []
 		if (provider) {
 			const toolsResult = await buildNativeToolsArrayWithRestrictions({
+				task: this,
+				mcpDynamicLoad: state,
 				provider,
 				cwd: this.cwd,
 				mode,
@@ -2744,6 +2795,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 			allTools = toolsResult.tools
 		}
+
+		if (this.abort || this.abandoned) return
+		this.currentRequestAbortController ??= new AbortController()
 
 		// Build metadata with tools and taskId for the condensing API call
 		const metadata: ApiHandlerCreateMessageMetadata = {
@@ -2811,7 +2865,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return
 		}
 		if (summary) {
-			this.armInstructionRefresh()
+			this.onContextCondensed()
 		}
 		await this.overwriteApiConversationHistory(messages)
 
@@ -3024,37 +3078,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Start / Resume / Abort / Dispose
 
 	/**
-	 * Get enabled MCP tools count for this task.
-	 * Returns the count along with the number of servers contributing.
-	 *
-	 * @returns Object with enabledToolCount and enabledServerCount
-	 */
-	private async getEnabledMcpToolsCount(): Promise<{ enabledToolCount: number; enabledServerCount: number }> {
-		try {
-			const provider = this.providerRef.deref()
-			if (!provider) {
-				return { enabledToolCount: 0, enabledServerCount: 0 }
-			}
-
-			const { mcpEnabled } = (await provider.getState()) ?? {}
-			if (!(mcpEnabled ?? true)) {
-				return { enabledToolCount: 0, enabledServerCount: 0 }
-			}
-
-			const mcpHub = await McpServerManager.getInstance(provider.context, provider)
-			if (!mcpHub) {
-				return { enabledToolCount: 0, enabledServerCount: 0 }
-			}
-
-			const servers = mcpHub.getServers()
-			return countEnabledMcpTools(servers)
-		} catch (error) {
-			console.error("[Task#getEnabledMcpToolsCount] Error counting MCP tools:", error)
-			return { enabledToolCount: 0, enabledServerCount: 0 }
-		}
-	}
-
-	/**
 	 * Manually start a **new** task when it was created with `startTask: false`.
 	 *
 	 * This fires task startup as a background async operation after the provider
@@ -3104,6 +3127,37 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this._runPromise
 	}
 
+	/** Revalidate the current scope and persist additions before use. */
+	public async initializeAttachedMcpTools(scopedTools: ToolDoc[], limits: McpSelectionLimits): Promise<void> {
+		await this.mcpToolSelection.initialize(
+			scopedTools,
+			limits,
+			this.metadata.task ?? "",
+			this.apiConversationHistory,
+		)
+	}
+
+	/** Spec: McpLoadScope LoadNotCancelled. Take the generation before the first await. */
+	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
+		const generation = this.cancellationGeneration
+		const live = () => !this.abort && !this.abandoned && this.cancellationGeneration === generation
+		if (!live()) return undefined
+		const state = await this.providerRef.deref()?.getState()
+		return this.mcpToolSelection.load(
+			query,
+			state?.["mcp.dynamicLoad.searchK"] ?? DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
+			() => live() && this.mcpToolStatus.gated,
+		)
+	}
+
+	private async persistMcpToolSelection(): Promise<void> {
+		try {
+			if (!(await this.saveClineMessages(true, true))) throw new Error("Failed to save MCP tool selection")
+		} catch (error) {
+			console.error("[Task] Failed to persist MCP tool selection; keeping in-memory selection:", error)
+		}
+	}
+
 	private async startTask(task?: string, images?: string[]): Promise<void> {
 		try {
 			// `conversationHistory` (for API) and `clineMessages` (for webview)
@@ -3122,31 +3176,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			await this.say("text", task, images)
 
-			// Check for too many MCP tools and warn the user
-			const { enabledToolCount, enabledServerCount } = await this.getEnabledMcpToolsCount()
-			if (enabledToolCount > MAX_MCP_TOOLS_THRESHOLD) {
-				await this.say(
-					"too_many_tools_warning",
-					JSON.stringify({
-						toolCount: enabledToolCount,
-						serverCount: enabledServerCount,
-						threshold: MAX_MCP_TOOLS_THRESHOLD,
-					}),
-					undefined,
-					undefined,
-					undefined,
-					undefined,
-					{ isNonInteractive: true },
-				)
-			}
-
 			// Surface once per new task which `disabledTools` entries carry no
 			// disabling weight (protocol tools are exempt from user disabling).
 			// Detection reads the raw list, so the notice also fires when a
 			// model-profile `excludedTools` entry suppresses the tool through a
 			// separate route. `startTask` runs exactly once per new task, which
 			// is what bounds this to a single notice. The block is guarded like
-			// `getEnabledMcpToolsCount` above: this is a telemetry-class notice,
+			// other startup notices: this is a telemetry-class notice,
 			// so a rejection from the state read or the say must never keep the
 			// task loop from starting.
 			try {
@@ -3441,7 +3477,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error(`[Task#resumeTaskFromHistory] task ${this.taskId}.${this.instanceId} aborted`)
 				}
 				// Replace history before the loop appends the combined user content.
+				// Without new text, the loop restores the same trailing input at the same index.
+				const rankedMessage = this.mcpToolSelection.lastRankedMessage
 				await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
+				if (!responseText) this.mcpToolSelection.lastRankedMessage = rankedMessage
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
 
 				if (responseImages && responseImages.length > 0) {
@@ -4012,7 +4051,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			pendingContent?: Promise<Anthropic.Messages.ContentBlockParam[]> // Resolved after the request row shows
 			includeFileDetails: boolean
 			retryAttempt?: number
-			userMessageWasRemoved?: boolean // Track if user message was removed due to empty response
 		}
 
 		const stack: StackItem[] = [
@@ -4118,12 +4156,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Add environment details as its own text block, separate from tool
 			// results.
 			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
-			// See shouldAddUserMessageToHistory for the full add/skip rules (retry/empty/removed).
+			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
 			const shouldAddUserMessage = shouldAddUserMessageToHistory({
 				retryAttempt: currentItem.retryAttempt,
 				isEmptyUserContent,
-				userMessageWasRemoved: currentItem.userMessageWasRemoved,
 			})
 			if (shouldAddUserMessage) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
@@ -4271,6 +4308,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Yields only if the first chunk is successful, otherwise will
 				// allow the user to retry the request (most likely due to rate
 				// limit error, which gets thrown on the first chunk).
+				const requestApi = this.api
+				const requestApiConfiguration = { ...this.apiConfiguration }
 				const stream = this.attemptApiRequest(currentItem.retryAttempt ?? 0, {
 					skipProviderRateLimit: true,
 					requestModelInfo: streamModelInfo,
@@ -4283,31 +4322,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				try {
 					const iterator = stream[Symbol.asyncIterator]()
 
-					// Helper to race iterator.next() with abort signal
-					const nextChunkWithAbort = async () => {
-						const nextPromise = iterator.next()
-
-						// If we have an abort controller, race it with the next chunk
-						if (this.currentRequestAbortController) {
-							const abortPromise = new Promise<never>((_, reject) => {
-								const signal = this.currentRequestAbortController!.signal
-								if (signal.aborted) {
-									reject(new Error("Request cancelled by user"))
-								} else {
-									signal.addEventListener(
-										"abort",
-										() => {
-											reject(new Error("Request cancelled by user"))
-										},
-										{ once: true },
-									)
-								}
-							})
-							return await Promise.race([nextPromise, abortPromise])
-						}
-
-						// No abort controller, just return the next chunk normally
-						return await nextPromise
+					const nextChunkWithAbort = () => {
+						const pending = iterator.next()
+						const signal = this.currentRequestAbortController?.signal
+						return signal ? detachOnAbort(pending, signal) : pending
 					}
 
 					let item = await nextChunkWithAbort()
@@ -4689,15 +4707,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							}
 						}
 
+						let usageFound = false
+						let chunkCount = 0
 						try {
-							// Continue processing the original stream from where the main loop left off
-							let usageFound = false
-							let chunkCount = 0
-
 							// Use the same iterator that the main loop was using
 							while (!item.done) {
 								// Check for timeout
-								if (performance.now() - startTime > timeoutMs) {
+								if (
+									!requestApi.requiresThoughtSignatureDrain &&
+									performance.now() - startTime > timeoutMs
+								) {
 									console.warn(
 										`[Background Usage Collection] Timed out after ${timeoutMs}ms for model: ${modelId}, processed ${chunkCount} chunks`,
 									)
@@ -4709,7 +4728,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 
 								const chunk = item.value
-								item = await iterator.next()
+								item = await (requestApi.requiresThoughtSignatureDrain
+									? nextChunkWithAbort()
+									: iterator.next())
 								chunkCount++
 
 								if (chunk && chunk.type === "usage") {
@@ -4723,67 +4744,63 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 									bgTotalCost = chunk.totalCost
 								}
 							}
-
-							if (
-								usageFound ||
-								bgInputTokens > 0 ||
-								bgOutputTokens > 0 ||
-								bgCacheWriteTokens > 0 ||
-								bgCacheReadTokens > 0
-							) {
-								// We have usage data either from a usage chunk or accumulated tokens
-								await captureUsageData(
-									{
-										input: bgInputTokens,
-										output: bgOutputTokens,
-										cacheWrite: bgCacheWriteTokens,
-										cacheWrite1h: bgCacheWrite1hTokens,
-										cacheWrite12h: bgCacheWrite12hTokens,
-										cacheRead: bgCacheReadTokens,
-										total: bgTotalCost,
-									},
-									lastApiReqIndex,
-									status,
-								)
-							} else {
-								console.warn(
-									`[Background Usage Collection] Suspicious: request ${apiReqIndex} is complete, but no usage info was found. Model: ${modelId}`,
-								)
+						} finally {
+							// Only stream consumption controls history readiness. Usage reporting stays independent.
+							const reportUsage = async () => {
+								if (
+									!usageFound &&
+									bgInputTokens <= 0 &&
+									bgOutputTokens <= 0 &&
+									bgCacheWriteTokens <= 0 &&
+									bgCacheReadTokens <= 0
+								) {
+									console.warn(
+										`[Background Usage Collection] Suspicious: request ${apiReqIndex} is complete, but no usage info was found. Model: ${modelId}`,
+									)
+									return
+								}
+								const tokens = {
+									input: bgInputTokens,
+									output: bgOutputTokens,
+									cacheWrite: bgCacheWriteTokens,
+									cacheWrite1h: bgCacheWrite1hTokens,
+									cacheWrite12h: bgCacheWrite12hTokens,
+									cacheRead: bgCacheReadTokens,
+									total: bgTotalCost,
+								}
+								for (let attempt = 0; attempt < 2; attempt++) {
+									try {
+										await captureUsageData(tokens, lastApiReqIndex, status)
+										return
+									} catch (error) {
+										console.error("Error reporting stream usage:", error)
+									}
+								}
 							}
-						} catch (error) {
-							console.error("Error draining stream for usage data:", error)
-							// Still try to capture whatever usage data we have collected so far
-							if (
-								bgInputTokens > 0 ||
-								bgOutputTokens > 0 ||
-								bgCacheWriteTokens > 0 ||
-								bgCacheReadTokens > 0
-							) {
-								await captureUsageData(
-									{
-										input: bgInputTokens,
-										output: bgOutputTokens,
-										cacheWrite: bgCacheWriteTokens,
-										cacheWrite1h: bgCacheWrite1hTokens,
-										cacheWrite12h: bgCacheWrite12hTokens,
-										cacheRead: bgCacheReadTokens,
-										total: bgTotalCost,
-									},
-									lastApiReqIndex,
-									status,
-								)
-							}
+							void reportUsage().catch((error) =>
+								console.error("Background usage reporting failed:", error),
+							)
 						}
 					}
 
-					// Start the background task and handle any errors
+					// One boundary handles drain failures. Usage reporting has its own detached boundary.
 					// Pass "cancelled" status if the task was aborted by the user
-					drainStreamInBackgroundToFindAllUsage(
+					const requestAbortController = this.currentRequestAbortController
+					const streamDrain = drainStreamInBackgroundToFindAllUsage(
 						lastApiReqIndex,
 						this.abort ? "cancelled" : "completed",
 					).catch((error) => {
 						console.error("Background usage collection failed:", error)
+						if (requestApi.requiresThoughtSignatureDrain) throw error
 					})
+					// Proxy signatures can arrive after a tool stops the main loop. Save only after the drain settles.
+					if (requestApi.requiresThoughtSignatureDrain) {
+						await waitForThoughtSignatureDrain(streamDrain, {
+							timeoutMs: getApiRequestTimeout(),
+							signal: requestAbortController?.signal,
+							onTimeout: (error) => requestAbortController?.abort(error),
+						})
+					}
 				} catch (error) {
 					// Close the request generator so its `finally` releases the API
 					// work it holds (a replaced handler is disposed once nothing uses
@@ -4810,6 +4827,71 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// A cancel can land during abortStream after cancelReason was computed; setAbortReason keeps the first reason.
 							this.setAbortReason("user_cancelled")
 							await this.abortTask()
+						} else if (
+							this.assistantMessageContent.some(
+								(block) =>
+									(block.type === "tool_use" || block.type === "mcp_tool_use") && !block.partial,
+							)
+						) {
+							// Release completion and delegation waits before joining the presenter for this failed turn.
+							this.cancelAssistantMessagePersistence()
+							this.isStreaming = false
+							await pWaitFor(
+								() => this.dispatchState === DispatchState.IDLE || this.abort || this.abandoned,
+								{ interval: 100 },
+							)
+							if (this.abort || this.abandoned) return true
+
+							// All tool messages have settled. A protected ask requires a fresh reply.
+							await this.say(
+								"error",
+								"Automatic retry stopped because a tool may have already run. Check the tool results before you continue.",
+							)
+							const recovery = await this.ask("resume_task", undefined, false, undefined, true)
+							if (recovery.response !== "yesButtonClicked" && recovery.response !== "messageResponse") {
+								await this.abortTask()
+								return true
+							}
+							const interruptedTools = this.assistantMessageContent.flatMap((block) => {
+								if ((block.type !== "tool_use" && block.type !== "mcp_tool_use") || block.partial)
+									return []
+								const result = this.userMessageContent.find(
+									(result): result is Anthropic.ToolResultBlockParam =>
+										result.type === "tool_result" &&
+										block.id !== undefined &&
+										result.tool_use_id === sanitizeToolUseId(block.id),
+								)
+								return [
+									{
+										tool: block.name,
+										parameters:
+											block.type === "mcp_tool_use"
+												? block.arguments
+												: (block.nativeArgs ?? block.params),
+										result:
+											result?.content ??
+											"No result was recorded. Check the current state before further actions.",
+									},
+								]
+							})
+							if (recovery.text || recovery.images?.length) {
+								await this.say("user_feedback", recovery.text, recovery.images)
+							}
+							// Use a fresh text context. The incomplete assistant turn and its protocol tool calls cannot be replayed.
+							stack.push({
+								userContent: [
+									{
+										type: "text",
+										text: `The previous response failed after these tool calls may have run. Do not repeat them. Check their results before further actions.\n${JSON.stringify(interruptedTools)}`,
+									},
+									...this.userMessageContent.filter((block) => block.type !== "tool_result"),
+									{ type: "text", text: recovery.text || "Continue from the verified tool results." },
+									...formatResponse.imageBlocks(recovery.images),
+								],
+								includeFileDetails: false,
+								retryAttempt: 0,
+							})
+							continue
 						} else if (error instanceof OutputTokenLimitError) {
 							// Truncation repeats on an identical request, so never auto-retry it
 							// (even with auto-approval); let the user decide once.
@@ -5156,6 +5238,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					await this.addToApiConversationHistory(
 						{ role: "assistant", content: assistantContent },
 						reasoningMessage || undefined,
+						{ api: requestApi, apiConfiguration: requestApiConfiguration },
 					)
 
 					this.messageCounts.assistant++
@@ -5258,27 +5341,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						await this.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
 					}
 
-					// IMPORTANT: We already added the user message to
-					// apiConversationHistory at line 1876. Since the assistant failed to respond,
-					// we need to remove that message before retrying to avoid having two consecutive
-					// user messages (which would cause tool_result validation errors).
 					const state = await this.providerRef.deref()?.getState()
-					// Only pop the user message that this iteration added. When
-					// shouldAddUserMessage is false (empty continuation, resumed history,
-					// or flushPendingToolResultsToHistory message) there is nothing to
-					// remove, and popping would corrupt history.
-					let removedCurrentUserMessage = false
-					if (shouldAddUserMessage && this.apiConversationHistory.length > 0) {
-						const lastMessage = this.apiConversationHistory[this.apiConversationHistory.length - 1]
-						if (lastMessage.role === "user") {
-							this.apiConversationHistory.pop()
-							this.messageCounts.user--
-							removedCurrentUserMessage = true
-						}
-					}
-
-					// Check if we should auto-retry or prompt the user
-					// Reuse the state variable from above
+					// Keep the saved user turn in place for retry, decline, or cancellation.
+					// Wait for the automatic retry or ask the user for a retry decision.
 					if (state?.autoApprovalEnabled) {
 						// Auto-retry with backoff - don't persist failure message when retrying
 						await this.backoffAndAnnounce(
@@ -5295,19 +5360,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							)
 							break
 						}
-
-						// Push the same content back onto the stack to retry, incrementing the retry attempt counter.
-						// Only mark userMessageWasRemoved when we actually removed one -- the
-						// restore branch in shouldAddUserMessageToHistory must only fire once.
-						stack.push({
-							userContent: currentUserContent,
-							includeFileDetails: false,
-							retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
-							userMessageWasRemoved: removedCurrentUserMessage,
-						})
-
-						// Continue to retry the request
-						continue
 					} else {
 						// Prompt the user for retry decision
 						const { response } = await this.ask(
@@ -5317,29 +5369,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 						if (response === "yesButtonClicked") {
 							await this.say("api_req_retried")
-
-							// Push the same content back to retry. Only mark userMessageWasRemoved
-							// when we actually removed one so the restore fires exactly once.
-							stack.push({
-								userContent: currentUserContent,
-								includeFileDetails: false,
-								retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
-								userMessageWasRemoved: removedCurrentUserMessage,
-							})
-
-							// Continue to retry the request
-							continue
 						} else {
-							// User declined to retry. Re-add the user message only if this
-							// iteration removed one, so the history and counter stay consistent.
-							if (removedCurrentUserMessage) {
-								await this.addToApiConversationHistory({
-									role: "user",
-									content: currentUserContent,
-								})
-								this.messageCounts.user++
-							}
-
 							await this.say(
 								"error",
 								"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
@@ -5353,8 +5383,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								content: [{ type: "text", text: "Failure: I did not provide a response." }],
 							})
 							this.messageCounts.assistant++
+							return false
 						}
 					}
+
+					// Retry the request without adding the saved user turn again.
+					stack.push({
+						userContent: currentUserContent,
+						includeFileDetails: false,
+						retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
+					})
+					continue
 				}
 
 				// If we reach here without continuing, return false (will always be false for now)
@@ -5626,46 +5665,57 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Send condenseTaskContextStarted to show in-progress indicator
 		await this.providerRef.deref()?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
 
-		// Build tools for condensing metadata (same tools used for normal API calls)
-		const provider = this.providerRef.deref()
-		let allTools: import("openai").default.Chat.ChatCompletionTool[] = []
-		if (provider) {
-			const toolsResult = await buildNativeToolsArrayWithRestrictions({
-				provider,
-				cwd: this.cwd,
-				mode,
-				customModes: state?.customModes,
-				experiments: state?.experiments,
-				apiConfiguration,
-				disabledTools: state?.disabledTools,
-				modelInfo,
-				includeAllToolsWithRestrictions: false,
-			})
-			allTools = toolsResult.tools
-		}
-
-		// Build metadata with tools and taskId for the condensing API call
-		const metadata: ApiHandlerCreateMessageMetadata = {
-			mode,
-			taskId: this.taskId,
-			...(this.currentRequestAbortController?.signal
-				? {
-						abortSignal: this.currentRequestAbortController.signal,
-					}
-				: {}),
-			...(allTools.length > 0
-				? {
-						tools: allTools,
-						tool_choice: "auto",
-						parallelToolCalls: true,
-					}
-				: {}),
-		}
-
 		try {
+			// Build tools for condensing metadata (same tools used for normal API calls)
+			const provider = this.providerRef.deref()
+			let allTools: import("openai").default.Chat.ChatCompletionTool[] = []
+			if (provider) {
+				const toolsResult = await buildNativeToolsArrayWithRestrictions({
+					task: this,
+					mcpDynamicLoad: state,
+					provider,
+					cwd: this.cwd,
+					mode,
+					customModes: state?.customModes,
+					experiments: state?.experiments,
+					apiConfiguration,
+					disabledTools: state?.disabledTools,
+					modelInfo,
+					includeAllToolsWithRestrictions: false,
+				})
+				allTools = toolsResult.tools
+			}
+
+			if (this.abort || this.abandoned) return
+			this.currentRequestAbortController ??= new AbortController()
+
+			// Build metadata with tools and taskId for the condensing API call
+			const metadata: ApiHandlerCreateMessageMetadata = {
+				mode,
+				taskId: this.taskId,
+				...(this.currentRequestAbortController?.signal
+					? {
+							abortSignal: this.currentRequestAbortController.signal,
+						}
+					: {}),
+				...(allTools.length > 0
+					? {
+							tools: allTools,
+							tool_choice: "auto",
+							parallelToolCalls: true,
+						}
+					: {}),
+			}
+
 			// Generate environment details to include in the condensed summary
 			const environmentDetails = await getEnvironmentDetails(this, true)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
+
+			// Pending refresh: read errors are tolerated here too; the refresh request reports them.
+			const systemPrompt = this.pendingInstructionRefresh
+				? await this.getSystemPrompt(state, modelInfo, [])
+				: await this.getSystemPrompt(state, modelInfo)
+			if (this.abort || this.abandoned) return
 
 			// Force aggressive truncation by keeping only 75% of the conversation history
 			const truncateResult = await manageContext({
@@ -5676,10 +5726,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiHandler: this.api,
 				autoCondenseContext: true,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
-				// Pending refresh: read errors are tolerated here too; the refresh request reports them.
-				systemPrompt: this.pendingInstructionRefresh
-					? await this.getSystemPrompt(state, modelInfo, [])
-					: await this.getSystemPrompt(state, modelInfo),
+				systemPrompt,
 				taskId: this.taskId,
 				// Recovery must summarize like the automatic path: same prompt and folded file context.
 				customCondensingPrompt: state?.customSupportPrompts?.CONDENSE,
@@ -5693,8 +5740,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				useAvailableInputForContextPercent,
 			})
 
+			if (this.abort || this.abandoned) return
+
 			if (truncateResult.summary) {
-				this.armInstructionRefresh()
+				this.onContextCondensed()
 			}
 			if (truncateResult.messages !== this.apiConversationHistory) {
 				await this.overwriteApiConversationHistory(truncateResult.messages)
@@ -5886,59 +5935,66 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
 			}
 
-			// Build tools for condensing metadata (same tools used for normal API calls)
-			// This ensures the condensing API call includes tool definitions for providers that need them
-			let contextMgmtTools: import("openai").default.Chat.ChatCompletionTool[] = []
-			{
-				const provider = this.providerRef.deref()
-				if (provider) {
-					const toolsResult = await buildNativeToolsArrayWithRestrictions({
-						provider,
-						cwd: this.cwd,
-						mode,
-						customModes: state?.customModes,
-						experiments: state?.experiments,
-						apiConfiguration,
-						disabledTools: state?.disabledTools,
-						modelInfo: requestModelInfo,
-						includeAllToolsWithRestrictions: false,
-					})
-					contextMgmtTools = toolsResult.tools
+			try {
+				// Build tools for condensing metadata (same tools used for normal API calls)
+				// This ensures the condensing API call includes tool definitions for providers that need them
+				let contextMgmtTools: import("openai").default.Chat.ChatCompletionTool[] = []
+				{
+					const provider = this.providerRef.deref()
+					if (provider) {
+						const toolsResult = await buildNativeToolsArrayWithRestrictions({
+							task: this,
+							mcpDynamicLoad: state,
+							provider,
+							cwd: this.cwd,
+							mode,
+							customModes: state?.customModes,
+							experiments: state?.experiments,
+							apiConfiguration,
+							disabledTools: state?.disabledTools,
+							modelInfo: requestModelInfo,
+							includeAllToolsWithRestrictions: false,
+						})
+						contextMgmtTools = toolsResult.tools
+					}
 				}
-			}
 
-			// Build metadata with tools and taskId for the condensing API call
-			const contextMgmtMetadata: ApiHandlerCreateMessageMetadata = {
-				mode,
-				taskId: this.taskId,
-				...(this.currentRequestAbortController?.signal
-					? {
-							abortSignal: this.currentRequestAbortController.signal,
-						}
-					: {}),
-				...(contextMgmtTools.length > 0
-					? {
-							tools: contextMgmtTools,
-							tool_choice: "auto",
-							parallelToolCalls: true,
-						}
-					: {}),
-			}
+				if (this.abort || this.abandoned) return
+				this.currentRequestAbortController ??= new AbortController()
 
-			// Only generate environment details when context management will actually run.
-			// getEnvironmentDetails(this, true) triggers a recursive workspace listing which
-			// adds overhead - avoid this for the common case where context is below threshold.
-			const contextMgmtEnvironmentDetails = contextManagementWillRun
-				? await getEnvironmentDetails(this, true)
-				: undefined
+				// Build metadata with tools and taskId for the condensing API call
+				const contextMgmtMetadata: ApiHandlerCreateMessageMetadata = {
+					mode,
+					taskId: this.taskId,
+					...(this.currentRequestAbortController?.signal
+						? {
+								abortSignal: this.currentRequestAbortController.signal,
+							}
+						: {}),
+					...(contextMgmtTools.length > 0
+						? {
+								tools: contextMgmtTools,
+								tool_choice: "auto",
+								parallelToolCalls: true,
+							}
+						: {}),
+				}
 
-			// Get files read by Roo for code folding - only when context management will run
-			const contextMgmtFilesReadByRoo =
-				contextManagementWillRun && autoCondenseContext
-					? await this.getFilesReadByRooSafely("attemptApiRequest")
+				// Only generate environment details when context management will actually run.
+				// getEnvironmentDetails(this, true) triggers a recursive workspace listing which
+				// adds overhead - avoid this for the common case where context is below threshold.
+				const contextMgmtEnvironmentDetails = contextManagementWillRun
+					? await getEnvironmentDetails(this, true)
 					: undefined
 
-			try {
+				// Get files read by Roo for code folding - only when context management will run
+				const contextMgmtFilesReadByRoo =
+					contextManagementWillRun && autoCondenseContext
+						? await this.getFilesReadByRooSafely("attemptApiRequest")
+						: undefined
+
+				if (this.abort || this.abandoned) return
+
 				const truncateResult = await manageContext({
 					messages: this.apiConversationHistory,
 					totalTokens: contextTokens,
@@ -5959,8 +6015,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					rooIgnoreController: this.rooIgnoreController,
 					useAvailableInputForContextPercent,
 				})
+				if (this.abort || this.abandoned) return
+
 				if (truncateResult.summary) {
-					this.armInstructionRefresh()
+					this.onContextCondensed()
 				}
 				if (truncateResult.messages !== this.apiConversationHistory) {
 					await this.overwriteApiConversationHistory(truncateResult.messages)
@@ -6042,6 +6100,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			const toolsResult = await buildNativeToolsArrayWithRestrictions({
+				task: this,
+				mcpDynamicLoad: state,
 				provider,
 				cwd: this.cwd,
 				mode,
@@ -6054,6 +6114,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 			allTools = toolsResult.tools
 			allowedFunctionNames = toolsResult.allowedFunctionNames
+		}
+
+		if (this.abort || this.abandoned) {
+			throw new Error(
+				`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during request construction`,
+			)
 		}
 
 		const shouldIncludeTools = allTools.length > 0
@@ -6124,23 +6190,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Awaiting first chunk to see if it will throw an error.
 			this.isWaitingForFirstChunk = true
 
-			// Race between the first chunk and the abort signal
-			const firstChunkPromise = iterator.next()
-			const abortPromise = new Promise<never>((_, reject) => {
-				if (abortSignal.aborted) {
-					reject(new Error("Request cancelled by user"))
-				} else {
-					abortSignal.addEventListener(
-						"abort",
-						() => {
-							reject(new Error("Request cancelled by user"))
-						},
-						{ once: true },
-					)
-				}
-			})
-
-			const firstChunk = await Promise.race([firstChunkPromise, abortPromise])
+			const firstChunk = await detachOnAbort(iterator.next(), abortSignal)
 			// Retries after a first-chunk failure or an empty stream keep tolerance; it ends only on a real chunk.
 			if (!firstChunk.done && servedRefreshGeneration === this.instructionRefreshGeneration) {
 				this.pendingInstructionRefresh = false

@@ -7,7 +7,6 @@ import type { McpServer } from "@roo-code/types"
 import { vscode } from "@src/utils/vscode"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { useTooManyTools } from "@src/hooks/useTooManyTools"
 import {
 	Button,
 	Dialog,
@@ -27,13 +26,21 @@ import McpToolRow from "./McpToolRow"
 import McpResourceRow from "./McpResourceRow"
 import McpEnabledToggle from "./McpEnabledToggle"
 import { McpErrorRow } from "./McpErrorRow"
+import { McpDynamicLoadSettings, type McpDynamicLoadKey, type McpDynamicLoadValues } from "./McpDynamicLoadSettings"
 
 interface McpViewProps {
 	mcpEnabled?: boolean
 	setMcpEnabled?: (value: boolean) => void
+	dynamicLoadValues?: McpDynamicLoadValues
+	setDynamicLoadValue?: (key: McpDynamicLoadKey, value: number) => void
 }
 
-const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = {}) => {
+const McpView = ({
+	mcpEnabled: propsMcpEnabled,
+	setMcpEnabled,
+	dynamicLoadValues,
+	setDynamicLoadValue,
+}: McpViewProps = {}) => {
 	const { mcpServers: servers, alwaysAllowMcp, mcpEnabled: contextMcpEnabled } = useExtensionState()
 
 	// When rendered inside SettingsView the value is buffered in `cachedState` and
@@ -41,7 +48,6 @@ const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = 
 	const mcpEnabled = propsMcpEnabled ?? contextMcpEnabled
 
 	const { t } = useAppTranslation()
-	const { isOverThreshold, title, message } = useTooManyTools()
 
 	return (
 		<div>
@@ -68,31 +74,6 @@ const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = 
 
 				{mcpEnabled && (
 					<>
-						{/* Too Many Tools Warning */}
-						{isOverThreshold && (
-							<div style={{ marginBottom: 15 }}>
-								<div
-									style={{
-										display: "flex",
-										alignItems: "center",
-										gap: "6px",
-										fontWeight: "500",
-										color: "var(--vscode-editorWarning-foreground)",
-										marginBottom: "5px",
-									}}>
-									<span className="codicon codicon-warning" />
-									{title}
-								</div>
-								<div
-									style={{
-										fontSize: "12px",
-										color: "var(--vscode-descriptionForeground)",
-									}}>
-									{message}
-								</div>
-							</div>
-						)}
-
 						{/* Server List */}
 						{servers.length > 0 && (
 							<div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -176,6 +157,9 @@ const McpView = ({ mcpEnabled: propsMcpEnabled, setMcpEnabled }: McpViewProps = 
 								{t("mcp:learnMoreEditingSettings")}
 							</VSCodeLink>
 						</div>
+						{dynamicLoadValues && setDynamicLoadValue && (
+							<McpDynamicLoadSettings values={dynamicLoadValues} setValue={setDynamicLoadValue} />
+						)}
 					</>
 				)}
 			</Section>

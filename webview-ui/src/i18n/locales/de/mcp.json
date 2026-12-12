@@ -60,5 +60,25 @@
 		"returns": "Gibt zurück",
 		"unknownMimeType": "Unbekannt"
 	},
-	"toggleServerAriaLabel": "Server {{serverName}} ein-/ausschalten"
+	"toggleServerAriaLabel": "Server {{serverName}} ein-/ausschalten",
+	"dynamicLoad": {
+		"title": "Dynamisches Laden von Tools",
+		"description": "Wenn ein Modus viele MCP-Tools verwenden kann, sendet Zoo nur die Tools, die zur Aufgabe passen. Das Modell kann mcp_load aufrufen, um weitere Tools hinzuzufügen. Um das dynamische Laden von Tools auszuschalten, setze Suchrunden auf 0.",
+		"searchTurns": {
+			"label": "Suchrunden",
+			"description": "Setze 0, um das dynamische Laden von Tools auszuschalten. Zoo sendet dann alle erlaubten MCP-Tools. Dieser Wert ist die Länge des Suchfensters. Während des Fensters bewertet Zoo die Tools für neue Benutzernachrichten mit Text neu und fügt die besten Treffer hinzu. Wenn der Kontext verdichtet wird, ersetzt Zoo die angehängten Tools durch neue Treffer, und das Fenster beginnt neu. Diese automatischen Ergänzungen stoppen, wenn {{cap}} Tools angehängt sind. Setze 1, um die Ergänzungen für neue Nachrichten zu stoppen."
+		},
+		"threshold": {
+			"label": "Tool-Schwellenwert",
+			"description": "Das dynamische Laden von Tools startet, wenn der Modus mehr MCP-Tools verwenden kann als diese Anzahl. Setze 0, um es für jede Anzahl von MCP-Tools zu starten."
+		},
+		"initialK": {
+			"label": "Anfängliche Tools",
+			"description": "Die maximale Anzahl der Tools, die Zoo zu Beginn einer Aufgabe und nach dem Verdichten des Kontexts hinzufügt. Zoo bewertet die Tools mit der BM25-Stichwortsuche."
+		},
+		"searchK": {
+			"label": "Tools pro mcp_load-Aufruf",
+			"description": "Die maximale Anzahl von Tools, die ein mcp_load-Aufruf hinzufügt. Das Modell ruft mcp_load mit einer Suchanfrage auf, wenn es ein Tool braucht, das nicht hinzugefügt ist."
+		}
+	}
 }

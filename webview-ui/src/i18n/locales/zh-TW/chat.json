@@ -351,12 +351,12 @@
 		"title": "Zoo Code {{version}} 已發布",
 		"support": "請在 <githubLink>GitHub</githubLink> 上為 Zoo Code 加星支持我們。",
 		"release": {
-			"heading": "Zoo Code v3.98.2 新功能",
-			"highlight0": "💫預覽 Zoo Pass：只要你的 Zoo Gateway 帳戶中有任意金額的餘額，即可在 12 月 1 日前免費無限使用 GLM-5.3-Flash。",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 模型：支援 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可為 Gemini 設定 xhigh 思考層級。",
-			"highlight2": "🌐 Responses API：可為 OpenAI Compatible 供應商啟用 Responses API 支援。在需要該 API 的端點上，含工具使用的推理也能正常運作。",
-			"highlight3": "🔧 修正：Vertex 的 Gemini 請求不再以模型輪次結尾；LiteLLM 下的 Gemini 思考簽章保持完整；Ollama 工作會在設定的上下文限制處壓縮。"
+			"heading": "Zoo Code v3.100.0 新功能",
+			"highlight0": "💬 長對話：儲存大型對話歷史時佔用的記憶體大幅減少。大型串流工具參數和長記錄依然保持回應流暢。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 模型：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。",
+			"highlight2": "🔧 工具呼叫：Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整。",
+			"highlight3": "🛠️ 修正：上下文視窗欄位清空後仍可編輯。"
 		}
 	},
 	"reasoning": {
@@ -461,12 +461,8 @@
 			"confirm": "刪除"
 		}
 	},
-	"tooManyTools": {
-		"title": "啟用的工具過多",
-		"toolsPart_other": "{{count}} 個工具",
-		"serversPart_other": "{{count}} 個 MCP 伺服器",
-		"messageTemplate": "您已啟用 {{tools}}（透過 {{servers}}）。這麼多的工具可能會混淆模型並導致錯誤。請嘗試保持在 {{threshold}} 以下。",
-		"openMcpSettings": "開啟 MCP 設定"
+	"dynamicToolsStatus": {
+		"summary": "本回合附加的 MCP 工具：{{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "已忽略被停用的工具",

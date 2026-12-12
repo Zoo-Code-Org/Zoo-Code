@@ -444,6 +444,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Usa URL base personalizzato",
+		"useCustomDeploymentName": "Usa nome di distribuzione personalizzato",
+		"openAiNativeDeploymentName": "Nome della distribuzione",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Inviato come modello nelle richieste API al posto del modello selezionato. Usalo quando il tuo endpoint indirizza i modelli in base al nome della distribuzione, come Azure AI Foundry. Le funzionalità e i prezzi provengono comunque dal modello selezionato.",
 		"useReasoning": "Abilita ragionamento",
 		"customHeaders": "Intestazioni personalizzate",
 		"headerName": "Nome intestazione",
@@ -553,8 +557,24 @@
 		"awsSecretKey": "Chiave segreta AWS",
 		"awsSessionToken": "Token di sessione AWS",
 		"awsRegion": "Regione AWS",
-		"awsCrossRegion": "Usa inferenza cross-regione",
-		"awsGlobalInference": "Usa l'inferenza globale (selezione automatica della regione AWS ottimale)",
+		"awsCrossRegion": "Usa inferenza geografica tra regioni",
+		"awsGlobalInference": "Usa inferenza globale (instradamento mondiale)",
+		"awsCrossRegionDescription": "AWS elabora le richieste nelle regioni di una stessa area geografica, ad esempio l'Europa per eu-west-3. Se nessuna opzione di instradamento è attiva, Zoo Code non aggiunge alcun prefisso: un ID modello senza prefisso viene elaborato solo nella regione selezionata. Alcuni modelli, tra cui Claude Sonnet 4.5, richiedono l'inferenza geografica o globale.",
+		"awsGlobalInferenceDescription": "AWS può elaborare le richieste in qualsiasi regione AWS commerciale del mondo. Questa opzione ha la priorità sull'inferenza geografica.",
+		"awsRequestModelId": "Inviato ad AWS:",
+		"awsRequestArnRegion": "(regione {{region}}, dall'ARN)",
+		"awsArnRouting": "L'ARN selezionato determina dove AWS elabora le richieste, quindi le opzioni di instradamento non si applicano. Un profilo applicazione segue l'instradamento del modello o del profilo che contiene.",
+		"awsCatalogOpen": "Scegli un ARN dal tuo account AWS",
+		"awsCatalogLoading": "Caricamento dei modelli da AWS…",
+		"awsCatalogDescription": "Mostra i modelli e i profili di inferenza che AWS elenca per il tuo account nella regione selezionata. Richiede credenziali IAM o un profilo con bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. L'elenco non verifica l'autorizzazione a usare un modello né il supporto degli strumenti.",
+		"awsCatalogError": "Impossibile caricare i modelli. Controlla credenziali/profilo IAM, accesso alla rete e permessi di consultazione.",
+		"awsCatalogEmpty": "AWS non ha restituito alcun modello utilizzabile per questa regione.",
+		"awsCatalogKinds": {
+			"regional": "Elaborato solo in {{region}}",
+			"geographic": "Elaborato nelle regioni indicate sotto ogni profilo",
+			"global": "Elaborato in tutto il mondo",
+			"application": "Profili di inferenza dell'applicazione"
+		},
 		"awsServiceTier": "Livello di servizio",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (sconto del 50%)",
@@ -811,7 +831,7 @@
 		},
 		"advanced": {
 			"label": "Impostazioni terminale: Avanzate",
-			"description": "Queste impostazioni si applicano solo quando 'Usa terminale in linea' è disabilitato. Influenzano solo il terminale VS Code e possono richiedere il riavvio dell'IDE."
+			"description": "Le impostazioni del terminale in linea di questa sezione si applicano solo quando 'Usa terminale in linea' è abilitato. Le altre impostazioni di questa sezione si applicano solo quando è disabilitato. Queste impostazioni influenzano solo il terminale VS Code e possono richiedere il riavvio dell'IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Dimensione anteprima output comandi",
@@ -864,6 +884,10 @@
 			"description": "Per impostazione predefinita Zoo Code usa la shell configurata in VS Code. Seleziona un profilo shell dall'elenco per scegliere un profilo shell con percorso esposto da VS Code. I profili solo sorgente (es. la voce PowerShell integrata) non possono essere elencati qui. <0>Ulteriori informazioni</0>",
 			"configureButton": "Scegli il profilo predefinito in VS Code",
 			"noProfiles": "(nessun profilo con percorso trovato in terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell del terminale in linea",
+			"description": "Percorso assoluto dell'eseguibile shell in cui il terminale in linea esegue i comandi, ad esempio /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Lascia vuoto per usare la shell predefinita della piattaforma, non la shell predefinita di VS Code. La shell predefinita della piattaforma è /bin/sh su Linux e macOS, e cmd.exe su Windows."
 		}
 	},
 	"advancedSettings": {
@@ -1027,7 +1051,9 @@
 		"modelNotAllowed": "Il modello '{{model}}' non è consentito per il fornitore '{{provider}}' dalla tua organizzazione.",
 		"profileInvalid": "Questo profilo contiene un fornitore o un modello non consentito dalla tua organizzazione.",
 		"qwenCodeOauthPath": "Devi fornire un percorso valido per le credenziali OAuth",
-		"zooGatewaySignIn": "Accedi a Zoo Code per utilizzare Zoo Gateway."
+		"zooGatewaySignIn": "Accedi a Zoo Code per utilizzare Zoo Gateway.",
+		"bedrockErgoArnInference": "Per Amazon Ergo 1.0, attiva «{{globalOption}}» oppure usa un ARN in una regione USA con «{{crossRegionOption}}».",
+		"bedrockErgoInference": "Per Amazon Ergo 1.0, attiva \"{{globalOption}}\" oppure seleziona una regione USA con \"{{crossRegionOption}}\"."
 	},
 	"placeholders": {
 		"apiKey": "Inserisci chiave API...",

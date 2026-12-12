@@ -335,12 +335,12 @@
 		"title": "Zoo Code {{version}} lançado",
 		"support": "Apoie o Zoo Code nos dando uma estrela no <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novidades do Zoo Code v3.98.2",
-			"highlight0": "💫Experimente o Zoo Pass com GLM-5.3-Flash ilimitado grátis até 1º de dezembro com qualquer saldo na sua conta do Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelos: Use Gemini 3.8 Flash e os novos modelos Gemini 4 Carbon, Hydrogen e Neon. Defina os níveis de pensamento xhigh no Gemini.",
-			"highlight2": "🌐 API Responses: Ative o suporte à API Responses para provedores compatíveis com OpenAI. O raciocínio com uso de ferramentas funciona em endpoints que a exigem.",
-			"highlight3": "🔧 Correções: Solicitações do Gemini no Vertex não terminam mais com uma resposta do modelo. Assinaturas de pensamento do Gemini permanecem intactas através do LiteLLM. Tarefas do Ollama são condensadas no limite de contexto configurado."
+			"heading": "Novidades do Zoo Code v3.100.0",
+			"highlight0": "💬 Chats longos: Salve históricos de conversa grandes com muito menos memória. Argumentos de ferramentas em streaming grandes e transcrições longas continuam responsivos.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🔌 Modelos: Use Z.AI GLM-5.4 com janela de contexto de 1M. Enderece modelos do Azure AI Foundry por nome de implantação no OpenAI nativo. Adicionado o Amazon Ergo 1.0 no Bedrock.",
+			"highlight2": "🔧 Chamadas de ferramentas: O raciocínio do provedor permanece intacto através das chamadas de ferramentas do Bedrock e do proxy Gemini.",
+			"highlight3": "🛠️ Correções: O campo de janela de contexto continua editável quando limpo."
 		}
 	},
 	"costs": {
@@ -480,16 +480,8 @@
 			"confirm": "Excluir"
 		}
 	},
-	"tooManyTools": {
-		"title": "Muitas ferramentas habilitadas",
-		"toolsPart_one": "{{count}} ferramenta",
-		"toolsPart_many": "{{count}} ferramentas",
-		"toolsPart_other": "{{count}} ferramentas",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_many": "{{count}} servidores MCP",
-		"serversPart_other": "{{count}} servidores MCP",
-		"messageTemplate": "Você tem {{tools}} habilitadas via {{servers}}. Um número tão alto pode confundir o modelo e levar a erros. Tente mantê-lo abaixo de {{threshold}}.",
-		"openMcpSettings": "Abrir Configurações MCP"
+	"dynamicToolsStatus": {
+		"summary": "Ferramentas MCP anexadas neste turno: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Ferramenta desativada ignorada",

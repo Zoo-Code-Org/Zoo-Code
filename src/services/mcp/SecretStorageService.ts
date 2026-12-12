@@ -24,6 +24,24 @@ export interface StoredMcpOAuthData {
 	client_info?: OAuthClientInformationFull
 }
 
+/** Returns the shared identity for storage and pending refresh requests. */
+export function getMcpOAuthStorageKey(serverUrl: string, clientId?: string): string {
+	const namespace = "mcp.oauth."
+	const url = new URL(serverUrl)
+	const normalizedPath = url.pathname.replace(/\/$/, "")
+	const encodedPath = Buffer.from(normalizedPath).toString("base64url")
+
+	if (clientId) {
+		const encodedClientId = Buffer.from(clientId).toString("base64url")
+		const encodedResource = Buffer.from(`${normalizedPath}${url.search}`).toString("base64url")
+		return `${namespace}${url.protocol}//${url.host}.p-${encodedResource}.c-${encodedClientId}.data`
+	}
+
+	// Dynamic registrations keep the legacy key for backward compatibility.
+	const pathSuffix = normalizedPath ? `.${encodedPath}` : ""
+	return `${namespace}${url.host}${pathSuffix}.data`
+}
+
 /**
  * Thin wrapper around VS Code SecretStorage for persisting MCP OAuth tokens.
  * Tokens are stored per server path and optional static client ID. Dynamic
@@ -31,30 +49,15 @@ export interface StoredMcpOAuthData {
  */
 export class SecretStorageService {
 	private readonly _storage: vscode.SecretStorage
-	private readonly _namespace = "mcp.oauth."
+	/** Providers in this window share one refresh for each stored credential. */
+	readonly pendingRefreshes = new Map<string, Promise<OAuthTokens | undefined>>()
 
 	constructor(context: vscode.ExtensionContext) {
 		this._storage = context.secrets
 	}
 
-	private _key(serverUrl: string, clientId?: string): string {
-		const url = new URL(serverUrl)
-		const normalizedPath = url.pathname.replace(/\/$/, "")
-		const encodedPath = Buffer.from(normalizedPath).toString("base64url")
-
-		if (clientId) {
-			const encodedClientId = Buffer.from(clientId).toString("base64url")
-			const encodedResource = Buffer.from(`${normalizedPath}${url.search}`).toString("base64url")
-			return `${this._namespace}${url.protocol}//${url.host}.p-${encodedResource}.c-${encodedClientId}.data`
-		}
-
-		// Dynamic registrations keep the legacy key for backward compatibility.
-		const pathSuffix = normalizedPath ? `.${encodedPath}` : ""
-		return `${this._namespace}${url.host}${pathSuffix}.data`
-	}
-
 	async getOAuthData(serverUrl: string, clientId?: string): Promise<StoredMcpOAuthData | undefined> {
-		const raw = await this._storage.get(this._key(serverUrl, clientId))
+		const raw = await this._storage.get(getMcpOAuthStorageKey(serverUrl, clientId))
 		if (!raw) return undefined
 		try {
 			return JSON.parse(raw) as StoredMcpOAuthData
@@ -64,16 +67,16 @@ export class SecretStorageService {
 	}
 
 	async saveOAuthData(serverUrl: string, data: StoredMcpOAuthData, clientId?: string): Promise<void> {
-		await this._storage.store(this._key(serverUrl, clientId), JSON.stringify(data))
+		await this._storage.store(getMcpOAuthStorageKey(serverUrl, clientId), JSON.stringify(data))
 	}
 
 	async hasOAuthData(serverUrl: string, clientId?: string): Promise<boolean> {
-		const raw = await this._storage.get(this._key(serverUrl, clientId))
+		const raw = await this._storage.get(getMcpOAuthStorageKey(serverUrl, clientId))
 		return raw !== undefined
 	}
 
 	async deleteOAuthData(serverUrl: string, clientId?: string): Promise<void> {
-		await this._storage.delete(this._key(serverUrl, clientId))
+		await this._storage.delete(getMcpOAuthStorageKey(serverUrl, clientId))
 	}
 
 	/**
@@ -84,7 +87,7 @@ export class SecretStorageService {
 	 * @returns A dispose function — call it to stop listening.
 	 */
 	onDidChange(serverUrl: string, callback: () => void, clientId?: string): () => void {
-		const key = this._key(serverUrl, clientId)
+		const key = getMcpOAuthStorageKey(serverUrl, clientId)
 		const disposable = this._storage.onDidChange((e) => {
 			if (e.key === key) {
 				callback()

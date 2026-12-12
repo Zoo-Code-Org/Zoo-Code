@@ -4,8 +4,11 @@ import * as path from "path"
 import { JsonStreamStringify } from "json-stream-stringify"
 
 import { getErrorCode } from "./errorCode"
-import { acquireFileLock } from "./fileLock"
+import { acquireResolvedFileLock, resolveFileLockPath } from "./fileLock"
 import { recoverInterruptedReplacement } from "./jsonFileRecovery"
+
+/** A merge callback can return this value to leave the file unchanged. */
+export const SKIP_JSON_WRITE = Symbol("skip-json-write")
 
 /**
  * Stages reported through the optional `trace` callback. They mark the
@@ -22,6 +25,9 @@ export type SafeWriteJsonTrace = (event: { stage: SafeWriteJsonTraceStage; detai
  * Options for safeWriteJson function
  */
 export interface SafeWriteJsonOptions {
+	/** Reject resolved targets outside this directory before any write or recovery. */
+	allowedRoot?: string
+
 	/**
 	 * Whether to pretty-print the JSON output with indentation.
 	 * When true, uses tab characters for indentation.
@@ -72,7 +78,14 @@ function createTempFilePath(absoluteFilePath: string, kind: "new" | "bak"): stri
  */
 
 async function safeWriteJson(filePath: string, data: unknown, options?: SafeWriteJsonOptions): Promise<void> {
-	const absoluteFilePath = path.resolve(filePath)
+	const absoluteFilePath = await resolveFileLockPath(filePath)
+	if (options?.allowedRoot) {
+		const root = await fs.realpath(options.allowedRoot)
+		const relative = path.relative(root, absoluteFilePath)
+		if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+			throw new Error(`${absoluteFilePath} is outside the allowed root ${root}`)
+		}
+	}
 	let releaseLock = async () => {} // Initialized to a no-op
 
 	// For directory creation
@@ -90,14 +103,14 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		throw dirError
 	}
 
-	// Acquire the lock before any file operations. `acquireFileLock` owns the
+	// Acquire the lock before any file operations. `fileLock` owns the
 	// shared advisory lock protocol, so callers that lock the same path with
 	// it (for example task-history deletion) serialize with this write.
 	// If lock acquisition fails, it throws immediately. The releaseLock
 	// remains a no-op, so the finally block in the main file operations
 	// try-catch-finally won't try to release an unacquired lock if this
 	// path is taken.
-	releaseLock = await acquireFileLock(absoluteFilePath)
+	releaseLock = await acquireResolvedFileLock(absoluteFilePath)
 
 	// Variables to hold the actual paths of temp files if they are created.
 	let actualTempNewFilePath: string | null = null
@@ -130,6 +143,7 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 				}
 			}
 			data = options.merge(existing, data)
+			if (data === SKIP_JSON_WRITE) return
 		}
 
 		// Step 1: Write data to a new temporary file and flush it to storage,
@@ -137,8 +151,17 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
 		options?.trace?.({ stage: "write-start" })
 		actualTempNewFilePath = createTempFilePath(absoluteFilePath, "new")
 
-		await _streamDataToFile(actualTempNewFilePath, data, options?.prettyPrint)
+		const mode = await fs
+			.stat(absoluteFilePath)
+			.then((stat) => stat.mode & 0o777)
+			.catch((error: unknown) => {
+				if (getErrorCode(error) !== "ENOENT") throw error
+				return undefined
+			})
+		await _streamDataToFile(actualTempNewFilePath, data, options?.prettyPrint, mode)
 		await _flushFileToDisk(actualTempNewFilePath)
+		// The create mode passes through umask, so only chmod restores the target's exact mode.
+		if (mode !== undefined) await fs.chmod(actualTempNewFilePath, mode)
 
 		// Step 2: Commit the replacement with a single atomic rename. The
 		// committed target stays in place until this rename lands, so a
@@ -242,9 +265,13 @@ async function safeWriteJson(filePath: string, data: unknown, options?: SafeWrit
  * @param prettyPrint Whether to format the JSON with indentation.
  * @returns Promise<void>
  */
-async function _streamDataToFile(targetPath: string, data: unknown, prettyPrint = false): Promise<void> {
+async function _streamDataToFile(targetPath: string, data: unknown, prettyPrint = false, mode?: number): Promise<void> {
 	// Stream data to avoid high memory usage for large JSON objects.
-	const fileWriteStream = fsSync.createWriteStream(targetPath, { encoding: "utf8" })
+	const fileWriteStream = fsSync.createWriteStream(targetPath, {
+		encoding: "utf8",
+		// Keep a restricted target private until the caller's chmod sets its exact mode.
+		...(mode === undefined ? {} : { mode: 0o600 }),
+	})
 
 	// JsonStreamStringify traverses the object and streams tokens directly
 	// The 'spaces' parameter adds indentation during streaming, not via a separate pass

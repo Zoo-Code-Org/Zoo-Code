@@ -98,6 +98,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	terminalZdotdir?: boolean
 	setTerminalZdotdir: (value: boolean) => void
 	terminalProfile?: string
+	execaShellPath?: string
 	setTtsEnabled: (value: boolean) => void
 	setTtsSpeed: (value: number) => void
 	setEnableCheckpoints: (value: boolean) => void
@@ -223,6 +224,7 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 		// the pinned ID when it describes another task; same-task item updates still apply.
 		if (newState.currentTaskId !== prevState.currentTaskId) {
 			rest.currentTaskItem = prevState.currentTaskItem
+			rest.mcpToolStatus = prevState.mcpToolStatus
 		}
 		rest.currentTaskId = prevState.currentTaskId
 	} else {
@@ -290,6 +292,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	terminalZshP10k: false, // Default Powerlevel10k integration setting
 	terminalZdotdir: false, // Default ZDOTDIR handling setting
 	terminalProfile: undefined, // Default VS Code terminal profile (use VS Code default)
+	execaShellPath: undefined, // Default Inline Terminal shell (auto-detect)
 	historyPreviewCollapsed: false, // Initialize the new state (default to expanded)
 	reasoningBlockCollapsed: true, // Default to collapsed
 	enterBehavior: "send", // Default: Enter sends, Shift+Enter creates newline
