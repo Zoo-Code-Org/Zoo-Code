@@ -60,5 +60,25 @@
 		"returns": "Renvoie",
 		"unknownMimeType": "Inconnu"
 	},
-	"toggleServerAriaLabel": "Activer ou désactiver le serveur {{serverName}}"
+	"toggleServerAriaLabel": "Activer ou désactiver le serveur {{serverName}}",
+	"dynamicLoad": {
+		"title": "Chargement dynamique des outils",
+		"description": "Quand un mode peut utiliser beaucoup d'outils MCP, Zoo envoie uniquement les outils qui correspondent à la tâche. Le modèle peut appeler mcp_load pour ajouter d'autres outils. Pour désactiver le chargement dynamique des outils, règle Tours de recherche sur 0.",
+		"searchTurns": {
+			"label": "Tours de recherche",
+			"description": "Règle sur 0 pour désactiver le chargement dynamique des outils. Zoo envoie alors tous les outils MCP autorisés. Cette valeur est la durée de la fenêtre de recherche. Pendant la fenêtre, Zoo reclasse les outils pour les nouveaux messages de l'utilisateur qui contiennent du texte et ajoute les meilleures correspondances. Quand le contexte est condensé, Zoo remplace les outils attachés par de nouvelles correspondances et la fenêtre recommence. Ces ajouts automatiques s'arrêtent quand {{cap}} outils sont attachés. Règle sur 1 pour arrêter les ajouts pour les nouveaux messages."
+		},
+		"threshold": {
+			"label": "Seuil d'outils",
+			"description": "Le chargement dynamique des outils démarre quand le mode peut utiliser plus d'outils MCP que ce nombre. Règle sur 0 pour le démarrer quel que soit le nombre d'outils MCP."
+		},
+		"initialK": {
+			"label": "Outils initiaux",
+			"description": "Le nombre maximal d'outils que Zoo ajoute au début d'une tâche et après la condensation du contexte. Zoo classe les outils avec la recherche par mots-clés BM25."
+		},
+		"searchK": {
+			"label": "Outils par appel mcp_load",
+			"description": "Le nombre maximal d'outils qu'un appel mcp_load ajoute. Le modèle appelle mcp_load avec une requête quand il a besoin d'un outil qui n'est pas ajouté."
+		}
+	}
 }

@@ -1,10 +1,55 @@
 import { z } from "zod"
 
-/**
- * Maximum number of MCP tools that can be enabled before showing a warning.
- * LLMs tend to perform poorly when given too many tools to choose from.
- */
-export const MAX_MCP_TOOLS_THRESHOLD = 60
+/** Canonical generated names, including prefixes cut off at the provider's 64-character limit. */
+export function isCanonicalMcpToolName(name: string): boolean {
+	if (name.length > 64 || !/^mcp--[A-Za-z_][\w-]*$/.test(name)) return false
+	// Check the separator separately so two overlapping repetitions cannot backtrack.
+	return name.length === 64 || /--[A-Za-z_]/.test(name.slice(6))
+}
+
+export const DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD = 50
+export const DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K = 30
+export const DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS = 7
+export const DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K = 10
+export const MAX_ATTACHED_DURING_ROLLING = 60
+
+/** The MCP declarations of the newest gated tool build of a task. */
+export interface McpToolStatus {
+	attachedToolNames: string[]
+	/** MCP tools that the mode and the tool policy allow. */
+	totalScoped: number
+}
+
+export const mcpDynamicLoadThresholdSchema = z.number().int().min(0)
+export const mcpDynamicLoadInitialKSchema = z.number().int().min(1)
+export const mcpDynamicLoadSearchTurnsSchema = z.number().int().min(0)
+export const mcpDynamicLoadSearchKSchema = z.number().int().min(1)
+
+const mcpDynamicLoadRules = {
+	"mcp.dynamicLoad.searchTurns": [mcpDynamicLoadSearchTurnsSchema, DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS],
+	"mcp.dynamicLoad.threshold": [mcpDynamicLoadThresholdSchema, DEFAULT_MCP_DYNAMIC_LOAD_THRESHOLD],
+	"mcp.dynamicLoad.initialK": [mcpDynamicLoadInitialKSchema, DEFAULT_MCP_DYNAMIC_LOAD_INITIAL_K],
+	"mcp.dynamicLoad.searchK": [mcpDynamicLoadSearchKSchema, DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K],
+} as const
+
+export type McpDynamicLoadKey = keyof typeof mcpDynamicLoadRules
+export type McpDynamicLoadSettings = Record<McpDynamicLoadKey, number>
+
+/** In settings panel order. */
+export const MCP_DYNAMIC_LOAD_KEYS = Object.keys(mcpDynamicLoadRules) as McpDynamicLoadKey[]
+
+export const isMcpDynamicLoadKey = (key: string): key is McpDynamicLoadKey => Object.hasOwn(mcpDynamicLoadRules, key)
+
+/** Spec: McpToolSelectionLifecycle, SharedDefault. getState is the only runtime caller. Readers trust its result. */
+export function resolveMcpDynamicLoadSettings(
+	values: Partial<Record<McpDynamicLoadKey, unknown>>,
+): McpDynamicLoadSettings {
+	const entries = MCP_DYNAMIC_LOAD_KEYS.map((key) => {
+		const [schema, fallback] = mcpDynamicLoadRules[key]
+		return [key, schema.safeParse(values[key]).data ?? fallback] as const
+	})
+	return Object.fromEntries(entries) as McpDynamicLoadSettings
+}
 
 /**
  * McpServerUse
@@ -133,54 +178,4 @@ export type McpErrorEntry = {
 	message: string
 	timestamp: number
 	level: "error" | "warn" | "info"
-}
-
-/**
- * Result of counting enabled MCP tools across servers.
- */
-export interface EnabledMcpToolsCount {
-	/** Number of enabled and connected MCP servers */
-	enabledServerCount: number
-	/** Total number of enabled tools across all enabled servers */
-	enabledToolCount: number
-}
-
-/**
- * Count the number of enabled MCP tools across all enabled and connected servers.
- * This is a pure function that can be used in both backend and frontend contexts.
- *
- * @param servers - Array of MCP server objects
- * @returns Object with enabledToolCount and enabledServerCount
- *
- * @example
- * const { enabledToolCount, enabledServerCount } = countEnabledMcpTools(mcpServers)
- * if (enabledToolCount > MAX_MCP_TOOLS_THRESHOLD) {
- *   // Show warning
- * }
- */
-export function countEnabledMcpTools(servers: McpServer[]): EnabledMcpToolsCount {
-	let serverCount = 0
-	let toolCount = 0
-
-	for (const server of servers) {
-		// Skip disabled servers
-		if (server.disabled) continue
-
-		// Skip servers that are not connected
-		if (server.status !== "connected") continue
-
-		serverCount++
-
-		// Count enabled tools on this server
-		if (server.tools) {
-			for (const tool of server.tools) {
-				// Tool is enabled if enabledForPrompt is undefined (default) or true
-				if (tool.enabledForPrompt !== false) {
-					toolCount++
-				}
-			}
-		}
-	}
-
-	return { enabledToolCount: toolCount, enabledServerCount: serverCount }
 }

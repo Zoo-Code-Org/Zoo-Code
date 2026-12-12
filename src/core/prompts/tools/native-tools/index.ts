@@ -9,6 +9,7 @@ import editTool from "./edit"
 import executeCommand from "./execute_command"
 import generateImage from "./generate_image"
 import listFiles from "./list_files"
+import mcpLoadTool from "./mcp_load"
 import newTask from "./new_task"
 import readCommandOutput from "./read_command_output"
 import { createReadFileTool, type ReadFileToolOptions } from "./read_file"
@@ -31,6 +32,8 @@ export type { ReadFileToolOptions } from "./read_file"
 export interface NativeToolsOptions {
 	/** Whether the model supports image processing (default: false) */
 	supportsImages?: boolean
+	/** Whether dynamic MCP tool loading limits the attached MCP tools (default: false) */
+	mcpLoad?: boolean
 }
 
 /**
@@ -40,7 +43,7 @@ export interface NativeToolsOptions {
  * @returns Array of native tool definitions
  */
 export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.ChatCompletionTool[] {
-	const { supportsImages = false } = options
+	const { supportsImages = false, mcpLoad = false } = options
 
 	const readFileOptions: ReadFileToolOptions = {
 		supportsImages,
@@ -68,5 +71,6 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		switchMode,
 		updateTodoList,
 		writeToFile,
+		...(mcpLoad ? [mcpLoadTool] : []),
 	] satisfies OpenAI.Chat.ChatCompletionTool[]
 }

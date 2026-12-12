@@ -15,6 +15,12 @@ import { toolNamesSchema } from "./tool.js"
 import { type Keys } from "./type-fu.js"
 import { languagesSchema } from "./vscode.js"
 import { providerIdentifiers } from "./provider-identifiers.js"
+import {
+	mcpDynamicLoadThresholdSchema,
+	mcpDynamicLoadInitialKSchema,
+	mcpDynamicLoadSearchTurnsSchema,
+	mcpDynamicLoadSearchKSchema,
+} from "./mcp.js"
 
 /**
  * Default delay in milliseconds after writes to allow diagnostics to detect potential problems.
@@ -56,6 +62,13 @@ export const DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED = false
 
 /** Whether new root tasks get a short generated title in the background. */
 export const DEFAULT_TASK_TITLE_GENERATION_ENABLED = true
+
+/**
+ * Opt-in gate for workspace-scoped command lists. While off, those lists are
+ * inert. The manifest scope is "application", so only user settings change
+ * it. Every consumer shares this default.
+ */
+export const DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED = false
 
 /**
  * Whether commands that are not explicitly auto-approved are automatically
@@ -183,6 +196,12 @@ export const globalSettingsSchema = z.object({
 	followupAutoApproveTimeoutMs: z.number().optional(),
 	allowedCommands: z.array(z.string()).optional(),
 	deniedCommands: z.array(z.string()).optional(),
+	/**
+	 * Gate for the workspace command lists. While false, they are inert. When
+	 * true, they apply only where no global entry matches a command.
+	 * @default false
+	 */
+	workspaceCommandListsEnabled: z.boolean().optional(),
 	commandExecutionTimeout: z.number().optional(),
 	commandTimeoutAllowlist: z.array(z.string()).optional(),
 	preventCompletionWithOpenTodos: z.boolean().optional(),
@@ -268,6 +287,10 @@ export const globalSettingsSchema = z.object({
 	telemetrySetting: telemetrySettingsSchema.optional(),
 
 	mcpEnabled: z.boolean().optional(),
+	"mcp.dynamicLoad.threshold": mcpDynamicLoadThresholdSchema.optional(),
+	"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialKSchema.optional(),
+	"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurnsSchema.optional(),
+	"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchKSchema.optional(),
 
 	mode: z.string().optional(),
 	modeApiConfigs: z.record(z.string(), z.string()).optional(),

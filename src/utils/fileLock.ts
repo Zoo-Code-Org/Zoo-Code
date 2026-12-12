@@ -1,4 +1,6 @@
 import * as path from "path"
+import * as fs from "fs/promises"
+import { getErrorCode } from "./errorCode"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
 import * as lockfile from "proper-lockfile"
 
@@ -19,15 +21,47 @@ export interface FileLockOptions {
 	immediate?: boolean
 }
 
+/** Resolves file aliases and missing targets to one lock and operation path. */
+export async function resolveFileLockPath(filePath: string): Promise<string> {
+	let current = path.resolve(filePath)
+	const missing: string[] = []
+	let links = 0
+	for (;;) {
+		try {
+			return path.join(await fs.realpath(current), ...[...missing].reverse())
+		} catch (error: unknown) {
+			if (getErrorCode(error) !== "ENOENT") throw error
+			const target = await fs.readlink(current).catch((linkError: unknown) => {
+				const code = getErrorCode(linkError)
+				if (code !== "ENOENT" && code !== "EINVAL") throw linkError
+				return undefined
+			})
+			if (target !== undefined) {
+				if (++links > 40) throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" })
+				// Relative link targets use the physical parent, including before "..".
+				current = path.resolve(await resolveFileLockPath(path.dirname(current)), target)
+				continue
+			}
+			const parent = path.dirname(current)
+			if (parent === current) throw error
+			missing.push(path.basename(current))
+			current = parent
+		}
+	}
+}
+
 /**
  * Acquire the advisory lock for one file path using the exact protocol
  * `safeWriteJson` uses, so operations that hold this lock serialize with
  * every `safeWriteJson` write to the same path. Callers must release the
  * returned function exactly once and must not acquire the same lock again
  * while holding it.
+ * Precondition: `absoluteFilePath` comes from `resolveFileLockPath`, or aliases lock different files.
  */
-export async function acquireFileLock(filePath: string, options?: FileLockOptions): Promise<() => Promise<void>> {
-	const absoluteFilePath = path.resolve(filePath)
+export async function acquireResolvedFileLock(
+	absoluteFilePath: string,
+	options?: FileLockOptions,
+): Promise<() => Promise<void>> {
 	if (options?.waitForStaleLock) tracePersistenceEvent("json-lock-wait", { filePath: absoluteFilePath })
 	try {
 		return await lockfile.lock(absoluteFilePath, {
@@ -72,29 +106,17 @@ export async function withFileLock<T>(
 	operation: (absoluteFilePath: string) => Promise<T>,
 	options?: FileLockOptions,
 ): Promise<T> {
-	const absoluteFilePath = path.resolve(filePath)
-	const releaseLock = await acquireFileLock(absoluteFilePath, options)
+	const absoluteFilePath = await resolveFileLockPath(filePath)
+	const releaseLock = await acquireResolvedFileLock(absoluteFilePath, options)
 
-	let result: T
 	try {
-		result = await operation(absoluteFilePath)
-	} catch (operationError) {
-		// The operation error is the primary failure. Release without
-		// reporting a secondary release error over it.
+		return await operation(absoluteFilePath)
+	} finally {
+		// A release failure must not replace the operation's result or error.
 		try {
 			await releaseLock()
 		} catch (releaseError) {
 			console.error(`Failed to release lock for ${absoluteFilePath}:`, releaseError)
 		}
-		throw operationError
 	}
-
-	try {
-		await releaseLock()
-	} catch (releaseError) {
-		// The operation already succeeded, so a release failure is only
-		// logged, matching how `safeWriteJson` handles release failures.
-		console.error(`Failed to release lock for ${absoluteFilePath}:`, releaseError)
-	}
-	return result
 }
