@@ -15,7 +15,8 @@ export async function runOnboarding(): Promise<OnboardingResult> {
 
 			console.log("")
 			console.log("Using the standard login-free provider path.")
-			console.log("Set your API key via --api-key or environment variable.")
+			console.log("To supply an API key, also select its provider with --provider.")
+			console.log("Without --provider, your stored active profile supplies the credentials.")
 			console.log("")
 			resolve({ choice: OnboardingProviderChoice.Byok, skipped: false })
 		}

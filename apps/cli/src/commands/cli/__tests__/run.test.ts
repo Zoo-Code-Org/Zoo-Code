@@ -3,7 +3,7 @@ import path from "path"
 import os from "os"
 
 import { providerIdentifiers } from "@roo-code/types"
-import { DEFAULT_FLAGS, FlagOptions } from "@/types/index.js"
+import { DEFAULT_FLAGS, FlagOptions, type SupportedProvider } from "@/types/index.js"
 import {
 	resolveLegacyRequireApproval,
 	resolveModel,
@@ -62,12 +62,29 @@ describe("resolveReasoningEffort", () => {
 })
 
 describe("resolveProvider", () => {
-	it("uses CLI, settings, and openrouter values in priority order", () => {
-		expect(resolveProvider(providerIdentifiers.anthropic, providerIdentifiers.gemini)).toBe(
-			providerIdentifiers.anthropic,
-		)
-		expect(resolveProvider(undefined, providerIdentifiers.gemini)).toBe(providerIdentifiers.gemini)
-		expect(resolveProvider()).toBe(providerIdentifiers.openrouter)
+	it.each([
+		{
+			flag: providerIdentifiers.anthropic,
+			settings: providerIdentifiers.gemini,
+			expected: providerIdentifiers.anthropic,
+		},
+		{
+			flag: undefined,
+			settings: providerIdentifiers.gemini,
+			expected: providerIdentifiers.gemini,
+		},
+		{
+			flag: providerIdentifiers.openrouter,
+			settings: undefined,
+			expected: providerIdentifiers.openrouter,
+		},
+		{
+			flag: undefined,
+			settings: undefined,
+			expected: undefined,
+		},
+	])("resolves flag=$flag and settings=$settings to $expected", ({ flag, settings, expected }) => {
+		expect(resolveProvider(flag, settings)).toBe(expected)
 	})
 })
 
@@ -108,6 +125,91 @@ describe("run command option resolution", () => {
 	afterEach(() => {
 		fs.rmSync(workspacePath, { recursive: true, force: true })
 		vi.restoreAllMocks()
+	})
+
+	it("leaves the provider unset so the active profile drives the session", async () => {
+		runCommandMocks.loadSettings.mockResolvedValue({
+			model: "settings-model",
+			dangerouslySkipPermissions: false,
+		})
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
+		const flags: FlagOptions = {
+			continue: false,
+			workspace: path.relative(process.cwd(), workspacePath),
+			print: true,
+			stdinPromptStream: false,
+			signalOnlyExit: false,
+			debug: false,
+			requireApproval: false,
+			exitOnError: false,
+			ephemeral: true,
+			oneshot: false,
+		}
+
+		await run("test prompt", flags)
+
+		expect(runCommandMocks.options).toEqual([
+			expect.objectContaining({
+				model: "settings-model",
+				provider: undefined,
+			}),
+		])
+		const hostOptions = runCommandMocks.options[0] as { apiKey?: string }
+		expect(Object.hasOwn(hostOptions, "apiKey")).toBe(false)
+		expect(exitSpy.mock.calls).toEqual([[0]])
+	})
+
+	it("still hard-exits when an explicit provider has no API key", async () => {
+		runCommandMocks.loadSettings.mockResolvedValue({})
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
+		const previousKey = process.env.ANTHROPIC_API_KEY
+		delete process.env.ANTHROPIC_API_KEY
+		const flags: FlagOptions = {
+			continue: false,
+			workspace: path.relative(process.cwd(), workspacePath),
+			print: true,
+			stdinPromptStream: false,
+			signalOnlyExit: false,
+			debug: false,
+			requireApproval: false,
+			exitOnError: false,
+			provider: providerIdentifiers.anthropic,
+			ephemeral: true,
+			oneshot: false,
+		}
+
+		try {
+			await run("test prompt", flags)
+		} finally {
+			if (previousKey !== undefined) {
+				process.env.ANTHROPIC_API_KEY = previousKey
+			}
+		}
+
+		expect(exitSpy).toHaveBeenCalledWith(1)
+	})
+
+	it("rejects an explicit provider outside the allowlist", async () => {
+		runCommandMocks.loadSettings.mockResolvedValue({})
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
+		const flags: FlagOptions = {
+			continue: false,
+			workspace: path.relative(process.cwd(), workspacePath),
+			print: true,
+			stdinPromptStream: false,
+			signalOnlyExit: false,
+			debug: false,
+			requireApproval: false,
+			exitOnError: false,
+			apiKey: "test-api-key",
+			provider: providerIdentifiers.zai as SupportedProvider,
+			ephemeral: true,
+			oneshot: false,
+		}
+
+		await run("test prompt", flags)
+
+		expect(exitSpy).toHaveBeenCalledWith(1)
 	})
 
 	it("passes resolved settings and workspace values to the extension host", async () => {

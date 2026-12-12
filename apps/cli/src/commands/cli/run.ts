@@ -5,7 +5,6 @@ import { fileURLToPath } from "url"
 import { createElement } from "react"
 import pWaitFor from "p-wait-for"
 
-import { providerIdentifiers } from "@roo-code/types"
 import { setLogger } from "@roo-code/vscode-shim"
 
 import {
@@ -66,8 +65,8 @@ export function resolveReasoningEffort(
 export function resolveProvider(
 	flagProvider?: SupportedProvider,
 	settingsProvider?: SupportedProvider,
-): SupportedProvider {
-	return flagProvider ?? settingsProvider ?? providerIdentifiers.openrouter
+): SupportedProvider | undefined {
+	return flagProvider ?? settingsProvider
 }
 
 export function resolveWorkspacePath(workspace?: string): string {
@@ -165,7 +164,7 @@ export async function run(promptArg: string | undefined, flagOptions: FlagOption
 		flagOptions.consecutiveMistakeLimit ?? settings.consecutiveMistakeLimit ?? DEFAULT_FLAGS.consecutiveMistakeLimit
 	const effectiveConsecutiveMistakeLimit = Number(rawConsecutiveMistakeLimit)
 
-	if (!isSupportedProvider(effectiveProvider)) {
+	if (effectiveProvider !== undefined && !isSupportedProvider(effectiveProvider)) {
 		console.error(
 			`[CLI] Error: Invalid provider: ${effectiveProvider}; must be one of: ${supportedProviders.join(", ")}`,
 		)
@@ -218,13 +217,19 @@ export async function run(promptArg: string | undefined, flagOptions: FlagOption
 	// TODO: Validate the API key for the chosen provider.
 	// TODO: Validate the model for the chosen provider.
 
-	extensionHostOptions.apiKey = flagOptions.apiKey || getApiKeyFromEnv(extensionHostOptions.provider)
+	// Without an explicit provider the extension's active profile (its stored
+	// settings and secrets) drives the session, so no CLI key is required.
+	if (effectiveProvider !== undefined) {
+		extensionHostOptions.apiKey = flagOptions.apiKey || getApiKeyFromEnv(effectiveProvider)
 
-	if (!extensionHostOptions.apiKey) {
-		console.error(`[CLI] Error: No API key provided. Use --api-key or set the appropriate environment variable.`)
-		console.error(`[CLI] For ${extensionHostOptions.provider}, set ${getEnvVarName(extensionHostOptions.provider)}`)
+		if (!extensionHostOptions.apiKey) {
+			console.error(
+				`[CLI] Error: No API key provided. Use --api-key or set the appropriate environment variable.`,
+			)
+			console.error(`[CLI] For ${effectiveProvider}, set ${getEnvVarName(effectiveProvider)}`)
 
-		process.exit(1)
+			process.exit(1)
+		}
 	}
 
 	if (!fs.existsSync(extensionHostOptions.workspacePath)) {
