@@ -21,7 +21,7 @@
 \* Results: base cfg 36 states, pass. All four sabotage cfgs fail their
 \* named invariant.
 \* Results: the Unfixed cfg checks only CustomTemperatureReachesPayload.
-\* A RequiredDefaultKept failure needs an unset temperature and its own run.
+\* The pre-fix rule also violates RequiredDefaultKept. TLC does not report it.
 \* Results: the cfg narrows to the defect invariant for unambiguous
 \* attribution.
 \* Sequence: Unfixed cfg ran red before the code fix; the base cfg ran green
@@ -32,8 +32,9 @@
 \* guard test strength). Closes stays per lane brief.
 \* Round 2: split the header and cfg comments to the one-or-two-line rule.
 \* Round 3: CR 2921. The model checks values, not comment length. Gap 1.
+\* Round 4: the invariant-claim finding is covered. Gap 1, covered 1.
 \* Cost: 36 states; each cfg runs in under 1 second.
-\* Ratchet: 0 covered, 0 added, 1 gap (Round 2 comment length, CR 2921).
+\* Ratchet: 1 covered, 0 added, 1 gap (Round 2 length; Round 3 claim).
 CONSTANT ParameterBoundary
 VARIABLE source
 Domain == [streaming : {"on", "off"},
