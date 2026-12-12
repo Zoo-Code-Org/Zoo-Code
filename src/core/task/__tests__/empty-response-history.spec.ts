@@ -16,7 +16,14 @@ import * as vscode from "vscode"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import type OpenAI from "openai"
 
-import { providerIdentifiers, type GlobalState, type ModelInfo, type ProviderSettings } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	RooCodeEventName,
+	type GlobalState,
+	type ModelInfo,
+	type ProviderSettings,
+	type TaskEvents,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
@@ -338,6 +345,48 @@ describe("empty-response history persistence (issue 2691)", () => {
 		}
 	}
 
+	/**
+	 * The point where the manual retry ask is pending: `addToClineMessages` pushes
+	 * the ask row - after clearing the previous response fields - and then emits
+	 * `RooCodeEventName.Message` with `action: "created"`, so that emit is the causal
+	 * moment the row exists unanswered and an answer delivered from here on cannot be
+	 * wiped by the ask that follows it. Waiting on it replaces the `vi.waitFor` probe
+	 * of `clineMessages.at(-1)`, whose default budget is 1000 ms of wall clock in 50
+	 * ms polls, and reaching that ask costs real time: a `say("api_req_started")`
+	 * save, the saved user turn, and two `saveClineMessages()` passes, each a locked,
+	 * fsynced, rename-committed write. Measured over 20 rounds here the ask row lands
+	 * 24-41 ms after the request starts, so the probe held only a 24-41x margin on a
+	 * lane that runs five test lanes at turbo concurrency 2 with two vitest workers
+	 * per lane on four runner vCPUs, and that reaches this row - the last of the
+	 * file's seventeen still gated on that budget - with the detached saves of the
+	 * fourteen before it in flight. Holding every `safeWriteJson` 300 ms longer, the
+	 * shape of that slowdown, turns the row red on the bytes before this change and
+	 * leaves it green here. The event carries no clock budget, and when the request
+	 * loop ends before the ask is posted the promise rejects with the settled run, so
+	 * a regression fails on its own error instead of on an elapsed-time gamble.
+	 */
+	function retryAskPending(task: Task, run: Promise<unknown>): Promise<void> {
+		return new Promise<void>((resolve, reject) => {
+			const onMessage = ({ action, message }: TaskEvents[RooCodeEventName.Message][0]) => {
+				if (action !== "created" || message.ask !== "api_req_failed") {
+					return
+				}
+				task.off(RooCodeEventName.Message, onMessage)
+				resolve()
+			}
+			task.on(RooCodeEventName.Message, onMessage)
+			void run.then(
+				() => {
+					task.off(RooCodeEventName.Message, onMessage)
+					reject(new Error(`task ${task.taskId} ended before the retry ask was posted`))
+				},
+				(error: unknown) => {
+					task.off(RooCodeEventName.Message, onMessage)
+					reject(error)
+				},
+			)
+		})
+	}
 	/** Keep the real ask wait pending across a poll, then deliver the webview response. */
 	async function runWithRetryResponse(
 		task: Task,
@@ -349,7 +398,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 			settled = true
 		})
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await retryAskPending(task, run)
+			expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed")
 			// ask() polls every 100 ms. It must stay pending without a response.
 			await new Promise((resolve) => setTimeout(resolve, 150))
 			expect(settled).toBe(false)
@@ -691,7 +741,8 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementationOnce(() => firstAttempt.body)
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await retryAskPending(task, run)
+			expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed")
 		} finally {
 			setAbortLatch(task, true)
 			await run
