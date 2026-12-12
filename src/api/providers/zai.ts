@@ -49,7 +49,6 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			apiKey: options.zaiApiKey ?? NOT_PROVIDED,
 			defaultProviderModelId: defaultModelId,
 			providerModels: models,
-			defaultTemperature: ZAI_DEFAULT_TEMPERATURE,
 		})
 	}
 
@@ -99,15 +98,16 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			}) ??
 				undefined)
 
-		const temperature = this.options.modelTemperature ?? info.defaultTemperature ?? this.defaultTemperature
-
 		// Use Z.ai format to preserve reasoning_content and merge post-tool text into tool messages
 		const convertedMessages = convertToZAiFormat(messages, { mergeToolResultText: true })
 
 		const params: ZAiChatCompletionParams = {
 			model,
 			max_tokens,
-			temperature,
+			// A thinking request keeps the model's reasoning default when no custom value is set (#242).
+			...(this.options.modelTemperature != null
+				? { temperature: this.options.modelTemperature }
+				: { temperature: info.defaultTemperature ?? ZAI_DEFAULT_TEMPERATURE }),
 			messages: [{ role: "system", content: systemPrompt }, ...convertedMessages],
 			stream: true,
 			stream_options: { include_usage: true },
@@ -159,7 +159,9 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		const params: ZAiChatCompletionParams = {
 			model,
 			messages: [{ role: "user", content: prompt }],
-			temperature: this.options.modelTemperature ?? info.defaultTemperature ?? this.defaultTemperature,
+			// A thinking request keeps the model's reasoning default when no custom
+			// value is set (#242), matching the thinking stream path above.
+			temperature: this.options.modelTemperature ?? info.defaultTemperature ?? ZAI_DEFAULT_TEMPERATURE,
 			thinking: { type: "enabled", clear_thinking: false },
 			reasoning_effort: reasoningEffort,
 		}
