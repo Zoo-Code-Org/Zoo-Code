@@ -46,6 +46,45 @@ const gpt62NativeModelInfo = {
 } as const satisfies ModelInfo
 
 export const openAiNativeModels = {
+	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+	"gpt-6.3-astra": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "medium",
+		inputPrice: 8,
+		outputPrice: 40,
+		cacheWritesPrice: 10,
+		cacheWritesPrice12h: 20,
+		cacheReadsPrice: 0.4,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			appliesToServiceTiers: ["default", "priority"],
+		},
+		supportsVerbosity: true,
+		supportsTemperature: false,
+		tiers: [
+			{
+				name: "priority",
+				contextWindow: 1_050_000,
+				inputPrice: 16,
+				outputPrice: 80,
+				cacheWritesPrice: 20,
+				cacheWritesPrice12h: 40,
+				cacheReadsPrice: 0.8,
+			},
+		],
+		description: "GPT-6.3 Astra: OpenAI's flagship model for complex coding, visual design, and professional work",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 	"gpt-6.2-sol": {
 		...gpt62NativeModelInfo,

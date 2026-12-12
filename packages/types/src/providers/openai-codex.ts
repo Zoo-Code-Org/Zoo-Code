@@ -48,6 +48,24 @@ const gpt62CodexModelInfo = {
  * Costs are 0 as they are covered by the subscription.
  */
 export const openAiCodexModels = {
+	// https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json
+	"gpt-6.3-astra": {
+		maxTokens: 128_000,
+		// Use Codex's supported maximum rather than its 272K default compaction budget.
+		contextWindow: 872_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "low",
+		inputPrice: 0,
+		outputPrice: 0,
+		supportsVerbosity: true,
+		supportsTemperature: false,
+		description: "GPT-6.3 Astra for complex software engineering and professional work via ChatGPT subscription",
+	},
 	"gpt-6.2-sol": {
 		...gpt62CodexModelInfo,
 		description: "GPT-6.2 Sol for everyday coding and agent workflows via ChatGPT subscription",
