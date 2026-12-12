@@ -318,6 +318,14 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		} else {
 			let requestOptions: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
 				model: modelId,
+				// Mirror the streaming branch: honor the model's `supportsTemperature` flag,
+				// send the user's value when one is set (a deliberate 0 included), and keep
+				// deepseek-reasoner's required default; otherwise omit it so the server's
+				// own default applies. See #454.
+				...(modelInfo.supportsTemperature !== false &&
+					(this.options.modelTemperature != null || deepseekReasoner) && {
+						temperature: this.options.modelTemperature ?? DEEP_SEEK_DEFAULT_TEMPERATURE,
+					}),
 				messages: deepseekReasoner
 					? convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
 					: [systemMessage, ...convertToOpenAiMessages(messages)],
