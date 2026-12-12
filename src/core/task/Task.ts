@@ -476,6 +476,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	toolRepetitionDetector: ToolRepetitionDetector
 	rooIgnoreController?: RooIgnoreController
+	readonly ignoreRulesReady: Promise<void>
 	rooProtectedController?: RooProtectedController
 	fileContextTracker: FileContextTracker
 	terminalProcesses = new Map<string, RooTerminalProcess>()
@@ -819,7 +820,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.rooProtectedController = new RooProtectedController(this.cwd)
 		this.fileContextTracker = new FileContextTracker(provider, this.taskId)
 
-		this.rooIgnoreController.initialize().catch((error) => {
+		this.ignoreRulesReady = this.rooIgnoreController.initialize().catch((error) => {
 			console.error("Failed to initialize RooIgnoreController:", error)
 		})
 
@@ -3972,6 +3973,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * A slash command in the input can switch the mode.
 	 */
 	public async userInputContent(text: string, segments?: MentionSegment[]): Promise<Anthropic.TextBlockParam[]> {
+		await this.ignoreRulesReady
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
 

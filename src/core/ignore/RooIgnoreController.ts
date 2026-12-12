@@ -4,6 +4,11 @@ import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
+import delay from "delay"
+import { getErrorCode } from "../../utils/errorCode"
+
+const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
+const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -15,15 +20,25 @@ export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
+	private readonly roots = new Map<string, vscode.Disposable[]>()
+	private readonly otherRootIgnores = new Map<string, { content: string; instance: Ignore }>()
+	private readonly pendingRoots = new Set<string>()
+	private readonly failedRoots = new Map<string, number>()
+	private readonly latestLoad = new Map<string, object>()
 	private disposables: vscode.Disposable[] = []
+	private disposed = false
 	rooIgnoreContent: string | undefined
 
 	constructor(cwd: string) {
 		this.cwd = cwd
 		this.ignoreInstance = ignore()
 		this.rooIgnoreContent = undefined
-		// Set up file watcher for .rooignore
-		this.setupFileWatcher()
+		this.reconcileRoots()
+		this.disposables.push(
+			vscode.workspace.onDidChangeWorkspaceFolders(() => {
+				for (const root of this.reconcileRoots()) void this.loadRooIgnore(root)
+			}),
+		)
 	}
 
 	/**
@@ -31,52 +46,114 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		await Promise.all(Array.from(this.roots.keys(), (root) => this.loadRooIgnore(root)))
 	}
 
-	/**
-	 * Set up the file watcher for .rooignore changes
-	 */
-	private setupFileWatcher(): void {
-		const rooignorePattern = new vscode.RelativePattern(this.cwd, ".rooignore")
+	private reconcileRoots(): string[] {
+		const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
+		const current = new Map(workspaceRoots.map((root) => [path.resolve(root), root]))
+		current.set(path.resolve(this.cwd), this.cwd)
+		for (const [root, watchers] of this.roots) {
+			if (current.get(path.resolve(root)) === root) continue
+			watchers.forEach((watcher) => watcher.dispose())
+			this.roots.delete(root)
+			this.otherRootIgnores.delete(root)
+			this.pendingRoots.delete(root)
+			this.failedRoots.delete(root)
+			this.latestLoad.delete(root)
+		}
+		const added: string[] = []
+		for (const root of current.values()) {
+			if (this.roots.has(root)) continue
+			this.pendingRoots.add(root)
+			this.roots.set(root, this.setupFileWatcher(root))
+			added.push(root)
+		}
+		return added
+	}
+
+	private setupFileWatcher(root: string): vscode.Disposable[] {
+		const rooignorePattern = new vscode.RelativePattern(root, ".rooignore")
 		const fileWatcher = vscode.workspace.createFileSystemWatcher(rooignorePattern)
 
-		// Watch for changes and updates
-		this.disposables.push(
+		return [
+			fileWatcher,
 			fileWatcher.onDidChange(() => {
-				this.loadRooIgnore()
+				void this.loadRooIgnore(root)
 			}),
 			fileWatcher.onDidCreate(() => {
-				this.loadRooIgnore()
+				void this.loadRooIgnore(root)
 			}),
 			fileWatcher.onDidDelete(() => {
-				this.loadRooIgnore()
+				void this.loadRooIgnore(root)
 			}),
-		)
-
-		// Add fileWatcher itself to disposables
-		this.disposables.push(fileWatcher)
+		]
 	}
 
 	/**
 	 * Load custom patterns from .rooignore if it exists
 	 */
-	private async loadRooIgnore(): Promise<void> {
+	private async loadRooIgnore(root: string): Promise<void> {
+		if (!this.roots.has(root)) return
+		const load = {}
+		this.latestLoad.set(root, load)
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
-			const ignorePath = path.join(this.cwd, ".rooignore")
+			const instance = ignore()
+			const ignorePath = path.join(root, ".rooignore")
+			let content: string | undefined
 			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
-				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
-			} else {
-				this.rooIgnoreContent = undefined
+				for (let attempt = 0; ; attempt++) {
+					if (this.latestLoad.get(root) !== load) return
+					try {
+						content = await fs.readFile(ignorePath, "utf8")
+						break
+					} catch (error) {
+						if (getErrorCode(error) === "ENOENT") break
+						const retryDelay = INITIAL_RETRY_DELAYS_MS[attempt]
+						if (!this.pendingRoots.has(root) || retryDelay === undefined) throw error
+						await delay(retryDelay)
+					}
+				}
 			}
+			// Folder changes and watcher notifications can supersede a read while it is in flight.
+			if (this.latestLoad.get(root) !== load) return
+			if (content !== undefined) instance.add(content).add(".rooignore")
+			if (root === this.cwd) {
+				this.rooIgnoreContent = content
+				this.ignoreInstance = instance
+			} else if (content !== undefined) {
+				this.otherRootIgnores.set(root, { content, instance })
+			} else {
+				this.otherRootIgnores.delete(root)
+			}
+			this.pendingRoots.delete(root)
+			this.failedRoots.delete(root)
 		} catch (error) {
-			// Should never happen: reading file failed even though it exists
-			console.error("Unexpected error loading .rooignore:", error)
+			if (this.latestLoad.get(root) === load) {
+				console.error("Unexpected error loading .rooignore:", error)
+				if (this.pendingRoots.has(root)) {
+					const alreadyReported = this.failedRoots.has(root)
+					this.failedRoots.set(root, Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS)
+					if (!alreadyReported) {
+						void vscode.window.showWarningMessage(
+							`Zoo Code could not read .rooignore in "${root}". File access stays blocked until the rules can be loaded.`,
+						)
+					}
+				}
+			}
+		}
+	}
+
+	private resolveThroughExistingParent(absolutePath: string): string {
+		let ancestor = absolutePath
+		while (true) {
+			try {
+				return path.resolve(fsSync.realpathSync(ancestor), path.relative(ancestor, absolutePath))
+			} catch {
+				const parent = path.dirname(ancestor)
+				if (parent === ancestor) return absolutePath
+				ancestor = parent
+			}
 		}
 	}
 
@@ -87,28 +164,43 @@ export class RooIgnoreController {
 	 * @returns true if file is accessible, false if ignored
 	 */
 	validateAccess(filePath: string): boolean {
+		if (this.disposed) return false
 		// Always allow access if .rooignore does not exist
-		if (!this.rooIgnoreContent) {
+		if (this.rooIgnoreContent === undefined && this.otherRootIgnores.size === 0 && this.pendingRoots.size === 0) {
 			return true
 		}
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
 
-			// Follow symlinks to get the real path
-			let realPath: string
-			try {
-				realPath = fsSync.realpathSync(absolutePath)
-			} catch {
-				// If realpath fails (file doesn't exist, broken symlink, etc.),
-				// use the original path
-				realPath = absolutePath
+			// A file being created can still live under a symlinked directory.
+			const realPath = this.resolveThroughExistingParent(absolutePath)
+
+			// The target is canonical. Compare canonical roots too, or a workspace
+			// opened through a symlink would bypass its own ignore rules.
+			for (const root of this.roots.keys()) {
+				let canonical = root
+				try {
+					canonical = fsSync.realpathSync(root)
+				} catch {
+					// A root can disappear before the workspace change event arrives.
+				}
+				const relative = path.relative(canonical, realPath)
+				if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
+				if (this.pendingRoots.has(root)) {
+					const retryAfter = this.failedRoots.get(root)
+					if (retryAfter !== undefined && Date.now() >= retryAfter) {
+						this.failedRoots.set(root, Infinity)
+						void this.loadRooIgnore(root)
+					}
+					return false
+				}
+				const rule =
+					root === this.cwd
+						? this.rooIgnoreContent !== undefined && this.ignoreInstance
+						: this.otherRootIgnores.get(root)?.instance
+				if (relative && rule && rule.ignores(relative.toPosix())) return false
 			}
-
-			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
-
-			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
+			return true
 		} catch {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
@@ -121,8 +213,9 @@ export class RooIgnoreController {
 	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
 	validateCommand(command: string): string | undefined {
+		if (this.disposed) return command
 		// Always allow if no .rooignore exists
-		if (!this.rooIgnoreContent) {
+		if (this.rooIgnoreContent === undefined && this.otherRootIgnores.size === 0 && this.pendingRoots.size === 0) {
 			return undefined
 		}
 
@@ -153,12 +246,8 @@ export class RooIgnoreController {
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
 				const arg = parts[i]
-				// Skip command flags/options (both Unix and PowerShell style)
-				if (arg.startsWith("-") || arg.startsWith("/")) {
-					continue
-				}
-				// Ignore PowerShell parameter names
-				if (arg.includes(":")) {
+				// Keep absolute paths, including drive letters and POSIX paths.
+				if (arg.startsWith("-") || (arg.includes(":") && !path.isAbsolute(arg))) {
 					continue
 				}
 				// Validate file access
@@ -195,8 +284,15 @@ export class RooIgnoreController {
 	 * Clean up resources when the controller is no longer needed
 	 */
 	dispose(): void {
+		if (this.disposed) return
+		this.disposed = true
 		this.disposables.forEach((d) => d.dispose())
 		this.disposables = []
+		for (const watchers of this.roots.values()) watchers.forEach((watcher) => watcher.dispose())
+		this.roots.clear()
+		this.latestLoad.clear()
+		this.pendingRoots.clear()
+		this.failedRoots.clear()
 	}
 
 	/**
@@ -204,10 +300,14 @@ export class RooIgnoreController {
 	 * @returns Formatted instructions or undefined if .rooignore doesn't exist
 	 */
 	getInstructions(): string | undefined {
-		if (!this.rooIgnoreContent) {
+		if (!this.rooIgnoreContent && this.otherRootIgnores.size === 0) {
 			return undefined
 		}
 
-		return `# .rooignore\n\n(The following is provided by a root-level .rooignore file where the user has specified files and directories that should not be accessed. When using list_files, you'll notice a ${LOCK_TEXT_SYMBOL} next to files that are blocked. Attempting to access the file's contents e.g. through read_file will result in an error.)\n\n${this.rooIgnoreContent}\n.rooignore`
+		const rules = Array.from(this.roots.keys()).flatMap((root) => {
+			const content = root === this.cwd ? this.rooIgnoreContent : this.otherRootIgnores.get(root)?.content
+			return content ? [`## ${root}/.rooignore\n${content}\n.rooignore`] : []
+		})
+		return `# .rooignore\n\n(The following root-level rules identify files and directories that should not be accessed. When using list_files, you'll notice a ${LOCK_TEXT_SYMBOL} next to files that are blocked. Attempting to read them will fail.)\n\n${rules.join("\n\n")}`
 	}
 }
