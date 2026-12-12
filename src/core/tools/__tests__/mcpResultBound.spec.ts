@@ -9,29 +9,10 @@ import { useMcpToolTool } from "../UseMcpToolTool"
 import { boundMcpResultText, MAX_MCP_RESULT_CHARS } from "../mcpResultBound"
 import { Task } from "../../task/Task"
 import { formatResponse } from "../../prompts/responses"
-import { ToolUse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
-
-vi.mock("../../prompts/responses", () => ({
-	formatResponse: {
-		toolResult: vi.fn((result: string, images?: string[]) => {
-			if (images && images.length > 0) {
-				return `Tool result: ${result} [with ${images.length} image(s)]`
-			}
-			return `Tool result: ${result}`
-		}),
-		toolError: vi.fn((error: string) => `Tool error: ${error}`),
-		invalidMcpToolArgumentError: vi.fn((server: string, tool: string) => `Invalid args for ${server}:${tool}`),
-		unknownMcpToolError: vi.fn((server: string, tool: string, availableTools: string[]) => {
-			const toolsList = availableTools.length > 0 ? availableTools.join(", ") : "No tools available"
-			return `Tool '${tool}' does not exist on server '${server}'. Available tools: ${toolsList}`
-		}),
-		unknownMcpServerError: vi.fn((server: string, availableServers: string[]) => {
-			const list = availableServers.length > 0 ? availableServers.join(", ") : "No servers available"
-			return `Server '${server}' is not configured. Available servers: ${list}`
-		}),
-		toolDenied: vi.fn(() => "Tool denied"),
-	},
-}))
+import { ToolUse, AskApproval, HandleError, PushToolResult, ToolResponse } from "../../../shared/tools"
+import { expectNoLoneSurrogates } from "../../../test-utils/surrogates"
+import type { Anthropic } from "@anthropic-ai/sdk"
+import type { MockInstance } from "vitest"
 
 vi.mock("../../../i18n", () => ({
 	t: vi.fn((key: string) => key),
@@ -51,11 +32,15 @@ describe("MCP result bounding (issue 648)", () => {
 	let mockHandleError: ReturnType<typeof vi.fn<HandleError>>
 	let mockPushToolResult: ReturnType<typeof vi.fn<PushToolResult>>
 	let mockProviderRef: { deref: ReturnType<typeof vi.fn> }
+	let toolResultSpy: MockInstance<typeof formatResponse.toolResult>
 
 	beforeEach(() => {
 		mockAskApproval = vi.fn<AskApproval>().mockResolvedValue(true)
 		mockHandleError = vi.fn<HandleError>()
 		mockPushToolResult = vi.fn<PushToolResult>()
+
+		// The real formatter runs in every test. The spy only records calls.
+		toolResultSpy = vi.spyOn(formatResponse, "toolResult")
 
 		mockProviderRef = {
 			deref: vi.fn().mockReturnValue({
@@ -82,6 +67,10 @@ describe("MCP result bounding (issue 648)", () => {
 			// A mock object stands in for the WeakRef of the provider.
 			providerRef: mockProviderRef as unknown as Task["providerRef"],
 		}
+	})
+
+	afterEach(() => {
+		toolResultSpy.mockRestore()
 	})
 
 	function pushedModelText(): string {
@@ -136,9 +125,10 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed).toMatch(MARKER_PATTERN)
 			expect(pushed.startsWith(HEAD)).toBe(true)
 			expect(pushed.endsWith(TAIL)).toBe(true)
-			// The bounded text is what reaches model-facing history.
+			// The bounded text is what reaches model-facing history. The
+			// real formatter passes a text-only result through as a string.
 			expect(mockPushToolResult).toHaveBeenCalledTimes(1)
-			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
+			expect(mockPushToolResult).toHaveBeenCalledWith(pushed)
 		})
 
 		it("reports the original and retained sizes in the marker", async () => {
@@ -163,7 +153,7 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed).toMatch(MARKER_PATTERN)
 			expect(pushed.length).toBeLessThanOrEqual("Error:\n".length + CEILING)
 			// The error state is preserved on the history call too.
-			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
+			expect(mockPushToolResult).toHaveBeenCalledWith(pushed)
 		})
 
 		it("keeps images with a bounded text block", async () => {
@@ -176,13 +166,21 @@ describe("MCP result bounding (issue 648)", () => {
 				isError: false,
 			})
 
-			const call = vi.mocked(formatResponse.toolResult).mock.calls.at(-1)
-			expect(call).toBeDefined()
-			const text = call![0] as string
-			const images = call![1] as string[]
-			expect(text).toMatch(MARKER_PATTERN)
-			expect(text.startsWith(HEAD)).toBe(true)
-			expect(images).toEqual([image])
+			// The real formatter returns one text block followed by one
+			// image block, and that block array is what reaches history.
+			const payload = mockPushToolResult.mock.calls[0]?.[0] as ToolResponse
+			expect(Array.isArray(payload)).toBe(true)
+			const blocks = payload as Array<Anthropic.TextBlockParam | Anthropic.ImageBlockParam>
+			expect(blocks).toEqual([
+				{ type: "text", text: expect.any(String) },
+				{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+			])
+			const textBlock = blocks[0] as Anthropic.TextBlockParam
+			expect(textBlock.text).toMatch(MARKER_PATTERN)
+			expect(textBlock.text.startsWith(HEAD)).toBe(true)
+			expect(textBlock.text.length).toBeLessThanOrEqual(CEILING)
+			// The formatter received the bounded text and the image.
+			expect(toolResultSpy).toHaveBeenCalledWith(expect.stringMatching(MARKER_PATTERN), [image])
 		})
 
 		it("keeps the webview response payload unchanged", async () => {
@@ -241,7 +239,7 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(pushed.endsWith(TAIL)).toBe(true)
 			// The bounded text is what reaches model-facing history.
 			expect(mockPushToolResult).toHaveBeenCalledTimes(1)
-			expect(mockPushToolResult).toHaveBeenCalledWith(`Tool result: ${pushed}`)
+			expect(mockPushToolResult).toHaveBeenCalledWith(pushed)
 		})
 
 		it("keeps the webview response payload unchanged", async () => {
@@ -281,20 +279,29 @@ describe("MCP result bounding (issue 648)", () => {
 			expect(bounded.text).toMatch(MARKER_PATTERN)
 		})
 
-		it("never splits a surrogate pair", () => {
+		it("never splits a surrogate pair when the head cut lands inside one", () => {
 			// "𝌆" is one code point over two code units (a surrogate pair).
 			const pair = "𝌆"
-			const source = pair.repeat(200)
-			const bounded = boundMcpResultText(source, 200)
-			expect(bounded.text.length).toBeLessThanOrEqual(200)
-			for (let i = 0; i < bounded.text.length; i++) {
-				const unit = bounded.text.charCodeAt(i)
-				const isHighSurrogate = (unit & 0xfc00) === 0xd800
-				if (isHighSurrogate) {
-					// A high surrogate must carry its low surrogate next to it.
-					expect((bounded.text.charCodeAt(i + 1) & 0xfc00) === 0xdc00).toBe(true)
-				}
-			}
+			// The marker text is pinned in production. Its length for a
+			// size of 400 drives the keep arithmetic below.
+			const markerOf400 = "\n\n[... MCP tool result truncated: showing 400 of 400 characters ...]"
+			expect(markerOf400.length).toBe(68)
+			// maxChars 68 + 53 gives keep 53. ceil(53 / 2) = 27 ends the
+			// head inside a pair, so the head guard must trim one unit.
+			const bounded = boundMcpResultText(pair.repeat(200), markerOf400.length + 53)
+			expect(bounded.truncated).toBe(true)
+			expectNoLoneSurrogates(bounded.text)
+		})
+
+		it("never splits a surrogate pair when the tail cut starts on one", () => {
+			const pair = "𝌆"
+			// maxChars 68 + 99 gives keep 99. floor(99 / 2) = 49 starts the
+			// tail on a low surrogate inside a pair, so the tail guard
+			// must trim one unit.
+			const markerOf400 = "\n\n[... MCP tool result truncated: showing 400 of 400 characters ...]"
+			const bounded = boundMcpResultText(pair.repeat(200), markerOf400.length + 99)
+			expect(bounded.truncated).toBe(true)
+			expectNoLoneSurrogates(bounded.text)
 		})
 	})
 })
