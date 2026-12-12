@@ -301,12 +301,11 @@
 		"title": "Zoo Code {{version}} uitgebracht",
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nieuw in Zoo Code v3.100.0",
-			"highlight0": "💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.",
+			"heading": "Nieuw in Zoo Code v3.102.0",
+			"highlight0": "🤖 Nieuwe modellen: Gebruik GPT-6.3 Astra bij de providers OpenAI en OpenAI - ChatGPT Plus/Pro (Codex). MiniMax M4 is nieuw met een contextvenster van 1M. Claude Fable 5.2 is nieuw bij de provider Anthropic.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Modellen: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Amazon Ergo 1.0 is toegevoegd aan Bedrock.",
-			"highlight2": "🔧 Toolaanroepen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen.",
-			"highlight3": "🛠️ Oplossingen: Het contextvensterveld blijft bewerkbaar na wissen."
+			"highlight1": "💻 Inline Terminal: Kies de shell die de Inline Terminal gebruikt in Instellingen → Features → Terminal. Een lege waarde valt terug op de standaardshell van VS Code.",
+			"highlight2": "🧰 MCP-tools: Zoo Code rangschikt MCP-tools op basis van de huidige taak en stuurt alleen de beste matches mee wanneer een server veel tools aanbiedt. De rangschikte selecties blijven tussen beurten bestaan."
 		}
 	},
 	"reasoning": {
