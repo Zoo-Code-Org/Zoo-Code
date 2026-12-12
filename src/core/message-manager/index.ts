@@ -78,12 +78,19 @@ export class MessageManager {
 
 		// Step 1: Collect context event IDs from messages being removed
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
+		// Capture the removed chat timestamps before the list shrinks.
+		// The API step reads them from this snapshot, not from live rows.
+		const removedChatTs: number[] = []
+		for (let i = toIndex; i < this.task.clineMessages.length; i++) {
+			const ts = this.task.clineMessages[i]?.ts
+			if (typeof ts === "number") removedChatTs.push(ts)
+		}
 
 		// Step 2: Truncate clineMessages
 		await this.truncateClineMessages(toIndex)
 
 		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup)
+		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, toIndex, removedChatTs)
 	}
 
 	/**
@@ -147,6 +154,8 @@ export class MessageManager {
 		cutoffTs: number,
 		removedIds: ContextEventIds,
 		skipCleanup: boolean,
+		clineCutoffIndex?: number,
+		removedChatTs?: number[],
 	): Promise<void> {
 		const originalHistory = this.task.apiConversationHistory
 		let apiHistory = [...originalHistory]
@@ -178,6 +187,41 @@ export class MessageManager {
 
 		// Step 2: Filter by the actual cutoff timestamp
 		apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+
+		// The logical allocator can put a chat ts past its API turn ts.
+		// The ts filter alone then keeps that turn. Drop one API turn
+		// per removed chat row when no later turn already maps there.
+		// The ts filter already dropped every turn after the cutoff.
+		if (clineCutoffIndex !== undefined && clineCutoffIndex >= 0 && !hasExactMatch) {
+			const removedTs = new Set<string>()
+			for (const ts of removedChatTs ?? []) {
+				removedTs.add(String(ts))
+			}
+			// A caller that passes no snapshot still maps the cutoff row.
+			if (removedTs.size === 0 && typeof cutoffTs === "number") {
+				removedTs.add(String(cutoffTs))
+			}
+			// Drop nothing when a later removed row already owns the
+			// exact-match turn. The ts filter owns that boundary.
+			const hasLaterExact = [...removedTs].some(
+				(value) => value !== String(cutoffTs) && originalHistory.some((m) => String(m.ts) === value),
+			)
+			// Drop the stale turn that stands just before a removed row.
+			// A kept prior row stands further back. It stays in place.
+			// The jump case owns no turn. Keep all of its turns then.
+			const staleTs = new Set<string>()
+			for (const ts of removedChatTs ?? []) {
+				staleTs.add(String(ts))
+				staleTs.add(String(ts - 1))
+			}
+			const jumpCutoff = actualCutoff > cutoffTs && !originalHistory.some((m) => removedTs.has(String(m.ts)))
+			if (!hasLaterExact && !jumpCutoff) {
+				const boundaryIdx = apiHistory.findIndex((m) => m.ts !== undefined && staleTs.has(String(m.ts)))
+				if (boundaryIdx !== -1) {
+					apiHistory.splice(boundaryIdx, 1)
+				}
+			}
+		}
 
 		// Step 3: Remove Summaries whose condense_context was removed
 		if (removedIds.condenseIds.size > 0) {
