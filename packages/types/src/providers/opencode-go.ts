@@ -246,7 +246,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		supportsImages: false,
 		supportsPromptCache: false,
 		inputPrice: 0.15,
-		outputPrice: 0.60,
+		outputPrice: 0.6,
 		cacheReadsPrice: 0.03,
 		description:
 			"Space Bunny is available via the OpenCode Go plan. Input, output, and cache-read prices follow the published OpenCode Go rates.",

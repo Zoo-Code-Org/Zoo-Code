@@ -197,11 +197,7 @@ describe("Opencode Go Fetchers", () => {
 		it("resolves LongCat 2.5 Preview Free, Step 5 Preview Free, and Space Bunny from an ID-only catalog response", async () => {
 			mockedAxios.get.mockResolvedValue({
 				data: {
-					data: [
-						{ id: "longcat-2.5-preview-free" },
-						{ id: "step-5-preview-free" },
-						{ id: "space-bunny" },
-					],
+					data: [{ id: "longcat-2.5-preview-free" }, { id: "step-5-preview-free" }, { id: "space-bunny" }],
 				},
 			})
 
@@ -239,7 +235,7 @@ describe("Opencode Go Fetchers", () => {
 				supportsImages: false,
 				supportsPromptCache: false,
 				inputPrice: 0.15,
-				outputPrice: 0.60,
+				outputPrice: 0.6,
 				cacheReadsPrice: 0.03,
 			})
 		})
@@ -473,7 +469,7 @@ describe("Opencode Go Fetchers", () => {
 			expect(info.supportsImages).toBe(false)
 			expect(info.supportsPromptCache).toBe(false)
 			expect(info.inputPrice).toBe(0.15)
-			expect(info.outputPrice).toBe(0.60)
+			expect(info.outputPrice).toBe(0.6)
 			expect(info.cacheReadsPrice).toBe(0.03)
 		})
 
