@@ -301,6 +301,7 @@ export async function checkAutoApproval({
 	isProtected,
 	dcgDecision,
 	fileTargets,
+	currentMode,
 }: {
 	state?: Pick<ExtensionState, AutoApprovalState | AutoApprovalStateOptions>
 	/**
@@ -327,6 +328,14 @@ export async function checkAutoApproval({
 	dcgDecision?: DcgDecision
 	/** See `AutoApprovalContext.fileTargets`. */
 	fileTargets?: readonly ApprovalFileTarget[]
+	/**
+	 * The asking task's own mode slug (`Task.getTaskMode`), not the provider's
+	 * UI mode, which can belong to another task. Only the `new_task` branch
+	 * reads it: a delegation into a different mode is a mode switch and also
+	 * needs `alwaysAllowModeSwitch` (issue #2906). A caller that omits it gets
+	 * the strict rule: without a current mode, no ask counts as same-mode.
+	 */
+	currentMode?: string
 }): Promise<CheckAutoApprovalResult> {
 	if (isNonBlockingAsk(ask)) {
 		return { decision: "approve" }
@@ -547,6 +556,24 @@ export async function checkAutoApproval({
 
 		if (tool?.tool === "switchMode") {
 			return state.alwaysAllowModeSwitch === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "newTask") {
+			// The message slug is the delegation's target; `currentMode` is the
+			// task's own mode. A delegation into another mode is a mode switch,
+			// so it also needs `alwaysAllowModeSwitch` (issue #2906). An ask
+			// whose target cannot be compared is treated as cross-mode, so a
+			// crafted or malformed message cannot hide behind a missing slug.
+			// The same polarity applies when the caller omits the current mode:
+			// an unknown current mode is not a proof of same-mode.
+			const targetSlug = typeof tool.modeSlug === "string" ? tool.modeSlug : undefined
+			const isCrossMode = targetSlug === undefined || targetSlug.length === 0 || targetSlug !== currentMode
+
+			if (isCrossMode) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowModeSwitch === true
+					? { decision: "approve" }
+					: { decision: "ask" }
+			}
 		}
 
 		if (["newTask", "finishTask"].includes(tool?.tool)) {
