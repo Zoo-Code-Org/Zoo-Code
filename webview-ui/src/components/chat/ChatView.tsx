@@ -1267,12 +1267,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			"searchAndReplace",
 		])
 
-		// Helper to check if a message is a file-edit ask that should be batched
+		// Helper to check if a message is a file-edit ask that should be batched.
+		// A move ask stays alone. The single-row approval names the destination.
+		// The batch path keeps movePath too, as a second guard for old messages.
 		const isEditFileAsk = (msg: ClineMessage): boolean => {
 			if (msg.type !== "ask" || msg.ask !== "tool") return false
 			try {
 				const tool = JSON.parse(msg.text || "{}")
-				return editFileTools.has(tool.tool) && !tool.batchDiffs // Don't re-batch already batched
+				return editFileTools.has(tool.tool) && !tool.batchDiffs && !tool.movePath
 			} catch {
 				return false
 			}
@@ -1335,18 +1337,31 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 		}
 
-		// Synthesize a batch of consecutive file-edit asks into a single message
+		// Synthesize a batch of consecutive file-edit asks into a single message.
+		// Each batch entry keeps its move destination when the payload has one.
+		// The batch render names the destination next to the source file.
 		const synthesizeEditFileBatch = (batch: ClineMessage[]): ClineMessage => {
 			const batchDiffs = batch.map((batchMsg) => {
 				try {
 					const tool = JSON.parse(batchMsg.text || "{}")
-					return {
+					const entry: {
+						path: string
+						changeCount: number
+						key: string
+						content: string
+						diffStats?: { added: number; removed: number }
+						movePath?: string
+					} = {
 						path: tool.path || "",
 						changeCount: 1,
 						key: tool.path || "",
 						content: tool.content || tool.diff || "",
 						diffStats: tool.diffStats,
 					}
+					if (tool.movePath) {
+						entry.movePath = tool.movePath
+					}
+					return entry
 				} catch {
 					return { path: "", changeCount: 0, key: "", content: "" }
 				}

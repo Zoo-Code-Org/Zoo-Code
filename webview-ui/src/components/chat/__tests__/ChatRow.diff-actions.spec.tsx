@@ -182,6 +182,34 @@ describe("ChatRow - inline diff stats and actions", () => {
 		expect(container.querySelector(".codicon-lock")).toBeInTheDocument()
 	})
 
+	it("names the source and the destination in a batch entry with a move", () => {
+		const message = createToolAskMessage({
+			tool: "searchAndReplace",
+			batchDiffs: [
+				{
+					path: "src/a.ts",
+					changeCount: 1,
+					key: "a",
+					content: "@@ -1,1 +1,1 @@\n-a\n+b\n",
+					diffStats: { added: 1, removed: 1 },
+				},
+				{
+					path: "drafts/note.md",
+					changeCount: 1,
+					key: "drafts/note.md",
+					content: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+					movePath: "src/app.ts",
+					diffStats: { added: 1, removed: 1 },
+				},
+			],
+		})
+
+		renderChatRow(message)
+
+		expect(screen.getByText("Roo wants to apply batch changes")).toBeInTheDocument()
+		expect(screen.getByText("drafts/note.md → src/app.ts")).toBeInTheDocument()
+	})
+
 	it("keeps batch diff handling for unified edit tools", () => {
 		const message = createToolAskMessage({
 			tool: "searchAndReplace",

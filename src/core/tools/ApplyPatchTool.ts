@@ -313,6 +313,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		if (change.movePath) {
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
 			if (!moveAccessAllowed) {
+				await task.finalizePartialToolAsk()
 				await task.say("rooignore_error", change.movePath)
 				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
 				return
@@ -323,6 +324,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
+				await task.finalizePartialToolAsk()
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
 				return
@@ -333,6 +335,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
+				await task.finalizePartialToolAsk()
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
 				return
@@ -418,9 +421,51 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		}
 
 		// Handle file move if specified. The destination passed the ignore,
-		// protected-path and outside-workspace checks before the prompt.
+		// protected-path and outside-workspace checks before the prompt. The
+		// prompt waits for the user, so policy can change in that time. Check
+		// the destination again before the write, and reset the diff preview
+		// when the recheck rejects the move.
 		if (change.movePath) {
 			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
+
+			const moveAccessStillAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
+			if (!moveAccessStillAllowed) {
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
+				await task.say("rooignore_error", change.movePath)
+				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+				await task.diffViewProvider.reset()
+				return
+			}
+
+			const isMovePathStillWriteProtected =
+				task.rooProtectedController?.isWriteProtected(change.movePath) || false
+			if (isMovePathStillWriteProtected) {
+				task.consecutiveMistakeCount++
+				task.recordToolError("apply_patch")
+				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
+				await task.say("error", errorMessage)
+				pushToolResult(formatResponse.toolError(errorMessage))
+				await task.diffViewProvider.reset()
+				return
+			}
+
+			if (isPathOutsideWorkspace(moveAbsolutePath)) {
+				task.consecutiveMistakeCount++
+				task.recordToolError("apply_patch")
+				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
+				if (!isPreventFocusDisruptionEnabled) {
+					await task.diffViewProvider.revertChanges()
+				}
+				await task.say("error", errorMessage)
+				pushToolResult(formatResponse.toolError(errorMessage))
+				await task.diffViewProvider.reset()
+				return
+			}
 
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {

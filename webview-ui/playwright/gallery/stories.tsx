@@ -259,6 +259,44 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"move-approval-destination": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ChatRow"),
+		])
+		// Same payload shape ApplyPatchTool.handleUpdateFile emits for a move.
+		// The row names the source path and the move destination.
+		const message: import("@roo-code/types").ClineMessage = {
+			type: "ask",
+			ask: "tool",
+			ts: 0,
+			partial: false,
+			text: JSON.stringify({
+				tool: "appliedDiff",
+				path: "drafts/note.md",
+				movePath: "src/app.ts",
+				diff: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+				diffStats: { added: 1, removed: 1 },
+			}),
+		}
+		return (
+			<AppProviders>
+				<div className="w-full bg-vscode-editor-background px-[15px] py-[10px] text-vscode-foreground">
+					<ChatRowContent
+						message={message}
+						isExpanded={false}
+						isLast={false}
+						isStreaming={false}
+						onToggleExpand={() => undefined}
+						onSuggestionClick={() => undefined}
+						onBatchFileResponse={() => undefined}
+						onFollowUpUnmount={() => undefined}
+						isFollowUpAnswered={false}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"ignored-disabled-tools-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),

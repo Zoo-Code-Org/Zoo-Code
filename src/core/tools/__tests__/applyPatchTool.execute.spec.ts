@@ -249,6 +249,7 @@ describe("ApplyPatchTool.execute - move destination validation before prompt", (
 		| "rooIgnoreController"
 		| "rooProtectedController"
 		| "say"
+		| "finalizePartialToolAsk"
 		| "processQueuedMessages"
 		| "didEditFile"
 		| "diffViewProvider"
@@ -285,6 +286,7 @@ describe("ApplyPatchTool.execute - move destination validation before prompt", (
 				isWriteProtected: vi.fn().mockReturnValue(false),
 			} as unknown as Task["rooProtectedController"],
 			say: vi.fn().mockResolvedValue(undefined),
+			finalizePartialToolAsk: vi.fn().mockResolvedValue(undefined),
 			processQueuedMessages: vi.fn(),
 			didEditFile: false,
 			diffViewProvider: {
@@ -390,5 +392,125 @@ describe("ApplyPatchTool.execute - move destination validation before prompt", (
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("outside workspace"))
 		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
 		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("rejects a destination that becomes ignored while the prompt waits", async () => {
+		const mockedValidateAccess = (
+			mockTask.rooIgnoreController as unknown as { validateAccess: MockedFunction<(p: string) => boolean> }
+		).validateAccess
+		let validationCount = 0
+		mockedValidateAccess.mockImplementation((p) => {
+			if (p !== "src/app.ts") {
+				return true
+			}
+			validationCount++
+			// The first call is the pre-prompt check. The recheck after approval denies access.
+			return validationCount === 1
+		})
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockedValidateAccess).toHaveBeenCalledWith("src/app.ts")
+		expect(validationCount).toBe(2)
+		expect(mockTask.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.revertChanges).toHaveBeenCalledTimes(1)
+		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledTimes(1)
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("src/app.ts"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("rejects a destination that becomes write-protected while the prompt waits", async () => {
+		const mockedIsWriteProtected = (
+			mockTask.rooProtectedController as unknown as { isWriteProtected: MockedFunction<(p: string) => boolean> }
+		).isWriteProtected
+		let protectionCount = 0
+		mockedIsWriteProtected.mockImplementation((p) => {
+			if (p !== "src/app.ts") {
+				return false
+			}
+			protectionCount++
+			// The first call is the pre-prompt check. The recheck after approval denies the write.
+			return protectionCount > 1
+		})
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(protectionCount).toBe(2)
+		expect(mockTask.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.revertChanges).toHaveBeenCalledTimes(1)
+		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledTimes(1)
+		expect(mockTask.say).toHaveBeenCalledWith("error", "Cannot move file to write-protected path: src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("write-protected"))
+		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("rejects a destination that becomes outside the workspace while the prompt waits", async () => {
+		const moveDestination = path.resolve(mockTask.cwd, "src/app.ts")
+		let outsideCount = 0
+		mockedIsPathOutsideWorkspace.mockImplementation((p) => {
+			if (p === moveDestination) {
+				outsideCount++
+			}
+			// The destination checks run before the prompt and again after
+			// approval. Target building also checks the destination. The
+			// recheck after approval denies the move.
+			return p === moveDestination && outsideCount > 2
+		})
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(outsideCount).toBeGreaterThanOrEqual(3)
+		expect(mockTask.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.revertChanges).toHaveBeenCalledTimes(1)
+		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledTimes(1)
+		expect(mockTask.say).toHaveBeenCalledWith("error", "Cannot move file to path outside workspace: src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("outside workspace"))
+		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("finalizes the partial ask before a pre-prompt move rejection", async () => {
+		const mockedValidateAccess = (
+			mockTask.rooIgnoreController as unknown as { validateAccess: MockedFunction<(p: string) => boolean> }
+		).validateAccess
+		mockedValidateAccess.mockImplementation((p) => p !== "src/app.ts")
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockAskApproval).not.toHaveBeenCalled()
+		expect(mockTask.finalizePartialToolAsk).toHaveBeenCalledTimes(1)
+		const finalizeOrder = (mockTask.finalizePartialToolAsk as MockedFunction<() => Promise<void>>).mock
+			.invocationCallOrder[0]
+		const sayOrder = (mockTask.say as MockedFunction<(...args: unknown[]) => Promise<void>>).mock
+			.invocationCallOrder[0]
+		expect(finalizeOrder).toBeLessThan(sayOrder)
 	})
 })

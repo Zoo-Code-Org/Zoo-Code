@@ -6,6 +6,9 @@ interface FileDiff {
 	changeCount: number
 	key: string
 	content: string
+	// Destination path of a move edit (apply_patch "Move to"). The row names
+	// the resource and the destination next to the source path.
+	movePath?: string
 	diffStats?: { added: number; removed: number }
 	diffs?: Array<{
 		content: string
@@ -41,6 +44,11 @@ export const BatchDiffApproval = memo(({ files = [], ts }: BatchDiffApprovalProp
 
 					return (
 						<div key={`${file.path}-${index}-${ts}`}>
+							{file.movePath && (
+								<div className="px-1 pb-1 text-xs text-vscode-descriptionForeground">
+									{`${file.path} → ${file.movePath}`}
+								</div>
+							)}
 							<CodeAccordion
 								path={file.path}
 								code={unified}

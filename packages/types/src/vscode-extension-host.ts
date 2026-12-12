@@ -1004,6 +1004,9 @@ export interface ClineSayTool {
 		changeCount: number
 		key: string
 		content: string
+		// Destination path of a move edit (apply_patch "Move to"). The batch
+		// approval names resource and destination next to each source path.
+		movePath?: string
 		// Per-file unified diff statistics computed by the extension
 		diffStats?: { added: number; removed: number }
 		diffs?: Array<{

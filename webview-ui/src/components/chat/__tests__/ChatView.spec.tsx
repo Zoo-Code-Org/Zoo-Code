@@ -480,6 +480,69 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 	})
 
+	it("keeps a move ask unbatched behind an answered edit", async () => {
+		renderChatView()
+
+		// The first edit asks for approval. The second edit moves a file.
+		// Both asks stay pending. The batch step must keep the move ask alone.
+		mockPostMessage({
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: 1,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "tool",
+					ts: 2,
+					partial: false,
+					text: JSON.stringify({
+						tool: "editedExistingFile",
+						path: "src/other.ts",
+						diff: "@@ -1,1 +1,1 @@\n-a\n+b\n",
+					}),
+				},
+				{
+					type: "ask",
+					ask: "tool",
+					ts: 3,
+					partial: false,
+					text: JSON.stringify({
+						tool: "appliedDiff",
+						path: "drafts/note.md",
+						movePath: "src/app.ts",
+						diff: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+					}),
+				},
+			],
+		})
+
+		const toolRows = (): ClineMessage[] =>
+			mockVirtuosoState.lastData.filter((message) => message.type === "ask" && message.ask === "tool")
+
+		await waitFor(() => {
+			const editRows = toolRows().filter((message: ClineMessage) => {
+				try {
+					const tool = JSON.parse(message.text || "{}") as { tool?: string }
+					return tool.tool === "editedExistingFile" || tool.tool === "appliedDiff"
+				} catch {
+					return false
+				}
+			})
+
+			const unbatched = editRows.filter((message) => !message.text?.includes('"batchDiffs"'))
+			expect(unbatched.length).toBeGreaterThanOrEqual(2)
+			const moveRow = unbatched.find((message) => message.text?.includes('"movePath":"src/app.ts"'))
+			expect(moveRow).toBeDefined()
+			const batched = editRows.filter((message) => message.text?.includes('"batchDiffs"'))
+			for (const row of batched) {
+				expect(row.text).not.toContain("src/app.ts")
+			}
+		})
+	})
+
 	it("shows a repeated assistant preamble once while batching readFile asks", async () => {
 		renderChatView()
 		const preamble = "I'll read the files now."
