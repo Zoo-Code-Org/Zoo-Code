@@ -18,6 +18,7 @@
 (* Modes: Fixed checks both guards. NoClaimGuard drops the claim guard       *)
 (* (the unfixed code). NoDeathCheck treats any existing claim as live and    *)
 (* forgets the pid liveness check.                                           *)
+(* PartialTrusted treats a partial claim as live (the lenient parser, F3).   *)
 (* Abstraction: the reconcile effect is one atomic step. The real code       *)
 (* journals it (DelegationRepairIntent) so a crash between the two file      *)
 (* writes replays; intent replay is outside this model. The "child record    *)
@@ -26,15 +27,22 @@
 (* repair is indistinguishable from a real settlement, so no invariant can   *)
 (* name them.                                                                *)
 (* Expected before the run: Fixed passes both invariants (state space is     *)
-(* 2 x 2 x 3 x 3 = 36 states or less). NoClaimGuard violates                 *)
+(* 2 x 2 x 3 x 4 = 48 states or less). NoClaimGuard violates                 *)
 (* NoRepairUnderLiveClaim. NoDeathCheck violates OrphanedPairRepairable.     *)
-(* Result (TLC 2.19, Java 21, 2026-12): Fixed passes with 7 distinct states. *)
+(* PartialTrusted also violates OrphanedPairRepairable.                      *)
+(* Result (TLC 2.19, Java 21, 2026-12): Fixed passes with 9 distinct states. *)
 (* NoClaimGuard violates NoRepairUnderLiveClaim: the witness is Init with a  *)
-(* live claim and one reconcile step, which is the issue 2918 trace.         *)
-(* NoDeathCheck violates OrphanedPairRepairable: the witness is Crash then   *)
-(* a reconcile step that never becomes enabled. Null result: no other state  *)
-(* or action in the model broke either invariant. Ratchet: 0 covered,        *)
-(* 0 added, 0 gap (first version). *)
+(* live claim and one reconcile step, the issue 2918 trace. NoDeathCheck     *)
+(* violates OrphanedPairRepairable: the witness is Crash then a reconcile    *)
+(* step that never becomes enabled. PartialTrusted violates                  *)
+(* OrphanedPairRepairable: the witness is Init with a partial claim and a    *)
+(* disabled reconcile step. Null result: no other state or action broke      *)
+(* either invariant. Ratchet (PR 2927 review): 0 covered, 2 added, 3 gap.    *)
+(* Added: the cost line below (F1) and the partial claim state with          *)
+(* PartialTrusted (F3). Gap: F2 pid signal semantics, F4 locked              *)
+(* compare+unlink, and F5 claim lifecycle races. Each sits below the atomic  *)
+(* claim abstraction. Cost: preparation 90 minutes, 3 code files plus tests; *)
+(* checking: TLC seconds in the PR body, gates under one lock.               *)
 EXTENDS Naturals
 
 CONSTANT RepairAllowed(_)
@@ -44,7 +52,8 @@ vars == <<parentStatus, parentAwaiting, childStatus, claim>>
 
 ParentStatuses == {"active", "delegated"}
 ChildStatuses == {"active", "interrupted", "completed"}
-ClaimStates == {"none", "live", "dead"}
+(* A partial claim is a torn or lenient claim file (F3). It proves nothing.  *)
+ClaimStates == {"none", "live", "dead", "partial"}
 
 TypeOK == /\ parentStatus \in ParentStatuses
           /\ parentAwaiting \in BOOLEAN
@@ -52,12 +61,13 @@ TypeOK == /\ parentStatus \in ParentStatuses
           /\ claim \in ClaimStates
 
 (* Init starts at the persisted pair. The pair is visible while the child    *)
-(* claim is "live" (claim acquired before the parent write) or "none"        *)
-(* (records written by a host that predates claims). *)
+(* claim is "live" (claim acquired before the parent write), "none"          *)
+(* (records written by a host that predates claims), or "partial"            *)
+(* (a torn write or a lenient parse, F3). *)
 Init == /\ parentStatus = "delegated"
         /\ parentAwaiting = TRUE
         /\ childStatus = "active"
-        /\ claim \in {"none", "live"}
+        /\ claim \in {"none", "live", "partial"}
 
 (* The owning host dies without a clean release. *)
 Crash == /\ claim = "live"
@@ -122,6 +132,10 @@ RepairAllowedNoGuard(c) == TRUE
 
 (* The wrong fix: an existing claim is trusted without the pid check. *)
 RepairAllowedNoDeath(c) == c = "none"
+
+(* The lenient parser (F3): a partial claim file blocks the repair like a   *)
+(* live one. The strict parse treats a partial claim as absent.             *)
+RepairAllowedPartialTrusted(c) == c \notin {"live", "partial"}
 
 Next == Crash \/ ReleaseClaim \/ AcquireClaim \/ InterruptChild
         \/ ChildCompleteSettle \/ StartupReconcile \/ Abandon

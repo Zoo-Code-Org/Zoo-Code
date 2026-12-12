@@ -7,7 +7,7 @@ import deepEqual from "fast-deep-equal"
 import { historyItemSchema, type HistoryItem } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
-import { LOCK_STALE_MS } from "../../utils/fileLock"
+import { LOCK_STALE_MS, withFileLock } from "../../utils/fileLock"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { deleteJsonFile, recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
@@ -177,13 +177,21 @@ export class TaskHistoryStore {
 				console.error("[TaskHistoryStore] Failed to replay delegation repair intent:", error)
 			}
 
-			// 3. Repair delegation inconsistencies left by a previous crash
+			// 3. Collect dead and malformed session claims (#2918).
+			// The sweep also covers tasks with no delegation record.
+			try {
+				await this.sweepDeadSessionClaims()
+			} catch (error) {
+				console.error("[TaskHistoryStore] Failed to sweep dead session claims:", error)
+			}
+
+			// 4. Repair delegation inconsistencies left by a previous crash
 			await this.reconcileDelegationState(persistedActiveIds)
 
-			// 4. Start fs.watch for cross-instance reactivity
+			// 5. Start fs.watch for cross-instance reactivity
 			this.startWatcher()
 
-			// 5. Start periodic reconciliation as a defensive fallback
+			// 6. Start periodic reconciliation as a defensive fallback
 			this.startPeriodicReconciliation()
 		} finally {
 			// Mark initialization as complete so callers awaiting `initialized` can proceed
@@ -192,9 +200,10 @@ export class TaskHistoryStore {
 	}
 
 	/**
-	 * Flush pending writes, clear watchers, release resources.
+	 * Flush pending writes, clear watchers, release resources and session
+	 * claims. Await this method before you drop the store.
 	 */
-	dispose(): void {
+	async dispose(): Promise<void> {
 		this.disposed = true
 
 		if (this.reconcileTimer) {
@@ -207,9 +216,13 @@ export class TaskHistoryStore {
 			this.fsWatcher = null
 		}
 
-		// Best-effort claim release. A missed release self-heals: the owning
-		// host pid dies with the window, so the claim reads as dead.
-		void this.releaseAllSessionClaims().catch(() => {})
+		// Await claim release so a caller can rely on it (#2918).
+		// A release failure warns and never throws out of dispose.
+		try {
+			await this.releaseAllSessionClaims()
+		} catch (error) {
+			console.warn("[TaskHistoryStore] Failed to release session claims on dispose:", error)
+		}
 	}
 
 	// ────────────────────────────── Reads ──────────────────────────────
@@ -851,14 +864,18 @@ export class TaskHistoryStore {
 		if (!this.isSafeTaskId(taskId)) {
 			return
 		}
+		// Record the pending claim before the first await.
+		// A removal or dispose that runs meanwhile sees the record.
+		this.heldSessionClaims.add(taskId)
 		try {
 			const sessionsDir = await this.getSessionsDir()
 			await fs.mkdir(sessionsDir, { recursive: true })
 			const existing = await this.readSessionClaim(taskId)
 			if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
 				// Another live host owns this session. Overwriting would let a
-				// later release from this host delete that host's guard, so
-				// leave the claim alone.
+				// later release from this host delete that host's guard.
+				// Leave the claim alone and drop the pending record.
+				this.heldSessionClaims.delete(taskId)
 				console.warn(
 					`[TaskHistoryStore] Kept existing session claim for task ${taskId}: pid ${existing.pid} is still live`,
 				)
@@ -883,8 +900,13 @@ export class TaskHistoryStore {
 					}
 				}
 			}
-			this.heldSessionClaims.add(taskId)
+			// A removal or dispose ran while the write was pending. Release
+			// the claim that just landed so it cannot outlive the task.
+			if (this.disposed || !this.heldSessionClaims.has(taskId)) {
+				await this.releaseSessionClaim(taskId)
+			}
 		} catch (error) {
+			this.heldSessionClaims.delete(taskId)
 			console.warn(`[TaskHistoryStore] Failed to write session claim for task ${taskId}:`, error)
 		}
 	}
@@ -908,14 +930,18 @@ export class TaskHistoryStore {
 			if (!sessionsDirStat) {
 				return
 			}
-			const existing = await this.readSessionClaim(taskId)
-			if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
-				console.warn(
-					`[TaskHistoryStore] Left session claim for task ${taskId} in place: pid ${existing.pid} is still live`,
-				)
-				return
-			}
-			await deleteJsonFile(claimPath)
+			// Hold the claim lock across re-read, the liveness check, and unlink.
+			// The lock does not nest, so unlink here, not in deleteJsonFile.
+			await withFileLock(claimPath, async () => {
+				const existing = await this.readSessionClaim(taskId)
+				if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
+					console.warn(
+						`[TaskHistoryStore] Left session claim for task ${taskId} in place: pid ${existing.pid} is still live`,
+					)
+					return
+				}
+				await fs.unlink(claimPath)
+			})
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT") {
 				console.warn(`[TaskHistoryStore] Failed to remove session claim for task ${taskId}:`, error)
@@ -960,11 +986,21 @@ export class TaskHistoryStore {
 		return false
 	}
 
-	/** A claim that does not parse, or names another task, reads as absent. */
+	/** A claim with any missing or invalid field, or a foreign task id, reads as absent. */
 	private parseSessionClaim(raw: string, taskId: string): SessionClaim | null {
 		try {
 			const parsed = JSON.parse(raw) as SessionClaim
-			if (parsed?.version !== 1 || parsed.taskId !== taskId) {
+			if (
+				parsed?.version !== 1 ||
+				parsed.taskId !== taskId ||
+				typeof parsed.instanceId !== "string" ||
+				parsed.instanceId.length === 0 ||
+				!Number.isInteger(parsed.pid) ||
+				parsed.pid <= 0 ||
+				typeof parsed.ts !== "number" ||
+				!Number.isFinite(parsed.ts) ||
+				parsed.ts <= 0
+			) {
 				return null
 			}
 			return parsed
@@ -981,16 +1017,60 @@ export class TaskHistoryStore {
 		}
 	}
 
-	/** Delete a dead claim only when its content is unchanged on re-read. */
+	/**
+	 * Remove every claim whose owner pid is dead and every claim that does
+	 * not parse. A live claim always survives. An unreadable directory is
+	 * a no-op.
+	 */
+	private async sweepDeadSessionClaims(): Promise<void> {
+		try {
+			const sessionsDir = await this.getSessionsDir()
+			const entries = await fs.readdir(sessionsDir)
+			// Sequential by design: one claim lock at a time during the sweep.
+			for (const entry of entries) {
+				if (!entry.endsWith(".json")) {
+					continue
+				}
+				const taskId = entry.slice(0, -".json".length)
+				if (!this.isSafeTaskId(taskId)) {
+					continue
+				}
+				const claimPath = await this.getSessionClaimPath(taskId)
+				let raw: string
+				try {
+					raw = await fs.readFile(claimPath, "utf8")
+				} catch {
+					continue
+				}
+				const parsed = this.parseSessionClaim(raw, taskId)
+				if (parsed && isProcessAlive(parsed.pid)) {
+					continue
+				}
+				// This claim is dead or malformed. The locked compare-and-unlink
+				// rechecks the content, so a concurrent live writer keeps its claim.
+				await this.gcDeadSessionClaim(claimPath, raw)
+			}
+		} catch {
+			// An unreadable sessions directory is a no-op.
+		}
+	}
+
+	/**
+	 * Delete a dead claim only when its content is unchanged on re-read.
+	 * The re-read and unlink run under the claim file lock. A live claim
+	 * written meanwhile survives.
+	 */
 	private async gcDeadSessionClaim(claimPath: string, deadRaw: string): Promise<void> {
 		try {
-			const current = await fs.readFile(claimPath, "utf8")
-			if (current !== deadRaw) {
-				return
-			}
-			await fs.unlink(claimPath)
+			await withFileLock(claimPath, async () => {
+				const current = await fs.readFile(claimPath, "utf8")
+				if (current !== deadRaw) {
+					return
+				}
+				await fs.unlink(claimPath)
+			})
 		} catch {
-			// Already gone.
+			// Already gone, or the lock was not available.
 		}
 	}
 

@@ -709,6 +709,15 @@ export class ClineProvider
 		// a task this host runs live alone.
 		await this.taskHistoryStore.acquireSessionClaim(task.taskId)
 
+		// The task can be evicted while the claim write is pending (#2918).
+		// Release the claim and stop; preparation must not run for a removed task.
+		// The registry returns the pushed object itself (TaskRegistry map), so
+		// a different reference means eviction or a same-id replacement ran.
+		if (this.taskRegistry.getById(task.taskId) !== task) {
+			await this.taskHistoryStore.releaseSessionClaim(task.taskId)
+			return
+		}
+
 		// Perform special setup provider specific tasks.
 		await this.performPreparationTasks(task)
 
@@ -1074,7 +1083,7 @@ export class ClineProvider
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
 		this.taskTitleService.dispose()
-		this.taskHistoryStore.dispose()
+		await this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
 		this.diagnosticsRequestBroker.dispose()
