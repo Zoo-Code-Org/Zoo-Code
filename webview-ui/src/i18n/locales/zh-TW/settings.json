@@ -582,8 +582,24 @@
 		"awsSecretKey": "AWS 秘密金鑰",
 		"awsSessionToken": "AWS 工作階段權杖",
 		"awsRegion": "AWS 區域",
-		"awsCrossRegion": "使用跨區域推論",
-		"awsGlobalInference": "使用全域推論（自動選取最佳 AWS 區域）",
+		"awsCrossRegion": "使用地理範圍內的跨區域推論",
+		"awsGlobalInference": "使用全域推論（全球路由）",
+		"awsCrossRegionDescription": "AWS 在同一地理範圍內的區域處理請求，例如 eu-west-3 對應歐洲。兩個路由選項都未啟用時，Zoo Code 不新增前綴：沒有前綴的模型 ID 僅在所選區域處理。部分模型（包括 Claude Sonnet 4.5）需要地理推論或全域推論。",
+		"awsGlobalInferenceDescription": "AWS 可以在全球任何商業 AWS 區域處理請求。此選項優先於地理推論。",
+		"awsRequestModelId": "傳送至 AWS：",
+		"awsRequestArnRegion": "（區域 {{region}}，來自 ARN）",
+		"awsArnRouting": "所選 ARN 決定 AWS 在何處處理請求，因此路由選項不適用。應用程式設定檔使用其包含的模型或設定檔的路由。",
+		"awsCatalogOpen": "從你的 AWS 帳戶選擇 ARN",
+		"awsCatalogLoading": "正在從 AWS 載入模型…",
+		"awsCatalogDescription": "顯示 AWS 在所選區域為你的帳戶列出的模型和推論設定檔。需要具有 bedrock:ListFoundationModels 和 bedrock:ListInferenceProfiles 權限的 IAM 憑證或設定檔。此清單不檢查模型使用權限或工具支援。",
+		"awsCatalogError": "無法載入模型。請檢查 IAM 憑證/設定檔、網路存取和清單權限。",
+		"awsCatalogEmpty": "AWS 未傳回此區域可用的模型。",
+		"awsCatalogKinds": {
+			"regional": "僅在 {{region}} 處理",
+			"geographic": "在每個設定檔下方顯示的區域處理",
+			"global": "在全球範圍處理",
+			"application": "應用程式推論設定檔"
+		},
 		"awsServiceTier": "服務層級",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex（50% 折扣）",
@@ -840,7 +856,7 @@
 		},
 		"advanced": {
 			"label": "終端機設定：進階",
-			"description": "這些設定僅在「使用內嵌終端機」停用時適用。僅影響 VS Code 終端機，可能需要重啟 IDE。"
+			"description": "此區段中的內嵌終端機設定僅在「使用內嵌終端機」啟用時適用。此區段中的其他設定僅在它停用時適用。這些設定僅影響 VS Code 終端機，可能需要重啟 IDE。"
 		},
 		"outputPreviewSize": {
 			"label": "命令輸出預覽大小",
@@ -893,6 +909,10 @@
 			"description": "預設情況下，Zoo Code 使用 VS Code 設定的 Shell。從清單中選擇 VS Code 公開的路徑型 Shell 設定檔。僅含來源的設定檔（如內建的 PowerShell 項目）無法在此列出。 <0>了解更多</0>",
 			"configureButton": "在 VS Code 中選擇預設設定檔",
 			"noProfiles": "(在 terminal.integrated.profiles 中未找到路徑型設定檔)"
+		},
+		"execaShellPath": {
+			"label": "內嵌終端機 shell",
+			"description": "內嵌終端機執行命令所使用的 shell 可執行檔的絕對路徑，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空則使用平台的預設 shell，而不是 VS Code 的預設 shell。平台的預設 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
 		}
 	},
 	"advancedSettings": {

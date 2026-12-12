@@ -9,9 +9,7 @@ for (const theme of visualThemes.filter(({ name }) => name === "dark" || name ==
 		const component = page.locator("[data-playwright-mounted]")
 		await applyVisualTheme(page, theme)
 		await expect(component.getByTestId("api-error-message")).toContainText("Amazon Ergo 1.0 requires")
-		await expect(
-			component.getByText("Use Global inference (auto-select optimal AWS Region)", { exact: true }),
-		).toBeVisible()
+		await expect(component.getByText("Use global inference (worldwide routing)", { exact: true })).toBeVisible()
 		await page.evaluate(async () => {
 			await document.fonts.ready
 			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))

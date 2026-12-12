@@ -555,8 +555,24 @@
 		"awsSecretKey": "AWS Secret Key",
 		"awsSessionToken": "AWS Session Token",
 		"awsRegion": "AWS Region",
-		"awsCrossRegion": "Gunakan cross-region inference",
-		"awsGlobalInference": "Gunakan inferensi Global (pilih Wilayah AWS optimal secara otomatis)",
+		"awsCrossRegion": "Gunakan inferensi lintas wilayah geografis",
+		"awsGlobalInference": "Gunakan inferensi global (perutean seluruh dunia)",
+		"awsCrossRegionDescription": "AWS memproses permintaan di wilayah-wilayah dalam satu geografi, misalnya Eropa untuk eu-west-3. Jika tidak ada opsi perutean yang aktif, Zoo Code tidak menambahkan prefiks: ID model tanpa prefiks diproses hanya di wilayah yang dipilih. Beberapa model, termasuk Claude Sonnet 4.5, memerlukan inferensi geografis atau global.",
+		"awsGlobalInferenceDescription": "AWS dapat memproses permintaan di wilayah AWS komersial mana pun di seluruh dunia. Opsi ini lebih diutamakan daripada inferensi geografis.",
+		"awsRequestModelId": "Dikirim ke AWS:",
+		"awsRequestArnRegion": "(wilayah {{region}}, dari ARN)",
+		"awsArnRouting": "ARN yang dipilih menentukan tempat AWS memproses permintaan, sehingga opsi perutean tidak berlaku. Profil aplikasi menggunakan perutean model atau profil yang dikandungnya.",
+		"awsCatalogOpen": "Pilih ARN dari akun AWS Anda",
+		"awsCatalogLoading": "Memuat model dari AWS…",
+		"awsCatalogDescription": "Menampilkan model dan profil inferensi yang dicantumkan AWS untuk akun Anda di region yang dipilih. Memerlukan kredensial IAM atau profil dengan bedrock:ListFoundationModels dan bedrock:ListInferenceProfiles. Daftar ini tidak memeriksa izin untuk menggunakan model atau dukungan alat.",
+		"awsCatalogError": "Tidak dapat memuat model. Periksa kredensial/profil IAM, akses jaringan, dan izin daftar.",
+		"awsCatalogEmpty": "AWS tidak mengembalikan model yang dapat digunakan untuk wilayah ini.",
+		"awsCatalogKinds": {
+			"regional": "Diproses hanya di {{region}}",
+			"geographic": "Diproses di region yang ditampilkan di bawah setiap profil",
+			"global": "Diproses di seluruh dunia",
+			"application": "Profil inferensi aplikasi"
+		},
 		"awsServiceTier": "Tingkat Layanan",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (diskon 50%)",
@@ -813,7 +829,7 @@
 		},
 		"advanced": {
 			"label": "Pengaturan Terminal: Lanjutan",
-			"description": "Pengaturan ini hanya berlaku ketika 'Gunakan Terminal Inline' dinonaktifkan. Hanya mempengaruhi terminal VS Code dan mungkin memerlukan restart IDE."
+			"description": "Pengaturan Terminal Inline di bagian ini hanya berlaku ketika 'Gunakan Terminal Inline' diaktifkan. Pengaturan lain di bagian ini hanya berlaku ketika pengaturan itu dinonaktifkan. Pengaturan tersebut hanya memengaruhi terminal VS Code dan mungkin memerlukan restart IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Ukuran pratinjau keluaran perintah",
@@ -866,6 +882,10 @@
 			"description": "Secara default Zoo Code menggunakan shell yang dikonfigurasi VS Code. Pilih profil shell dari daftar untuk memilih profil shell berbasis jalur yang diekspos oleh VS Code. Profil hanya sumber (mis., entri PowerShell bawaan) tidak dapat tercantum di sini. <0>Pelajari lebih lanjut</0>",
 			"configureButton": "Pilih profil default di VS Code",
 			"noProfiles": "(tidak ada profil berbasis jalur di terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell Terminal Inline",
+			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell default platform, bukan shell default VS Code. Shell default platform adalah /bin/sh di Linux dan macOS, dan cmd.exe di Windows."
 		}
 	},
 	"advancedSettings": {

@@ -46,6 +46,27 @@ const gpt62NativeModelInfo = {
 } as const satisfies ModelInfo
 
 export const openAiNativeModels = {
+	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+	"gpt-6.3-astra": {
+		...gpt62NativeModelInfo,
+		inputPrice: 8,
+		outputPrice: 40,
+		cacheWritesPrice: 10,
+		cacheWritesPrice12h: 20,
+		cacheReadsPrice: 0.4,
+		tiers: [
+			{
+				name: "priority",
+				contextWindow: gpt62NativeModelInfo.contextWindow,
+				inputPrice: 16,
+				outputPrice: 80,
+				cacheWritesPrice: 20,
+				cacheWritesPrice12h: 40,
+				cacheReadsPrice: 0.8,
+			},
+		],
+		description: "GPT-6.3 Astra: OpenAI's flagship model for complex coding, visual design, and professional work",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 	"gpt-6.2-sol": {
 		...gpt62NativeModelInfo,

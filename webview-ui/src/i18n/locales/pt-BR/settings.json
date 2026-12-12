@@ -557,8 +557,24 @@
 		"awsSecretKey": "Chave Secreta AWS",
 		"awsSessionToken": "Token de Sessão AWS",
 		"awsRegion": "Região AWS",
-		"awsCrossRegion": "Usar inferência entre regiões",
-		"awsGlobalInference": "Usar inferência global (selecionar automaticamente a região ideal da AWS)",
+		"awsCrossRegion": "Usar inferência geográfica entre regiões",
+		"awsGlobalInference": "Usar inferência global (roteamento mundial)",
+		"awsCrossRegionDescription": "A AWS processa as solicitações nas regiões de uma mesma área geográfica, por exemplo a Europa para eu-west-3. Se nenhuma opção de roteamento estiver ativada, o Zoo Code não adiciona prefixo: um ID de modelo sem prefixo é processado somente na região selecionada. Alguns modelos, incluindo o Claude Sonnet 4.5, exigem a inferência geográfica ou global.",
+		"awsGlobalInferenceDescription": "A AWS pode processar as solicitações em qualquer região comercial da AWS no mundo. Esta opção tem prioridade sobre a inferência geográfica.",
+		"awsRequestModelId": "Enviado à AWS:",
+		"awsRequestArnRegion": "(região {{region}}, do ARN)",
+		"awsArnRouting": "O ARN selecionado define onde a AWS processa as solicitações, então as opções de roteamento não se aplicam. Um perfil de aplicação segue o roteamento do modelo ou perfil que contém.",
+		"awsCatalogOpen": "Escolher um ARN da sua conta AWS",
+		"awsCatalogLoading": "Carregando modelos da AWS…",
+		"awsCatalogDescription": "Mostra os modelos e perfis de inferência que a AWS lista para sua conta na região selecionada. Requer credenciais IAM ou um perfil com bedrock:ListFoundationModels e bedrock:ListInferenceProfiles. A lista não verifica a permissão para usar um modelo nem o suporte a ferramentas.",
+		"awsCatalogError": "Não foi possível carregar os modelos. Verifique as credenciais/perfil IAM, o acesso à rede e as permissões de listagem.",
+		"awsCatalogEmpty": "A AWS não retornou nenhum modelo utilizável para esta região.",
+		"awsCatalogKinds": {
+			"regional": "Processado somente em {{region}}",
+			"geographic": "Processado nas regiões indicadas abaixo de cada perfil",
+			"global": "Processado no mundo todo",
+			"application": "Perfis de inferência de aplicação"
+		},
 		"awsServiceTier": "Nível de serviço",
 		"awsServiceTierStandard": "Padrão",
 		"awsServiceTierFlex": "Flex (50% de desconto)",
@@ -815,7 +831,7 @@
 		},
 		"advanced": {
 			"label": "Configurações do Terminal: Avançado",
-			"description": "Estas configurações só se aplicam quando 'Usar Terminal Inline' está desativado. Afetam apenas o terminal do VS Code e podem exigir reiniciar o IDE."
+			"description": "As configurações do Terminal Inline nesta seção só se aplicam quando 'Usar Terminal Inline' está ativado. As demais configurações desta seção só se aplicam quando ele está desativado. Essas configurações afetam apenas o terminal do VS Code e podem exigir reiniciar o IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Tamanho da visualização da saída de comandos",
@@ -868,6 +884,10 @@
 			"description": "Por padrão, o Zoo Code usa o shell configurado no VS Code. Selecione um perfil de shell na lista para escolher um perfil de shell com caminho exposto pelo VS Code. Perfis somente de fonte (ex.: a entrada integrada do PowerShell) não podem ser listados aqui. <0>Saiba mais</0>",
 			"configureButton": "Escolher perfil padrão no VS Code",
 			"noProfiles": "(nenhum perfil com caminho encontrado em terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell do Terminal Inline",
+			"description": "Caminho absoluto do executável de shell no qual o Terminal Inline executa comandos, por exemplo /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixe em branco para usar o shell padrão da plataforma, e não o shell padrão do VS Code. O shell padrão da plataforma é /bin/sh no Linux e no macOS, e cmd.exe no Windows."
 		}
 	},
 	"advancedSettings": {
