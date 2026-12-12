@@ -374,6 +374,25 @@ describe("MimoHandler", () => {
 				expect.objectContaining({
 					extra_body: { thinking: { type: "enabled" } },
 				}),
+				expect.objectContaining({ signal: undefined }),
+			)
+		})
+
+		it("should forward the caller abort signal to the SDK", async () => {
+			const messages: Anthropic.Messages.MessageParam[] = [
+				{ role: "user", content: [{ type: "text", text: "Hello" }] },
+			]
+			const controller = new AbortController()
+
+			const stream = handler.createMessage("System prompt", messages, {
+				taskId: "test-task",
+				abortSignal: controller.signal,
+			})
+			await collectStream(stream)
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.any(Object),
+				expect.objectContaining({ signal: controller.signal }),
 			)
 		})
 

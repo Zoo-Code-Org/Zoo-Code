@@ -5689,11 +5689,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			)
 		}
 
-		// Send condenseTaskContextStarted to show in-progress indicator. It
-		// stays after the cancellation re-check above, so an abort that lands
-		// during preparation never starts the indicator.
-		await this.providerRef.deref()?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
-
 		// The recovery condense must be cancellable like the other condense
 		// entry points: own a condense-scoped controller when none is live, so
 		// the cancellation drain can abort the summarization call.
@@ -5722,6 +5717,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		try {
+			// Send condenseTaskContextStarted to show in-progress indicator. It
+			// stays after every preparation await that precedes the call. An
+			// abort before this post never starts the indicator. An abort
+			// during input collection starts it, and the finally block
+			// dismisses it. summarizeConversation re-checks the signal at its
+			// own issue boundary, so a cancellation in the remaining awaits
+			// still stops the request before it starts.
+			await this.providerRef
+				.deref()
+				?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+
 			// A cancellation landing during input collection must not issue the
 			// summarization: this is the last await boundary before the call, and
 			// the drain cannot reach the call once it starts.
@@ -5981,17 +5987,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 			}
 
-			// Send condenseTaskContextStarted BEFORE manageContext to show in-progress indicator
-			// This notification must be sent here (not earlier) because the early check uses stale token count
-			// (before user message is added to history), which could incorrectly skip showing the indicator.
-			// It stays after the cancellation re-check above, so an abort that
-			// lands during preparation never starts the indicator.
-			if (contextManagementWillRun && autoCondenseContext) {
-				await this.providerRef
-					.deref()
-					?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
-			}
-
 			// The condense request must be cancellable: the request-scoped
 			// controller the cancellation drain aborts does not exist between
 			// requests (cleared with the previous stream), so a condense issued
@@ -6036,6 +6031,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					: undefined
 
 			try {
+				// Send condenseTaskContextStarted BEFORE manageContext to show in-progress indicator
+				// This notification must be sent here (not earlier) because the early check uses stale token count
+				// (before user message is added to history), which could incorrectly skip showing the indicator.
+				// It stays after every preparation await that precedes the call.
+				// An abort before this post never starts the indicator. An abort
+				// during input collection starts it, and the finally block
+				// dismisses it. summarizeConversation re-checks the signal at its
+				// own issue boundary, so a cancellation in the token count still
+				// stops the request before it starts.
+				if (contextManagementWillRun && autoCondenseContext) {
+					await this.providerRef
+						.deref()
+						?.postMessageToWebview({ type: "condenseTaskContextStarted", text: this.taskId })
+				}
+
 				// A cancellation landing during input collection must not issue
 				// the summarization: this is the last await boundary before the
 				// call, and the drain cannot reach the call once it starts.

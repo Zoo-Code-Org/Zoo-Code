@@ -102,7 +102,12 @@ export class MimoHandler extends OpenAiHandler {
 
 		let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 		try {
-			stream = (await this.client.chat.completions.create(params as any)) as any
+			// Forward the caller's abort signal (the pattern OpenAiHandler uses),
+			// so a condense-scoped drain can stop this request. Without it the
+			// signal is dropped and the request runs to the end after a cancel.
+			stream = (await this.client.chat.completions.create(params as any, {
+				signal: metadata?.abortSignal,
+			})) as any
 		} catch (error) {
 			throw handleProviderError(error, "MiMo")
 		}

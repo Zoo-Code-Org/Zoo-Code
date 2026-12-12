@@ -412,6 +412,15 @@ export async function summarizeConversation(options: SummarizeConversationOption
 	let summary = ""
 	let cost = 0
 
+	// Issue boundary (PR 2902 review thread r4857504642): a cancellation that
+	// landed during any await above (the token count in manageContext, the
+	// environment and file reads, the system prompt build) must not start the
+	// summarization. The signal is a first-class option here, so every entry
+	// point is covered with one check at the sink.
+	if (metadata?.abortSignal?.aborted) {
+		return { ...response, error: t("common:errors.condense_failed") }
+	}
+
 	try {
 		const stream = apiHandler.createMessage(promptToUse, requestMessages, metadata)
 
