@@ -1554,6 +1554,8 @@ describe("ChatView - Follow-up Suggestions", () => {
 		mockPostMessage({
 			mode: "ask",
 			customModes: [],
+			alwaysAllowModeSwitch: true,
+			autoApprovalEnabled: true,
 			clineMessages: [
 				{
 					type: "say",
@@ -1830,6 +1832,184 @@ describe("ChatView - Follow-up Suggestions", () => {
 
 		await waitFor(() => expect(input.value).toBe("Padded"))
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+	})
+
+	it("does not switch mode on a manual click when the Switch modes toggle is off (Closes #2328)", async () => {
+		const { getByRole } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			alwaysAllowModeSwitch: false,
+			autoApprovalEnabled: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 1000,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({
+						question: "Switch mode?",
+						suggest: [{ answer: "Use code mode", mode: "code" }],
+					}),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Use code mode" }))
+		vscodePostMessageMock.cleanup()
+
+		fireEvent.click(suggestion)
+
+		// The answer still sends. The mode does not switch.
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "askResponse",
+				askResponse: "messageResponse",
+				text: "Use code mode",
+				images: [],
+				segments: [{ text: "Use code mode", source: "generated" }],
+			})
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
+	})
+
+	it("switches mode on a manual click when the Switch modes toggle is on (Closes #2328)", async () => {
+		const { getByRole } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			alwaysAllowModeSwitch: true,
+			autoApprovalEnabled: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 1000,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({
+						question: "Switch mode?",
+						suggest: [{ answer: "Use code mode", mode: "code" }],
+					}),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Use code mode" }))
+		vscodePostMessageMock.cleanup()
+
+		fireEvent.click(suggestion)
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
+		})
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "Use code mode",
+			images: [],
+			segments: [{ text: "Use code mode", source: "generated" }],
+		})
+	})
+
+	it("does not switch mode on a shift click when the Switch modes toggle is on (Closes #2328)", async () => {
+		const { getByTestId, getByRole } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			alwaysAllowModeSwitch: true,
+			autoApprovalEnabled: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 1000,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({
+						question: "Copy?",
+						suggest: [{ answer: "Use code mode", mode: "code" }],
+					}),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Use code mode" }))
+		vscodePostMessageMock.cleanup()
+
+		const input = getByTestId("chat-textarea").querySelector("input")
+		if (!input) {
+			throw new Error("expected the chat input to be rendered")
+		}
+
+		fireEvent.click(suggestion, { shiftKey: true })
+
+		await waitFor(() => expect(input.value).toBe("Use code mode"))
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
+	})
+
+	it("does not switch mode for a suggestion with no mode when the toggle is on (Closes #2328)", async () => {
+		const { getByRole } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			alwaysAllowModeSwitch: true,
+			autoApprovalEnabled: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 1000,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({
+						question: "Pick one?",
+						suggest: [{ answer: "Plain answer" }],
+					}),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Plain answer" }))
+		vscodePostMessageMock.cleanup()
+
+		fireEvent.click(suggestion)
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "askResponse",
+				askResponse: "messageResponse",
+				text: "Plain answer",
+				images: [],
+				segments: [{ text: "Plain answer", source: "generated" }],
+			})
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
 	})
 })
 
