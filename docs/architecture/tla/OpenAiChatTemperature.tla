@@ -20,8 +20,8 @@
 \* with streaming off). The other three cfgs are regression guards.
 \* Results: base cfg 36 states, pass. All four sabotage cfgs fail their
 \* named invariant.
-\* Results: the Unfixed cfg also breaks RequiredDefaultKept (the pre-fix code
-\* lost the deepseek-reasoner default in the non-streaming branch too).
+\* Results: the Unfixed cfg checks only CustomTemperatureReachesPayload.
+\* A RequiredDefaultKept failure needs an unset temperature and its own run.
 \* Results: the cfg narrows to the defect invariant for unambiguous
 \* attribution.
 \* Sequence: Unfixed cfg ran red before the code fix; the base cfg ran green
@@ -31,8 +31,9 @@
 \* Dry run: two minor findings fixed pre-push (precedence matrix cells,
 \* guard test strength). Closes stays per lane brief.
 \* Round 2: split the header and cfg comments to the one-or-two-line rule.
+\* Round 3: CR 2921. The model checks values, not comment length. Gap 1.
 \* Cost: 36 states; each cfg runs in under 1 second.
-\* Ratchet: 0 covered, 0 added, 0 gap (first version).
+\* Ratchet: 0 covered, 0 added, 1 gap (Round 2 comment length, CR 2921).
 CONSTANT ParameterBoundary
 VARIABLE source
 Domain == [streaming : {"on", "off"},
