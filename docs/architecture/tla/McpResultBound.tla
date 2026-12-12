@@ -24,7 +24,8 @@
  * Failure 4: the bound breaks the tool_use_id pairing of the result.
  *
  * Each invariant below is the opposite of one failure:
- * - BoundedInHistory: text at the sink is never above the ceiling.
+ * - BoundedInHistory: the history size (retained source text plus the
+ *   marker) at the sink is never above the ceiling.
  * - MarkerReportsSizes: a truncated result carries a marker with the
  *   true original and retained sizes.
  * - ErrorStaysError: the error state at the sink equals the error state
@@ -46,7 +47,8 @@
  * control.
  *
  * Not modeled: token counts (the ceiling is one unit-based constant),
- * the head and tail split of the retained text, image content, the webview
+ * the exact marker text (MarkerLen stands in for its size), the head
+ * and tail split of the retained text, image content, the webview
  * payload, and multiple results per turn. One push models the edge.
  *
  * Cost: one run takes under 2 seconds. Agent time is not measured.
@@ -61,12 +63,14 @@
  * current code: executeToolAndProcessResult pushes the full joined text of
  * processToolContent with no size check. Fixed is the no-defect control
  * and holds every invariant.
- * Findings: none yet (first version, no review round).
+ * Findings: round 1 (PR 2924) modeled the marker size inside the history
+ * size check (added 1) and shortened two comments (prose only). Ratchet:
+ * covered 0, added 1, gap 0.
  *)
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS MaxSize, Ceiling, MaxId, BoundMode
+CONSTANTS MaxSize, Ceiling, MarkerLen, MaxId, BoundMode
 
 VARIABLES size, isErr, rid, entered, ret, mk, sinkErr, sinkId
 vars == <<size, isErr, rid, entered, ret, mk, sinkErr, sinkId>>
@@ -74,17 +78,15 @@ vars == <<size, isErr, rid, entered, ret, mk, sinkErr, sinkId>>
 \* The marker state before a result reaches the sink.
 NoMarker == [present |-> FALSE, orig |-> 0, kept |-> 0]
 
-\* The retained size per mode. Fixed bounds a result above the ceiling.
-\* Unbounded keeps the source size. This is the code before the fix.
+\* The retained source size per mode. Fixed keeps Ceiling - MarkerLen
+\* units of an oversized source; Unbounded keeps sz (code before the fix).
 RetainedOf(mode, sz) ==
     IF mode = "Unbounded" THEN sz
-    ELSE IF sz > Ceiling THEN Ceiling
+    ELSE IF sz > Ceiling THEN Ceiling - MarkerLen
     ELSE sz
 
-\* The marker per mode. Fixed marks a truncated result with both sizes.
-\* SilentCut truncates without a marker. WrongKept truncates and reports
-\* the source size as the retained size. Every mode reports the true
-\* original size, so a cfg fails one named invariant only.
+\* The marker per mode. The header lists each mode's defect; every mode
+\* reports the true original size, so a cfg fails one invariant only.
 MarkerOf(mode, sz, r) ==
     IF mode = "SilentCut" THEN [present |-> FALSE, orig |-> sz, kept |-> r]
     ELSE IF mode = "WrongKept" THEN [present |-> TRUE, orig |-> sz, kept |-> sz]
@@ -131,11 +133,15 @@ TypeOK ==
     /\ sinkId \in 0..MaxId
     /\ mk \in [present: BOOLEAN, orig: Nat, kept: Nat]
 
-\* A truncated result has less text at the sink than at the source.
+\* A truncated result has less source text at the sink than at the source.
 Truncated == entered /\ ret < size
 
-\* Failure 1: an oversized result reaches history unchanged.
-BoundedInHistory == ~entered \/ ret <= Ceiling
+\* The model-facing history size: the actual retained text (ret) plus
+\* the marker when one is present (boundMcpResultText counts both).
+HistorySize == ret + (IF mk.present THEN MarkerLen ELSE 0)
+
+\* Failure 1: an oversized result reaches history above the ceiling.
+BoundedInHistory == ~entered \/ HistorySize <= Ceiling
 
 \* Failure 2: a truncated result lacks a marker with the true sizes.
 MarkerReportsSizes ==
