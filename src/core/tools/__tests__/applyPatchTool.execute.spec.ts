@@ -234,3 +234,160 @@ describe("ApplyPatchTool.execute - update file approval naming", () => {
 		expect(context).toBeUndefined()
 	})
 })
+
+describe("ApplyPatchTool.execute - move destination validation before prompt", () => {
+	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
+	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
+
+	let tool: ApplyPatchTool
+	let mockTask: Pick<
+		Task,
+		| "cwd"
+		| "consecutiveMistakeCount"
+		| "recordToolUsage"
+		| "recordToolError"
+		| "rooIgnoreController"
+		| "rooProtectedController"
+		| "say"
+		| "processQueuedMessages"
+		| "didEditFile"
+		| "diffViewProvider"
+		| "providerRef"
+		| "fileContextTracker"
+	>
+	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
+	let mockHandleError: MockedFunction<(...args: unknown[]) => Promise<void>>
+	let mockPushToolResult: MockedFunction<(...args: unknown[]) => void>
+
+	const movePatch = `*** Begin Patch
+*** Update File: drafts/note.md
+*** Move to: src/app.ts
+@@
+-original file content
++new file content
+*** End Patch`
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+
+		mockedFileExistsAtPath.mockResolvedValue(true)
+		mockedIsPathOutsideWorkspace.mockReturnValue(false)
+
+		mockTask = {
+			cwd: "/workspace/project",
+			consecutiveMistakeCount: 0,
+			recordToolUsage: vi.fn(),
+			recordToolError: vi.fn(),
+			rooIgnoreController: {
+				validateAccess: vi.fn().mockReturnValue(true),
+			} as unknown as Task["rooIgnoreController"],
+			rooProtectedController: {
+				isWriteProtected: vi.fn().mockReturnValue(false),
+			} as unknown as Task["rooProtectedController"],
+			say: vi.fn().mockResolvedValue(undefined),
+			processQueuedMessages: vi.fn(),
+			didEditFile: false,
+			diffViewProvider: {
+				editType: undefined,
+				originalContent: undefined,
+				open: vi.fn().mockResolvedValue(undefined),
+				update: vi.fn().mockResolvedValue(undefined),
+				scrollToFirstDiff: vi.fn(),
+				revertChanges: vi.fn().mockResolvedValue(undefined),
+				reset: vi.fn().mockResolvedValue(undefined),
+				saveChanges: vi.fn().mockResolvedValue(undefined),
+				saveDirectly: vi.fn().mockResolvedValue(undefined),
+				pushToolWriteResult: vi.fn().mockResolvedValue("write result"),
+			} as unknown as Task["diffViewProvider"],
+			providerRef: {
+				deref: vi.fn().mockReturnValue(undefined),
+			} as unknown as Task["providerRef"],
+			fileContextTracker: {
+				trackFileContext: vi.fn().mockResolvedValue(undefined),
+			} as unknown as Task["fileContextTracker"],
+		}
+
+		mockAskApproval = vi.fn().mockResolvedValue(true)
+		mockHandleError = vi.fn().mockResolvedValue(undefined)
+		mockPushToolResult = vi.fn()
+
+		tool = new ApplyPatchTool()
+	})
+
+	it("runs the prompt and the diff view for a valid move destination", async () => {
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.open).toHaveBeenCalledTimes(1)
+		expect(mockTask.diffViewProvider.scrollToFirstDiff).toHaveBeenCalledTimes(1)
+		expect(mockAskApproval).toHaveBeenCalledTimes(1)
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("write result"))
+	})
+
+	it("rejects an ignored destination before the diff view and the prompt", async () => {
+		const mockedValidateAccess = (
+			mockTask.rooIgnoreController as unknown as { validateAccess: MockedFunction<(p: string) => boolean> }
+		).validateAccess
+		mockedValidateAccess.mockImplementation((p) => p !== "src/app.ts")
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.scrollToFirstDiff).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("src/app.ts"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("rejects a write-protected destination before the diff view and the prompt", async () => {
+		const mockedIsWriteProtected = (
+			mockTask.rooProtectedController as unknown as { isWriteProtected: MockedFunction<(p: string) => boolean> }
+		).isWriteProtected
+		mockedIsWriteProtected.mockImplementation((p) => p === "src/app.ts")
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.scrollToFirstDiff).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
+		expect(mockTask.say).toHaveBeenCalledWith("error", "Cannot move file to write-protected path: src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("write-protected"))
+		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("rejects an outside-workspace destination before the diff view and the prompt", async () => {
+		mockedIsPathOutsideWorkspace.mockImplementation((p) => String(p).includes("src/app.ts"))
+
+		await tool.execute({ patch: movePatch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.scrollToFirstDiff).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
+		expect(mockTask.say).toHaveBeenCalledWith("error", "Cannot move file to path outside workspace: src/app.ts")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("outside workspace"))
+		expect(mockTask.recordToolError).toHaveBeenCalledWith("apply_patch")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+})
