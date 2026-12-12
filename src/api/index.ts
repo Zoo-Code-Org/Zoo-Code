@@ -7,6 +7,7 @@ import {
 	retiredProviderIdentifiers,
 	type ProviderSettings,
 	type ModelInfo,
+	type ReasoningEffortExtended,
 	type ModelRecord,
 } from "@roo-code/types"
 
@@ -128,6 +129,15 @@ export interface ApiHandlerCreateMessageMetadata {
 	 * when the user clicks stop, preventing wasted API tokens/compute on the provider side.
 	 */
 	abortSignal?: AbortSignal
+	/**
+	 * Per-request thinking effort override, carried in request metadata.
+	 * A caller that resolves an effective effort reads this field through
+	 * `resolveEffectiveReasoningEffort`, where it outranks the settings-derived
+	 * `reasoningEffort`. No caller reads it in this change yet.
+	 * Task-scoped and transient: it applies to the request that carries it and is
+	 * never persisted to settings.
+	 */
+	reasoningEffort?: ReasoningEffortExtended
 }
 
 /**
