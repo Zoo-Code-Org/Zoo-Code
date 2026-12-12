@@ -31,6 +31,12 @@ vitest.mock("execa", async () => {
 							const error = new MockExecaError("exited with code 2")
 							error.exitCode = 2
 							throw error
+						} else if (behavior === "execa-error-3") {
+							// Same path with a second explicit code, for the round 3
+							// preservation assertion: the default must not overwrite it.
+							const error = new MockExecaError("exited with code 3")
+							error.exitCode = 3
+							throw error
 						}
 					})(),
 			}) as unknown as Record<string, unknown> & EventEmitter
@@ -424,8 +430,8 @@ describe("ExecaTerminalProcess", () => {
 			const streamCalls = vitest.mocked(mockTerminal.setActiveStream).mock.calls
 			expect(streamCalls.every((call) => call[0] === undefined)).toBe(true)
 			// The failure surfaces on the completion path: an early ExecaError has no
-			// exit code, so the ExecaError branch reports its ?? 0 default.
-			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 0 })
+			// exit code, so the branch reports the failure default 1, not success.
+			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 1, signalName: undefined })
 			expect(completedSpy).toHaveBeenCalledWith("")
 		})
 
@@ -445,6 +451,24 @@ describe("ExecaTerminalProcess", () => {
 
 			expect(handoffCount).toBe(1)
 			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 2 })
+		})
+
+		it("preserves an explicit exit code from an ExecaError thrown by the stream (CR 2905 round 3)", async () => {
+			// The shell started and the command failed with code 3. The failure
+			// default must not overwrite an explicit exit code.
+			;(globalThis as Record<string, unknown>).__execaStreamBehavior = "execa-error-3"
+
+			let handoffCount = 0
+			terminalProcess.on("command_handed_off", () => {
+				handoffCount++
+			})
+			const completeSpy = vitest.fn()
+			terminalProcess.on("shell_execution_complete", completeSpy)
+
+			await terminalProcess.run("echo test")
+
+			expect(handoffCount).toBe(1)
+			expect(completeSpy).toHaveBeenCalledWith({ exitCode: 3, signalName: undefined })
 		})
 	})
 })

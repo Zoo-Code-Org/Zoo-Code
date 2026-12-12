@@ -1,11 +1,13 @@
 ---- MODULE CommandHandoffMC ----
 \* Model-checking settings for CommandHandoff. The Seen operators are the
 \* signal-source variants; the Emit operators are the signal-count variants;
+
 \* the Shell operators say whether the spawn succeeded at the handoff.
 EXTENDS CommandHandoff
 
 \* Signal sources. HandoffSeen is the fixed contract: the read evaluates the
 \* true handoff state. The other three are the defect classes. The state is
+
 \* passed in, because a constant override cannot read variables. Parameter
 \* names differ from the variable names.
 HandoffSeen(sigVal, streamVal) == sigVal >= 1
@@ -35,6 +37,12 @@ PromiseObserved == TRUE
 \* RejectionIgnored sabotage: the wait listens to the spawn and error events
 \* alone, so a promise-only spawn failure never settles it.
 PromiseIgnored == FALSE
+
+\* Failure code of a failed run with no exit code. The fixed map gives 1.
+FailureFixed == 1
+
+\* SuccessDefault sabotage: the default 0 reports a failed run as success.
+FailureSuccessDefault == 0
 
 \* Signal counts per handoff. EmitOnce is the fixed contract.
 EmitOnce(s) == s + 1
