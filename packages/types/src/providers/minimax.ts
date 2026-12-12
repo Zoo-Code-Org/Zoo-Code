@@ -12,11 +12,26 @@ import {
 // Minimax
 // https://platform.minimax.io/docs/guides/models-intro
 // https://platform.minimax.io/docs/guides/pricing-paygo
-// https://platform.minimax.io/docs/guides/pricing-tokenplan
+// https://platform.minimax.io/docs/m-plan/intro
 export type MinimaxModelId = keyof typeof minimaxModels
 export const minimaxDefaultModelId: MinimaxModelId = "MiniMax-M3"
 
 export const minimaxModels = {
+	"MiniMax-M4": {
+		maxTokens: 16_384,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheWritesPrice: 0.8,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M token context window, and always-on interleaved thinking with tunable thinking depth, built for long-horizon agent and coding tasks. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using M Plan, usage is billed per request, not per token.",
+	},
 	"MiniMax-M3": {
 		maxTokens: 16_384,
 		contextWindow: 1_000_000,
