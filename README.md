@@ -220,7 +220,8 @@ limitation, the legality, appropriateness, and results thereof).
 ## Contributing
 
 We love community contributions! Get started by reading our
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). See the project direction in
+[ROADMAP.md](ROADMAP.md).
 
 ---
 
