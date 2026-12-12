@@ -194,6 +194,56 @@ describe("Opencode Go Fetchers", () => {
 			})
 		})
 
+		it("resolves LongCat 2.5 Preview Free, Step 5 Preview Free, and Space Bunny from an ID-only catalog response", async () => {
+			mockedAxios.get.mockResolvedValue({
+				data: {
+					data: [
+						{ id: "longcat-2.5-preview-free" },
+						{ id: "step-5-preview-free" },
+						{ id: "space-bunny" },
+					],
+				},
+			})
+
+			const models = await getOpencodeGoModels("k")
+
+			// The generic fallback would report 200_000 context / 32_768 output and
+			// no pricing, so these values prove the native registry was used.
+			expect(models["longcat-2.5-preview-free"]).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 262_144,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				supportsReasoningBinary: true,
+				preserveReasoning: true,
+				inputPrice: 0,
+				outputPrice: 0,
+				cacheReadsPrice: 0,
+			})
+			expect(models["step-5-preview-free"]).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 65_536,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				supportsTemperature: true,
+				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+				inputPrice: 0,
+				outputPrice: 0,
+				cacheReadsPrice: 0,
+			})
+			expect(models["space-bunny"]).toMatchObject({
+				contextWindow: 200_000,
+				maxTokens: 32_768,
+				supportsImages: false,
+				supportsPromptCache: false,
+				inputPrice: 0.15,
+				outputPrice: 0.60,
+				cacheReadsPrice: 0.03,
+			})
+		})
+
 		it("returns an empty map on network error", async () => {
 			mockedAxios.get.mockRejectedValue(new Error("network"))
 			expect(await getOpencodeGoModels("k")).toEqual({})
@@ -264,6 +314,7 @@ describe("Opencode Go Fetchers", () => {
 				"kimi-k2.7-code",
 				"kimi-k2.6",
 				"longcat-2.0",
+				"longcat-2.5-preview-free",
 				"kimi-k2.5",
 				"glm-5.2",
 				"glm-5.3-flash",
@@ -296,6 +347,8 @@ describe("Opencode Go Fetchers", () => {
 				"muse-spark-1.3-contributor",
 				"muse-spark-1.2-contributor",
 				"omen-alpha",
+				"space-bunny",
+				"step-5-preview-free",
 			]
 			expect(Object.keys(opencodeGoModels).sort()).toEqual([...modelIds].sort())
 
@@ -383,6 +436,45 @@ describe("Opencode Go Fetchers", () => {
 			expect(pro.inputPrice).toBe(0.435)
 			expect(pro.outputPrice).toBe(0.87)
 			expect(pro.cacheReadsPrice).toBe(0.003625)
+		})
+
+		it("resolves LongCat 2.5 Preview Free to its native registry metadata", () => {
+			const info = parseOpencodeGoModel({ id: "longcat-2.5-preview-free" })
+			expect(info.contextWindow).toBe(1_000_000)
+			expect(info.maxTokens).toBe(262_144)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsMaxTokens).toBe(true)
+			expect(info.supportsReasoningBinary).toBe(true)
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.inputPrice).toBe(0)
+			expect(info.outputPrice).toBe(0)
+			expect(info.cacheReadsPrice).toBe(0)
+		})
+
+		it("resolves Step 5 Preview Free to its native registry metadata", () => {
+			const info = parseOpencodeGoModel({ id: "step-5-preview-free" })
+			expect(info.contextWindow).toBe(1_000_000)
+			expect(info.maxTokens).toBe(65_536)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsMaxTokens).toBe(true)
+			expect(info.supportsTemperature).toBe(true)
+			expect(info.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+			expect(info.inputPrice).toBe(0)
+			expect(info.outputPrice).toBe(0)
+			expect(info.cacheReadsPrice).toBe(0)
+		})
+
+		it("resolves Space Bunny to its published rates", () => {
+			const info = parseOpencodeGoModel({ id: "space-bunny" })
+			expect(info.contextWindow).toBe(200_000)
+			expect(info.maxTokens).toBe(32_768)
+			expect(info.supportsImages).toBe(false)
+			expect(info.supportsPromptCache).toBe(false)
+			expect(info.inputPrice).toBe(0.15)
+			expect(info.outputPrice).toBe(0.60)
+			expect(info.cacheReadsPrice).toBe(0.03)
 		})
 
 		it("resolves GLM-5.2 with its 1M context and High/Max reasoning effort", () => {

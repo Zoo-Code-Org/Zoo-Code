@@ -212,6 +212,45 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"LongCat 2.0 is Meituan's long-context reasoning and coding model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	"longcat-2.5-preview-free": {
+		maxTokens: 262_144,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningBinary: true,
+		preserveReasoning: true,
+		inputPrice: 0,
+		outputPrice: 0,
+		cacheReadsPrice: 0,
+		description:
+			"LongCat 2.5 Preview Free is a limited-time free preview of the LongCat 2.5 model on the OpenCode Go plan. The free price ends when the preview ends; this offer is not permanently free. Available via the Opencode Go plan.",
+	},
+	"step-5-preview-free": {
+		maxTokens: 65_536,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		inputPrice: 0,
+		outputPrice: 0,
+		cacheReadsPrice: 0,
+		description:
+			"Step 5 Preview Free is a limited-time free preview of the Step 5 model on the OpenCode Go plan. The free price ends when the preview ends; this offer is not permanently free. Available via the Opencode Go plan.",
+	},
+	"space-bunny": {
+		maxTokens: 32_768,
+		contextWindow: 200_000,
+		supportsImages: false,
+		supportsPromptCache: false,
+		inputPrice: 0.15,
+		outputPrice: 0.60,
+		cacheReadsPrice: 0.03,
+		description:
+			"Space Bunny is available via the OpenCode Go plan. Input, output, and cache-read prices follow the published OpenCode Go rates.",
+	},
 
 	// --- Xiaomi MiMo ---
 	"mimo-v2.5": {
