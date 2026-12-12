@@ -1,4 +1,10 @@
-import { getNumericHttpStatus, handleOpenAIError, handleProviderError, hasNumericHttpStatus } from "../error-handler"
+import {
+	describeOpenAIStreamErrors,
+	getNumericHttpStatus,
+	handleOpenAIError,
+	handleProviderError,
+	hasNumericHttpStatus,
+} from "../error-handler"
 
 describe("handleProviderError", () => {
 	const providerName = "TestProvider"
@@ -259,6 +265,62 @@ describe("handleProviderError", () => {
 			expect(result).toBeInstanceOf(Error)
 			expect(result.message).toBe("TestProvider completion error: Connection timeout")
 		})
+
+		it.each([
+			Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+			{ message: "other side closed", code: "UND_ERR_SOCKET" },
+		])("shows the underlying socket reason for a terminated stream (%j)", (cause) => {
+			const original = new TypeError("terminated", { cause })
+
+			const result = handleProviderError(original, providerName)
+
+			expect(result.message).toBe(
+				"TestProvider completion error: terminated (response stream ended unexpectedly; cause: other side closed; code: UND_ERR_SOCKET)",
+			)
+			expect(result.cause).toBe(original)
+		})
+
+		it("does not expand causes for other error messages", () => {
+			const original = new Error("Permission denied", { cause: { message: "socket closed", code: "ECONNRESET" } })
+			const result = handleProviderError(original, providerName)
+			expect(result.message).toBe("TestProvider completion error: Permission denied")
+			expect(result.cause).toBe(original)
+		})
+
+		it.each([undefined, { message: " ", code: 42 }])(
+			"preserves the existing message without useful details (%j)",
+			(cause) => {
+				const result = handleProviderError(new TypeError("terminated", { cause }), providerName)
+				expect(result.message).toBe("TestProvider completion error: terminated")
+			},
+		)
+	})
+
+	describe("stream termination diagnostics", () => {
+		async function* brokenStream(error: unknown) {
+			yield "first chunk"
+			throw error
+		}
+
+		it("adds the transport cause to a terminated stream without hiding earlier chunks", async () => {
+			const error = new TypeError("terminated", { cause: { code: "ECONNRESET" } })
+			const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)
+			await expect(stream.next()).resolves.toEqual({ value: "first chunk", done: false })
+			await expect(stream.next()).rejects.toMatchObject({
+				message:
+					"TestProvider completion error: terminated (response stream ended unexpectedly; code: ECONNRESET)",
+				cause: error,
+			})
+		})
+
+		it.each([new Error("rate limited"), "terminated"])(
+			"leaves unrelated thrown values unchanged (%s)",
+			async (error) => {
+				const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)
+				await expect(stream.next()).resolves.toEqual({ value: "first chunk", done: false })
+				await expect(stream.next()).rejects.toBe(error)
+			},
+		)
 	})
 
 	describe("real-world error scenarios", () => {

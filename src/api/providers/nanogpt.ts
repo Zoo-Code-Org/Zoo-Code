@@ -24,7 +24,7 @@ import type {
 } from "../index"
 import { RouterProvider } from "./router-provider"
 import { getNanoGptModels } from "./fetchers/nanogpt"
-import { handleProviderError } from "./utils/error-handler"
+import { getNumericHttpStatus, handleProviderError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 
@@ -118,7 +118,12 @@ export class NanoGptHandler extends RouterProvider implements SingleCompletionHa
 	}
 
 	private createSafeError(operation: string, error: unknown): Error {
-		return handleProviderError(error, "NanoGPT", {
+		// Pass thrown strings through the same credential-redaction path as SDK errors.
+		const normalized =
+			error instanceof Error
+				? error
+				: Object.assign(new Error(String(error)), { status: getNumericHttpStatus(error) })
+		return handleProviderError(normalized, "NanoGPT", {
 			messagePrefix: operation,
 			messageTransformer: (message) =>
 				this.options.nanoGptApiKey
