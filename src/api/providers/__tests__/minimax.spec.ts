@@ -328,8 +328,7 @@ describe("MiniMaxHandler", () => {
 			)
 			expect(usageChunks).toHaveLength(1)
 
-			const { info } = handler.getModel()
-			expect(usageChunks[0]?.totalCost).toBe(calculateApiCostAnthropic(info, 10, 20, 8, 4).totalCost)
+			expect(usageChunks[0]?.totalCost).toBeCloseTo(7.66e-5, 10)
 		})
 	})
 
@@ -910,6 +909,11 @@ describe("MiniMaxHandler", () => {
 
 		it("should correctly configure MiniMax-M4 model properties", () => {
 			const model = minimaxModels["MiniMax-M4"]
+			expect(model).toMatchObject({
+				preserveReasoning: true,
+				includedTools: ["search_and_replace"],
+				excludedTools: ["apply_diff"],
+			})
 			expect(model.maxTokens).toBe(16_384)
 			expect(model.contextWindow).toBe(1_000_000)
 			expect(model.supportsImages).toBe(true)
