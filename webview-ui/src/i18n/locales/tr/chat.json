@@ -302,6 +302,10 @@
 		"thinking": "Düşünüyor",
 		"seconds": "{{count}}sn"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Bazı talimatlar yeniden yüklenemedi",
+		"description": "Yüklenebilen talimatlarla devam ediliyor. Etkilenen kaynaklar:"
+	},
 	"contextManagement": {
 		"tokens": "token",
 		"condensation": {
@@ -329,12 +333,11 @@
 		"title": "Zoo Code {{version}} yayınlandı",
 		"support": "Lütfen <githubLink>GitHub</githubLink>'da bize yıldız vererek Zoo Code'u destekle.",
 		"release": {
-			"heading": "Zoo Code v3.98.0'daki yenilikler",
-			"highlight0": "🎟️ Yakında sunulacak Zoo Pass aboneliğini önizle. 2 hafta ücretsiz erişim; sınırlı yer",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Otomatik görev başlıkları ve daha hassas model kontrolü: Yeni kök görevler için başlıkları otomatik oluştur ve deneysel dinamik düşünme çabası ayarını dene.",
-			"highlight2": "🔌 Genişletilmiş model ve sağlayıcı desteği: GPT-6.1 Terra'yı kullan ve en güncel Friendli model listesini getir.",
-			"highlight3": "🛡️ Daha güvenli ve duyarlı sohbetler ile düzenlemeler: OpenAI Native ve Requesty isteklerini düzgün şekilde iptal et, çalışma alanı dışındaki diff'lerin yanlışlıkla otomatik onaylanmasını önle, UI dillerini tutarlı biçimde değiştir ve belirsiz JSON yedek kurtarmalarından kaçın."
+			"heading": "Zoo Code v3.102.0'deki yenilikler",
+			"highlight0": "🤖 Yeni modeller: OpenAI ve OpenAI - ChatGPT Plus/Pro (Codex) sağlayıcılarında GPT-6.3 Astra'yı kullan. 1M bağlam penceresiyle MiniMax M4 eklendi. Anthropic sağlayıcısına Claude Fable 5.2 eklendi.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Ayarlar → Features → Terminal bölümünden Inline Terminal'ın kullanacağı kabuğu seç. Boş değer, VS Code'un varsayılan kabuğuna döner.",
+			"highlight2": "🧰 MCP araçları: Zoo Code, MCP araçlarını geçerli göreve göre sıralar ve bir sunucu çok araç sunuyorsa yalnızca en iyi eşleşmeleri gönderir. Sıralanmış seçimler turlar arasında korunur."
 		}
 	},
 	"costs": {
@@ -472,14 +475,8 @@
 			"confirm": "Sil"
 		}
 	},
-	"tooManyTools": {
-		"title": "Çok fazla araç etkinleştirildi",
-		"toolsPart_one": "{{count}} araç",
-		"toolsPart_other": "{{count}} araç",
-		"serversPart_one": "{{count}} MCP sunucusu",
-		"serversPart_other": "{{count}} MCP sunucusu",
-		"messageTemplate": "{{servers}} üzerinden {{tools}} etkinleştirilmiş durumda. Bu kadar fazlası modeli kafası karışabilir ve hatalara neden olabilir. {{threshold}} altında tutmaya çalış.",
-		"openMcpSettings": "MCP Ayarlarını Aç"
+	"dynamicToolsStatus": {
+		"summary": "Bu turda eklenen MCP araçları: {{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Devre dışı bırakılan araç yok sayıldı",

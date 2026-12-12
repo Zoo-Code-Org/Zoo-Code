@@ -303,6 +303,10 @@
 		"thinking": "Pensando",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Não foi possível recarregar algumas instruções",
+		"description": "Continuando com as instruções que puderam ser carregadas. Fontes afetadas:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,11 @@
 		"title": "Zoo Code {{version}} lançado",
 		"support": "Apoie o Zoo Code nos dando uma estrela no <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novidades do Zoo Code v3.98.0",
-			"highlight0": "🎟️ Experimente a próxima assinatura do Zoo Pass. 2 semanas de acesso gratuito; vagas limitadas",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Títulos automáticos de tarefas e controle mais preciso de modelos: Gere títulos para novas tarefas raiz automaticamente e experimente a configuração experimental de esforço de raciocínio dinâmico.",
-			"highlight2": "🔌 Suporte ampliado a modelos e provedores: Use GPT-6.1 Terra e obtenha a lista mais recente de modelos do Friendli.",
-			"highlight3": "🛡️ Chats e edições mais seguros e responsivos: Cancele solicitações do OpenAI Native e do Requesty corretamente, proteja diffs fora do workspace contra aprovação automática acidental, alterne os idiomas da interface de forma consistente e evite recuperações ambíguas de backups JSON."
+			"heading": "Novidades do Zoo Code v3.102.0",
+			"highlight0": "🤖 Novos modelos: Use GPT-6.3 Astra nos provedores OpenAI e OpenAI - ChatGPT Plus/Pro (Codex). Adicionado o MiniMax M4 com janela de contexto de 1M. Adicionado o Claude Fable 5.2 no provedor Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Escolha o shell que o Inline Terminal usa em Configurações → Features → Terminal. Um valor vazio volta para o shell padrão do VS Code.",
+			"highlight2": "🧰 Ferramentas MCP: O Zoo Code classifica as ferramentas MCP conforme a tarefa atual e envia apenas as melhores correspondências quando um servidor expõe muitas ferramentas. As seleções classificadas persistem entre os turnos."
 		}
 	},
 	"costs": {
@@ -476,16 +479,8 @@
 			"confirm": "Excluir"
 		}
 	},
-	"tooManyTools": {
-		"title": "Muitas ferramentas habilitadas",
-		"toolsPart_one": "{{count}} ferramenta",
-		"toolsPart_many": "{{count}} ferramentas",
-		"toolsPart_other": "{{count}} ferramentas",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_many": "{{count}} servidores MCP",
-		"serversPart_other": "{{count}} servidores MCP",
-		"messageTemplate": "Você tem {{tools}} habilitadas via {{servers}}. Um número tão alto pode confundir o modelo e levar a erros. Tente mantê-lo abaixo de {{threshold}}.",
-		"openMcpSettings": "Abrir Configurações MCP"
+	"dynamicToolsStatus": {
+		"summary": "Ferramentas MCP anexadas neste turno: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Ferramenta desativada ignorada",

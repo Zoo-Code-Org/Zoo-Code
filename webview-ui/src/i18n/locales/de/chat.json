@@ -301,6 +301,10 @@
 		"thinking": "Denke nach",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Einige Anweisungen konnten nicht erneut geladen werden",
+		"description": "Es geht mit den Anweisungen weiter, die geladen werden konnten. Betroffene Quellen:"
+	},
 	"contextManagement": {
 		"tokens": "Tokens",
 		"condensation": {
@@ -328,12 +332,11 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Was ist neu in Zoo Code v3.98.0",
-			"highlight0": "🎟️ Teste das kommende Zoo Pass-Abonnement. 2 Wochen kostenloser Zugang; begrenzte Plätze",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Automatische Aufgabentitel und feinere Modellsteuerung: Erstelle Titel für neue Root-Aufgaben automatisch und probiere die experimentelle Einstellung für dynamischen Reasoning-Aufwand aus.",
-			"highlight2": "🔌 Erweiterte Modell- und Anbieterunterstützung: Nutze GPT-6.1 Terra und rufe die aktuelle Friendli-Modellliste ab.",
-			"highlight3": "🛡️ Sicherere, reaktionsschnellere Chats und Bearbeitungen: Breche OpenAI-Native- und Requesty-Anfragen sauber ab, schütze Diffs außerhalb des Workspace vor versehentlicher Auto-Genehmigung, wechsle UI-Sprachen konsistent und vermeide mehrdeutige JSON-Backup-Wiederherstellungen."
+			"heading": "Neu in Zoo Code v3.102.0",
+			"highlight0": "🤖 Neue Modelle: Nutze GPT-6.3 Astra bei den OpenAI- und OpenAI - ChatGPT Plus/Pro (Codex)-Anbietern. MiniMax M4 ist mit einem 1M-Kontextfenster neu. Claude Fable 5.2 ist neu beim Anthropic-Anbieter.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Wähle die Shell, die das Inline Terminal nutzt, unter Einstellungen → Features → Terminal. Ein leerer Wert fällt auf die von VS Code gemeldete Standard-Shell zurück.",
+			"highlight2": "🧰 MCP-Tools: Zoo Code ordnet MCP-Tools anhand der aktuellen Aufgabe. Sendet ein Server viele Tools, gehen nur die besten Treffer hinaus. Die geordneten Auswahlen bleiben über mehrere Turns bestehen."
 		}
 	},
 	"costs": {
@@ -471,14 +474,8 @@
 			"confirm": "Löschen"
 		}
 	},
-	"tooManyTools": {
-		"title": "Zu viele Tools aktiviert",
-		"toolsPart_one": "{{count}} Tool",
-		"toolsPart_other": "{{count}} Tools",
-		"serversPart_one": "{{count}} MCP-Server",
-		"serversPart_other": "{{count}} MCP-Server",
-		"messageTemplate": "Du hast {{tools}} über {{servers}} aktiviert. Eine so hohe Anzahl kann das Modell verwirren und zu Fehlern führen. Versuche, es unter {{threshold}} zu halten.",
-		"openMcpSettings": "MCP-Einstellungen öffnen"
+	"dynamicToolsStatus": {
+		"summary": "In diesem Schritt angehängte MCP-Tools: {{attached}} von {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Deaktiviertes Tool ignoriert",

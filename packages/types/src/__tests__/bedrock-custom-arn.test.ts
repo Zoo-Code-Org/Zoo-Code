@@ -1,7 +1,11 @@
 import {
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
+	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
+	bedrockDefaultModelId,
+	getBedrockInferenceModelId,
 	isBedrockFoundationModelArn,
 	resolveBedrockCustomArnBaseModelId,
+	resolveBedrockRequestModelId,
 } from "../providers/bedrock.js"
 
 const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
@@ -86,6 +90,19 @@ describe("resolveBedrockCustomArnBaseModelId", () => {
 		expect(resolveBedrockCustomArnBaseModelId(undefined, undefined)).toBeUndefined()
 	})
 
+	it("ignores spaces around the ARN", () => {
+		const foundationArn = " arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0 "
+		expect(resolveBedrockCustomArnBaseModelId(foundationArn, "anthropic.claude-opus-5-5")).toBe(
+			"anthropic.claude-3-5-sonnet-20241022-v2:0",
+		)
+		expect(
+			resolveBedrockCustomArnBaseModelId(
+				"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-8 ",
+				undefined,
+			),
+		).toBe("anthropic.claude-opus-4-8")
+	})
+
 	it("does not confuse models whose IDs share a suffix", () => {
 		expect(
 			resolveBedrockCustomArnBaseModelId(
@@ -104,6 +121,9 @@ describe("isBedrockFoundationModelArn", () => {
 		expect(
 			isBedrockFoundationModelArn("arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-v2"),
 		).toBe(true)
+		expect(isBedrockFoundationModelArn(" arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-v2 ")).toBe(
+			true,
+		)
 	})
 
 	it("rejects other ARN types and missing values", () => {
@@ -115,5 +135,152 @@ describe("isBedrockFoundationModelArn", () => {
 		).toBe(false)
 		expect(isBedrockFoundationModelArn(undefined)).toBe(false)
 		expect(isBedrockFoundationModelArn("")).toBe(false)
+	})
+})
+
+describe("getBedrockInferenceModelId", () => {
+	const globalModel = BEDROCK_GLOBAL_INFERENCE_MODEL_IDS[0]
+	const regionalOnlyModel = "amazon.titan-text-express-v1"
+
+	it.each([
+		[
+			"strips an existing regional prefix",
+			"us.anthropic.claude-opus-4-8",
+			"eu-west-1",
+			false,
+			false,
+			"anthropic.claude-opus-4-8",
+		],
+		["strips an existing global prefix", `global.${globalModel}`, undefined, false, false, globalModel],
+		[
+			"uses the global profile for a supported model",
+			globalModel,
+			"us-east-1",
+			true,
+			true,
+			`global.${globalModel}`,
+		],
+		[
+			"falls back to the regional profile for a model without a global profile",
+			regionalOnlyModel,
+			"us-east-1",
+			true,
+			true,
+			`us.${regionalOnlyModel}`,
+		],
+		[
+			"maps a region to its geography prefix",
+			regionalOnlyModel,
+			"eu-west-1",
+			true,
+			false,
+			`eu.${regionalOnlyModel}`,
+		],
+		[
+			"strips the GovCloud prefix, so the routing options decide",
+			`us-gov.${regionalOnlyModel}`,
+			"us-gov-west-1",
+			false,
+			false,
+			regionalOnlyModel,
+		],
+		[
+			"replaces the old GovCloud prefix with the AWS prefix",
+			`ug.${regionalOnlyModel}`,
+			"us-gov-west-1",
+			true,
+			false,
+			`us-gov.${regionalOnlyModel}`,
+		],
+		[
+			// The routing text says only that Zoo Code adds no prefix, because AWS still routes an unknown profile prefix.
+			"sends a profile prefix that Zoo Code does not know unchanged",
+			"in.openai.gpt-5.6-terra",
+			"ap-south-1",
+			false,
+			false,
+			"in.openai.gpt-5.6-terra",
+		],
+		["keeps the model ID when no region is given", regionalOnlyModel, undefined, true, false, regionalOnlyModel],
+		[
+			"keeps the model ID for an unmapped region",
+			regionalOnlyModel,
+			"me-central-1",
+			true,
+			false,
+			regionalOnlyModel,
+		],
+		[
+			"keeps the model ID when cross-region is off",
+			regionalOnlyModel,
+			"us-east-1",
+			false,
+			false,
+			regionalOnlyModel,
+		],
+	] as const)("%s", (_name, modelId, region, crossRegion, global, expected) => {
+		expect(getBedrockInferenceModelId(modelId, region, crossRegion, global)).toBe(expected)
+	})
+})
+
+describe("resolveBedrockRequestModelId", () => {
+	const ergo = "amazon.ergo-1.0"
+	const profileArn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.anthropic.claude-opus-4-8"
+	const ergoProfileArn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.${ergo}`
+
+	it.each([
+		["an empty custom ARN", { apiModelId: "custom-arn", awsCustomArn: "  " }, undefined],
+		[
+			"an empty custom ARN with a stale Ergo base model",
+			{ apiModelId: "custom-arn", awsCustomArn: " ", awsCustomArnBaseModelId: ergo },
+			undefined,
+		],
+		[
+			"an Ergo route that Europe cannot use",
+			{ apiModelId: ergo, awsRegion: "eu-west-3", awsUseCrossRegionInference: true },
+			undefined,
+		],
+		[
+			"a valid Ergo route",
+			{ apiModelId: ergo, awsRegion: "eu-west-3", awsUseGlobalInference: true },
+			`global.${ergo}`,
+		],
+		[
+			"an Ergo foundation-model ARN with routing",
+			{
+				apiModelId: "custom-arn",
+				awsCustomArn: `arn:aws:bedrock:us-east-1::foundation-model/${ergo}`,
+				awsUseCrossRegionInference: true,
+			},
+			`us.${ergo}`,
+		],
+		[
+			"a foundation-model ARN, which ignores the routing options",
+			{
+				apiModelId: "custom-arn",
+				awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/meta.llama3-3-70b-instruct-v1:0",
+				awsRegion: "eu-west-3",
+				awsUseCrossRegionInference: true,
+			},
+			"meta.llama3-3-70b-instruct-v1:0",
+		],
+		[
+			"an inference-profile ARN",
+			{ apiModelId: "custom-arn", awsCustomArn: ` ${profileArn} `, awsUseGlobalInference: true },
+			profileArn,
+		],
+		[
+			"an Ergo inference-profile ARN with spaces",
+			{ apiModelId: "custom-arn", awsCustomArn: ` ${ergoProfileArn} `, awsCustomArnBaseModelId: ergo },
+			ergoProfileArn,
+		],
+		[
+			"a bundled model with geographic routing",
+			{ apiModelId: "anthropic.claude-opus-4-8", awsRegion: "eu-west-3", awsUseCrossRegionInference: true },
+			"eu.anthropic.claude-opus-4-8",
+		],
+		["no selected model", { awsRegion: "eu-west-3" }, bedrockDefaultModelId],
+	] as const)("resolves %s", (_name, options, expected) => {
+		expect(resolveBedrockRequestModelId(options)).toBe(expected)
 	})
 })

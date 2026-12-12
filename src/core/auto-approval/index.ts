@@ -12,11 +12,28 @@ import type { DcgDecision } from "../../services/destructive-command-guard/runne
 import { realpath } from "fs/promises"
 import path from "path"
 
+import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
+
+import { parseCommand } from "../../shared/parse-command"
 
 import { isWriteToolAction, isReadOnlyToolAction } from "./tools"
 import { isMcpToolAlwaysAllowed } from "./mcp"
-import { containsDangerousSubstitution, getCommandDecisionDetailed } from "./commands"
+import {
+	type CommandDecisionDetail,
+	containsDangerousSubstitution,
+	findLongestPrefixMatch,
+	getCommandDecisionDetailed,
+} from "./commands"
+import {
+	type EffectiveCommandLists,
+	commandListFolderForResource,
+	getEffectiveCommandDecision,
+	readCommandListScopes,
+	readLiveGlobalCommandList,
+	resolveEffectiveCommandLists,
+	workspaceCommandListsEnabled,
+} from "./commandScope"
 import { isFileMatchedByPatterns } from "./filePatterns"
 import { type AutoDenyDetail } from "./autoDenyReason"
 
@@ -42,6 +59,8 @@ export type AutoApprovalStateOptions =
 	| "mcpServers" // For `alwaysAllowMcp`.
 	| "allowedCommands" // For `alwaysAllowExecute`.
 	| "deniedCommands"
+	| "globalAllowedCommands" // Raw global layer feeding the per-folder command-list composition.
+	| "globalDeniedCommands"
 	| "destructiveCommandGuardEnabled"
 	| "alwaysDenyUnapprovedCommands" // For `alwaysAllowExecute` (blanket auto-deny).
 
@@ -68,12 +87,54 @@ function namedFiles(tool: ClineSayTool): { paths: string[]; hasUnnamedFiles: boo
 }
 
 /**
- * Whether every file named by a tool action is covered by `matchFun`.
+ * The tool's file targets, if they account for every file its message names.
  *
- * Returns `false` for an action naming no file at all, since patterns can only
- * grant access to files they name, and for one that carries unnamed files.
+ * Targets replace the display paths for every decision, so they must be
+ * complete: one valid, absolute target per named file, and no unnamed files.
+ * Returns `undefined` otherwise, and the caller must ask the user, since an
+ * incomplete list could leave a touched file unchecked.
  */
-function areAllNamedFilesMatched(tool: ClineSayTool, matchFun: (filePath: string) => boolean): boolean {
+function validFileTargets(
+	tool: ClineSayTool,
+	fileTargets: readonly ApprovalFileTarget[],
+): readonly ApprovalFileTarget[] | undefined {
+	const { paths, hasUnnamedFiles } = namedFiles(tool)
+
+	if (hasUnnamedFiles || !fileTargets.length || fileTargets.length !== paths.length) {
+		return undefined
+	}
+
+	// Read the platform per call, as the pattern matcher does.
+	const nativePath = process.platform === "win32" ? path.win32 : path.posix
+	const isValid = fileTargets.every(
+		(target) =>
+			typeof target === "object" &&
+			target !== null &&
+			typeof target.absolutePath === "string" &&
+			nativePath.isAbsolute(target.absolutePath) &&
+			typeof target.isOutsideWorkspace === "boolean",
+	)
+
+	return isValid ? fileTargets : undefined
+}
+
+/**
+ * Whether every file of a tool action is covered by `matchFun`.
+ *
+ * Matches the tool's file targets when it supplied them, and otherwise the
+ * display paths its message names. Returns `false` for an action naming no file
+ * at all, since patterns can only grant access to files they name, and for one
+ * that carries unnamed files.
+ */
+function areAllFilesMatched(
+	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
+	matchFun: (filePath: string) => boolean,
+): boolean {
+	if (targets) {
+		return targets.every((target) => matchFun(target.absolutePath))
+	}
+
 	const { paths, hasUnnamedFiles } = namedFiles(tool)
 
 	if (hasUnnamedFiles) {
@@ -102,26 +163,6 @@ async function resolveCanonicalWorkspaceRoot(cwd: string | undefined): Promise<s
 	}
 }
 
-function hasConflictingReadPaths(tool: ClineSayTool, cwd: string | undefined): boolean {
-	if (process.platform === "win32") return false
-
-	// Complete read messages already carry the native target in content. On POSIX,
-	// display formatting can change literal backslashes into directory separators.
-	// Keep baseline lexical matching when those spellings disagree; do not expand
-	// permissions through a canonical root using a lossy display path.
-	const files = [tool, ...(tool.batchFiles ?? [])]
-	const hasConflictingPaths = files.some(({ path: displayPath, content }) => {
-		if (typeof displayPath !== "string" || typeof content !== "string") return false
-
-		const resolvedDisplayPath = path.resolve(cwd ?? "", displayPath)
-		const resolvedNativePath = path.resolve(cwd ?? "", content)
-
-		return resolvedDisplayPath !== resolvedNativePath
-	})
-
-	return hasConflictingPaths
-}
-
 /**
  * Whether a read-only tool action is fully covered by the read allowlist patterns.
  *
@@ -142,6 +183,7 @@ function hasConflictingReadPaths(tool: ClineSayTool, cwd: string | undefined): b
  */
 async function isReadAllowedByPatterns(
 	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedReadFiles" | "allowedWriteFiles">,
 ): Promise<boolean> {
@@ -149,11 +191,14 @@ async function isReadAllowedByPatterns(
 		return false
 	}
 
-	// Task-local root only. Unknown roots keep lexical matching; never resolve
-	// individual file aliases here, since those can point outside the workspace.
-	const canonicalCwd = hasConflictingReadPaths(tool, cwd) ? undefined : await resolveCanonicalWorkspaceRoot(cwd)
-	return areAllNamedFilesMatched(
+	// Task-local root only, and only for native targets: a display path can name
+	// a different file than the one read, so it never gains the canonical root's
+	// reach. Never resolve individual file aliases here, since those can point
+	// outside the workspace.
+	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
+	return areAllFilesMatched(
 		tool,
+		targets,
 		(filePath) =>
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
@@ -168,12 +213,65 @@ async function isReadAllowedByPatterns(
  */
 function isWriteAllowedByPatterns(
 	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedWriteFiles">,
 ): boolean {
-	return areAllNamedFilesMatched(tool, (filePath) =>
+	return areAllFilesMatched(tool, targets, (filePath) =>
 		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
 	)
+}
+
+/**
+ * Chain aggregation, as in `getCommandDecisionDetailed`. Any denial denies. A
+ * dangerous substitution prompts. Approval needs every sub-command approved.
+ * The one difference is that each sub-command goes through
+ * `getEffectiveCommandDecision`. A flat merged pair cannot express the
+ * global-decides precedence. A workspace wildcard deny ties a global prefix
+ * allow in the longest-prefix comparison. A tie-break is not an option here.
+ * Whichever layer a tie-break favoured would drop the other layer's verdicts
+ * elsewhere. These rules mirror the flat path. Parsing, sanitization, and
+ * reporting therefore cannot drift.
+ */
+function getLayerScopedCommandDecisionDetailed(
+	command: string,
+	effective: EffectiveCommandLists,
+): CommandDecisionDetail {
+	if (!command?.trim()) {
+		return { decision: "auto_approve" }
+	}
+
+	const { commands: subCommands, parseError } = parseCommand(command)
+	if (parseError !== null) {
+		return { decision: "malformed_command", offendingCommand: command, parseError: parseError.message }
+	}
+
+	const sanitizedCommands = subCommands.map((cmd) => cmd.replace(/\d*>&\d*/, "").trim())
+
+	const decisions = sanitizedCommands.map((cmd) => getEffectiveCommandDecision(cmd, effective))
+
+	const denyIndex = decisions.indexOf("auto_deny")
+	if (denyIndex !== -1) {
+		const offendingCommand = sanitizedCommands[denyIndex]
+		const lowerMatch = findLongestPrefixMatch(offendingCommand, effective.denied)
+		// Prefer the user-typed casing; fall back to the case-insensitive match.
+		const matchedPattern =
+			effective.denied.find((pattern) => pattern.toLowerCase() === lowerMatch) ?? lowerMatch ?? undefined
+
+		return { decision: "auto_deny", offendingCommand, matchedPattern }
+	}
+
+	if (containsDangerousSubstitution(command)) {
+		return { decision: "ask_user" }
+	}
+
+	if (decisions.every((decision) => decision === "auto_approve")) {
+		return { decision: "auto_approve" }
+	}
+
+	const askIndex = decisions.indexOf("ask_user")
+
+	return { decision: "ask_user", offendingCommand: askIndex !== -1 ? sanitizedCommands[askIndex] : undefined }
 }
 
 export type CheckAutoApprovalResult =
@@ -202,19 +300,18 @@ export async function checkAutoApproval({
 	text,
 	isProtected,
 	dcgDecision,
+	fileTargets,
 }: {
 	state?: Pick<ExtensionState, AutoApprovalState | AutoApprovalStateOptions>
 	/**
-	 * Workspace root the allowlist patterns and the checked path are resolved
-	 * against.
-	 *
-	 * Must be the `cwd` of the task this ask belongs to, which is the root the
-	 * path in `text` was made relative to. It is not read from `state`, because
-	 * the provider's `cwd` follows the window (the focused editor in a multi-root
-	 * workspace, or a `refreshWorkspace()` while the task runs) and a resumed or
-	 * child task can run against another root entirely. Resolving against the
-	 * wrong one would let a pattern written for one workspace approve a write
-	 * landing in another.
+	 * Workspace root that the allowlist patterns and the checked path resolve
+	 * against. For a non-command ask this is the task's `cwd`. For a command ask it
+	 * is the command's own working directory, when the caller forwards
+	 * `commandCwd`. It is not the provider's `state.cwd`, which follows the window,
+	 * so a resumed or child task could be judged by another root's patterns.
+	 * Read approval of a tool's file targets also awaits `realpath` on this root, as
+	 * `canonicalCwd`, and matches both spellings. A pattern written against either
+	 * spelling then still matches. An unresolvable root adds no second spelling.
 	 */
 	cwd?: string
 	ask: ClineAsk
@@ -228,6 +325,8 @@ export async function checkAutoApproval({
 	 * error before this check, so a verdict here is authoritative.
 	 */
 	dcgDecision?: DcgDecision
+	/** See `AutoApprovalContext.fileTargets`. */
+	fileTargets?: readonly ApprovalFileTarget[]
 }): Promise<CheckAutoApprovalResult> {
 	if (isNonBlockingAsk(ask)) {
 		return { decision: "approve" }
@@ -342,11 +441,42 @@ export async function checkAutoApproval({
 				return { decision: "approve" }
 			}
 
-			const { decision, offendingCommand, matchedPattern, parseError } = getCommandDecisionDetailed(
-				text,
-				state.allowedCommands || [],
-				state.deniedCommands || [],
-			)
+			// The pair on `state` follows the window's first folder, so enforcement
+			// re-judges a command in another folder from the raw global layers at that
+			// folder. A `cwd` outside every workspace root gets no folder layer, which
+			// fails closed: no folder's allow list may approve it. A blank `cwd` keeps the
+			// first-folder configuration. Without raw layers the state carries only the
+			// pre-composed pair.
+			const commandFolder = commandListFolderForResource(cwd)
+			const cwdNamesNoFolder = Boolean(cwd) && commandFolder === undefined
+			const effectiveLists =
+				state.globalAllowedCommands !== undefined && state.globalDeniedCommands !== undefined
+					? resolveEffectiveCommandLists(
+							readCommandListScopes(
+								"allowedCommands",
+								readLiveGlobalCommandList(
+									"allowedCommands",
+									state.globalAllowedCommands,
+									commandFolder,
+								),
+								undefined,
+								commandFolder,
+							),
+							readCommandListScopes(
+								"deniedCommands",
+								readLiveGlobalCommandList("deniedCommands", state.globalDeniedCommands, commandFolder),
+								undefined,
+								commandFolder,
+							),
+							workspaceCommandListsEnabled() && !cwdNamesNoFolder,
+						)
+					: { allowed: state.allowedCommands || [], denied: state.deniedCommands || [] }
+
+			// Layered composition takes the per-layer split. The fallback pair keeps the flat matcher.
+			const { decision, offendingCommand, matchedPattern, parseError } =
+				"globalAllow" in effectiveLists
+					? getLayerScopedCommandDecisionDetailed(text, effectiveLists)
+					: getCommandDecisionDetailed(text, effectiveLists.allowed, effectiveLists.denied)
 
 			if (decision === "auto_approve") {
 				return { decision: "approve" }
@@ -423,14 +553,22 @@ export async function checkAutoApproval({
 			return state.alwaysAllowSubtasks === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
-		const isOutsideWorkspace = !!tool.isOutsideWorkspace
+		const targets = fileTargets === undefined ? undefined : validFileTargets(tool, fileTargets)
+
+		if (fileTargets !== undefined && !targets) {
+			return { decision: "ask" }
+		}
+
+		const isOutsideWorkspace = targets
+			? targets.some((target) => target.isOutsideWorkspace)
+			: !!tool.isOutsideWorkspace
 
 		if (isReadOnlyToolAction(tool)) {
 			// A file listed in `allowedReadFiles` may be read without the blanket
 			// `alwaysAllowReadOnly` permission. Such a pattern names its
 			// location, including outside the workspace, so it also stands in for
 			// `alwaysAllowReadOnlyOutsideWorkspace`.
-			const isAllowedReadFile = await isReadAllowedByPatterns(tool, cwd, state)
+			const isAllowedReadFile = await isReadAllowedByPatterns(tool, targets, cwd, state)
 
 			const isReadAllowed =
 				isAllowedReadFile ||
@@ -449,7 +587,7 @@ export async function checkAutoApproval({
 			// It deliberately does not stand in for `alwaysAllowWriteProtected`:
 			// a broad pattern such as `*.md` would otherwise silently cover
 			// protected files like `AGENTS.md`.
-			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, cwd, state)
+			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, targets, cwd, state)
 
 			const isWriteAllowed =
 				isAllowedWriteFile ||

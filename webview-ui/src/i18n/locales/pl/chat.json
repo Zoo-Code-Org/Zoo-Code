@@ -305,6 +305,10 @@
 		"thinking": "Myślenie",
 		"seconds": "{{count}} s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Nie udało się ponownie wczytać niektórych instrukcji",
+		"description": "Kontynuujemy z instrukcjami, które udało się wczytać. Źródła, których dotyczy problem:"
+	},
 	"contextManagement": {
 		"tokens": "tokeny",
 		"condensation": {
@@ -334,12 +338,11 @@
 		"title": "Zoo Code {{version}} wydany",
 		"support": "Wesprzyj Zoo Code, dając nam gwiazdkę na <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Co nowego w Zoo Code v3.98.0",
-			"highlight0": "🎟️ Wypróbuj nadchodzącą subskrypcję Zoo Pass. 2 tygodnie bezpłatnego dostępu; ograniczona liczba miejsc",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Automatyczne tytuły zadań i dokładniejsza kontrola modeli: Automatycznie generuj tytuły nowych zadań głównych i wypróbuj eksperymentalne ustawienie dynamicznego nakładu myślenia.",
-			"highlight2": "🔌 Szersza obsługa modeli i dostawców: Korzystaj z GPT-6.1 Terra i pobieraj najnowszą listę modeli Friendli.",
-			"highlight3": "🛡️ Bezpieczniejsze i bardziej responsywne czaty oraz edycje: Poprawnie anuluj żądania OpenAI Native i Requesty, chroń diffy poza obszarem roboczym przed przypadkową automatyczną akceptacją, spójnie zmieniaj język interfejsu i unikaj niejednoznacznego przywracania kopii zapasowych JSON."
+			"heading": "Nowości w Zoo Code v3.102.0",
+			"highlight0": "🤖 Nowe modele: Korzystaj z GPT-6.3 Astra u dostawców OpenAI i OpenAI - ChatGPT Plus/Pro (Codex). Dodano MiniMax M4 z oknem kontekstu 1M. Dodano Claude Fable 5.2 u dostawcy Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Wybierz powłokę, której używa Inline Terminal, w Ustawienia → Features → Terminal. Pusta wartość powraca do domyślnej powłoki zgłaszanej przez VS Code.",
+			"highlight2": "🧰 Narzędzia MCP: Zoo Code porządkuje narzędzia MCP według bieżącego zadania i wysyła tylko najlepsze dopasowania, gdy serwer udostępnia wiele narzędzi. Uporządkowane selekcje pozostają między turami."
 		}
 	},
 	"costs": {
@@ -481,18 +484,8 @@
 			"confirm": "Usuń"
 		}
 	},
-	"tooManyTools": {
-		"title": "Włączono zbyt wiele narzędzi",
-		"toolsPart_one": "{{count}} narzędzie",
-		"toolsPart_few": "{{count}} narzędzia",
-		"toolsPart_many": "{{count}} narzędzi",
-		"toolsPart_other": "{{count}} narzędzia",
-		"serversPart_one": "{{count}} serwer MCP",
-		"serversPart_few": "{{count}} serwery MCP",
-		"serversPart_many": "{{count}} serwerów MCP",
-		"serversPart_other": "{{count}} serwera MCP",
-		"messageTemplate": "Masz {{tools}} włączonych przez {{servers}}. Taka duża liczba może zamieszać model i prowadzić do błędów. Staraj się, aby była poniżej {{threshold}}.",
-		"openMcpSettings": "Otwórz ustawienia MCP"
+	"dynamicToolsStatus": {
+		"summary": "Narzędzia MCP dołączone w tej turze: {{attached}} z {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Zignorowano wyłączane narzędzie",

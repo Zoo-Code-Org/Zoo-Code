@@ -112,6 +112,23 @@ describe("MiniMaxHandler", () => {
 			expect(model.info.cacheReadsPrice).toBe(0.06)
 		})
 
+		it("should return MiniMax-M4 model with correct configuration", () => {
+			const testModelId: MinimaxModelId = "MiniMax-M4"
+			const handlerWithModel = new MiniMaxHandler({
+				apiModelId: testModelId,
+				minimaxApiKey: "test-api-key",
+			})
+			const model = handlerWithModel.getModel()
+			expect(model.id).toBe(testModelId)
+			expect(model.info).toEqual(minimaxModels[testModelId])
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.maxTokens).toBe(16_384)
+			expect(model.info.supportsImages).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.cacheWritesPrice).toBe(0.8)
+			expect(model.info.cacheReadsPrice).toBe(0.05)
+		})
+
 		it("should return MiniMax-M2.5 model with correct configuration", () => {
 			const testModelId: MinimaxModelId = "MiniMax-M2.5"
 			const handlerWithModel = new MiniMaxHandler({
@@ -220,6 +237,98 @@ describe("MiniMaxHandler", () => {
 			const handlerDefault = new MiniMaxHandler({ minimaxApiKey: "test-minimax-api-key" })
 			const model = handlerDefault.getModel()
 			expect(model.id).toBe("MiniMax-M3")
+		})
+	})
+
+	describe("MiniMax-M4", () => {
+		beforeEach(() => {
+			handler = new MiniMaxHandler({
+				apiModelId: "MiniMax-M4",
+				minimaxApiKey: "test-api-key",
+			})
+		})
+
+		it("should send MiniMax-M4 request parameters", async () => {
+			mockCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+
+			const messageGenerator = handler.createMessage("system prompt", [{ role: "user", content: "Test message" }])
+			await messageGenerator.next()
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					model: "MiniMax-M4",
+					max_tokens: 16_384,
+					temperature: 1,
+					system: expect.any(Array),
+					messages: expect.any(Array),
+					stream: true,
+				}),
+				undefined,
+			)
+		})
+
+		it("should stream tool calls for MiniMax-M4", async () => {
+			mockCreate.mockResolvedValueOnce(
+				asyncStreamFrom([
+					{
+						type: "content_block_start",
+						index: 0,
+						content_block: { type: "tool_use", id: "tool-m4", name: "get_weather", input: {} },
+					},
+					{
+						type: "content_block_delta",
+						index: 0,
+						delta: { type: "input_json_delta", partial_json: '{"city": "London"}' },
+					},
+					{ type: "content_block_stop", index: 0 },
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([
+				{ type: "tool_call_partial", index: 0, id: "tool-m4", name: "get_weather", arguments: undefined },
+				{
+					type: "tool_call_partial",
+					index: 0,
+					id: undefined,
+					name: undefined,
+					arguments: '{"city": "London"}',
+				},
+			])
+		})
+
+		it("should account usage with MiniMax-M4 pricing", async () => {
+			mockCreate.mockResolvedValueOnce(
+				asyncStreamFrom([
+					{
+						type: "message_start",
+						message: {
+							usage: {
+								input_tokens: 10,
+								output_tokens: 5,
+								cache_creation_input_tokens: 8,
+								cache_read_input_tokens: 4,
+							},
+						},
+					},
+					{
+						type: "message_delta",
+						delta: { type: "stop_reason", stop_reason: "end_turn" },
+						usage: { output_tokens: 20 },
+					},
+					{ type: "message_stop" },
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			const usageChunks = chunks.filter(
+				(chunk): chunk is ApiStreamUsageChunk => chunk.type === "usage" && chunk.totalCost !== undefined,
+			)
+			expect(usageChunks).toHaveLength(1)
+
+			expect(usageChunks[0]?.totalCost).toBeCloseTo(7.66e-5, 10)
 		})
 	})
 
@@ -512,6 +621,91 @@ describe("MiniMaxHandler", () => {
 			expect(firstChunk.value).toEqual({ type: "reasoning", text: thinkingContent })
 		})
 
+		it("captures thinking signatures for the next tool-loop request", async () => {
+			mockCreate.mockResolvedValueOnce(
+				asyncStreamFrom([
+					{
+						type: "content_block_delta",
+						index: 0,
+						delta: { type: "thinking_delta", thinking: "Inspect the file." },
+					},
+					{
+						type: "content_block_delta",
+						index: 0,
+						delta: { type: "signature_delta", signature: "signed-reasoning" },
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "reasoning", text: "Inspect the file." }])
+			expect(handler.getThoughtSignature()).toBe("signed-reasoning")
+		})
+
+		it("clears stale thinking signatures before the next request", async () => {
+			mockCreate
+				.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "content_block_delta",
+							index: 0,
+							delta: { type: "signature_delta", signature: "signed-reasoning" },
+						},
+					]),
+				)
+				.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "content_block_delta",
+							index: 0,
+							delta: { type: "thinking_delta", thinking: "Continue without a signature." },
+						},
+					]),
+				)
+
+			await collectStream(handler.createMessage("system prompt", []))
+			expect(handler.getThoughtSignature()).toBe("signed-reasoning")
+
+			// Check the signature while the second request is still streaming, not only after it ends.
+			const secondStream = handler.createMessage("system prompt", [])
+			const firstChunk = await secondStream.next()
+			expect(firstChunk.value).toEqual({ type: "reasoning", text: "Continue without a signature." })
+			expect(handler.getThoughtSignature()).toBeUndefined()
+
+			await collectStream(secondStream)
+			expect(handler.getThoughtSignature()).toBeUndefined()
+		})
+
+		it("filters legacy reasoning blocks while preserving signed thinking blocks", async () => {
+			mockCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+			// The Anthropic SDK does not model Zoo Code's legacy internal reasoning block,
+			// which can still be present in persisted conversation history.
+			const messages = [
+				{
+					role: "assistant",
+					content: [
+						{ type: "reasoning", text: "legacy unsigned reasoning", summary: [] },
+						{ type: "thinking", thinking: "signed reasoning", signature: "signature" },
+						{ type: "text", text: "I will inspect the file." },
+					],
+				},
+			] as unknown as Anthropic.Messages.MessageParam[]
+
+			await collectStream(handler.createMessage("system prompt", messages))
+
+			const request = mockCreate.mock.calls[0][0] as Anthropic.Messages.MessageCreateParams
+			expect(request.messages).toEqual([
+				{
+					role: "assistant",
+					content: [
+						{ type: "thinking", thinking: "signed reasoning", signature: "signature" },
+						{ type: "text", text: "I will inspect the file." },
+					],
+				},
+			])
+		})
+
 		it("should handle tool calls in stream", async () => {
 			mockCreate.mockResolvedValueOnce(
 				asyncStreamFrom([
@@ -711,6 +905,23 @@ describe("MiniMaxHandler", () => {
 			expect(model.outputPrice).toBe(1.2)
 			expect(model.cacheWritesPrice).toBe(0.375)
 			expect(model.cacheReadsPrice).toBe(0.06)
+		})
+
+		it("should correctly configure MiniMax-M4 model properties", () => {
+			const model = minimaxModels["MiniMax-M4"]
+			expect(model).toMatchObject({
+				preserveReasoning: true,
+				includedTools: ["search_and_replace"],
+				excludedTools: ["apply_diff"],
+			})
+			expect(model.maxTokens).toBe(16_384)
+			expect(model.contextWindow).toBe(1_000_000)
+			expect(model.supportsImages).toBe(true)
+			expect(model.supportsPromptCache).toBe(true)
+			expect(model.inputPrice).toBe(0.8)
+			expect(model.outputPrice).toBe(3.1)
+			expect(model.cacheWritesPrice).toBe(0.8)
+			expect(model.cacheReadsPrice).toBe(0.05)
 		})
 
 		it("should correctly configure MiniMax-M2 model properties", () => {

@@ -208,6 +208,10 @@
 		},
 		"current": "目前"
 	},
+	"instructionRefresh": {
+		"warningHeader": "部分指令無法重新載入",
+		"description": "將使用已成功載入的指令繼續。受影響的來源："
+	},
 	"contextManagement": {
 		"tokens": "Token",
 		"condensation": {
@@ -347,12 +351,11 @@
 		"title": "Zoo Code {{version}} 已發布",
 		"support": "請在 <githubLink>GitHub</githubLink> 上為 Zoo Code 加星支持我們。",
 		"release": {
-			"heading": "Zoo Code v3.98.0 新功能",
-			"highlight0": "🎟️ 預覽即將推出的 Zoo Pass 訂閱。2 週免費使用；名額有限",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ 自動任務標題與更精細的模型控制: 自動為新的根任務產生標題，並嘗試實驗性的動態思考力度設定。",
-			"highlight2": "🔌 擴充的模型與供應商支援: 使用 GPT-6.1 Terra 並取得最新的 Friendli 模型清單。",
-			"highlight3": "🛡️ 更安全、回應更迅速的對話與編輯: 正常取消 OpenAI Native 和 Requesty 請求，防止工作區外的 diff 遭到意外自動核准，一致地切換介面語言，並避免有歧義的 JSON 備份復原。"
+			"heading": "Zoo Code v3.102.0 新功能",
+			"highlight0": "🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商現已支援 GPT-6.3 Astra。新增具備 1M 上下文視窗的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal：可在設定 → Features → Terminal 中選擇 Inline Terminal 使用的 Shell。留空則回退到 VS Code 的預設 Shell。",
+			"highlight2": "🧰 MCP 工具：Zoo Code 會根據目前任務對 MCP 工具進行排序，當伺服器暴露大量工具時只發送最符合的工具。排序後的選擇會在多輪之間保留。"
 		}
 	},
 	"reasoning": {
@@ -457,12 +460,8 @@
 			"confirm": "刪除"
 		}
 	},
-	"tooManyTools": {
-		"title": "啟用的工具過多",
-		"toolsPart_other": "{{count}} 個工具",
-		"serversPart_other": "{{count}} 個 MCP 伺服器",
-		"messageTemplate": "您已啟用 {{tools}}（透過 {{servers}}）。這麼多的工具可能會混淆模型並導致錯誤。請嘗試保持在 {{threshold}} 以下。",
-		"openMcpSettings": "開啟 MCP 設定"
+	"dynamicToolsStatus": {
+		"summary": "本回合附加的 MCP 工具：{{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "已忽略被停用的工具",

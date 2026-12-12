@@ -47,13 +47,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in v3.98.0
+## Nieuw in Zoo Code v3.102.0
 
-- 🎟️ Bekijk een voorbeeld van het komende Zoo Pass-abonnement. 2 weken gratis toegang; beperkte plaatsen
-  [https://www.zoocode.dev/pass](https://www.zoocode.dev/pass)
-- 🏷️ **Automatische taaktitels en fijnere modelregeling:** Genereer automatisch titels voor nieuwe root-taken en probeer de experimentele instelling voor dynamische denkinspanning.
-- 🔌 **Uitgebreidere ondersteuning voor modellen en providers:** Gebruik GPT-6.1 Terra en haal de nieuwste Friendli-modellenlijst op.
-- 🛡️ **Veiligere, responsievere chats en bewerkingen:** Annuleer OpenAI Native- en Requesty-verzoeken netjes, voorkom onbedoelde automatische goedkeuring van diffs buiten de workspace, schakel consistent tussen UI-talen en vermijd dubbelzinnig herstel van JSON-back-ups.
+- 🤖 Nieuwe modellen: Gebruik GPT-6.3 Astra bij de providers OpenAI en OpenAI - ChatGPT Plus/Pro (Codex). MiniMax M4 is nieuw met een contextvenster van 1M. Claude Fable 5.2 is nieuw bij de provider Anthropic.
+- 💻 Inline Terminal: Kies de shell die de Inline Terminal gebruikt in Instellingen → Features → Terminal. Een lege waarde valt terug op de standaardshell van VS Code.
+- 🧰 MCP-tools: Zoo Code rangschikt MCP-tools op basis van de huidige taak en stuurt alleen de beste matches mee wanneer een server veel tools aanbiedt. De rangschikte selecties blijven tussen beurten bestaan.
 
 ## Wat kan Zoo Code voor JOU doen?
 

@@ -1,3 +1,4 @@
+import { getMcpToolCatalog, resolveMcpToolFromCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { markToolRejected } from "../task/toolExecutionContext"
 import { DispatchState, transitionDispatch } from "../task/dispatchState"
 import { serializeError } from "serialize-error"
@@ -37,6 +38,7 @@ import { newTaskTool } from "../tools/NewTaskTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
+import { mcpLoadTool } from "../tools/McpLoadTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
 import { isValidToolName, validateToolUse } from "../tools/validateToolUse"
@@ -58,6 +60,10 @@ export function toTelemetryToolName(
 ): ToolName {
 	if (isCustomTool) {
 		return "custom_tool"
+	}
+
+	if (toolName === "mcp_load") {
+		return toolName
 	}
 
 	if (toolName.startsWith("mcp_")) {
@@ -323,6 +329,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// We need the original name to find the actual MCP connection
 			const mcpHub = cline.providerRef.deref()?.getMcpHub()
 			let resolvedServerName = mcpBlock.serverName
+			let resolvedToolName = mcpBlock.toolName
 			if (mcpHub) {
 				const originalName = mcpHub.findServerNameBySanitizedName(mcpBlock.serverName)
 				if (originalName) {
@@ -330,6 +337,27 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 			}
 
+			// Use the enabled, mode-scoped catalog that builds declarations. Canonical
+			// collisions keep the same first entry at declaration and dispatch.
+			if (mcpHub && mcpBlock.name.length === 64) {
+				const mode = await cline.getTaskMode()
+				const allowedServers = getModeBySlug(
+					mode ?? defaultModeSlug,
+					policySnapshot.customModes,
+				)?.allowedMcpServers
+				const catalog = getMcpToolCatalog(mcpHub, allowedServers)
+				const resolved = resolveMcpToolFromCatalog(catalog, mcpBlock.name)
+				if (resolved) {
+					resolvedServerName = resolved.serverName
+					resolvedToolName = resolved.tool.name
+				} else {
+					if (!mcpBlock.partial) {
+						pushToolResult(formatResponse.toolError("MCP tool is unavailable in the current catalog."))
+						cline.recordToolError("use_mcp_tool", "MCP tool is unavailable in the current catalog.")
+					}
+					break
+				}
+			}
 			// Execute the MCP tool using the same handler as use_mcp_tool
 			// Create a synthetic ToolUse block that the useMcpToolTool can handle
 			const syntheticToolUse: ToolUse<"use_mcp_tool"> = {
@@ -338,13 +366,13 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				name: "use_mcp_tool",
 				params: {
 					server_name: resolvedServerName,
-					tool_name: mcpBlock.toolName,
+					tool_name: resolvedToolName,
 					arguments: JSON.stringify(mcpBlock.arguments),
 				},
 				partial: mcpBlock.partial,
 				nativeArgs: {
 					server_name: resolvedServerName,
-					tool_name: mcpBlock.toolName,
+					tool_name: resolvedToolName,
 					arguments: mcpBlock.arguments,
 				},
 			}
@@ -419,7 +447,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					? undefined
 					: () => {
 							cline.recordToolUsage("use_mcp_tool")
-							TelemetryService.instance.captureToolUsage(cline.taskId, "use_mcp_tool")
 						},
 			})
 			break
@@ -506,6 +533,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return `[${block.name} for '${block.params.server_name}']`
 					case "access_mcp_resource":
 						return `[${block.name} for '${block.params.server_name}']`
+					case "mcp_load":
+						return `[${block.name} for '${block.params.query}']`
 					case "ask_followup_question":
 						return `[${block.name} for '${block.params.question}']`
 					case "attempt_completion":
@@ -802,10 +831,11 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 				// Validation passed: record exactly one attempt at this single
 				// central point. Individual tool handlers must not also record
-				// usage, or the attempt would be double-counted.
+				// usage, or the attempt would be double-counted. Usage reaches
+				// telemetry as a per-task toolsUsed breakdown on Task Completed
+				// (flushTelemetryInstallment), never as one event per tool call.
 				const recordName = toTelemetryToolName(block.name, isCustomTool, stateExperiments)
 				cline.recordToolUsage(recordName)
-				TelemetryService.instance.captureToolUsage(cline.taskId, recordName)
 
 				// Track legacy format usage for read_file tool (for migration monitoring).
 				// Model ids on telemetry events are non-policy labels: a live
@@ -1000,6 +1030,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "access_mcp_resource":
 					await accessMcpResourceTool.handle(cline, block as ToolUse<"access_mcp_resource">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "mcp_load":
+					await mcpLoadTool.handle(cline, block as ToolUse<"mcp_load">, {
 						askApproval,
 						handleError,
 						pushToolResult,

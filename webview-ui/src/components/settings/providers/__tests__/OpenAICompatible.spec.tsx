@@ -554,3 +554,147 @@ describe("OpenAICompatible Component - openAiStrictToolSchemas checkbox", () => 
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("openAiStrictToolSchemas", false)
 	})
 })
+
+describe("OpenAICompatible Component - openAiUseResponsesApi checkbox", () => {
+	const mockSetApiConfigurationField = vi.fn()
+	const mockOrganizationAllowList = {
+		allowAll: true,
+		providers: {},
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("renders the Responses API checkbox with its description", () => {
+		render(
+			<OpenAICompatible
+				apiConfiguration={{} as ProviderSettings}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				organizationAllowList={mockOrganizationAllowList}
+			/>,
+		)
+
+		expect(screen.getByText("settings:providers.openAiUseResponsesApi")).toBeInTheDocument()
+		expect(screen.getByText("settings:providers.openAiUseResponsesApiDescription")).toBeInTheDocument()
+	})
+
+	it("defaults to unchecked when openAiUseResponsesApi is unset", () => {
+		render(
+			<OpenAICompatible
+				apiConfiguration={{} as ProviderSettings}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				organizationAllowList={mockOrganizationAllowList}
+			/>,
+		)
+
+		const checkboxInput = screen.getByTestId("checkbox-input-settings:providers.openaiuseresponsesapi")
+		expect(checkboxInput).not.toBeChecked()
+	})
+
+	it("shows the checkbox as checked when openAiUseResponsesApi is true", () => {
+		render(
+			<OpenAICompatible
+				apiConfiguration={{ openAiUseResponsesApi: true } as ProviderSettings}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				organizationAllowList={mockOrganizationAllowList}
+			/>,
+		)
+
+		const checkboxInput = screen.getByTestId("checkbox-input-settings:providers.openaiuseresponsesapi")
+		expect(checkboxInput).toBeChecked()
+	})
+
+	it("calls setApiConfigurationField when toggled on", () => {
+		render(
+			<OpenAICompatible
+				apiConfiguration={{} as ProviderSettings}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				organizationAllowList={mockOrganizationAllowList}
+			/>,
+		)
+
+		const checkboxInput = screen.getByTestId("checkbox-input-settings:providers.openaiuseresponsesapi")
+		fireEvent.click(checkboxInput)
+
+		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("openAiUseResponsesApi", true)
+	})
+})
+
+describe("OpenAICompatible Component - context window field", () => {
+	const renderWithSavedContextWindow = (contextWindow: number) => {
+		const setField = vi.fn()
+		const Harness = () => {
+			const [config, setConfig] = React.useState<ProviderSettings>({
+				openAiCustomModelInfo: { contextWindow, supportsPromptCache: false },
+			})
+			return (
+				<OpenAICompatible
+					apiConfiguration={config}
+					setApiConfigurationField={(field, value) => {
+						setField(field, value)
+						setConfig((prev) => ({ ...prev, [field]: value }))
+					}}
+					organizationAllowList={{ allowAll: true, providers: {} }}
+				/>
+			)
+		}
+		render(<Harness />)
+		const input = screen.getByPlaceholderText("settings:placeholders.numbers.contextWindow") as HTMLInputElement
+		return { setField, input }
+	}
+
+	it("stays empty when cleared, so a new size can be typed", () => {
+		const { setField, input } = renderWithSavedContextWindow(128_000)
+
+		fireEvent.change(input, { target: { value: "" } })
+		expect(input.value).toBe("")
+
+		fireEvent.change(input, { target: { value: "1000000" } })
+		expect(input.value).toBe("1000000")
+		expect(setField).toHaveBeenLastCalledWith(
+			"openAiCustomModelInfo",
+			expect.objectContaining({ contextWindow: 1_000_000 }),
+		)
+	})
+
+	it("keeps the saved size and shows it again when the field is left empty", () => {
+		const { setField, input } = renderWithSavedContextWindow(200_000)
+
+		fireEvent.change(input, { target: { value: "" } })
+		fireEvent.blur(input)
+
+		expect(input.value).toBe("200000")
+		expect(setField).not.toHaveBeenCalledWith("openAiCustomModelInfo", expect.anything())
+	})
+
+	it("shows the saved number when the field loses focus", () => {
+		const { setField, input } = renderWithSavedContextWindow(128_000)
+
+		fireEvent.change(input, { target: { value: "1e6" } })
+		fireEvent.blur(input)
+
+		expect(input.value).toBe("1")
+		expect(setField).toHaveBeenLastCalledWith(
+			"openAiCustomModelInfo",
+			expect.objectContaining({ contextWindow: 1 }),
+		)
+	})
+
+	it("shows a context window that changes outside the field, also while the field is empty", () => {
+		const props = (contextWindow: number) => ({
+			apiConfiguration: { openAiCustomModelInfo: { contextWindow, supportsPromptCache: false } },
+			setApiConfigurationField: vi.fn(),
+			organizationAllowList: { allowAll: true, providers: {} },
+		})
+		const { rerender } = render(<OpenAICompatible {...props(128_000)} />)
+		const input = screen.getByPlaceholderText("settings:placeholders.numbers.contextWindow") as HTMLInputElement
+
+		rerender(<OpenAICompatible {...props(200_000)} />)
+		expect(input.value).toBe("200000")
+
+		fireEvent.change(input, { target: { value: "" } })
+		rerender(<OpenAICompatible {...props(300_000)} />)
+		expect(input.value).toBe("300000")
+	})
+})

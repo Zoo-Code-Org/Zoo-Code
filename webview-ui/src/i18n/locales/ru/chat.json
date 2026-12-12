@@ -306,17 +306,20 @@
 		"title": "Выпущен Zoo Code {{version}}",
 		"support": "Поддержите Zoo Code, поставив нам звезду на <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Что нового в Zoo Code v3.98.0",
-			"highlight0": "🎟️ Попробуйте предстоящую подписку Zoo Pass. 2 недели бесплатного доступа; ограниченное количество мест",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Автоматические названия задач и более точное управление моделями: Автоматически создавайте названия для новых корневых задач и попробуйте экспериментальную настройку динамического уровня размышления.",
-			"highlight2": "🔌 Расширенная поддержка моделей и провайдеров: Используйте GPT-6.1 Terra и получайте актуальный список моделей Friendli.",
-			"highlight3": "🛡️ Более безопасные и отзывчивые чаты и правки: Корректно отменяйте запросы OpenAI Native и Requesty, защищайте diff вне рабочей области от случайного автоматического одобрения, последовательно переключайте язык интерфейса и избегайте неоднозначного восстановления JSON-резервных копий."
+			"heading": "Что нового в Zoo Code v3.102.0",
+			"highlight0": "🤖 Новые модели: Используй GPT-6.3 Astra у провайдеров OpenAI и OpenAI - ChatGPT Plus/Pro (Codex). Добавлена модель MiniMax M4 с окном контекста 1M. Добавлена модель Claude Fable 5.2 у провайдера Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Выбирай оболочку для Inline Terminal в Настройки → Features → Terminal. Пустое значение откатывается к оболочке по умолчанию, которую сообщает VS Code.",
+			"highlight2": "🧰 Инструменты MCP: Zoo Code упорядочивает инструменты MCP под текущую задачу и отправляет только лучшие совпадения, когда сервер предоставляет много инструментов. Упорядоченные выборы сохраняются между ходами."
 		}
 	},
 	"reasoning": {
 		"thinking": "Обдумывание",
 		"seconds": "{{count}}с"
+	},
+	"instructionRefresh": {
+		"warningHeader": "Не удалось повторно загрузить некоторые инструкции",
+		"description": "Продолжаем с инструкциями, которые удалось загрузить. Источники, которых коснулась проблема:"
 	},
 	"contextManagement": {
 		"tokens": "токены",
@@ -482,18 +485,8 @@
 			"confirm": "Удалить"
 		}
 	},
-	"tooManyTools": {
-		"title": "Включено слишком много инструментов",
-		"toolsPart_one": "{{count}} инструмент",
-		"toolsPart_few": "{{count}} инструмента",
-		"toolsPart_many": "{{count}} инструментов",
-		"toolsPart_other": "{{count}} инструмента",
-		"serversPart_one": "{{count}} сервер MCP",
-		"serversPart_few": "{{count}} сервера MCP",
-		"serversPart_many": "{{count}} серверов MCP",
-		"serversPart_other": "{{count}} сервера MCP",
-		"messageTemplate": "У тебя включено {{tools}} через {{servers}}. Такое большое количество может сбить модель с толку и привести к ошибкам. Постарайся держать это ниже {{threshold}}.",
-		"openMcpSettings": "Открыть настройки MCP"
+	"dynamicToolsStatus": {
+		"summary": "Инструменты MCP, подключённые в этом ходе: {{attached}} из {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Отключённый инструмент проигнорирован",
