@@ -780,7 +780,7 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 	text?: string
 	viewStateId?: string
-	/** For `webviewDidLaunch`: the claim delivered for `viewStateId`, enforced by setViewStateId. */
+	/** For `webviewDidLaunch`: the claim delivered for `viewStateId`, enforced by the host. */
 	viewStateClaim?: string
 	taskId?: string
 	editedMessageContent?: string

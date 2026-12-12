@@ -167,7 +167,6 @@ describe("API - configuration", () => {
 		expect(configuration).toEqual({ currentApiConfigName: "default" })
 		expect(Object.keys(configuration)).not.toContain("viewStates")
 		expect("viewStates" in configuration).toBe(false)
-		// The value must not escape either: the claim token is host-owned state.
 		// Neither value may escape either: the claim token and the API key are host-owned state.
 		expect(JSON.stringify(configuration)).not.toContain("claim-token-1")
 		expect(JSON.stringify(configuration)).not.toContain("secret-api-key")

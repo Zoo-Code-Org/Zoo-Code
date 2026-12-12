@@ -843,7 +843,7 @@ export const webviewMessageHandler = async (
 						// Per-view selections and the claim token that binds them are minted and held by the host,
 						// and the settings-file path already refuses them. A posted updateSettings is the same
 						// untrusted input, so writing them here would let a webview choose which persisted view
-						// entry - and with which identity - it owns, bypassing the claim check in setViewStateId.
+						// entry - and with which identity - it owns, bypassing the claim check a later unit adds.
 						provider.log(
 							`[updateSettings] Ignoring non-portable settings key ${key} posted by the webview.`,
 						)

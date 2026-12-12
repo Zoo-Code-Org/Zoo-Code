@@ -1000,6 +1000,15 @@ describe("ProviderSettingsManager", () => {
 			await expect(providerSettingsManager.deleteConfig("nonexistent")).rejects.toThrow(
 				"Config 'nonexistent' not found",
 			)
+
+			// An inherited member is not a stored profile. A plain bracket test would read
+			// toString as a profile, so deleting it would write instead of refusing.
+			await expect(providerSettingsManager.deleteConfig("toString")).rejects.toBeInstanceOf(
+				ProviderSettingsNotFoundError,
+			)
+			await expect(providerSettingsManager.deleteConfig("toString")).rejects.toThrow(
+				"Config 'toString' not found",
+			)
 		})
 
 		it("should throw error when trying to delete last remaining config", async () => {

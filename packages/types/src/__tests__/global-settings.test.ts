@@ -58,7 +58,7 @@ describe("viewStates global setting", () => {
 
 	it("parses an entry that carries the host-minted claim token", () => {
 		// The claim binds the entry to the webview that wrote it; a legacy entry without one
-		// still parses, because refusing it is setViewStateId's job, not the schema's.
+		// still parses, because refusing it is a later unit's host job, not the schema's.
 		const parsed = globalSettingsSchema.parse({
 			viewStates: {
 				"stable-view-1": { mode: "code", updatedAt: 1730000000000, claimToken: "7f9c-host-minted" },
