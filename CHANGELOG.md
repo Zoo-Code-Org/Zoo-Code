@@ -1,5 +1,36 @@
 # Zoo Code Changelog
 
+## [3.102.0]
+
+- **New model support:** Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1,000,000-token context window. Add Claude Fable 5.2 on the Anthropic provider.
+- **Inline Terminal shell setting:** Choose the shell that the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.
+- **MCP task-tool gating:** Zoo Code ranks MCP tools against the current task. It sends only the best matches when a server exposes many tools. Ranked selections persist across turns.
+- **Reliability fixes:** Discover Bedrock regional models, honor OpenAI-compatible request deadlines, repair MCP OAuth sign-in, restore skipped subtask handoffs, and enforce workspace-scoped auto-approve command lists.
+
+### New Models
+
+- Add GPT-6.3 Astra support for the OpenAI provider and the OpenAI - ChatGPT Plus/Pro (Codex) provider (#2932 by @edelauna, PR #2935 by @app/zoomote)
+- Add MiniMax M4 to the MiniMax provider with a 1,000,000-token context window, image input, prompt caching, and reasoning preservation. The default model stays MiniMax-M3 (#2933 by @edelauna, PR #2936 by @app/zoomote)
+- Add Claude Fable 5.2 support for the Anthropic provider. The model has a 1,000,000-token context window and adaptive thinking, with the documented stopgap for thinking-prefix mismatches after truncation (#2934 by @edelauna, PR #2937 by @app/zoomote)
+
+### Terminal and MCP Features
+
+- Add the Inline Terminal shell setting. Choose the shell in Settings → Features → Terminal when the Inline Terminal is in use. The value is an absolute shell path, for example `/bin/bash`. An empty value falls back to the shell that VS Code reports as the default (#2792 by @rhclayto, PR #2880 by @rhclayto)
+- Add MCP task-tool gating with persisted ranked selections. Above the tool threshold, Zoo Code ranks the MCP tools against the latest user message and sends only the best matches. Ranked selections persist across turns, follow topic changes with supplemental ranks, and reset on condensation (#578, #580 by @edelauna, PR #2323 by @edelauna)
+
+### Reliability and Fixes
+
+- Fix: Enforce and persist workspace-scoped auto-approve command lists, so workspace allow and deny entries now affect command approval and no longer copy into user-global settings on save (#1939 by @DaubnerF, PR #2056 by @DaubnerF)
+- Fix: Return a skipped subtask handoff to the orchestrator, so a subtask that skips its handoff no longer leaves the parent task waiting forever (#2677 by @NicolasGoeddel, PR #2856 by @gh311)
+- Fix: Keep MCP OAuth sign-in from failing, never finishing, or staying in the connecting state (#2761 by @edelauna, PR #2762 by @app/zoomote)
+- Fix: Discover Bedrock regional models and clarify what the geographic and global inference routing options do (#1667 by @LouisClt, PR #2891 by @LouisClt)
+- Fix: Honor caller request deadlines in OpenAI-compatible providers, so caller-owned timeouts and cancellation reach the SDK (#2747 by @cartridgebasic, PR #2748 by @cartridgebasic)
+
+### Repository and Release Process
+
+- Revise the security policy to cover GitHub Private Vulnerability Reporting and clarify the reporting guidance (PR #2913 by @edelauna)
+- Fix: Stop release PRs from holding at the PR review gate while they wait for automated review (#2867 by @app/zoomote, PR #2868 by @app/zoomote)
+
 ## [3.100.0]
 
 - **Stable long conversations:** Save large conversation histories with far less memory. Keep big streamed tool arguments, history merges, and task metrics responsive as transcripts grow.

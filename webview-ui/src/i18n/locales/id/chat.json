@@ -358,12 +358,11 @@
 		"title": "Zoo Code {{version}} Dirilis",
 		"support": "Dukung Zoo Code dengan memberi kami bintang di <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Yang baru di Zoo Code v3.100.0",
-			"highlight0": "💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.",
+			"heading": "Yang baru di Zoo Code v3.102.0",
+			"highlight0": "🤖 Model baru: Gunakan GPT-6.3 Astra pada penyedia OpenAI dan OpenAI - ChatGPT Plus/Pro (Codex). Menambahkan MiniMax M4 dengan jendela konteks 1M. Menambahkan Claude Fable 5.2 pada penyedia Anthropic.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Model: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Menambahkan Amazon Ergo 1.0 di Bedrock.",
-			"highlight2": "🔧 Pemanggilan tool: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini.",
-			"highlight3": "🛠️ Perbaikan: Kolom jendela konteks tetap dapat diedit saat dikosongkan."
+			"highlight1": "💻 Inline Terminal: Pilih shell yang digunakan Inline Terminal di Pengaturan → Features → Terminal. Nilai kosong kembali ke shell bawaan VS Code.",
+			"highlight2": "🧰 Tool MCP: Zoo Code memeringkat tool MCP sesuai tugas saat ini dan hanya mengirim kecocokan terbaik saat sebuah server mengekspos banyak tool. Pilihan peringkat tetap tersimpan antar giliran."
 		}
 	},
 	"reasoning": {

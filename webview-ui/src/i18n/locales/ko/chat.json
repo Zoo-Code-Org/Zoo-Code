@@ -329,12 +329,11 @@
 		"title": "Zoo Code {{version}} 출시",
 		"support": "<githubLink>GitHub</githubLink>에서 별표를 눌러 Zoo Code를 응원해 주세요.",
 		"release": {
-			"heading": "Zoo Code v3.100.0의 새로운 기능",
-			"highlight0": "💬 긴 채팅: 큰 대화 기록을 훨씬 적은 메모리로 저장하세요. 큰 스트리밍 도구 인자와 긴 트랜스크립트도 응답성을 유지합니다.",
+			"heading": "Zoo Code v3.102.0의 새로운 기능",
+			"highlight0": "🤖 새 모델: OpenAI 및 OpenAI - ChatGPT Plus/Pro (Codex) 제공업체에서 GPT-6.3 Astra를 사용할 수 있습니다. 1M 컨텍스트 윈도우를 갖춘 MiniMax M4를 추가했습니다. Anthropic 제공업체에 Claude Fable 5.2를 추가했습니다.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 모델: 1M 컨텍스트 윈도우를 갖춘 Z.AI GLM-5.4를 사용하세요. 네이티브 OpenAI에서 Azure AI Foundry 모델을 배포 이름으로 지정할 수 있습니다. Bedrock에 Amazon Ergo 1.0을 추가했습니다.",
-			"highlight2": "🔧 도구 호출: Bedrock과 Gemini 프록시 도구 호출을 통해서도 제공업체 추론이 손상되지 않습니다.",
-			"highlight3": "🛠️ 수정: 컨텍스트 윈도우 필드는 지워도 편집 가능합니다."
+			"highlight1": "💻 Inline Terminal: 설정 → Features → Terminal에서 Inline Terminal이 사용할 셸을 선택하세요. 빈 값은 VS Code의 기본 셸로 대체됩니다.",
+			"highlight2": "🧰 MCP 도구: Zoo Code는 현재 작업에 맞춰 MCP 도구의 우선순위를 정하고 서버가 많은 도구를 노출할 때 가장 잘 맞는 도구만 보냅니다. 순위가 지정된 선택은 턴이 바뀌어도 유지됩니다."
 		}
 	},
 	"costs": {

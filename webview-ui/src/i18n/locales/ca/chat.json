@@ -335,12 +335,11 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novetats de Zoo Code v3.100.0",
-			"highlight0": "💬 Xats llargs: Desa historials de conversa grans amb molta menys memòria. Els arguments d'eines en streaming grans i les transcripcions llargues es mantenen àgils.",
+			"heading": "Novetats de Zoo Code v3.102.0",
+			"highlight0": "🤖 Nous models: Utilitza GPT-6.3 Astra als proveïdors OpenAI i OpenAI - ChatGPT Plus/Pro (Codex). Afegeix MiniMax M4 amb una finestra de context d'1M. Afegeix Claude Fable 5.2 al proveïdor Anthropic.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Models: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. Afegeix Amazon Ergo 1.0 a Bedrock.",
-			"highlight2": "🔧 Crides d'eines: El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini.",
-			"highlight3": "🛠️ Correccions: El camp de la finestra de context es manté editable quan l'esborres."
+			"highlight1": "💻 Inline Terminal: Tria la shell que fa servir l'Inline Terminal a Ajustos → Features → Terminal. Un valor buit torna a la shell predeterminada del VS Code.",
+			"highlight2": "🧰 Eines MCP: Zoo Code ordena les eines MCP segons la tasca actual i només envia les millors coincidències quan un servidor exposa moltes eines. Les seleccions ordenades es mantenen entre torns."
 		}
 	},
 	"costs": {

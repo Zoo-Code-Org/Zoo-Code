@@ -46,11 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong Zoo Code v3.100.0
+## Điểm mới trong Zoo Code v3.102.0
 
-- 💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.
-- 🔌 Mô hình và nhà cung cấp: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.
-- 🛠️ Sửa lỗi: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini. Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa.
+- 🤖 Mô hình mới: Dùng GPT-6.3 Astra trên các nhà cung cấp OpenAI và OpenAI - ChatGPT Plus/Pro (Codex). Thêm MiniMax M4 với cửa sổ ngữ cảnh 1M. Thêm Claude Fable 5.2 trên nhà cung cấp Anthropic.
+- 💻 Inline Terminal: Chọn shell mà Inline Terminal dùng trong Cài đặt → Features → Terminal. Giá trị trống sẽ quay về shell mặc định của VS Code.
+- 🧰 Công cụ MCP: Zoo Code xếp hạng công cụ MCP theo tác vụ hiện tại và chỉ gửi các kết quả khớp tốt nhất khi máy chủ để lộ nhiều công cụ. Các lựa chọn đã xếp hạng vẫn được giữ qua các lượt.
 
 ## Zoo Code có thể làm gì cho BẠN?
 

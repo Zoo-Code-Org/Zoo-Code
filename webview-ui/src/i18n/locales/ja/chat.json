@@ -329,12 +329,11 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.100.0 の新機能",
-			"highlight0": "💬 長いチャット：大きな会話履歴をはるかに少ないメモリで保存できます。大きなストリーミングされたツール引数や長いトランスクリプトも応答性を保てます。",
+			"heading": "Zoo Code v3.102.0 の新機能",
+			"highlight0": "🤖 モデル：OpenAI と OpenAI - ChatGPT Plus/Pro (Codex) プロバイダーで GPT-6.3 Astra を利用できます。1M のコンテキストウィンドウを持つ MiniMax M4 を追加しました。Anthropic プロバイダーに Claude Fable 5.2 を追加しました。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 モデル：1M のコンテキストウィンドウを持つ Z.AI GLM-5.4 を利用できます。ネイティブ OpenAI で Azure AI Foundry のモデルをデプロイメント名で指定できます。Bedrock に Amazon Ergo 1.0 を追加しました。",
-			"highlight2": "🔧 ツール呼び出し：Bedrock と Gemini プロキシのツール呼び出しを通してもプロバイダーの推論が壊れません。",
-			"highlight3": "🛠️ 修正：コンテキストウィンドウの項目はクリアしても編集できます。"
+			"highlight1": "💻 Inline Terminal：設定 → Features → Terminal で Inline Terminal が使うシェルを選択できます。空の値は VS Code の既定のシェルにフォールバックします。",
+			"highlight2": "🧰 MCP ツール：Zoo Code は現在のタスクに応じて MCP ツールをランク付けし、サーバーが多くのツールを公開している場合は最も一致するものだけを送ります。ランク付けされた選択はターンをまたいで保持されます。"
 		}
 	},
 	"costs": {
