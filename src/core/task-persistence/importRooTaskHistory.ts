@@ -216,7 +216,7 @@ const collectImportableTaskPlans = async (sourceRoots: string[]) => {
 
 export const resolveRooHistoryImportPaths = async (globalStoragePath: string): Promise<RooHistoryImportPaths> => {
 	const zooExtensionDomain = `${Package.publisher}.${Package.name}`
-	const zooStorageRoot = await getStorageBasePath(globalStoragePath)
+	const zooStorageRoot = await getStorageBasePath(globalStoragePath, true)
 	const rooDefaultStorageRoot = path.join(path.dirname(globalStoragePath), ROO_STORAGE_DIRECTORY)
 	const rooCustomStorageRoot = getConfiguredCustomStoragePath(ROO_CONFIGURATION_SECTION)
 

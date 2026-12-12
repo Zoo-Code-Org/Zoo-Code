@@ -3,6 +3,7 @@ import * as os from "os"
 import * as path from "path"
 
 import { acquireResolvedFileLock, resolveFileLockPath } from "../fileLock"
+import * as locks from "../fileLock"
 import { setPersistenceTraceSink } from "../../core/task-persistence/persistenceTrace"
 import { recoverInterruptedReplacement, deleteJsonFile, recoverMissingJsonFile } from "../jsonFileRecovery"
 import { readFileWithMissingRetry } from "../../core/task-persistence/readFileWithMissingRetry"
@@ -152,8 +153,18 @@ describe("reader recovery", () => {
 		await expect(fs.access(backup)).resolves.toBeUndefined()
 	})
 
+	it("reports permission failures before locking or deleting history", async () => {
+		const error = Object.assign(new Error("directory access denied"), { code: "EACCES" })
+		vi.spyOn(fs, "access").mockRejectedValueOnce(error)
+		const lock = vi.spyOn(locks, "withFileLock")
+		await expect(deleteJsonFile(target)).rejects.toBe(error)
+		expect(lock).not.toHaveBeenCalled()
+		expect(JSON.parse(await fs.readFile(backup, "utf8"))).toEqual({ committed: true })
+	})
+
 	it("does not create a missing task directory", async () => {
 		await fs.rm(dir, { recursive: true })
+		await expect(deleteJsonFile(target)).resolves.toBeUndefined()
 		await expect(recoverMissingJsonFile(target)).resolves.toBe(false)
 		await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" })
 	})
@@ -227,6 +238,7 @@ describe("reader recovery", () => {
 		expect(tie.name).toBe("AmbiguousBackupRecencyError")
 		expect(tie.message).not.toContain(path.sep)
 		expect(tie.message).not.toContain(dir)
+		expect(tie.stack).not.toContain(dir)
 		expect(tie.message).toContain("history_item.json")
 		expect(tie.message).toContain("share mtime 1700000000000")
 		expect(tie.targetPath).toBe(target)

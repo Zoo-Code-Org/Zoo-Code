@@ -28,6 +28,7 @@ import {
 	type TelemetryClient,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
+import { getTaskDirectoryPath } from "../../../utils/storage"
 
 import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
@@ -4824,6 +4825,14 @@ describe("Cline", () => {
 					vi.clearAllMocks()
 				})
 
+				beforeEach(() => {
+					// Mention expansion uses a saved start. The storage path is covered separately.
+					const save = vi
+						.spyOn(getTaskTestAccess(Task.prototype), "saveClineMessages")
+						.mockResolvedValue(true)
+					return () => save.mockRestore()
+				})
+
 				it.each([
 					{
 						label: "all generated",
@@ -8933,6 +8942,91 @@ describe("Cline", () => {
 	})
 
 	describe("startTask", () => {
+		it.each(["yesButtonClicked", "noButtonClicked"] as const)(
+			"waits for an explicit %s after the initial save fails",
+			async (response) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "new task",
+					startTask: false,
+				})
+				const failure = new Error("Configured storage unavailable")
+				const taskDir = fsReal.mkdtempSync(path.join(os.tmpdir(), "zoo-start-retry-"))
+				const getDirectory = vi.mocked(getTaskDirectoryPath)
+				const previousDirectory = getDirectory.getMockImplementation()!
+				// The real persistence lock needs a directory even with the file I/O mocks.
+				getDirectory.mockResolvedValue(taskDir).mockRejectedValueOnce(failure)
+				if (response === "yesButtonClicked") {
+					// The initial ask and the first retry save still encounter the failing storage.
+					getDirectory.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+				}
+				const notification = vi.spyOn(vscode.window, "showErrorMessage")
+				const loop = vi.spyOn(getTaskTestAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+				const ask = vi.spyOn(task, "ask")
+				const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+				const waitFor = vi.mocked(pWaitFor)
+				const previousWait = waitFor.getMockImplementation()
+				const pendingAsks = new Set<number>()
+				waitFor.mockImplementation((condition) =>
+					realWaitFor(
+						async () => {
+							const done = await condition()
+							if (!done) pendingAsks.add(ask.mock.calls.length)
+							return done
+						},
+						{ interval: 1, timeout: 5_000 },
+					),
+				)
+				const start = task.run()
+				try {
+					await vi.waitFor(() => expect(pendingAsks.has(1)).toBe(true))
+					expect(task.clineMessages.at(-1)).toMatchObject({ ask: "api_req_failed" })
+					expect(ask).toHaveBeenCalledWith(
+						"api_req_failed",
+						expect.stringContaining("has not been sent"),
+						undefined,
+						undefined,
+						true,
+					)
+					expect(notification).toHaveBeenCalledWith(
+						"Zoo could not save this task's chat history. Configured storage unavailable",
+					)
+					expect(loop).not.toHaveBeenCalled()
+					task.handleWebviewAskResponse(response)
+					if (response === "yesButtonClicked") {
+						await vi.waitFor(() => expect(pendingAsks.has(2)).toBe(true))
+						expect(ask).toHaveBeenCalledTimes(2)
+						expect(loop).not.toHaveBeenCalled()
+						task.handleWebviewAskResponse(response)
+					}
+					await start
+					expect(loop).toHaveBeenCalledTimes(response === "yesButtonClicked" ? 1 : 0)
+					expect(task.clineMessages.filter((message) => message.text === "new task")).toHaveLength(1)
+				} finally {
+					task.handleWebviewAskResponse("noButtonClicked")
+					await Promise.allSettled([start])
+					waitFor.mockImplementation(previousWait ?? (async () => {}))
+					getDirectory.mockImplementation(previousDirectory)
+					fsReal.rmSync(taskDir, { force: true, recursive: true })
+				}
+			},
+		)
+
+		it("rejects checkpoint restore before rewinding when task history storage is unavailable", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			const failure = new Error("Configured storage unavailable")
+			const directory = vi.mocked(getTaskDirectoryPath).mockRejectedValueOnce(failure)
+			await expect(task.checkpointRestore({ ts: 1, commitHash: "a".repeat(40), mode: "restore" })).rejects.toBe(
+				failure,
+			)
+			expect(directory).toHaveBeenLastCalledWith(expect.any(String), task.taskId, { requireWritable: true })
+		})
 		it("posts a clean state immediately before adding the first task message", async () => {
 			const task = new Task({
 				provider: mockProvider,

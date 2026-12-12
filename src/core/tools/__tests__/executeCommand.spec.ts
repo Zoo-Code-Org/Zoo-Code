@@ -10,6 +10,7 @@ import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistr
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
 import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
+import { getTaskDirectoryPath } from "../../../utils/storage"
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
 	stat: vitest.fn(),
@@ -17,6 +18,8 @@ const filesystemMocks = vitest.hoisted(() => ({
 
 // ExecuteCommandTool uses the default import; this suite configures named imports.
 vitest.mock("fs/promises", () => ({ ...filesystemMocks, default: filesystemMocks }))
+
+vi.mock("../../../utils/storage", () => ({ getTaskDirectoryPath: vi.fn() }))
 
 // Mock TerminalRegistry to control terminal creation
 vitest.mock("../../../integrations/terminal/TerminalRegistry")
@@ -85,6 +88,33 @@ describe("executeCommand", () => {
 	afterEach(() => {
 		vitest.useRealTimers()
 		vitest.restoreAllMocks()
+	})
+
+	it("runs the command when its optional artifact directory is unavailable", async () => {
+		const failure = new Error("Configured storage is unavailable")
+		vi.mocked(getTaskDirectoryPath).mockRejectedValueOnce(failure)
+		vi.mocked(Terminal.compressTerminalOutput).mockImplementationOnce((output) => output)
+		mockProvider.context = { globalStorageUri: { fsPath: "/test/storage" } }
+		mockTask.providerRef.deref.mockReturnValue(mockProvider)
+		mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+			queueMicrotask(() => {
+				void callbacks.onCompleted("Command output", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+			})
+			return mockProcess
+		})
+
+		const [rejected, result] = await executeCommandInTerminal(mockTask, {
+			executionId: "unavailable-storage",
+			toolCallId: "call-1",
+			command: "echo test",
+			terminalShellIntegrationDisabled: false,
+		})
+
+		expect(getTaskDirectoryPath).toHaveBeenCalledExactlyOnceWith("/test/storage", mockTask.taskId)
+		expect(mockTerminal.runCommand).toHaveBeenCalledWith("echo test", expect.any(Object))
+		expect(rejected).toBe(false)
+		expect(result).toContain("Command output")
 	})
 
 	describe("Working Directory Behavior", () => {

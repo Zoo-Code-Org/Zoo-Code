@@ -1672,6 +1672,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return saved
 	}
 
+	private readonly unsavedHistory = new Set<"chat" | "API">()
+
+	/** Show the first failure for each history until a subsequent write succeeds. */
+	private reportHistorySaveFailure(history: "chat" | "API", error: unknown): void {
+		if (this.unsavedHistory.has(history)) return
+		this.unsavedHistory.add(history)
+		const detail = error instanceof Error ? error.message : String(error)
+		void vscode.window?.showErrorMessage?.(`Zoo could not save this task's ${history} history. ${detail}`)
+	}
+
 	/** Persists the current API conversation history to disk, returning false on I/O errors. */
 	private async saveApiConversationHistory(merge = true): Promise<boolean> {
 		try {
@@ -1681,9 +1691,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				merge,
 			})
+			this.unsavedHistory.delete("API")
 			return true
 		} catch (error) {
 			console.error("Failed to save API conversation history:", error)
+			this.reportHistorySaveFailure("API", error)
 			return false
 		}
 	}
@@ -1892,8 +1904,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)
+			this.reportHistorySaveFailure("chat", error)
 			return false
 		}
+		this.unsavedHistory.delete("chat")
 
 		try {
 			if (this._taskApiConfigName === undefined) {
@@ -3175,6 +3189,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
 			await this.say("text", task, images)
+			while (this.unsavedHistory.has("chat")) {
+				// Reuse the pre-request retry controls so both chat and CLI can retry this task.
+				const { response } = await this.ask(
+					"api_req_failed",
+					"Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent.",
+					undefined,
+					undefined,
+					true,
+				)
+				if (response !== "yesButtonClicked" || this.abort || this.abandoned) return
+				await this.say("api_req_retried")
+				if (this.abort || this.abandoned) return
+			}
 
 			// Surface once per new task which `disabledTools` entries carry no
 			// disabling weight (protocol tools are exempt from user disabling).
@@ -6495,6 +6522,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return cleanConversationHistory
 	}
 	public async checkpointRestore(options: CheckpointRestoreOptions) {
+		if (options.mode === "restore") {
+			// A rewind must be able to persist its histories before changing the workspace.
+			await getTaskDirectoryPath(this.globalStoragePath, this.taskId, { requireWritable: true })
+		}
 		return checkpointRestore(this, options)
 	}
 

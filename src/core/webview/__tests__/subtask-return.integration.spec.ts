@@ -1,11 +1,13 @@
 import * as fs from "node:fs/promises"
 import { readFileSync } from "node:fs"
+import * as writeFs from "fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import * as vscode from "vscode"
 import { RooCodeEventName, historyItemSchema, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
+import { AnthropicHandler } from "../../../api/providers/anthropic"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
 import { presentAssistantMessage } from "../../assistant-message/presentAssistantMessage"
@@ -17,10 +19,33 @@ import {
 	saveApiMessages,
 	saveTaskMessages,
 } from "../../task-persistence"
+import * as historyFile from "../../task-persistence/readFileWithMissingRetry"
 import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
+
+vi.mock("fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs/promises")>()
+	return { ...actual, rename: vi.fn(actual.rename) }
+})
+
+function rejectHistoryWriteOnce(storage: string, id: string, status: HistoryItem["status"], error: Error) {
+	const rename = vi.mocked(writeFs.rename)
+	const original = rename.getMockImplementation()!
+	const file = path.join(storage, "tasks", id, GlobalFileNames.historyItem)
+	rename.mockImplementation(async (source, target) => {
+		if (
+			target === file &&
+			historyItemSchema.parse(JSON.parse(await fs.readFile(source, "utf8"))).status === status
+		) {
+			rename.mockImplementation(original)
+			throw error
+		}
+		return original(source, target)
+	})
+	return () => rename.mockImplementation(original)
+}
 
 // Editor services and telemetry are external to the return protocol.
 vi.mock("vscode", async (importOriginal) => ({
@@ -185,6 +210,411 @@ describe("subtask return production contract (#2677)", () => {
 		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
 		expect(savedCompletion(storage).child.status).toBe("active")
 		expect(savedCompletion(storage).parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
+	})
+
+	it.each(["success", "child write", "parent write", "replacement"] as const)(
+		"settles a nested parent cancellation after handoff: %s",
+		async (scenario) => {
+			const store = provider["taskHistoryStore"]
+			const save = taskMessages.saveTaskMessages
+			let releaseSave!: () => void
+			let enteredSave!: () => void
+			const permitSave = new Promise<void>((resolve) => {
+				releaseSave = resolve
+			})
+			const saving = new Promise<void>((resolve) => {
+				enteredSave = resolve
+			})
+			let releaseModel!: () => void
+			const model = new Promise<void>((resolve) => {
+				releaseModel = resolve
+			})
+			vi.spyOn(AnthropicHandler.prototype, "createMessage").mockImplementation(async function* () {
+				await model
+				yield { type: "text", text: "Nested model response" }
+			})
+			child.clineMessages.push({ type: "say", say: "text", ts: 12, text: "Nested handoff" })
+			vi.spyOn(taskMessages, "saveTaskMessages").mockImplementationOnce(async (options) => {
+				enteredSave()
+				await permitSave
+				return save(options)
+			})
+			const cancellation = provider.cancelTask()
+			try {
+				await saving
+				expect(child.abort).toBe(true)
+				expect(child.abandoned).toBe(true)
+				const pendingBeforeHandoff = provider["pendingCancelledChildInterruptions"].get(child.taskId)
+				expect(pendingBeforeHandoff).toBeDefined()
+				const handoff = provider.delegateParentAndOpenChild({
+					parentTaskId: child.taskId,
+					message: "Continue nested task",
+					initialTodos: [],
+					mode: await child.getTaskMode(),
+				})
+				try {
+					await vi.waitFor(() => expect(provider.getCurrentTask()).toBeUndefined())
+				} finally {
+					releaseSave()
+				}
+				const grandchild = await handoff
+				await cancellation
+				expect(provider.getCurrentTask()).toBe(grandchild)
+				expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+				// A failed or delayed settlement can still leave the older marker when completion begins.
+				provider["pendingCancelledChildInterruptions"].set(child.taskId, pendingBeforeHandoff!)
+				await vi.waitFor(() => expect(store.get(grandchild.taskId)?.status).toBe("active"))
+				const pending = provider["pendingCancelledChildInterruptions"].get(child.taskId)
+				expect(pending).toBeDefined()
+				expect(store.get(grandchild.taskId)).toMatchObject({ status: "active", parentTaskId: child.taskId })
+				expect(store.get(child.taskId)).toMatchObject({
+					status: "delegated",
+					awaitingChildId: grandchild.taskId,
+				})
+				const result = {
+					parentTaskId: child.taskId,
+					childTaskId: grandchild.taskId,
+					completionResultSummary: "nested result",
+				}
+				if (scenario === "child write" || scenario === "parent write") {
+					const failedId = scenario === "child write" ? grandchild.taskId : child.taskId
+					const error = new Error("completion write failed")
+					const expectedStatus = scenario === "child write" ? "completed" : "active"
+					const reset = rejectHistoryWriteOnce(storage, failedId, expectedStatus, error)
+					try {
+						await expect(provider.reopenParentFromDelegation(result)).rejects.toBe(error)
+					} finally {
+						reset()
+					}
+					const read = (id: string) =>
+						historyItemSchema.parse(
+							JSON.parse(
+								readFileSync(path.join(storage, "tasks", id, GlobalFileNames.historyItem), "utf8"),
+							),
+						)
+					expect(read(child.taskId)).toMatchObject({
+						status: "delegated",
+						awaitingChildId: grandchild.taskId,
+					})
+					expect(read(grandchild.taskId).status).toBe(scenario === "child write" ? "active" : "completed")
+					expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(pending)
+					if (scenario === "parent write") {
+						// The existing split-write limitation rejects replay after the child commits.
+						await expect(provider.reopenParentFromDelegation(result)).rejects.toThrow(
+							/completed.*completed/,
+						)
+						expect(read(child.taskId)).toMatchObject({
+							status: "delegated",
+							awaitingChildId: grandchild.taskId,
+						})
+						expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(pending)
+						return
+					}
+				}
+				if (scenario === "replacement") {
+					const atomicUpdatePair = store.atomicUpdatePair.bind(store)
+					const replacement = {
+						parentTaskId: "parent",
+						instanceId: "replacement",
+						abortReady: Promise.resolve(),
+					}
+					vi.spyOn(store, "atomicUpdatePair").mockImplementationOnce(async (...args) => {
+						const committed = await atomicUpdatePair(...args)
+						provider["pendingCancelledChildInterruptions"].set(child.taskId, replacement)
+						return committed
+					})
+					await expect(provider.reopenParentFromDelegation(result)).rejects.toThrow(
+						"Task interruption is still pending for child",
+					)
+					expect(provider["pendingCancelledChildInterruptions"].get(child.taskId)).toBe(replacement)
+					expect(store.get(grandchild.taskId)?.status).toBe("completed")
+					expect(provider.getCurrentTask()).toBeUndefined()
+					return
+				}
+				await expect(provider.reopenParentFromDelegation(result)).resolves.toBe(true)
+				expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+				await vi.waitFor(() =>
+					expect(provider.getCurrentTask()?.resumeAfterDelegation).toHaveBeenCalledTimes(1),
+				)
+				const resumed = provider.getCurrentTask()
+				expect(resumed?.taskId).toBe(child.taskId)
+				expect(resumed).not.toBe(child)
+				expect(resumed?.parentTaskId).toBe("parent")
+				expect(savedCompletion(storage).child).toMatchObject({
+					status: "active",
+					parentTaskId: "parent",
+					completedByChildId: grandchild.taskId,
+				})
+				expect(savedCompletion(storage).parent).toMatchObject({
+					status: "delegated",
+					awaitingChildId: child.taskId,
+				})
+				expect(store.get(grandchild.taskId)?.status).toBe("completed")
+			} finally {
+				releaseSave()
+				releaseModel()
+				await cancellation
+			}
+		},
+	)
+
+	it("preserves ancestor lineage when a nested handoff finishes during the cancellation history read", async () => {
+		const read = historyFile.readFileWithMissingRetry
+		let finishRead!: () => void
+		let enteredRead!: () => void
+		const permitRead = new Promise<void>((resolve) => {
+			finishRead = resolve
+		})
+		const reading = new Promise<void>((resolve) => {
+			enteredRead = resolve
+		})
+		const parentApi = path.join(storage, "tasks", "parent", GlobalFileNames.apiConversationHistory)
+		vi.spyOn(historyFile, "readFileWithMissingRetry").mockImplementation(async (...args) => {
+			if (args[0] === parentApi) {
+				enteredRead()
+				await permitRead
+			}
+			return read(...args)
+		})
+		let finishModel!: () => void
+		const permitModel = new Promise<void>((resolve) => {
+			finishModel = resolve
+		})
+		vi.spyOn(AnthropicHandler.prototype, "createMessage").mockImplementation(async function* () {
+			await permitModel
+			yield { type: "text", text: "Nested model response" }
+		})
+		const cancellation = provider.cancelTask()
+		try {
+			await reading
+			expect(provider.getCurrentTask()).toBe(child)
+			const grandchild = await provider.delegateParentAndOpenChild({
+				parentTaskId: child.taskId,
+				message: "Continue nested task",
+				initialTodos: [],
+				mode: await child.getTaskMode(),
+			})
+			finishRead()
+			await cancellation
+			expect(provider.getCurrentTask()).toBe(grandchild)
+			expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			const { child: saved, parent: savedParent } = savedCompletion(storage)
+			expect(saved).toMatchObject({
+				status: "delegated",
+				parentTaskId: "parent",
+				awaitingChildId: grandchild.taskId,
+			})
+			expect(savedParent).toMatchObject({ status: "delegated", awaitingChildId: child.taskId })
+		} finally {
+			finishRead()
+			finishModel()
+			await cancellation
+		}
+	})
+
+	it.each([false, true])(
+		"recovers a failed nested handoff without replacing newer navigation: %s",
+		async (navigateAway) => {
+			const store = provider["taskHistoryStore"]
+			const other = history("other", { workspace: storage })
+			await store.upsert(other)
+			const save = taskMessages.saveTaskMessages
+			let finishAbortSave!: () => void
+			let enteredAbortSave!: () => void
+			const permit = new Promise<void>((resolve) => {
+				finishAbortSave = resolve
+			})
+			const saving = new Promise<void>((resolve) => {
+				enteredAbortSave = resolve
+			})
+			child.clineMessages.push({ type: "say", say: "text", ts: 12, text: "Work before the handoff" })
+			vi.spyOn(taskMessages, "saveTaskMessages").mockImplementationOnce(async (options) => {
+				enteredAbortSave()
+				await permit
+				return save(options)
+			})
+			const rename = vi.mocked(writeFs.rename)
+			const realRename = rename.getMockImplementation()!
+			const historyFile = path.join(storage, "tasks", child.taskId, GlobalFileNames.historyItem)
+			let finishRecoveryWrite!: () => void
+			let enteredRecoveryWrite!: () => void
+			const writePermit = new Promise<void>((resolve) => {
+				finishRecoveryWrite = resolve
+			})
+			const recoveryWriting = new Promise<void>((resolve) => {
+				enteredRecoveryWrite = resolve
+			})
+			if (navigateAway) {
+				rename.mockImplementation(async (source, target) => {
+					if (
+						target === historyFile &&
+						historyItemSchema.parse(JSON.parse(await fs.readFile(source, "utf8"))).status === "interrupted"
+					) {
+						enteredRecoveryWrite()
+						await writePermit
+					}
+					return realRename(source, target)
+				})
+			}
+			const cancellation = provider.cancelTask()
+			try {
+				await saving
+				const error = new Error("handoff write failed")
+				const delegation = provider
+					.delegateParentAndOpenChild({
+						parentTaskId: child.taskId,
+						message: "Continue nested task",
+						initialTodos: [],
+						mode: await child.getTaskMode(),
+					})
+					.then(
+						() => undefined,
+						(failure: unknown) => failure,
+					)
+				await vi.waitFor(() => expect(provider.getCurrentTask()).toBeUndefined())
+				// The abort save still uses the real store and keeps its active status.
+				const reset = rejectHistoryWriteOnce(storage, child.taskId, "delegated", error)
+				try {
+					finishAbortSave()
+					if (navigateAway) {
+						await recoveryWriting
+						await provider.createTaskWithHistoryItem(other, { startTask: false })
+						finishRecoveryWrite()
+					}
+					expect(await delegation).toBe(error)
+				} finally {
+					reset()
+				}
+				await cancellation
+				expect(provider.getCurrentTask()?.taskId).toBe(navigateAway ? other.id : child.taskId)
+				expect(provider.getCurrentTask()).not.toBe(child)
+				expect(store.get(child.taskId)).toMatchObject({ status: "interrupted", parentTaskId: "parent" })
+				expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			} finally {
+				finishAbortSave()
+				finishRecoveryWrite()
+				rename.mockImplementation(realRename)
+				await cancellation
+			}
+		},
+	)
+
+	it("does not reopen a deleted history record after waiting for cancellation recovery", async () => {
+		const store = provider["taskHistoryStore"]
+		const other = history("other", { workspace: storage })
+		await store.upsert(other)
+		await provider.removeClineFromStack()
+		const selected = await provider.createTaskWithHistoryItem(other, { startTask: false })
+		const recovery = vi.spyOn(provider, "getTaskWithId")
+		let finishAbort!: () => void
+		const abortReady = new Promise<void>((resolve) => {
+			finishAbort = resolve
+		})
+		provider["pendingCancelledChildInterruptions"].set(child.taskId, {
+			parentTaskId: "parent",
+			instanceId: child.instanceId,
+			abortReady,
+		})
+		let navigationSettled = false
+		const result = provider
+			.showTaskWithId(child.taskId)
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			.finally(() => {
+				navigationSettled = true
+			})
+		try {
+			await vi.waitFor(() => expect(recovery).toHaveBeenCalledWith(child.taskId))
+			await recovery.mock.results[0]?.value
+			expect(navigationSettled).toBe(false)
+			await provider.deleteTaskFromState(child.taskId)
+			expect(store.get(child.taskId)).toBeUndefined()
+			finishAbort()
+			expect(await result).toEqual(new Error("Task not found"))
+			expect(provider.getCurrentTask()).toBe(selected)
+			expect(store.get(child.taskId)).toBeUndefined()
+		} finally {
+			finishAbort()
+			await result
+		}
+	})
+
+	it("checks existence again when recovery queues a restart of the current task", async () => {
+		const store = provider["taskHistoryStore"]
+		await child.abortTask()
+		provider["pendingCancelledChildInterruptions"].set(child.taskId, {
+			parentTaskId: "parent",
+			instanceId: child.instanceId,
+			abortReady: Promise.resolve(),
+		})
+		let unblock!: () => void
+		const blocked = new Promise<void>((resolve) => {
+			unblock = resolve
+		})
+		const queued = provider["enqueueHistoryTaskTransition"](() => blocked)
+		const restart = vi.spyOn(provider, "restartTaskIfCurrent")
+		const reopened = provider.showTaskWithId(child.taskId).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		try {
+			await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1))
+			expect(store.get(child.taskId)?.status).toBe("interrupted")
+			await provider.deleteTaskFromState(child.taskId)
+			unblock()
+			expect(await reopened).toEqual(new Error("Task not found"))
+			expect(provider.getCurrentTask()).toBe(child)
+			expect(store.get(child.taskId)).toBeUndefined()
+		} finally {
+			unblock()
+			await Promise.all([queued, reopened])
+		}
+	})
+
+	it("settles interruption while navigation replaces the cancelled child", async () => {
+		const store = provider["taskHistoryStore"]
+		const other = history("other", { workspace: storage })
+		await store.upsert(other)
+		child.clineMessages.push({ type: "say", say: "text", ts: 12, text: "Work before cancellation" })
+		const save = taskMessages.saveTaskMessages
+		let finishSave!: () => void
+		let enteredSave!: () => void
+		const saveReady = new Promise<void>((resolve) => {
+			finishSave = resolve
+		})
+		const saving = new Promise<void>((resolve) => {
+			enteredSave = resolve
+		})
+		vi.spyOn(taskMessages, "saveTaskMessages").mockImplementationOnce(async (options) => {
+			enteredSave()
+			await saveReady
+			return save(options)
+		})
+		const cancellation = provider.cancelTask()
+		try {
+			await saving
+			expect(child.abort).toBe(true)
+			const opening = provider.createTaskWithHistoryItem(other, { startTask: false })
+			try {
+				await vi.waitFor(() => expect(provider.getCurrentTask()).toBeUndefined())
+			} finally {
+				finishSave()
+			}
+			const [opened] = await Promise.all([opening, cancellation])
+			expect(provider.getCurrentTask()).toBe(opened)
+			expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+			const { child: saved, parent: savedParent } = savedCompletion(storage)
+			expect(saved).toMatchObject({ status: "interrupted", parentTaskId: "parent" })
+			expect(savedParent).toMatchObject({ status: "delegated", awaitingChildId: child.taskId })
+			const restored = await provider.createTaskWithHistoryItem(saved, { startTask: false })
+			expect(restored.taskId).toBe(child.taskId)
+			expect(restored).not.toBe(child)
+		} finally {
+			finishSave()
+			await cancellation
+		}
 	})
 
 	it.each([

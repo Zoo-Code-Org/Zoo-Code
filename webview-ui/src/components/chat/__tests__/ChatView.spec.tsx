@@ -646,6 +646,61 @@ describe("ChatView - Sound Playing Tests", () => {
 		})
 	})
 
+	it.each([true, false])(
+		"shows a standalone API failure only when it requires explicit retry (%s)",
+		async (isProtected) => {
+			renderChatView()
+			const text = "Zoo could not save the initial task prompt."
+			const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Initial task" }
+			const failure: import("@roo-code/types").ClineMessage = {
+				type: "ask",
+				ask: "api_req_failed",
+				ts: 3,
+				text,
+				isProtected,
+			}
+			const showsFailure = () =>
+				screen.queryAllByTestId("chat-row").some((row) => row.textContent?.includes(text))
+			mockPostMessage({ clineMessages: [task, failure] })
+			await screen.findByRole("button", { name: "chat:retry.title" })
+			await waitFor(() => expect(showsFailure()).toBe(isProtected))
+
+			mockPostMessage({
+				clineMessages: [
+					task,
+					{ type: "say", say: "text", ts: 2, text: "Updated chat snapshot" },
+					{ ...failure },
+				],
+			})
+			await screen.findByText(/Updated chat snapshot/)
+			expect(showsFailure()).toBe(isProtected)
+		},
+	)
+
+	it.each(["resume_task", "resume_completed_task"] as const)(
+		"hides cached or newly loaded %s asks from the transcript",
+		async (ask) => {
+			renderChatView()
+			const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Initial task" }
+			const oldRow: ClineMessage = { type: "say", say: "text", ts: 2, text: "Previously visible row" }
+			mockPostMessage({ clineMessages: [task, oldRow] })
+			await screen.findByText(/Previously visible row/)
+
+			mockPostMessage({
+				clineMessages: [
+					task,
+					{ type: "ask", ask, ts: oldRow.ts, text: "Cached resume ask" },
+					{ type: "ask", ask, ts: 3, text: "New resume ask" },
+					{ type: "say", say: "text", ts: 4, text: "After the transcript update" },
+				],
+			})
+			await screen.findByText(/After the transcript update/)
+			expect(
+				screen.queryByText(/Previously visible row|Cached resume ask|New resume ask/),
+			).not.toBeInTheDocument()
+		},
+	)
+
 	it("plays progress_loop sound for api failures", async () => {
 		renderChatView()
 

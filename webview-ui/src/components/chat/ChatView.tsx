@@ -1116,19 +1116,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			}
 
+			switch (message.ask) {
+				case "api_req_failed":
+					// Pre-request failures own their row and stay visible across state snapshots.
+					return message.isProtected === true
+				case "resume_task":
+				case "resume_completed_task":
+					return false
+			}
+
 			if (everVisibleMessagesTsRef.current.has(message.ts)) {
-				const alwaysHiddenOnceProcessedAsk: ClineAsk[] = [
-					"api_req_failed",
-					"resume_task",
-					"resume_completed_task",
-				]
 				const alwaysHiddenOnceProcessedSay = [
 					"api_req_finished",
 					"api_req_retried",
 					"api_req_deleted",
 					"mcp_server_request_started",
 				]
-				if (message.ask && alwaysHiddenOnceProcessedAsk.includes(message.ask)) return false
 				if (message.say && alwaysHiddenOnceProcessedSay.includes(message.say)) return false
 				if (message.say === "text" && (message.text ?? "") === "" && (message.images?.length ?? 0) === 0) {
 					return false
@@ -1140,10 +1143,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "completion_result":
 					if (message.text === "") return false
 					break
-				case "api_req_failed":
-				case "resume_task":
-				case "resume_completed_task":
-					return false
 			}
 			switch (message.say) {
 				case "api_req_finished":

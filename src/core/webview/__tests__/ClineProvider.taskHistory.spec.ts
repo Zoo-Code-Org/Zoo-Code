@@ -63,6 +63,17 @@ vi.mock("../../../utils/safeWriteJson", () => ({
 	safeWriteJson: vi.fn().mockResolvedValue(undefined),
 }))
 
+// This suite mocks filesystem writes, so no file exists for proper-lockfile to
+// lock. The store's own write lock is what the concurrency tests exercise.
+vi.mock("../../../utils/fileLock", async () => {
+	const actual = await vi.importActual<typeof import("../../../utils/fileLock")>("../../../utils/fileLock")
+	return {
+		...actual,
+		withFileLock: async <T>(filePath: string, operation: (absoluteFilePath: string) => Promise<T>): Promise<T> =>
+			operation(filePath),
+	}
+})
+
 vi.mock("@modelcontextprotocol/sdk/types.js", () => ({
 	CallToolResultSchema: {},
 	ListResourcesResultSchema: {},
@@ -381,6 +392,25 @@ describe("ClineProvider Task History Synchronization", () => {
 			getAllServers: vi.fn().mockReturnValue([]),
 		})
 	})
+
+	it.each([undefined, new Error("History directory is inaccessible")])(
+		"reports history initialization failures (%s)",
+		async (failure) => {
+			const warning = vi.mocked(vscode.window.showWarningMessage).mockClear()
+			const initialize = vi.spyOn(provider["taskHistoryStore"], "initialize")
+			if (failure) initialize.mockRejectedValueOnce(failure)
+
+			await provider["initializeTaskHistoryStore"]()
+
+			if (failure) {
+				expect(warning).toHaveBeenCalledExactlyOnceWith(
+					`Zoo could not load conversation history: ${failure.message}. Check the configured storage path and restart VS Code after it is available.`,
+				)
+			} else {
+				expect(warning).not.toHaveBeenCalled()
+			}
+		},
+	)
 
 	// Helper to create valid HistoryItem with required fields
 	const createHistoryItem = (overrides: Partial<HistoryItem> & { id: string; task: string }): HistoryItem => ({
