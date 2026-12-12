@@ -3,10 +3,8 @@ name: Weekly release kickoff
 # Kicks off the weekly Zoo Code release. The message pings one maintainer per
 # week as a reminder to review and approve the release PR, tag the release
 # branch, and approve the marketplace-production deployment, then @mentions
-# zoomote as the visible cue of who cuts the release. Webhook-posted mentions
-# do not trigger Roomote (confirmed by test), so the release prep (release PR
-# per contrib/roo/roo/commands/release.md, posted in the release channel) runs from the
-# separate Roomote automation at the same time.
+# zoomote to prepare the release PR. Webhook-posted mentions now trigger
+# Zoomote. Baseline promotion uses the same release webhook integration.
 #
 # Requires two repo secrets:
 # - DISCORD_RELEASE_WEBHOOK_URL: Discord webhook for the channel that receives
@@ -68,8 +66,9 @@ jobs:
 
                   1. Review and approve the release PR.
                   2. Tag the release branch tip (\`v[version]\`) to trigger the Marketplace publish workflow.
-                  3. Approve the deployment when the \`marketplace-production\` environment requests it.
-                  4. After publishing succeeds, add the release PR to the merge queue.
+                  3. Approve the \`marketplace-production\` deployment when ready. It does not wait for evaluation.
+                  4. Separately approve the evaluation for that exact tag SHA and acknowledge its report when available.
+                  5. After publishing succeeds, add the release PR to the merge queue and explicitly promote the reviewed baseline.
 
                   ${ZOOMOTE_MENTION} prepare this week's Zoo Code release per \`contrib/roo/roo/commands/release.md\` and post the release PR in this channel.
 

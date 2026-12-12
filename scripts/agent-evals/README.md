@@ -105,28 +105,36 @@ The coding framework layers an evaluation on the substrate. It grades runs,
 repeats them, and compares two exact commits. It stays independent from any
 release process: a maintainer runs it locally or on demand.
 
-| File                   | Purpose                                                                                                                                                  |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `coding-fixtures.ts`   | Five frozen coding fixtures. Each ships a known-good workspace, one prompt, a tool policy, limits, hidden acceptance tests, and two reference solutions. |
-| `coding-suite.ts`      | Suite identity `coding-basic-v1`, registration, and the suite content digest.                                                                            |
-| `coding-workspace.ts`  | The immutable initial-state digest, fresh workspace builds, and fresh grading copies.                                                                    |
-| `coding-grader.ts`     | The grader contract, version, driver invocation, and the local subprocess runtime.                                                                       |
-| `grader-driver.mjs`    | The acceptance-test driver. Runs the workspace tests and writes one result JSON file.                                                                    |
-| `container-runtime.ts` | The default grading runtime. Builds and runs the locked-down container invocation.                                                                       |
-| `coding-outcomes.ts`   | Outcome rules: `correct`, `incorrect`, `timed out`, `grading failure`, `infrastructure failure`.                                                         |
-| `coding-pricing.ts`    | The operator-maintained price table and the run cost estimate.                                                                                           |
-| `coding-metrics.ts`    | Per-run metrics: requests, usage, tool calls, cost, unavailable telemetry, cost per successful task.                                                     |
-| `coding-run.ts`        | One repetition: substrate run, final-workspace capture, grading, outcome, metrics.                                                                       |
-| `coding-pins.ts`       | Pinned comparison inputs and the incompatibility check.                                                                                                  |
-| `coding-stats.ts`      | Three repetitions, success rates with Wilson intervals, paired differences.                                                                              |
-| `coding-report.ts`     | The self-contained JSON report and the Markdown renderer.                                                                                                |
-| `coding-compare.ts`    | The comparison orchestration and the side result shape.                                                                                                  |
-| `coding-side.mts`      | One comparison side: rebuilds the evaluated tree, then all fixtures times N repetitions on it, graded, with pinned inputs.                               |
-| `coding-summary.mts`   | Validates candidate results through the shared side-result validator and writes the Actions summary.                                                     |
-| `host-build.ts`        | Verifies the extension entry and webview assets before launch. Writes fixed preparation diagnostics.                                                     |
-| `coding-compare.mts`   | Two-commit comparison driver. Writes `comparison-report.json` and `comparison-report.md`.                                                                |
-| `coding-trust.ts`      | The comparison trust policy: approved full commit SHAs, resolution, the approval gate, and the side environment allowlist.                               |
-| `fs-atomic.ts`         | Atomic file publication through same-directory temp files and renames.                                                                                   |
+| File                          | Purpose                                                                                                                                                  |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coding-fixtures.ts`          | Five frozen coding fixtures. Each ships a known-good workspace, one prompt, a tool policy, limits, hidden acceptance tests, and two reference solutions. |
+| `coding-suite.ts`             | Suite identity `coding-basic-v1`, registration, and the suite content digest.                                                                            |
+| `coding-workspace.ts`         | The immutable initial-state digest, fresh workspace builds, and fresh grading copies.                                                                    |
+| `coding-grader.ts`            | The grader contract, version, driver invocation, and the local subprocess runtime.                                                                       |
+| `grader-driver.mjs`           | The acceptance-test driver. Runs the workspace tests and writes one result JSON file.                                                                    |
+| `container-runtime.ts`        | The default grading runtime. Builds and runs the locked-down container invocation.                                                                       |
+| `coding-outcomes.ts`          | Outcome rules: `correct`, `incorrect`, `timed out`, `grading failure`, `infrastructure failure`.                                                         |
+| `coding-pricing.ts`           | The operator-maintained price table and the run cost estimate.                                                                                           |
+| `coding-metrics.ts`           | Per-run metrics: requests, usage, tool calls, cost, unavailable telemetry, cost per successful task.                                                     |
+| `coding-run.ts`               | One repetition: substrate run, final-workspace capture, grading, outcome, metrics.                                                                       |
+| `coding-pins.ts`              | Pinned comparison inputs and the incompatibility check.                                                                                                  |
+| `coding-stats.ts`             | Three repetitions, success rates with Wilson intervals, paired differences.                                                                              |
+| `coding-report.ts`            | The self-contained JSON report and the Markdown renderer.                                                                                                |
+| `coding-compare.ts`           | The comparison orchestration and the side result shape.                                                                                                  |
+| `coding-side.mts`             | One comparison side: rebuilds the evaluated tree, then all fixtures times N repetitions on it, graded, with pinned inputs.                               |
+| `coding-summary.mts`          | Validates candidate results through the shared side-result validator and writes the Actions summary.                                                     |
+| `release-baselines.ts`        | Validates, fetches, compares, and prepares immutable approved baseline records.                                                                          |
+| `authorize-evaluation.mts`    | Checks protected refs, fresh exact-head release approval, and the baseline snapshot before provider execution.                                           |
+| `evaluation-authorization.ts` | Pure ref and release-review guards used by the authorization command.                                                                                    |
+| `baseline-proposal.ts`        | Binds the proposal digest and provenance and refuses stale baseline pointers.                                                                            |
+| `baseline-handoff.ts`         | Builds the fixed Discord request and checks webhook delivery without logging credentials.                                                                |
+| `apply-baseline-proposal.mts` | Lets Zoomote verify the approved run artifact and apply only the two baseline data files.                                                                |
+| `notify-baseline.mts`         | Notifies Zoomote after a successful proposal upload.                                                                                                     |
+| `promote-baseline.mts`        | Verifies workflow and release provenance, then prepares a data-only proposal artifact for Zoomote.                                                       |
+| `host-build.ts`               | Verifies the extension entry and webview assets before launch. Writes fixed preparation diagnostics.                                                     |
+| `coding-compare.mts`          | Two-commit comparison driver. Writes `comparison-report.json` and `comparison-report.md`.                                                                |
+| `coding-trust.ts`             | The comparison trust policy: approved full commit SHAs, resolution, the approval gate, and the side environment allowlist.                               |
+| `fs-atomic.ts`                | Atomic file publication through same-directory temp files and renames.                                                                                   |
 
 The side and comparison publishers share a spec-driven publication protocol.
 See [the output contract](../../docs/architecture/agent-evals-publication.md)
@@ -200,22 +208,30 @@ pnpm coding-evals:compare --baseline <sha> --candidate <sha> --trust-file trust-
 
 ### Manual GitHub Actions run
 
-The `Coding task evaluations` workflow is the first stage of issue #2085.
-It runs the candidate only. It does not compare or promote approved baselines.
+The `Coding task evaluations` workflow runs the candidate only.
+It compares candidate results with approved product and measurement baselines stored in Git.
+It never executes a baseline commit. Promotion uses a separate approved workflow.
 The report is advisory. It does not block or publish releases.
 
 Before the first run, check the `final-vscode-review-smoke` environment in repository settings.
-Require reviewer approval and restrict deployment branches to `main` only.
+Require reviewer approval. Under Selected branches and tags, permit Branch `main` and Tag `v*.*.*`.
 Set its `FINAL_SMOKE_OPENAI_API_KEY` secret to the provider key used by the coding fixtures.
 These settings are required. Workflow YAML cannot enforce environment reviewer settings.
 
-The pre-merge CI validation passed all 15 attempts in run `46338736128`.
+The original candidate-only workflow passed all 15 attempts in run `46338736128`.
+The protected-tag orchestration and baseline promotion still need their first approved live runs.
 The temporary branch trigger and guard exception have been removed.
 
 A new manual workflow must first exist on the default branch.
 See [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
-After this workflow is merged, open Actions, select `Coding task evaluations`, and select `Run workflow` on `main`.
+Pushing a protected `v*.*.*` tag starts this workflow independently of Marketplace publishing.
+The workflows share no job dependency. Publishing does not wait for evaluation approval, completion, or success.
+The evaluation job uses the `final-vscode-review-smoke` environment secret directly after approval.
+The provider step rejects an empty key before launch. No reusable-workflow secret mapping is needed.
+Evaluation failures retain their own failure status and cannot fail the publishing workflow.
+A maintainer reviews and acknowledges the available report. If it is pending at publication, record that fact and review it later.
+For an independent manual run, dispatch `Coding task evaluations` on protected `main` or a protected stable tag.
 Review the exact commit SHA before you approve access to the environment.
 The workflow runs five fixtures three times. Each run uses the real provider and can incur charges.
 The side runner builds an isolated worktree and grades in Docker.
@@ -237,11 +253,90 @@ It also checks the current suite and agreement between run outcomes and metric o
 Cost estimates remain unavailable until maintainers add real rates to the price table.
 
 The live broken-candidate acceptance check from #2084 still requires a separate local comparison.
-This workflow has no arbitrary commit input. It accepts manual runs on `main` only.
+This workflow has no arbitrary commit input. It accepts protected `main` dispatches and protected stable tag runs.
+It never permits a release branch or fork PR to reach the provider key.
+Tag runs require a fresh approved same-repository `release/v[version]` PR to `main` at the exact tagged head.
+A changed head, draft PR, wrong repository, moved tag, or stale approval fails before the provider step.
 
-Remaining #2085 work includes durable baseline storage, integrity checks, comparison, explicit promotion, and release documentation.
-Resolve the release order before connecting this workflow to publishing.
-The issue assumes a merge before publication. The current kickoff instructions publish before the release branch merges.
+### Approved release baselines
+
+Storage choice for #2085: keep compact approved results in this repository on protected `main`.
+The directory is `scripts/agent-evals/baselines/`. This Git history outlives workflow artifact expiry.
+Each `<sha256>.json` file contains an immutable manifest, individual metrics, and a Markdown report.
+Its identity is the SHA-256 digest of its canonical JSON. Readers verify it before use.
+The manifest includes the exact commit, extension version, suite and settings digests, model, grader,
+runner environment, promotion requester and workflow identity, release URL, and price-table identifiers and dates.
+An empty price-table list and `unpricedRuns` record unavailable pricing. They never imply zero cost.
+The separate `index.json` selects product and measurement identities. Old records must never change or be removed.
+Before evaluation, the workflow resolves current `main` and fetches the index and records from that exact commit.
+Only JSON data enters the baseline reader. No code from that checkout executes.
+This avoids stale baseline pointers in an older tag. The JSON release report records the baseline registry commit.
+No baseline exists initially. Establish the first one after reviewing a complete evaluation and publishing its exact commit.
+
+The product baseline represents the last approved stable release.
+The measurement baseline records the approved model, settings, fixtures, grader, and runner configuration.
+Changed pinned inputs, a changed repetition count, or different price tables on two priced sides produce an incompatible report.
+They do not produce a normal comparison table.
+Review and explicitly select a new measurement baseline when those inputs change.
+The summary shows correctness, input and output tokens, cache counts, tool calls, estimated cost,
+and cost per correct task. Missing or partial accounting stays unavailable.
+`release-report.json` includes the registry commit, the candidate, and the selected baseline records for offline review.
+`release-evidence.json` contains the compact candidate result and its workflow identity.
+Both files remain artifacts for 90 days. Only explicitly promoted evidence becomes durable.
+Traces and videos are excluded from durable baseline records. The coding runner does not record videos.
+
+Configure `agent-evals-baseline-promotion` before use:
+
+- Restrict deployment branches to `main` and require maintainer reviewer approval.
+- Reuse the release channel `DISCORD_RELEASE_WEBHOOK_URL` secret. Its bot mention triggers Zoomote.
+- Keep Actions permissions read-only. Actions does not create or approve PRs.
+- Keep normal branch protection, review requirements, and required checks on `main`.
+- Do not permit force pushes or deletion of `main`. Review baseline files as release evidence.
+
+The promotion job has no provider key or GitHub write permission.
+Its GitHub token reads Actions evidence and repository data. The webhook secret enters only the notification step.
+The command reads one successful manual or tag-triggered evaluation attempt from this repository.
+It verifies the workflow path, artifact identity, exact commit, version, and published stable release tag.
+It refuses infrastructure or grading failures and never runs downloaded code.
+It uploads `proposal.json` for 90 days and records its byte-level SHA-256 digest.
+After the upload succeeds, it posts the run, attempt, artifact name, record identity, and digest to the release webhook.
+The fixed message asks Zoomote to follow
+[the baseline PR command](../../contrib/roo/roo/commands/promote-evaluation-baseline.md).
+It includes no provider output, traces, credentials, or arbitrary model instructions.
+
+Zoomote waits for the exact promotion attempt to succeed and verifies it through GitHub.
+The Discord message does not authorize a change. The successful protected-main run and its own artifact do.
+The trusted `apply-baseline-proposal.mts` command takes the promotion run ID, attempt, and expected digest.
+It verifies the run and downloads its named artifact once. It checks the exact bytes and their bound source metadata.
+No manual artifact download or local proposal file is needed.
+It checks current baseline pointers before writing exactly the new record and `index.json`.
+Unrelated changes to `main` are permitted. Changed baseline pointers require a new approved proposal.
+Zoomote uses its existing credentials to open the data-only PR. It must not approve or merge that PR.
+Only a normal protected-main merge activates the new baseline.
+
+After reviewing the report and publishing the same candidate commit:
+
+1. Dispatch `Promote evaluation baseline` on `main` with the evaluation run ID, attempt, and stable release tag.
+2. Select `product`, `measurement`, or `both`. The first promotion requires `both` or a measurement promotion first.
+3. Review the inputs and approve the protected environment.
+4. Wait for the proposal artifact and Zoomote's baseline PR. If notification fails, the artifact remains available.
+5. Review the two data files and merge through normal checks. The new pointers become active only after that merge.
+
+The workflow never writes directly to `main`, creates a GitHub branch or PR, or promotes on evaluation success.
+Preparation records its exact dispatch commit. An unrelated advance of `main` does not invalidate that proposal.
+The bot rejects changed baseline pointers when applying it. This is a precondition on the index being changed.
+Do not change organization policy or enable Actions PR creation for this feature.
+
+The promotion workflow cannot verify the configured environment reviewers. Maintainers must check those settings.
+Git administrators can change history or branch rules. The integrity contract assumes protected, reviewed `main`.
+Back up the repository through the normal repository backup process.
+See [GitHub workflow trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+The [release command](../../contrib/roo/roo/commands/release.md) defines the order:
+approve release preparation and create the protected tag. Evaluation and publishing then run independently on that exact commit.
+The release branch merges after publication, as before. Branch protection changes are not required for this lane.
+The evaluation remains advisory and is not a required status check.
+After publication, explicitly promote the reviewed stable release evidence.
 
 The [workflow model](../../docs/architecture/tla/EvalWorkflow.tla) specifies provider execution and summary acceptance.
 It treats GitHub environment approval and side output validation as external inputs.
@@ -249,17 +344,77 @@ It does not verify the environment settings on GitHub.
 Run the model gate and the code properties after changes to these boundaries:
 
 ```sh
-TLA_JAR=/path/to/tla2tools.jar docs/architecture/tla/check.sh EvalWorkflow EvalHostPreparation
+TLA_JAR=/path/to/tla2tools.jar docs/architecture/tla/check.sh EvalWorkflow EvalHostPreparation EvalBaselineReport EvalBaselines EvalReleaseOrder
 node --test scripts/agent-evals-workflow.test.mjs
 ```
+
+`EvalWorkflow` covers protected refs, environment approval, exact checkout identity, fresh tag review, and summary acceptance.
+`EvalBaselineReport` covers record integrity, comparison compatibility, and historical report reads.
+`EvalBaselines` covers authorized promotion, immutable records, upload ordering, and the verified bot handoff.
+They share the record-validation predicate in `EvalBaselineRecord` without multiplying their unrelated input domains.
+`EvalReleaseOrder` covers publication independence from evaluation and the final tag identity check.
+GitHub API responses, configured reviewers, and human acknowledgement remain external oracles.
+The models do not prove the implementation or repository settings correct.
 
 The base model must pass. Each guard-removal variant must fail its invariant.
 The code tests cover allowed inputs and rejected inputs at the same boundaries.
 
 ### Follow-up milestones
 
-1. Release integration: trigger runs, store baselines, and promote them. See issue #2085.
+1. Configure the protected promotion environment and establish the first approved baseline. See issue #2085.
 2. Later suites: repository navigation, debugging, and cost stress, toward the 21-task set.
 3. Optimization experiments: per-request context instrumentation, non-progress loop detection, tool-output filtering, compaction strategies, and dynamic tool-schema loading.
 
 Coding fixtures run in a host VS Code process without a filesystem sandbox. Command tools are disabled in both the mode and tool policy, and command auto-approval is off. Agents can read and edit workspace files; test execution happens only in the isolated grader. Fixture prompts do not request host commands.
+
+### Settings for the protected-tag lane
+
+Apply these settings before enabling the first tagged evaluation. Workflow YAML cannot configure them.
+
+1. Open Settings → Rules → Rulesets. Keep `Protect Release Tags` active for `v*.*.*`.
+   Keep Restrict creations enabled. Keep its existing approved release creators in the bypass list.
+2. Add a tag ruleset named `Keep Release Tags Fixed`, targeting `v*.*.*`, with Active enforcement.
+   Enable Restrict updates, Restrict deletions, and Block force pushes. Leave this ruleset's bypass list empty.
+   Keep creation restrictions in the existing ruleset, so authorized release creators can still create new tags.
+   Do not reuse or move a tag after evaluation. A new candidate needs a new tag and version.
+3. Open Settings → Environments → `final-vscode-review-smoke`.
+   Under Deployment branches and tags, select Selected branches and tags.
+   Keep Branch `main`. Add a separate Tag rule `v*.*.*`. Do not add `release/*` or PR refs.
+   Keep the `FINAL_SMOKE_OPENAI_API_KEY` environment secret and required maintainer reviewers.
+   Before approval, verify the exact tag, release PR approval, and any workflow, fixture, or dependency changes.
+   Enable Prevent self-review and disable administrator bypass if independent approval is required.
+4. Open `marketplace-production`. Keep required reviewer approval enabled.
+   Set Deployment branches and tags to Selected branches and tags. Permit Tag `v*.*.*` and Branch `main` for legacy manual publication.
+   Review any available evaluation summary and record acknowledgement in the release PR. Publishing does not wait for that report.
+5. Create `agent-evals-baseline-promotion`. Require maintainer reviewers and permit Branch `main` only.
+   Add no provider credential to this environment. Apply the same independent-approval policy as above.
+6. Keep Settings → Actions → General → Workflow permissions read-only.
+   Leave Allow GitHub Actions to create and approve pull requests disabled.
+   The workflow reuses `DISCORD_RELEASE_WEBHOOK_URL` to ask Zoomote to open the PR with its existing credentials.
+   Keep that secret at repository level or add it to `agent-evals-baseline-promotion`.
+   Apply normal main-branch reviews and checks to the bot's PR.
+
+The tag rules authorize creation and prevent routine changes. The environment gates access to the provider key.
+Neither control alone replaces review of the exact candidate commit.
+Repository administrators can edit rules. The trust model assumes those administrative actions remain authorized.
+See [tag rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+and [environment configuration](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+### Simplification rationale
+
+The consumer identifies the source by repository, run ID, and attempt. It downloads the named artifact once.
+It still rejects a mismatched digest or source before it writes baseline files.
+GitHub documents named artifact downloads and SHA-256 validation. Its download action warns on a digest mismatch.
+This command treats a mismatch as an error.
+See [artifact downloads](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+and [artifact validation](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts).
+
+The index precondition prevents a proposal from replacing baseline choices that changed after preparation.
+Unrelated main commits do not change that precondition. This applies the resource-specific validation principle in
+[RFC 9110 conditional requests](https://www.rfc-editor.org/rfc/rfc9110.html#name-conditional-requests).
+The bot uses a private checkout. Protected PR review and merge checks still govern changes to `main`.
+
+The models separate report-only inputs from promotion inputs. The release model groups terminal outcomes as `finished`.
+Those distinctions do not affect the retained invariants. Positive-path tests and guard-removal variants remain required.
+See Lamport's [discussion of abstract programs and model accuracy](https://lamport.azurewebsites.net/tla/science.pdf).
+The smaller models do not prove the implementation correct.

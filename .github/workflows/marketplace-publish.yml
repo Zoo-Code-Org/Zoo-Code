@@ -23,15 +23,21 @@ jobs:
                   REPO: ${{ github.repository }}
                   SHA: ${{ github.sha }}
               run: |
-                  pr_number=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
-                    --header "Accept: application/vnd.github+json" \
-                    --jq '.[0].number // empty')
+                  set -euo pipefail
+                  pr_number=$(gh api "repos/${REPO}/commits/${SHA}/pulls?per_page=100" --paginate --slurp \
+                    --header "Accept: application/vnd.github+json" | jq -r \
+                    --arg sha "$SHA" --arg repo "$REPO" --arg type "$GITHUB_REF_TYPE" --arg ref "$GITHUB_REF_NAME" '
+                      add | [.[] | select(.draft == false and .base.ref == "main"
+                        and .head.repo.full_name == $repo and .base.repo.full_name == $repo)
+                        | select(if $type == "tag" then .head.sha == $sha and .head.ref == ("release/" + $ref)
+                          else .head.sha == $sha or .merge_commit_sha == $sha end)] | .[0].number // empty')
 
                   if [ -z "$pr_number" ]; then
                     echo "No PR found for commit ${SHA}. Deployment requires an approved PR."
                     exit 1
                   fi
 
+                  # reviewDecision stays APPROVED after a push, so a tag also needs an approval of the tagged SHA.
                   review_decision=$(gh api graphql \
                     -f owner="${REPO%%/*}" \
                     -f name="${REPO#*/}" \
@@ -41,10 +47,20 @@ jobs:
                         repository(owner: $owner, name: $name) {
                           pullRequest(number: $number) {
                             reviewDecision
+                            headRefOid
+                            isDraft
+                            merged
+                            mergeCommit { oid }
+                            latestOpinionatedReviews(first: 100) { nodes { state commit { oid } } }
                           }
                         }
                       }' \
-                    --jq '.data.repository.pullRequest.reviewDecision // "NONE"')
+                    | jq -r --arg sha "$SHA" --arg type "$GITHUB_REF_TYPE" '
+                      .data.repository.pullRequest
+                      | (any(.latestOpinionatedReviews.nodes[]?; .state == "APPROVED" and .commit.oid == $sha)) as $approved_at_sha
+                      | if .isDraft == false and (if $type == "tag" then .headRefOid == $sha and $approved_at_sha
+                          else .headRefOid == $sha or (.merged and .mergeCommit.oid == $sha) end)
+                        then .reviewDecision // "NONE" else "NONE" end')
 
                   echo "PR #${pr_number} review_decision: ${review_decision}"
 
@@ -131,6 +147,18 @@ jobs:
 
                   test "$artifact_name" = "zoo-code"
                   test "$artifact_publisher" = "ZooCodeOrganization"
+
+            - name: Verify release tag before publication
+              if: github.ref_type == 'tag'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  RELEASE_TAG: ${{ github.ref_name }}
+                  RELEASE_SHA: ${{ github.sha }}
+              run: |
+                  set -euo pipefail
+                  current_sha=$(gh api "repos/${REPO}/commits/${RELEASE_TAG}" --jq '.sha')
+                  test "$current_sha" = "$RELEASE_SHA"
 
             - name: Publish to VS Code Marketplace
               env:
