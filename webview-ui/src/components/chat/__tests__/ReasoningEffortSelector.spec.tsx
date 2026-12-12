@@ -130,6 +130,63 @@ describe("ReasoningEffortSelector", () => {
 		expect(screen.getByTestId("reasoning-effort-item-default")).toHaveAttribute("aria-current", "false")
 	})
 
+	it.each([
+		{
+			label: "a supported concrete override on a disabled profile",
+			configuration: { enableReasoningEffort: false, reasoningEffort: "low", reasoningEffortOverride: "high" },
+			triggerLabel: "settings:providers.reasoningEffort.high",
+			selectedItem: "reasoning-effort-item-high",
+			overrideActive: true,
+		},
+		{
+			label: "a supported disabling override",
+			configuration: {
+				enableReasoningEffort: true,
+				reasoningEffort: "medium",
+				reasoningEffortOverride: "disable",
+			},
+			triggerLabel: "chat:reasoningEffortSelector.off",
+			selectedItem: "reasoning-effort-item-disable",
+			overrideActive: true,
+			supportedEfforts: ["disable", "medium"] as const,
+		},
+		{
+			label: "an unsupported override",
+			configuration: { enableReasoningEffort: false, reasoningEffort: "low", reasoningEffortOverride: "xhigh" },
+			triggerLabel: "chat:reasoningEffortSelector.off",
+			selectedItem: "reasoning-effort-item-default",
+			overrideActive: false,
+		},
+	] satisfies Array<{
+		label: string
+		configuration: ProviderSettings
+		triggerLabel: string
+		selectedItem: string
+		overrideActive: boolean
+		supportedEfforts?: ModelInfo["supportsReasoningEffort"]
+	}>)(
+		"uses override precedence for $label",
+		({ configuration, triggerLabel, selectedItem, overrideActive, supportedEfforts }) => {
+			if (supportedEfforts) {
+				selectedModel.value = {
+					...selectedModel.value,
+					info: { ...capableInfo, supportsReasoningEffort: supportedEfforts },
+				}
+			}
+
+			renderSelector(configuration)
+
+			const trigger = screen.getByTestId("reasoning-effort-selector-trigger")
+			expect(trigger).toHaveTextContent(triggerLabel)
+			const indicator = screen.queryByTestId("reasoning-effort-override-indicator")
+			if (overrideActive) expect(indicator).toBeInTheDocument()
+			else expect(indicator).not.toBeInTheDocument()
+
+			fireEvent.click(trigger)
+			expect(screen.getByTestId(selectedItem)).toHaveAttribute("aria-current", "true")
+		},
+	)
+
 	test("selecting an effort posts the override message with the profile name and provider", () => {
 		renderSelector({})
 

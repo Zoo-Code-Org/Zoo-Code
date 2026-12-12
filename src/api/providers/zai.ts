@@ -10,7 +10,7 @@ import {
 	getZAiModels,
 } from "@roo-code/types"
 
-import { type ApiHandlerOptions, getModelMaxOutputTokens } from "../../shared/api"
+import { type ApiHandlerOptions, getModelMaxOutputTokens, withReasoningEffortOverride } from "../../shared/api"
 import { convertToZAiFormat } from "../transform/zai-format"
 
 import type { ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
@@ -131,12 +131,11 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 	}
 
 	private getReasoningSettings(info: ModelInfo) {
+		const settings = withReasoningEffortOverride(this.options, info)
 		// Fall back to the model default when the resolved effort isn't supported by the model.
 		const supported = info.supportsReasoningEffort
 		const raw =
-			this.options.enableReasoningEffort === false
-				? undefined
-				: (this.options.reasoningEffort ?? info.reasoningEffort)
+			settings.enableReasoningEffort === false ? undefined : (settings.reasoningEffort ?? info.reasoningEffort)
 		const requiresReasoning = info.requiredReasoningEffort === true
 		const effort =
 			requiresReasoning && (!raw || raw === "disable")

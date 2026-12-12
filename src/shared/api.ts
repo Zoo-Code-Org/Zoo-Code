@@ -99,10 +99,19 @@ export const shouldUseReasoningEffort = ({
  * - Without an override the settings pass through untouched, so providers and
  *   models without reasoning support keep their exact existing request shapes.
  */
-export const withReasoningEffortOverride = <T extends ProviderSettings>(settings: T): T => {
+export const withReasoningEffortOverride = <T extends ProviderSettings>(settings: T, model: ModelInfo): T => {
 	const override = settings.reasoningEffortOverride
 
 	if (override === undefined) {
+		return settings
+	}
+
+	const supportedEfforts = model.supportsReasoningEffort
+	const supportsOverride = Array.isArray(supportedEfforts)
+		? supportedEfforts.includes(override)
+		: supportedEfforts === true && (override !== "disable" || model.requiredReasoningEffort !== true)
+
+	if (!supportsOverride || (model.requiredReasoningEffort === true && override === "disable")) {
 		return settings
 	}
 

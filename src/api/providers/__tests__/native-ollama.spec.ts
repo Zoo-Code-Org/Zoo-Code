@@ -413,6 +413,58 @@ describe("NativeOllamaHandler", () => {
 			)
 		})
 
+		it.each([
+			[
+				"streaming",
+				async (currentHandler: NativeOllamaHandler) =>
+					collectStream(currentHandler.createMessage("System", [])),
+			],
+			["non-streaming", async (currentHandler: NativeOllamaHandler) => currentHandler.completePrompt("Prompt")],
+		])("validates the override against fetched model capability for %s requests", async (_path, request) => {
+			mockGetOllamaModels.mockResolvedValue({
+				qwen3: {
+					contextWindow: 4096,
+					maxTokens: 4096,
+					supportsPromptCache: false,
+					supportsReasoningEffort: ["disable", "low", "high"],
+				},
+			})
+			mockChat.mockImplementation(async function* () {
+				yield { message: { content: "ok" } }
+			})
+			handler = new NativeOllamaHandler({
+				ollamaModelId: "qwen3",
+				ollamaBaseUrl: "http://localhost:11434",
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await request(handler)
+
+			expect(mockChat).toHaveBeenCalledWith(expect.objectContaining({ think: "high" }))
+		})
+
+		it("does not enable thinking when the fetched model does not support the override", async () => {
+			mockGetOllamaModels.mockResolvedValue({
+				qwen3: { contextWindow: 4096, maxTokens: 4096, supportsPromptCache: false },
+			})
+			mockChat.mockImplementation(async function* () {
+				yield { message: { content: "ok" } }
+			})
+			handler = new NativeOllamaHandler({
+				ollamaModelId: "qwen3",
+				ollamaBaseUrl: "http://localhost:11434",
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await collectStream(handler.createMessage("System", []))
+
+			expect(mockChat.mock.calls[0][0]).not.toHaveProperty("think")
+		})
+
 		it("should map reasoningEffort levels to Ollama think values", async () => {
 			const cases: Array<
 				[NonNullable<ApiHandlerOptions["reasoningEffort"]>, boolean | "high" | "medium" | "low"]

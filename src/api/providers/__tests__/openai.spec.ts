@@ -9,7 +9,6 @@ import { prepareApiConversationMessage } from "../../../core/task/apiConversatio
 import { OpenAiHandler, getOpenAiModels } from "../openai"
 import { buildApiHandler } from "../../index"
 import { ApiHandlerOptions } from "../../../shared/api"
-import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI, { AzureOpenAI } from "openai"
 import {
@@ -18,6 +17,7 @@ import {
 	azureOpenAiDefaultApiVersion,
 	type ModelInfo,
 	providerIdentifiers,
+	type ProviderSettings,
 } from "@roo-code/types"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions, makeCreateMessageMetadata } from "../../../test-utils/api"
@@ -888,12 +888,12 @@ describe("OpenAiHandler", () => {
 				expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("medium")
 			})
 
-			it("override 'disable' omits reasoning_effort even when the model info configures an effort", async () => {
+			it("ignores a disabling override when the model does not advertise it", async () => {
 				const handler = buildApiHandler(makeHandlerConfig({ reasoningEffortOverride: "disable" }))
 				await collectStream(handler.createMessage(systemPrompt, messages))
 
 				expect(mockCreate).toHaveBeenCalled()
-				expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+				expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low")
 			})
 
 			it("override outside the model capability falls back to the model default effort", async () => {

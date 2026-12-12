@@ -731,6 +731,42 @@ describe("ZAiHandler", () => {
 			)
 		})
 
+		it("applies a supported override even when the saved profile disables reasoning", async () => {
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-5.2",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+				enableReasoningEffort: false,
+				reasoningEffort: "high",
+				reasoningEffortOverride: "max",
+			})
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+
+			await handlerWithModel.createMessage("system prompt", []).next()
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ thinking: { type: "enabled" }, reasoning_effort: "max" }),
+			)
+		})
+
+		it("keeps disabled profile behavior when the override is unsupported", async () => {
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-5.2",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+				enableReasoningEffort: false,
+				reasoningEffort: "high",
+				reasoningEffortOverride: "medium",
+			})
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+
+			await handlerWithModel.createMessage("system prompt", []).next()
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ thinking: { type: "disabled" }, reasoning_effort: undefined }),
+			)
+		})
+
 		it("should send reasoning_effort:max for GLM-5.2 when reasoningEffort is set to max", async () => {
 			const handlerWithModel = new ZAiHandler({
 				apiModelId: "glm-5.2",

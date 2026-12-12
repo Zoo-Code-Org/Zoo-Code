@@ -364,15 +364,15 @@ describe("OpenAiNativeHandler", () => {
 			})
 
 			it("override outside the model capability falls back to the model default effort", () => {
-				// Astra supports low..max; "none" is outside the capability array.
+				// Astra supports low..max; "none" is outside the capability array, so the profile stays active.
 				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "none" })).toBe(
-					"medium",
+					"high",
 				)
 			})
 
 			it("override 'disable' uses the required model default", () => {
 				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "disable" })).toBe(
-					"medium",
+					"high",
 				)
 			})
 
@@ -381,6 +381,16 @@ describe("OpenAiNativeHandler", () => {
 				// before the quick switch existed. The chat control is hidden for such
 				// models, so no override is reachable from the UI.
 				expect(getNativeHandlerEffort({ apiModelId: "gpt-4.1" })).toBeUndefined()
+			})
+
+			it("keeps configured behavior when an override targets a model without reasoning support", () => {
+				expect(
+					getNativeHandlerEffort({
+						apiModelId: "gpt-4.1",
+						reasoningEffort: "high",
+						reasoningEffortOverride: "low",
+					}),
+				).toBe("high")
 			})
 		})
 

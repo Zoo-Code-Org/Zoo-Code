@@ -242,6 +242,17 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"awsModelContextWindow",
 ])
 
+const getEffectiveProfileModelIdentity = (settings: ProviderSettings) => {
+	const apiProvider = settings.apiProvider ?? providerIdentifiers.anthropic
+	return { apiProvider, modelId: getModelId({ ...settings, apiProvider }) }
+}
+
+const hasSameEffectiveProfileModel = (left: ProviderSettings, right: ProviderSettings): boolean => {
+	const leftIdentity = getEffectiveProfileModelIdentity(left)
+	const rightIdentity = getEffectiveProfileModelIdentity(right)
+	return leftIdentity.apiProvider === rightIdentity.apiProvider && leftIdentity.modelId === rightIdentity.modelId
+}
+
 type GetStateOptions = {
 	includeTaskHistory?: boolean
 }
@@ -2312,7 +2323,19 @@ export class ClineProvider
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				async (signal) => {
+					const profileExists = (await this.providerSettingsManager.listConfig()).some(
+						(profile) => profile.name === name,
+					)
+					const stored = profileExists ? await this.providerSettingsManager.getProfile({ name }) : undefined
+					const settingsToPersist = { ...providerSettings }
+
+					if (stored && !hasSameEffectiveProfileModel(stored, providerSettings)) {
+						settingsToPersist.reasoningEffortOverride = undefined
+					}
+
+					return this.persistProviderProfile(name, settingsToPersist, activate, signal)
+				},
 				{ runToCompletion: true },
 			)
 		} catch (error) {
@@ -2353,7 +2376,7 @@ export class ClineProvider
 					// A model change starts fresh so the new model never inherits an effort
 					// it may not support; the selector shows the new model's default until
 					// the user picks an override again.
-					delete merged.reasoningEffortOverride
+					merged.reasoningEffortOverride = undefined
 
 					for (const [key, value] of Object.entries(patch)) {
 						if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
@@ -2462,7 +2485,7 @@ export class ClineProvider
 					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
 
 					if (effort === null) {
-						delete merged.reasoningEffortOverride
+						merged.reasoningEffortOverride = undefined
 					} else {
 						if (!(reasoningEffortSettingValues as readonly string[]).includes(effort)) {
 							throw new Error(`"${effort}" is not a valid reasoning effort`)

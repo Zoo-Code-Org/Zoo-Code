@@ -212,12 +212,20 @@ export interface ApiHandler {
 export { disposeApiHandler } from "./dispose-api-handler"
 
 export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
-	// The chat reasoning-effort override is applied here so every provider
-	// (streaming, non-streaming, and SSE fallback paths alike) sees the
-	// effective effort through its regular options. Without an override the
-	// configuration is passed through unchanged.
-	const { apiProvider, ...options } = withReasoningEffortOverride(configuration)
+	const { apiProvider, ...options } = configuration
+	const handler = buildApiHandlerFromOptions(apiProvider, options)
 
+	if (options.reasoningEffortOverride !== undefined) {
+		Object.assign(options, withReasoningEffortOverride(options, handler.getModel().info))
+	}
+
+	return handler
+}
+
+function buildApiHandlerFromOptions(
+	apiProvider: ProviderSettings["apiProvider"],
+	options: Omit<ProviderSettings, "apiProvider">,
+): ApiHandler {
 	if (apiProvider === retiredProviderIdentifiers.roo) {
 		throw new Error(getRouterRemovalMessage())
 	}

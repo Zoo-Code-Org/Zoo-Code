@@ -814,10 +814,17 @@ describe("shouldUseReasoningEffort", () => {
 })
 
 describe("withReasoningEffortOverride", () => {
+	const effortModel: ModelInfo = {
+		contextWindow: 1_000_000,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["disable", "none", "low", "medium", "high"],
+	}
+	const modelWith = (overrides: Partial<ModelInfo>): ModelInfo => ({ ...effortModel, ...overrides })
+
 	test("returns the settings untouched when no override is set", () => {
 		const settings: ProviderSettings = { enableReasoningEffort: true, reasoningEffort: "medium" }
 
-		expect(withReasoningEffortOverride(settings)).toBe(settings)
+		expect(withReasoningEffortOverride(settings, effortModel)).toBe(settings)
 	})
 
 	test("folds a concrete override into the effort and enables reasoning", () => {
@@ -827,7 +834,7 @@ describe("withReasoningEffortOverride", () => {
 			reasoningEffortOverride: "high",
 		}
 
-		expect(withReasoningEffortOverride(settings)).toEqual({
+		expect(withReasoningEffortOverride(settings, effortModel)).toEqual({
 			enableReasoningEffort: true,
 			reasoningEffort: "high",
 			reasoningEffortOverride: "high",
@@ -837,7 +844,7 @@ describe("withReasoningEffortOverride", () => {
 	test("folds the 'none' override with reasoning enabled", () => {
 		const settings: ProviderSettings = { enableReasoningEffort: false, reasoningEffortOverride: "none" }
 
-		expect(withReasoningEffortOverride(settings)).toEqual({
+		expect(withReasoningEffortOverride(settings, effortModel)).toEqual({
 			enableReasoningEffort: true,
 			reasoningEffort: "none",
 			reasoningEffortOverride: "none",
@@ -851,7 +858,7 @@ describe("withReasoningEffortOverride", () => {
 			reasoningEffortOverride: "disable",
 		}
 
-		expect(withReasoningEffortOverride(settings)).toEqual({
+		expect(withReasoningEffortOverride(settings, effortModel)).toEqual({
 			enableReasoningEffort: false,
 			reasoningEffort: "disable",
 			reasoningEffortOverride: "disable",
@@ -865,7 +872,7 @@ describe("withReasoningEffortOverride", () => {
 			reasoningEffortOverride: "high",
 		}
 
-		withReasoningEffortOverride(settings)
+		withReasoningEffortOverride(settings, effortModel)
 
 		expect(settings.enableReasoningEffort).toBe(false)
 		expect(settings.reasoningEffort).toBe("low")
@@ -878,12 +885,41 @@ describe("withReasoningEffortOverride", () => {
 			supportsReasoningEffort: ["low", "medium", "high"],
 		}
 
-		const settings = withReasoningEffortOverride({
+		const settings = withReasoningEffortOverride(
+			{
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			},
+			model,
+		)
+
+		expect(shouldUseReasoningEffort({ model, settings })).toBe(true)
+	})
+
+	it.each([
+		["unsupported effort", modelWith({ supportsReasoningEffort: ["low"] })],
+		["empty effort list", modelWith({ supportsReasoningEffort: [] })],
+		["no effort capability", modelWith({ supportsReasoningEffort: undefined })],
+		["binary-only reasoning", modelWith({ supportsReasoningEffort: undefined, supportsReasoningBinary: true })],
+		["budget-only reasoning", modelWith({ supportsReasoningEffort: undefined, supportsReasoningBudget: true })],
+	] satisfies Array<[string, ModelInfo]>)("keeps configured behavior for %s", (_label, model) => {
+		const settings: ProviderSettings = {
 			enableReasoningEffort: false,
 			reasoningEffort: "low",
 			reasoningEffortOverride: "high",
-		})
+		}
 
-		expect(shouldUseReasoningEffort({ model, settings })).toBe(true)
+		expect(withReasoningEffortOverride(settings, model)).toBe(settings)
+	})
+
+	test("does not let an override disable required reasoning", () => {
+		const settings: ProviderSettings = {
+			enableReasoningEffort: true,
+			reasoningEffort: "high",
+			reasoningEffortOverride: "disable",
+		}
+
+		expect(withReasoningEffortOverride(settings, { ...effortModel, requiredReasoningEffort: true })).toBe(settings)
 	})
 })

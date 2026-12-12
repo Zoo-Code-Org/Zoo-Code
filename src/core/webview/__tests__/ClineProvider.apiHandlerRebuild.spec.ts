@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName, type ReasoningEffortSetting } from "@roo-code/types"
+import { getModelId, RooCodeEventName, type ExtensionMessage, type ReasoningEffortSetting } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
 import type { Mode } from "../../../shared/modes"
@@ -293,6 +293,106 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 	})
 
 	describe("upsertProviderProfile", () => {
+		it.each([
+			{
+				label: "provider",
+				settings: {
+					apiProvider: providerIdentifiers.anthropic,
+					apiModelId: "claude-sonnet-4-5",
+					reasoningEffort: "high" as const,
+					reasoningEffortOverride: "low" as const,
+				},
+			},
+			{
+				label: "model",
+				settings: {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "anthropic/claude-sonnet-4-5",
+					reasoningEffort: "high" as const,
+					reasoningEffortOverride: "low" as const,
+				},
+			},
+		])("clears the override when the saved profile's $label changes", async ({ settings }) => {
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
+				name: "test-config",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "openai/gpt-4",
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+
+			await provider.upsertProviderProfile("test-config", settings)
+
+			const saved = vi.mocked(provider["providerSettingsManager"].saveConfig).mock.calls[0][1]
+			expect(saved).toMatchObject({ reasoningEffort: "high" })
+			expect(saved.reasoningEffortOverride).toBeUndefined()
+			const postedState = mockPostMessage.mock.calls
+				.map(([message]: [ExtensionMessage]) => message)
+				.filter(
+					(message: ExtensionMessage) =>
+						message.type === "state" && message.state?.apiConfiguration?.reasoningEffort === "high",
+				)
+				.at(-1)
+			expect(postedState?.state.apiConfiguration?.reasoningEffortOverride).toBeUndefined()
+		})
+
+		test("preserves the override and configured effort for unrelated edits to the same model", async () => {
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
+				name: "test-config",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "openai/gpt-4",
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+
+			await provider.upsertProviderProfile("test-config", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "openai/gpt-4",
+				rateLimitSeconds: 10,
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+
+			const saved = vi.mocked(provider["providerSettingsManager"].saveConfig).mock.calls[0][1]
+			expect(saved).toMatchObject({
+				rateLimitSeconds: 10,
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+			const postedState = mockPostMessage.mock.calls
+				.map(([message]: [ExtensionMessage]) => message)
+				.filter(
+					(message: ExtensionMessage) =>
+						message.type === "state" && message.state?.apiConfiguration?.rateLimitSeconds === 10,
+				)
+				.at(-1)
+			expect(postedState?.state.apiConfiguration).toMatchObject({
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+		})
+
+		test("treats an unset provider as Anthropic when comparing saved model identity", async () => {
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
+				name: "test-config",
+				apiModelId: "claude-sonnet-4-5",
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+
+			await provider.upsertProviderProfile("test-config", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "claude-sonnet-4-5",
+				reasoningEffort: "high",
+				reasoningEffortOverride: "low",
+			})
+
+			expect(provider["providerSettingsManager"].saveConfig).toHaveBeenCalledWith(
+				"test-config",
+				expect.objectContaining({ reasoningEffortOverride: "low" }),
+			)
+		})
+
 		test("calls updateApiConfiguration when provider/model unchanged but profile settings changed (explicit save)", async () => {
 			// Create a task with the current config
 			const mockTask = new Task({
@@ -836,7 +936,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(saveConfig).toHaveBeenCalledTimes(1)
 			const saved = saveConfig.mock.calls[0][1]
 			expect(saved).toMatchObject({ openRouterModelId: "anthropic/claude" })
-			expect(saved).not.toHaveProperty("reasoningEffortOverride")
+			expect(saved.reasoningEffortOverride).toBeUndefined()
 		})
 	})
 
@@ -853,6 +953,51 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		beforeEach(() => {
 			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue(storedProfile)
 			vi.mocked(vscode.window.showErrorMessage).mockClear()
+		})
+
+		test("rejects the public reasoning mutation when the organization allow-list forbids the profile", async () => {
+			const realGetState = provider.getState.bind(provider)
+			vi.spyOn(provider, "getState").mockImplementation(async () => ({
+				...(await realGetState()),
+				organizationAllowList: {
+					allowAll: false,
+					providers: {
+						[providerIdentifiers.openrouter]: { allowAll: false, models: ["anthropic/claude"] },
+					},
+				},
+			}))
+			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+			await provider.updateProfileReasoningEffort("test-config", providerIdentifiers.openrouter, "low")
+
+			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
+			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
+		})
+
+		test("saves and activates the public reasoning mutation when the organization allow-list permits it", async () => {
+			const realGetState = provider.getState.bind(provider)
+			vi.spyOn(provider, "getState").mockImplementation(async () => ({
+				...(await realGetState()),
+				organizationAllowList: {
+					allowAll: false,
+					providers: {
+						[providerIdentifiers.openrouter]: { allowAll: false, models: ["openai/gpt-4"] },
+					},
+				},
+			}))
+			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+			await provider.updateProfileReasoningEffort("test-config", providerIdentifiers.openrouter, "low")
+
+			expect(provider["providerSettingsManager"].saveConfig).toHaveBeenCalledWith(
+				"test-config",
+				expect.objectContaining({ reasoningEffortOverride: "low" }),
+			)
+			expect(setProviderSettings).toHaveBeenCalledWith(
+				expect.objectContaining({ reasoningEffortOverride: "low" }),
+			)
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 		})
 
 		test("stores the override without rewriting the configured effort", async () => {
@@ -883,7 +1028,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(saveConfig).toHaveBeenCalledTimes(1)
 			const saved = saveConfig.mock.calls[0][1]
 			expect(saved).toMatchObject({ reasoningEffort: "high" })
-			expect(saved).not.toHaveProperty("reasoningEffortOverride")
+			expect(saved.reasoningEffortOverride).toBeUndefined()
 		})
 
 		test("rejects an unknown effort value", async () => {

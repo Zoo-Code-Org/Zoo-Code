@@ -130,8 +130,7 @@ export const ReasoningEffortSelector = ({
 						<span
 							data-testid="reasoning-effort-override-indicator"
 							aria-label={t("chat:reasoningEffortSelector.overrideActive")}
-							className="ml-1 inline-block size-1.5 shrink-0 rounded-full"
-							style={{ background: "var(--vscode-charts-orange)" }}
+							className="ml-1 inline-block size-1.5 shrink-0 rounded-full bg-vscode-charts-orange"
 						/>
 					)}
 				</PopoverTrigger>

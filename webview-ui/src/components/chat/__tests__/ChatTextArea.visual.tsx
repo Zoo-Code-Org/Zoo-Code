@@ -40,6 +40,6 @@ for (const theme of visualThemes) {
 		const highItem = page.getByTestId("reasoning-effort-item-high")
 		await expect(defaultItem).toBeVisible()
 		await expect(highItem).toBeVisible()
-		await expect(story).toHaveScreenshot(`chat-composer-reasoning-menu-${theme.name}.png`)
+		await expect(page).toHaveScreenshot(`chat-composer-reasoning-menu-${theme.name}.png`)
 	})
 }

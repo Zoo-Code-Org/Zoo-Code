@@ -15,7 +15,7 @@ import {
 	parseOpenAiExtraBody,
 } from "@roo-code/types"
 
-import type { ApiHandlerOptions } from "../../shared/api"
+import { type ApiHandlerOptions, withReasoningEffortOverride } from "../../shared/api"
 
 import { TagMatcher } from "../../utils/tag-matcher"
 
@@ -513,10 +513,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			// setting may be left over from another provider and must not override it.
 			// The chat quick-switch override beats both: it is an explicit per-request
 			// choice, while info.reasoningEffort is the profile's configured default.
-			settings: {
-				...this.options,
-				reasoningEffort: this.options.reasoningEffortOverride ?? info.reasoningEffort,
-			},
+			settings: withReasoningEffortOverride({ ...this.options, reasoningEffort: info.reasoningEffort }, info),
 			defaultTemperature: 0,
 		})
 		// Local OpenAI-compatible reasoning models (llama.cpp, LM Studio, Ollama)
