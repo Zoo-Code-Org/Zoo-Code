@@ -4,10 +4,12 @@
 \* Expect: a task switch can strand an interruption. Nested completion can drop a new one.
 \* Each failed commit must preserve the marker. A successful commit can clear its own marker.
 \* A held handoff can settle before recovery takes the parent lock.
-\* Cost: one small spec, six fault configs, and the production handoff replays.
-\* TLC: fixed 41 states. Faults violate invariants after 23, 35, 18, 36, 2, and 17 states.
-\* Review ratchet: added 6, covered 0, gap 0.\n\* Local review: an old ancestor read must not detach a child after nested handoff.
+\* Cost: one small spec, seven fault configs, and the production handoff replays.
+\* TLC: fixed 49 states. Seven fault configurations violate their invariants.
+\* Review ratchet: added 6, covered 0, gap 0.
+\* Local review: an old ancestor read must not detach a child after nested handoff.
 \* Review #2742, discussion_r4881071745: a deleted task must stay closed.
+\* Review #2742, discussion_r4881362612: also check deletion before a queued restart.
 \* Review #2742, discussion_r4881071780: a rollback must keep a later navigation.
 \* Review #2742, discussion_r4880654608: added commit, retry, and replacement checks.
 \* Review #2742, pullrequestreview-6289981569: added the task-switch settlement check.
@@ -112,11 +114,21 @@ ReturnFromRecovery ==
     /\ step' = IF step = "settled" THEN "returned" ELSE "returned-retry"
     /\ UNCHANGED <<status, pending, owner, captured, resumed, ancestorAttached>>
 
+QueueRestart ==
+    /\ step = "settled"
+    /\ step' = "queued-restart"
+    /\ UNCHANGED <<status, pending, owner, captured, resumed, ancestorAttached>>
+
+RunQueuedRestart ==
+    /\ step \in {"queued-restart", "queued-deleted"}
+    /\ resumed' = (step = "queued-restart" \/ Fault = "skip-queued-existence-check")
+    /\ step' = IF step = "queued-restart" THEN "restarted" ELSE "deleted-done"
+    /\ UNCHANGED <<status, pending, owner, captured, ancestorAttached>>
+
 DeleteDuringWait ==
-    /\ step = "recover"
-    /\ pending = "old"
+    /\ step \in {"recover", "queued-restart"}
     /\ pending' = "none"
-    /\ step' = "deleted"
+    /\ step' = IF step = "recover" THEN "deleted" ELSE "queued-deleted"
     /\ UNCHANGED <<status, owner, captured, resumed, ancestorAttached>>
 
 ResumeWaitingNavigation ==
@@ -152,7 +164,7 @@ RestoreRollback ==
 Next ==
     \/ SwitchTask \/ ReadParent \/ Handoff \/ FinishParentRead \/ TryRecovery \/ FailRecovery \/ RetryRecovery
     \/ BeginCompletion \/ InjectReplacementForCleanupCheck \/ FailCompletion \/ CommitCompletion
-    \/ DeleteDuringWait \/ ResumeWaitingNavigation \/ ReturnFromRecovery
+    \/ DeleteDuringWait \/ ResumeWaitingNavigation \/ ReturnFromRecovery \/ QueueRestart \/ RunQueuedRestart
     \/ FailNestedHandoff \/ RecoverRollback \/ NavigateDuringRollback \/ RestoreRollback
 
 Spec == Init /\ [][Next]_vars
@@ -174,6 +186,6 @@ PreserveAncestor == ancestorAttached
 RollbackKeepsNavigation == step = "rollback-other" => ~resumed
 
 ResumeNeedsCommit == resumed => /\ pending = "none"
-                               /\ status = (IF step = "rollback-restored" THEN "interrupted" ELSE "active")
+                               /\ status = (IF step \in {"rollback-restored", "restarted"} THEN "interrupted" ELSE "active")
 
 =======================================================================

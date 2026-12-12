@@ -3,6 +3,7 @@ import * as os from "os"
 import * as path from "path"
 import * as vscode from "vscode"
 
+import { TaskHistoryStore } from "../TaskHistoryStore"
 import {
 	importRooTaskHistory,
 	isConcurrentDestinationClaimError,
@@ -13,6 +14,7 @@ vi.mock("vscode", () => ({
 	workspace: {
 		getConfiguration: vi.fn(),
 	},
+	window: { showErrorMessage: vi.fn() },
 }))
 
 const makeHistoryItem = (id: string, extra: Record<string, unknown> = {}) =>
@@ -152,6 +154,57 @@ describe("importRooTaskHistory", () => {
 		await expect(fs.access(path.join(zooCustomStorageRoot, "tasks", "_index.json"))).rejects.toMatchObject({
 			code: "ENOENT",
 		})
+	})
+
+	it.each([false, true])("imports into a root the history store can read, custom=%s", async (custom) => {
+		const destination = path.join(tempRoot, "globalStorage", "zoocodeorganization.zoo-code")
+		const customPath = custom ? path.join(tempRoot, "custom-zoo") : ""
+		const source = path.join(tempRoot, "roo-source")
+		mockStorageConfiguration({ roo: source, zoo: customPath })
+		const sourceTask = path.join(source, "tasks", "imported")
+		await fs.mkdir(sourceTask, { recursive: true })
+		await fs.writeFile(path.join(sourceTask, "history_item.json"), makeHistoryItem("imported"))
+
+		const imported = await importRooTaskHistory(destination)
+		const history = new TaskHistoryStore(destination)
+		try {
+			await history.initialize()
+			expect(imported.zooStorageRoot).toBe(customPath || destination)
+			expect(imported.importedTaskCount).toBe(1)
+			expect(history.get("imported")).toMatchObject({ id: "imported" })
+		} finally {
+			history.dispose()
+		}
+	})
+
+	it("rejects an unusable configured Zoo root without creating default history", async () => {
+		const destination = path.join(tempRoot, "globalStorage", "zoocodeorganization.zoo-code")
+		const customPath = path.join(tempRoot, "custom-zoo-file")
+		const source = path.join(tempRoot, "roo-source")
+		mockStorageConfiguration({ roo: source, zoo: customPath })
+		await fs.writeFile(customPath, "not a directory")
+		const sourceTask = path.join(source, "tasks", "imported")
+		await fs.mkdir(sourceTask, { recursive: true })
+		const sourceHistory = path.join(sourceTask, "history_item.json")
+		await fs.writeFile(sourceHistory, makeHistoryItem("imported"))
+
+		const history = new TaskHistoryStore(destination)
+		try {
+			const importFailure = await importRooTaskHistory(destination).then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+			await expect(history.upsert(JSON.parse(makeHistoryItem("imported")))).rejects.toThrow(
+				"Configured Zoo storage path is unavailable",
+			)
+			await expect(fs.stat(path.join(destination, "tasks"))).rejects.toMatchObject({ code: "ENOENT" })
+			expect(await fs.readFile(sourceHistory, "utf8")).toBe(makeHistoryItem("imported"))
+			expect(importFailure).toMatchObject({
+				message: expect.stringContaining("Configured Zoo storage path is unavailable"),
+			})
+		} finally {
+			history.dispose()
+		}
 	})
 
 	it("does not overwrite an existing Zoo task directory when the same Roo history is imported again", async () => {
