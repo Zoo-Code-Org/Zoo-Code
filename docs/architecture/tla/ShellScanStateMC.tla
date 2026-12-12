@@ -1,8 +1,11 @@
 ---- MODULE ShellScanStateMC ----
 \* Model-checking settings for ShellScanState. Each Action* operator is one variant.
+\* The bounds Cap and MaxG live here. The spec keeps them as constants.
 EXTENDS ShellScanState
 
 MaxLen == 4
+CapVal == 1
+MaxGVal == 2
 MCInputs == UNION {[1..n -> Alphabet] : n \in 0..MaxLen}
 
 \* Sabotage: each closer pops each top frame, except at top level.
@@ -22,5 +25,9 @@ ActionEmitNested(k, b, g) ==
 
 \* Sabotage: the depth cap gives no error.
 ErrNoCap(st, mx) == Len(st) > 0
+
+\* Sabotage: top-level payloads emit at twice the value.
+\* The emit flags stay unchanged. Only PayloadsAgree can reject this variant.
+PayDoubleTop(f) == IF f[1] = "sub" THEN 2 ELSE PayloadValue(f)
 
 ====
