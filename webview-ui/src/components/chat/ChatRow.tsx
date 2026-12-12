@@ -534,6 +534,11 @@ export const ChatRowContent = ({
 							</span>
 						</div>
 						<div className="pl-6">
+							{tool.movePath && (
+								<div className="mb-1 text-xs text-vscode-descriptionForeground">
+									{`${tool.path} → ${tool.movePath}`}
+								</div>
+							)}
 							<CodeAccordion
 								path={tool.path}
 								code={unifiedDiff ?? tool.content ?? tool.diff ?? ""}

@@ -15,6 +15,7 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface ApplyPatchParams {
 	patch: string
@@ -307,6 +308,37 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			return
 		}
 
+		// A Move-to destination passes the same checks as the source path before
+		// any diff view opens and before the approval prompt runs.
+		if (change.movePath) {
+			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
+			if (!moveAccessAllowed) {
+				await task.say("rooignore_error", change.movePath)
+				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+				return
+			}
+
+			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
+			if (isMovePathWriteProtected) {
+				task.consecutiveMistakeCount++
+				task.recordToolError("apply_patch")
+				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
+				await task.say("error", errorMessage)
+				pushToolResult(formatResponse.toolError(errorMessage))
+				return
+			}
+
+			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
+			if (isPathOutsideWorkspace(moveAbsolutePath)) {
+				task.consecutiveMistakeCount++
+				task.recordToolError("apply_patch")
+				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
+				await task.say("error", errorMessage)
+				pushToolResult(formatResponse.toolError(errorMessage))
+				return
+			}
+		}
+
 		const originalContent = change.originalContent || ""
 		const newContent = change.newContent || ""
 		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
@@ -344,6 +376,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			isOutsideWorkspace,
 		}
 
+		// A Move-to hunk writes the destination file too. Name it in the approval
+		// message, so the prompt and the pattern checks cover both files.
+		if (change.movePath) {
+			sharedMessageProps.movePath = getReadablePath(task.cwd, change.movePath)
+		}
+
 		const completeMessage = JSON.stringify({
 			...sharedMessageProps,
 			content: sanitizedDiff,
@@ -358,7 +396,17 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const fileTargets = change.movePath
+			? [resolveApprovalFileTarget(task.cwd, relPath), resolveApprovalFileTarget(task.cwd, change.movePath)]
+			: undefined
+
+		const didApprove = await askApproval(
+			"tool",
+			completeMessage,
+			undefined,
+			isWriteProtected,
+			fileTargets ? { fileTargets } : undefined,
+		)
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {
@@ -369,42 +417,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			return
 		}
 
-		// Handle file move if specified
+		// Handle file move if specified. The destination passed the ignore,
+		// protected-path and outside-workspace checks before the prompt.
 		if (change.movePath) {
 			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
-
-			// Validate destination path access permissions
-			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
-			if (!moveAccessAllowed) {
-				await task.say("rooignore_error", change.movePath)
-				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
-				await task.diffViewProvider.reset()
-				return
-			}
-
-			// Check if destination path is write-protected
-			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
-			if (isMovePathWriteProtected) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
-				return
-			}
-
-			// Check if destination path is outside workspace
-			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
-			if (isMoveOutsideWorkspace) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
-				return
-			}
 
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {

@@ -11,6 +11,7 @@ const askToWrite = async ({
 	isOutsideWorkspace,
 	cwd = CWD,
 	batchDiffs,
+	movePath,
 }: {
 	path?: string
 	state: Partial<State>
@@ -19,12 +20,13 @@ const askToWrite = async ({
 	isOutsideWorkspace?: boolean
 	cwd?: string
 	batchDiffs?: { path: string }[]
+	movePath?: string
 }) =>
 	checkAutoApproval({
 		state: { ...baseState, ...state },
 		cwd,
 		ask: "tool",
-		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs }),
+		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs, movePath }),
 		isProtected,
 	})
 
@@ -177,6 +179,32 @@ describe("allowedWriteFiles auto-approval", () => {
 			expect(
 				await askToWrite({ state: { allowedWriteFiles: ["docs/**", "*", "**"] }, tool: "appliedDiff" }),
 			).toEqual({ decision: "ask" })
+		})
+	})
+
+	// A Move-to hunk writes the destination file too, so the message names both
+	// files and the pattern check covers both.
+	describe("a move-to update", () => {
+		it("asks when only the source path is listed", async () => {
+			expect(
+				await askToWrite({
+					path: "drafts/note.md",
+					state: { allowedWriteFiles: ["drafts/**"] },
+					tool: "appliedDiff",
+					movePath: "src/app.ts",
+				}),
+			).toEqual({ decision: "ask" })
+		})
+
+		it("approves a move whose source and destination are both listed", async () => {
+			expect(
+				await askToWrite({
+					path: "drafts/note.md",
+					state: { allowedWriteFiles: ["drafts/**", "src/**"] },
+					tool: "appliedDiff",
+					movePath: "src/app.ts",
+				}),
+			).toEqual({ decision: "approve" })
 		})
 	})
 })
