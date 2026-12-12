@@ -2113,6 +2113,7 @@ export class McpHub {
 			clearTimeout(this.flagResetTimer)
 		}
 		this.isProgrammaticUpdate = true
+		let mergedMcpServers: Record<string, unknown> | undefined
 		try {
 			// The merge callback runs under safeWriteJson's advisory lock and
 			// applies the update to the content read there, so an update
@@ -2134,6 +2135,15 @@ export class McpHub {
 						}
 						const servers = fresh.mcpServers as Record<string, Record<string, unknown>>
 						if (!servers[update.serverName]) {
+							// A missing target accepts only a complete config.
+							// A partial update must not create a phantom entry.
+							const isComplete =
+								(typeof update.configUpdate.command === "string" &&
+									update.configUpdate.command.length > 0) ||
+								(typeof update.configUpdate.url === "string" && update.configUpdate.url.length > 0)
+							if (!isComplete) {
+								throw new Error(`Server ${update.serverName} no longer exists; partial update rejected`)
+							}
 							servers[update.serverName] = {}
 						}
 						// Create a new server config object to ensure clean structure
@@ -2148,10 +2158,15 @@ export class McpHub {
 						}
 
 						servers[update.serverName] = serverConfig
+						mergedMcpServers = servers
 						return { mcpServers: servers }
 					},
 				},
 			)
+			// Apply the merged map to runtime. The watcher stays suppressed.
+			if (mergedMcpServers) {
+				await this.updateServerConnections(mergedMcpServers, source)
+			}
 		} finally {
 			// Reset flag after watcher debounce period (non-blocking)
 			this.flagResetTimer = setTimeout(() => {
@@ -2437,6 +2452,7 @@ export class McpHub {
 			clearTimeout(this.flagResetTimer)
 		}
 		this.isProgrammaticUpdate = true
+		let mergedMcpServers: Record<string, unknown> | undefined
 		try {
 			// The merge callback runs under safeWriteJson's advisory lock and
 			// applies the list change to the content read there, so an update
@@ -2463,11 +2479,7 @@ export class McpHub {
 						}
 						const servers = fresh.mcpServers as Record<string, Record<string, unknown>>
 						if (!servers[update.serverName]) {
-							servers[update.serverName] = {
-								type: "stdio",
-								command: "node",
-								args: [], // Default to an empty array; can be set later if needed
-							}
+							throw new Error(`Server ${update.serverName} no longer exists; tool list update rejected`)
 						}
 
 						const server = servers[update.serverName]
@@ -2483,6 +2495,7 @@ export class McpHub {
 						} else if (!update.addTool && toolIndex !== -1) {
 							targetList.splice(toolIndex, 1)
 						}
+						mergedMcpServers = servers
 						return fresh
 					},
 				},
@@ -2493,6 +2506,11 @@ export class McpHub {
 				this.isProgrammaticUpdate = false
 				this.flagResetTimer = undefined
 			}, 600)
+		}
+
+		// Apply the merged map to runtime. The watcher stays suppressed.
+		if (mergedMcpServers) {
+			await this.updateServerConnections(mergedMcpServers, source)
 		}
 
 		if (connection) {

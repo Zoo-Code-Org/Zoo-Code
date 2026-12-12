@@ -129,6 +129,7 @@ type ExpectedState = {
 	alphaAlwaysAllow?: string[]
 	alphaDisabledTools?: string[]
 	betaTimeout: number
+	betaDisabled?: boolean
 }
 
 type RmwCase = [string, (hub: McpHub, settings: string) => Promise<void>, ExpectedState]
@@ -219,6 +220,35 @@ const rmwCases: RmwCase[] = [
 	],
 ]
 
+type RemovalCase = [
+	string,
+	(servers: Record<string, Record<string, unknown>>) => void,
+	(hub: McpHub) => Promise<void>,
+	string[],
+	string[],
+]
+
+const rmwRemovalCases: RemovalCase[] = [
+	[
+		"removal merges with a concurrent addition (alwaysAllow)",
+		(servers) => {
+			servers.alpha = { ...servers.alpha, alwaysAllow: ["x", "y", "z"] }
+		},
+		async (hub) => hub.toggleToolAlwaysAllow("alpha", "global", "y", false),
+		["x", "z"],
+		["x", "y"],
+	],
+	[
+		"removal merges with a concurrent addition (disabledTools)",
+		(servers) => {
+			servers.alpha = { ...servers.alpha, disabledTools: ["x", "y", "z"] }
+		},
+		async (hub) => hub.toggleToolEnabledForPrompt("alpha", "global", "y", true),
+		["x", "y"],
+		["x", "z"],
+	],
+]
+
 describe("McpHub settings read-modify-write under the shared file lock (#2173)", () => {
 	let tempDir: string
 	let settingsPath: string
@@ -252,13 +282,13 @@ describe("McpHub settings read-modify-write under the shared file lock (#2173)",
 	// Seed two servers after the constructor's initialization pass, so
 	// initialization never connects to them, and attach matching disconnected
 	// connections so the mutators find them without a connect attempt.
-	const seedTwoServers = async (): Promise<void> => {
+	const seedTwoServers = async (alphaOverrides: Record<string, unknown> = {}): Promise<void> => {
 		await fs.writeFile(
 			settingsPath,
 			JSON.stringify(
 				{
 					mcpServers: {
-						alpha: makeServerConfig({ alwaysAllow: ["x"] }),
+						alpha: makeServerConfig({ alwaysAllow: ["x"], ...alphaOverrides }),
 						beta: makeServerConfig(),
 					},
 				},
@@ -268,7 +298,7 @@ describe("McpHub settings read-modify-write under the shared file lock (#2173)",
 			"utf8",
 		)
 		mcpHub.connections = [
-			fakeConnection("alpha", makeServerConfig({ alwaysAllow: ["x"] })),
+			fakeConnection("alpha", makeServerConfig({ alwaysAllow: ["x"], ...alphaOverrides })),
 			fakeConnection("beta", makeServerConfig()),
 		]
 	}
@@ -337,5 +367,53 @@ describe("McpHub settings read-modify-write under the shared file lock (#2173)",
 			expect(written.mcpServers.alpha?.disabledTools).toStrictEqual(expected.alphaDisabledTools ?? [])
 		}
 		expect(written.mcpServers.beta?.timeout).toBe(expected.betaTimeout)
+		if (expected.betaDisabled !== undefined) {
+			expect(written.mcpServers.beta?.disabled).toBe(expected.betaDisabled)
+		}
+	})
+
+	it.each(rmwRemovalCases)("%s", async (_name, applyConcurrent, act, expectedAllow, expectedDisabled) => {
+		await seedTwoServers({ alwaysAllow: ["x", "y"], disabledTools: ["x", "y"] })
+
+		await setInterpose(() => writeAsCompetingWindow(settingsPath, applyConcurrent))
+		await act(mcpHub)
+
+		const written = await readSettingsFile()
+		expect(written.mcpServers.alpha?.alwaysAllow).toStrictEqual(expectedAllow)
+		expect(written.mcpServers.alpha?.disabledTools).toStrictEqual(expectedDisabled)
+		expect(written.mcpServers.beta?.timeout).toBe(100)
+	})
+
+	it("rejects a partial update when the other window deleted the server under the lock", async () => {
+		await seedTwoServers()
+
+		await setInterpose(() =>
+			writeAsCompetingWindow(settingsPath, (servers) => {
+				delete servers.alpha
+			}),
+		)
+
+		await expect(
+			(mcpHub as unknown as PrivateMutators).updateServerConfig("alpha", { timeout: 200 }, "global"),
+		).rejects.toThrow("no longer exists")
+
+		const written = await readSettingsFile()
+		expect(written.mcpServers.alpha).toBeUndefined()
+		expect(written.mcpServers.beta?.timeout).toBe(100)
+	})
+
+	it("applies a concurrent disable to the runtime and blocks callTool", async () => {
+		await seedTwoServers()
+
+		await setInterpose(() =>
+			writeAsCompetingWindow(settingsPath, (servers) => {
+				servers.beta = { ...servers.beta, disabled: true }
+			}),
+		)
+		await (mcpHub as unknown as PrivateMutators).updateServerConfig("alpha", { timeout: 200 }, "global")
+
+		const beta = mcpHub.connections.find((conn) => conn.server.name === "beta")
+		expect(beta?.server.disabled).toBe(true)
+		await expect(mcpHub.callTool("beta", "someTool")).rejects.toThrow("No connection found for server: beta")
 	})
 })
