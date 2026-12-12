@@ -504,6 +504,57 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateAccess(".git/config")).toBe(false)
 		})
 
+		it("keeps the previous rules while a reload reads .rooignore", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValue("node_modules")
+			await controller.initialize()
+			let finishRead: (content: string) => void = () => {}
+			mockReadFile.mockReturnValueOnce(new Promise<string>((resolve) => (finishRead = resolve)))
+
+			const onChangeHandler = mockWatcher.onDidChange.mock.calls[0][0]
+			onChangeHandler()
+
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledTimes(2))
+			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
+			finishRead("node_modules\n.git")
+			await vi.waitFor(() => expect(controller.rooIgnoreContent).toBe("node_modules\n.git"))
+			expect(controller.validateAccess(".git/config")).toBe(false)
+		})
+
+		it("keeps the rules of the newer reload when an older reload finishes after it", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValue("node_modules")
+			await controller.initialize()
+			let finishOlderRead: (content: string) => void = () => {}
+			mockReadFile.mockReturnValueOnce(new Promise<string>((resolve) => (finishOlderRead = resolve)))
+			mockReadFile.mockResolvedValueOnce("node_modules\nsecrets")
+			const onChangeHandler = mockWatcher.onDidChange.mock.calls[0][0]
+
+			onChangeHandler()
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledTimes(2))
+			onChangeHandler()
+			await vi.waitFor(() => expect(controller.rooIgnoreContent).toBe("node_modules\nsecrets"))
+			finishOlderRead("node_modules")
+			await new Promise((resolve) => setTimeout(resolve, 0))
+
+			expect(controller.rooIgnoreContent).toBe("node_modules\nsecrets")
+			expect(controller.validateAccess("secrets/token.txt")).toBe(false)
+		})
+
+		it("keeps the previous rules when a reload cannot read .rooignore", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValue("node_modules")
+			await controller.initialize()
+			const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			mockReadFile.mockRejectedValueOnce(new Error("Test file read error"))
+
+			await controller.initialize()
+
+			expect(controller.rooIgnoreContent).toBe("node_modules")
+			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
+			consoleSpy.mockRestore()
+		})
+
 		/**
 		 * Tests behavior when .rooignore is deleted
 		 */
