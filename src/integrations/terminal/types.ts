@@ -26,6 +26,7 @@ export interface RooTerminalCallbacks {
 	onCompleted: (output: string | undefined, process: RooTerminalProcess) => void | Promise<void>
 	onShellExecutionStarted: (pid: number | undefined, process: RooTerminalProcess) => void
 	onShellExecutionComplete: (details: ExitCodeDetails, process: RooTerminalProcess) => void
+	onCommandHandedOff?: (process: RooTerminalProcess) => void
 	onNoShellIntegration?: (details: ShellIntegrationErrorDetails, process: RooTerminalProcess) => void
 }
 
@@ -63,6 +64,7 @@ export interface RooTerminalProcessEvents {
 	stream_available: [stream: AsyncIterable<string>]
 	shell_execution_started: [pid: number | undefined]
 	shell_execution_complete: [exitDetails: ExitCodeDetails]
+	command_handed_off: []
 	error: [error: Error]
 	no_shell_integration: [details: ShellIntegrationErrorDetails]
 }

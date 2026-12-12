@@ -470,6 +470,10 @@ export async function executeCommandInTerminal(
 		return [false, workingDirectoryError]
 	}
 
+	// Whether the command text actually reached a shell. Set by the
+	// backend-neutral handoff signal, which fires at the submission point —
+	// stream availability (onShellExecutionStarted) can lag the handoff.
+	let commandSubmitted = false
 	let runInBackground = false
 	let completed = false
 	let result: string = ""
@@ -625,6 +629,9 @@ export async function executeCommandInTerminal(
 			const status: CommandExecutionStatus = { executionId, status: "started", pid, command }
 			postCommandExecutionStatus(provider, status)
 		},
+		onCommandHandedOff: () => {
+			commandSubmitted = true
+		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
 			const status: CommandExecutionStatus = { executionId, status: "exited", exitCode: details.exitCode }
 			postCommandExecutionStatus(provider, status)
@@ -635,7 +642,12 @@ export async function executeCommandInTerminal(
 	if (terminalProvider === "vscode") {
 		callbacks.onNoShellIntegration = async (details: ShellIntegrationErrorDetails) => {
 			TelemetryService.instance.captureShellIntegrationError(task.taskId)
-			shellIntegrationError = new ShellIntegrationError(details.message, details.commandSubmitted)
+			// OR the handoff state in: a command that reached a shell must never
+			// read as unsubmitted, or the execa fallback would re-run it.
+			shellIntegrationError = new ShellIntegrationError(
+				details.message,
+				details.commandSubmitted || commandSubmitted,
+			)
 		}
 	}
 
