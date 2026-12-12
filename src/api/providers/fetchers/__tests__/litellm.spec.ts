@@ -214,6 +214,7 @@ describe("getLiteLLMModels", () => {
 				contextWindow: 200000,
 				supportsImages: true,
 				supportsPromptCache: false,
+				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 				inputPrice: 3,
 				outputPrice: 15,
 				cacheWritesPrice: undefined,
@@ -225,6 +226,7 @@ describe("getLiteLLMModels", () => {
 				contextWindow: 128000,
 				supportsImages: false,
 				supportsPromptCache: false,
+				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 				inputPrice: 10,
 				outputPrice: 30,
 				cacheWritesPrice: undefined,
@@ -306,7 +308,7 @@ describe("getLiteLLMModels", () => {
 		const result = await getLiteLLMModels("test-api-key", "http://localhost:4000")
 
 		expect(result["gpt-6-astra"]).not.toHaveProperty("requiresResponsesApi")
-		expect(result["gpt-6-astra"]).not.toHaveProperty("supportsReasoningEffort")
+		expect(result["gpt-6-astra"]?.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
 		expect(result["astra-uppercase-route"]).not.toHaveProperty("requiresResponsesApi")
 	})
 
@@ -370,6 +372,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 200000,
 			supportsImages: true,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -382,6 +385,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 200000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -554,6 +558,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 200000,
 			supportsImages: true,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -566,6 +571,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 128000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -630,6 +636,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 200000,
 			supportsImages: true,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -642,6 +649,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 128000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -654,6 +662,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 128000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -767,6 +776,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 200000,
 			supportsImages: true,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -780,6 +790,7 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 128000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
@@ -793,11 +804,44 @@ describe("getLiteLLMModels", () => {
 			contextWindow: 100000,
 			supportsImages: false,
 			supportsPromptCache: false,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 			inputPrice: undefined,
 			outputPrice: undefined,
 			cacheWritesPrice: undefined,
 			cacheReadsPrice: undefined,
 			description: "model-with-only-max-output-tokens via LiteLLM proxy",
+		})
+	})
+
+	describe("reasoning effort capability", () => {
+		it("advertises reasoning effort for a fetched ordinary model", async () => {
+			mockedAxios.get.mockResolvedValue({
+				data: {
+					data: [
+						{
+							model_name: "my-reasoning-alias",
+							model_info: { max_tokens: 8192, max_input_tokens: 128000 },
+							litellm_params: { model: "openai/gpt-5" },
+						},
+					],
+				},
+			})
+
+			const result = await getLiteLLMModels("test-api-key", "http://localhost:4000")
+
+			expect(result["my-reasoning-alias"]?.supportsReasoningEffort).toEqual([
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max",
+			])
+		})
+
+		it("advertises reasoning effort on the default model info", async () => {
+			const { litellmDefaultModelInfo } = await import("@roo-code/types")
+
+			expect(litellmDefaultModelInfo.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
 		})
 	})
 
