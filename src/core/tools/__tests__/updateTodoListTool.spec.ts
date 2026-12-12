@@ -1,41 +1,29 @@
 import { describe, it, expect, vi } from "vitest"
-import { parseMarkdownChecklist, setPendingTodoList, updateTodoListTool } from "../UpdateTodoListTool"
+import { parseMarkdownChecklist, updateTodoListTool } from "../UpdateTodoListTool"
 import { TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 
 describe("UpdateTodoListTool", () => {
-	it("persists the edited todo list even if the say notification fails", async () => {
-		const editedTodos: TodoItem[] = [{ id: "edited", content: "Edited task", status: "in_progress" }]
-		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+	it("rejects non-checklist text instead of clearing a saved list and reporting success", async () => {
+		const existing: TodoItem[] = [{ id: "existing", content: "Continue work", status: "in_progress" }]
 		const task = {
 			consecutiveMistakeCount: 0,
 			recordToolError: vi.fn(),
 			didToolFailInCurrentTurn: false,
-			todoList: [],
-			say: vi.fn().mockRejectedValue(new Error("say failed")),
+			todoList: existing,
 		} as unknown as Task
 		const callbacks = {
 			pushToolResult: vi.fn(),
 			handleError: vi.fn(),
-			askApproval: vi.fn().mockImplementation(async () => {
-				setPendingTodoList(editedTodos)
-				return true
-			}),
+			askApproval: vi.fn(),
 		} as unknown as ToolCallbacks
 
-		await updateTodoListTool.execute({ todos: "[ ] Original task" }, task, callbacks)
-		await new Promise<void>((resolve) => setImmediate(resolve))
+		await updateTodoListTool.execute({ todos: "I updated the plan" }, task, callbacks)
 
-		// Notification is fire-and-forget: persistence happens regardless, and the
-		// rejection is logged rather than routed to handleError (which would abort).
-		expect(task.todoList).toEqual(editedTodos)
-		expect(callbacks.handleError).not.toHaveBeenCalled()
-		expect(consoleErrorSpy).toHaveBeenCalledWith(
-			"[UpdateTodoListTool] Failed to post user_edit_todos:",
-			expect.any(Error),
-		)
-		consoleErrorSpy.mockRestore()
+		expect(task.todoList).toEqual(existing)
+		expect(callbacks.askApproval).not.toHaveBeenCalled()
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Checklist line 1"))
 	})
 })
 
@@ -192,12 +180,12 @@ describe("parseMarkdownChecklist", () => {
 		})
 
 		it("should handle non-string input", () => {
-			const result = parseMarkdownChecklist(null as any)
+			const result = parseMarkdownChecklist(null)
 			expect(result).toEqual([])
 		})
 
 		it("should handle undefined input", () => {
-			const result = parseMarkdownChecklist(undefined as any)
+			const result = parseMarkdownChecklist(undefined)
 			expect(result).toEqual([])
 		})
 
