@@ -606,14 +606,38 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						// Best-effort only
 					}
 
+					// A streaming delta may have captured a fatal filesystem error for this task.
+					// handle() never runs on this path, and the teardown below releases the state
+					// holding it, so the model must learn about it from this single result.
+					const retainedStreamError =
+						block.name === "write_to_file" ? writeToFileTool.getRetainedStreamError(cline) : undefined
+					const reportedMessage = retainedStreamError
+						? `${retainedStreamError.message}\n${errorMessage}`
+						: errorMessage
+
 					// Push tool_result directly without setting didAlreadyUseTool so streaming can
 					// continue gracefully.
 					cline.pushToolResultToUserContent({
 						type: "tool_result",
 						tool_use_id: sanitizeToolUseId(toolCallId),
-						content: formatResponse.toolError(errorMessage),
+						content: formatResponse.toolError(reportedMessage),
 						is_error: true,
 					})
+
+					// handle() is never reached on this path, so its teardown must run here: a
+					// streaming delta may have opened a partial write_to_file ask, left per-task
+					// failure state behind, and left the diff view holding content this task never
+					// approved. The shared teardown reverts that diff, releases the state, and
+					// reports a failed revert. It must not stop the ask below, so it is awaited
+					// with its own catch.
+					if (block.name === "write_to_file") {
+						await writeToFileTool.teardownAfterInvalidToolCall(cline).catch((teardownError) => {
+							console.error("write_to_file teardown failed after an invalid call:", teardownError)
+						})
+						await cline.finalizePartialToolAsk().catch((finalizeError) => {
+							console.error("Error finalizing write_to_file partial ask:", finalizeError)
+						})
+					}
 
 					break
 				}
