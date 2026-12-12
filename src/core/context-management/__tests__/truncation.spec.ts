@@ -461,6 +461,8 @@ describe("Non-Destructive Sliding Window Truncation", () => {
 				{ role: "user", content: "Message 3", ts: 1400 },
 			]
 
+			const expectedThinkingBlock = structuredClone(thinkingBlock)
+
 			const result = truncateConversation(historyWithThinking, 0.5, "test-task-id")
 
 			// floor((5 - 1) * 0.5) = 2, already even: the first two turns are tagged.
@@ -469,7 +471,7 @@ describe("Non-Destructive Sliding Window Truncation", () => {
 			// No message content is mutated: retained and tagged messages keep
 			// their blocks exactly as produced.
 			expect(result.messages[0].content).toBe("Initial task")
-			expect(result.messages[1].content[0]).toEqual(thinkingBlock)
+			expect(result.messages[1].content[0]).toEqual(expectedThinkingBlock)
 			// The marker lands at the boundary (index 3); the retained thinking
 			// message follows it, unchanged.
 			expect(result.messages[3].isTruncationMarker).toBe(true)

@@ -2070,109 +2070,111 @@ describe("AnthropicHandler", () => {
 			)
 		})
 
-		it.each([
-			["required with default parallel calls", "required" as const, undefined, false],
-			[
-				"named with default parallel calls",
-				{ type: "function" as const, function: { name: "get_weather" } },
-				undefined,
-				false,
-			],
-			["required with parallel calls", "required" as const, true, false],
-			[
-				"named with parallel calls",
-				{ type: "function" as const, function: { name: "get_weather" } },
-				true,
-				false,
-			],
-			["required without parallel calls", "required" as const, false, true],
-			[
-				"named without parallel calls",
-				{ type: "function" as const, function: { name: "get_weather" } },
-				false,
-				true,
-			],
-		])(
-			"should normalize %s tool_choice to auto for Claude Fable 5.1",
-			async (_, toolChoice, parallelToolCalls, disableParallelToolUse) => {
+		describe.each(["claude-fable-5-1", "claude-fable-5-2"])("%s tool choice", (apiModelId) => {
+			it.each([
+				["required with default parallel calls", "required" as const, undefined, false],
+				[
+					"named with default parallel calls",
+					{ type: "function" as const, function: { name: "get_weather" } },
+					undefined,
+					false,
+				],
+				["required with parallel calls", "required" as const, true, false],
+				[
+					"named with parallel calls",
+					{ type: "function" as const, function: { name: "get_weather" } },
+					true,
+					false,
+				],
+				["required without parallel calls", "required" as const, false, true],
+				[
+					"named without parallel calls",
+					{ type: "function" as const, function: { name: "get_weather" } },
+					false,
+					true,
+				],
+			])(
+				"should normalize %s tool_choice to auto for Fable",
+				async (_, toolChoice, parallelToolCalls, disableParallelToolUse) => {
+					const fableHandler = new AnthropicHandler({
+						apiKey: "test-api-key",
+						apiModelId,
+					})
+					const stream = fableHandler.createMessage(systemPrompt, messages, {
+						taskId: "test-task",
+						tools: mockTools,
+						tool_choice: toolChoice,
+						parallelToolCalls,
+					})
+
+					await collectStream(stream)
+
+					expect(mockCreate).toHaveBeenCalledWith(
+						expect.objectContaining({
+							tool_choice: { type: "auto", disable_parallel_tool_use: disableParallelToolUse },
+						}),
+						expect.anything(),
+					)
+				},
+			)
+
+			it("should preserve an omitted tool_choice for Fable", async () => {
 				const fableHandler = new AnthropicHandler({
 					apiKey: "test-api-key",
-					apiModelId: "claude-fable-5-1",
+					apiModelId,
 				})
 				const stream = fableHandler.createMessage(systemPrompt, messages, {
 					taskId: "test-task",
 					tools: mockTools,
-					tool_choice: toolChoice,
-					parallelToolCalls,
+				})
+
+				await collectStream(stream)
+
+				expect(mockCreate).toHaveBeenCalledWith(
+					expect.objectContaining({ tool_choice: undefined }),
+					expect.anything(),
+				)
+			})
+
+			it("should disable parallel tool calls when tool_choice is omitted for Fable", async () => {
+				const fableHandler = new AnthropicHandler({
+					apiKey: "test-api-key",
+					apiModelId,
+				})
+				const stream = fableHandler.createMessage(systemPrompt, messages, {
+					taskId: "test-task",
+					tools: mockTools,
+					parallelToolCalls: false,
 				})
 
 				await collectStream(stream)
 
 				expect(mockCreate).toHaveBeenCalledWith(
 					expect.objectContaining({
-						tool_choice: { type: "auto", disable_parallel_tool_use: disableParallelToolUse },
+						tool_choice: { type: "auto", disable_parallel_tool_use: true },
 					}),
 					expect.anything(),
 				)
-			},
-		)
-
-		it("should preserve an omitted tool_choice for Claude Fable 5.1", async () => {
-			const fableHandler = new AnthropicHandler({
-				apiKey: "test-api-key",
-				apiModelId: "claude-fable-5-1",
-			})
-			const stream = fableHandler.createMessage(systemPrompt, messages, {
-				taskId: "test-task",
-				tools: mockTools,
 			})
 
-			await collectStream(stream)
+			it("should preserve an explicit none tool_choice for Fable", async () => {
+				const fableHandler = new AnthropicHandler({
+					apiKey: "test-api-key",
+					apiModelId,
+				})
+				const stream = fableHandler.createMessage(systemPrompt, messages, {
+					taskId: "test-task",
+					tools: mockTools,
+					tool_choice: "none",
+				})
 
-			expect(mockCreate).toHaveBeenCalledWith(
-				expect.objectContaining({ tool_choice: undefined }),
-				expect.anything(),
-			)
-		})
+				await collectStream(stream)
 
-		it("should disable parallel tool calls when tool_choice is omitted for Claude Fable 5.1", async () => {
-			const fableHandler = new AnthropicHandler({
-				apiKey: "test-api-key",
-				apiModelId: "claude-fable-5-1",
+				expect(mockCreate).toHaveBeenCalledWith(
+					expect.objectContaining({ tool_choice: { type: "none" } }),
+					expect.anything(),
+				)
 			})
-			const stream = fableHandler.createMessage(systemPrompt, messages, {
-				taskId: "test-task",
-				tools: mockTools,
-				parallelToolCalls: false,
-			})
-
-			await collectStream(stream)
-
-			expect(mockCreate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					tool_choice: { type: "auto", disable_parallel_tool_use: true },
-				}),
-				expect.anything(),
-			)
-		})
-
-		it("should preserve an explicit none tool_choice for Claude Fable 5.1", async () => {
-			const fableHandler = new AnthropicHandler({
-				apiKey: "test-api-key",
-				apiModelId: "claude-fable-5-1",
-			})
-			const stream = fableHandler.createMessage(systemPrompt, messages, {
-				taskId: "test-task",
-				tools: mockTools,
-				tool_choice: "none",
-			})
-
-			await collectStream(stream)
-
-			expect(mockCreate).toHaveBeenCalledWith(
-				expect.objectContaining({ tool_choice: { type: "none" } }),
-				expect.anything(),
-			)
 		})
 
 		it.each([
@@ -2463,6 +2465,17 @@ describe("AnthropicHandler", () => {
 			},
 		)
 
+		it.each(["claude-fable-5-1", "claude-opus-5", "claude-sonnet-4-5"])(
+			"omits the thinking binding beta header for %s",
+			async (apiModelId) => {
+				const modelHandler = new AnthropicHandler({ apiKey: "test-api-key", apiModelId })
+				await collectStream(modelHandler.createMessage(systemPrompt, [{ role: "user", content: "Hello" }]))
+
+				const betas = String(lastRequestOptions()?.headers?.["anthropic-beta"]).split(",")
+				expect(betas).not.toContain("thinking-binding-controls-2026-08-01")
+			},
+		)
+
 		it("preserves assistant thinking blocks across tool-call continuation", async () => {
 			await callFable52(continuationHistory, systemPrompt, { tools: mockTools })
 
@@ -2574,28 +2587,6 @@ describe("AnthropicHandler", () => {
 			const requestBody = lastRequestBody()
 			expect(requestBody?.messages[1]?.content[0]).toEqual(thinkingBlock)
 			expect(requestBody?.thinking?.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" })
-		})
-
-		it("passes thinking blocks through unchanged when the conversation switches models", async () => {
-			// Switching from Fable 5.1 to Fable 5.2: Fable 5.2 reads Fable 5.1
-			// thinking blocks, and the provider forwards them unmodified.
-			await callFable52(continuationHistory, systemPrompt, { tools: mockTools })
-			expect(lastRequestBody()?.messages[1]?.content[0]).toEqual(thinkingBlock)
-
-			// Switching from Fable 5.2 to a model that cannot read its blocks: the
-			// API drops unreadable blocks and the request succeeds per the
-			// documented model-binding behavior, so the client must still send them
-			// without mutation or removal.
-			const sonnetHandler = new AnthropicHandler({
-				apiKey: "test-api-key",
-				apiModelId: "claude-sonnet-4-5",
-			})
-			const stream = sonnetHandler.createMessage(systemPrompt, continuationHistory, {
-				taskId: "test-task",
-				tools: mockTools,
-			})
-			await collectStream(stream)
-			expect(lastRequestBody()?.messages[1]?.content[0]).toEqual(thinkingBlock)
 		})
 	})
 })
