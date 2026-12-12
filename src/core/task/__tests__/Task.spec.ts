@@ -34,10 +34,13 @@ import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
 import { summarizeConversation } from "../../condense"
 import { getEnvironmentDetails } from "../../environment/getEnvironmentDetails"
+import { formatEnvironmentBlock } from "../../environment/environmentSnapshots"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ApiStreamChunk } from "../../../api/transform/stream"
 import { ThoughtSignatureReader, applyThoughtSignatures } from "../../../api/providers/utils/thought-signature"
 import { convertToOpenAiMessages } from "../../../api/transform/openai-format"
+import { addCacheBreakpoints as addOpenRouterCacheBreakpoints } from "../../../api/transform/caching/anthropic"
+import { addCacheBreakpoints as addVertexCacheBreakpoints } from "../../../api/transform/caching/vertex"
 import { toolResultsMessage } from "../../../test-utils/thought-signature"
 import * as timeoutConfig from "../../../api/providers/utils/timeout-config"
 import { OutputTokenLimitError } from "../../../api/providers/utils/output-token-limit-error"
@@ -73,6 +76,7 @@ type TaskTestAccess = {
 	addToClineMessages: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	updateClineMessage: (message: import("@roo-code/types").ClineMessage) => Promise<void>
 	saveClineMessages: () => Promise<boolean>
+	saveApiConversationHistory: () => Promise<boolean>
 	safeEnsureModelFetched: () => Promise<ModelInfo>
 	backoffAndAnnounce: (retryAttempt: number, error: unknown) => Promise<void>
 	requestPolicySnapshot?: RequestPolicySnapshot
@@ -258,7 +262,7 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 }))
 
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock("../../ignore/RooIgnoreController")
@@ -558,10 +562,7 @@ describe("Cline", () => {
 			expect(task.apiConversationHistory).toMatchObject([
 				{
 					role: "user",
-					content: [
-						{ type: "text", text: "original user request" },
-						{ type: "text", text: "" },
-					],
+					content: [{ type: "text", text: "original user request" }],
 				},
 				{ role: "assistant", content: [{ type: "text", text: "Failure: I did not provide a response." }] },
 			])
@@ -3278,6 +3279,7 @@ describe("Cline", () => {
 
 			await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
 
+			expect(getEnvironmentDetails).toHaveBeenLastCalledWith(task, true, { includeObservations: false })
 			// Reference equality: without threading, the arguments would be
 			// undefined and getSystemPrompt would re-read the divergent state and
 			// the model info; the second argument must be the snapshot threaded
@@ -6825,10 +6827,12 @@ describe("Cline", () => {
 
 				it.each(
 					(["manual", "recovery", "automatic"] as const).flatMap((path) =>
-						(["none", "build", "environment", "prompt", "summary"] as const).map((cancelAt) => ({
-							path,
-							cancelAt,
-						})),
+						(["none", "build", "environment", "prompt", "summary"] as const)
+							.filter((cancelAt) => path !== "manual" || cancelAt !== "environment")
+							.map((cancelAt) => ({
+								path,
+								cancelAt,
+							})),
 					),
 				)(
 					"passes tools and handles cancellation in $path condensation ($cancelAt)",
@@ -6890,7 +6894,7 @@ describe("Cline", () => {
 						if (cancelAt === "environment")
 							vi.mocked(getEnvironmentDetails).mockImplementationOnce(async () => {
 								setAbortLatch(task, true)
-								return ""
+								return []
 							})
 						// Late-start and late-commit invariants in check-mcp-request-preparation.ts:
 						// cancellation at any preparation boundary prevents later effects.
@@ -8176,11 +8180,7 @@ describe("Cline", () => {
 			expect(saySpy).not.toHaveBeenCalled()
 		})
 
-		it("stops manual condensation when the task is aborted while environment details are pending", async () => {
-			// Gathering the summary inputs suspends twice before the
-			// summarization request: a cancellation landing while the
-			// environment-details collector is pending must stop condenseContext
-			// before any summarization request or history rewrite is issued.
+		it("does not drain environment observations during manual condensation", async () => {
 			const task = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
@@ -8197,30 +8197,13 @@ describe("Cline", () => {
 			]
 			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 			vi.spyOn(task, "say").mockResolvedValue(undefined)
-			const overwriteSpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-			// Suspend inside the collector so the abort lands while the
-			// summarization request cannot have started yet.
-			let releaseEnvDetails!: (value: string) => void
-			const envDetailsGate = new Promise<string>((resolve) => {
-				releaseEnvDetails = resolve
-			})
-			vi.mocked(getEnvironmentDetails).mockReturnValueOnce(envDetailsGate)
-			// The summarizeConversation module mock is never cleared, so pin the
-			// call count this condense starts from.
-			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
-			// Same for the environment-details module mock: waiting on a count
-			// delta proves THIS condense reached the collector before the abort.
 			const envCallsBefore = vi.mocked(getEnvironmentDetails).mock.calls.length
+			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
 
-			const condensing = task.condenseContext()
-			await vi.waitFor(() => expect(vi.mocked(getEnvironmentDetails).mock.calls.length).toBe(envCallsBefore + 1))
-			const cancelling = task.abortTask()
-			releaseEnvDetails("")
-			await condensing
-			await cancelling
+			await task.condenseContext()
 
-			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore)
-			expect(overwriteSpy).not.toHaveBeenCalled()
+			expect(vi.mocked(getEnvironmentDetails).mock.calls.length).toBe(envCallsBefore)
+			expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(summarizeCallsBefore + 1)
 		})
 
 		it("stops manual condensation when the task is aborted while the files-read collector is pending", async () => {
@@ -8705,6 +8688,7 @@ describe("Cline", () => {
 			// manageContext forwards its metadata verbatim into summarizeConversation,
 			// so that array is the one built at the context-management tool site.
 			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
+			expect(getEnvironmentDetails).toHaveBeenLastCalledWith(task, true, { includeObservations: false })
 			const [condenseOptions] = requireDefined(vi.mocked(summarizeConversation).mock.calls.at(-1))
 			expect(condenseOptions.isAutomaticTrigger).toBe(true)
 			// Reverting that build to a fresh guarded re-read (like the per-site
@@ -8969,6 +8953,215 @@ describe("Cline", () => {
 			expect(saySpy).toHaveBeenCalledOnce()
 			expect(saySpy).toHaveBeenCalledWith("text", "new task", undefined)
 			expect(initiateTaskLoopSpy).toHaveBeenCalledOnce()
+		})
+	})
+
+	describe("prompt caching and environment history", () => {
+		it.each([
+			{ configuration: { apiProvider: providerIdentifiers.bedrock, awsUsePromptCache: false }, caching: false },
+			{ configuration: { apiProvider: providerIdentifiers.bedrock }, caching: true },
+			{ configuration: { apiProvider: providerIdentifiers.bedrock }, systemOnly: true, caching: false },
+			{
+				configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: false },
+				caching: false,
+			},
+			{ configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: true }, caching: true },
+			{
+				configuration: { apiProvider: providerIdentifiers.litellm, litellmUsePromptCache: true },
+				responsesApi: true,
+				caching: false,
+			},
+		])(
+			"projects observations according to the effective cache mode ($configuration, enabled=$caching, systemOnly=$systemOnly, responsesApi=$responsesApi)",
+			async ({ configuration, caching, systemOnly, responsesApi }) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test",
+					startTask: false,
+				})
+				task.apiConfiguration = { ...mockApiConfig, ...configuration }
+				const requestModelInfo: ModelInfo = {
+					contextWindow: 128_000,
+					supportsPromptCache: true,
+					cachableFields: systemOnly ? ["system"] : ["messages"],
+					requiresResponsesApi: responsesApi,
+				}
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "cache-capable-model", info: requestModelInfo })
+				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("instructions")
+				const send = vi
+					.spyOn(task.api, "createMessage")
+					.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+				const old = formatEnvironmentBlock("current_environment", "previous state")
+				const latest = formatEnvironmentBlock("current_environment", "latest state")
+				task.apiConversationHistory = [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "Keep the prior user request" },
+							{ type: "text", text: old },
+						],
+					},
+					{ role: "assistant", content: [{ type: "text", text: "Understood" }] },
+					{ role: "user", content: [{ type: "text", text: latest }] },
+				]
+				const request = task.attemptApiRequest(0, { requestModelInfo })
+				await expect(request.next()).resolves.toMatchObject({ done: false })
+				await request.return(undefined)
+				const sent = JSON.stringify(send.mock.calls[0][1])
+				expect(sent.includes("previous state")).toBe(caching)
+				expect(sent).toContain("latest state")
+				expect(sent).toContain("Keep the prior user request")
+				expect(task.apiConversationHistory[0].content).toContainEqual({ type: "text", text: old })
+			},
+		)
+
+		it.each([
+			{ apiProvider: providerIdentifiers.vertex, id: "claude-sonnet-4-5@20250929", supportsPromptCache: true },
+			{
+				apiProvider: providerIdentifiers.openrouter,
+				id: "anthropic/claude-sonnet-4.5",
+				supportsPromptCache: false,
+			},
+		])(
+			"keeps the previous tool result's cache anchor on $apiProvider",
+			async ({ apiProvider, id, supportsPromptCache }) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				// Exercise request shaping without initializing real provider clients.
+				task.apiConfiguration = { ...mockApiConfig, apiProvider }
+				const requestModelInfo: ModelInfo = { contextWindow: 128_000, supportsPromptCache }
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id, info: requestModelInfo })
+				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("instructions")
+				const createMessage = vi
+					.spyOn(task.api, "createMessage")
+					.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+				const previousState = formatEnvironmentBlock("current_environment", "previous state")
+				const latestState = formatEnvironmentBlock("current_environment", "latest state")
+				const call = (id: string): ApiMessage => ({
+					role: "assistant",
+					content: [{ type: "tool_use", id, name: "read_file", input: {} }],
+				})
+				const result = (id: string, snapshot: string): ApiMessage => ({
+					role: "user",
+					content: [
+						{ type: "tool_result", tool_use_id: id, content: "tool output" },
+						{ type: "text", text: snapshot },
+					],
+				})
+				task.apiConversationHistory = [
+					{ role: "user", content: [{ type: "text", text: "Read the files" }] },
+					call("previous"),
+					result("previous", previousState),
+				]
+
+				const getMarkedRequest = async () => {
+					const request = task.attemptApiRequest(0, { requestModelInfo })
+					await expect(request.next()).resolves.toMatchObject({
+						value: { type: "text", text: "ok" },
+						done: false,
+					})
+					await request.return(undefined)
+
+					const [prompt, history] = requireDefined(createMessage.mock.calls.at(-1))
+					if (apiProvider === providerIdentifiers.vertex) return addVertexCacheBreakpoints(history)
+
+					const messages = convertToOpenAiMessages([{ role: "user", content: prompt }, ...history])
+					addOpenRouterCacheBreakpoints(prompt, messages)
+					return messages
+				}
+
+				const previousRequest = await getMarkedRequest()
+				task.apiConversationHistory.push(call("latest"), result("latest", latestState))
+				const latestRequest = await getMarkedRequest()
+
+				const expectedAnchor = { type: "text", text: previousState, cache_control: { type: "ephemeral" } }
+				expect(previousRequest.at(-1)?.content).toContainEqual(expectedAnchor)
+				expect(latestRequest[previousRequest.length - 1]?.content).toContainEqual(expectedAnchor)
+				// Cache lookup compares the content prefix; the marker on the first user
+				// message moves as the window of the last two user messages advances.
+				const stripMarkers = (messages: typeof latestRequest) =>
+					JSON.stringify(messages, (key, value: unknown) => (key === "cache_control" ? undefined : value))
+				expect(stripMarkers(latestRequest.slice(0, previousRequest.length))).toBe(stripMarkers(previousRequest))
+			},
+		)
+	})
+
+	describe("delegated parent environment refresh", () => {
+		it("preserves a saved string user message when refreshing a delegated parent", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "parent",
+				startTask: false,
+			})
+			const user: ApiMessage = { role: "user", content: "original user request" }
+			task.apiConversationHistory = [user]
+			const current = formatEnvironmentBlock("current_environment", "fresh state")
+			vi.mocked(getEnvironmentDetails).mockResolvedValueOnce([current])
+			const access = getTaskTestAccess(task)
+			const save = vi.spyOn(access, "saveApiConversationHistory").mockResolvedValue(true)
+			vi.spyOn(access, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			await task.resumeAfterDelegation()
+
+			expect(save).toHaveBeenCalledOnce()
+			expect(user.content).toEqual([
+				{ type: "text", text: "original user request" },
+				{ type: "text", text: current },
+			])
+		})
+
+		it("keeps the tool result and legacy output while projecting only the fresh snapshots", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "parent",
+				startTask: false,
+			})
+			const text = (text: string) => ({ type: "text" as const, text })
+			const oldState = text(formatEnvironmentBlock("current_environment", "stale mode"))
+			const legacy = text(
+				"<environment_details>\n# Actively Running Terminals\noriginal output\n</environment_details>",
+			)
+			const toolResult = { type: "tool_result" as const, tool_use_id: "child", content: "child finished" }
+			const user: ApiMessage = { role: "user", content: [toolResult, oldState, legacy] }
+			task.apiConversationHistory = [
+				{ role: "user", content: "Delegate a task" },
+				{ role: "assistant", content: [{ type: "tool_use", id: "child", name: "new_task", input: {} }] },
+				user,
+			]
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith())
+			const current = formatEnvironmentBlock("current_environment", "refreshed mode")
+			const workspace = formatEnvironmentBlock("workspace_snapshot", "workspace files")
+			const output = formatEnvironmentBlock("environment_observations", "new output")
+			vi.mocked(getEnvironmentDetails).mockResolvedValueOnce([current, workspace, output])
+			const taskAccess = getTaskTestAccess(task)
+			const save = vi.spyOn(taskAccess, "saveApiConversationHistory").mockResolvedValue(true)
+			const loop = vi.spyOn(taskAccess, "initiateTaskLoop").mockResolvedValue(undefined)
+
+			await task.resumeAfterDelegation()
+
+			expect(save).toHaveBeenCalledOnce()
+			expect(loop).toHaveBeenCalledExactlyOnceWith([])
+			expect(getEnvironmentDetails).toHaveBeenLastCalledWith(task, true)
+			expect(user.content).toEqual([toolResult, oldState, legacy, text(current), text(workspace), text(output)])
+			const taskModel = { ...task.api.getModel().info, supportsPromptCache: false }
+			vi.spyOn(taskAccess, "getSystemPrompt").mockResolvedValue("instructions")
+			const createMessage = vi
+				.spyOn(task.api, "createMessage")
+				.mockReturnValue(asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+			const request = task.attemptApiRequest(0, { requestModelInfo: taskModel })
+			await expect(request.next()).resolves.toMatchObject({ value: { type: "text", text: "ok" }, done: false })
+			await request.return(undefined)
+
+			const sent = requireDefined(createMessage.mock.calls.at(-1))[1]
+			expect(sent.at(-1)?.content).toEqual([toolResult, legacy, text(current), text(workspace), text(output)])
+			expect(user.content).toContain(oldState)
 		})
 	})
 

@@ -6,6 +6,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { t } from "../../i18n"
 import { ApiHandler, ApiHandlerCreateMessageMetadata } from "../../api"
 import { ApiMessage } from "../task-persistence/apiMessages"
+import { projectEnvironmentHistory } from "../task/projectEnvironmentHistory"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { findLast } from "../../shared/array"
 import { supportPrompt } from "../../shared/support-prompt"
@@ -307,7 +308,7 @@ export type SummarizeConversationOptions = {
 	isAutomaticTrigger?: boolean
 	customCondensingPrompt?: string
 	metadata?: ApiHandlerCreateMessageMetadata
-	environmentDetails?: string
+	environmentDetails?: readonly string[]
 	filesReadByRoo?: string[]
 	cwd?: string
 	rooIgnoreController?: RooIgnoreController
@@ -384,7 +385,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 
 	// Inject synthetic tool_results for orphan tool_calls to prevent API rejections
 	// (e.g., when user triggers condense after receiving attempt_completion but before responding)
-	const messagesWithToolResults = injectSyntheticToolResults(messagesToSummarize)
+	const messagesWithToolResults = injectSyntheticToolResults(projectEnvironmentHistory(messagesToSummarize))
 
 	// Transform tool_use and tool_result blocks to text representations.
 	// This is necessary because some providers (like Bedrock via LiteLLM) require the `tools` parameter
@@ -521,11 +522,10 @@ ${commandBlocks}
 	// Add environment details as a separate text block if provided AND this is an automatic trigger.
 	// For manual condensing, fresh environment details will be injected on the next turn.
 	// For automatic condensing, the API request is already in progress so we need them in the summary.
-	if (isAutomaticTrigger && environmentDetails?.trim()) {
-		summaryContent.push({
-			type: "text",
-			text: environmentDetails,
-		})
+	if (isAutomaticTrigger && environmentDetails) {
+		for (const text of environmentDetails) {
+			if (text.trim()) summaryContent.push({ type: "text", text })
+		}
 	}
 
 	summaryContent.push({ type: "text", text: STARTUP_READING_NOTE })

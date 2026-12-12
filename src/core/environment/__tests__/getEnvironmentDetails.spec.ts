@@ -5,6 +5,8 @@ import delay from "delay"
 import type { Mock } from "vitest"
 
 import { getEnvironmentDetails } from "../getEnvironmentDetails"
+import { projectEnvironmentHistory } from "../../task/projectEnvironmentHistory"
+import type { ApiMessage } from "../../task-persistence"
 import { getFullModeDetails } from "../getFullModeDetails"
 import { isToolAllowedForMode } from "../../tools/validateToolUse"
 import { getApiMetrics } from "../../../shared/getApiMetrics"
@@ -51,6 +53,10 @@ vi.mock("../../../utils/path")
 vi.mock("../../../utils/git")
 vi.mock("../../prompts/responses")
 vi.mock("../../tools/validateToolUse")
+
+async function readEnvironmentText(...args: Parameters<typeof getEnvironmentDetails>) {
+	return (await getEnvironmentDetails(...args)).join("\n")
+}
 
 describe("getEnvironmentDetails", () => {
 	const mockCwd = "/test/path"
@@ -144,7 +150,7 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("should return basic environment details", async () => {
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("<environment_details>")
 		expect(result).toContain("</environment_details>")
@@ -168,8 +174,82 @@ describe("getEnvironmentDetails", () => {
 		expect(getApiMetrics).toHaveBeenCalledWith(mockCline.clineMessages)
 	})
 
+	it("collects terminal output and workspace files separately from current state and reminders", async () => {
+		const output = "# Current Mode\nscript error\n====\n\nREMINDERS\n\nmore output  \n"
+		const terminal = {
+			id: 1,
+			getLastCommand: () => "test",
+			getCurrentWorkingDirectory: () => mockCwd,
+		}
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		)
+		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValue(output)
+		const [state, workspace, observations] = await getEnvironmentDetails(mockCline as Task, true)
+
+		expect(state).toContain("<current_environment>")
+		expect(state).toContain("# Current Mode")
+		expect(state).toContain("You have not created a todo list yet.")
+		expect(state).not.toContain("script error")
+		expect(state).not.toContain("file1.ts\nfile2.ts")
+		expect(state).toContain("## Terminal 1 (Active)")
+		expect(workspace).toContain("<workspace_snapshot>\n# Current Workspace Directory")
+		expect(workspace).toContain("file1.ts\nfile2.ts")
+		expect(observations).toMatch(/^<environment_details>\n<environment_observations>\n# Terminal Output\n/)
+		expect(observations).toContain(`### New Output\n${output}\n</environment_observations>`)
+		expect(observations).not.toContain("## Terminal 1 (Active)")
+	})
+
+	it("retains new terminal output without repeating unchanged terminal status or git status", async () => {
+		mockProvider.getState.mockResolvedValue({ ...mockState, maxGitStatusFiles: 10 })
+		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		)
+		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValueOnce("new terminal output")
+		const history: ApiMessage[] = []
+		for (const text of ["first turn", "second turn"]) {
+			const environment = await getEnvironmentDetails(mockCline as Task)
+			history.push({
+				role: "user",
+				content: [text, ...environment].map((text) => ({
+					type: "text",
+					text,
+				})),
+			})
+		}
+
+		const projected = projectEnvironmentHistory(history)
+		expect(projected[0].content).toEqual([
+			{ type: "text", text: "first turn" },
+			{ type: "text", text: expect.stringContaining("new terminal output") },
+		])
+		expect(projected[1].content).toEqual([
+			{ type: "text", text: "second turn" },
+			{ type: "text", text: expect.stringContaining("# Git Status\n## main") },
+		])
+	})
+
+	it("does not consume pending output or file changes while gathering only snapshots", async () => {
+		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		)
+		mockCline.didEditFile = true
+		const blocks = await getEnvironmentDetails(mockCline as Task, true, { includeObservations: false })
+
+		expect(blocks).toEqual([
+			expect.stringContaining("## Terminal 1 (Active)"),
+			expect.stringContaining("<workspace_snapshot>"),
+		])
+		expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+		expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
+		expect(pWaitFor).not.toHaveBeenCalled()
+		expect(mockCline.didEditFile).toBe(true)
+	})
+
 	it("should include file details when includeFileDetails is true", async () => {
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")
 		expect(result).toContain("Files")
 
@@ -185,14 +265,14 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("should not include file details when includeFileDetails is false", async () => {
-		await getEnvironmentDetails(mockCline as Task, false)
+		await readEnvironmentText(mockCline as Task, false)
 		expect(listFiles).not.toHaveBeenCalled()
 		expect(formatResponse.formatFilesList).not.toHaveBeenCalled()
 	})
 
 	it("should handle desktop directory specially", async () => {
 		;(arePathsEqual as Mock).mockReturnValue(true)
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("Desktop files not shown automatically")
 		expect(listFiles).not.toHaveBeenCalled()
 	})
@@ -203,7 +283,7 @@ describe("getEnvironmentDetails", () => {
 			maxWorkspaceFiles: 0,
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await readEnvironmentText(mockCline as Task, true)
 
 		expect(listFiles).not.toHaveBeenCalled()
 		expect(result).toContain("Workspace files context disabled")
@@ -216,7 +296,7 @@ describe("getEnvironmentDetails", () => {
 			"modified2.ts",
 		])
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("# Recently Modified Files")
 		expect(result).toContain("modified1.ts")
@@ -234,7 +314,7 @@ describe("getEnvironmentDetails", () => {
 		;(TerminalRegistry.getTerminals as Mock).mockReturnValue([mockActiveTerminal])
 		;(TerminalRegistry.getUnretrievedOutput as Mock).mockReturnValue("Test output")
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("# Actively Running Terminals")
 		expect(result).toContain("## Terminal terminal-1 (Active)")
@@ -243,7 +323,7 @@ describe("getEnvironmentDetails", () => {
 		expect(result).toContain("Test output")
 
 		mockCline.didEditFile = true
-		await getEnvironmentDetails(mockCline as Task)
+		await readEnvironmentText(mockCline as Task)
 		expect(vi.mocked(delay)).toHaveBeenCalledWith(300)
 
 		expect(vi.mocked(pWaitFor)).toHaveBeenCalled()
@@ -267,7 +347,7 @@ describe("getEnvironmentDetails", () => {
 			return active ? [] : [mockInactiveTerminal]
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("# Inactive Terminals with Completed Process Output")
 		expect(result).toContain("## Terminal terminal-2 (Inactive)")
@@ -304,7 +384,7 @@ describe("getEnvironmentDetails", () => {
 		})
 		;(TerminalRegistry.getUnretrievedOutput as Mock).mockReturnValue("Server started")
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		// Check active terminal working directory
 		expect(result).toContain("## Terminal terminal-1 (Active)")
@@ -324,7 +404,7 @@ describe("getEnvironmentDetails", () => {
 		// Mock provider to return null.
 		mockCline.providerRef!.deref = vi.fn().mockReturnValue(null)
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		// Verify the function still returns a result.
 		expect(result).toContain("<environment_details>")
@@ -335,7 +415,7 @@ describe("getEnvironmentDetails", () => {
 			getState: vi.fn().mockResolvedValue(null),
 		})
 
-		const result2 = await getEnvironmentDetails(mockCline as Task)
+		const result2 = await readEnvironmentText(mockCline as Task)
 
 		// Verify the function still returns a result.
 		expect(result2).toContain("<environment_details>")
@@ -364,7 +444,7 @@ describe("getEnvironmentDetails", () => {
 			apiConfiguration: { todoListEnabled: true },
 		})
 		const cline = { ...mockCline, todoList: [{ content: "test", status: "pending" }] }
-		const result = await getEnvironmentDetails(cline as Task)
+		const result = await readEnvironmentText(cline as Task)
 		expect(result).toContain("REMINDERS")
 	})
 
@@ -374,7 +454,7 @@ describe("getEnvironmentDetails", () => {
 			apiConfiguration: { todoListEnabled: false },
 		})
 		const cline = { ...mockCline, todoList: [{ content: "test", status: "pending" }] }
-		const result = await getEnvironmentDetails(cline as Task)
+		const result = await readEnvironmentText(cline as Task)
 		expect(result).not.toContain("REMINDERS")
 	})
 
@@ -384,7 +464,7 @@ describe("getEnvironmentDetails", () => {
 			apiConfiguration: {},
 		})
 		const cline = { ...mockCline, todoList: [{ content: "test", status: "pending" }] }
-		const result = await getEnvironmentDetails(cline as Task)
+		const result = await readEnvironmentText(cline as Task)
 		expect(result).toContain("REMINDERS")
 	})
 	it("should include git status when maxGitStatusFiles > 0", async () => {
@@ -394,7 +474,7 @@ describe("getEnvironmentDetails", () => {
 			maxGitStatusFiles: 10,
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("# Git Status")
 		expect(result).toContain("## main")
@@ -407,7 +487,7 @@ describe("getEnvironmentDetails", () => {
 			maxGitStatusFiles: 0,
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).not.toContain("# Git Status")
 		expect(getGitStatus).not.toHaveBeenCalled()
@@ -419,7 +499,7 @@ describe("getEnvironmentDetails", () => {
 			maxGitStatusFiles: undefined,
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).not.toContain("# Git Status")
 		expect(getGitStatus).not.toHaveBeenCalled()
@@ -432,7 +512,7 @@ describe("getEnvironmentDetails", () => {
 			maxGitStatusFiles: 10,
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).not.toContain("# Git Status")
 		expect(getGitStatus).toHaveBeenCalledWith(mockCwd, 10)
@@ -445,7 +525,7 @@ describe("getEnvironmentDetails", () => {
 			maxGitStatusFiles: 5,
 		})
 
-		await getEnvironmentDetails(mockCline as Task)
+		await readEnvironmentText(mockCline as Task)
 
 		expect(getGitStatus).toHaveBeenCalledWith(mockCwd, 5)
 	})
@@ -457,14 +537,14 @@ describe("getEnvironmentDetails", () => {
 	it("should degrade gracefully when listFiles rejects with an Error", async () => {
 		;(listFiles as Mock).mockRejectedValue(new Error("Could not find ripgrep binary"))
 
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("File listing unavailable: Could not find ripgrep binary")
 	})
 
 	it("should degrade gracefully when listFiles rejects with a non-Error value", async () => {
 		;(listFiles as Mock).mockRejectedValue("unexpected string rejection")
 
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("File listing unavailable: unexpected string rejection")
 	})
 
@@ -481,7 +561,7 @@ describe("getEnvironmentDetails", () => {
 			customInstructions: "",
 		})
 
-		const result = await getEnvironmentDetails(mockCline as Task)
+		const result = await readEnvironmentText(mockCline as Task)
 
 		expect(result).toContain("<slug>architect</slug>")
 		expect(result).not.toContain("<slug>code</slug>")
