@@ -373,7 +373,8 @@ describe("ApplyPatchTool.execute - move destination validation before prompt", (
 	})
 
 	it("rejects an outside-workspace destination before the diff view and the prompt", async () => {
-		mockedIsPathOutsideWorkspace.mockImplementation((p) => String(p).includes("src/app.ts"))
+		const moveDestination = path.resolve(mockTask.cwd, "src/app.ts")
+		mockedIsPathOutsideWorkspace.mockImplementation((p) => p === moveDestination)
 
 		await tool.execute({ patch: movePatch }, mockTask as Task, {
 			askApproval: mockAskApproval,

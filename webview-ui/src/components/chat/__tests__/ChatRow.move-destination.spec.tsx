@@ -94,6 +94,6 @@ describe("ChatRow - move destination naming in the appliedDiff ask", () => {
 		renderChatRow(message, false)
 
 		expect(screen.getByText("Roo wants to edit this file")).toBeInTheDocument()
-		expect(screen.queryByText("src/file.ts → src/app.ts")).not.toBeInTheDocument()
+		expect(screen.queryByText(/→/)).not.toBeInTheDocument()
 	})
 })
