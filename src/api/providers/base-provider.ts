@@ -5,7 +5,7 @@ import { DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS, type ModelInfo } from "@roo-code/t
 import type { ApiHandler, ApiHandlerCreateMessageMetadata, ModelCacheScope } from "../index"
 import { ApiStream } from "../transform/stream"
 import { sanitizeSurrogates, sanitizeSurrogatesDeep } from "../transform/sanitize-surrogates"
-import { stripUnsupportedStrictKeywords } from "../transform/strict-tool-schema"
+import { ensureArrayItems, stripUnsupportedStrictKeywords } from "../transform/strict-tool-schema"
 import { countTokens } from "../../utils/countTokens"
 import { isMcpTool } from "../../utils/mcp-name"
 import { detachOnAbort } from "./utils/abort-signal"
@@ -70,8 +70,12 @@ export abstract class BaseProvider implements ApiHandler {
 					strict: useStrict,
 					parameters: sanitizeSurrogatesDeep(
 						useStrict
-							? stripUnsupportedStrictKeywords(this.convertToolSchemaForOpenAI(tool.function.parameters))
-							: tool.function.parameters,
+							? ensureArrayItems(
+									stripUnsupportedStrictKeywords(
+										this.convertToolSchemaForOpenAI(tool.function.parameters),
+									),
+								)
+							: ensureArrayItems(tool.function.parameters),
 					),
 				},
 			}
@@ -130,6 +134,10 @@ export abstract class BaseProvider implements ApiHandler {
 							...normalizedProp,
 							items: this.convertToolSchemaForOpenAI(normalizedProp.items),
 						}
+					} else if (normalizedProp.type === "array" && normalizedProp.items === undefined) {
+						// Strict providers such as Gemini and Vertex require items on
+						// every array schema. Add a permissive string fallback.
+						newProps[key] = { ...normalizedProp, items: { type: "string" } }
 					} else {
 						newProps[key] = normalizedProp
 					}

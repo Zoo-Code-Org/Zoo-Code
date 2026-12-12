@@ -1,6 +1,6 @@
 // npx vitest run api/transform/__tests__/strict-tool-schema.spec.ts
 
-import { stripUnsupportedStrictKeywords } from "../strict-tool-schema"
+import { ensureArrayItems, stripUnsupportedStrictKeywords } from "../strict-tool-schema"
 
 type Schema = Record<string, unknown>
 
@@ -203,5 +203,45 @@ describe("stripUnsupportedStrictKeywords", () => {
 		strip(schema)
 
 		expect(schema).toEqual(snapshot)
+	})
+})
+
+describe("ensureArrayItems", () => {
+	function ensure(schema: Schema): Schema {
+		return ensureArrayItems(schema) as Schema
+	}
+
+	it("adds string items to an array schema without items", () => {
+		expect(ensure({ type: "array" })).toEqual({ type: "array", items: { type: "string" } })
+	})
+
+	it("adds string items to a nullable array schema without items", () => {
+		expect(ensure({ type: ["array", "null"] })).toEqual({ type: ["array", "null"], items: { type: "string" } })
+	})
+
+	it("keeps a declared items schema unchanged", () => {
+		expect(ensure({ type: "array", items: { type: "integer" } })).toEqual({
+			type: "array",
+			items: { type: "integer" },
+		})
+	})
+
+	it("repairs nested properties and anyOf variants", () => {
+		const result = ensure({
+			type: "object",
+			properties: {
+				tags: { type: "array" },
+				choice: { anyOf: [{ type: "array" }, { type: "null" }] },
+			},
+		}) as Schema
+		const props = result.properties as Schema
+		expect(props.tags).toEqual({ type: "array", items: { type: "string" } })
+		expect(((props.choice as Schema).anyOf as Schema[])[0]).toEqual({ type: "array", items: { type: "string" } })
+	})
+
+	it("does not mutate the input schema", () => {
+		const input: Schema = { type: "object", properties: { tags: { type: "array" } } }
+		ensure(input)
+		expect(input).toEqual({ type: "object", properties: { tags: { type: "array" } } })
 	})
 })
