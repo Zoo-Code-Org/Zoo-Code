@@ -1,4 +1,4 @@
-import { safeWriteJson } from "../../utils/safeWriteJson"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
@@ -27,10 +27,13 @@ import {
 	LmStudioModelsMessageType,
 	OllamaModelsMessageType,
 	OpenAiModelsMessageType,
+	BedrockModelsMessageType,
 	RouterModelsMessageType,
 	VsCodeLmModelsMessageType,
 	isTelemetryOptedIn,
 	type MentionSegment,
+	globalSettingsSchema,
+	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { customToolRegistry } from "@roo-code/core"
@@ -43,6 +46,7 @@ import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
 import { ClineProvider } from "./ClineProvider"
+import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
 import { assertRecordedCheckpoint } from "../checkpoints/recordedCheckpoint"
@@ -64,6 +68,21 @@ import {
 } from "./rulesMessageHandler"
 import { changeLanguage, t } from "../../i18n"
 import { Package } from "../../shared/package"
+import {
+	type CommandListInspection,
+	type WorkspaceCommandListLayer,
+	classifyCommandListBaseline,
+	commandListConfiguration,
+	displayedCommandListScopes,
+	readCommandListScopes,
+	resolveWorkspaceWriteTarget,
+	rollbackFailedCommandListWrite,
+	sanitizeCommandList,
+	selectLiveGlobalCommandList,
+	splitCommandListScopes,
+	workspaceLayerValue,
+	globalShadowEntries,
+} from "../auto-approval/commandScope"
 import { type RouterName, toRouterName } from "../../shared/api"
 import { MessageEnhancer } from "./messageEnhancer"
 
@@ -81,7 +100,7 @@ import { searchWorkspaceFiles } from "../../services/search/file-search"
 import { fileExistsAtPath } from "../../utils/fs"
 import { playTts, setTtsEnabled, setTtsSpeed, stopTts } from "../../utils/tts"
 import { searchCommits } from "../../utils/git"
-import { exportSettings, importSettingsWithFeedback } from "../config/importExport"
+import { withCommandListLock, exportSettings, importSettingsWithFeedback } from "../config/importExport"
 import { getOpenAiModels } from "../../api/providers/openai"
 import { getVsCodeLmModels } from "../../api/providers/vscode-lm"
 import { getGitHubCopilotViewState } from "../../services/language-models/copilotViewState"
@@ -144,6 +163,12 @@ export const webviewMessageHandler = async (
 	const getGlobalState = <K extends keyof GlobalState>(key: K) => provider.contextProxy.getValue(key)
 	const updateGlobalState = async <K extends keyof GlobalState>(key: K, value: GlobalState[K]) =>
 		await provider.contextProxy.setValue(key, value)
+
+	const reportMcpWriteError = (message: string, error: unknown, logMessage?: string) => {
+		const errorMessage = `${message}: ${error instanceof Error ? error.message : String(error)}`
+		provider.log(logMessage ?? errorMessage)
+		void vscode.window.showErrorMessage(errorMessage)
+	}
 
 	const getCurrentCwd = () => {
 		return provider.getCurrentTask()?.cwd || provider.cwd
@@ -773,22 +798,34 @@ export const webviewMessageHandler = async (
 			// times are shown, so a partial save is harmless, and saving again completes it. Either way the webview is
 			// refreshed and, if the request has an id, told whether the save was stored (`settingsSaveResult`): the
 			// settings page keeps the user's edits as unsaved after a failure. The error is then thrown, as it always was.
+			// A failed scoped write abandons only that key and throws nothing. The key
+			// sets its own flag, so the save result stays honest.
 			let failed = false
 			let failure: unknown
+			let commandListSaveFailed = false
+			// A save and an import write the same two stores in the same order: the
+			// configuration global layer and then the extension state copy. One order
+			// removes the divergence an interleaving could produce, and one lock over
+			// the whole pair removes the rest. The lock is held only across this
+			// save's writes — never across the import's file dialog, which resolves
+			// its path before it takes the lock. A write that starts after this
+			// release is not ordered against this save, and the configuration API
+			// offers no compare-and-set to close that last gap.
+			const writesCommandLists =
+				message.updatedSettings !== undefined &&
+				("allowedCommands" in message.updatedSettings || "deniedCommands" in message.updatedSettings)
 
-			try {
-				if (!message.updatedSettings) break
-
-				if (message.updatedSettings.destructiveCommandGuardEnabled === true) {
+			const applySettings = async (updatedSettings: RooCodeSettings) => {
+				if (updatedSettings.destructiveCommandGuardEnabled === true) {
 					try {
 						const { ensureDcgInstalled } = await import("../../services/destructive-command-guard")
 						const binaryPath = await ensureDcgInstalled(provider.context.globalStorageUri.fsPath)
 						if (!binaryPath) {
-							message.updatedSettings.destructiveCommandGuardEnabled = false
+							updatedSettings.destructiveCommandGuardEnabled = false
 							vscode.window.showErrorMessage(t("common:errors.destructiveCommandGuard.unavailable"))
 						}
 					} catch (error) {
-						message.updatedSettings.destructiveCommandGuardEnabled = false
+						updatedSettings.destructiveCommandGuardEnabled = false
 						vscode.window.showErrorMessage(
 							t("common:errors.destructiveCommandGuard.enableFailed", {
 								error: error instanceof Error ? error.message : String(error),
@@ -797,7 +834,22 @@ export const webviewMessageHandler = async (
 					}
 				}
 
-				for (const [key, value] of Object.entries(message.updatedSettings)) {
+				const externallyAddedCommandEntries: string[] = []
+
+				// The cross-key shadow set, built once for the payload. The classifier applies
+				// it to each key's shadow test so an entry the other key's global layer hid is
+				// not reported as an addition. It is built from the two state copies so that
+				// it reads no configuration and adds no snapshot to the per-key count below.
+				// Display composes from the live layers instead, so after a settings.json
+				// edit made outside the dialog the set can differ from what the dialog hid.
+				// The mismatch can only mis-name entries in the addition warning; the
+				// writes do not read this set.
+				const globalShadowAtSaveStart = globalShadowEntries(
+					sanitizeCommandList(getGlobalState("allowedCommands")),
+					sanitizeCommandList(getGlobalState("deniedCommands")),
+				)
+
+				for (const [key, value] of Object.entries(updatedSettings)) {
 					// An invalid display value is ignored, before anything is done for it.
 					if (isInvalidDisplayValue(key, value)) {
 						provider.log(`[updateSettings] Ignored an invalid value for ${key}`)
@@ -809,26 +861,252 @@ export const webviewMessageHandler = async (
 					if (key === "language") {
 						newValue = value ?? "en"
 						changeLanguage(newValue as Language)
-					} else if (key === "allowedCommands") {
+					} else if (key === "workspaceCommandListsEnabled") {
+						// The gate value comes from the synchronous user-scope configuration read
+						// that enforcement and display already do. A settings payload never changes
+						// or stores it.
+						continue
+					} else if (key === "allowedCommands" || key === "deniedCommands") {
 						const commands = value ?? []
+						const incoming = sanitizeCommandList(commands)
 
-						newValue = Array.isArray(commands)
-							? commands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-							: []
+						// The webview sends the full merged list. The split needs one inspect()
+						// snapshot before any write, so the workspace layer, the write target, and
+						// the rollback value describe the same state. A guessed-empty workspace
+						// layer would copy workspace entries back into global settings, so a key
+						// without a snapshot aborts. Only the snapshot read is guarded: a failed
+						// commandListConfiguration() lookup propagates for the whole message.
+						const config = commandListConfiguration()
+						let inspection: CommandListInspection | undefined
+						// The rollback needs this snapshot's global layer. It separates an absent
+						// layer from an empty one, and the delta uses the layer the write targets.
+						let globalLayerAtSaveStart: string[] | undefined
+						let inspectionFailure: string | undefined
+						try {
+							const snapshot = config.inspect<string[]>(key)
+							inspection = snapshot
+							globalLayerAtSaveStart = snapshot?.globalValue
+						} catch (error) {
+							inspectionFailure = error instanceof Error ? error.message : String(error)
+						}
+						if (inspection === undefined) {
+							// No snapshot means the workspace layer is unknown, so this key aborts. The
+							// other keys persist, and this key reports through the save result.
+							vscode.window.showErrorMessage(
+								`Failed to save ${key}: ${inspectionFailure ?? "the configuration value could not be read"}`,
+							)
+							commandListSaveFailed = true
+							continue
+						}
 
-						await vscode.workspace
-							.getConfiguration(Package.name)
-							.update("allowedCommands", newValue, vscode.ConfigurationTarget.Global)
-					} else if (key === "deniedCommands") {
-						const commands = value ?? []
+						// The global layer is judged as display and enforcement read it, from this
+						// snapshot. The state copy alone is not a layer: an entry only it holds was
+						// removed from settings.json, so the save neither writes it back nor treats
+						// it as held, and a user who types it again adds it.
+						const liveGlobalAtSaveStart = selectLiveGlobalCommandList(key, getGlobalState(key), inspection)
+						const currentScopes = readCommandListScopes(key, liveGlobalAtSaveStart, inspection)
 
-						newValue = Array.isArray(commands)
-							? commands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-							: []
+						// The compensation's delta baseline is the snapshot's global layer, because
+						// the global write targets the configuration. A delta against the state copy
+						// would restore a stale list over entries the rolled-back save replaced.
+						const configGlobalAtSaveStart = readCommandListScopes(
+							key,
+							globalLayerAtSaveStart,
+							inspection,
+						).global
 
-						await vscode.workspace
-							.getConfiguration(Package.name)
-							.update("deniedCommands", newValue, vscode.ConfigurationTarget.Global)
+						const baseline = message.commandListBaseline?.[key]
+						// What the layers held at save start, not the two write lists: a write
+						// omits what this save deletes, and the split would re-promote that.
+						const heldAtSaveStart = [...new Set([...currentScopes.workspace, ...currentScopes.global])]
+						// Entries a layer gained after display. The global write replaces its layer,
+						// so this is what keeps a file edit that landed while the dialog was open.
+						const { externallyAdded } = classifyCommandListBaseline({
+							baseline,
+							incoming,
+							currentScopes,
+							gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+							globalShadowAtSaveStart,
+						})
+						// The flat baseline is the merged pair, so it names a global entry the
+						// workspace layer never showed. The dialog's per-layer field is the only
+						// evidence of what the workspace layer displayed; without it the save
+						// carries every workspace entry instead of deleting one it never showed.
+						const workspaceDisplayed =
+							key === "allowedCommands"
+								? message.commandListBaseline?.workspaceAllowedCommands
+								: message.commandListBaseline?.workspaceDeniedCommands
+						// The global layer's own field, for the same reason: the merged baseline
+						// cannot say whether a global entry was on screen when the dialog opened.
+						// Without it an entry another writer added since display counts as shown,
+						// and the submission's omission deletes it.
+						const globalDisplayed =
+							key === "allowedCommands"
+								? message.commandListBaseline?.globalAllowedCommands
+								: message.commandListBaseline?.globalDeniedCommands
+						const { writableGlobal, writableWorkspace, displayedGlobal, displayedWorkspace } =
+							displayedCommandListScopes({
+								baseline,
+								incoming,
+								globalNow: currentScopes.global,
+								workspaceNow: currentScopes.workspace,
+								gateAtDisplay: message.commandListBaseline?.workspaceCommandListsEnabled,
+								workspaceDisplayed,
+								globalDisplayed,
+							})
+						// Both displayed sets, from the same call that applied the deletions: an
+						// entry either layer displayed and no layer holds is a removal another
+						// writer made while the dialog was open, so the split must not promote it.
+						const { globalWrite, workspaceWrite } = splitCommandListScopes(
+							incoming,
+							writableWorkspace,
+							writableGlobal,
+							heldAtSaveStart,
+							[...new Set([...displayedGlobal, ...displayedWorkspace])],
+						)
+						const workspaceTarget = resolveWorkspaceWriteTarget(key, inspection)
+
+						// The two configuration writes are not atomic. Global comes first: an
+						// interrupted save can only duplicate an entry across layers, which the
+						// enforcement union makes inert, and never lose it. A failed global write
+						// changes nothing. The code below undoes a failed workspace write.
+						let globalWriteApplied = false
+						try {
+							await config.update(key, globalWrite, vscode.ConfigurationTarget.Global)
+							globalWriteApplied = true
+
+							// The workspace layer, at the target that owns it. With no workspace layer
+							// the save skips the write, so saving never materializes one. Deletions clear
+							// it with `[]`.
+							if (workspaceTarget !== undefined) {
+								// The layer can change while the global write runs, and the configuration
+								// API has no compare-and-set. A re-read here narrows that window: entries
+								// added since save start are merged in, so this save does not overwrite
+								// another writer's entry. An entry added inside the window that remains
+								// between this read and the write is still lost.
+								let workspaceAtWrite = workspaceWrite
+								let workspaceLayerVanished = false
+								let workspaceReReadFailure: string | undefined
+								try {
+									const freshInspection = config.inspect<string[]>(key)
+									// No inspection object is no evidence about the layer, and the
+									// save cannot tell an entry another writer added during the
+									// global write from one it already saw. This is therefore the
+									// same situation as a thrown re-read: the key aborts and the
+									// outer catch undoes the global half, so neither store is left
+									// holding a list computed before that write.
+									if (freshInspection === undefined) {
+										workspaceReReadFailure = "the configuration value could not be read"
+									} else {
+										// Read the target layer's own value, not the layer that wins.
+										// `selectWorkspaceCommandListLayer` answers which layer wins, so a
+										// folder override appearing mid-save makes it report the folder
+										// layer while the workspace layer this save writes still exists.
+										// Comparing the winner to the target would read that appearance as
+										// a disappearance, refuse a valid save, and undo its global half.
+										// The question here is narrower: does the target layer still hold
+										// a value? Only "no" is a conflict.
+										const targetLayer: WorkspaceCommandListLayer =
+											workspaceTarget === vscode.ConfigurationTarget.WorkspaceFolder
+												? "workspaceFolder"
+												: "workspace"
+										const targetValue = workspaceLayerValue(freshInspection, targetLayer)
+										if (targetValue === undefined) {
+											workspaceLayerVanished = true
+										} else {
+											// The dialog's submission is the intent. An entry it kept and the
+											// layer still holds stays; an entry the layer lost was removed by
+											// another writer, so the save honors that removal instead of
+											// writing it back. Entries another writer added are preserved.
+											// The start side is sanitised on read, so the fresh side is too.
+											// Otherwise an entry the layer holds blank or non-string, which
+											// the read drops, would count as added here and be written back.
+											const freshWorkspace = sanitizeCommandList(targetValue)
+											const keptByBoth = workspaceWrite.filter((entry) =>
+												freshWorkspace.includes(entry),
+											)
+											const addedDuringSave = freshWorkspace.filter(
+												(entry) => !currentScopes.workspace.includes(entry),
+											)
+											workspaceAtWrite = [...new Set([...keptByBoth, ...addedDuringSave])]
+										}
+									}
+								} catch (error) {
+									// Writing the precomputed list would overwrite an entry another
+									// writer added during the global write, and the save cannot tell
+									// the two apart without this read. The key therefore aborts and
+									// the outer catch undoes the global half, so both stores keep
+									// their pre-save values instead of diverging.
+									workspaceReReadFailure = error instanceof Error ? error.message : String(error)
+								}
+								if (workspaceLayerVanished) {
+									// Writing would recreate an override another writer removed. The
+									// global half has landed, so it is undone and the key reported.
+									throw new Error(
+										`the ${workspaceTarget === vscode.ConfigurationTarget.WorkspaceFolder ? "workspace-folder" : "workspace"} layer was removed during the save`,
+									)
+								}
+								if (workspaceReReadFailure !== undefined) {
+									throw new Error(
+										`the workspace layer could not be re-read: ${workspaceReReadFailure}`,
+									)
+								}
+								await config.update(key, workspaceAtWrite, workspaceTarget)
+							}
+						} catch (error) {
+							const failure = error instanceof Error ? error.message : String(error)
+
+							// The helper undoes this save's own global delta. It reports what it achieved
+							// and never throws, so this key still owns the flag and the loop control.
+							const outcome = await rollbackFailedCommandListWrite({
+								key,
+								failure,
+								globalWrite,
+								configGlobalAtSaveStart,
+								globalLayerAtSaveStart,
+								globalWriteApplied,
+								readGlobalLayer: () => {
+									// The rollback treats a missing value as a layer another writer
+									// deleted, and it then clears the key. That reading is only safe
+									// when the inspection exists and reports no global value. No
+									// inspection object at all says nothing about the layer, so it
+									// throws, which the helper already answers with `re-read-failed`.
+									const reInspection = config.inspect<string[]>(key)
+									if (reInspection === undefined) {
+										throw new Error("the configuration value could not be read")
+									}
+									return reInspection.globalValue
+								},
+								writeGlobalLayer: (value) =>
+									config.update(key, value, vscode.ConfigurationTarget.Global),
+							})
+							if (outcome.status === "re-read-failed") {
+								// Nothing was safe to write, so the state write is skipped.
+								vscode.window.showErrorMessage(outcome.message)
+								commandListSaveFailed = true
+								continue
+							}
+							if (outcome.status === "restore-failed") {
+								// The undo itself failed, so the state write is skipped.
+								vscode.window.showErrorMessage(outcome.message)
+								commandListSaveFailed = true
+								continue
+							}
+
+							// Abandon only this key. The other keys persist, and this key reports through
+							// the save result without re-raising.
+							vscode.window.showErrorMessage(`Failed to save ${key}: ${failure}`)
+							commandListSaveFailed = true
+							continue
+						}
+
+						// Extension state keeps only the global layer, because enforcement re-adds the
+						// workspace layer. Storing the merged list here would double-home workspace
+						// entries and leak them again.
+						newValue = globalWrite
+						// Accumulate only after both writes succeed, so the disclosure never names a
+						// key whose save was abandoned.
+						externallyAddedCommandEntries.push(...externallyAdded)
 					} else if (key === "allowedReadFiles" || key === "allowedWriteFiles") {
 						const patterns = value ?? []
 
@@ -890,14 +1168,23 @@ export const webviewMessageHandler = async (
 							TerminalRegistry.closeIdleTerminals()
 						}
 					} else if (key === "execaShellPath") {
-						Terminal.setExecaShellPath(value as string | undefined)
+						// Normalize in the setter: trim and treat empty as unset so the
+						// webview's "" clear sentinel works the same as terminalProfile.
+						Terminal.setExecaShellPath(typeof value === "string" ? value : undefined)
+						newValue = Terminal.getExecaShellPath()
+					} else if (isMcpDynamicLoadKey(key)) {
+						const parsed = globalSettingsSchema.shape[key].safeParse(value)
+						if (!parsed.success) {
+							console.warn(
+								"[settings] Ignoring invalid MCP dynamic-load setting:",
+								key,
+								parsed.error.message,
+							)
+							continue
+						}
+						newValue = parsed.data
 					} else if (key === "mcpEnabled") {
 						newValue = value ?? true
-						const mcpHub = provider.getMcpHub()
-
-						if (mcpHub) {
-							await mcpHub.handleMcpEnabledChange(newValue as boolean)
-						}
 					} else if (key === "experiments") {
 						if (!value) {
 							continue
@@ -913,7 +1200,52 @@ export const webviewMessageHandler = async (
 						}
 					}
 
-					await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+					if (key === "allowedCommands" || key === "deniedCommands") {
+						// The configuration writes above already succeeded. A rejected state write
+						// therefore leaves the configuration and the extension's stored list
+						// disagreeing until a later save overwrites it. Letting the rejection escape
+						// would also skip the state post that re-syncs the dialog. The key reports
+						// which leg failed, and the save continues.
+						try {
+							await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+						} catch (error) {
+							const failure = error instanceof Error ? error.message : String(error)
+							vscode.window.showErrorMessage(
+								`Failed to save ${key}: ${failure}. The configuration was updated, but the extension's stored copy of the list was not, so the two disagree until a later save succeeds.`,
+							)
+							// The ack must agree with the toast the user just saw. A save whose stored
+							// copy diverged would otherwise let the dialog discard edits that a retry
+							// could still converge.
+							commandListSaveFailed = true
+							continue
+						}
+					} else {
+						await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+					}
+					if (key === "mcpEnabled") {
+						await provider.getMcpHub()?.handleMcpEnabledChange(newValue as boolean)
+					}
+				}
+
+				if (externallyAddedCommandEntries.length > 0) {
+					const count = externallyAddedCommandEntries.length
+					vscode.window.showWarningMessage(
+						`Your settings file changed while the settings dialog was open. ${count} ${count === 1 ? "entry was" : "entries were"} added there during this session and kept by this save: ${externallyAddedCommandEntries.join(", ")}. Reopen the settings dialog to see the current command lists.`,
+					)
+				}
+			}
+
+			try {
+				const updatedSettings = message.updatedSettings
+				if (!updatedSettings) break
+
+				// The lock covers this save's whole pair, so an import cannot land between
+				// the configuration writes and the state write. It is taken only for a
+				// payload that writes a command list; any other payload runs unlocked.
+				if (writesCommandLists) {
+					await withCommandListLock(() => applySettings(updatedSettings))
+				} else {
+					await applySettings(updatedSettings)
 				}
 			} catch (error) {
 				failed = true
@@ -933,7 +1265,9 @@ export const webviewMessageHandler = async (
 				await provider.postMessageToWebview({
 					type: "settingsSaveResult",
 					requestId: message.requestId,
-					success: !failed,
+					// A per-key command-list failure does not throw, so it reaches the result
+					// through its own flag. The error field stays with the thrown-failure path.
+					success: !failed && !commandListSaveFailed,
 					...(failed ? { error: failure instanceof Error ? failure.message : String(failure) } : {}),
 				})
 			}
@@ -1198,6 +1532,30 @@ export const webviewMessageHandler = async (
 				handlerFor(apiConfiguration, routerNameFlush),
 				true,
 			)
+			break
+		}
+		case BedrockModelsMessageType.requestBedrockModels: {
+			// The webview ignores a response whose requestId is no longer current.
+			const { requestId } = message
+			if (!requestId) break
+			try {
+				const bedrockModels = await getBedrockCatalog(message.apiConfiguration ?? {})
+				await provider.postMessageToWebview({
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId,
+					bedrockModels,
+				})
+			} catch (error) {
+				// The webview shows a generic message; the log keeps the cause (IAM denial, network, wrong region).
+				provider.log(
+					`Bedrock catalog discovery failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+				)
+				await provider.postMessageToWebview({
+					type: BedrockModelsMessageType.bedrockModels,
+					requestId,
+					error: "Bedrock catalog discovery failed",
+				})
+			}
 			break
 		}
 		case RouterModelsMessageType.requestRouterModels: {
@@ -1932,38 +2290,6 @@ export const webviewMessageHandler = async (
 			// Cancel any pending auto-approval timeout for the current task
 			provider.getCurrentTask()?.cancelAutoApprovalTimeout()
 			break
-		case "allowedCommands": {
-			// Validate and sanitize the commands array
-			const commands = message.commands ?? []
-			const validCommands = Array.isArray(commands)
-				? commands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			await updateGlobalState("allowedCommands", validCommands)
-
-			// Also update workspace settings.
-			await vscode.workspace
-				.getConfiguration(Package.name)
-				.update("allowedCommands", validCommands, vscode.ConfigurationTarget.Global)
-
-			break
-		}
-		case "deniedCommands": {
-			// Validate and sanitize the commands array
-			const commands = message.commands ?? []
-			const validCommands = Array.isArray(commands)
-				? commands.filter((cmd) => typeof cmd === "string" && cmd.trim().length > 0)
-				: []
-
-			await updateGlobalState("deniedCommands", validCommands)
-
-			// Also update workspace settings.
-			await vscode.workspace
-				.getConfiguration(Package.name)
-				.update("deniedCommands", validCommands, vscode.ConfigurationTarget.Global)
-
-			break
-		}
 		case "openCustomModesSettings": {
 			const customModesFilePath = await provider.customModesManager.getCustomModesFilePath()
 
@@ -2011,11 +2337,18 @@ export const webviewMessageHandler = async (
 			const mcpPath = path.join(rooDir, "mcp.json")
 
 			try {
-				await fs.mkdir(rooDir, { recursive: true })
 				const exists = await fileExistsAtPath(mcpPath)
 
 				if (!exists) {
-					await safeWriteJson(mcpPath, { mcpServers: {} }, { prettyPrint: true })
+					await safeWriteJson(
+						mcpPath,
+						{ mcpServers: {} },
+						{
+							prettyPrint: true,
+							allowedRoot: workspaceFolder,
+							merge: (existing, incoming) => (existing === null ? incoming : SKIP_JSON_WRITE),
+						},
+					)
 				}
 
 				await openFile(mcpPath)
@@ -2038,9 +2371,7 @@ export const webviewMessageHandler = async (
 				// Refresh the webview state
 				await provider.postStateToWebview()
 			} catch (error) {
-				const errorMessage = error instanceof Error ? error.message : String(error)
-				provider.log(`Failed to delete MCP server: ${errorMessage}`)
-				// Error messages are already handled by McpHub.deleteServer
+				reportMcpWriteError("Failed to delete MCP server", error)
 			}
 			break
 		}
@@ -2065,7 +2396,9 @@ export const webviewMessageHandler = async (
 						Boolean(message.alwaysAllow),
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change tool auto-approve",
+					error,
 					`Failed to toggle auto-approve for tool ${message.toolName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2082,7 +2415,9 @@ export const webviewMessageHandler = async (
 						Boolean(message.isEnabled),
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change tool prompt setting",
+					error,
 					`Failed to toggle enabled for prompt for tool ${message.toolName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2098,7 +2433,9 @@ export const webviewMessageHandler = async (
 						message.source as "global" | "project",
 					)
 			} catch (error) {
-				provider.log(
+				reportMcpWriteError(
+					"Failed to change MCP server",
+					error,
 					`Failed to toggle MCP server ${message.serverName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 				)
 			}
@@ -2662,10 +2999,11 @@ export const webviewMessageHandler = async (
 							message.source as "global" | "project",
 						)
 				} catch (error) {
-					provider.log(
+					reportMcpWriteError(
+						t("common:errors.update_server_timeout"),
+						error,
 						`Failed to update timeout for ${message.serverName}: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.update_server_timeout"))
 				}
 			}
 			break
@@ -3729,10 +4067,7 @@ export const webviewMessageHandler = async (
 				} catch (error) {
 					console.error(`Error removing marketplace item: ${error}`)
 
-					// Show error message to user
-					vscode.window.showErrorMessage(
-						`Failed to remove marketplace item: ${error instanceof Error ? error.message : String(error)}`,
-					)
+					// MarketplaceManager shows the removal error once.
 
 					// Send error message to webview
 					await provider.postMessageToWebview({

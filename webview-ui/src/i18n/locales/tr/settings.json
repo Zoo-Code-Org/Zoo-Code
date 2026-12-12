@@ -443,6 +443,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Özel temel URL kullan",
+		"useCustomDeploymentName": "Özel dağıtım adı kullan",
+		"openAiNativeDeploymentName": "Dağıtım adı",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "API isteklerinde seçili model yerine model olarak gönderilir. Uç noktanız Azure AI Foundry gibi modelleri dağıtım adıyla adresliyorsa kullanın. Özellikler ve fiyatlandırma yine seçili modelden gelir.",
 		"useReasoning": "Akıl yürütmeyi etkinleştir",
 		"customHeaders": "Özel Başlıklar",
 		"headerName": "Başlık adı",
@@ -552,8 +556,24 @@
 		"awsSecretKey": "AWS Gizli Anahtarı",
 		"awsSessionToken": "AWS Oturum Belirteci",
 		"awsRegion": "AWS Bölgesi",
-		"awsCrossRegion": "Bölgeler arası çıkarım kullan",
-		"awsGlobalInference": "Genel çıkarımı kullan (en uygun AWS Bölgesini otomatik seç)",
+		"awsCrossRegion": "Coğrafi bölgeler arası çıkarım kullan",
+		"awsGlobalInference": "Küresel çıkarım kullan (dünya çapında yönlendirme)",
+		"awsCrossRegionDescription": "AWS, istekleri tek bir coğrafyadaki bölgelerde işler; örneğin eu-west-3 için Avrupa. Hiçbir yönlendirme seçeneği açık değilse Zoo Code önek eklemez: öneki olmayan bir model kimliği yalnızca seçilen bölgede işlenir. Claude Sonnet 4.5 dahil bazı modeller coğrafi veya küresel çıkarım gerektirir.",
+		"awsGlobalInferenceDescription": "AWS, istekleri dünyadaki herhangi bir ticari AWS bölgesinde işleyebilir. Bu seçenek coğrafi çıkarıma göre önceliklidir.",
+		"awsRequestModelId": "AWS'ye gönderilen:",
+		"awsRequestArnRegion": "(bölge {{region}}, ARN'den)",
+		"awsArnRouting": "Seçilen ARN, AWS'nin istekleri nerede işlediğini belirler; bu nedenle yönlendirme seçenekleri uygulanmaz. Bir uygulama profili, içerdiği modelin veya profilin yönlendirmesini kullanır.",
+		"awsCatalogOpen": "AWS hesabınızdan bir ARN seçin",
+		"awsCatalogLoading": "Modeller AWS'den yükleniyor…",
+		"awsCatalogDescription": "AWS'nin seçili bölgede hesabınız için listelediği modelleri ve çıkarım profillerini gösterir. bedrock:ListFoundationModels ve bedrock:ListInferenceProfiles izinlerine sahip IAM kimlik bilgileri veya bir profil gerekir. Liste, bir modeli kullanma iznini veya araç desteğini kontrol etmez.",
+		"awsCatalogError": "Modeller yüklenemedi. IAM kimlik bilgilerini/profilini, ağ erişimini ve listeleme izinlerini kontrol edin.",
+		"awsCatalogEmpty": "AWS bu bölge için kullanılabilir bir model döndürmedi.",
+		"awsCatalogKinds": {
+			"regional": "Yalnızca {{region}} içinde işlenir",
+			"geographic": "Her profilin altında gösterilen bölgelerde işlenir",
+			"global": "Dünya genelinde işlenir",
+			"application": "Uygulama çıkarım profilleri"
+		},
 		"awsServiceTier": "Hizmet seviyesi",
 		"awsServiceTierStandard": "Standart",
 		"awsServiceTierFlex": "Esnek (%50 indirim)",
@@ -810,7 +830,7 @@
 		},
 		"advanced": {
 			"label": "Terminal Ayarları: Gelişmiş",
-			"description": "Bu ayarlar yalnızca 'Satır İçi Terminal Kullan' devre dışı bırakıldığında geçerlidir. Sadece VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
+			"description": "Bu bölümdeki Satır İçi Terminal ayarları yalnızca 'Satır İçi Terminal Kullan' etkinleştirildiğinde geçerlidir. Bu bölümdeki diğer ayarlar yalnızca devre dışı bırakıldığında geçerlidir. Bu ayarlar yalnızca VS Code terminalini etkiler ve IDE'nin yeniden başlatılmasını gerektirebilir."
 		},
 		"outputPreviewSize": {
 			"label": "Komut çıktısı önizleme boyutu",
@@ -863,6 +883,10 @@
 			"description": "Varsayılan olarak Zoo Code, VS Code'da yapılandırılmış kabuğu kullanır. VS Code'un sunduğu yol tabanlı bir kabuk profili seçmek için listeden bir kabuk profili seçin. Yalnızca kaynak profiller (örn. yerleşik PowerShell girişi) burada listelenemez. <0>Daha fazla bilgi</0>",
 			"configureButton": "VS Code'da varsayılan profili seç",
 			"noProfiles": "(terminal.integrated.profiles'da yol tabanlı profil bulunamadı)"
+		},
+		"execaShellPath": {
+			"label": "Satır İçi Terminal kabuğu",
+			"description": "Satır İçi Terminal'in komutları çalıştırdığı kabuk dosyasının tam yolu; örneğin /bin/bash veya C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code'un varsayılan kabuğu yerine platformun varsayılan kabuğunu kullanmak için boş bırakın. Platformun varsayılan kabuğu Linux ve macOS'ta /bin/sh, Windows'ta cmd.exe'dir."
 		}
 	},
 	"advancedSettings": {
@@ -1024,7 +1048,9 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
-		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın."
+		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
+		"bedrockErgoArnInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini etkinleştirin veya \"{{crossRegionOption}}\" ile bir ABD bölgesindeki ARN’yi kullanın.",
+		"bedrockErgoInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini veya \"{{crossRegionOption}}\" ile bir ABD bölgesini seçin."
 	},
 	"placeholders": {
 		"apiKey": "API anahtarını girin...",

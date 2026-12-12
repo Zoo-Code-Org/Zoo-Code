@@ -46,12 +46,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.98.2
+## What is new in Zoo Code v3.100.0
 
-- 💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Models: Use Gemini 3.8 Flash and the new Gemini 4 Carbon, Hydrogen, and Neon models, with `xhigh` thinking levels on Gemini.
-- 🔧 Fixes and provider support: Stop Vertex Gemini requests that end with a model turn, keep Gemini thought signatures intact through LiteLLM, condense Ollama tasks at the configured context limit, and turn on Responses API support for OpenAI Compatible providers.
+- 💬 Stable long conversations: Save large histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.
+- 🔌 Models and providers: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.
+- 🛠️ Fixes: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable when cleared.
 
 <details>
   <summary>🌐 Available languages</summary>
@@ -101,6 +100,19 @@ Zoo Code adapts to how you work:
 
 Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 [Custom Modes](https://docs.zoocode.dev/advanced-usage/custom-modes)
+
+## Dynamic MCP Tool Loading
+
+When a mode can use many MCP tools, Zoo Code sends only the tools that best match the task. The model can call `mcp_load` to attach more tools.
+
+To turn off dynamic tool loading, set **Search turns** to `0`. Change these settings in **Settings > MCP Servers > Dynamic tool loading**. Each setting shows its help text there.
+
+| Setting                                               | Default |
+| ----------------------------------------------------- | ------- |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      |
 
 ## Resources
 

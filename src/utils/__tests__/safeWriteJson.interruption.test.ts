@@ -105,7 +105,8 @@ describe("safeWriteJson subprocess interruption fault injection", () => {
 	let childBundlePath: string
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "safe-write-interruption-"))
+		// The crash hook must compare the same canonical path that the writer uses.
+		tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "safe-write-interruption-")))
 		storageDir = path.join(tempDir, "tasks", "restart-task")
 		childDir = path.join(tempDir, "child")
 		await fs.mkdir(storageDir, { recursive: true })

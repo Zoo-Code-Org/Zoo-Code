@@ -339,7 +339,10 @@ describe("TaskHistoryStore real cross-host locking", () => {
 	})
 
 	it("serializes deletion after settlement reads disk without recreating the record", async () => {
-		const storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-delete-during-settlement-"))
+		// The read barrier and delete helper must use the same resolved file path.
+		const storagePath = await fs.realpath(
+			await fs.mkdtemp(path.join(os.tmpdir(), "task-history-delete-during-settlement-")),
+		)
 		const storeA = new TaskHistoryStore(storagePath)
 		const storeB = new TaskHistoryStore(storagePath)
 		const action = createAction("action-a", "action A")
