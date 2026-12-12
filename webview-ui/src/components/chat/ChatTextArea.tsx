@@ -122,9 +122,25 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		const { t } = useAppTranslation()
 
-		// Idle-condense countdown restarts are not signalled here: ChatView
-		// owns the draft state and a single effect on [inputValue,
-		// selectedImages] signals for every mutation, typed or programmatic.
+		// In the normal chat box, ChatView owns the draft state and a single
+		// effect on [inputValue, selectedImages] signals every mutation, so
+		// this component stays signal-free. The message-editing instance
+		// (ChatRow) binds local editedContent/editImages state that ChatView
+		// never sees, so this effect restarts the idle-condense countdown
+		// whenever the edit draft changes. The host ignores the signal unless
+		// a countdown is armed, so extra signals are harmless. The first
+		// render mirrors pre-existing state, not an edit.
+		const editDraftResetMountedRef = useRef(false)
+		useEffect(() => {
+			if (!isEditMode) {
+				return
+			}
+			if (!editDraftResetMountedRef.current) {
+				editDraftResetMountedRef.current = true
+				return
+			}
+			vscode.postMessage({ type: "idleCondenseReset" })
+		}, [isEditMode, normalizedInputValue, selectedImages])
 
 		const {
 			filePaths,

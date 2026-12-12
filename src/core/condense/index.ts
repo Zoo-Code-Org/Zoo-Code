@@ -521,6 +521,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 		return { ...response, cost, error: t("common:errors.condense_failed") }
 	}
 
+
 	summary = summary.trim()
 
 	if (summary.length === 0) {
@@ -641,6 +642,13 @@ ${commandBlocks}
 	if (metadata?.tools && metadata.tools.length > 0) {
 		const toolsText = JSON.stringify(metadata.tools)
 		toolTokens = await apiHandler.countTokens([{ text: toolsText, type: "text" }])
+	}
+
+	// The folded-context and token-counting awaits above may have outlived the
+	// request: a cancel landing during them must not return a successful
+	// summary for an aborted condense.
+	if (abortSignal?.aborted) {
+		return { ...response, cost, error: t("common:errors.condense_failed") }
 	}
 
 	const newContextTokens = messageTokens + toolTokens

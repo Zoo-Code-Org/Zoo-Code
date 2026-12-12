@@ -789,7 +789,7 @@
 		},
 		"idleCondensing": {
 			"name": "Comprimeren bij inactiviteit",
-			"description": "Condenseert de context automatisch als deze boven een bepaald percentage is terwijl de taak inactief is.",
+			"description": "Condenseert de context automatisch als deze een bepaald percentage bereikt of overschrijdt terwijl de taak inactief is.",
 			"thresholdDescription": "Drempel om de context te comprimeren terwijl de taak inactief is.",
 			"thresholdProfileDescription": "Aangepaste inactiviteitsdrempel alleen voor dit profiel (overschrijft globale standaard, beperkt tot de compressiedrempel van het profiel)",
 			"idleTime": {

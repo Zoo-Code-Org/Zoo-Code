@@ -1192,8 +1192,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		// task when the profile name actually changes.
 		test("a profile switch re-evaluates the active task's idle condense", async () => {
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
-			// Double only provides the members profile activation touches.
+			// Double only provides the members profile activation touches. The
+			// task's own previous profile differs from the activated one (a
+			// delegated task may keep profile A while the provider selects B).
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				taskApiConfigName: "task-own-profile",
+				cancelIdleCondenseTimer: vi.fn(),
 				reevaluateIdleCondenseAfterSettingsSave,
 				updateApiConfiguration: vi.fn(),
 			} as unknown as Task)
@@ -1212,6 +1216,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		test("re-activating the same profile leaves the idle condense countdown untouched", async () => {
 			const reevaluateIdleCondenseAfterSettingsSave = vi.fn()
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				// The task's own profile matches the activated one, so the
+				// re-arm comparison sees no profile change for this task.
+				taskApiConfigName: "test-config",
+				cancelIdleCondenseTimer: vi.fn(),
 				reevaluateIdleCondenseAfterSettingsSave,
 				updateApiConfiguration: vi.fn(),
 			} as unknown as Task)

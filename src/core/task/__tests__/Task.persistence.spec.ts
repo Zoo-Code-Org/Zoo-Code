@@ -2661,9 +2661,19 @@ describe("Task persistence", () => {
 		// say after the completion_result ask. The resume lookup must skip those
 		// rows and still prompt resume_completed_task; otherwise the trailing
 		// condense row, which carries no `ask`, demotes the prompt to resume_task.
-		it.each(["condense_context", "condense_context_error"] as const)(
-			"prompts resume_completed_task when an idle condense %s lands after completion_result",
-			async (trailingSay) => {
+		// One case leaves both status values unset so the assertion pins the
+		// last-message lookup itself: without the condense-row filter the prompt
+		// would demote to resume_task even though the completion_result ask is
+		// the last relevant row.
+		it.each(
+			[
+				{ trailingSay: "condense_context", statusSet: true },
+				{ trailingSay: "condense_context_error", statusSet: true },
+				{ trailingSay: "condense_context", statusSet: false },
+			] as const,
+		)(
+			"prompts resume_completed_task when an idle condense $trailingSay lands after completion_result (statusSet=$statusSet)",
+			async ({ trailingSay, statusSet }) => {
 				mockReadTaskMessages.mockResolvedValue([
 					{ ts: 1, type: "say", say: "text", text: "Original task" },
 					{ ts: 2, type: "ask", ask: "completion_result", text: "All done" },
@@ -2677,16 +2687,16 @@ describe("Task persistence", () => {
 					provider: mockProvider,
 					apiConfiguration: mockApiConfig,
 					historyItem: {
-						id: `idle-condense-${trailingSay}-reopen`,
+						id: `idle-condense-${trailingSay}-${statusSet ? "status" : "no-status"}-reopen`,
 						number: 1,
 						ts: 3,
 						task: "Original task",
-						status: "completed",
+						...(statusSet ? { status: "completed" as const } : {}),
 						tokensIn: 10,
 						tokensOut: 5,
 						totalCost: 0.001,
 					},
-					initialStatus: "completed",
+					...(statusSet ? { initialStatus: "completed" as const } : {}),
 					startTask: false,
 				})
 				const askTypes: string[] = []

@@ -3288,6 +3288,16 @@ describe("Cline", () => {
 
 		describe("emergency condense reporting (#1769)", () => {
 			const ctxModelInfo: ModelInfo = { contextWindow: 50_000, maxTokens: 1024, supportsPromptCache: false }
+			// A 91k window sized so an overflow at 55k context tokens (61% with the
+			// last message counted) stays below BOTH the 90% profile allowance
+			// (81,900) and the hard truncation allowance (91k * 0.9 - 1024 =
+			// 80,876): the only branch that can fire is the threshold check, and
+			// only when the threshold is forced to the recovery percent.
+			const profileTaskInfo: ModelInfo = { contextWindow: 91_000, maxTokens: 1024, supportsPromptCache: false }
+
+			beforeEach(() => {
+				vi.mocked(summarizeConversation).mockClear()
+			})
 
 			// Overflow the 50k window so the real handler reaches manageContext's condense branch.
 			const createOverflowingTask = async (state: ProviderState) => {
@@ -3373,6 +3383,57 @@ describe("Cline", () => {
 				expect(reported.prevContextTokens).toBeGreaterThanOrEqual(100_000)
 				expect(reported.newContextTokens).toBeGreaterThan(0)
 				expect(reported.newContextTokens).toBeLessThan(reported.prevContextTokens)
+			})
+
+			it("summarizes on overflow even when the task profile threshold sits above the estimate", async () => {
+				// A task on a 90% profile can still receive an overflow error from
+				// the provider below its threshold (55k context tokens of a 91k
+				// local window). Recovery must reduce the context regardless of
+				// the profile threshold: manageContext receives an empty threshold
+				// map, so the forced 75% reduction is the effective threshold and
+				// the summary path runs. The window and token count are sized so
+				// neither the 90% profile allowance (81,900) nor the hard
+				// truncation allowance (80,876) is exceeded: the only branch that
+				// can fire is the threshold check.
+				const { task, say } = await createOverflowingTask(
+					providerStateWith({
+						autoCondenseContextPercent: 90,
+						profileThresholds: { default: 90 },
+						currentApiConfigName: "default",
+						listApiConfigMeta: [{ id: "default", name: "default" }],
+					}),
+				)
+				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "profile-model", info: profileTaskInfo })
+				vi.spyOn(task, "getTokenUsage").mockReturnValue({
+					totalCost: 0,
+					totalTokensIn: 0,
+					totalTokensOut: 0,
+					contextTokens: 55_000,
+				})
+				// The last message's estimated tokens push the context past 75% of
+				// the window (the forced recovery threshold) while staying below
+				// both fallback allowances.
+				vi.spyOn(task.api, "countTokens").mockResolvedValue(15_000)
+				task.apiConversationHistory = Array.from({ length: 20 }, (_, index) => ({
+					role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+					content: [{ type: "text" as const, text: `message ${index}` }],
+					ts: index + 1,
+				}))
+				vi.mocked(summarizeConversation).mockResolvedValueOnce({
+					messages: [{ role: "user", content: [{ type: "text", text: "condensed" }], ts: Date.now() }],
+					summary: "summary",
+					cost: 0,
+					newContextTokens: 1_000,
+				})
+
+				await getTaskTestAccess(task).handleContextWindowExceededError(profileTaskInfo)
+
+				// The summary ran and no error or truncation row was emitted. Before
+				// the fix, the 90% profile threshold made manageContext skip the
+				// condense branch entirely, and neither fallback could fire at this
+				// size, so the retry received the unchanged history.
+				expect(summarizeConversation).toHaveBeenCalledTimes(1)
+				expect(say.mock.calls.map(([type]) => type)).toEqual(["condense_context"])
 			})
 		})
 
@@ -3508,86 +3569,14 @@ describe("Cline", () => {
 			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
 		})
 
-		// Regression: the overflow-recovery path must resolve profile-scoped
-		// condense thresholds from the task's own provider profile, like the normal
-		// request path. A 55k/128k context (~43%) sits below the provider's current
-		// profile threshold (90%) but above the task's kept child profile (40%), so
-		// whether overflow recovery summarizes reveals whose threshold it used.
-		async function createProfileSplitOverflowTask() {
-			vi.spyOn(mockProvider, "getState").mockResolvedValue(
-				providerStateWith({
-					mode: "code",
-					autoApprovalEnabled: true,
-					requestDelaySeconds: 0,
-					autoCondenseContext: true,
-					autoCondenseContextPercent: 100,
-					profileThresholds: { "profile-global": 90, "profile-child": 40 },
-					currentApiConfigName: "global-profile",
-					listApiConfigMeta: [
-						{ id: "profile-global", name: "global-profile" },
-						{ id: "profile-child", name: "child-profile" },
-					],
-				}),
-			)
-			const task = new Task({
-				provider: mockProvider,
-				apiConfiguration: mockApiConfig,
-				task: "test task",
-				startTask: false,
-			})
-			await task.getTaskMode()
-			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
-			vi.spyOn(task, "getTokenUsage").mockReturnValue({
-				totalCost: 0,
-				totalTokensIn: 0,
-				totalTokensOut: 0,
-				contextTokens: 55_000,
-			})
-			// Keep the last-message estimate at zero so prevContextTokens stays the
-			// recorded 55k (~43% of 128k): below the provider profile's 90% but above
-			// the task's 40%.
-			vi.spyOn(task.api, "countTokens").mockResolvedValue(0)
-			const overflowModelInfo: ModelInfo = {
-				contextWindow: 128_000,
-				maxTokens: 4096,
-				supportsPromptCache: true,
-			}
-			vi.spyOn(task.api, "getModel").mockReturnValue({
-				id: mockApiConfig.apiModelId!,
-				info: overflowModelInfo,
-			})
-			task.apiConversationHistory = [
-				{ role: "user", content: [{ type: "text", text: "test message" }], ts: Date.now() },
-			]
-			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-			const say = vi.spyOn(task, "say").mockResolvedValue(undefined)
-			const summarizeCallsBefore = vi.mocked(summarizeConversation).mock.calls.length
-			return { task, say, summarizeCallsBefore, overflowModelInfo }
-		}
-
-		it("condenses overflow recovery with the task's own profile threshold when it keeps another profile", async () => {
-			const { task, summarizeCallsBefore, overflowModelInfo } = await createProfileSplitOverflowTask()
-			// A delegated child kept a different provider profile than the provider's
-			// current selection: recovery must use its 40% threshold (43% > 40) even
-			// though the recorded token count is below the provider's 90% threshold.
-			task["taskApiConfigReady"] = Promise.resolve()
-			task["_taskApiConfigName"] = "child-profile"
-
-			await getTaskTestAccess(task).handleContextWindowExceededError(overflowModelInfo)
-
-			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
-		})
-
-		it("keeps the provider's current profile threshold for overflow recovery when the task has no own profile", async () => {
-			const { task, summarizeCallsBefore, overflowModelInfo } = await createProfileSplitOverflowTask()
-
-			// Accept path for the fallback: the task uses the provider's current
-			// profile ("profile-global", 90%), so the ~43% context stays below the
-			// threshold and overflow recovery does not summarize.
-			await getTaskTestAccess(task).handleContextWindowExceededError(overflowModelInfo)
-
-			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore)
-		})
+		// Overflow recovery ignores profile thresholds entirely: a high profile
+		// threshold (for example 90%) can sit above the estimate the provider just
+		// proved wrong, so the forced 75% reduction is always the effective
+		// threshold (manageContext receives an empty threshold map). The threshold-
+		// resolution coverage for the normal request path lives above; the forced
+		// reduction itself is covered by "summarizes on overflow even when the task
+		// profile threshold sits above the estimate" in the emergency condense
+		// reporting describe block.
 
 		// Regression: when the task's saved provider profile was deleted, the
 		// lookup must fall back to the
@@ -6509,6 +6498,54 @@ describe("Cline", () => {
 			}
 		})
 
+		it("stops retrying a durable overwrite once a rewind supersedes the summary", async () => {
+			// The initial write fails and a rewind replaces the history during the
+			// retry window. A later retry must not save the stale summary over the
+			// newer history, and the call must report false (not durable) instead of
+			// announcing a summary that no longer exists: the caller would otherwise
+			// emit a condense_context row and suppress idle condensing for it.
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const replacement: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "condensed summary" }], ts: 1 },
+			]
+			const rewoundHistory: ApiMessage[] = [
+				{ role: "user", content: [{ type: "text", text: "kept after rewind" }], ts: 2 },
+			]
+
+			vi.useFakeTimers()
+			try {
+				// The initial write fails so the loop backs off; the rewind lands
+				// during the window; every later save would succeed, which is exactly
+				// what must NOT happen after the supersession.
+				const saveSpy = vi
+					.spyOn(getTaskTestAccess(task), "saveApiConversationHistory")
+					.mockResolvedValueOnce(false)
+					.mockResolvedValue(true)
+				const overwriting = getTaskTestAccess(task).overwriteApiConversationHistoryDurable(replacement)
+
+				await vi.advanceTimersByTimeAsync(0)
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				await task.overwriteApiConversationHistory(rewoundHistory, false)
+				const afterRewind = task["apiConversationHistory"]
+
+				// Run the remaining backoffs: the supersession check stops the loop
+				// before any retry write.
+				await vi.advanceTimersByTimeAsync(100 + 500 + 1500)
+				await expect(overwriting).resolves.toBe(false)
+
+				// No retry saved the stale summary over the rewound history.
+				expect(saveSpy).toHaveBeenCalledTimes(1)
+				expect(task["apiConversationHistory"]).toBe(afterRewind)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("flushes pending state before TaskAborted and disposal while queue state is intact", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -6824,8 +6861,10 @@ describe("Cline", () => {
 
 					// Captured at call time for the same reason as the test above.
 					let summarySignal: AbortSignal | undefined
+					let metadataSignal: AbortSignal | undefined
 					vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
 						summarySignal = options.abortSignal
+						metadataSignal = options.metadata?.abortSignal
 						return {
 							messages: [
 								{ role: "user", content: [{ type: "text", text: "continued" }], ts: Date.now() },
@@ -6839,6 +6878,10 @@ describe("Cline", () => {
 					await task.condenseContext()
 
 					expect(summarySignal).toBeDefined()
+					// The provider reads the signal from metadata: forwarding it only
+					// when a request-loop controller exists would leave a standalone
+					// manual condense unabortable, so both must carry the same signal.
+					expect(metadataSignal).toBe(summarySignal)
 					expect(task["condenseAbortController"]).toBeUndefined()
 				})
 

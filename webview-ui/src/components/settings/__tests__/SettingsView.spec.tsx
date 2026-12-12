@@ -1336,6 +1336,61 @@ describe("SettingsView - idle condense save round trip", () => {
 			profileIdleCondenseTimes: { "config-1": 90 },
 		})
 	})
+
+	// A save payload that always sent `true` would pass the case above. This
+	// case loads the feature off and edits only an unrelated setting, so the
+	// payload must carry the loaded false state instead.
+	it("sends idleCondenseContext=false after an unrelated edit, not a hardcoded true", async () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="contextManagement" />, {
+			state: {
+				autoCondenseContext: true,
+				idleCondenseContext: false,
+				idleCondenseContextPercent: 55,
+				idleCondenseTimeInSeconds: 240,
+				profileIdleThresholds: { "config-1": 65 },
+				profileIdleCondenseTimes: { "config-1": 90 },
+			},
+		})
+
+		// Unrelated edit: toggles auto-condense off, enabling Save without
+		// touching any idle-condense control.
+		fireEvent.click(screen.getByTestId("auto-condense-context-checkbox"))
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(savedSettings()).toMatchObject({
+			idleCondenseContext: false,
+			idleCondenseContextPercent: 55,
+			idleCondenseTimeInSeconds: 240,
+			profileIdleThresholds: { "config-1": 65 },
+			profileIdleCondenseTimes: { "config-1": 90 },
+		})
+	})
+
+	// Unset defaulting: the shared context defaults the enabled flag to false,
+	// so a save after an unrelated edit must send that false rather than
+	// inventing a true. A payload hardcoding `true` fails this case.
+	it("sends the defaulted false for an unset idle-condense enabled flag after an unrelated edit", async () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="contextManagement" />, {
+			state: {
+				autoCondenseContext: true,
+				idleCondenseContextPercent: 55,
+				idleCondenseTimeInSeconds: 240,
+				profileIdleThresholds: { "config-1": 65 },
+				profileIdleCondenseTimes: { "config-1": 90 },
+			},
+		})
+
+		fireEvent.click(screen.getByTestId("auto-condense-context-checkbox"))
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(savedSettings()).toMatchObject({
+			idleCondenseContext: false,
+			idleCondenseContextPercent: 55,
+			idleCondenseTimeInSeconds: 240,
+			profileIdleThresholds: { "config-1": 65 },
+			profileIdleCondenseTimes: { "config-1": 90 },
+		})
+	})
 })
 
 describe("SettingsView - Responses API save round trip", () => {

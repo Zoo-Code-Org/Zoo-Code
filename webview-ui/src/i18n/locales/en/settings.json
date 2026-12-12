@@ -862,7 +862,7 @@
 		},
 		"idleCondensing": {
 			"name": "Idle condensing",
-			"description": "Automatically condense the context if it is above a certain percentage while the task is idle.",
+			"description": "Automatically condense the context if it reaches or exceeds a certain percentage while the task is idle.",
 			"thresholdDescription": "Threshold to condense the context while the task is idle.",
 			"thresholdProfileDescription": "Custom idle threshold for this profile only (overrides global default, capped at the profile's condensing threshold)",
 			"idleTime": {

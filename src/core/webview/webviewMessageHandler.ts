@@ -818,6 +818,17 @@ export const webviewMessageHandler = async (
 			let failed = false
 			let failure: unknown
 			let idleCondenseSettingsChanged = false
+			// An idle-condense key is in the payload: invalidate any armed
+			// countdown and expiry evaluation BEFORE the first write. The writes
+			// below await, and an expiry landing during that window would dispatch
+			// a condense under the settings being replaced (the proxy cache updates
+			// before the write settles, so the old deadline can fire mid-save).
+			const mayChangeIdleCondense = message.updatedSettings
+				? Object.keys(message.updatedSettings).some((key) => IDLE_CONDENSE_SETTING_KEYS.has(key))
+				: false
+			if (mayChangeIdleCondense) {
+				provider.getCurrentTask()?.cancelIdleCondenseTimer()
+			}
 
 			try {
 				if (!message.updatedSettings) break

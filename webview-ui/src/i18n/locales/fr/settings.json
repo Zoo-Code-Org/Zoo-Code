@@ -790,7 +790,7 @@
 		},
 		"idleCondensing": {
 			"name": "Condensation en veille",
-			"description": "Condense automatiquement le contexte s’il dépasse un certain pourcentage pendant que la tâche est inactive.",
+			"description": "Condense automatiquement le contexte s’il atteint ou dépasse un certain pourcentage pendant que la tâche est inactive.",
 			"thresholdDescription": "Seuil pour condenser le contexte pendant que la tâche est inactive.",
 			"thresholdProfileDescription": "Seuil de veille personnalisé pour ce profil uniquement (remplace le défaut global, plafonné au seuil de condensation du profil)",
 			"idleTime": {

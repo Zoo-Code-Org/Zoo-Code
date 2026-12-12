@@ -69,6 +69,7 @@ function buildTask({
 	isCurrentTask = true,
 	providerExists = true,
 	realLease = false,
+	realApiWork = false,
 }: {
 	state?: StateStub
 	contextTokens?: number
@@ -78,6 +79,9 @@ function buildTask({
 	// Keep the real condenseContextWithLease (instead of replacing it with the
 	// stub) and control condensing one level down, at the summarization call.
 	realLease?: boolean
+	// Keep the real beginApiWork so activeApiWork tracks the claims the lease
+	// makes, matching the production ordering (expiry defers to in-flight work).
+	realApiWork?: boolean
 } = {}) {
 	const task = Object.create(Task.prototype) as Task
 
@@ -114,6 +118,7 @@ function buildTask({
 	task["lastActionWasCondense"] = false
 	task["idleCondenseActivitySeq"] = 0
 	task["idleCondenseExpiryEvaluating"] = false
+	task["idleCondenseExpiryOwner"] = 0
 	// The shared arming path only arms while an idle-eligible ask is pending,
 	// so every task defaults to waiting on a complete follow-up. Tests that
 	// need a different waiting state replace clineMessages/askResponse.
@@ -148,7 +153,13 @@ function buildTask({
 		// Restore the real lease on the instance and double only its two
 		// collaborators: the API-work claim and the summarization call.
 		task["condenseContextWithLease"] = Task.prototype["condenseContextWithLease"].bind(task)
-		task["beginApiWork"] = vi.fn(() => endApiWork)
+		if (realApiWork) {
+			// Keep the real counter so the lease's claims gate the expiry the way
+			// production does; mirror the constructor field the release flushes.
+			task["retiredApis"] = new Set()
+		} else {
+			task["beginApiWork"] = vi.fn(() => endApiWork)
+		}
 		task["condenseContextWithActiveApi"] = summarize
 	} else {
 		task["condenseContextWithLease"] = condense
@@ -911,41 +922,57 @@ describe("Task idle condensing — timer expiry", () => {
 		])
 	})
 
-	test("a manual condense completing during the idle run skips the idle summary", async () => {
-		// The idle expiry passed the gate before the manual condense finished, so
-		// the run must not issue a second summary right after the user paid for
-		// one: the lease serializes the two, but only the last-action-was-a-condense
-		// flag marks that another condense already landed. The staleness re-check
-		// under the barrier must see it.
-		const { task, summarize } = buildTask({ realLease: true })
-		let release: (result: CondenseStubResult) => void = () => {}
+	test("a manual condense that starts during the idle rate-limit wait skips the idle summary", async () => {
+		// Production ordering (the real beginApiWork counter): the idle expiry
+		// reaches its silent rate-limit wait first; the user then presses the
+		// manual condense button, whose claim increments activeApiWork. When the
+		// window clears, the idle lease's staleness re-check under the barrier
+		// must see the engaged work and the last-action flag the manual summary
+		// set, so the idle run issues no redundant second summarization request.
+		const { task, summarize } = buildTask({ realLease: true, realApiWork: true })
+		// Hold the idle run inside the rate-limit wait so the test controls
+		// exactly when the window clears (the window math itself is covered by
+		// the rate-limit describe).
+		let releaseRateLimitWait: ((cleared: boolean) => void) | undefined
+		task["waitForRateLimitWindow"] = () =>
+			new Promise<boolean>((resolve) => {
+				releaseRateLimitWait = resolve
+			})
+		// The manual summary stays unresolved until this test releases it.
+		let releaseManual: (result: CondenseStubResult) => void = () => {}
 		summarize.mockImplementationOnce(
 			() =>
 				new Promise<CondenseStubResult>((resolve) => {
-					release = resolve
+					releaseManual = resolve
 				}),
 		)
 
-		// A manual condense is in flight (first summarize call, unresolved).
-		const manual = task.condenseContext()
-		await vi.advanceTimersByTimeAsync(0)
-		expect(summarize).toHaveBeenCalledTimes(1)
-
-		// The idle countdown expires while the manual summary still runs: the
-		// gate passes (no condense has completed yet), so the idle lease queues
-		// behind the manual one.
+		// The countdown expires while the task is idle: the gate passes and the
+		// run parks in the rate-limit wait.
 		await task["maybeStartIdleCondenseTimer"]()
 		await vi.advanceTimersByTimeAsync(30_000)
 		expect(task["idleCondenseInFlight"]).toBe(true)
+		expect(summarize).not.toHaveBeenCalled()
 
-		// The manual condense completes, marking the condense as the last action;
-		// the queued idle lease then acquires under the barrier.
-		release({ condensed: true, newContextTokens: 100, prevContextTokens: 600 })
+		// The user starts a manual condense while the idle run waits: the real
+		// beginApiWork increments activeApiWork (uncontended claim, synchronous).
+		const manual = task.condenseContext()
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["activeApiWork"]).toBe(1)
+		expect(summarize).toHaveBeenCalledTimes(1)
+
+		// The manual summary succeeds, setting last-action-was-condense and
+		// releasing its API-work claim.
+		releaseManual({ condensed: true, newContextTokens: 100, prevContextTokens: 600 })
 		await manual
+		expect(task["lastActionWasCondense"]).toBe(true)
+
+		// The rate-limit window clears: the idle lease's staleness re-check under
+		// the barrier declines, so no second summary is issued.
+		releaseRateLimitWait?.(true)
+		await vi.advanceTimersByTimeAsync(0)
 		await vi.advanceTimersByTimeAsync(0)
 
-		// The idle run must abort at the staleness re-check instead of issuing a
-		// redundant second summarization request.
 		expect(summarize).toHaveBeenCalledTimes(1)
 		expect(task["idleCondenseInFlight"]).toBe(false)
 	})
@@ -1253,6 +1280,77 @@ describe("Task idle condensing — activity invalidates a pending expiry evaluat
 		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
 		expect(task["idleCondenseExpiryEvaluating"]).toBe(false)
 		task["cancelIdleCondenseTimer"]()
+	})
+
+	// Expiry A stalls mid-gate. A typing restart invalidates it and arms a
+	// fresh countdown, which expires while A is still awaiting: expiry B sets
+	// the evaluating flag for itself. When A finally returns, its unconditional
+	// flag clear would hide B's evaluation from resetIdleCondenseTimer, so a
+	// later typing signal would no-op and B could condense over the edited
+	// conversation. The owner token keeps A's finally from clearing B's flag.
+	test("a stale expiry does not clear a newer expiry's evaluating flag", async () => {
+		const built = buildTask({ realLease: true })
+		const { task, summarize } = built
+		task["idleCondenseInFlight"] = false
+		// Gate calls in order: 1 arms the first countdown, 2 is expiry A's
+		// evaluation (stalls), 3 is the re-arm gate of the typing restart,
+		// 4 is the re-arm of the second typing signal, 5 is expiry B's
+		// evaluation (stalls, resolves last). Each resolver is captured so the
+		// test controls exactly when each evaluation returns.
+		const gateResolvers: Array<(state: StateStub) => void> = []
+		built.getState.mockImplementation(
+			() =>
+				new Promise<StateStub>((resolve) => {
+					gateResolvers.push(resolve)
+				}),
+		)
+		const settleGate = (index: number) => {
+			gateResolvers[index]?.(baseState())
+		}
+
+		// Arm the first countdown (gate 1).
+		const arming = task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(0)
+		settleGate(0)
+		await arming
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+
+		// Expiry A fires and stalls inside its gate evaluation (gate 2).
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(task["idleCondenseExpiryEvaluating"]).toBe(true)
+		const ownerA = task["idleCondenseExpiryOwner"]
+
+		// Typing invalidates A and re-arms synchronously with the stored wait;
+		// the restart clears the evaluating flag and retires A's owner token.
+		task.resetIdleCondenseTimer()
+		expect(task["idleCondenseExpiryEvaluating"]).toBe(false)
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+
+		// The fresh countdown expires while A is still stalled: expiry B now
+		// owns the evaluating flag (gate 5).
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(task["idleCondenseExpiryEvaluating"]).toBe(true)
+		const ownerB = task["idleCondenseExpiryOwner"]
+		expect(ownerB).not.toBe(ownerA)
+
+		// A returns: its stale finally must NOT clear B's evaluating flag.
+		settleGate(1)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["idleCondenseExpiryEvaluating"]).toBe(true)
+
+		// A typing signal still sees the evaluating flag and restarts the
+		// countdown instead of silently no-opping. The restart re-arms with
+		// the stored wait (no gate read).
+		task.resetIdleCondenseTimer()
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+
+		// B resolves last: its own finally clears the flag it owns.
+		settleGate(4)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["idleCondenseExpiryEvaluating"]).toBe(false)
+		// Neither stalled evaluation condensed: both were invalidated by the
+		// activity sequence bumps from the typing signals.
+		expect(summarize).not.toHaveBeenCalled()
 	})
 })
 
@@ -1964,6 +2062,68 @@ describe("Task idle condensing — re-evaluation after settings save", () => {
 
 		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	// The idle run may still be waiting on the provider rate-limit window
+	// before its summary request: the save's re-evaluation declines behind the
+	// in-flight guard, so the recheck must be deferred to the run's release.
+	// Running it immediately would drop the save and leave the waiting task
+	// with no countdown when the run exits.
+	test("a save during the idle rate-limit wait defers the recheck to the lease release", async () => {
+		const state = baseState({ idleCondenseTimeInSeconds: 30 })
+		const { task, summarize } = buildTask({ state, realLease: true })
+		// The idle run stalls inside its silent rate-limit wait while the save
+		// lands: the wait is replaced with a manually settled promise, so the
+		// test controls exactly when the window clears. The production path
+		// (window math, timer, abort) is covered by the rate-limit describe;
+		// this test pins the save-deferral behavior on top of it.
+		Object.defineProperty(task, "apiConfiguration", { value: { rateLimitSeconds: 60 } })
+		let releaseRateLimitWait: ((cleared: boolean) => void) | undefined
+		task["waitForRateLimitWindow"] = () =>
+			new Promise<boolean>((resolve) => {
+				releaseRateLimitWait = resolve
+			})
+
+		await task["maybeStartIdleCondenseTimer"]()
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(task["idleCondenseInFlight"]).toBe(true)
+
+		// The user saves a longer idle delay while the run waits.
+		state.idleCondenseTimeInSeconds = 300
+		task.reevaluateIdleCondenseAfterSettingsSave()
+		await vi.advanceTimersByTimeAsync(0)
+
+		// The save was deferred, not dropped: no countdown armed yet while the
+		// run holds the in-flight guard.
+		expect(task["idleCondenseTimeoutRef"]).toBeUndefined()
+		expect(task["idleCondenseSettingsRecheckAfterLease"]).toBe(true)
+
+		// The rate-limit window clears and the run finishes its summary. The
+		// save's activity-sequence bump invalidates the run's staleness check
+		// (same contract as a settings save during the gate evaluation), so the
+		// lease callback declines and no summary is issued; the extra turns
+		// flush the lease's async finally chain before asserting.
+		releaseRateLimitWait?.(true)
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(summarize).not.toHaveBeenCalled()
+
+		// The deferred recheck still applied the newly saved 300s delay: the
+		// task waits again for the full saved wait, not the stale 30s. The
+		// re-armed expiry enters the same stubbed rate-limit wait; releasing it
+		// lets the second run proceed under the newly saved settings.
+		expect(task["idleCondenseSettingsRecheckAfterLease"]).toBe(false)
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+		await vi.advanceTimersByTimeAsync(299_999)
+		expect(task["idleCondenseTimeoutRef"]).toBeDefined()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(task["idleCondenseInFlight"]).toBe(true)
+		releaseRateLimitWait?.(true)
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(task["idleCondenseInFlight"]).toBe(false)
 	})
 
 	test("a transient state-read failure arms no countdown, then retries and condenses", async () => {
