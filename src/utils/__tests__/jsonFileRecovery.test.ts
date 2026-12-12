@@ -2,7 +2,7 @@ import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
 
-import { acquireFileLock } from "../fileLock"
+import { acquireResolvedFileLock, resolveFileLockPath } from "../fileLock"
 import * as locks from "../fileLock"
 import { setPersistenceTraceSink } from "../../core/task-persistence/persistenceTrace"
 import { recoverInterruptedReplacement, deleteJsonFile, recoverMissingJsonFile } from "../jsonFileRecovery"
@@ -118,7 +118,7 @@ describe("reader recovery", () => {
 	})
 
 	it("does not steal a live writer lock during startup recovery", async () => {
-		const release = await acquireFileLock(target)
+		const release = await acquireResolvedFileLock(await resolveFileLockPath(target))
 		try {
 			await expect(recoverMissingJsonFile(target, { waitForStaleLock: false })).rejects.toMatchObject({
 				code: "ELOCKED",

@@ -15,6 +15,12 @@ import { toolNamesSchema } from "./tool.js"
 import { type Keys } from "./type-fu.js"
 import { languagesSchema } from "./vscode.js"
 import { providerIdentifiers } from "./provider-identifiers.js"
+import {
+	mcpDynamicLoadThresholdSchema,
+	mcpDynamicLoadInitialKSchema,
+	mcpDynamicLoadSearchTurnsSchema,
+	mcpDynamicLoadSearchKSchema,
+} from "./mcp.js"
 
 /**
  * Default delay in milliseconds after writes to allow diagnostics to detect potential problems.
@@ -281,6 +287,10 @@ export const globalSettingsSchema = z.object({
 	telemetrySetting: telemetrySettingsSchema.optional(),
 
 	mcpEnabled: z.boolean().optional(),
+	"mcp.dynamicLoad.threshold": mcpDynamicLoadThresholdSchema.optional(),
+	"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialKSchema.optional(),
+	"mcp.dynamicLoad.searchTurns": mcpDynamicLoadSearchTurnsSchema.optional(),
+	"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchKSchema.optional(),
 
 	mode: z.string().optional(),
 	modeApiConfigs: z.record(z.string(), z.string()).optional(),

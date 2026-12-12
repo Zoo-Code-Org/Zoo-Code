@@ -60,5 +60,25 @@
 		"returns": "Mengembalikan",
 		"unknownMimeType": "Tidak diketahui"
 	},
-	"toggleServerAriaLabel": "Aktifkan/nonaktifkan server {{serverName}}"
+	"toggleServerAriaLabel": "Aktifkan/nonaktifkan server {{serverName}}",
+	"dynamicLoad": {
+		"title": "Pemuatan tools dinamis",
+		"description": "Saat sebuah mode dapat menggunakan banyak tools MCP, Zoo hanya mengirim tools yang cocok dengan tugas. Model dapat memanggil mcp_load untuk melampirkan lebih banyak tools. Untuk mematikan pemuatan tools dinamis, atur Putaran pencarian ke 0.",
+		"searchTurns": {
+			"label": "Putaran pencarian",
+			"description": "Atur 0 untuk mematikan pemuatan tools dinamis. Zoo kemudian mengirim semua tools MCP yang diizinkan. Nilai ini adalah panjang jendela pencarian. Selama jendela ini, Zoo memberi peringkat ulang tools untuk pesan pengguna baru yang berisi teks dan menambahkan kecocokan terbaik. Saat konteks diringkas, Zoo mengganti tools yang terpasang dengan kecocokan baru dan jendela dimulai lagi. Penambahan otomatis ini berhenti saat {{cap}} tools sudah terpasang. Atur 1 untuk menghentikan penambahan untuk pesan baru."
+		},
+		"threshold": {
+			"label": "Ambang tools",
+			"description": "Pemuatan tools dinamis dimulai saat mode dapat menggunakan lebih banyak tools MCP daripada angka ini. Atur 0 untuk memulainya pada berapa pun jumlah tools MCP."
+		},
+		"initialK": {
+			"label": "Tools awal",
+			"description": "Jumlah maksimum tools yang dilampirkan Zoo di awal tugas dan setelah konteks diringkas. Zoo memberi peringkat tools dengan pencarian kata kunci BM25."
+		},
+		"searchK": {
+			"label": "Tools per panggilan mcp_load",
+			"description": "Jumlah maksimum tools yang dilampirkan oleh satu panggilan mcp_load. Model memanggil mcp_load dengan sebuah kueri saat membutuhkan tool yang belum dilampirkan."
+		}
+	}
 }

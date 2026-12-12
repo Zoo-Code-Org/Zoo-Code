@@ -4,7 +4,7 @@ import * as path from "path"
 import { getErrorCode } from "./errorCode"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
 
-import { withFileLock } from "./fileLock"
+import { withFileLock, resolveFileLockPath } from "./fileLock"
 
 function getTempFilePrefix(absoluteFilePath: string, kind: "new" | "bak"): string {
 	return `.${path.basename(absoluteFilePath)}.${kind}_`
@@ -27,7 +27,7 @@ export async function recoverMissingJsonFile(
 	filePath: string,
 	options: { waitForStaleLock?: boolean } = {},
 ): Promise<boolean> {
-	const absoluteFilePath = path.resolve(filePath)
+	const absoluteFilePath = await resolveFileLockPath(filePath)
 	let entries: string[]
 	try {
 		entries = await fs.readdir(path.dirname(absoluteFilePath))

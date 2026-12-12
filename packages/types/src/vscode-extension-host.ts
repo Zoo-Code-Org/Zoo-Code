@@ -11,11 +11,12 @@ import type { TodoItem } from "./todo.js"
 import type { CloudUserInfo, CloudOrganizationMembership, OrganizationAllowList, ShareVisibility } from "./cloud.js"
 import type { SerializedCustomToolDefinition } from "./custom-tool.js"
 import type { GitCommit } from "./git.js"
-import type { McpServer } from "./mcp.js"
+import type { McpServer, McpToolStatus } from "./mcp.js"
 import { RouterModelsMessageType, type ModelInfo, type ModelRecord, type RouterModels } from "./model.js"
 import { LmStudioModelsMessageType } from "./providers/lm-studio.js"
 import { OllamaModelsMessageType } from "./providers/ollama.js"
 import { OpenAiModelsMessageType } from "./providers/openai.js"
+import { BedrockModelsMessageType, type BedrockCatalogEntry } from "./providers/bedrock.js"
 import { VsCodeLmModelsMessageType } from "./providers/vscode-llm.js"
 import type { OpenAiCodexRateLimitInfo } from "./providers/openai-codex-rate-limits.js"
 import type { SkillMetadata } from "./skills.js"
@@ -74,6 +75,7 @@ export interface ExtensionMessage {
 		| typeof RouterModelsMessageType.routerModels
 		| "zooGatewayCredentialsReady"
 		| typeof OpenAiModelsMessageType.openAiModels
+		| typeof BedrockModelsMessageType.bedrockModels
 		| typeof OllamaModelsMessageType.ollamaModels
 		| typeof LmStudioModelsMessageType.lmStudioModels
 		| typeof VsCodeLmModelsMessageType.vsCodeLmModels
@@ -180,6 +182,7 @@ export interface ExtensionMessage {
 	clineMessage?: ClineMessage
 	routerModels?: RouterModels
 	openAiModels?: string[]
+	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
 	vsCodeLmModels?: {
@@ -416,6 +419,12 @@ export type ExtensionState = Pick<
 	experiments: Experiments // Map of experiment IDs to their enabled state
 
 	mcpEnabled: boolean
+	"mcp.dynamicLoad.threshold"?: number
+	"mcp.dynamicLoad.initialK"?: number
+	"mcp.dynamicLoad.searchTurns"?: number
+	"mcp.dynamicLoad.searchK"?: number
+	/** `null` clears the webview value. An absent key keeps it. */
+	mcpToolStatus?: McpToolStatus | null
 
 	mode: string
 	customModes: ModeConfig[]
@@ -607,6 +616,7 @@ export interface WebviewMessage {
 		| typeof RouterModelsMessageType.requestRouterModels
 		| "requestProviderInfo"
 		| typeof OpenAiModelsMessageType.requestOpenAiModels
+		| typeof BedrockModelsMessageType.requestBedrockModels
 		| typeof OllamaModelsMessageType.requestOllamaModels
 		| typeof LmStudioModelsMessageType.requestLmStudioModels
 		| "requestRooModels"

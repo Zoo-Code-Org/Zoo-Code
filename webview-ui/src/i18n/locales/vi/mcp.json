@@ -60,5 +60,25 @@
 		"returns": "Trả về",
 		"unknownMimeType": "Không xác định"
 	},
-	"toggleServerAriaLabel": "Bật/tắt máy chủ {{serverName}}"
+	"toggleServerAriaLabel": "Bật/tắt máy chủ {{serverName}}",
+	"dynamicLoad": {
+		"title": "Tải công cụ động",
+		"description": "Khi một chế độ có thể dùng nhiều công cụ MCP, Zoo chỉ gửi các công cụ phù hợp với nhiệm vụ. Mô hình có thể gọi mcp_load để gắn thêm công cụ. Để tắt tải công cụ động, hãy đặt Lượt tìm kiếm thành 0.",
+		"searchTurns": {
+			"label": "Lượt tìm kiếm",
+			"description": "Đặt 0 để tắt tải công cụ động. Khi đó Zoo gửi tất cả công cụ MCP được phép. Giá trị này là độ dài của cửa sổ tìm kiếm. Trong cửa sổ này, Zoo xếp hạng lại các công cụ cho các tin nhắn người dùng mới có văn bản và thêm các kết quả phù hợp nhất. Khi ngữ cảnh được cô đọng, Zoo thay các công cụ đã gắn bằng các kết quả phù hợp mới và cửa sổ bắt đầu lại. Các lần thêm tự động này dừng khi đã gắn {{cap}} công cụ. Đặt 1 để dừng việc thêm cho các tin nhắn mới."
+		},
+		"threshold": {
+			"label": "Ngưỡng công cụ",
+			"description": "Tải công cụ động bắt đầu khi chế độ có thể dùng nhiều công cụ MCP hơn số này. Đặt 0 để bắt đầu với bất kỳ số lượng công cụ MCP nào."
+		},
+		"initialK": {
+			"label": "Công cụ ban đầu",
+			"description": "Số công cụ tối đa mà Zoo gắn khi bắt đầu nhiệm vụ và sau khi ngữ cảnh được cô đọng. Zoo xếp hạng các công cụ bằng tìm kiếm từ khóa BM25."
+		},
+		"searchK": {
+			"label": "Công cụ mỗi lần gọi mcp_load",
+			"description": "Số công cụ tối đa mà một lần gọi mcp_load gắn thêm. Mô hình gọi mcp_load với một truy vấn khi cần một công cụ chưa được gắn."
+		}
+	}
 }
