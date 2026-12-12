@@ -46,11 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.100.0 में नया क्या है
+## Zoo Code v3.102.0 में नया क्या है
 
-- 💬 लंबी चैट: बड़े बातचीत इतिहास बहुत कम मेमोरी के साथ सहेजें। बड़े स्ट्रीम किए गए टूल आर्ग्युमेंट और लंबे ट्रांसक्रिप्ट रिस्पॉन्सिव रहते हैं।
-- 🔌 मॉडल और प्रदाता: 1M कॉन्टेक्स्ट विंडो के साथ Z.AI GLM-5.4 का उपयोग करें। नेटिव OpenAI पर Azure AI Foundry मॉडल को डिप्लॉयमेंट नाम से एड्रेस करें। Bedrock में Amazon Ergo 1.0 जोड़ा गया है।
-- 🛠️ सुधार: Bedrock और Gemini प्रॉक्सी टूल कॉल के दौरान प्रदाता रीजनिंग सुरक्षित रहता है। साफ़ करने पर कॉन्टेक्स्ट विंडो फ़ील्ड संपादन योग्य रहता है।
+- 🤖 नए मॉडल: OpenAI और OpenAI - ChatGPT Plus/Pro (Codex) प्रदाताओं पर GPT-6.3 Astra का उपयोग करें। 1M कॉन्टेक्स्ट विंडो के साथ MiniMax M4 जोड़ा गया है। Anthropic प्रदाता पर Claude Fable 5.2 जोड़ा गया है।
+- 💻 Inline Terminal: सेटिंग्स → Features → Terminal में Inline Terminal के लिए शेल चुनें। खाली मान VS Code की डिफ़ॉल्ट शेल पर वापस आ जाता है।
+- 🧰 MCP टूल: Zoo Code मौजूदा टास्क के अनुसार MCP टूल को रैंक करता है और जब कोई सर्वर बहुत सारे टूल देता है तो केवल सबसे बेहतर मैच भेजता है। रैंक की गई सेलेक्शन हर टर्न में बनी रहती है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 

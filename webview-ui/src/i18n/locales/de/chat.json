@@ -332,12 +332,11 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Neu in Zoo Code v3.100.0",
-			"highlight0": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
+			"heading": "Neu in Zoo Code v3.102.0",
+			"highlight0": "🤖 Neue Modelle: Nutze GPT-6.3 Astra bei den OpenAI- und OpenAI - ChatGPT Plus/Pro (Codex)-Anbietern. MiniMax M4 ist mit einem 1M-Kontextfenster neu. Claude Fable 5.2 ist neu beim Anthropic-Anbieter.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.",
-			"highlight2": "🔧 Tool-Aufrufe: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt.",
-			"highlight3": "🛠️ Korrekturen: Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
+			"highlight1": "💻 Inline Terminal: Wähle die Shell, die das Inline Terminal nutzt, unter Einstellungen → Features → Terminal. Ein leerer Wert fällt auf die von VS Code gemeldete Standard-Shell zurück.",
+			"highlight2": "🧰 MCP-Tools: Zoo Code ordnet MCP-Tools anhand der aktuellen Aufgabe. Sendet ein Server viele Tools, gehen nur die besten Treffer hinaus. Die geordneten Auswahlen bleiben über mehrere Turns bestehen."
 		}
 	},
 	"costs": {
