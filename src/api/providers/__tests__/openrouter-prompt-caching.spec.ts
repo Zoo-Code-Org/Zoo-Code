@@ -156,13 +156,71 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 			})
 
 			const messages = body.messages as Array<Record<string, unknown>>
-			expect(messages).toHaveLength(1)
-			expect(messages[0].role).toBe("user")
-			expect(Array.isArray(messages[0].content)).toBe(true)
-			const serialized = JSON.stringify(messages[0])
-			expect(serialized).toContain("system prompt")
-			expect(serialized).toContain("fix login")
-			expect(serialized).toContain("image_url")
+			// Assert the complete outgoing array: a single user message whose
+			// ordered parts are the folded system prompt plus user text, then
+			// the image part with its exact data URL.
+			expect(messages).toEqual([
+				{
+					role: "user",
+					content: [
+						{ type: "text", text: "system prompt" },
+						{ type: "text", text: "fix login" },
+						{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+					],
+				},
+			])
+		},
+	)
+
+	it.each([
+		{
+			name: "adds cache markers when the catalog record reports supportsPromptCache: true",
+			supportsPromptCache: true,
+		},
+		{
+			name: "adds no cache markers when the catalog record omits supportsPromptCache",
+			supportsPromptCache: undefined,
+		},
+	])(
+		"marks or leaves the request unmarked for a non-allowlisted, non-R1 model: $name",
+		async ({ supportsPromptCache }) => {
+			// `openai/gpt-4.1-nano` is neither R1 nor on the static allowlist, so
+			// capability comes exclusively from the catalog record. If the
+			// `supportsPromptCache === true` branch were removed, Case A would fail;
+			// if the catalog check were ignored in favor of unconditional marking,
+			// Case B would fail.
+			const { body } = await replay("openai/gpt-4.1-nano", {
+				models: {
+					"openai/gpt-4.1-nano": {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						...(typeof supportsPromptCache === "boolean" && { supportsPromptCache }),
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
+				},
+			})
+
+			const messages = body.messages
+			if (supportsPromptCache === true) {
+				// Case A: the breaker rewrote the system message with a cache_control
+				// marker and normalized the user text into an array of parts.
+				expect(messages).toEqual([
+					{
+						role: "system",
+						content: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
+					},
+					{ role: "user", content: [{ type: "text", text: "hello", cache_control: { type: "ephemeral" } }] },
+				])
+			} else {
+				// Case B: nothing is marked anywhere in the outgoing body.
+				expect(messages).toEqual([
+					{ role: "system", content: "system prompt" },
+					{ role: "user", content: "hello" },
+				])
+				expect(JSON.stringify(messages)).not.toContain("cache_control")
+			}
 		},
 	)
 
