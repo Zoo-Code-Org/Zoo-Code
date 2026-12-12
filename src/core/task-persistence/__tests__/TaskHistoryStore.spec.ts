@@ -16,12 +16,32 @@ vi.mock("../../../utils/storage", () => ({
 	}),
 }))
 
-// Mock safeWriteJson to use plain fs writes in tests (avoids proper-lockfile issues)
+// Mock safeWriteJson to use plain fs writes (avoids proper-lockfile issues) but honor the merge
+// callback the way production does, so a stale save exercises the real delta merge instead of a
+// full overwrite of the file.
 vi.mock("../../../utils/safeWriteJson", () => ({
-	safeWriteJson: vi.fn().mockImplementation(async (filePath: string, data: any) => {
-		await fs.mkdir(path.dirname(filePath), { recursive: true })
-		await fs.writeFile(filePath, JSON.stringify(data, null, "\t"), "utf8")
-	}),
+	safeWriteJson: vi
+		.fn()
+		.mockImplementation(
+			async (
+				filePath: string,
+				data: unknown,
+				options?: { merge?: (existing: unknown, incoming: unknown) => unknown },
+			) => {
+				await fs.mkdir(path.dirname(filePath), { recursive: true })
+				if (options?.merge) {
+					let existing: unknown = null
+					try {
+						const raw = await fs.readFile(filePath, "utf8")
+						existing = JSON.parse(raw)
+					} catch {
+						// File does not exist or is corrupt
+					}
+					data = options.merge(existing, data)
+				}
+				await fs.writeFile(filePath, JSON.stringify(data, null, "\t"), "utf8")
+			},
+		),
 }))
 
 function makeHistoryItem(overrides: Partial<HistoryItem> = {}): HistoryItem {
@@ -295,6 +315,345 @@ describe("TaskHistoryStore", () => {
 			await store.reconcile()
 
 			expect(store.get("removed-task")).toBeUndefined()
+		})
+
+		it("publishes a peer record to the readers after a scan without re-basing the save baseline", async () => {
+			await store.initialize()
+			const peerUpdated = makeHistoryItem({ id: "peer-updated", ts: 5000, status: "active", tokensOut: 10 })
+			const peerSecond = makeHistoryItem({ id: "peer-second", ts: 4000, status: "active", tokensOut: 20 })
+			const unchanged = makeHistoryItem({ id: "unchanged", ts: 3000, status: "active", tokensOut: 30 })
+			const otherWs = makeHistoryItem({ id: "other-ws", ts: 2000, workspace: "/other/workspace", tokensOut: 40 })
+			await store.upsert(peerUpdated)
+			await store.upsert(peerSecond)
+			await store.upsert(unchanged)
+			await store.upsert(otherWs)
+
+			// Two second-host tasks are rewritten on disk; a third task and another workspace's task
+			// stay at this host's records, so a complete-array assertion catches an omitted task.
+			const updatedFile = path.join(tmpDir, "tasks", "peer-updated", GlobalFileNames.historyItem)
+			const peerUpdatedView = { ...peerUpdated, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(updatedFile, JSON.stringify(peerUpdatedView))
+			const secondFile = path.join(tmpDir, "tasks", "peer-second", GlobalFileNames.historyItem)
+			const peerSecondView = { ...peerSecond, mode: "architect" }
+			await fs.writeFile(secondFile, JSON.stringify(peerSecondView))
+
+			await store.reconcile()
+
+			// The readers ClineProvider uses get the complete ordered arrays: every task is present,
+			// both peer records are reported as the scan read them, and the order is ts descending.
+			expect(store.getAll()).toEqual([peerUpdatedView, peerSecondView, unchanged, otherWs])
+			expect(store.getByWorkspace("/test/workspace")).toEqual([peerUpdatedView, peerSecondView, unchanged])
+
+			// The save baselines are a separate view: they still hold this host's own records, which is
+			// what a save from a snapshot taken before the peer writes diffs against.
+			expect(store["cache"].get("peer-updated")?.status).toBe("active")
+			expect(store["cache"].get("peer-second")?.mode).toBeUndefined()
+
+			// A write by this host is not shadowed by the peer view either: its delta carries only
+			// tokensOut, so the merge keeps the peer's completion on disk.
+			await store.upsert({ ...peerUpdated, tokensOut: 999 })
+			expect(store.get("peer-updated")?.tokensOut).toBe(999)
+			expect(store["cache"].get("peer-updated")?.tokensOut).toBe(999)
+			const disk = JSON.parse(await fs.readFile(updatedFile, "utf8")) as HistoryItem
+			expect(disk.status).toBe("completed")
+			expect(disk.completionResultSummary).toBe("done over there")
+			expect(disk.tokensOut).toBe(999)
+		})
+
+		it("drops the published record when a later scan finds the file equal to the baseline", async () => {
+			await store.initialize()
+			const peerReverted = makeHistoryItem({ id: "peer-reverted", ts: 5000, status: "active", tokensOut: 10 })
+			const peerSecond = makeHistoryItem({ id: "peer-second", ts: 4000, status: "active", tokensOut: 20 })
+			const otherWs = makeHistoryItem({ id: "other-ws", ts: 2000, workspace: "/other/workspace", tokensOut: 30 })
+			await store.upsert(peerReverted)
+			await store.upsert(peerSecond)
+			await store.upsert(otherWs)
+
+			const revertedFile = path.join(tmpDir, "tasks", "peer-reverted", GlobalFileNames.historyItem)
+			const peerRecord = { ...peerReverted, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(revertedFile, JSON.stringify(peerRecord))
+			const secondFile = path.join(tmpDir, "tasks", "peer-second", GlobalFileNames.historyItem)
+			await fs.writeFile(secondFile, JSON.stringify({ ...peerSecond, mode: "architect" }))
+			await store.reconcile()
+			expect(store.get("peer-reverted")?.status).toBe("completed")
+			expect(store.get("peer-second")?.mode).toBe("architect")
+
+			// The peer host rewrites one file back to this host's record. The next scan finds that file
+			// equal to the baseline and retires its published view, while the second peer record stays
+			// published. The revert carries an explicit timestamp so the scan is not skipped by the
+			// per-file mtime guard.
+			const stamp = new Date(Date.now() + 5000)
+			await fs.writeFile(revertedFile, JSON.stringify(store["cache"].get("peer-reverted")))
+			await fs.utimes(revertedFile, stamp, stamp)
+			await store.reconcile()
+
+			// Complete arrays again: the reverted task falls back to this host's record, the second peer
+			// record is still the published one, and the other workspace's task never moved.
+			const peerSecondView = { ...peerSecond, mode: "architect" }
+			expect(store.getAll()).toEqual([peerReverted, peerSecondView, otherWs])
+			expect(store.getByWorkspace("/test/workspace")).toEqual([peerReverted, peerSecondView])
+			expect(store.get("peer-reverted")?.completionResultSummary).toBeUndefined()
+		})
+
+		it("lets a forced refresh re-base the record a plain scan had only published", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-forced", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-forced", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+
+			await store.reconcile()
+			expect(store.get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.status).toBe("active")
+
+			// A forced refresh is the caller asking for disk to become this host's view, so the
+			// divergent record goes to the baseline instead of joining the published view.
+			await store.reconcile({ forceRefresh: true })
+
+			expect(store.get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.status).toBe("completed")
+			expect(store["cache"].get("peer-forced")?.completionResultSummary).toBe("done over there")
+			expect(store.getAll().find((item) => item.id === "peer-forced")?.status).toBe("completed")
+		})
+
+		it("stops applying a published record to the list once this host writes its own", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-list", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-list", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+			await store.reconcile()
+			expect(store.getAll().find((item) => item.id === "peer-list")?.status).toBe("completed")
+
+			// The published entry names this host's earlier record as its baseline. Once this host
+			// writes, that entry must not put the peer record back over the list. The save's delta
+			// omits status - the cache baseline still holds the value the caller sent - so the merge
+			// keeps the disk value and the readers fall back to the written record.
+			await store.upsert({ ...mine, status: "active", tokensOut: 42 })
+
+			const listed = store.getAll().find((item) => item.id === "peer-list")
+			expect(listed?.status).toBe("completed")
+			expect(listed?.tokensOut).toBe(42)
+			expect(listed?.completionResultSummary).toBe("done over there")
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf8")) as HistoryItem
+			expect(disk.status).toBe("completed")
+			expect(disk.tokensOut).toBe(42)
+			expect(store["cache"].get("peer-list")?.tokensOut).toBe(42)
+		})
+
+		it("stops answering a single read from a published record once this host writes its own", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "peer-read", status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+
+			const taskFile = path.join(tmpDir, "tasks", "peer-read", GlobalFileNames.historyItem)
+			const peerRecord = { ...mine, status: "completed", completionResultSummary: "done over there" }
+			await fs.writeFile(taskFile, JSON.stringify(peerRecord))
+			await store.reconcile()
+			expect(store.get("peer-read")?.status).toBe("completed")
+
+			// Same rule as the list: the published entry applies only while its baseline is still the
+			// record this host holds. The save's delta omits status - the cache baseline still holds
+			// the value the caller sent - so the merge keeps the disk value and the readers fall back
+			// to the written record.
+			await store.upsert({ ...mine, status: "active", tokensOut: 42 })
+
+			expect(store.get("peer-read")?.status).toBe("completed")
+			expect(store.get("peer-read")?.tokensOut).toBe(42)
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf8")) as HistoryItem
+			expect(disk.status).toBe("completed")
+			expect(disk.tokensOut).toBe(42)
+		})
+
+		it("keeps a newer peer field when a save spreads the published record", async () => {
+			await store.initialize()
+			const actionA: NonNullable<HistoryItem["pendingAction"]> = {
+				kind: "create_subtask",
+				actionId: "action-a",
+				approvalText: "{}",
+				mode: "code",
+				message: "action A",
+				todos: [],
+			}
+			const actionB = { ...actionA, actionId: "action-b", message: "action B" }
+			const actionC = { ...actionA, actionId: "action-c", message: "action C" }
+			const mine = makeHistoryItem({
+				id: "published-save",
+				status: "active",
+				pendingAction: actionA,
+				tokensOut: 10,
+			})
+			await store.upsert(mine)
+
+			// A scan publishes a record whose pending action the peer replaced.
+			const taskFile = path.join(tmpDir, "tasks", "published-save", GlobalFileNames.historyItem)
+			await fs.writeFile(taskFile, JSON.stringify({ ...mine, pendingAction: actionB }))
+			await store.reconcile()
+			expect(store.get("published-save")?.pendingAction).toEqual(actionB)
+
+			// The peer writes a newer action after the scan published its record.
+			await fs.writeFile(taskFile, JSON.stringify({ ...mine, pendingAction: actionC }))
+
+			// The caller reads the published record, changes one unrelated field, and saves. The save
+			// diffs the record it read, so pendingAction B must not ride the delta over C.
+			const read = store.get("published-save")!
+			await store.upsert({ ...read, tokensOut: 999 })
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf8")) as HistoryItem
+			expect(disk.pendingAction).toEqual(actionC)
+			expect(disk.tokensOut).toBe(999)
+			expect(store.get("published-save")?.pendingAction).toEqual(actionC)
+		})
+
+		it("diffs a first save against the existing disk record", async () => {
+			await store.initialize()
+			const taskFile = path.join(tmpDir, "tasks", "first-save-disk", GlobalFileNames.historyItem)
+			await fs.mkdir(path.dirname(taskFile), { recursive: true })
+			await fs.writeFile(
+				taskFile,
+				JSON.stringify(makeHistoryItem({ id: "first-save-disk", status: "active", tokensOut: 7 })),
+			)
+
+			// A second instance with an empty cache has no baseline: its first save carries the
+			// incoming fields as the delta, so a record already on disk must end up with the
+			// caller's tokensOut instead of the old one. An empty delta would leave the old
+			// record untouched and fail this row.
+			const fresh = new TaskHistoryStore(tmpDir)
+			await fresh.upsert(makeHistoryItem({ id: "first-save-disk", status: "active", tokensOut: 42 }))
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf8")) as HistoryItem
+			expect(disk.tokensOut).toBe(42)
+		})
+	})
+
+	describe("save against the reader view (lost-update defense)", () => {
+		it("keeps a peer's post-scan fields when the caller saves one disputed change from get()", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "view-save", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const taskFile = path.join(tmpDir, "tasks", "view-save", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+			expect(store.get("view-save")?.tokensOut).toBe(77)
+
+			// The peer moves the record again after the scan: a save spread from get() must not
+			// carry the scan-time peer values back over them.
+			const peerAfter = { ...peerView, tokensOut: 88, completionResultSummary: "peer summary 2" }
+			await fs.writeFile(taskFile, JSON.stringify(peerAfter))
+
+			const held = store.get("view-save")!
+			await store.upsert({ ...held, tokensOut: 12 })
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary 2")
+		})
+
+		it("keeps a peer's post-scan fields when the caller saves from getAll()", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "view-save-all", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const taskFile = path.join(tmpDir, "tasks", "view-save-all", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+			expect(store.getAll()[0]?.tokensOut).toBe(77)
+
+			const peerAfter = { ...peerView, tokensOut: 88, completionResultSummary: "peer summary 2" }
+			await fs.writeFile(taskFile, JSON.stringify(peerAfter))
+
+			const held = store.getAll().find((item) => item.id === "view-save-all")!
+			await store.upsert({ ...held, tokensOut: 12 })
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary 2")
+		})
+
+		it("keeps the published record when a stale pre-publish snapshot saves a disputed key", async () => {
+			await store.initialize()
+			const mine = makeHistoryItem({ id: "stale-save", ts: 5000, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const stale = { ...mine, tokensOut: 12 }
+			const taskFile = path.join(tmpDir, "tasks", "stale-save", GlobalFileNames.historyItem)
+			const peerView = { ...mine, tokensOut: 77, completionResultSummary: "peer summary" }
+			await fs.writeFile(taskFile, JSON.stringify(peerView))
+			await store.reconcile()
+
+			await store.upsert(stale)
+
+			const disk = JSON.parse(await fs.readFile(taskFile, "utf-8"))
+			expect(disk.tokensOut).toBe(12)
+			expect(disk.completionResultSummary).toBe("peer summary")
+		})
+	})
+
+	describe("refreshedRecords bookkeeping", () => {
+		async function publishEntry(id: string, ts: number): Promise<void> {
+			const mine = makeHistoryItem({ id, ts, status: "active", tokensOut: 10 })
+			await store.upsert(mine)
+			const taskFile = path.join(tmpDir, "tasks", id, GlobalFileNames.historyItem)
+			await fs.writeFile(taskFile, JSON.stringify({ ...mine, tokensOut: 77 }))
+			await store.reconcile()
+			expect(store["refreshedRecords"].has(id)).toBe(true)
+			expect(store.get(id)?.tokensOut).toBe(77)
+		}
+
+		it("drops the entry when the task is deleted", async () => {
+			await store.initialize()
+			await publishEntry("bk-delete", 5000)
+			await store.delete("bk-delete")
+			expect(store["refreshedRecords"].has("bk-delete")).toBe(false)
+			expect(store.get("bk-delete")).toBeUndefined()
+		})
+
+		it("drops the entries when tasks are deleted in a batch", async () => {
+			await store.initialize()
+			await publishEntry("bk-batch-1", 5000)
+			await publishEntry("bk-batch-2", 4000)
+			await store.deleteMany(["bk-batch-1", "bk-batch-2"])
+			expect(store["refreshedRecords"].has("bk-batch-1")).toBe(false)
+			expect(store["refreshedRecords"].has("bk-batch-2")).toBe(false)
+		})
+
+		it("drops the entry when invalidate() retires the published record", async () => {
+			await store.initialize()
+			await publishEntry("bk-invalidate", 5000)
+			await store.invalidate("bk-invalidate")
+			expect(store["refreshedRecords"].has("bk-invalidate")).toBe(false)
+			expect(store.get("bk-invalidate")?.tokensOut).toBe(77)
+		})
+
+		it("clears the map in invalidateAll()", async () => {
+			await store.initialize()
+			await publishEntry("bk-all-1", 5000)
+			await publishEntry("bk-all-2", 4000)
+			await store.invalidateAll()
+			expect(store["refreshedRecords"].size).toBe(0)
+		})
+
+		it("drops the entry when a reconcile evicts the task from disk", async () => {
+			await store.initialize()
+			await publishEntry("bk-evict", 5000)
+			await fs.rm(path.join(tmpDir, "tasks", "bk-evict"), { recursive: true, force: true })
+			await store.reconcile()
+			expect(store["refreshedRecords"].has("bk-evict")).toBe(false)
+			expect(store.get("bk-evict")).toBeUndefined()
+		})
+
+		it("drops the entry when the auto-title settle finds the record missing", async () => {
+			await store.initialize()
+			await publishEntry("bk-settle", 5000)
+			await fs.rm(path.join(tmpDir, "tasks", "bk-settle"), { recursive: true, force: true })
+			const result = await store.setAutoTitleIfAbsent("bk-settle", "Title")
+			expect(result.applied).toBe(false)
+			expect(store["refreshedRecords"].has("bk-settle")).toBe(false)
+			expect(store.get("bk-settle")).toBeUndefined()
 		})
 	})
 

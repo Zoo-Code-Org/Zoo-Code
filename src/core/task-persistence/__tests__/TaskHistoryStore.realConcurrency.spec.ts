@@ -597,6 +597,33 @@ describe("TaskHistoryStore real cross-host locking", () => {
 			})
 		})
 
+		it("keeps this host's own record as the baseline when a reconciliation runs around it", async () => {
+			await withTwoStores(async (storeA, storeB) => {
+				await storeA.upsert({ ...item("shared-task"), mode: "code" })
+				const stale = storeA.get("shared-task")!
+				await storeB.invalidate("shared-task")
+				await storeB.upsert({ ...storeB.get("shared-task")!, mode: "architect" })
+				await storeB.setAutoTitleIfAbsent("shared-task", "Peer title")
+				// In the failing case the reconciliation is a background actor: fs.watch
+				// debounces one 500 ms later, and on a loaded runner the row is slow enough
+				// for it to land inside the row, which is why the outcome flipped by timing
+				// instead of by policy. The row calls reconcile() directly on both sides of
+				// the settlement, so it cannot depend on which order the debounce picked.
+				await storeA.reconcile()
+				const result = await storeA.setAutoTitleIfAbsent("shared-task", "Title")
+				expect(result.applied).toBe(false)
+				await storeA.reconcile()
+				expect(storeA.get("shared-task")).toMatchObject({ mode: "code", autoTitle: "Peer title" })
+				await storeA.upsert({ ...stale, tokensOut: 5 })
+				await storeB.invalidate("shared-task")
+				expect(storeB.get("shared-task")).toMatchObject({
+					mode: "architect",
+					tokensOut: 5,
+					autoTitle: "Peer title",
+				})
+			})
+		})
+
 		it.each(["", "   \n\t"])("rejects a blank title %j", async (blank) => {
 			await withTwoStores(async (storeA, _storeB, storagePath) => {
 				const result = await storeA.setAutoTitleIfAbsent("shared-task", blank)
