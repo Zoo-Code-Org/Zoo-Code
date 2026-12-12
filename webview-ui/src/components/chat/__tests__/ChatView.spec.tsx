@@ -435,6 +435,113 @@ const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => vi.clearAllMocks())
 
+	it("keeps a malformed tool row between two output reads", async () => {
+		renderChatView()
+		const output = JSON.stringify({ tool: "readCommandOutput", readStart: 0, readEnd: 4, totalBytes: 12 })
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "tool", ts: 2, text: output },
+				{ type: "say", say: "tool", ts: 3, text: "{" },
+				{ type: "say", say: "tool", ts: 4, text: output },
+			],
+		})
+		await waitFor(() => {
+			expect(mockVirtuosoState.lastData.filter((row) => row.say === "tool").map((row) => row.ts)).toEqual([
+				2, 3, 4,
+			])
+		})
+	})
+
+	it("groups output reads across non-content rows but keeps assistant text as a boundary", async () => {
+		renderChatView()
+		const read = (ts: number, readEnd: number, searchPattern?: string) => ({
+			type: "say",
+			say: "tool",
+			ts,
+			text: JSON.stringify({
+				tool: "readCommandOutput",
+				readStart: 0,
+				readEnd,
+				totalBytes: 12000,
+				searchPattern,
+				matchCount: searchPattern ? 3 : undefined,
+			}),
+		})
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				read(2, 5300),
+				{ type: "say", say: "api_req_started", ts: 3, text: "{}" },
+				{ type: "say", say: "text", ts: 4, text: " \n " },
+				read(5, 5400, "warning"),
+				{ type: "say", say: "text", ts: 6, text: "Inspecting the output." },
+				read(7, 5500),
+				{ type: "say", say: "text", ts: 8, text: " ", images: ["data:image/png;base64,AA=="] },
+				read(9, 5600),
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: 10,
+					text: JSON.stringify({
+						cancelReason: "streaming_failed",
+						streamingFailedMessage: "connection lost",
+					}),
+				},
+				read(11, 5700),
+			],
+		})
+
+		await waitFor(() => {
+			const reads = mockVirtuosoState.lastData.filter((message) => message.say === "tool")
+			expect(reads.map(({ ts }) => ts)).toEqual([2, 7, 9, 11])
+			expect(JSON.parse(reads[0].text ?? "{}").batchCommandOutputReads).toEqual([
+				{ readStart: 0, readEnd: 5300, totalBytes: 12000 },
+				{ readStart: 0, readEnd: 5400, totalBytes: 12000, searchPattern: "warning", matchCount: 3 },
+			])
+			expect(
+				mockVirtuosoState.lastData.filter(({ ts }) => [2, 6, 7, 8, 9, 10, 11].includes(ts)).map(({ ts }) => ts),
+			).toEqual([2, 6, 7, 8, 9, 10, 11])
+		})
+	})
+
+	it.each(["user_cancelled", "streaming_failed"] as const)(
+		"keeps a %s API request visible between output reads when it has no message",
+		async (cancelReason) => {
+			renderChatView()
+			const read = JSON.stringify({ tool: "readCommandOutput", readStart: 0, readEnd: 4, totalBytes: 12 })
+			mockPostMessage({
+				clineMessages: [
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "say", say: "tool", ts: 2, text: read },
+					{ type: "say", say: "api_req_started", ts: 3, text: JSON.stringify({ cancelReason }) },
+					{ type: "say", say: "tool", ts: 4, text: read },
+				],
+			})
+			await waitFor(() => expect(mockVirtuosoState.lastData.map(({ ts }) => ts)).toEqual([2, 3, 4]))
+		},
+	)
+
+	it("hides a standalone whitespace-only assistant row", async () => {
+		renderChatView()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "text", ts: 2, text: " \n " },
+				{
+					type: "say",
+					say: "tool",
+					ts: 3,
+					text: JSON.stringify({ tool: "readCommandOutput", totalBytes: 100 }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(mockVirtuosoState.lastData.map((message) => message.ts)).toEqual([3])
+		})
+	})
+
 	it("batches readFile asks separated by an API request row", async () => {
 		renderChatView()
 
