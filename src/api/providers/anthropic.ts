@@ -104,7 +104,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			metadata?.parallelToolCalls,
 		)
 		let toolChoice = convertedToolChoice
-		if (modelId === "claude-fable-5-1") {
+		if (modelId === "claude-fable-5-1" || modelId === "claude-fable-5-2") {
 			if (metadata?.tool_choice === undefined && metadata?.parallelToolCalls !== false) {
 				toolChoice = undefined
 			} else if (metadata.tool_choice === "required" || typeof metadata.tool_choice === "object") {
@@ -140,6 +140,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			case "claude-opus-5":
 			case "claude-opus-5-5":
 			case "claude-haiku-5-5":
+			case "claude-fable-5-2":
 			case "claude-fable-5-1":
 			case "claude-fable-5":
 			case "claude-opus-4-5-20251101":
@@ -202,6 +203,13 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 					// Every model that reaches this branch supports prompt caching, so the
 					// beta applies to all of them.
 					betas.push("prompt-caching-2024-07-31")
+					// Fable 5.2 enforces the thinking prefix check with a 400 error. The
+					// beta header enables the drop_block stopgap configured in the
+					// thinking params, so an edited or truncated conversation drops the
+					// affected thinking blocks instead of failing the whole request.
+					if (modelId === "claude-fable-5-2") {
+						betas.push("thinking-binding-controls-2026-08-01")
+					}
 					const requestOptions: Anthropic.RequestOptions = {
 						headers: { "anthropic-beta": betas.join(",") },
 						...(abortSignal && { signal: abortSignal }),
