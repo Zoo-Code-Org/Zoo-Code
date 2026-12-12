@@ -748,6 +748,89 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				await fs.rm(shadowDir, { recursive: true, force: true })
 				await fs.rm(workspaceDir, { recursive: true, force: true })
 			})
+
+			it("throws error for a repository nested inside the workspace root repository", async () => {
+				// A root repository makes each child repository nested. The guard must still fire.
+				const shadowDir = path.join(tmpDir, `${prefix}-root-nested-${Date.now()}`)
+				const workspaceDir = path.join(tmpDir, `workspace-root-nested-${Date.now()}`)
+				const nestedRepoPath = path.join(workspaceDir, "nested-project")
+
+				await fs.mkdir(workspaceDir, { recursive: true })
+				const mainGit = simpleGit(workspaceDir)
+				await mainGit.init()
+				await mainGit.addConfig("user.name", "Roo Code")
+				await mainGit.addConfig("user.email", "support@roocode.com")
+				await mainGit.addConfig("commit.gpgSign", "false")
+
+				await fs.mkdir(nestedRepoPath, { recursive: true })
+				const nestedGit = simpleGit(nestedRepoPath)
+				await nestedGit.init()
+				await nestedGit.addConfig("user.name", "Roo Code")
+				await nestedGit.addConfig("user.email", "support@roocode.com")
+				await nestedGit.addConfig("commit.gpgSign", "false")
+
+				vitest.spyOn(fileSearch, "executeRipgrep").mockImplementation(({ args }) => {
+					if (args[4].includes(".git/HEAD")) {
+						return Promise.resolve([
+							{ path: "nested-project/.git/HEAD", type: "file" as const, label: "HEAD" },
+						])
+					}
+					return Promise.resolve([])
+				})
+
+				const service = new klass(taskId, shadowDir, workspaceDir, () => {})
+
+				await expect(service.initShadowGit()).rejects.toThrowError(
+					/Checkpoints are disabled because a nested git repository was detected at:/,
+				)
+
+				// Clean up.
+				vitest.restoreAllMocks()
+				await fs.rm(shadowDir, { recursive: true, force: true })
+				await fs.rm(workspaceDir, { recursive: true, force: true })
+			})
+
+			it("normalizes backslash paths from the search result on Windows", async () => {
+				// Ripgrep emits backslash paths on Windows. The guard must read them as the same layout.
+				const shadowDir = path.join(tmpDir, `${prefix}-windows-path-${Date.now()}`)
+				const workspaceDir = path.join(tmpDir, `workspace-windows-path-${Date.now()}`)
+				const frontendDir = path.join(workspaceDir, "frontend")
+
+				await fs.mkdir(frontendDir, { recursive: true })
+				const frontendGit = simpleGit(frontendDir)
+				await frontendGit.init()
+				await frontendGit.addConfig("user.name", "Roo Code")
+				await frontendGit.addConfig("user.email", "support@roocode.com")
+				await frontendGit.addConfig("commit.gpgSign", "false")
+				await fs.writeFile(path.join(frontendDir, "app.txt"), "Content in sibling repo")
+				await frontendGit.add(".")
+				await frontendGit.commit("Initial commit in sibling repo")
+
+				await fs.writeFile(path.join(workspaceDir, "top.txt"), "Top level file")
+
+				vitest.spyOn(fileSearch, "executeRipgrep").mockImplementation(({ args }) => {
+					if (args[4].includes(".git/HEAD")) {
+						return Promise.resolve([{ path: "frontend\\.git\\HEAD", type: "file" as const, label: "HEAD" }])
+					}
+					return Promise.resolve([])
+				})
+
+				const service = new klass(taskId, shadowDir, workspaceDir, () => {})
+
+				await expect(service.initShadowGit()).resolves.not.toThrow()
+				expect(service.isInitialized).toBe(true)
+
+				const excludeText = await fs.readFile(
+					path.join(service.checkpointsDir, ".git", "info", "exclude"),
+					"utf8",
+				)
+				expect(excludeText).toContain("frontend/")
+
+				// Clean up.
+				vitest.restoreAllMocks()
+				await fs.rm(shadowDir, { recursive: true, force: true })
+				await fs.rm(workspaceDir, { recursive: true, force: true })
+			})
 		})
 
 		describe(`${klass.name}#events`, () => {

@@ -200,9 +200,9 @@ const getLfsPatterns = async (workspacePath: string) => {
 	return []
 }
 
-export const getExcludePatterns = async (workspacePath: string, repoPathPattern: string[] = []) => [
+export const getExcludePatterns = async (workspacePath: string, repoPathPatterns: string[] = []) => [
 	".git/",
-	...repoPathPattern,
+	...repoPathPatterns,
 	...getBuildArtifactPatterns(),
 	...getMediaFilePatterns(),
 	...getCacheFilePatterns(),
