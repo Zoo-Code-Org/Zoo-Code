@@ -309,16 +309,43 @@ describe("AutoApprovalHandler", () => {
 
 		it("reports the request limit as exceeded with the same +1 and slice as the interactive check", () => {
 			mockState.allowedMaxRequests = 3
-			const messages: ClineMessage[] = []
-			for (let i = 0; i < 3; i++) {
-				messages.push({ type: "say", say: "api_req_started", text: "{}", ts: 1000 + i })
-			}
+			// Mixed input: non-request rows (asks, text says) interleaved between
+			// the request rows. A predicate that counted every chat row would
+			// report the limit differently, so the assertions below pin the
+			// filter to budgeted request rows only.
+			const messages: ClineMessage[] = [
+				{ type: "say", say: "api_req_started", text: "{}", ts: 1000 },
+				{ type: "ask", ask: "followup", text: "What next?", ts: 1001 },
+				{ type: "say", say: "api_req_started", text: "{}", ts: 1002 },
+				{ type: "say", say: "text", text: "working", ts: 1003 },
+			]
 
-			// 3 messages + the request being checked = 4 > 3, matching
-			// checkAutoApprovalLimits' request-limit trigger point.
-			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
-			messages.pop()
+			// 2 request rows + the request being checked = 3, not over the limit:
+			// the probe allows one more request. The interleaved non-request rows
+			// must not change the verdict.
 			expect(handler.wouldExceedLimits(mockState, messages)).toBe(false)
+
+			messages.push({ type: "say", say: "api_req_started", text: "{}", ts: 1004 })
+			// 3 request rows + 1 = 4 > 3: the limit is exceeded.
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
+		})
+
+		it("counts idle-condense summary rows against the request budget", () => {
+			mockState.allowedMaxRequests = 3
+			// An idle summary is a real provider request: its condense_context row
+			// (and the error row of a failed one) must spend the same budget a
+			// foreground request does, or repeated idle summaries slip past the cap.
+			const messages: ClineMessage[] = [
+				{ type: "say", say: "api_req_started", text: "{}", ts: 1000 },
+				{ type: "say", say: "condense_context", text: "{}", ts: 1001 },
+			]
+
+			// 2 budgeted rows + the request being checked = 3: one more allowed.
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(false)
+
+			messages.push({ type: "say", say: "condense_context_error", text: "rate limited", ts: 1002 })
+			// 3 budgeted rows + 1 = 4 > 3: the failed summary already spent its call.
+			expect(handler.wouldExceedLimits(mockState, messages)).toBe(true)
 		})
 
 		it("reports the cost limit as exceeded past the same epsilon as the interactive check", () => {

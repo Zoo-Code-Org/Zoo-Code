@@ -65,17 +65,24 @@ describe("condensation handler validation", () => {
 		// Providers that never forward metadata.abortSignal to their SDK call
 		// still end the summarize wait when the user cancels: the consumer loop
 		// races each chunk against the signal and discards the partial summary.
+		// The stream's second chunk stays pending until the test releases it, so
+		// the abort is observed while next() is blocked — a consumer that only
+		// checks the signal after next() resolves would hang instead.
 		const handler = createHandler()
 		const controller = new AbortController()
 		let chunksPulled = 0
+		let releaseSecondChunk: () => void = () => {}
+		const secondChunkReleased = new Promise<void>((resolve) => {
+			releaseSecondChunk = resolve
+		})
 		handler.createMessage = vi.fn<ApiHandler["createMessage"]>(() =>
 			(async function* () {
-				for (let i = 0; i < 100; i++) {
-					chunksPulled++
-					yield { type: "text" as const, text: `chunk ${i} ` }
-					// Yield to the event loop so the abort can land mid-stream.
-					await new Promise((resolve) => setTimeout(resolve, 1))
-				}
+				chunksPulled++
+				yield { type: "text" as const, text: "chunk 0 " }
+				// Hold the stream inside next() until the test releases it.
+				await secondChunkReleased
+				chunksPulled++
+				yield { type: "text" as const, text: "chunk 1 " }
 			})(),
 		)
 
@@ -86,14 +93,56 @@ describe("condensation handler validation", () => {
 			taskId: "test",
 			abortSignal: controller.signal,
 		})
+		// Let the first chunk settle so the consumer is parked on the pending
+		// second chunk when the abort fires.
 		await new Promise((resolve) => setTimeout(resolve, 5))
 		controller.abort()
+
+		// The aborted summary resolves while the provider stream is still
+		// pending: the result carries the original history and no summary.
+		const result = await summarizing
+		expect(result.error).toBeTruthy()
+		expect(result.summary).toBe("")
+		expect(result.messages).toEqual(messages)
+		expect(chunksPulled).toBe(1)
+
+		// Release the provider stream so the test leaves no dangling generator.
+		releaseSecondChunk()
+		await new Promise((resolve) => setTimeout(resolve, 5))
+	})
+
+	it("discards a summary when the abort lands during post-processing", async () => {
+		// A cancel arriving while the folded-file context or token counting is
+		// pending must not return a successful summary for an aborted condense:
+		// the post-await re-check returns the original history and the abort
+		// error instead.
+		const handler = createHandler()
+		const controller = new AbortController()
+		// The token count is the post-processing await the abort lands during.
+		let releaseCountTokens: () => void = () => {}
+		const countTokensReleased = new Promise<void>((resolve) => {
+			releaseCountTokens = resolve
+		})
+		handler.countTokens = vi.fn(async () => {
+			await countTokensReleased
+			return 10
+		})
+
+		const summarizing = summarizeConversation({
+			messages,
+			apiHandler: handler,
+			systemPrompt: "",
+			taskId: "test",
+			abortSignal: controller.signal,
+		})
+		// Let the stream finish and the post-processing reach the token count.
+		await new Promise((resolve) => setTimeout(resolve, 5))
+		controller.abort()
+		releaseCountTokens()
 
 		const result = await summarizing
 		expect(result.error).toBeTruthy()
 		expect(result.summary).toBe("")
-		// The stream stopped long before its 100 chunks: the abort was observed
-		// between chunks, not after the provider finished.
-		expect(chunksPulled).toBeLessThan(100)
+		expect(result.messages).toEqual(messages)
 	})
 })

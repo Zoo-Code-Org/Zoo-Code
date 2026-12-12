@@ -1,4 +1,4 @@
-import { GlobalState, ClineMessage, ClineAsk } from "@roo-code/types"
+import { GlobalState, ClineMessage, ClineAsk, ClineSay } from "@roo-code/types"
 
 import { getApiMetrics } from "../../shared/getApiMetrics"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
@@ -14,21 +14,38 @@ export interface AutoApprovalResult {
 // interactive check and the read-only probe so both trigger at the same point.
 const COST_LIMIT_EPSILON = 0.0001
 
+/**
+ * Say rows that represent a provider request charged against the auto-approval
+ * request budget: the request loop's own start row plus the idle-condense
+ * summary rows (a background summary is a real request, and a failed one
+ * already spent its call).
+ */
+const BUDGETED_REQUEST_SAYS: ReadonlySet<ClineSay> = new Set([
+	"api_req_started",
+	"condense_context",
+	"condense_context_error",
+])
+
 export class AutoApprovalHandler {
 	private lastResetMessageIndex: number = 0
 	private consecutiveAutoApprovedRequestsCount: number = 0
 	private consecutiveAutoApprovedCost: number = 0
 
 	/**
-	 * Number of API requests since the last reset, including the request being
-	 * checked. The single source of the counting for both the interactive
-	 * limit checks and the read-only `wouldExceedLimits` probe.
+	 * Number of provider requests since the last reset, including the request
+	 * being checked. Counts the request-loop rows (`api_req_started`) plus the
+	 * idle-condense summary rows (`condense_context` / `condense_context_error`):
+	 * an idle summary is a real provider request, so it must spend the same
+	 * budget a foreground request does. The single source of the counting for
+	 * both the interactive limit checks and the read-only `wouldExceedLimits`
+	 * probe, so a background summary can never slip past the cap while the
+	 * foreground check would have stopped.
 	 */
 	private requestCountAfterReset(messages: ClineMessage[]): number {
 		return (
 			messages
 				.slice(this.lastResetMessageIndex)
-				.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1
+				.filter((msg) => msg.type === "say" && BUDGETED_REQUEST_SAYS.has(msg.say as ClineSay)).length + 1
 		)
 	}
 

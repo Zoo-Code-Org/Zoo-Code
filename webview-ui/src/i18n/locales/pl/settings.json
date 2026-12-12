@@ -781,12 +781,12 @@
 		},
 		"idleCondensing": {
 			"name": "Kondensacja podczas bezczynności",
-			"description": "Automatycznie kondensuje kontekst, gdy przekracza określony procent podczas bezczynności zadania.",
+			"description": "Automatycznie kondensuje kontekst, gdy osiągnie lub przekroczy określony procent podczas bezczynności zadania.",
 			"thresholdDescription": "Próg kondensacji kontekstu podczas bezczynności zadania.",
 			"thresholdProfileDescription": "Niestandardowy próg bezczynności tylko dla tego profilu (zastępuje domyślny globalny, ograniczony do progu kondensacji profilu)",
 			"idleTime": {
 				"label": "Czas bezczynności",
-				"seconds": "sekund",
+				"seconds": "s",
 				"description": "Jak długo model musi pozostawać bezczynny."
 			},
 			"useGlobal": "Użyj ustawień globalnych"
