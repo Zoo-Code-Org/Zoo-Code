@@ -183,6 +183,59 @@ describe("useMcpToolTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("invalid JSON argument"))
 			expect(mockPushToolResult).toHaveBeenCalledWith("Tool error: Invalid args for test_server:test_tool")
 		})
+
+		it("should reject a null arguments sentinel with the invalid-argument error (#2653 review 4729342947)", async () => {
+			// The null arguments value is the point of the test, so the
+			// block is typed as the exact tool use and the null sent through
+			// an explicit double cast instead of a widening any.
+			const block = {
+				type: "tool_use",
+				name: "use_mcp_tool",
+				params: {
+					server_name: "test_server",
+					tool_name: "test_tool",
+					arguments: null,
+				},
+				nativeArgs: {
+					server_name: "test_server",
+					tool_name: "test_tool",
+					// The strict wire schema advertises null for an omitted
+					// arguments object; this tool validates the null itself.
+					arguments: null,
+				},
+				partial: false,
+			} as unknown as ToolUse<"use_mcp_tool">
+
+			const mockServers = [
+				{
+					name: "test_server",
+					tools: [{ name: "test_tool", description: "Test Tool" }],
+				},
+			]
+
+			mockProviderRef.deref.mockReturnValue({
+				getMcpHub: () => ({
+					getAllServers: vi.fn().mockReturnValue(mockServers),
+					callTool: vi.fn(),
+				}),
+				postMessageToWebview: vi.fn(),
+			})
+
+			await useMcpToolTool.handle(mockTask as Task, block, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "test-tool-call-id",
+			})
+
+			// The null reaches the tool's own validation and reports the
+			// invalid-argument error; approval is never requested.
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
+			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("invalid JSON argument"))
+			expect(mockPushToolResult).toHaveBeenCalledWith("Tool error: Invalid args for test_server:test_tool")
+			expect(mockAskApproval).not.toHaveBeenCalled()
+		})
 	})
 
 	describe("partial requests", () => {
