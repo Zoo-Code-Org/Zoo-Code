@@ -2117,6 +2117,13 @@ export const webviewMessageHandler = async (
 		}
 		case "readFileContent": {
 			const relPath = message.text || ""
+			if (message.taskId !== undefined && provider.getCurrentTask()?.taskId !== message.taskId) {
+				await provider.postMessageToWebview({
+					type: "fileContent",
+					fileContent: { path: relPath, content: null, error: "Task is no longer current" },
+				})
+				break
+			}
 			if (!relPath) {
 				await provider.postMessageToWebview({
 					type: "fileContent",

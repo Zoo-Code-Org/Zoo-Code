@@ -954,11 +954,6 @@
 			"count": 13
 		}
 	},
-	"core/webview/__tests__/webviewMessageHandler.readFileContent.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"core/webview/__tests__/webviewMessageHandler.routerModels.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 56
