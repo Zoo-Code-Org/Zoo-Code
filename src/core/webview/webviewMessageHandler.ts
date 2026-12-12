@@ -784,7 +784,13 @@ export const webviewMessageHandler = async (
 				})
 				provider
 					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+					?.handleWebviewAskResponse(
+						message.askResponse!,
+						resolved.text,
+						resolved.images,
+						segments,
+						message.askTs,
+					)
 			}
 			break
 

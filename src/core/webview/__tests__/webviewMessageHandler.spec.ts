@@ -1001,12 +1001,15 @@ describe("webviewMessageHandler - image mentions", () => {
 		})
 
 		expect(vi.mocked(resolveImageMentions)).toHaveBeenCalled()
-		// Omitted segments fail closed, so the text is all generated.
+		// Omitted segments fail closed, so the text is all generated. The
+		// message carries no askTs, so the response lands unnamed (issue 998
+		// review, human round 1: the fifth argument is the named row ts).
 		expect(mockHandleWebviewAskResponse).toHaveBeenCalledWith(
 			"messageResponse",
 			"See @/img.png",
 			["data:image/png;base64,from-mention"],
 			[{ text: "See @/img.png", source: "generated" }],
+			undefined,
 		)
 	})
 })
