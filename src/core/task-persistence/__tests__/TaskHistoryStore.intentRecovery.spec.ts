@@ -173,7 +173,11 @@ describe("TaskHistoryStore delegation repair intent recovery", () => {
 	})
 
 	it("recovers and consumes a valid orphaned intent before treating it as absent", async () => {
-		const child = makeItem({ id: "orphan-child", status: "active", parentTaskId: "orphan-parent" })
+		// The child starts at the intent target, so ordinary reconciliation
+		// leaves the delegated parent unchanged: only replay can activate
+		// the parent. An active child would let reconciliation mask a
+		// recovered intent that is read but never applied (PR #2916).
+		const child = makeItem({ id: "orphan-child", status: "interrupted", parentTaskId: "orphan-parent" })
 		const parent = makeItem({
 			id: "orphan-parent",
 			status: "delegated",
@@ -355,5 +359,153 @@ describe("TaskHistoryStore delegation repair intent recovery", () => {
 		expect(await pathExists(intentPath)).toBe(false)
 		expect(await leftoverBackups()).toStrictEqual([])
 		secondStore.dispose()
+	})
+
+	it("preserves a peer intent that lands during a malformed-intent quarantine (PR #2916)", async () => {
+		// The startup read observes malformed intent X. Before quarantine,
+		// a peer commits valid intent Y at the canonical path. Quarantine
+		// must recheck under the lock and preserve Y instead of deleting
+		// or moving the differing intent. The backup beside Y also stays.
+		const peerChild = makeItem({ id: "peer-child", status: "interrupted", parentTaskId: "peer-parent" })
+		const peerParent = makeItem({
+			id: "peer-parent",
+			status: "delegated",
+			awaitingChildId: peerChild.id,
+			delegatedToId: peerChild.id,
+		})
+		await seedItems([peerParent, peerChild])
+		const malformedRaw = JSON.stringify({ malformed: true })
+		await fs.writeFile(intentPath, JSON.stringify(makeRepairIntent(peerParent, peerChild)))
+		await fs.writeFile(backupPath("peer"), JSON.stringify(makeRepairIntent(peerParent, peerChild)))
+
+		const store = registerStore(new TaskHistoryStore(tmpDir))
+		type ReadInternals = {
+			readDelegationRepairIntent: () => Promise<unknown>
+		}
+		type QuarantineInternals = {
+			quarantineDelegationRepairIntent: (
+				intent: ReturnType<typeof makeRepairIntent> | null,
+				reason: string,
+				observedRaw?: string | null,
+			) => Promise<void>
+		}
+		await (store as unknown as QuarantineInternals).quarantineDelegationRepairIntent(
+			null,
+			"malformed JSON",
+			malformedRaw,
+		)
+
+		// The differing peer intent and its backup stay untouched.
+		expect(await pathExists(intentPath)).toBe(true)
+		expect(await leftoverBackups()).toHaveLength(1)
+		const entries = await fs.readdir(tasksDir)
+		expect(entries.filter((entry) => entry.includes(".quarantine-"))).toStrictEqual([])
+		// The preserved peer intent still reads back as a valid intent.
+		const recovered = await (store as unknown as ReadInternals).readDelegationRepairIntent()
+		expect(recovered).toMatchObject({ parentTaskId: "peer-parent", childTaskId: "peer-child" })
+	})
+
+	it("keeps the canonical intent when a live lock blocks backup cleanup (PR #2916)", async () => {
+		// A live writer holds a fresh lock. Quarantine cannot take the
+		// lock, so it retains the canonical malformed intent and the
+		// backup for a later retry instead of stranding the backup.
+		const child = makeItem({ id: "blocked-child", status: "completed" })
+		const parent = makeItem({
+			id: "blocked-parent",
+			status: "delegated",
+			awaitingChildId: child.id,
+			delegatedToId: child.id,
+		})
+		await seedItems([parent, child])
+		await fs.writeFile(intentPath, JSON.stringify({ malformed: true }))
+		await fs.writeFile(backupPath("blocked"), JSON.stringify(makeRepairIntent(parent, child)))
+		await fs.mkdir(`${intentPath}.lock`, { recursive: true })
+
+		const store = registerStore(new TaskHistoryStore(tmpDir))
+		type QuarantineInternals = {
+			quarantineDelegationRepairIntent: (
+				intent: ReturnType<typeof makeRepairIntent> | null,
+				reason: string,
+			) => Promise<void>
+		}
+		await (store as unknown as QuarantineInternals).quarantineDelegationRepairIntent(null, "malformed JSON")
+
+		expect(await pathExists(intentPath)).toBe(true)
+		expect(await leftoverBackups()).toHaveLength(1)
+		const entries = await fs.readdir(tasksDir)
+		expect(entries.filter((entry) => entry.includes(".quarantine-"))).toStrictEqual([])
+	})
+
+	it("preserves a peer intent beside a restored malformed backup (PR #2916)", async () => {
+		// Startup restores a malformed backup to the canonical path. The
+		// parsed raw bytes are the observation for the recheck, so a
+		// differing peer intent at the canonical path survives with its
+		// backup. The null-observation shortcut must not settle it.
+		const peerChild = makeItem({
+			id: "restore-peer-child",
+			status: "interrupted",
+			parentTaskId: "restore-peer-parent",
+		})
+		const peerParent = makeItem({
+			id: "restore-peer-parent",
+			status: "delegated",
+			awaitingChildId: peerChild.id,
+			delegatedToId: peerChild.id,
+		})
+		await seedItems([peerParent, peerChild])
+		const malformedRaw = JSON.stringify({ malformed: true })
+		await fs.writeFile(intentPath, JSON.stringify(makeRepairIntent(peerParent, peerChild)))
+		await fs.writeFile(backupPath("peer"), JSON.stringify(makeRepairIntent(peerParent, peerChild)))
+
+		const store = registerStore(new TaskHistoryStore(tmpDir))
+		type QuarantineInternals = {
+			quarantineDelegationRepairIntent: (
+				intent: ReturnType<typeof makeRepairIntent> | null,
+				reason: string,
+				observedRaw?: string | null,
+			) => Promise<void>
+		}
+		await (store as unknown as QuarantineInternals).quarantineDelegationRepairIntent(
+			null,
+			"malformed JSON",
+			malformedRaw,
+		)
+
+		expect(await pathExists(intentPath)).toBe(true)
+		expect(await leftoverBackups()).toHaveLength(1)
+		const entries = await fs.readdir(tasksDir)
+		expect(entries.filter((entry) => entry.includes(".quarantine-"))).toStrictEqual([])
+	})
+
+	it("defers a live writer lock without a long wait in quarantine (PR #2916)", async () => {
+		// The immediate startup policy fails at once on a live lock. The
+		// retry policy waits about 2.5 seconds under the store mutex.
+		// A bound well under the stale-lock threshold proves the defer.
+		const child = makeItem({ id: "latency-child", status: "completed" })
+		const parent = makeItem({
+			id: "latency-parent",
+			status: "delegated",
+			awaitingChildId: child.id,
+			delegatedToId: child.id,
+		})
+		await seedItems([parent, child])
+		await fs.writeFile(intentPath, JSON.stringify({ malformed: true }))
+		await fs.writeFile(backupPath("latency"), JSON.stringify(makeRepairIntent(parent, child)))
+		await fs.mkdir(`${intentPath}.lock`, { recursive: true })
+
+		const store = registerStore(new TaskHistoryStore(tmpDir))
+		type QuarantineInternals = {
+			quarantineDelegationRepairIntent: (
+				intent: ReturnType<typeof makeRepairIntent> | null,
+				reason: string,
+			) => Promise<void>
+		}
+		const startedAt = Date.now()
+		await (store as unknown as QuarantineInternals).quarantineDelegationRepairIntent(null, "malformed JSON")
+		const elapsedMs = Date.now() - startedAt
+
+		expect(elapsedMs).toBeLessThan(1500)
+		expect(await pathExists(intentPath)).toBe(true)
+		expect(await leftoverBackups()).toHaveLength(1)
 	})
 })
