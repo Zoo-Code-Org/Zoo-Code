@@ -77,6 +77,7 @@ async function collectResponse(
 ) {
 	const scope = NativeToolCallParser.createScope()
 	const calls = new Map<string, { name: string; args: string }>()
+	const thinking: { type: "thinking"; thinking: string; signature: string }[] = []
 	let text = ""
 	let truncated = false
 	const truncation = "\n[Output truncated]"
@@ -85,6 +86,10 @@ async function collectResponse(
 		switch (chunk.type) {
 			case "error":
 				throw modelError(new Error(chunk.error + " " + chunk.message))
+			case "thinking_complete":
+				if (chunk.thinking !== undefined && chunk.signature)
+					thinking.push({ type: "thinking", thinking: chunk.thinking, signature: chunk.signature })
+				break
 			case "usage":
 				onUsage(chunk)
 				break
@@ -132,7 +137,7 @@ async function collectResponse(
 		}
 		throw new RetryableResponse("The model returned incomplete tool arguments.")
 	})
-	return { text, tools }
+	return { text, tools, thinking }
 }
 
 export async function runAgent(options: Options) {
@@ -240,7 +245,7 @@ export async function runAgent(options: Options) {
 		}
 		const assistant: Message = {
 			role: "assistant",
-			content: text ? [{ type: "text", text }, ...requests] : requests,
+			content: [...response.thinking, ...(text ? [{ type: "text" as const, text }] : []), ...requests],
 		}
 		messages.push(options.prepareAssistant?.(assistant) ?? assistant, { role: "user", content: results })
 	}

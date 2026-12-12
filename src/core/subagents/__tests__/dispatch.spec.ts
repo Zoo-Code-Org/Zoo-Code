@@ -106,6 +106,26 @@ describe("subagent tool dispatch", () => {
 		expect(subagents.status(task)[0].tokens).toBe(16)
 	})
 
+	it("keeps signed Anthropic thinking only in the worker tool continuation", async () => {
+		const { task, createMessage, start, policy, approval } = setup(providerIdentifiers.anthropic)
+		createMessage
+			.mockReturnValueOnce(
+				asyncStreamFrom([
+					{ type: "reasoning", text: "display only" },
+					{ type: "thinking_complete", thinking: "exact text", signature: "signed" },
+					{ type: "tool_call", id: "read", name: "read_file", arguments: '{"path":"private"}' },
+				]),
+			)
+			.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
+		const id = await start()
+		await dispatchSubagent(task, "wait_agent", { ids: [id] }, "wait", policy)
+		expect(createMessage.mock.calls[1][1][1].content).toEqual([
+			{ type: "thinking", thinking: "exact text", signature: "signed" },
+			expect.objectContaining({ type: "tool_use", id: "read" }),
+		])
+		expect(JSON.stringify(approval)).not.toMatch(/signed|exact text|display only/)
+	})
+
 	it("passes the Gemini signature to the next request only", async () => {
 		const { task, createMessage, start, policy, approval } = setup(providerIdentifiers.gemini)
 		build.mockReturnValueOnce({ createMessage, getThoughtSignature: () => "signature" })

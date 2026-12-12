@@ -80,6 +80,17 @@ describe("RooIgnoreController", () => {
 		controller = new RooIgnoreController(TEST_CWD)
 	})
 
+	it("denies worker access on ignore errors and keeps the original caller fallback", async () => {
+		mockFileExists.mockResolvedValue(true)
+		mockReadFile.mockResolvedValue("secret")
+		await controller.initialize()
+		vi.spyOn(controller["ignoreInstance"], "ignores").mockImplementation(() => {
+			throw new Error("invalid path")
+		})
+		expect(controller.validateAccess("file", TEST_CWD)).toBe(false)
+		expect(controller.validateAccess("file")).toBe(true)
+	})
+
 	it("matches rooted rules against the resolved worker workspace", async () => {
 		mockFileExists.mockResolvedValue(true)
 		mockReadFile.mockResolvedValue("/config/secrets.json")

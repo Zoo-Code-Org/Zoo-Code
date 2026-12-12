@@ -27,6 +27,7 @@ import { initializeNetworkProxy } from "./utils/networkProxy"
 import { Package } from "./shared/package"
 import { formatLanguage } from "./shared/language"
 import { ContextProxy } from "./core/config/ContextProxy"
+import { subagents } from "./core/subagents/manager"
 import { setPersistenceTraceSink, tracePersistenceEvent } from "./core/task-persistence/persistenceTrace"
 import { ClineProvider } from "./core/webview/ClineProvider"
 import { registerCopilotModelBroadcast } from "./services/language-models/copilotModelBroadcast"
@@ -471,6 +472,8 @@ export async function deactivate() {
 		}
 	}
 
+	subagents.dispose()
+	await subagents.flushResults()
 	await McpServerManager.cleanup(extensionContext)
 
 	if (TelemetryService.hasInstance()) {

@@ -2,6 +2,23 @@ import { NativeToolCallParser, type ToolCallStreamEvent } from "../NativeToolCal
 
 describe("NativeToolCallParser", () => {
 	describe("parseToolCall", () => {
+		it.each([
+			["spawn_agent", { message: "Review the tests" }],
+			["get_agent_status", { ids: ["a"] }],
+			["wait_agent", { ids: ["a"], mode: "all" }],
+			["stop_agent", { id: "a" }],
+		] as const)("preserves %s arguments", (name, args) => {
+			const error = vi.spyOn(console, "error")
+			try {
+				expect(
+					NativeToolCallParser.parseToolCall({ id: "call", name, arguments: JSON.stringify(args) }),
+				).toMatchObject({ name, nativeArgs: args })
+				expect(error).not.toHaveBeenCalled()
+			} finally {
+				error.mockRestore()
+			}
+		})
+
 		describe("read_file tool", () => {
 			it("should parse minimal single-file read_file args", () => {
 				const toolCall = {

@@ -116,6 +116,29 @@ describe("finished subagents", () => {
 		}
 	})
 
+	it.each(["release", "dispose"] as const)("waits for cancelled results after %s", async (action) => {
+		const manager = new SubagentManager()
+		let finish!: () => void
+		const write = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const owner = { taskId: "parent", persistSubagentResult: vi.fn(() => write) }
+		manager.configure(true, 1)
+		manager.spawn(owner, "a", "Review", async () => "late", approval())
+		manager.spawn(owner, "b", "Check", async () => "queued", approval())
+		if (action === "release") manager.release(owner)
+		else manager.dispose()
+		expect(owner.persistSubagentResult).toHaveBeenCalledTimes(2)
+		const drained = vi.fn()
+		const cleanup = manager.flushResults(action === "release" ? owner : undefined).then(drained)
+		await manager.flushResults({ taskId: "other" })
+		expect(drained).not.toHaveBeenCalled()
+		finish()
+		await cleanup
+		expect(drained).toHaveBeenCalledOnce()
+		expect(manager["pendingWrites"].size).toBe(0)
+	})
+
 	it("records queued and running cancellations before the parent saves and releases", async () => {
 		const owner = { taskId: "parent" }
 		const manager = new SubagentManager()

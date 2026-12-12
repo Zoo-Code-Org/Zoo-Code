@@ -69,12 +69,22 @@ export async function inspectWorkspace(
 	let incomplete = false
 	const notice = "\n[Scan incomplete. Some file content exceeds the read limit.]"
 	const read = async (file: string) => {
-		if (!(await fs.stat(file)).isFile()) return ""
+		const expected = await fs.lstat(file, { bigint: true })
+		if (!expected.isFile()) return ""
 		const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
 		try {
 			signal.throwIfAborted()
-			const stat = await handle.stat()
-			if (!(await check(file)) || !stat.isFile()) throw new Error("Access denied.")
+			// A parent directory can be replaced during open and restored before check().
+			// Match the descriptor to the approved file on both sides of the open.
+			const stat = await handle.stat({ bigint: true })
+			const current = await fs.lstat(file, { bigint: true })
+			if (
+				!stat.isFile() ||
+				stat.ino === 0n ||
+				[expected, current].some((entry) => entry.dev !== stat.dev || entry.ino !== stat.ino) ||
+				!(await check(file))
+			)
+				throw new Error("Access denied.")
 			const buffer = Buffer.alloc(256 * 1024)
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
 			if (bytesRead < stat.size) incomplete = true
@@ -92,6 +102,7 @@ export async function inspectWorkspace(
 	if (operation === "search_files" && !query) throw new Error("Supply a search query.")
 	const directories = [target]
 	let output = ""
+	const limited = () => output.slice(0, 7800) + "\n[Limit reached. Narrow the path.]"
 	let remaining = 500
 	while (directories.length) {
 		const directory = directories.shift()!
@@ -99,8 +110,7 @@ export async function inspectWorkspace(
 			if (!(await check(directory))) continue
 			for await (const entry of await fs.opendir(directory)) {
 				signal.throwIfAborted()
-				if (--remaining < 0 || output.length >= 7800)
-					return output.slice(0, 7800) + "\n[Limit reached. Narrow the path.]"
+				if (--remaining < 0 || output.length >= 7800) return limited()
 				if (entry.isSymbolicLink()) continue
 				const absolute = path.join(directory, entry.name)
 				try {
@@ -111,9 +121,10 @@ export async function inspectWorkspace(
 						if (entry.name !== "node_modules") directories.push(absolute)
 					} else if (entry.isFile() && query) {
 						const lines = (await read(absolute)).split("\n")
-						for (let i = 0; i < lines.length && output.length < 7800; i++) {
+						for (let i = 0; i < lines.length; i++) {
 							if (lines[i].includes(query))
 								output += relative + ":" + (i + 1) + ":" + lines[i].slice(0, 300) + "\n"
+							if (output.length >= 7800) return limited()
 						}
 					}
 				} catch (error) {

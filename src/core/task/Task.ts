@@ -3885,6 +3885,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		await pendingCleanup
 		await this.diffReversionPromise
+		await subagents.flushResults(this)
 	}
 
 	// Subtasks

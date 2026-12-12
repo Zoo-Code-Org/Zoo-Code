@@ -207,8 +207,20 @@ vi.mock("@/components/ui", () => ({
 			data-testid={dataTestId}
 		/>
 	),
-	Button: ({ children, onClick, variant, className, "data-testid": dataTestId }: any) => (
-		<button onClick={onClick} data-variant={variant} className={className} data-testid={dataTestId}>
+	Button: ({
+		children,
+		onClick,
+		variant,
+		className,
+		disabled,
+		"data-testid": dataTestId,
+	}: React.ComponentProps<"button"> & { variant?: string; "data-testid"?: string }) => (
+		<button
+			disabled={disabled}
+			onClick={onClick}
+			data-variant={variant}
+			className={className}
+			data-testid={dataTestId}>
 			{children}
 		</button>
 	),
@@ -1233,6 +1245,7 @@ describe("SettingsView - Experimental Settings", () => {
 			.mocked(vscode.postMessage)
 			.mock.calls.find(([message]) => message.type === "updateSettings")?.[0]
 		expect(request?.requestId).toBeTruthy()
+		expect(save).toBeDisabled()
 		fireEvent(
 			window,
 			new MessageEvent("message", {

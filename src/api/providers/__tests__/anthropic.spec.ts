@@ -84,6 +84,19 @@ describe("AnthropicHandler", () => {
 	let handler: AnthropicHandler
 	let mockOptions: ApiHandlerOptions
 
+	it("keeps exact signed thinking separate from display separators", async () => {
+		mockCreate.mockResolvedValueOnce(
+			asyncStreamFrom([
+				{ type: "content_block_start", index: 1, content_block: { type: "thinking", thinking: "first " } },
+				{ type: "content_block_delta", index: 1, delta: { type: "thinking_delta", thinking: "second" } },
+				{ type: "content_block_delta", index: 1, delta: { type: "signature_delta", signature: "sig" } },
+				{ type: "content_block_stop", index: 1 },
+			]),
+		)
+		const chunks = await collectStream(handler.createMessage("system", [{ role: "user", content: "test" }]))
+		expect(chunks).toContainEqual({ type: "thinking_complete", thinking: "first second", signature: "sig" })
+	})
+
 	beforeEach(() => {
 		mockOptions = {
 			apiKey: "test-api-key",

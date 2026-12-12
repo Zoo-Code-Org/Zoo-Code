@@ -38,6 +38,7 @@ export function nextAgentState(state: State, event: "start" | "stop" | "success"
 }
 
 export class SubagentManager {
+	private pendingWrites = new Map<Promise<void>, Owner>()
 	private runs = new Map<string, Run>()
 	// History is display-only. It cannot hold a worker slot or keep a closed task alive.
 	private history = new WeakMap<Owner, Map<string, FinishedSubagent>>()
@@ -109,12 +110,14 @@ export class SubagentManager {
 						console.error("Failed to persist a subagent result for task", owner.taskId)
 					})
 					.finally(() => {
+						this.pendingWrites.delete(saving)
 						if (run.saving === saving) {
 							delete run.saving
 							this.notify()
 						}
 					})
 				run.saving = saving
+				this.pendingWrites.set(saving, owner)
 			}
 		}
 		const history = this.history.get(owner) ?? new Map<string, FinishedSubagent>()
@@ -261,6 +264,13 @@ export class SubagentManager {
 				})
 			})
 		return { timedOut: !settled(), agents: runs.map((run) => ({ ...run.snapshot })) }
+	}
+
+	// release() removes runs synchronously. Keep their writes until task or host cleanup can await them.
+	async flushResults(owner?: Owner) {
+		await Promise.all(
+			[...this.pendingWrites].filter(([, task]) => !owner || task === owner).map(([write]) => write),
+		)
 	}
 
 	dispose() {

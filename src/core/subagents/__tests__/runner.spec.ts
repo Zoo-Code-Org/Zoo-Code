@@ -5,9 +5,6 @@ import { asyncStreamFrom } from "../../../test-utils/stream"
 import type { ApiStreamChunk } from "../../../api/transform/stream"
 import { runAgent } from "../runner"
 import { inspectWorkspace } from "../workspace"
-import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
-import { validateToolUse } from "../../tools/validateToolUse"
-import { subagentTools } from "../../../shared/tools"
 
 function options(chunks: ApiStreamChunk[]) {
 	const controller = new AbortController()
@@ -32,22 +29,6 @@ function options(chunks: ApiStreamChunk[]) {
 }
 
 describe("subagent research", () => {
-	it.each(subagentTools)("gates %s at execution and parses native arguments", (name) => {
-		const disabled: Record<string, boolean>[] = [{}, { subagents: false }, { subagents: false, customTools: true }]
-		for (const flags of disabled) {
-			expect(() => validateToolUse(name, "code", [], {}, undefined, flags)).toThrow()
-		}
-		expect(() =>
-			validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true, customTools: true }),
-		).toThrow()
-		expect(() => validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true })).toThrow()
-		expect(() => validateToolUse(name, "code", [], {}, undefined, { subagents: true })).not.toThrow()
-		expect(() => validateToolUse(name, "code", [], { [name]: false }, undefined, { subagents: true })).toThrow()
-		expect(NativeToolCallParser.parseToolCall({ id: "a", name, arguments: '{"message":"test"}' })).toMatchObject({
-			name,
-			nativeArgs: { message: "test" },
-		})
-	})
 	it.each([408, 429, 503, 401, 403])("handles HTTP %i without replaying a partial tool", async (status) => {
 		const request = options([])
 		request.api.createMessage
@@ -120,6 +101,52 @@ describe("subagent research", () => {
 		])
 		await expect(runAgent(request)).rejects.toThrow("Invalid tool stream")
 		expect(request.inspect).not.toHaveBeenCalled()
+	})
+
+	it.each(["read_file", "search_files"] as const)(
+		"rejects a swapped file descriptor during %s",
+		async (operation) => {
+			const base = await fs.mkdtemp(path.join(os.tmpdir(), "agent-"))
+			const root = path.join(base, "root")
+			try {
+				await fs.mkdir(root)
+				await fs.writeFile(path.join(root, "file"), "safe")
+				const outside = path.join(base, "outside")
+				await fs.writeFile(outside, "secret")
+				const open = fs.open
+				// Simulate a parent link swapped only during open. Path checks still see the approved file.
+				const spy = vi.spyOn(fs, "open").mockImplementationOnce(() => open(outside, "r"))
+				try {
+					const input = operation === "read_file" ? { path: "file" } : { path: ".", query: "secret" }
+					await expect(
+						inspectWorkspace(root, operation, input, () => true, new AbortController().signal),
+					).rejects.toThrow("Access denied")
+					expect(spy).toHaveBeenCalledOnce()
+				} finally {
+					spy.mockRestore()
+				}
+			} finally {
+				await fs.rm(base, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it("reports the output limit within the final matching file", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "agent-"))
+		try {
+			await fs.writeFile(path.join(root, "matches"), ("needle" + "x".repeat(290) + "\n").repeat(200))
+			expect(
+				await inspectWorkspace(
+					root,
+					"search_files",
+					{ path: ".", query: "needle" },
+					() => true,
+					new AbortController().signal,
+				),
+			).toContain("[Limit reached.")
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
 	})
 
 	it("retains other results when an entry disappears during inspection", async () => {
