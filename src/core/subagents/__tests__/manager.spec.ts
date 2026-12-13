@@ -8,6 +8,39 @@ function setup(limit = 2) {
 }
 
 describe("SubagentManager", () => {
+	it("bounds shutdown without cancelling a delayed write or reopening the manager", async () => {
+		vi.useFakeTimers()
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+		let finish!: () => void
+		const write = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		try {
+			const manager = setup()
+			const task = { ...owner, persistSubagentResult: () => write }
+			manager.spawn(task, "a", "first", async () => "late", { type: "ask", ask: "tool", ts: 1 })
+			const closed = vi.fn()
+			const shutdown = manager.shutdown().then(closed)
+			await vi.advanceTimersByTimeAsync(1999)
+			expect(closed).not.toHaveBeenCalled()
+			await vi.advanceTimersByTimeAsync(1)
+			await shutdown
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining("pending"), 1)
+			expect(manager["pendingWrites"].size).toBe(1)
+			manager.dispose()
+			manager.configure(true)
+			expect(() => manager.spawn(task, "b", "second", async () => "blocked")).toThrow("shutting down")
+			finish()
+			await manager.flushResults()
+			expect(manager["pendingWrites"].size).toBe(0)
+			expect(vi.getTimerCount()).toBe(0)
+		} finally {
+			finish()
+			warn.mockRestore()
+			vi.useRealTimers()
+		}
+	})
+
 	it("retains partial output and reports failures separately", async () => {
 		const manager = setup()
 		const id = manager.spawn(owner, "a", "first", async (_, report) => {

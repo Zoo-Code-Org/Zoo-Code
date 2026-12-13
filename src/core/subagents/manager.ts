@@ -45,9 +45,11 @@ export class SubagentManager {
 	private listeners = new Set<() => void>()
 	private limit = DEFAULT_SUBAGENT_CONCURRENCY
 	private enabled = false
+	private disposed = false
 	private active = 0
 
 	configure(enabled: boolean, limit?: number) {
+		if (this.disposed) return
 		this.limit = subagentConcurrencySchema.catch(DEFAULT_SUBAGENT_CONCURRENCY).parse(limit)
 		this.enabled = enabled
 		if (!enabled) for (const run of this.runs.values()) this.cancel(run, "disabled")
@@ -126,6 +128,7 @@ export class SubagentManager {
 	}
 
 	spawn(owner: Owner, callId: string, title: string, worker: SubagentWorker, approval?: ClineMessage) {
+		if (this.disposed) throw new Error("Subagents are shutting down.")
 		if (!this.enabled) throw new Error("Subagents are disabled.")
 		const duplicate = Array.from(this.runs.values()).find((run) => run.owner === owner && run.callId === callId)
 		if (duplicate) return duplicate.snapshot.id
@@ -273,8 +276,33 @@ export class SubagentManager {
 		)
 	}
 
+	// Do not let a stalled disk write block cleanup of other extension resources.
+	// The timeout only stops waiting. It does not cancel the underlying writes.
+	async shutdown() {
+		this.dispose()
+		if (!this.pendingWrites.size) return
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			await Promise.race([
+				this.flushResults(),
+				new Promise<void>((resolve) => {
+					timer = setTimeout(() => {
+						console.warn("Subagent result writes still pending at shutdown:", this.pendingWrites.size)
+						resolve()
+					}, 2000)
+				}),
+			])
+		} finally {
+			clearTimeout(timer)
+		}
+	}
+
 	dispose() {
-		this.configure(false)
+		if (this.disposed) return
+		// Reject new work before firing abort handlers or notifying listeners.
+		this.disposed = true
+		this.enabled = false
+		for (const run of this.runs.values()) this.cancel(run, "disabled")
 		this.runs.clear()
 		this.notify()
 		this.listeners.clear()

@@ -1264,6 +1264,11 @@ describe("extension.ts", () => {
 					}),
 				)
 				expect(stopped).not.toHaveBeenCalled()
+				// A start approval can arrive after deactivation begins, while the previous result is saving.
+				const late = vi.fn(async () => "late")
+				subagents.configure(true, 1)
+				expect(() => subagents.spawn(owner, "late", "Late approval", late)).toThrow("shutting down")
+				expect(late).not.toHaveBeenCalled()
 			} finally {
 				complete()
 				await shutdown

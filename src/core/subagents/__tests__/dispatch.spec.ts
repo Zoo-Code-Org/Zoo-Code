@@ -1,3 +1,4 @@
+import { onTestFinished } from "vitest"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -41,6 +42,7 @@ function setup(apiProvider: string = providerIdentifiers.openai) {
 		combineMessages: () => [],
 		rooIgnoreController: { getInstructions: () => "", validateAccess: (path: string) => !path.endsWith("private") },
 	} as unknown as Task
+	onTestFinished(() => subagents.release(task))
 	const policy = { experiments: { subagents: true } }
 	const approval: ClineMessage = { type: "ask", ask: "tool", ts: 1 }
 	const start = async (callId = "start") => {
@@ -59,7 +61,6 @@ function setup(apiProvider: string = providerIdentifiers.openai) {
 }
 
 afterEach(() => {
-	subagents.dispose()
 	vi.clearAllMocks()
 })
 

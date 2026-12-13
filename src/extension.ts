@@ -472,8 +472,7 @@ export async function deactivate() {
 		}
 	}
 
-	subagents.dispose()
-	await subagents.flushResults()
+	await subagents.shutdown()
 	await McpServerManager.cleanup(extensionContext)
 
 	if (TelemetryService.hasInstance()) {

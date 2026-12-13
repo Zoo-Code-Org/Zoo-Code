@@ -149,6 +149,9 @@ export async function runAgent(options: Options) {
 		(allowed.length
 			? ""
 			: "\nWorkspace reads are unavailable. Use the supplied context and explain this limitation.")
+	const summaryInstruction =
+		"This is the last request. Summarize your findings now. Explain any remaining gaps. Do not call more tools."
+	let hasSignedThinking = false
 	let tokens = 0
 	let retries = 0
 	for (let request = 1; request <= SUBAGENT_REQUEST_LIMIT; request++) {
@@ -156,23 +159,23 @@ export async function runAgent(options: Options) {
 		reserve()
 		const summary = request === SUBAGENT_REQUEST_LIMIT
 		report({ request, phase: summary ? "summary" : "request" })
+		// Signed thinking is bound to the original system prompt and tool definitions.
+		const signedSummary = summary && hasSignedThinking
+		if (signedSummary) messages.push({ role: "user", content: summaryInstruction })
 		const open = () =>
-			api.createMessage(
-				summary
-					? prompt +
-							"\nThis is the last request. Summarize your findings now. Explain any remaining gaps. Do not call more tools."
-					: prompt,
-				messages,
-				{
-					taskId: id,
-					abortSignal: signal,
-					...(!summary && allowed.length
-						? { tools: workspaceTools(allowed), tool_choice: "auto" as const, parallelToolCalls: false }
-						: {}),
-					store: false,
-					suppressPreviousResponseId: true,
-				},
-			)
+			api.createMessage(summary && !signedSummary ? prompt + "\n" + summaryInstruction : prompt, messages, {
+				taskId: id,
+				abortSignal: signal,
+				...((!summary || signedSummary) && allowed.length
+					? {
+							tools: workspaceTools(allowed),
+							tool_choice: summary ? ("none" as const) : ("auto" as const),
+							parallelToolCalls: false,
+						}
+					: {}),
+				store: false,
+				suppressPreviousResponseId: true,
+			})
 
 		// Do not append partial messages or perform file operations until the entire turn validates.
 		let response
@@ -243,6 +246,7 @@ export async function runAgent(options: Options) {
 				is_error: failed,
 			})
 		}
+		if (response.thinking.length) hasSignedThinking = true
 		const assistant: Message = {
 			role: "assistant",
 			content: [...response.thinking, ...(text ? [{ type: "text" as const, text }] : []), ...requests],

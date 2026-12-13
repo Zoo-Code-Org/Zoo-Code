@@ -11,7 +11,9 @@ Otherwise, workers can analyze the supplied context only. The parent can continu
 Use **Zoo Code: Show Subagents** or the chat button to open the monitor.
 Closing the monitor keeps runs active. Ending the parent releases the workers.
 Each worker saves its result with the start approval when it finishes or stops.
-Task disposal and extension shutdown wait for pending result writes.
+Task disposal waits for pending result writes. Extension shutdown blocks new runs immediately.
+It waits up to two seconds for pending writes before it continues with other cleanup.
+If the host exits before a write finishes, the last result can be missing.
 Reopen the task and select **Finished** to see the saved results.
 If you rewind past a start approval, a late write cannot restore the deleted entry.
 For older tasks, the monitor can recover results from saved tool responses.

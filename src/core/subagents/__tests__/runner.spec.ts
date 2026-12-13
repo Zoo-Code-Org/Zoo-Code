@@ -95,6 +95,31 @@ describe("subagent research", () => {
 		expect(request.inspect).toHaveBeenCalledTimes(11)
 	})
 
+	it("keeps the signed request prefix and disables tools on the final summary", async () => {
+		const request = options([])
+		request.api.createMessage
+			.mockReset()
+			.mockImplementation((_prompt: string, _messages: unknown, metadata: { tool_choice?: string }) =>
+				metadata.tool_choice === "none"
+					? asyncStreamFrom([{ type: "text", text: "summary" }])
+					: asyncStreamFrom([
+							{ type: "thinking_complete", thinking: "original", signature: "signature" },
+							{ type: "tool_call", id: "call", name: "read_file", arguments: '{"path":"file"}' },
+						]),
+			)
+		await expect(runAgent(request)).resolves.toBe("summary")
+		const calls = request.api.createMessage.mock.calls
+		expect(calls).toHaveLength(12)
+		const [prompt, history, metadata] = calls[11]
+		expect(prompt).toBe(calls[0][0])
+		expect(calls[0][2].tools).toHaveLength(1)
+		expect(metadata.tools).toEqual(calls[0][2].tools)
+		expect(metadata.tool_choice).toBe("none")
+		expect(history[1].content[0]).toEqual({ type: "thinking", thinking: "original", signature: "signature" })
+		expect(history.at(-1)).toEqual({ role: "user", content: expect.stringContaining("Summarize") })
+		expect(request.inspect).toHaveBeenCalledTimes(11)
+	})
+
 	it("rejects oversized complete arguments before inspecting files", async () => {
 		const request = options([
 			{ type: "tool_call", id: "large", name: "read_file", arguments: '{"path":"file"}' + " ".repeat(4096) },

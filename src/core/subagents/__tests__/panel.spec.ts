@@ -57,7 +57,7 @@ it("restores the panel without interrupting workers and stops only a visible run
 		expect(subagents.status(owner, [second])[0].state).toBe("running")
 	} finally {
 		surface.close()
-		subagents.dispose()
+		subagents.release(owner)
 	}
 })
 
@@ -87,7 +87,7 @@ it("updates Finished when an open monitor switches to a restored chat", async ()
 		expect(surface.post).toHaveBeenLastCalledWith({ type: "subagentSnapshot", agents: [] })
 	} finally {
 		surface.close()
-		subagents.dispose()
+		subagents.release(owner)
 		vi.useRealTimers()
 	}
 })

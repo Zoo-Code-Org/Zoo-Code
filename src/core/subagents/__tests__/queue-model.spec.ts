@@ -70,6 +70,10 @@ it("checks admission, cancellation and waiter cleanup across 120 schedules", asy
 		}
 		expect((await waiting).agents[0].state).toBe(cancelled ? "cancelled" : "succeeded")
 		manager.dispose()
+		manager.configure(true, 2)
+		expect(() => manager.spawn(other, "late", "late", worker), schedule.join(",")).toThrow("shutting down")
+		expect(manager["enabled"]).toBe(false)
+		expect(manager["active"]).toBe(0)
 		checked++
 	}
 	expect(checked).toBe(120)
