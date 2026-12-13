@@ -207,7 +207,7 @@ describe("Opencode Go Fetchers", () => {
 			// no pricing, so these values prove the native registry was used.
 			expect(models["longcat-2.5-preview-free"]).toMatchObject({
 				contextWindow: 1_000_000,
-				maxTokens: 262_144,
+				maxTokens: 131_072,
 				supportsImages: true,
 				supportsPromptCache: true,
 				supportsMaxTokens: true,
@@ -224,15 +224,15 @@ describe("Opencode Go Fetchers", () => {
 				supportsPromptCache: true,
 				supportsMaxTokens: true,
 				supportsTemperature: true,
-				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+				supportsReasoningEffort: ["low", "medium", "high"],
 				inputPrice: 0,
 				outputPrice: 0,
 				cacheReadsPrice: 0,
 			})
 			expect(models["space-bunny"]).toMatchObject({
-				contextWindow: 200_000,
-				maxTokens: 32_768,
-				supportsImages: false,
+				contextWindow: 1_048_576,
+				maxTokens: 524_288,
+				supportsImages: true,
 				supportsPromptCache: false,
 				inputPrice: 0.15,
 				outputPrice: 0.6,
@@ -437,7 +437,7 @@ describe("Opencode Go Fetchers", () => {
 		it("resolves LongCat 2.5 Preview Free to its native registry metadata", () => {
 			const info = parseOpencodeGoModel({ id: "longcat-2.5-preview-free" })
 			expect(info.contextWindow).toBe(1_000_000)
-			expect(info.maxTokens).toBe(262_144)
+			expect(info.maxTokens).toBe(131_072)
 			expect(info.supportsImages).toBe(true)
 			expect(info.supportsPromptCache).toBe(true)
 			expect(info.supportsMaxTokens).toBe(true)
@@ -456,7 +456,7 @@ describe("Opencode Go Fetchers", () => {
 			expect(info.supportsPromptCache).toBe(true)
 			expect(info.supportsMaxTokens).toBe(true)
 			expect(info.supportsTemperature).toBe(true)
-			expect(info.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+			expect(info.supportsReasoningEffort).toEqual(["low", "medium", "high"])
 			expect(info.inputPrice).toBe(0)
 			expect(info.outputPrice).toBe(0)
 			expect(info.cacheReadsPrice).toBe(0)
@@ -464,9 +464,9 @@ describe("Opencode Go Fetchers", () => {
 
 		it("resolves Space Bunny to its published rates", () => {
 			const info = parseOpencodeGoModel({ id: "space-bunny" })
-			expect(info.contextWindow).toBe(200_000)
-			expect(info.maxTokens).toBe(32_768)
-			expect(info.supportsImages).toBe(false)
+			expect(info.contextWindow).toBe(1_048_576)
+			expect(info.maxTokens).toBe(524_288)
+			expect(info.supportsImages).toBe(true)
 			expect(info.supportsPromptCache).toBe(false)
 			expect(info.inputPrice).toBe(0.15)
 			expect(info.outputPrice).toBe(0.6)
