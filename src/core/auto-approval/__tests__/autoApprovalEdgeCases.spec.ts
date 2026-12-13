@@ -4,6 +4,24 @@ import { getCommandDecisionDetailed } from "../commands"
 
 type State = Pick<ExtensionState, AutoApprovalState | AutoApprovalStateOptions>
 
+it.each([
+	{ autoApprovalEnabled: true, alwaysAllowSubtasks: true, decision: "approve" },
+	{ autoApprovalEnabled: true, alwaysAllowSubtasks: false, decision: "ask" },
+	{ autoApprovalEnabled: true, alwaysAllowSubtasks: undefined, decision: "ask" },
+	{ autoApprovalEnabled: false, alwaysAllowSubtasks: true, decision: "ask" },
+])(
+	"returns $decision for spawnAgent with auto approval $autoApprovalEnabled and subtasks $alwaysAllowSubtasks",
+	async ({ decision, ...state }) => {
+		expect(
+			await checkAutoApproval({
+				state,
+				ask: "tool",
+				text: JSON.stringify({ tool: "spawnAgent", content: "Review code" }),
+			}),
+		).toEqual({ decision })
+	},
+)
+
 // Edge cases around the command auto-approval path that the blanket-deny
 // matrix does not cover: command lists absent from state entirely, a
 // DCG-enabled ask arriving without a verdict, and the original-cased denied
