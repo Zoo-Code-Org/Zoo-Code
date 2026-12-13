@@ -100,23 +100,18 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD, taskId: "active-task" } as Task)
 	})
 
-	it("allows reading a file within the workspace using a relative path", async () => {
+	it.each(["active-task", undefined])("reads a relative workspace path (requested task=%s)", async (taskId) => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
 			text: "src/index.ts",
-			taskId: "active-task",
+			taskId,
 		})
 
 		expect(fs.readFile).toHaveBeenCalled()
-		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
-			expect.objectContaining({
-				type: "fileContent",
-				fileContent: expect.objectContaining({
-					path: "src/index.ts",
-					content: "file content here",
-				}),
-			}),
-		)
+		expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "fileContent",
+			fileContent: { path: "src/index.ts", content: "file content here" },
+		})
 	})
 
 	it.each([true, false])("rejects a previous task's read even when no task is active (active=%s)", async (active) => {

@@ -912,6 +912,24 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
 		})
 
+		it("notifies for an already-saved document without saving it again", async () => {
+			const provider = mockTask.providerRef.deref()!
+			vi.mocked(provider.getCurrentTask).mockReturnValue(mockTask)
+			const save = vi.fn()
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ save, isDirty: false, getText: () => "new content" }),
+			})
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+
+			await diffViewProvider.saveChanges(false)
+
+			expect(save).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "fileEditCommitted",
+				fileEdit: { path: getReadablePath(mockCwd, "test.ts"), taskId: "file-edit-task" },
+			})
+		})
+
 		it.each([true, false])("waits for the document save before notifying (saved=%s)", async (saved) => {
 			const provider = mockTask.providerRef.deref()!
 			vi.mocked(provider.getCurrentTask).mockReturnValue(mockTask)

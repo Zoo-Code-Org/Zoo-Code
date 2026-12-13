@@ -9,7 +9,6 @@ import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // attemptApiRequest.
 
 import * as fsp from "fs/promises"
-import { once } from "node:events"
 import * as os from "os"
 import * as path from "path"
 
@@ -17,13 +16,7 @@ import * as vscode from "vscode"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import type OpenAI from "openai"
 
-import {
-	RooCodeEventName,
-	providerIdentifiers,
-	type GlobalState,
-	type ModelInfo,
-	type ProviderSettings,
-} from "@roo-code/types"
+import { providerIdentifiers, type GlobalState, type ModelInfo, type ProviderSettings } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
@@ -345,32 +338,28 @@ describe("empty-response history persistence (issue 2691)", () => {
 		}
 	}
 
-	/** Wait for the real pending ask, then deliver a response or cancel. */
-	async function runWithPendingRetry(task: Task, onPending: () => void) {
-		const listener = new AbortController()
-		const pending = once(task, RooCodeEventName.TaskIdle, {
-			signal: AbortSignal.any([listener.signal, AbortSignal.timeout(10_000)]),
+	/** Keep the real ask wait pending across a poll, then deliver the webview response. */
+	async function runWithRetryResponse(
+		task: Task,
+		response: "yesButtonClicked" | "noButtonClicked" | "messageResponse",
+		text?: string,
+	) {
+		let settled = false
+		const run = task.recursivelyMakeClineRequests(toolResultUserContent()).finally(() => {
+			settled = true
 		})
-		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
-			await Promise.race([
-				pending,
-				run.then(() => {
-					throw new Error("The task finished before the retry ask became idle")
-				}),
-			])
-			expect(task.taskAsk?.ask).toBe("api_req_failed")
+			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			// ask() polls every 100 ms. It must stay pending without a response.
+			await new Promise((resolve) => setTimeout(resolve, 150))
+			expect(settled).toBe(false)
 			expect(countSavedResults(task.apiConversationHistory, TOOL_USE_ID)).toBe(1)
 			expect(task.messageCounts.user).toBe(1)
-			onPending()
-			return await run
-		} catch (error) {
-			setAbortLatch(task, true)
-			await run.catch(() => undefined)
-			throw error
 		} finally {
-			listener.abort()
+			task.handleWebviewAskResponse(response, text)
+			await run
 		}
+		return run
 	}
 
 	it("persists one result turn across an automatic empty-response retry with real files", async () => {
@@ -456,7 +445,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		attemptSpy.mockImplementationOnce(() => firstAttempt.body)
 		attemptSpy.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([]))
 
-		const result = await runWithPendingRetry(task, () => task.handleWebviewAskResponse(response, text))
+		const result = await runWithRetryResponse(task, response, text)
 
 		const beforeDecline = firstAttempt.identity()
 		expect(result).toBe(false)
@@ -490,7 +479,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 				throw new Error("stop after retry response")
 			})
 
-		await runWithPendingRetry(task, () => task.handleWebviewAskResponse("yesButtonClicked"))
+		await runWithRetryResponse(task, "yesButtonClicked")
 
 		// One empty attempt, one retried attempt, then the stopped continuation.
 		expect(attemptApiRequestSpy).toHaveBeenCalledTimes(3)
@@ -615,7 +604,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		attemptSpy.mockImplementationOnce(() => firstAttempt.body)
 		attemptSpy.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([]))
 
-		const result = await runWithPendingRetry(task, () => task.handleWebviewAskResponse("noButtonClicked"))
+		const result = await runWithRetryResponse(task, "noButtonClicked")
 
 		const beforeDecline = firstAttempt.identity()
 		expect(result).toBe(false)
@@ -700,7 +689,13 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const task = await createTaskWithSavedToolUse({ autoApprovalEnabled: false })
 		const firstAttempt = firstAttemptCapturingSavedIdentity(task, [])
 		const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementationOnce(() => firstAttempt.body)
-		await runWithPendingRetry(task, () => setAbortLatch(task, true))
+		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
+		try {
+			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+		} finally {
+			setAbortLatch(task, true)
+			await run
+		}
 		expect(attempt).toHaveBeenCalledOnce()
 		for (const history of [task.apiConversationHistory, await readDiskHistory(task)]) {
 			expect(countSavedResults(history, TOOL_USE_ID)).toBe(1)
