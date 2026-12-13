@@ -87,7 +87,6 @@ async function publishSkillFile(
 	const useDescriptor = process.platform === "linux"
 	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
-	let parentStatId = ""
 	let committed = false
 	try {
 		// Pin the root first. Containment is checked against its realpath.
@@ -111,40 +110,18 @@ async function publishSkillFile(
 			const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
 			dirHandle = await fs.open(parentRelPath, pinFlags())
 		} else {
-			// Non-Linux has no openat. Open by path, then bind to the pinned
-			// root: the opened parent must still resolve inside the pinned
-			// root, and its identity must match a fresh root-relative stat.
-			// A root-entry swap between containment and open fails closed.
-			dirHandle = await fs.open(parentDir, pinFlags())
-			const openedReal = await fs.realpath(parentDir)
-			const normOpened = openedReal.replaceAll("\\", "/")
-			if (!(normOpened === normRoot || normOpened.startsWith(normRoot + "/"))) {
-				throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
-			}
-			const rootRelativeStat = await fs.stat(path.join(realRoot, relativeParent))
-			const openedStat = await dirHandle.stat()
-			if (`${rootRelativeStat.dev}:${rootRelativeStat.ino}` !== `${openedStat.dev}:${openedStat.ino}`) {
-				throw new Error(`Skill directory changed during publication: ${parentDir}`)
-			}
-			// Re-verify against the pinned root handle identity. A second
-			// swap that moved the root entry after the open still resolves
-			// through the pinned root, so the stat must match the handle.
-			const pinnedRootAgain = await fs.stat(realRoot)
-			if (`${pinnedRootAgain.dev}:${pinnedRootAgain.ino}` !== `${rootStat.dev}:${rootStat.ino}`) {
-				throw new Error(`Skill directory changed during publication: ${parentDir}`)
-			}
-			// The child identity through the pinned root must match too.
-			const childThroughRoot = await fs.stat(path.join(realRoot, relativeParent))
-			if (`${childThroughRoot.dev}:${childThroughRoot.ino}` !== `${openedStat.dev}:${openedStat.ino}`) {
-				throw new Error(`Skill directory changed during publication: ${parentDir}`)
-			}
+			// Non-Linux has no openat in Node core. A path open cannot bind
+			// the parent to the pinned root: a double root-entry swap defeats
+			// every path identity check (PR #2955 round 5 probe). Fail closed
+			// instead of publishing through an unbindable path. Descriptor-
+			// relative publication on Linux remains the supported route.
+			throw new Error(`Descriptor-relative publication is unavailable on this platform: ${parentDir}`)
 		}
 		const parentStat = await dirHandle.stat()
 		if (!parentStat.isDirectory()) {
 			throw new Error(`Skill parent is not a directory: ${parentDir}`)
 		}
 		const parentId = `${parentStat.dev}:${parentStat.ino}`
-		parentStatId = parentId
 		// Test barrier (PR #2955 round 2). Production never passes a hook.
 		if (testBarrier) {
 			await testBarrier()
@@ -208,11 +185,6 @@ async function publishSkillFile(
 			try {
 				if (dirHandle && useDescriptor) {
 					await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
-				} else if (dirHandle) {
-					const current = await fs.stat(parentDir).catch(() => undefined)
-					if (current && `${current.dev}:${current.ino}` === `${parentStatId}`) {
-						await fs.unlink(path.join(parentDir, stagedName))
-					}
 				}
 			} catch {
 				// Best effort: the staged file may never have been created.
