@@ -127,20 +127,24 @@ function ModelIcon({
 
 const SEARCH_THRESHOLD = 6
 
-function formatResetRemaining(resetAtMs?: number, resetText?: string): string | undefined {
+function formatResetRemaining(
+	t: (key: string, options?: Record<string, unknown>) => string,
+	resetAtMs?: number,
+	resetText?: string,
+): string | undefined {
 	if (resetText) return resetText
 	if (!resetAtMs) return undefined
 	const diffMs = resetAtMs - Date.now()
-	if (diffMs <= 0) return "Сброс скоро"
+	if (diffMs <= 0) return t("chat:modelSelector.resetSoon")
 
 	const totalMinutes = Math.max(1, Math.floor(diffMs / 60_000))
 	const days = Math.floor(totalMinutes / 1440)
 	const hours = Math.floor((totalMinutes % 1440) / 60)
 	const minutes = totalMinutes % 60
 
-	if (days > 0) return `Сброс через ${days}д ${hours}ч`
-	if (hours > 0) return `Сброс через ${hours}ч ${minutes}м`
-	return `Сброс через ${minutes}м`
+	if (days > 0) return t("chat:modelSelector.resetInDaysHours", { days, hours })
+	if (hours > 0) return t("chat:modelSelector.resetInHoursMinutes", { hours, minutes })
+	return t("chat:modelSelector.resetInMinutes", { minutes })
 }
 
 function UsageRing({ percent }: { percent: number }) {
@@ -756,7 +760,7 @@ export const ModelSelector = ({
 										</div>
 									)}
 									{providerUsage.limits.map((item) => {
-										const resetLabel = formatResetRemaining(item.resetAtMs, item.resetText)
+										const resetLabel = formatResetRemaining(t, item.resetAtMs, item.resetText)
 										return (
 											<div key={item.id} className="flex items-center justify-between gap-3">
 												<div className="min-w-0">

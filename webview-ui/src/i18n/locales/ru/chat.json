@@ -118,7 +118,11 @@
 	"selectProfile": "Выбрать профиль",
 	"selectModel": "Выбрать модель",
 	"projectSelector": {
-		"openFolder": "Открыть папку"
+		"openFolder": "Открыть папку",
+		"noProject": "Без проекта",
+		"currentProject": "Проект: {{name}}",
+		"selectProject": "Выбрать проект",
+		"searchPlaceholder": "Поиск проектов..."
 	},
 	"modelSelector": {
 		"title": "Модели",
@@ -127,6 +131,10 @@
 		"pinnedModels": "Избранные модели",
 		"allModels": "Все модели",
 		"usage": "Использование",
+		"resetSoon": "Сброс скоро",
+		"resetInDaysHours": "Сброс через {{days}}д {{hours}}ч",
+		"resetInHoursMinutes": "Сброс через {{hours}}ч {{minutes}}м",
+		"resetInMinutes": "Сброс через {{minutes}}м",
 		"settings": "Настройки модели",
 		"description": "Выберите модель для этой конфигурации API.",
 		"searchPlaceholder": "Поиск моделей...",

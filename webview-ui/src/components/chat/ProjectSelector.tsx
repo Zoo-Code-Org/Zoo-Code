@@ -57,7 +57,7 @@ export function ProjectSelector() {
 		)
 	}, [projects, searchValue])
 
-	const currentName = cwd ? getFolderName(cwd) : "Без проекта"
+	const currentName = cwd ? getFolderName(cwd) : t("chat:projectSelector.noProject")
 	const showSearch = projects.length > SEARCH_THRESHOLD
 
 	const handleSelectProject = (projectPath: string) => {
@@ -86,7 +86,11 @@ export function ProjectSelector() {
 				className={chatTriggerTooltipClassName}>
 				<PopoverTrigger
 					data-testid="project-selector-trigger"
-					aria-label={cwd ? `Проект: ${currentName}` : "Выбрать проект"}
+					aria-label={
+						cwd
+							? t("chat:projectSelector.currentProject", { name: currentName })
+							: t("chat:projectSelector.selectProject")
+					}
 					className={cn(
 						"inline-flex min-w-0 max-w-44 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-xs",
 						"text-vscode-descriptionForeground hover:bg-vscode-toolbar-hoverBackground hover:text-vscode-foreground",
@@ -119,7 +123,7 @@ export function ProjectSelector() {
 						<input
 							value={searchValue}
 							onChange={(e) => setSearchValue(e.target.value)}
-							placeholder="Поиск проектов..."
+							placeholder={t("chat:projectSelector.searchPlaceholder")}
 							className="h-7 w-full rounded border border-vscode-input-border bg-vscode-input-background pl-7 pr-6 text-xs text-vscode-input-foreground focus:outline-0"
 						/>
 						{searchValue && (

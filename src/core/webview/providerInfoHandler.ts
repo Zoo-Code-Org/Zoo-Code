@@ -133,21 +133,21 @@ async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParam
 				info.limit > 0 ? Math.max(0, Math.min(100, Math.round((remaining / info.limit) * 100))) : 0
 			limits.push({
 				id: "budget",
-				label: "Лимит ключа",
+				label: "Key limit",
 				remainingPercent,
 				valueText: `$${remaining.toFixed(2)} / $${info.limit.toFixed(2)}`,
 			})
 		} else {
 			limits.push({
 				id: "spend",
-				label: "Потрачено",
+				label: "Spent",
 				valueText: `$${info.usage.toFixed(2)}`,
 			})
 		}
 		if (info.rate_limit?.requests > 0) {
 			limits.push({
 				id: "rate",
-				label: "Лимит запросов",
+				label: "Request limit",
 				valueText: `${info.rate_limit.requests} / ${info.rate_limit.interval}`,
 			})
 		}
@@ -170,7 +170,7 @@ async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParam
 			const remainingPercent = Math.max(0, Math.min(100, Math.round((remaining / limit) * 100)))
 			limits.push({
 				id: "monthly",
-				label: "Месячный лимит",
+				label: "Monthly limit",
 				remainingPercent,
 				valueText: `$${remaining.toFixed(2)} / $${limit.toFixed(2)}`,
 			})
@@ -178,7 +178,7 @@ async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParam
 		if (info.org_balance) {
 			limits.push({
 				id: "balance",
-				label: "Баланс",
+				label: "Balance",
 				valueText: `$${info.org_balance}`,
 			})
 		}
@@ -204,17 +204,17 @@ async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParam
 
 				const formatCodexWindowLabel = (minutes: number | undefined, fallback: string) => {
 					if (!minutes) return fallback
-					if (minutes >= 10_080) return "Недельный лимит"
-					if (minutes >= 1_440) return "Дневной лимит"
-					if (minutes >= 60) return `Лимит ${Math.round(minutes / 60)}ч`
-					return `Лимит ${Math.round(minutes)}м`
+					if (minutes >= 10_080) return "Weekly limit"
+					if (minutes >= 1_440) return "Daily limit"
+					if (minutes >= 60) return `${Math.round(minutes / 60)}h limit`
+					return `${Math.round(minutes)}m limit`
 				}
 
 				if (info.primary) {
 					const remainingPercent = Math.max(0, Math.min(100, Math.round(100 - info.primary.usedPercent)))
 					limits.push({
 						id: "codex-primary",
-						label: formatCodexWindowLabel(info.primary.windowMinutes, "Лимит 5ч"),
+						label: formatCodexWindowLabel(info.primary.windowMinutes, "5h limit"),
 						remainingPercent,
 						valueText: `${remainingPercent}%`,
 						resetAtMs: info.primary.resetsAt,
@@ -225,7 +225,7 @@ async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParam
 					const remainingPercent = Math.max(0, Math.min(100, Math.round(100 - info.secondary.usedPercent)))
 					limits.push({
 						id: "codex-secondary",
-						label: formatCodexWindowLabel(info.secondary.windowMinutes, "Недельный лимит"),
+						label: formatCodexWindowLabel(info.secondary.windowMinutes, "Weekly limit"),
 						remainingPercent,
 						valueText: `${remainingPercent}%`,
 						resetAtMs: info.secondary.resetsAt,

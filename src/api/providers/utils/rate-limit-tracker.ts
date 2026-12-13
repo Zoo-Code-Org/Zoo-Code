@@ -61,16 +61,16 @@ function parseResetTimestampMs(raw: string | undefined, nowMs: number): number |
 
 function formatWindowLabel(windowMinutes: number | undefined, fallback: string): string {
 	if (!windowMinutes || !Number.isFinite(windowMinutes)) return fallback
-	if (windowMinutes >= 10_080) return "Недельный лимит"
+	if (windowMinutes >= 10_080) return "Weekly limit"
 	if (windowMinutes >= 1_440) {
 		const days = Math.round(windowMinutes / 1_440)
-		return days === 1 ? "Дневной лимит" : `Лимит ${days}д`
+		return days === 1 ? "Daily limit" : `${days}d limit`
 	}
 	if (windowMinutes >= 60) {
 		const hours = Math.round(windowMinutes / 60)
-		return `Лимит ${hours}ч`
+		return `${hours}h limit`
 	}
-	return `Лимит ${Math.round(windowMinutes)}м`
+	return `${Math.round(windowMinutes)}m limit`
 }
 
 function formatCompactCount(value: number): string {
@@ -115,8 +115,8 @@ export function parseRateLimitHeaders(
 ): ProviderUsageSummary | null {
 	const limits: ProviderUsageLimitItem[] = []
 
-	const codexPrimary = parseCodexWindow(headers, "primary", "Лимит окна", nowMs)
-	const codexSecondary = parseCodexWindow(headers, "secondary", "Недельный лимит", nowMs)
+	const codexPrimary = parseCodexWindow(headers, "primary", "Window limit", nowMs)
+	const codexSecondary = parseCodexWindow(headers, "secondary", "Weekly limit", nowMs)
 	if (codexPrimary) limits.push(codexPrimary)
 	if (codexSecondary) limits.push(codexSecondary)
 
@@ -135,7 +135,7 @@ export function parseRateLimitHeaders(
 			const remainingPercent = Math.max(0, Math.min(100, Math.round((reqRemaining / reqLimit) * 100)))
 			limits.push({
 				id: "requests",
-				label: "Лимит запросов",
+				label: "Request limit",
 				remainingPercent,
 				valueText: `${formatCompactCount(reqRemaining)} / ${formatCompactCount(reqLimit)}`,
 				resetAtMs: parseResetTimestampMs(reqReset, nowMs),
@@ -155,7 +155,7 @@ export function parseRateLimitHeaders(
 			const remainingPercent = Math.max(0, Math.min(100, Math.round((tokRemaining / tokLimit) * 100)))
 			limits.push({
 				id: "tokens",
-				label: "Лимит токенов",
+				label: "Token limit",
 				remainingPercent,
 				valueText: `${formatCompactCount(tokRemaining)} / ${formatCompactCount(tokLimit)}`,
 				resetAtMs: parseResetTimestampMs(tokReset, nowMs),

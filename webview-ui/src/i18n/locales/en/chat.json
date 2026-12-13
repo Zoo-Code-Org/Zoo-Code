@@ -143,7 +143,11 @@
 	"selectProfile": "Select profile",
 	"selectModel": "Select model",
 	"projectSelector": {
-		"openFolder": "Open folder"
+		"openFolder": "Open folder",
+		"noProject": "No project",
+		"currentProject": "Project: {{name}}",
+		"selectProject": "Select project",
+		"searchPlaceholder": "Search projects..."
 	},
 	"lockApiConfigAcrossModes": "Lock API configuration across all modes in this workspace",
 	"unlockApiConfigAcrossModes": "API configuration is locked across all modes in this workspace (click to unlock)",
@@ -185,6 +189,10 @@
 		"pinnedModels": "Pinned models",
 		"allModels": "All models",
 		"usage": "Usage",
+		"resetSoon": "Resets soon",
+		"resetInDaysHours": "Resets in {{days}}d {{hours}}h",
+		"resetInHoursMinutes": "Resets in {{hours}}h {{minutes}}m",
+		"resetInMinutes": "Resets in {{minutes}}m",
 		"settings": "Model Settings",
 		"description": "Choose the model used for this API configuration.",
 		"searchPlaceholder": "Search models...",
