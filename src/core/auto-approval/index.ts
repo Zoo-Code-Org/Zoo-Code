@@ -46,6 +46,7 @@ export type AutoApprovalState =
 	| "alwaysAllowSubtasks"
 	| "alwaysAllowExecute"
 	| "alwaysAllowFollowupQuestions"
+	| "alwaysAllowBrowser"
 
 // Some of these actions have additional settings associated with them.
 export type AutoApprovalStateOptions =
@@ -343,7 +344,14 @@ export async function checkAutoApproval({
 				// content after the timeout (issue #1226), so pick the first suggestion
 				// with a usable answer. This mirrors the webview's visible-suggestions
 				// filter in FollowUpSuggest.
-				const suggestion = firstUsableSuggestion((JSON.parse(text || "{}") as FollowUpData).suggest)
+				const followUpPayload = JSON.parse(text || "{}") as FollowUpData
+				// Do not auto-approve multi-step wizards automatically so the user can answer all steps.
+				if (followUpPayload.questions && followUpPayload.questions.length > 1) {
+					return { decision: "ask" }
+				}
+				const suggestion = firstUsableSuggestion(
+					followUpPayload.suggest ?? followUpPayload.questions?.[0]?.suggest,
+				)
 
 				if (
 					suggestion &&
@@ -547,6 +555,10 @@ export async function checkAutoApproval({
 
 		if (tool?.tool === "switchMode") {
 			return state.alwaysAllowModeSwitch === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "browserAction") {
+			return state.alwaysAllowBrowser === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (["newTask", "finishTask"].includes(tool?.tool)) {

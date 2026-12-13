@@ -150,6 +150,7 @@ export interface EffectiveToolPolicyInput {
 	modelInfo?: ModelInfo
 	experiments?: Record<string, boolean>
 	todoListEnabled?: boolean
+	browserToolEnabled?: boolean
 	codeIndexManager?: CodeIndexManager
 	/**
 	 * Optional explicit per-mode MCP server allowlist. When provided it takes
@@ -250,6 +251,7 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		modelInfo,
 		experiments,
 		todoListEnabled,
+		browserToolEnabled,
 		codeIndexManager,
 		allowedMcpServers,
 	} = input
@@ -315,6 +317,11 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 	// 6. Drop update_todo_list when the todo list is disabled.
 	if (todoListEnabled === false) {
 		allowedToolNames.delete("update_todo_list")
+	}
+
+	// 6b. Drop browser_action when browser automation is disabled.
+	if (browserToolEnabled === false) {
+		allowedToolNames.delete("browser_action")
 	}
 
 	// 7. Drop generate_image unless the image-generation experiment is enabled.

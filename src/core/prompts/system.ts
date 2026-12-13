@@ -87,6 +87,7 @@ async function generatePrompt(
 		modelInfo,
 		experiments,
 		todoListEnabled: settings?.todoListEnabled,
+		browserToolEnabled: settings?.browserToolEnabled,
 		codeIndexManager,
 	})
 

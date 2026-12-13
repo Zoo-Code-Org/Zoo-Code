@@ -43,6 +43,18 @@ export const DEFAULT_WRITE_DELAY_MS = 0
  */
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES = false
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED = false
+
+export const BROWSER_VIEWPORT_SIZES = ["1280x800", "1440x900", "1024x768", "900x600"] as const
+export type BrowserViewportSize = (typeof BROWSER_VIEWPORT_SIZES)[number]
+export const browserViewportSizeSchema = z.enum(BROWSER_VIEWPORT_SIZES)
+
+export const DEFAULT_BROWSER_SETTINGS = {
+	alwaysAllowBrowser: false,
+	browserToolEnabled: true,
+	browserHeadless: false,
+	browserUseSystemChrome: true,
+	browserViewportSize: "1280x800" as BrowserViewportSize,
+} as const
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES = false
 
 /**
@@ -183,6 +195,11 @@ export const globalSettingsSchema = z.object({
 	alwaysAllowModeSwitch: z.boolean().optional(),
 	alwaysAllowSubtasks: z.boolean().optional(),
 	alwaysAllowExecute: z.boolean().optional(),
+	alwaysAllowBrowser: z.boolean().optional(),
+	browserToolEnabled: z.boolean().optional(),
+	browserHeadless: z.boolean().optional(),
+	browserUseSystemChrome: z.boolean().optional(),
+	browserViewportSize: browserViewportSizeSchema.optional(),
 	destructiveCommandGuardEnabled: z.boolean().optional(),
 	/**
 	 * Blanket auto-deny for unapproved commands. When true (and command

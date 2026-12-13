@@ -1446,7 +1446,7 @@ const ModesView = () => {
 
 			{isCreateModeDialogOpen && (
 				<div className="fixed inset-0 flex justify-end bg-black/50 z-[1000]">
-					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background shadow-md flex flex-col relative">
+					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background border-l border-zoo-composer-menu-border rounded-l-2xl shadow-lg flex flex-col relative overflow-hidden">
 						<div className="flex-1 p-5 overflow-y-auto min-h-0">
 							<Button
 								variant="ghost"
@@ -1673,7 +1673,7 @@ const ModesView = () => {
 
 			{isDialogOpen && (
 				<div className="fixed inset-0 flex justify-end bg-black/50 z-[1000]">
-					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background shadow-md flex flex-col relative">
+					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background border-l border-zoo-composer-menu-border rounded-l-2xl shadow-lg flex flex-col relative overflow-hidden">
 						<div className="flex-1 p-5 overflow-y-auto min-h-0">
 							<Button
 								variant="ghost"
@@ -1704,7 +1704,7 @@ const ModesView = () => {
 			{/* Import Mode Dialog */}
 			{showImportDialog && (
 				<div className="fixed inset-0 flex items-center justify-center bg-black/50 z-[1000]">
-					<div className="bg-vscode-editor-background border border-vscode-editor-lineHighlightBorder rounded-lg shadow-lg p-6 max-w-md w-full">
+					<div className="bg-vscode-editor-background border border-zoo-composer-menu-border rounded-2xl shadow-lg p-6 max-w-md w-full">
 						<h3 className="text-lg font-semibold mb-4">{t("prompts:modes.importMode")}</h3>
 						<p className="text-sm text-vscode-descriptionForeground mb-4">
 							{t("prompts:importMode.selectLevel")}

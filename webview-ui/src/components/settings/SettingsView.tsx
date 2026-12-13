@@ -17,6 +17,7 @@ import {
 	FlaskConical,
 	TriangleAlert,
 	Globe,
+	Compass,
 	Info,
 	MessageSquare,
 	LucideIcon,
@@ -74,6 +75,7 @@ import { CheckpointSettings } from "./CheckpointSettings"
 import { NotificationSettings } from "./NotificationSettings"
 import { ContextManagementSettings } from "./ContextManagementSettings"
 import { TerminalSettings } from "./TerminalSettings"
+import { BrowserSettings } from "./BrowserSettings"
 import { ExperimentalSettings } from "./ExperimentalSettings"
 import { LanguageSettings } from "./LanguageSettings"
 import { About } from "./About"
@@ -227,6 +229,7 @@ export const sectionNames = [
 	"notifications",
 	"contextManagement",
 	"terminal",
+	"browser",
 	"modes",
 	"mcp",
 	"worktrees",
@@ -351,6 +354,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		alwaysAllowMcp,
 		alwaysAllowModeSwitch,
 		alwaysAllowSubtasks,
+		alwaysAllowBrowser,
 		alwaysAllowWrite,
 		alwaysAllowWriteOutsideWorkspace,
 		alwaysAllowWriteProtected,
@@ -380,6 +384,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		terminalZdotdir,
 		terminalProfile,
 		execaShellPath,
+		browserToolEnabled,
+		browserHeadless,
+		browserUseSystemChrome,
+		browserViewportSize,
 		writeDelayMs,
 		diffFuzzyThreshold,
 		showRooIgnoredFiles,
@@ -782,8 +790,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 						includeDiagnosticMessages !== undefined ? includeDiagnosticMessages : true,
 					maxDiagnosticMessages: maxDiagnosticMessages ?? 50,
 					alwaysAllowSubtasks,
+					alwaysAllowBrowser: alwaysAllowBrowser ?? false,
 					alwaysAllowFollowupQuestions: alwaysAllowFollowupQuestions ?? false,
 					followupAutoApproveTimeoutMs,
+					browserToolEnabled: browserToolEnabled ?? true,
+					browserHeadless: browserHeadless ?? false,
+					browserUseSystemChrome: browserUseSystemChrome ?? true,
+					browserViewportSize: browserViewportSize ?? "1280x800",
 					includeTaskHistoryInEnhance: includeTaskHistoryInEnhance ?? true,
 					taskTitleGenerationEnabled: taskTitleGenerationEnabled ?? DEFAULT_TASK_TITLE_GENERATION_ENABLED,
 					taskTitleApiConfigId: taskTitleApiConfigId ?? "",
@@ -1072,6 +1085,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			{ id: "notifications", icon: Bell },
 			{ id: "contextManagement", icon: Database },
 			{ id: "terminal", icon: SquareTerminal },
+			{ id: "browser", icon: Compass },
 			{ id: "prompts", icon: MessageSquare },
 			{ id: "worktrees", icon: GitBranch },
 			{ id: "ui", icon: Glasses },
@@ -1126,41 +1140,25 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const getSectionLabel = useCallback((section: SectionName) => t(`settings:sections.${section}`), [t])
 	const { contextValue: searchContextValue, index: searchIndex } = useSearchIndexRegistry(getSectionLabel)
 
-	// Track which tabs have been indexed (visited at least once)
-	const [indexingTabIndex, setIndexingTabIndex] = useState(0)
-	const initialTab = useRef<SectionName>(activeTab)
-	const isIndexing = indexingTabIndex < sectionNames.length
-	const isIndexingComplete = !isIndexing
+	// Track registered section titles for SettingsSearch without eagerly rendering all 16 tabs on mount.
 	const tabTitlesRegistered = useRef(false)
 
-	// Index all tabs by cycling through them on mount
-	useLayoutEffect(() => {
-		if (indexingTabIndex >= sectionNames.length) {
-			// All tabs indexed, now register tab titles as searchable items
-			if (!tabTitlesRegistered.current && searchContextValue) {
-				sections.forEach(({ id }) => {
-					const tabTitle = t(`settings:sections.${id}`)
-					// Register each tab title as a searchable item
-					// Using a special naming convention for tab titles: "tab-{sectionName}"
-					searchContextValue.registerSetting({
-						settingId: `tab-${id}`,
-						section: id,
-						label: tabTitle,
-					})
-				})
-				tabTitlesRegistered.current = true
-				// Return to initial tab
-				setActiveTab(initialTab.current)
-			}
+	useEffect(() => {
+		if (tabTitlesRegistered.current || !searchContextValue) {
 			return
 		}
+		sections.forEach(({ id }) => {
+			const tabTitle = t(`settings:sections.${id}`)
+			searchContextValue.registerSetting({
+				settingId: `tab-${id}`,
+				section: id,
+				label: tabTitle,
+			})
+		})
+		tabTitlesRegistered.current = true
+	}, [searchContextValue, sections, t])
 
-		// Move to the next tab on next render
-		setIndexingTabIndex((prev) => prev + 1)
-	}, [indexingTabIndex, searchContextValue, sections, t])
-
-	// Determine which tab content to render (for indexing or active display)
-	const renderTab = isIndexing ? sectionNames[indexingTabIndex] : activeTab
+	const renderTab = activeTab
 
 	// Handle search navigation - switch to the correct tab and scroll to the element
 	const handleSearchNavigate = useCallback(
@@ -1200,9 +1198,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					<h3 className="text-vscode-foreground m-0 flex-shrink-0">{t("settings:header.title")}</h3>
 				</div>
 				<div className="flex items-center gap-2 shrink-0">
-					{isIndexingComplete && (
-						<SettingsSearch index={searchIndex} onNavigate={handleSearchNavigate} sections={sections} />
-					)}
+					<SettingsSearch index={searchIndex} onNavigate={handleSearchNavigate} sections={sections} />
 					<StandardTooltip
 						content={
 							!isSettingValid
@@ -1281,11 +1277,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					})}
 				</TabList>
 
-				{/* Content area - renders only the active tab (or indexing tab during initial indexing) */}
-				<TabContent
-					ref={contentRef}
-					className={cn("p-0 flex-1 overflow-auto", isIndexing && "opacity-0")}
-					data-testid="settings-content">
+				{/* Content area - renders only the active tab */}
+				<TabContent ref={contentRef} className="p-0 flex-1 overflow-auto" data-testid="settings-content">
 					<SearchIndexProvider value={searchContextValue}>
 						{/* Providers Section */}
 						{renderTab === "providers" && (
@@ -1349,6 +1342,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								destructiveCommandGuardEnabled={destructiveCommandGuardEnabled}
 								alwaysDenyUnapprovedCommands={alwaysDenyUnapprovedCommands}
 								alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
+								alwaysAllowBrowser={alwaysAllowBrowser}
 								followupAutoApproveTimeoutMs={followupAutoApproveTimeoutMs}
 								allowedCommands={allowedCommands}
 								allowedMaxRequests={allowedMaxRequests ?? undefined}
@@ -1429,6 +1423,17 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								terminalProfile={terminalProfile}
 								execaShellPath={execaShellPath}
 								onTerminalProfilePickerOpened={() => setChangeDetected(true)}
+								setCachedStateField={setCachedStateField}
+							/>
+						)}
+
+						{/* Browser Section */}
+						{renderTab === "browser" && (
+							<BrowserSettings
+								browserToolEnabled={browserToolEnabled}
+								browserHeadless={browserHeadless}
+								browserUseSystemChrome={browserUseSystemChrome}
+								browserViewportSize={browserViewportSize}
 								setCachedStateField={setCachedStateField}
 							/>
 						)}

@@ -48,6 +48,10 @@ export const AutoApproveDropdown = ({
 		setAlwaysAllowModeSwitch,
 		setAlwaysAllowSubtasks,
 		setAlwaysAllowFollowupQuestions,
+		setAlwaysAllowBrowser,
+		allowedCommands,
+		setAllowedCommands,
+		destructiveCommandGuardEnabled,
 	} = useExtensionState()
 
 	const toggles = useAutoApprovalToggles()
@@ -78,6 +82,9 @@ export const AutoApproveDropdown = ({
 				case "alwaysAllowFollowupQuestions":
 					setAlwaysAllowFollowupQuestions(value)
 					break
+				case "alwaysAllowBrowser":
+					setAlwaysAllowBrowser(value)
+					break
 			}
 
 			// If enabling any option, ensure autoApprovalEnabled is true.
@@ -95,28 +102,56 @@ export const AutoApproveDropdown = ({
 			setAlwaysAllowModeSwitch,
 			setAlwaysAllowSubtasks,
 			setAlwaysAllowFollowupQuestions,
+			setAlwaysAllowBrowser,
 			setAutoApprovalEnabled,
 		],
 	)
 
-	const handleSelectAll = React.useCallback(() => {
-		// Enable all options
-		Object.keys(autoApproveSettingsConfig).forEach((key) => {
-			onAutoApproveToggle(key as AutoApproveSetting, true)
-		})
-		// Enable master auto-approval
-		if (!autoApprovalEnabled) {
-			setAutoApprovalEnabled(true)
-			vscode.postMessage({ type: "autoApprovalEnabled", bool: true })
-		}
-	}, [onAutoApproveToggle, autoApprovalEnabled, setAutoApprovalEnabled])
+	const applyBulkAutoApprove = React.useCallback(
+		(enabled: boolean) => {
+			setAlwaysAllowReadOnly(enabled)
+			setAlwaysAllowWrite(enabled)
+			setAlwaysAllowExecute(enabled)
+			setAlwaysAllowMcp(enabled)
+			setAlwaysAllowModeSwitch(enabled)
+			setAlwaysAllowSubtasks(enabled)
+			setAlwaysAllowFollowupQuestions(enabled)
+			setAlwaysAllowBrowser(enabled)
 
-	const handleSelectNone = React.useCallback(() => {
-		// Disable all options
-		Object.keys(autoApproveSettingsConfig).forEach((key) => {
-			onAutoApproveToggle(key as AutoApproveSetting, false)
-		})
-	}, [onAutoApproveToggle])
+			const updatedSettings = Object.fromEntries(
+				Object.keys(autoApproveSettingsConfig).map((key) => [key, enabled]),
+			)
+			vscode.postMessage({ type: "updateSettings", updatedSettings })
+
+			if (enabled && !autoApprovalEnabled) {
+				setAutoApprovalEnabled(true)
+				vscode.postMessage({ type: "autoApprovalEnabled", bool: true })
+			}
+		},
+		[
+			autoApprovalEnabled,
+			setAlwaysAllowReadOnly,
+			setAlwaysAllowWrite,
+			setAlwaysAllowExecute,
+			setAlwaysAllowMcp,
+			setAlwaysAllowModeSwitch,
+			setAlwaysAllowSubtasks,
+			setAlwaysAllowFollowupQuestions,
+			setAlwaysAllowBrowser,
+			setAutoApprovalEnabled,
+		],
+	)
+
+	const handleSelectAll = React.useCallback(() => applyBulkAutoApprove(true), [applyBulkAutoApprove])
+	const handleSelectNone = React.useCallback(() => applyBulkAutoApprove(false), [applyBulkAutoApprove])
+
+	const allowAllCommands = (allowedCommands ?? []).includes("*")
+	const handleToggleAllowAllCommands = React.useCallback(() => {
+		const current = allowedCommands ?? []
+		const nextAllowed = current.includes("*") ? current.filter((cmd) => cmd !== "*") : [...current, "*"]
+		setAllowedCommands(nextAllowed)
+		vscode.postMessage({ type: "updateSettings", updatedSettings: { allowedCommands: nextAllowed } })
+	}, [allowedCommands, setAllowedCommands])
 
 	const handleOpenSettings = React.useCallback(
 		() =>
@@ -275,6 +310,35 @@ export const AutoApproveDropdown = ({
 							)
 						})}
 					</div>
+
+					{effectiveAutoApprovalEnabled && toggles.alwaysAllowExecute && (
+						<div className="flex items-center justify-between gap-2 border-t border-vscode-dropdown-border/60 px-3 py-1.5 text-[11px] text-vscode-descriptionForeground">
+							<span className="min-w-0 truncate">
+								{destructiveCommandGuardEnabled
+									? t("chat:autoApprove.executeScopeDcg")
+									: allowAllCommands
+										? t("chat:autoApprove.executeScopeAll")
+										: t("chat:autoApprove.executeScopeList", {
+												count: (allowedCommands ?? []).length,
+											})}
+							</span>
+							{!destructiveCommandGuardEnabled && (
+								<button
+									type="button"
+									onClick={handleToggleAllowAllCommands}
+									aria-pressed={allowAllCommands}
+									data-testid="auto-approve-execute-allow-all"
+									className={cn(
+										"shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors border",
+										allowAllCommands
+											? "border-vscode-focusBorder bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground cursor-pointer"
+											: "border-vscode-dropdown-border bg-transparent text-vscode-foreground hover:bg-vscode-list-hoverBackground cursor-pointer",
+									)}>
+									{t("chat:autoApprove.allowAllCommands")}
+								</button>
+							)}
+						</div>
+					)}
 
 					{/* Bottom bar with Select All/None buttons */}
 					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-vscode-dropdown-border px-2 py-1.5">

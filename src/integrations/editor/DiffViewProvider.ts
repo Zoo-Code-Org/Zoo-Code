@@ -20,6 +20,7 @@ import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
 import { Task } from "../../core/task/Task"
 
 import { DecorationController } from "./DecorationController"
+import { PendingChangesManager } from "./PendingChangesManager"
 
 export const DIFF_VIEW_URI_SCHEME = "cline-diff"
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
@@ -429,6 +430,14 @@ export class DiffViewProvider {
 
 		// Just in case the new content has a mix of varying EOL characters.
 		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
+
+		PendingChangesManager.getInstance().recordChange({
+			absolutePath,
+			relPath: this.relPath,
+			baselineContent: this.originalContent ?? "",
+			currentContent: normalizedEditedContent,
+			isNewFile: this.editType === "create",
+		})
 
 		if (normalizedEditedContent !== normalizedNewContent) {
 			// User made changes before approving edit.

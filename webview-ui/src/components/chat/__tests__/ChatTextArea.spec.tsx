@@ -61,6 +61,8 @@ describe("ChatTextArea", () => {
 			},
 			taskHistory: [],
 			cwd: "/test/workspace",
+			browserToolEnabled: true,
+			setBrowserToolEnabled: vi.fn(),
 		})
 	})
 
@@ -96,14 +98,37 @@ describe("ChatTextArea", () => {
 		}
 	})
 
-	it("shows only photo and file actions in the plus menu while speech is idle", () => {
+	it("shows Files, Folder, Mentions, Actions and Browser in the plus menu while speech is idle", () => {
+		const setBrowserToolEnabled = vi.fn()
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			filePaths: [],
+			openedTabs: [],
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.anthropic,
+			},
+			taskHistory: [],
+			cwd: "/test/workspace",
+			browserToolEnabled: true,
+			setBrowserToolEnabled,
+		})
+
 		render(<ChatTextArea {...defaultProps} inputValue="Draft" />)
 		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
 		const actions = within(screen.getByTestId("composer-actions-menu")).getAllByRole("button")
 
-		expect(actions).toHaveLength(2)
-		expect(actions[0]).toHaveAccessibleName("chat:addPhotos")
-		expect(actions[1]).toHaveAccessibleName("chat:mentionFile")
+		expect(actions).toHaveLength(5)
+		expect(actions[0]).toHaveAccessibleName("chat:composerMenu.files")
+		expect(actions[1]).toHaveAccessibleName("chat:composerMenu.folder")
+		expect(actions[2]).toHaveAccessibleName("chat:composerMenu.mentions")
+		expect(actions[3]).toHaveAccessibleName("chat:composerMenu.actions")
+		expect(actions[4]).toHaveTextContent("chat:composerMenu.browser")
+
+		fireEvent.click(actions[4])
+		expect(setBrowserToolEnabled).toHaveBeenCalledWith(false)
+		expect(mockPostMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: { browserToolEnabled: false },
+		})
 	})
 
 	describe("enhanced prompt response", () => {
@@ -1323,21 +1348,22 @@ describe("ChatTextArea", () => {
 		})
 	})
 
-	it.each([false, true])("respects the image attachment limit in the plus menu (disabled=%s)", (disabled) => {
-		render(<ChatTextArea {...defaultProps} shouldDisableImages={disabled} />)
-		const trigger = screen.getByTestId("composer-overflow-trigger")
-		fireEvent.click(trigger)
-		const addImages = screen.getByRole("button", { name: "chat:addPhotos" })
-		if (disabled) {
-			expect(addImages).toBeDisabled()
-			return
-		}
-		fireEvent.click(addImages)
-		expect(defaultProps.onSelectImages).toHaveBeenCalledTimes(1)
-		expect(trigger).toHaveAttribute("aria-expanded", "false")
-	})
+	it.each([false, true])(
+		"triggers OS file selection from Files in the plus menu (shouldDisableImages=%s)",
+		(disabled) => {
+			const onSelectFiles = vi.fn()
+			render(<ChatTextArea {...defaultProps} onSelectFiles={onSelectFiles} shouldDisableImages={disabled} />)
+			const trigger = screen.getByTestId("composer-overflow-trigger")
+			fireEvent.click(trigger)
+			const addFiles = screen.getByRole("button", { name: "chat:composerMenu.files" })
+			expect(addFiles).toBeEnabled()
+			fireEvent.click(addFiles)
+			expect(onSelectFiles).toHaveBeenCalledTimes(1)
+			expect(trigger).toHaveAttribute("aria-expanded", "false")
+		},
+	)
 
-	it("opens the workspace file picker from plus and inserts a mention without losing draft text", () => {
+	it("opens the folder picker from plus and inserts a folder mention without losing draft text", () => {
 		const extensionState = vi.mocked(useExtensionState)
 		extensionState.mockReturnValue({ ...extensionState(), filePaths: ["src/source.ts", "src/folder/"] })
 		function Draft() {
@@ -1348,12 +1374,44 @@ describe("ChatTextArea", () => {
 		const editor = screen.getByRole("textbox") as HTMLTextAreaElement
 		editor.setSelectionRange(12, 12)
 		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
-		fireEvent.click(screen.getByRole("button", { name: "chat:mentionFile" }))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.folder" }))
 		expect(editor).toHaveValue("Review this @ next")
-		expect(screen.queryByText("folder")).not.toBeInTheDocument()
-		fireEvent.click(screen.getByText("source.ts"))
-		expect(editor.value).toMatch(/^Review this @\/src\/source\.ts +next$/)
+		expect(screen.queryByText("source.ts")).not.toBeInTheDocument()
+		fireEvent.click(screen.getByText("folder"))
+		expect(editor.value).toMatch(/^Review this @\/src\/folder\/ +next$/)
 		expect(defaultProps.onSend).not.toHaveBeenCalled()
+	})
+
+	it("opens mentions and actions menus from plus and inserts selected file paths from selectedFiles", () => {
+		const extensionState = vi.mocked(useExtensionState)
+		extensionState.mockReturnValue({
+			...extensionState(),
+			cwd: "/workspace/project",
+			filePaths: ["src/source.ts", "src/folder/"],
+		})
+		function Draft() {
+			const [value, setValue] = useState("")
+			return <ChatTextArea {...defaultProps} inputValue={value} setInputValue={setValue} />
+		}
+		render(<Draft />)
+		const editor = screen.getByRole("textbox") as HTMLTextAreaElement
+
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.mentions" }))
+		expect(editor).toHaveValue("@")
+		expect(screen.getByText("chat:contextMenu.problems")).toBeInTheDocument()
+
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.actions" }))
+		expect(editor.value.startsWith("/")).toBe(true)
+
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: { type: "selectedFiles", filePaths: ["/workspace/project/src/source.ts"] },
+			}),
+		)
+		expect(editor.value).toContain("@/src/source.ts")
 	})
 
 	describe("blank suggestion copy crash (issue #1226)", () => {
@@ -1611,6 +1669,19 @@ describe("ChatTextArea", () => {
 
 			// The remainder after the cursor ("def") is preserved.
 			expect(defaultProps.setInputValue).toHaveBeenCalledWith("abc/some/path def")
+		})
+
+		it("invokes onAcceptPrimaryAction when Enter is pressed with an empty input", () => {
+			const onAcceptPrimaryAction = vi.fn()
+			const { container } = render(
+				<ChatTextArea {...defaultProps} inputValue="" onAcceptPrimaryAction={onAcceptPrimaryAction} />,
+			)
+			const textarea = getTextarea(container)
+
+			fireEvent.keyDown(textarea, { key: "Enter" })
+
+			expect(onAcceptPrimaryAction).toHaveBeenCalledTimes(1)
+			expect(defaultProps.onSend).not.toHaveBeenCalled()
 		})
 	})
 })

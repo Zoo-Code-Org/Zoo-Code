@@ -49,6 +49,7 @@
 	},
 	"confirmation": {
 		"deleteMessage": "Delete Message",
+		"revertToMessage": "Undo to this message (restore text to input)",
 		"deleteWarning": "Deleting this message will delete all subsequent messages in the conversation. Do you want to proceed?",
 		"editMessage": "Edit Message",
 		"editWarning": "Editing this message will delete all subsequent messages in the conversation. Do you want to proceed?",

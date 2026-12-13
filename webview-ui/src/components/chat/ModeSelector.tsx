@@ -134,36 +134,36 @@ export const ModeSelector = ({
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- onChange omitted to prevent loops when parent doesn't memoize
 	}, [modes, value])
 
-	// Memoize searchable items for fuzzy search with separate name and
-	// description search.
+	// Build Fzf indices lazily only when searching.
 	const nameSearchItems = React.useMemo(() => {
+		if (!searchValue) return []
 		return modes.map((mode) => ({
 			original: mode,
 			searchStr: [mode.name, mode.slug].filter(Boolean).join(" "),
 		}))
-	}, [modes])
+	}, [searchValue, modes])
 
 	const descriptionSearchItems = React.useMemo(() => {
+		if (!searchValue) return []
 		return modes.map((mode) => ({
 			original: mode,
 			searchStr: mode.description || "",
 		}))
-	}, [modes])
+	}, [searchValue, modes])
 
-	// Create memoized Fzf instances for name and description searches.
 	const nameFzfInstance = React.useMemo(
-		() => new Fzf(nameSearchItems, { selector: (item) => item.searchStr }),
-		[nameSearchItems],
+		() => (searchValue ? new Fzf(nameSearchItems, { selector: (item) => item.searchStr }) : null),
+		[searchValue, nameSearchItems],
 	)
 
 	const descriptionFzfInstance = React.useMemo(
-		() => new Fzf(descriptionSearchItems, { selector: (item) => item.searchStr }),
-		[descriptionSearchItems],
+		() => (searchValue ? new Fzf(descriptionSearchItems, { selector: (item) => item.searchStr }) : null),
+		[searchValue, descriptionSearchItems],
 	)
 
 	// Filter modes based on search value using fuzzy search with priority.
 	const filteredModes = React.useMemo(() => {
-		if (!searchValue) return modes
+		if (!searchValue || !nameFzfInstance || !descriptionFzfInstance) return modes
 
 		// First search in names/slugs.
 		const nameMatches = nameFzfInstance.find(searchValue)

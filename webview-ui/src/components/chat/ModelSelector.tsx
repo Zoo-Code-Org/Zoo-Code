@@ -263,12 +263,12 @@ export const ModelSelector = ({
 	const { isUnsupported, field, models, isLoading } = useModelListForProvider(provider, apiConfiguration)
 
 	const filteredModelRecord = React.useMemo(
-		() => filterModels(models, provider, organizationAllowList),
-		[models, provider, organizationAllowList],
+		() => (open ? filterModels(models, provider, organizationAllowList) : null),
+		[open, models, provider, organizationAllowList],
 	)
 
 	const modelIds = React.useMemo(() => {
-		if (!filteredModelRecord) return []
+		if (!open || !filteredModelRecord) return []
 		return Object.entries(filteredModelRecord)
 			.filter(([id, info]) => {
 				if (id === selectedModelId) return true
@@ -278,26 +278,35 @@ export const ModelSelector = ({
 			})
 			.map(([id]) => id)
 			.sort((a, b) => a.localeCompare(b))
-	}, [filteredModelRecord, selectedModelId])
+	}, [open, filteredModelRecord, selectedModelId])
 
 	const searchableItems = React.useMemo(
 		() =>
-			modelIds.map((id) => ({
-				id,
-				searchStr: [id, filteredModelRecord?.[id]?.displayName].filter(Boolean).join(" "),
-			})),
-		[modelIds, filteredModelRecord],
+			open
+				? modelIds.map((id) => ({
+						id,
+						searchStr: [id, filteredModelRecord?.[id]?.displayName].filter(Boolean).join(" "),
+					}))
+				: [],
+		[open, modelIds, filteredModelRecord],
 	)
 
 	const fzfInstance = React.useMemo(
-		() => new Fzf(searchableItems, { selector: (item) => item.searchStr }),
-		[searchableItems],
+		() =>
+			open && searchableItems.length > 0
+				? new Fzf(searchableItems, { selector: (item) => item.searchStr })
+				: null,
+		[open, searchableItems],
 	)
 
 	const filteredModelIds = React.useMemo(() => {
-		if (!searchValue) return modelIds
-		return fzfInstance.find(searchValue).map((result) => result.item.id)
-	}, [modelIds, searchValue, fzfInstance])
+		if (!open) return []
+		if (!searchValue || !fzfInstance) return modelIds
+		return fzfInstance
+			.find(searchValue)
+			.slice(0, 80)
+			.map((result) => result.item.id)
+	}, [open, modelIds, searchValue, fzfInstance])
 
 	const triggerLabel = selectedModelInfo?.displayName ?? selectedModelId ?? ""
 	const triggerAriaLabel = triggerLabel ? `${title}: ${triggerLabel}` : title

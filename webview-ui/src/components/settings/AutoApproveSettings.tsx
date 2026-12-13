@@ -34,6 +34,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	destructiveCommandGuardEnabled?: boolean
 	alwaysDenyUnapprovedCommands?: boolean
 	alwaysAllowFollowupQuestions?: boolean
+	alwaysAllowBrowser?: boolean
 	followupAutoApproveTimeoutMs?: number
 	allowedCommands?: string[]
 	allowedMaxRequests?: number | undefined
@@ -54,6 +55,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "destructiveCommandGuardEnabled"
 		| "alwaysDenyUnapprovedCommands"
 		| "alwaysAllowFollowupQuestions"
+		| "alwaysAllowBrowser"
 		| "followupAutoApproveTimeoutMs"
 		| "allowedCommands"
 		| "allowedMaxRequests"
@@ -84,6 +86,7 @@ export const AutoApproveSettings = ({
 	destructiveCommandGuardEnabled,
 	alwaysDenyUnapprovedCommands,
 	alwaysAllowFollowupQuestions,
+	alwaysAllowBrowser,
 	followupAutoApproveTimeoutMs = 60000,
 	allowedCommands,
 	allowedMaxRequests,
@@ -176,6 +179,7 @@ export const AutoApproveSettings = ({
 						alwaysAllowSubtasks={alwaysAllowSubtasks}
 						alwaysAllowExecute={alwaysAllowExecute}
 						alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
+						alwaysAllowBrowser={alwaysAllowBrowser}
 						onToggle={(key, value) => setCachedStateField(key, value)}
 					/>
 

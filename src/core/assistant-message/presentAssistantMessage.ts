@@ -40,6 +40,7 @@ import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
 import { mcpLoadTool } from "../tools/McpLoadTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
+import { browserActionTool } from "../tools/BrowserActionTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
 import { isValidToolName, validateToolUse } from "../tools/validateToolUse"
 import { buildToolRequirements, type RequestPolicySnapshot } from "../prompts/tools/effective-tool-policy"
@@ -559,6 +560,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return `[${block.name} for '${block.params.skill}'${block.params.args ? ` with args: ${block.params.args}` : ""}]`
 					case "generate_image":
 						return `[${block.name} for '${block.params.path}']`
+					case "browser_action":
+						return `[${block.name} (${block.params.action ?? "action"})]`
 					default:
 						return `[${block.name}]`
 				}
@@ -1104,6 +1107,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				case "generate_image":
 					await checkpointSaveAndMark(cline)
 					await generateImageTool.handle(cline, block as ToolUse<"generate_image">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "browser_action":
+					await browserActionTool.handle(cline, block as ToolUse<"browser_action">, {
 						askApproval,
 						handleError,
 						pushToolResult,

@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { ChevronDown, ChevronRight, FileDiff } from "lucide-react"
+import { ChevronDown, ChevronUp, FileDiff } from "lucide-react"
 import { createTwoFilesPatch } from "diff"
 
-import type { ClineMessage, ExtensionMessage } from "@roo-code/types"
+import type { ClineMessage, ExtensionMessage, PendingFileChangeSummary } from "@roo-code/types"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui"
 import { cn } from "@/lib/utils"
@@ -15,13 +15,15 @@ import CodeAccordion from "../common/CodeAccordion"
 interface FileChangesPanelProps {
 	clineMessages: ClineMessage[] | undefined
 	taskId?: string
+	pendingChanges?: PendingFileChangeSummary[]
 	className?: string
 }
 
 // `ts` is not unique, so the message's own id identifies it; `ts` only covers messages persisted without one.
 const originalKey = (entry: { messageId?: string; ts: number }) => entry.messageId ?? `ts:${entry.ts}`
+const normalizePathKey = (filePath: string) => filePath.replace(/\\/g, "/").replace(/^\.\//, "")
 
-const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChangesPanelProps) => {
+const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, className }: FileChangesPanelProps) => {
 	const { t } = useAppTranslation()
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
@@ -142,44 +144,89 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		return () => window.removeEventListener("message", handler)
 	}, [taskId])
 
-	if (fileChanges.length === 0) return null
+	const handleReviewClick = useCallback(() => {
+		setPanelExpanded(true)
+		const firstPath = byPath.keys().next().value as string | undefined
+		if (firstPath && expandedPaths.size === 0) {
+			togglePath(firstPath)
+		}
+	}, [byPath, expandedPaths.size, togglePath])
 
-	const fileCount = byPath.size
+	const pendingByPath = useMemo(() => {
+		const map = new Map<string, PendingFileChangeSummary>()
+		for (const item of pendingChanges ?? []) {
+			map.set(normalizePathKey(item.path), item)
+		}
+		return map
+	}, [pendingChanges])
+
+	const hasPendingChanges = (pendingChanges?.length ?? 0) > 0
+
+	if (fileChanges.length === 0 && !hasPendingChanges) return null
+
+	const fileCount = Math.max(byPath.size, pendingByPath.size)
 
 	return (
-		<Collapsible open={panelExpanded} onOpenChange={setPanelExpanded} className={cn("px-3", className)}>
-			<CollapsibleTrigger
-				className={cn(
-					"flex items-center gap-2 w-full py-2 rounded-md text-left text-vscode-foreground",
-					"hover:bg-vscode-list-hoverBackground",
-				)}>
-				{panelExpanded ? (
-					<ChevronDown className="size-4 shrink-0" aria-hidden />
-				) : (
-					<ChevronRight className="size-4 shrink-0" aria-hidden />
-				)}
-				<FileDiff className="size-4 shrink-0" aria-hidden />
-				<span className="text-sm font-medium">
-					{t("chat:fileChangesInConversation.header", { count: fileCount })}
-				</span>
-				{totalStats.added > 0 || totalStats.removed > 0 ? (
-					<div
-						className="flex items-center gap-2 ml-auto shrink-0"
-						aria-label={t("chat:fileChangesInConversation.lineStatsAriaLabel", {
-							added: totalStats.added,
-							removed: totalStats.removed,
-						})}>
-						<span className="text-xs font-medium text-vscode-charts-green" data-testid="total-added">
-							+{totalStats.added}
-						</span>
-						<span className="text-xs font-medium text-vscode-charts-red" data-testid="total-removed">
-							-{totalStats.removed}
-						</span>
+		<Collapsible
+			open={panelExpanded}
+			onOpenChange={setPanelExpanded}
+			className={cn(
+				"shrink-0 mx-[15px] mb-1.5 rounded-[10px] border border-vscode-panel-border bg-vscode-foreground/[0.03] overflow-hidden",
+				className,
+			)}>
+			<div className="flex items-center justify-between gap-2 px-3 py-1.5">
+				<CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left text-vscode-foreground hover:opacity-90 cursor-pointer border-0 bg-transparent">
+					<span className="text-xs font-medium truncate">
+						{t("chat:fileChangesInConversation.header", { count: fileCount })}
+					</span>
+					{totalStats.added > 0 || totalStats.removed > 0 ? (
+						<div
+							className="flex items-center gap-1.5 shrink-0 tabular-nums"
+							aria-label={t("chat:fileChangesInConversation.lineStatsAriaLabel", {
+								added: totalStats.added,
+								removed: totalStats.removed,
+							})}>
+							<span className="text-xs font-medium text-vscode-charts-green" data-testid="total-added">
+								+{totalStats.added}
+							</span>
+							<span className="text-xs font-medium text-vscode-charts-red" data-testid="total-removed">
+								-{totalStats.removed}
+							</span>
+						</div>
+					) : null}
+					{panelExpanded ? (
+						<ChevronUp className="size-3.5 shrink-0 text-vscode-descriptionForeground" aria-hidden />
+					) : (
+						<ChevronDown className="size-3.5 shrink-0 text-vscode-descriptionForeground" aria-hidden />
+					)}
+				</CollapsibleTrigger>
+				{hasPendingChanges ? (
+					<div className="flex items-center gap-1.5 shrink-0">
+						<button
+							type="button"
+							onClick={() => vscode.postMessage({ type: "rejectAllPendingChanges" })}
+							className="inline-flex h-6 shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-xs font-medium text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.08] hover:text-vscode-foreground cursor-pointer transition-colors">
+							{t("chat:fileChangesInConversation.rejectAll")}
+						</button>
+						<button
+							type="button"
+							onClick={() => vscode.postMessage({ type: "acceptAllPendingChanges" })}
+							className="inline-flex h-6 shrink-0 items-center rounded-md border-0 bg-vscode-button-background px-2.5 text-xs font-medium text-vscode-button-foreground hover:bg-vscode-button-hoverBackground cursor-pointer transition-colors">
+							{t("chat:fileChangesInConversation.acceptAll")}
+						</button>
 					</div>
-				) : null}
-			</CollapsibleTrigger>
-			<CollapsibleContent>
-				<div className="flex flex-col gap-1 pb-2 pl-6">
+				) : (
+					<button
+						type="button"
+						onClick={handleReviewClick}
+						className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-vscode-panel-border bg-vscode-foreground/[0.05] px-2 text-xs font-medium text-vscode-foreground hover:bg-vscode-foreground/[0.1] cursor-pointer transition-colors">
+						<FileDiff className="size-3.5 shrink-0 text-vscode-descriptionForeground" aria-hidden />
+						<span>{t("chat:fileChangesInConversation.review")}</span>
+					</button>
+				)}
+			</div>
+			<CollapsibleContent className="max-h-[40vh] overflow-y-auto">
+				<div className="flex flex-col border-t border-vscode-panel-border/60 divide-y divide-vscode-panel-border/40">
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
@@ -197,18 +244,40 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 							}),
 							{ added: 0, removed: 0 },
 						)
+						const pendingItem = pendingByPath.get(normalizePathKey(path))
 						const isExpanded = expandedPaths.has(path)
 						return (
-							<div key={path} className="rounded border border-vscode-panel-border overflow-hidden">
+							<div key={path} className="overflow-hidden">
 								<CodeAccordion
 									path={path}
 									code={displayDiff}
 									language="diff"
+									variant="file-row"
 									isExpanded={isExpanded}
 									onToggleExpand={() => togglePath(path)}
 									diffStats={
 										combinedStats.added > 0 || combinedStats.removed > 0 ? combinedStats : undefined
 									}
+									onAcceptFile={
+										pendingItem
+											? () =>
+													vscode.postMessage({
+														type: "acceptPendingChange",
+														text: pendingItem.absolutePath,
+													})
+											: undefined
+									}
+									onRejectFile={
+										pendingItem
+											? () =>
+													vscode.postMessage({
+														type: "rejectPendingChange",
+														text: pendingItem.absolutePath,
+													})
+											: undefined
+									}
+									acceptFileLabel={t("chat:fileChangesInConversation.acceptFile")}
+									rejectFileLabel={t("chat:fileChangesInConversation.rejectFile")}
 									onJumpToFile={
 										path
 											? () =>

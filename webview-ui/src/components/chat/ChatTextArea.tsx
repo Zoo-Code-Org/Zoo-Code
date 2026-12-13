@@ -1,7 +1,20 @@
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useEvent } from "react-use"
 import DynamicTextArea from "react-textarea-autosize"
-import { Plus, Ellipsis, Paperclip, FolderOpen, VolumeX, X, ListEnd, Square, ArrowUp } from "lucide-react"
+import {
+	Plus,
+	Ellipsis,
+	Paperclip,
+	Folder,
+	AtSign,
+	SquarePen,
+	Globe,
+	VolumeX,
+	X,
+	ListEnd,
+	Square,
+	ArrowRight,
+} from "lucide-react"
 
 import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
 import { generatedSegments } from "@roo/mentionSegments"
@@ -204,7 +217,9 @@ interface ChatTextAreaProps {
 	selectedImages: string[]
 	setSelectedImages: React.Dispatch<React.SetStateAction<string[]>>
 	onSend: () => void
+	onAcceptPrimaryAction?: () => void
 	onSelectImages: () => void
+	onSelectFiles?: () => void
 	shouldDisableImages: boolean
 	onHeightChange?: (height: number) => void
 	setMode?: (value: Mode) => void
@@ -232,7 +247,9 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			selectedImages,
 			setSelectedImages,
 			onSend,
+			onAcceptPrimaryAction,
 			onSelectImages,
+			onSelectFiles,
 			shouldDisableImages,
 			onHeightChange,
 			setMode,
@@ -268,6 +285,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			commands,
 			enterBehavior,
 			lockApiConfigAcrossModes,
+			browserToolEnabled,
+			setBrowserToolEnabled,
 		} = useExtensionState()
 
 		// Find the ID and display text for the currently selected API configuration.
@@ -389,6 +408,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		const [isDraggingOver, setIsDraggingOver] = useState(false)
 		const [showContextMenu, setShowContextMenu] = useState(false)
+		const [composerMenuOpen, setComposerMenuOpen] = useState(false)
 		const [cursorPosition, setCursorPosition] = useState(0)
 		const [searchQuery, setSearchQuery] = useState("")
 		const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -659,19 +679,19 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 				// Handle Enter key based on enterBehavior setting
 				if (event.key === "Enter" && !isComposing) {
-					if (enterBehavior === "newline") {
-						// New behavior: Enter = newline, Ctrl/Cmd+Enter = send
-						if (event.ctrlKey || event.metaKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
-							onSend()
-						}
-						// Otherwise, let Enter create newline (don't preventDefault)
-					} else {
-						// Default behavior: Enter = send, Shift+Enter = newline
-						if (!event.shiftKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
+					const isSubmitKey = enterBehavior === "newline" ? event.ctrlKey || event.metaKey : !event.shiftKey
+
+					if (isSubmitKey) {
+						event.preventDefault()
+						resetHistoryNavigation()
+						if (
+							!normalizedInputValue.trim() &&
+							selectedImages.length === 0 &&
+							!composerMenuOpen &&
+							onAcceptPrimaryAction
+						) {
+							onAcceptPrimaryAction()
+						} else {
 							onSend()
 						}
 					}
@@ -723,6 +743,9 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			},
 			[
 				onSend,
+				onAcceptPrimaryAction,
+				composerMenuOpen,
+				selectedImages.length,
 				showContextMenu,
 				searchQuery,
 				selectedMenuIndex,
@@ -996,6 +1019,37 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			[updateCursorPosition],
 		)
 
+		const insertMentionPaths = useCallback(
+			(lines: string[], ensureLeadingSpace = false) => {
+				if (lines.length === 0) {
+					return
+				}
+
+				const before = normalizedInputValue.slice(0, cursorPosition)
+				let inserted = ensureLeadingSpace && before && !/\s$/.test(before) ? " " : ""
+
+				// Using a standard for loop instead of forEach for potential performance gains.
+				for (let i = 0; i < lines.length; i++) {
+					// Convert each path to a mention-friendly format
+					inserted += convertToMentionPath(lines[i], cwd)
+
+					// Add space after each mention except the last one
+					if (i < lines.length - 1) {
+						inserted += " "
+					}
+				}
+
+				// Add space after the last mention and append the rest of the input
+				inserted += " "
+				const newValue = before + inserted + normalizedInputValue.slice(cursorPosition)
+				const newCursorPosition = before.length + inserted.length
+				setInputValue(newValue)
+				setCursorPosition(newCursorPosition)
+				setIntendedCursorPosition(newCursorPosition)
+			},
+			[cursorPosition, cwd, normalizedInputValue, setInputValue],
+		)
+
 		const handleDrop = useCallback(
 			async (e: React.DragEvent<HTMLDivElement>) => {
 				e.preventDefault()
@@ -1008,37 +1062,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				if (text) {
 					// Split text on newlines to handle multiple files
 					const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "")
-
-					if (lines.length > 0) {
-						// Process each line as a separate file path
-						let newValue = normalizedInputValue.slice(0, cursorPosition)
-						let totalLength = 0
-
-						// Using a standard for loop instead of forEach for potential performance gains.
-						for (let i = 0; i < lines.length; i++) {
-							const line = lines[i]
-							// Convert each path to a mention-friendly format
-							const mentionText = convertToMentionPath(line, cwd)
-							newValue += mentionText
-							totalLength += mentionText.length
-
-							// Add space after each mention except the last one
-							if (i < lines.length - 1) {
-								newValue += " "
-								totalLength += 1
-							}
-						}
-
-						// Add space after the last mention and append the rest of the input
-						newValue += " " + normalizedInputValue.slice(cursorPosition)
-						totalLength += 1
-
-						setInputValue(newValue)
-						const newCursorPosition = cursorPosition + totalLength
-						setCursorPosition(newCursorPosition)
-						setIntendedCursorPosition(newCursorPosition)
-					}
-
+					insertMentionPaths(lines)
 					return
 				}
 
@@ -1088,21 +1112,10 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					}
 				}
 			},
-			[
-				cursorPosition,
-				cwd,
-				normalizedInputValue,
-				setInputValue,
-				setCursorPosition,
-				setIntendedCursorPosition,
-				shouldDisableImages,
-				setSelectedImages,
-				t,
-			],
+			[insertMentionPaths, shouldDisableImages, setSelectedImages, t],
 		)
 
 		const [isTtsPlaying, setIsTtsPlaying] = useState(false)
-		const [composerMenuOpen, setComposerMenuOpen] = useState(false)
 		const [moreMenuOpen, setMoreMenuOpen] = useState(false)
 		const portalContainer = useRooPortal("roo-portal")
 		const composerCardRef = useRef<HTMLDivElement>(null)
@@ -1119,7 +1132,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		}, [])
 		const focusEditorAfterMenu = useRef(false)
 
-		const openFileMentions = () => {
+		const openMentionMenu = (targetType: ContextMenuOptionType | null) => {
 			const editor = textAreaRef.current
 			if (!editor) return
 
@@ -1132,9 +1145,27 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			setCursorPosition(prefix.length)
 			setIntendedCursorPosition(prefix.length)
 			setSearchQuery("")
-			setSelectedMenuIndex(0)
-			setSelectedType(ContextMenuOptionType.File)
+			setSelectedMenuIndex(targetType === null ? 3 : 0)
+			setSelectedType(targetType)
 			setShowContextMenu(true)
+			focusEditorAfterMenu.current = true
+			setComposerMenuOpen(false)
+		}
+
+		const openActionsMenu = () => {
+			const editor = textAreaRef.current
+			if (!editor) return
+
+			const trimmedStart = normalizedInputValue.trimStart()
+			const nextValue = trimmedStart.startsWith("/") ? trimmedStart : trimmedStart ? `/${trimmedStart}` : "/"
+			setInputValue(nextValue)
+			setCursorPosition(1)
+			setIntendedCursorPosition(1)
+			setSearchQuery("/")
+			setSelectedMenuIndex(1)
+			setSelectedType(null)
+			setShowContextMenu(true)
+			vscode.postMessage({ type: "requestCommands" })
 			focusEditorAfterMenu.current = true
 			setComposerMenuOpen(false)
 		}
@@ -1146,6 +1177,13 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				setIsTtsPlaying(true)
 			} else if (message.type === "ttsStop") {
 				setIsTtsPlaying(false)
+			} else if (message.type === "selectedFiles" && !isEditMode && message.context !== "edit") {
+				if (message.filePaths?.length) {
+					insertMentionPaths(message.filePaths, true)
+				}
+				if (message.images?.length || message.filePaths?.length) {
+					setTimeout(() => textAreaRef.current?.focus(), 0)
+				}
 			}
 		})
 
@@ -1375,18 +1413,59 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								)}>
 								<button
 									type="button"
-									disabled={shouldDisableImages}
 									onClick={() => {
 										setComposerMenuOpen(false)
-										onSelectImages()
+										;(onSelectFiles ?? onSelectImages)()
 									}}
 									className={COMPOSER_MENU_BUTTON}>
 									<Paperclip className={COMPOSER_MENU_ICON} />
-									{t("chat:addPhotos")}
+									{t("chat:composerMenu.files")}
 								</button>
-								<button type="button" onClick={openFileMentions} className={COMPOSER_MENU_BUTTON}>
-									<FolderOpen className={COMPOSER_MENU_ICON} />
-									{t("chat:mentionFile")}
+								<button
+									type="button"
+									onClick={() => openMentionMenu(ContextMenuOptionType.Folder)}
+									className={COMPOSER_MENU_BUTTON}>
+									<Folder className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.folder")}
+								</button>
+								<button
+									type="button"
+									onClick={() => openMentionMenu(null)}
+									className={COMPOSER_MENU_BUTTON}>
+									<AtSign className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.mentions")}
+								</button>
+								<button type="button" onClick={openActionsMenu} className={COMPOSER_MENU_BUTTON}>
+									<SquarePen className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.actions")}
+								</button>
+								<button
+									type="button"
+									onClick={() => {
+										const nextEnabled = !(browserToolEnabled ?? true)
+										setBrowserToolEnabled(nextEnabled)
+										vscode.postMessage({
+											type: "updateSettings",
+											updatedSettings: { browserToolEnabled: nextEnabled },
+										})
+										setComposerMenuOpen(false)
+									}}
+									className={cn(COMPOSER_MENU_BUTTON, "justify-between")}>
+									<span className="flex items-center gap-2.5">
+										<Globe className={COMPOSER_MENU_ICON} />
+										{t("chat:composerMenu.browser")}
+									</span>
+									<span
+										className={cn(
+											"text-[11px] font-medium px-1.5 py-0.5 rounded",
+											(browserToolEnabled ?? true)
+												? "text-vscode-charts-green bg-vscode-charts-green/15"
+												: "text-vscode-descriptionForeground bg-vscode-badge-background/50",
+										)}>
+										{(browserToolEnabled ?? true)
+											? t("chat:composerMenu.browserOn")
+											: t("chat:composerMenu.browserOff")}
+									</span>
 								</button>
 								{isTtsPlaying && (
 									<div className="mt-1 border-t border-zoo-composer-menu-border pt-1">
@@ -1554,7 +1633,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								{showStop ? (
 									<Square className="size-3 stroke-none fill-current" />
 								) : (
-									<ArrowUp className="size-4" />
+									<ArrowRight className="size-4" />
 								)}
 							</button>
 						</StandardTooltip>

@@ -20,10 +20,15 @@
 	"unpin": "Открепить",
 	"pin": "Закрепить",
 	"fileChangesInConversation": {
-		"header_one": "{{count}} файл изменен в этом разговоре",
-		"header_few": "{{count}} файла изменено в этом разговоре",
-		"header_many": "{{count}} файлов изменено в этом разговоре",
-		"header_other": "{{count}} файла изменено в этом разговоре",
+		"header_one": "{{count}} файл изменён",
+		"header_few": "{{count}} файла изменено",
+		"header_many": "{{count}} файлов изменено",
+		"header_other": "{{count}} файла изменено",
+		"review": "Просмотр",
+		"acceptAll": "Принять всё",
+		"rejectAll": "Отклонить всё",
+		"acceptFile": "Принять изменения в файле",
+		"rejectFile": "Отклонить изменения в файле",
 		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}"
 	},
 	"retry": {
@@ -186,6 +191,31 @@
 	"addPhotos": "Добавить фото",
 	"mentionFile": "Упомянуть файл",
 	"composerActions": "Действия в чате",
+	"composerMenu": {
+		"files": "Файлы",
+		"folder": "Папка",
+		"mentions": "Упоминания",
+		"actions": "Действия",
+		"browser": "Браузер",
+		"browserOn": "Вкл",
+		"browserOff": "Выкл"
+	},
+	"browser": {
+		"wantsTo": "Zoo хочет выполнить действие в браузере ({{action}})",
+		"did": "Zoo выполнил действие в браузере ({{action}})",
+		"actions": {
+			"launch": "открыть страницу",
+			"click": "клик",
+			"type": "ввод текста",
+			"fill": "заполнение поля",
+			"press_key": "нажатие клавиши",
+			"wait": "ожидание",
+			"hover": "наведение",
+			"scroll_down": "прокрутка вниз",
+			"scroll_up": "прокрутка вверх",
+			"close": "закрыть браузер"
+		}
+	},
 	"pressToSend": "Нажми {{keyCombination}} для отправки",
 	"stopTts": "Остановить синтез речи",
 	"typeMessage": "Введите сообщение...",
@@ -355,7 +385,11 @@
 		"triggerLabel_other": "{{count}} авто-утвержденных",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Включено",
-		"toggleAriaLabel": "Переключить авто-одобрение"
+		"toggleAriaLabel": "Переключить авто-одобрение",
+		"executeScopeDcg": "Команды: защита DCG",
+		"executeScopeAll": "Команды: все (*)",
+		"executeScopeList": "Команды: список ({{count}})",
+		"allowAllCommands": "Все (*)"
 	},
 	"announcement": {
 		"title": "Выпущен Zoo Code {{version}}",
@@ -399,7 +433,29 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Скопировать во ввод (то же, что shift + клик)",
-		"timerPrefix": "Автоматическое одобрение включено. Выбор через {{seconds}}s…"
+		"timerPrefix": "Автоматическое одобрение включено. Выбор через {{seconds}}s…",
+		"recommended": "Рекомендуется",
+		"otherPlaceholder": "Другой вариант…",
+		"otherRowPlaceholder": "Другое (напишите свой ответ)",
+		"multiSelect": "Множественный выбор",
+		"continue": "Далее",
+		"skip": "Пропустить",
+		"submit": "Отправить",
+		"submitSelected": "Отправить ({{count}})",
+		"prevQuestion": "Предыдущий вопрос",
+		"nextQuestion": "Следующий вопрос",
+		"collapse": "Свернуть",
+		"expand": "Развернуть"
+	},
+	"markdown": {
+		"widgetTitle": "Интерактивный виджет",
+		"alerts": {
+			"note": "Заметка",
+			"tip": "Совет",
+			"important": "Важно",
+			"warning": "Внимание",
+			"caution": "Осторожно"
+		}
 	},
 	"costs": {
 		"totalWithSubtasks": "Общая стоимость (включая подзадачи): ${{cost}}",
@@ -507,8 +563,11 @@
 		"modes": "Режимы"
 	},
 	"queuedMessages": {
-		"title": "Сообщения в очереди",
-		"clickToEdit": "Нажмите, чтобы редактировать сообщение"
+		"title": "Очередь сообщений",
+		"clickToEdit": "Нажмите, чтобы редактировать сообщение",
+		"sendNow": "Отправить сейчас",
+		"edit": "Редактировать",
+		"delete": "Удалить"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo хочет выполнить слеш-команду",

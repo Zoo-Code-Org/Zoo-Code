@@ -3,6 +3,7 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
+import { PendingChangesManager } from "../../integrations/editor/PendingChangesManager"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
@@ -70,6 +71,7 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+	DEFAULT_BROWSER_SETTINGS,
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
@@ -1360,6 +1362,11 @@ export class ClineProvider
 		this.setWebviewMessageListener(webviewView)
 		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
+		this.webviewDisposables.push(
+			PendingChangesManager.getInstance().onDidChangePendingChanges((pendingChanges) => {
+				void this.postMessageToWebview({ type: "pendingChanges", pendingChanges })
+			}),
+		)
 
 		// Detect a dead webview renderer process (gray screen) via heartbeat timeout.
 		this.startWebviewWatchdog()
@@ -3226,6 +3233,11 @@ export class ClineProvider
 			alwaysAllowWriteProtected,
 			allowedWriteFiles,
 			alwaysAllowExecute,
+			alwaysAllowBrowser,
+			browserToolEnabled,
+			browserHeadless,
+			browserUseSystemChrome,
+			browserViewportSize,
 			destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands,
 			allowedCommands,
@@ -3401,6 +3413,11 @@ export class ClineProvider
 			alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? false,
 			allowedWriteFiles: allowedWriteFiles ?? [],
 			alwaysAllowExecute: alwaysAllowExecute ?? false,
+			alwaysAllowBrowser: alwaysAllowBrowser ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+			browserToolEnabled: browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			browserHeadless: browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
+			browserUseSystemChrome: browserUseSystemChrome ?? DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
+			browserViewportSize: browserViewportSize ?? DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 			destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands: alwaysDenyUnapprovedCommands ?? false,
 			alwaysAllowMcp: alwaysAllowMcp ?? false,
@@ -3659,6 +3676,8 @@ export class ClineProvider
 		// synchronous, so nothing can suspend between these reads.
 		const approvalPolicy = {
 			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			alwaysAllowBrowser:
+				this.contextProxy.getValue("alwaysAllowBrowser") ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
 			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
 			destructiveCommandGuardEnabled:
 				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
@@ -3711,6 +3730,12 @@ export class ClineProvider
 			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
 			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
 			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			alwaysAllowBrowser: approvalPolicy.alwaysAllowBrowser,
+			browserToolEnabled: stateValues.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			browserHeadless: stateValues.browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
+			browserUseSystemChrome:
+				stateValues.browserUseSystemChrome ?? DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
+			browserViewportSize: stateValues.browserViewportSize ?? DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 			destructiveCommandGuardEnabled: approvalPolicy.destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands: approvalPolicy.alwaysDenyUnapprovedCommands,
 			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
@@ -3987,6 +4012,10 @@ export class ClineProvider
 
 	public getSkillsManager(): SkillsManager | undefined {
 		return this.skillsManager
+	}
+
+	public getBrowserToolEnabled(): boolean {
+		return this.contextProxy.getValue("browserToolEnabled") ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled
 	}
 
 	/**
@@ -4750,6 +4779,67 @@ export class ClineProvider
 		if (task) {
 			console.log(`[clearTask] clearing task ${task.taskId}.${task.instanceId}`)
 			await this.removeClineFromStack()
+		}
+	}
+
+	/**
+	 * Immediately dispatches a queued user message, interrupting the active turn if needed
+	 * while preserving any remaining queued messages across rehydration.
+	 */
+	public async sendQueuedMessageNow(messageId: string): Promise<void> {
+		const task = this.getCurrentTask()
+		if (!task) {
+			return
+		}
+
+		const target = task.messageQueueService.messages.find((msg) => msg.id === messageId)
+		if (!target) {
+			return
+		}
+
+		const targetSnapshot = { ...target }
+		const remaining = task.messageQueueService.messages
+			.filter((msg) => msg.id !== messageId)
+			.map((msg) => ({ ...msg }))
+
+		if (!task.messageQueueService.removeMessage(messageId)) {
+			return
+		}
+
+		if (task.hasPendingInteractiveAsk()) {
+			task.handleWebviewAskResponse(
+				"messageResponse",
+				targetSnapshot.text,
+				targetSnapshot.images,
+				targetSnapshot.segments,
+			)
+			return
+		}
+
+		await this.cancelTask()
+
+		await pWaitFor(
+			() => {
+				const current = this.getCurrentTask()
+				return Boolean(current?.isInitialized && current.hasPendingInteractiveAsk())
+			},
+			{ timeout: 3_000 },
+		).catch(() => undefined)
+
+		const nextTask = this.getCurrentTask()
+		if (!nextTask) {
+			return
+		}
+
+		nextTask.handleWebviewAskResponse(
+			"messageResponse",
+			targetSnapshot.text,
+			targetSnapshot.images,
+			targetSnapshot.segments,
+		)
+
+		for (const item of remaining) {
+			nextTask.messageQueueService.addMessage(item.text, item.images, item.segments)
 		}
 	}
 

@@ -13,6 +13,7 @@ interface AutoApproveState {
 	alwaysAllowSubtasks: boolean
 	alwaysAllowExecute: boolean
 	alwaysAllowFollowupQuestions: boolean
+	alwaysAllowBrowser: boolean
 	destructiveCommandGuardEnabled: boolean
 	alwaysDenyUnapprovedCommands: boolean
 	allowedCommands: string[]
@@ -35,6 +36,7 @@ export function AutoApproveSettingsStory() {
 		alwaysAllowSubtasks: false,
 		alwaysAllowExecute: true,
 		alwaysAllowFollowupQuestions: false,
+		alwaysAllowBrowser: false,
 		destructiveCommandGuardEnabled: true,
 		alwaysDenyUnapprovedCommands: true,
 		allowedCommands: [],
@@ -52,6 +54,7 @@ export function AutoApproveSettingsStory() {
 				case "alwaysAllowSubtasks":
 				case "alwaysAllowExecute":
 				case "alwaysAllowFollowupQuestions":
+				case "alwaysAllowBrowser":
 				case "destructiveCommandGuardEnabled":
 				case "alwaysDenyUnapprovedCommands":
 					return { ...current, [field]: Boolean(value) }

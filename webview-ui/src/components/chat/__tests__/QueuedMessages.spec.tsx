@@ -82,4 +82,34 @@ describe("QueuedMessages editing", () => {
 		const onUpdate = edit(message, steps)
 		expect(onUpdate).toHaveBeenCalledWith(0, text, segments)
 	})
+
+	it("renders count badge, collapses/expands, and handles sendNow, edit, and delete actions", () => {
+		const onRemove = vi.fn()
+		const onSendNow = vi.fn()
+		const onUpdate = vi.fn()
+		render(
+			<QueuedMessages
+				queue={[queued("first queued"), { id: "q2", timestamp: 2, text: "second queued" }]}
+				onRemove={onRemove}
+				onUpdate={onUpdate}
+				onSendNow={onSendNow}
+			/>,
+		)
+
+		expect(screen.getByText("chat:queuedMessages.title")).toBeInTheDocument()
+		expect(screen.getByText("2")).toBeInTheDocument()
+
+		fireEvent.click(screen.getByTestId("queued-send-now-0"))
+		expect(onSendNow).toHaveBeenCalledWith(0)
+
+		fireEvent.click(screen.getByTestId("queued-delete-1"))
+		expect(onRemove).toHaveBeenCalledWith(1)
+
+		fireEvent.click(screen.getByTestId("queued-edit-0"))
+		expect(screen.getByRole("textbox")).toHaveValue("first queued")
+		fireEvent.blur(screen.getByRole("textbox"))
+
+		fireEvent.click(screen.getByText("chat:queuedMessages.title"))
+		expect(screen.queryByText("first queued")).not.toBeInTheDocument()
+	})
 })

@@ -54,25 +54,26 @@ export const ApiConfigSelector = ({
 	const [searchValue, setSearchValue] = useState("")
 	const portalContainer = useRooPortal("roo-portal")
 
-	// Create searchable items for fuzzy search.
+	// Build fuzzy search index lazily only when the user types a search query.
 	const searchableItems = useMemo(
 		() =>
-			listApiConfigMeta.map((config) => ({
-				original: config,
-				searchStr: config.name,
-			})),
-		[listApiConfigMeta],
+			searchValue
+				? listApiConfigMeta.map((config) => ({
+						original: config,
+						searchStr: config.name,
+					}))
+				: [],
+		[searchValue, listApiConfigMeta],
 	)
 
-	// Create Fzf instance.
 	const fzfInstance = useMemo(
-		() => new Fzf(searchableItems, { selector: (item) => item.searchStr }),
-		[searchableItems],
+		() => (searchValue ? new Fzf(searchableItems, { selector: (item) => item.searchStr }) : null),
+		[searchValue, searchableItems],
 	)
 
 	// Filter configs based on search.
 	const filteredConfigs = useMemo(() => {
-		if (!searchValue) {
+		if (!searchValue || !fzfInstance) {
 			return listApiConfigMeta
 		}
 
@@ -132,23 +133,22 @@ export const ApiConfigSelector = ({
 								<span className="codicon codicon-check text-xs" />
 							</div>
 						)}
-						<StandardTooltip content={isPinned ? t("chat:unpin") : t("chat:pin")}>
-							<Button
-								variant="ghost"
-								size="icon"
-								aria-label={isPinned ? t("chat:unpin") : t("chat:pin")}
-								onClick={() => {
-									togglePinnedApiConfig(config.id)
-									vscode.postMessage({ type: "toggleApiConfigPin", text: config.id })
-								}}
-								className={cn("size-5 flex items-center justify-center", {
-									"opacity-0 group-hover:opacity-100 focus-visible:opacity-100":
-										!isPinned && !isCurrentConfig,
-									"bg-accent opacity-100": isPinned,
-								})}>
-								<span className="codicon codicon-pin text-xs opacity-50" />
-							</Button>
-						</StandardTooltip>
+						<Button
+							variant="ghost"
+							size="icon"
+							title={isPinned ? t("chat:unpin") : t("chat:pin")}
+							aria-label={isPinned ? t("chat:unpin") : t("chat:pin")}
+							onClick={() => {
+								togglePinnedApiConfig(config.id)
+								vscode.postMessage({ type: "toggleApiConfigPin", text: config.id })
+							}}
+							className={cn("size-5 flex items-center justify-center", {
+								"opacity-0 group-hover:opacity-100 focus-visible:opacity-100":
+									!isPinned && !isCurrentConfig,
+								"bg-accent opacity-100": isPinned,
+							})}>
+							<span className="codicon codicon-pin text-xs opacity-50" />
+						</Button>
 					</div>
 				</div>
 			)
@@ -241,7 +241,7 @@ export const ApiConfigSelector = ({
 							{pinnedConfigs.length > 0 && (
 								<div
 									className={cn(
-										"sticky top-0 z-10 bg-vscode-dropdown-background py-1",
+										"sticky top-0 z-10 bg-popover py-1",
 										unpinnedConfigs.length > 0 && "border-b border-vscode-dropdown-foreground/10",
 									)}
 									aria-label={t("prompts:apiConfiguration.pinnedGroupAriaLabel")}>

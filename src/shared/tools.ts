@@ -148,10 +148,32 @@ export type NativeToolArgs = {
 	new_task: { mode: string; message: string; todos?: string }
 	ask_followup_question: {
 		question: string
-		follow_up: Array<{ text: string; mode?: string }>
+		follow_up: Array<{ text: string; mode?: string | null }>
+		multi_select?: boolean | null
+		questions?: Array<{
+			question: string
+			multi_select?: boolean | null
+			follow_up: Array<{ text: string; mode?: string | null }>
+		}> | null
 	}
 	codebase_search: { query: string; path?: string }
 	generate_image: GenerateImageParams
+	browser_action: {
+		action:
+			| "launch"
+			| "click"
+			| "hover"
+			| "type"
+			| "fill"
+			| "press_key"
+			| "wait"
+			| "scroll_down"
+			| "scroll_up"
+			| "close"
+		url?: string | null
+		coordinate?: string | null
+		text?: string | null
+	}
 	run_slash_command: { command: string; args?: string }
 	skill: { skill: string; args?: string }
 	search_files: { path: string; regex: string; file_pattern?: string | null }
@@ -247,6 +269,7 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"update_todo_list",
 	"run_slash_command",
 	"skill",
+	"browser_action",
 ] as const
 
 /**

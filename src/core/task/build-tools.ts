@@ -3,7 +3,7 @@ import path from "path"
 import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
-import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
+import { DEFAULT_BROWSER_SETTINGS, resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
 import { customToolRegistry, formatNative } from "@roo-code/core"
 
 import type { ClineProvider } from "../webview/ClineProvider"
@@ -31,6 +31,7 @@ interface BuildToolsOptions {
 	apiConfiguration: ProviderSettings | undefined
 	disabledTools?: string[]
 	modelInfo?: ModelInfo
+	browserToolEnabled?: boolean
 	/**
 	 * If true, returns all tools without mode filtering, but also includes
 	 * the list of allowed tool names for use with allowedFunctionNames.
@@ -113,8 +114,12 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	const codeIndexManager = CodeIndexManagerRegistry.getOrCreate(provider.context, cwd)
 
 	// Build settings object for tool filtering.
+	const browserToolEnabled =
+		options.browserToolEnabled ?? provider.getBrowserToolEnabled?.() ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled
+
 	const filterSettings = {
 		todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
+		browserToolEnabled,
 		disabledTools,
 		modelInfo,
 	}

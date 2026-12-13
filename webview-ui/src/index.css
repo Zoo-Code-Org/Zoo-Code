@@ -275,7 +275,11 @@ body {
 }
 
 .vscode-dark .zoo-composer-card {
-	background-color: #191a1b;
+	background-color: color-mix(
+		in srgb,
+		var(--vscode-foreground) 5%,
+		var(--vscode-sideBar-background, var(--vscode-editor-background))
+	);
 }
 
 /* The positioning wrapper can overlap a different toolbar button after a resize. */
@@ -286,6 +290,7 @@ body {
 body.scrollable,
 .scrollable {
 	border-color: transparent;
+	overflow-anchor: none;
 	transition: border-color 0.7s linear;
 }
 

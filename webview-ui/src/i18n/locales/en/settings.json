@@ -36,6 +36,7 @@
 		"notifications": "Notifications",
 		"contextManagement": "Context",
 		"terminal": "Terminal",
+		"browser": "Browser",
 		"slashCommands": "Slash Commands",
 		"rules": "Rules",
 		"prompts": "Prompts",
@@ -394,6 +395,10 @@
 			"label": "Question",
 			"description": "Automatically select the first suggested answer for follow-up questions after the configured timeout",
 			"timeoutLabel": "Time to wait before auto-selecting the first answer"
+		},
+		"browser": {
+			"label": "Browser",
+			"description": "Automatically launch, click, type, scroll, and close the browser without asking for approval (enable only on trusted pages; untrusted sites may attempt prompt injection)"
 		},
 		"execute": {
 			"label": "Execute",
@@ -893,6 +898,30 @@
 		"enableSubfolderRules": {
 			"label": "Enable subfolder rules",
 			"description": "Recursively discover and load .roo/rules and AGENTS.md files from subdirectories. Useful for monorepos with per-package rules."
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Enable browser automation tool (Playwright)",
+			"description": "Allows the agent to open pages, click elements, type text, capture screenshots, and read console logs."
+		},
+		"headless": {
+			"label": "Headless mode",
+			"description": "Run the browser without showing a visible window. Disable to watch the browser actions in real time."
+		},
+		"useSystemChrome": {
+			"label": "Prefer system Google Chrome / Chromium",
+			"description": "Try launching an installed Chrome/Chromium binary before falling back to Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Viewport size",
+			"description": "Browser viewport dimensions used for screenshots and click coordinates.",
+			"options": {
+				"largeDesktop": "Large Desktop (1280x800)",
+				"wideDesktop": "Wide Desktop (1440x900)",
+				"smallDesktop": "Small Desktop (1024x768)",
+				"compact": "Compact (900x600)"
+			}
 		}
 	},
 	"terminal": {

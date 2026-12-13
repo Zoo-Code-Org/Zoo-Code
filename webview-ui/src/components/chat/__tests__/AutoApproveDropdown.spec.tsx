@@ -1,12 +1,13 @@
 import { fireEvent, render, screen } from "@/utils/test-utils"
-import { describe, expect, test, vi } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 
+import { vscode } from "@/utils/vscode"
 import { AutoApproveDropdown } from "../AutoApproveDropdown"
 
 vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 
-vi.mock("@/context/ExtensionStateContext", () => ({
-	useExtensionState: () => ({
+const extensionStateMock = vi.hoisted(() => ({
+	state: {
 		autoApprovalEnabled: false,
 		setAutoApprovalEnabled: vi.fn(),
 		setAlwaysAllowReadOnly: vi.fn(),
@@ -16,15 +17,12 @@ vi.mock("@/context/ExtensionStateContext", () => ({
 		setAlwaysAllowModeSwitch: vi.fn(),
 		setAlwaysAllowSubtasks: vi.fn(),
 		setAlwaysAllowFollowupQuestions: vi.fn(),
-	}),
-}))
-
-vi.mock("@/i18n/TranslationContext", () => ({
-	useAppTranslation: () => ({ t: (key: string) => key }),
-}))
-
-vi.mock("@/hooks/useAutoApprovalToggles", () => ({
-	useAutoApprovalToggles: () => ({
+		setAlwaysAllowBrowser: vi.fn(),
+		allowedCommands: ["git log", "git diff"],
+		setAllowedCommands: vi.fn(),
+		destructiveCommandGuardEnabled: false,
+	},
+	toggles: {
 		alwaysAllowReadOnly: false,
 		alwaysAllowWrite: false,
 		alwaysAllowExecute: false,
@@ -32,11 +30,27 @@ vi.mock("@/hooks/useAutoApprovalToggles", () => ({
 		alwaysAllowModeSwitch: false,
 		alwaysAllowSubtasks: false,
 		alwaysAllowFollowupQuestions: false,
-	}),
+		alwaysAllowBrowser: false,
+	},
+	effectiveAutoApprovalEnabled: false,
+}))
+
+vi.mock("@/context/ExtensionStateContext", () => ({
+	useExtensionState: () => extensionStateMock.state,
+}))
+
+vi.mock("@/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({ t: (key: string) => key }),
+}))
+
+vi.mock("@/hooks/useAutoApprovalToggles", () => ({
+	useAutoApprovalToggles: () => extensionStateMock.toggles,
 }))
 
 vi.mock("@/hooks/useAutoApprovalState", () => ({
-	useAutoApprovalState: () => ({ effectiveAutoApprovalEnabled: false }),
+	useAutoApprovalState: () => ({
+		effectiveAutoApprovalEnabled: extensionStateMock.effectiveAutoApprovalEnabled,
+	}),
 }))
 
 vi.mock("@/components/ui/hooks/useRooPortal", () => ({
@@ -44,6 +58,15 @@ vi.mock("@/components/ui/hooks/useRooPortal", () => ({
 }))
 
 describe("AutoApproveDropdown", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		extensionStateMock.state.autoApprovalEnabled = false
+		extensionStateMock.state.allowedCommands = ["git log", "git diff"]
+		extensionStateMock.state.destructiveCommandGuardEnabled = false
+		extensionStateMock.toggles.alwaysAllowExecute = false
+		extensionStateMock.effectiveAutoApprovalEnabled = false
+	})
+
 	test("enables the trigger by default", () => {
 		render(<AutoApproveDropdown />)
 
@@ -63,5 +86,50 @@ describe("AutoApproveDropdown", () => {
 
 		expect(screen.getByText("chat:autoApprove.enabled")).toBeInTheDocument()
 		expect(screen.getByRole("switch", { name: "chat:autoApprove.toggleAriaLabel" })).toBeInTheDocument()
+	})
+
+	test("shows command scope bar and adds wildcard '*' in one updateSettings call when All (*) is clicked", () => {
+		extensionStateMock.state.autoApprovalEnabled = true
+		extensionStateMock.toggles.alwaysAllowExecute = true
+		extensionStateMock.effectiveAutoApprovalEnabled = true
+
+		render(<AutoApproveDropdown />)
+
+		fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+
+		const allowAllButton = screen.getByTestId("auto-approve-execute-allow-all")
+		expect(allowAllButton).toHaveAttribute("aria-pressed", "false")
+
+		fireEvent.click(allowAllButton)
+
+		expect(extensionStateMock.state.setAllowedCommands).toHaveBeenCalledWith(["git log", "git diff", "*"])
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: { allowedCommands: ["git log", "git diff", "*"] },
+		})
+	})
+
+	test("batches Select All into a single updateSettings message", () => {
+		extensionStateMock.state.autoApprovalEnabled = true
+		extensionStateMock.effectiveAutoApprovalEnabled = true
+
+		render(<AutoApproveDropdown />)
+		fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:autoApprove.selectAll" }))
+
+		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: {
+				alwaysAllowReadOnly: true,
+				alwaysAllowWrite: true,
+				alwaysAllowMcp: true,
+				alwaysAllowModeSwitch: true,
+				alwaysAllowSubtasks: true,
+				alwaysAllowExecute: true,
+				alwaysAllowFollowupQuestions: true,
+				alwaysAllowBrowser: true,
+			},
+		})
 	})
 })

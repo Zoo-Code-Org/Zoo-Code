@@ -77,7 +77,7 @@ export default defineConfig(({ mode }) => {
 		tailwindcss(),
 		persistPortPlugin(),
 		wasmPlugin(),
-		sourcemapPlugin(),
+		...(mode !== "production" ? [sourcemapPlugin()] : []),
 	]
 
 	return {
@@ -89,8 +89,8 @@ export default defineConfig(({ mode }) => {
 			outDir,
 			emptyOutDir: true,
 			reportCompressedSize: false,
-			// Generate complete source maps with original TypeScript sources
-			sourcemap: true,
+			// Generate source maps only outside production builds to keep VSIX compact and startup fast.
+			sourcemap: mode !== "production",
 			// Vite 8 uses Rolldown/Oxc by default; keep non-production modes readable.
 			minify: mode === "production",
 			// Use a single combined CSS bundle so all webviews share styles

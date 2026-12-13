@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react"
+import { CheckCircle2, Circle, CircleDot, ListChecks } from "lucide-react"
 import { ToolUseBlock, ToolUseBlockHeader } from "../common/ToolUseBlock"
 import MarkdownBlock from "../common/MarkdownBlock"
 import {
@@ -165,93 +166,64 @@ const UpdateTodoListToolBlock: React.FC<UpdateTodoListToolBlockProps> = ({
 		)
 	}
 
+	const totalCount = editTodos.length
+	const completedCount = editTodos.filter((todo) => todo.status === "completed").length
+	const progressPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+
 	return (
 		<>
-			<ToolUseBlock>
+			<ToolUseBlock className="rounded-xl border border-vscode-panel-border/75 bg-vscode-foreground/[0.02] px-3 py-2.5">
 				<ToolUseBlockHeader>
-					<div className="flex items-center w-full" style={{ width: "100%" }}>
-						<span
-							className="codicon codicon-checklist mr-1.5"
-							style={{ color: "var(--vscode-foreground)" }}
-						/>
-						<span className="font-bold mr-2" style={{ fontWeight: "bold" }}>
-							{t("chat:todo.listUpdated")}
-						</span>
+					<div className="flex items-center w-full gap-2">
+						<ListChecks className="size-4 shrink-0 text-vscode-foreground opacity-80" />
+						<span className="font-medium text-xs text-vscode-foreground">{t("chat:todo.listUpdated")}</span>
+						{totalCount > 0 && (
+							<span className="rounded-md bg-vscode-foreground/[0.08] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-vscode-descriptionForeground">
+								{completedCount}/{totalCount}
+							</span>
+						)}
 						<div className="flex-grow" />
 						{editable && (
 							<button
 								onClick={() => setIsEditing(!isEditing)}
+								className="rounded-md border border-vscode-panel-border/80 px-2 py-0.5 text-xs cursor-pointer transition-colors"
 								style={{
-									border: isEditing
-										? "1px solid var(--vscode-button-border)"
-										: "1px solid var(--vscode-button-secondaryBorder)",
 									background: isEditing
 										? "var(--vscode-button-background)"
 										: "var(--vscode-button-secondaryBackground)",
 									color: isEditing
 										? "var(--vscode-button-foreground)"
 										: "var(--vscode-button-secondaryForeground)",
-									borderRadius: 4,
-									padding: "2px 8px",
-									cursor: "pointer",
-									fontSize: 13,
-									marginLeft: 8,
 								}}>
 								{isEditing ? t("chat:todo.done") : t("chat:todo.edit")}
 							</button>
 						)}
 					</div>
 				</ToolUseBlockHeader>
-				<div className="overflow-x-auto max-w-full" style={{ padding: "6px 0 2px 0" }}>
+				{totalCount > 0 && (
+					<div className="mt-2 h-1 w-full rounded-full bg-vscode-foreground/[0.08] overflow-hidden">
+						<div
+							className="h-full rounded-full bg-vscode-charts-green/80 transition-all duration-200"
+							style={{ width: `${progressPct}%` }}
+						/>
+					</div>
+				)}
+				<div className="overflow-x-auto max-w-full pt-2 pb-0.5">
 					{Array.isArray(editTodos) && editTodos.length > 0 ? (
 						<ul style={{ margin: 0, paddingLeft: 0, listStyle: "none" }}>
 							{editTodos.map((todo, idx) => {
 								let icon
 								if (todo.status === "completed") {
 									icon = (
-										<span
-											style={{
-												display: "inline-block",
-												width: 8,
-												height: 8,
-												borderRadius: "50%",
-												background: "var(--vscode-charts-green)",
-												marginRight: 6,
-												marginTop: 7,
-												flexShrink: 0,
-											}}
-										/>
+										<CheckCircle2 className="size-3.5 shrink-0 mt-0.5 mr-2.5 text-vscode-descriptionForeground/70" />
 									)
 								} else if (todo.status === "in_progress") {
 									icon = (
-										<span
-											style={{
-												display: "inline-block",
-												width: 8,
-												height: 8,
-												borderRadius: "50%",
-												background: "var(--vscode-charts-yellow)",
-												marginRight: 6,
-												marginTop: 7,
-												flexShrink: 0,
-											}}
-										/>
+										<CircleDot className="size-3.5 shrink-0 mt-0.5 mr-2.5 text-vscode-foreground/90" />
 									)
 								} else {
 									icon = (
-										<span
-											style={{
-												display: "inline-block",
-												width: 8,
-												height: 8,
-												borderRadius: "50%",
-												border: "1px solid var(--vscode-descriptionForeground)",
-												background: "transparent",
-												marginRight: 6,
-												marginTop: 7,
-												flexShrink: 0,
-											}}
-										/>
+										<Circle className="size-3.5 shrink-0 mt-0.5 mr-2.5 text-vscode-descriptionForeground/55" />
 									)
 								}
 								return (
@@ -294,17 +266,18 @@ const UpdateTodoListToolBlock: React.FC<UpdateTodoListToolBlockProps> = ({
 												style={{
 													flex: 1,
 													minWidth: 0,
-													fontWeight: 500,
+													fontWeight: todo.status === "in_progress" ? 500 : 400,
 													color:
 														todo.status === "completed"
-															? "var(--vscode-charts-green)"
+															? "var(--vscode-descriptionForeground)"
 															: todo.status === "in_progress"
-																? "var(--vscode-charts-yellow)"
-																: "var(--vscode-foreground)",
+																? "var(--vscode-foreground)"
+																: "var(--vscode-descriptionForeground)",
+													opacity: todo.status === "completed" ? 0.72 : 1,
 													fontSize: 13,
 													marginRight: 6,
-													padding: "1px 3px",
-													lineHeight: "1.4",
+													padding: "2px 3px",
+													lineHeight: "1.45",
 												}}>
 												{todo.content}
 											</span>

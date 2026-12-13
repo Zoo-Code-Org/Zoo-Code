@@ -46,6 +46,7 @@ export const toolNames = [
 	"run_slash_command",
 	"skill",
 	"generate_image",
+	"browser_action",
 	"custom_tool",
 	"invalid_tool_call",
 ] as const

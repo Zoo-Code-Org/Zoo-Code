@@ -58,6 +58,7 @@ import {
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
 	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
+	DEFAULT_BROWSER_SETTINGS,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -83,6 +84,7 @@ import { getModelMaxOutputTokens } from "../../shared/api"
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
 import { RepoPerTaskCheckpointService } from "../../services/checkpoints"
+import { BrowserSession } from "../../services/browser/BrowserSession"
 
 // integrations
 import { DiffViewProvider } from "../../integrations/editor/DiffViewProvider"
@@ -485,6 +487,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	diffViewProvider: DiffViewProvider
 	diffStrategy?: DiffStrategy
 	didEditFile: boolean = false
+	private browserSession?: BrowserSession
+
+	public getBrowserSession(): BrowserSession {
+		this.browserSession ??= new BrowserSession()
+		return this.browserSession
+	}
 
 	// LLM Messages & Chat Messages
 	apiConversationHistory: ApiMessage[] = []
@@ -495,6 +503,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
+	private pendingAskForAutoApproval?: {
+		ts: number
+		type: ClineAsk
+		text?: string
+		isProtected?: boolean
+		autoApprovalContext?: AutoApprovalContext
+	}
 	/**
 	 * Structured detail of the automatic denial that resolved the current ask,
 	 * set when `checkAutoApproval` denies via policy (denylist, blanket
@@ -2281,6 +2296,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
+		if (!partial && isBlocking && (approval.decision === "ask" || approval.decision === "timeout")) {
+			this.pendingAskForAutoApproval = {
+				ts: askTs,
+				type,
+				text,
+				isProtected,
+				autoApprovalContext,
+			}
+		}
+
 		if (isStatusMutable) {
 			armAskStatusTimers()
 		} else if (queuedMessage && queuedAskResolution) {
@@ -2515,6 +2540,88 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// sub-tick window where an already-due timer fires before this
 			// sweep runs.
 			timeouts.forEach((timeout) => clearTimeout(timeout))
+			if (this.pendingAskForAutoApproval?.ts === askTs) {
+				this.pendingAskForAutoApproval = undefined
+				this.cancelAutoApprovalTimeout()
+			}
+		}
+	}
+
+	/** Re-evaluates a currently blocked ask when auto-approval settings change mid-session. */
+	public async reevaluatePendingAutoApproval(): Promise<void> {
+		const pending = this.pendingAskForAutoApproval
+		if (!pending || this.abort || this.askResponse !== undefined || this.lastMessageTs !== pending.ts) {
+			return
+		}
+
+		const provider = this.providerRef.deref()
+		const state = provider ? await provider.getState() : undefined
+		if (
+			this.abort ||
+			this.askResponse !== undefined ||
+			this.lastMessageTs !== pending.ts ||
+			this.pendingAskForAutoApproval?.ts !== pending.ts
+		) {
+			return
+		}
+
+		const approval = await checkAutoApproval({
+			state,
+			cwd: pending.autoApprovalContext?.commandCwd ?? this.cwd,
+			ask: pending.type,
+			text: pending.text,
+			isProtected: pending.isProtected,
+			dcgDecision: pending.autoApprovalContext?.dcgDecision,
+			fileTargets: pending.autoApprovalContext?.fileTargets,
+		})
+
+		if (
+			this.abort ||
+			this.askResponse !== undefined ||
+			this.lastMessageTs !== pending.ts ||
+			this.pendingAskForAutoApproval?.ts !== pending.ts
+		) {
+			return
+		}
+
+		if (approval.decision === "approve") {
+			const msg = this.findMessageByTimestamp(pending.ts)
+			if (msg) {
+				msg.isAnswered = true
+				msg.autoApprovalDecision = "approve"
+				void this.updateClineMessage(msg).catch((error) => {
+					console.error("[Task#reevaluatePendingAutoApproval] updateClineMessage failed:", error)
+				})
+			}
+			this.approveAsk()
+		} else if (approval.decision === "deny") {
+			this.pendingAutoDenyDetail = approval.autoDeny
+			if (
+				pending.type === "command" &&
+				approval.autoDeny &&
+				BLANKET_DENY_AUTO_DENY_KINDS.has(approval.autoDeny.kind)
+			) {
+				this.blanketDeniedCommandThisTurn = true
+			}
+			const msg = this.findMessageByTimestamp(pending.ts)
+			if (msg) {
+				msg.isAnswered = true
+				msg.autoApprovalDecision = "deny"
+				void this.updateClineMessage(msg).catch((error) => {
+					console.error("[Task#reevaluatePendingAutoApproval] updateClineMessage failed:", error)
+				})
+			}
+			this.denyAsk()
+		} else if (approval.decision === "timeout") {
+			if (!this.autoApprovalTimeoutRef) {
+				this.autoApprovalTimeoutRef = setTimeout(() => {
+					const { askResponse, text, images } = approval.fn()
+					this.handleWebviewAskResponse(askResponse, text, images)
+					this.autoApprovalTimeoutRef = undefined
+				}, approval.timeout)
+			}
+		} else if (this.autoApprovalTimeoutRef) {
+			this.cancelAutoApprovalTimeout()
 		}
 	}
 
@@ -2596,6 +2703,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public supersedePendingAsk(): void {
 		this.lastMessageTs = Date.now()
+	}
+
+	/** Whether this task is currently paused waiting on a non-terminal interactive ask. */
+	public hasPendingInteractiveAsk(): boolean {
+		const lastMsg = this.clineMessages.at(-1)
+		return (
+			!this.isStreaming &&
+			lastMsg?.type === "ask" &&
+			lastMsg.ask !== "command_output" &&
+			!lastMsg.isAnswered &&
+			this.askResponse === undefined
+		)
 	}
 
 	/**
@@ -2791,6 +2910,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
 				modelInfo: requestModelInfo,
+				browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 				includeAllToolsWithRestrictions: false,
 			})
 			allTools = toolsResult.tools
@@ -3860,6 +3980,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.fileContextTracker.dispose()
 		} catch (error) {
 			console.error("Error disposing file context tracker:", error)
+		}
+
+		if (this.browserSession) {
+			const session = this.browserSession
+			this.browserSession = undefined
+			void session.closeBrowser().catch((error) => {
+				console.error("Error closing browser session:", error)
+			})
 		}
 
 		try {
@@ -5490,6 +5618,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				rooIgnoreInstructions,
 				{
 					todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
+					browserToolEnabled: requestState?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 					useAgentRules:
 						vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ?? true,
 					enableSubfolderRules: enableSubfolderRules ?? false,
@@ -5681,6 +5810,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					apiConfiguration,
 					disabledTools: state?.disabledTools,
 					modelInfo,
+					browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 					includeAllToolsWithRestrictions: false,
 				})
 				allTools = toolsResult.tools
@@ -5953,6 +6083,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							apiConfiguration,
 							disabledTools: state?.disabledTools,
 							modelInfo: requestModelInfo,
+							browserToolEnabled:
+								state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 							includeAllToolsWithRestrictions: false,
 						})
 						contextMgmtTools = toolsResult.tools
@@ -6110,6 +6242,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
 				modelInfo,
+				browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 				includeAllToolsWithRestrictions: supportsAllowedFunctionNames,
 			})
 			allTools = toolsResult.tools

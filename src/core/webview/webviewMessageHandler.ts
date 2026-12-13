@@ -46,6 +46,7 @@ import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
 import { ClineProvider } from "./ClineProvider"
+import { PendingChangesManager } from "../../integrations/editor/PendingChangesManager"
 import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
@@ -94,7 +95,7 @@ import { Terminal } from "../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { openFile } from "../../integrations/misc/open-file"
 import { openImage, saveImage } from "../../integrations/misc/image-handler"
-import { selectImages } from "../../integrations/misc/process-images"
+import { selectFiles, selectImages } from "../../integrations/misc/process-images"
 import { getTheme } from "../../integrations/theme/getTheme"
 import { searchWorkspaceFiles } from "../../services/search/file-search"
 import { fileExistsAtPath } from "../../utils/fs"
@@ -111,7 +112,7 @@ import {
 	openGitHubAccountManagement,
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
-import { generatedSegments, normalizeSegments, userText } from "../../shared/mentionSegments"
+import { generatedSegments, normalizeSegments, userSegments, userText } from "../../shared/mentionSegments"
 import { resolveImageMentions } from "../mentions/resolveImageMentions"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
@@ -461,6 +462,44 @@ export const webviewMessageHandler = async (
 		})
 	}
 
+	const handleRevertToMessage = async (messageTs: number): Promise<void> => {
+		const currentCline = provider.getCurrentTask()
+		if (!currentCline) {
+			await vscode.window.showErrorMessage(t("common:errors.message.no_active_task_to_delete"))
+			return
+		}
+
+		const { messageIndex } = findMessageIndices(messageTs, currentCline)
+		if (messageIndex === -1) {
+			await vscode.window.showErrorMessage(t("common:errors.message.message_not_found", { messageTs }))
+			return
+		}
+
+		const targetMessage = currentCline.clineMessages[messageIndex]
+		const targetText = targetMessage?.text ?? ""
+		const targetImages = targetMessage?.images ?? []
+		const hasCheckpoint = currentCline.clineMessages.some(
+			(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+		)
+
+		await handleDeleteMessageConfirm(messageTs, hasCheckpoint)
+		if (hasCheckpoint) {
+			PendingChangesManager.getInstance().acceptAll()
+		}
+
+		await provider.postMessageToWebview({
+			type: "invoke",
+			invoke: "setChatBoxMessage",
+			text: targetText,
+			images: targetImages,
+			segments: userSegments(targetText),
+		})
+		await provider.postMessageToWebview({
+			type: "action",
+			action: "focusInput",
+		})
+	}
+
 	/**
 	 * Handles confirmed message editing from webview dialog
 	 */
@@ -631,14 +670,15 @@ export const webviewMessageHandler = async (
 			const customModes = await provider.customModesManager.getCustomModes()
 			await updateGlobalState("customModes", customModes)
 
-			await provider.postStateToWebview()
+			await Promise.all([
+				provider.postStateToWebview(),
+				getTheme().then((theme) =>
+					provider.postMessageToWebview({ type: "theme", text: JSON.stringify(theme) }),
+				),
+			])
 			void provider.workspaceTracker
 				?.initializeFilePaths()
 				.catch((err) => provider.log(`Workspace initialization error: ${err}`)) // Don't await.
-
-			await getTheme().then((theme) =>
-				provider.postMessageToWebview({ type: "theme", text: JSON.stringify(theme) }),
-			)
 
 			// If MCP Hub is already initialized, update the webview with
 			// current server list.
@@ -647,6 +687,11 @@ export const webviewMessageHandler = async (
 			if (mcpHub) {
 				await provider.postMessageToWebview({ type: "mcpServers", mcpServers: mcpHub.getAllServers() })
 			}
+
+			await provider.postMessageToWebview({
+				type: "pendingChanges",
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(),
+			})
 
 			provider.providerSettingsManager
 				.listConfig()
@@ -691,8 +736,8 @@ export const webviewMessageHandler = async (
 					}
 
 					await Promise.all([
-						await updateGlobalState("listApiConfigMeta", listApiConfig),
-						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
+						updateGlobalState("listApiConfigMeta", listApiConfig),
+						provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
 					])
 				})
 				.catch((error) =>
@@ -1251,6 +1296,7 @@ export const webviewMessageHandler = async (
 			// A failed refresh must neither undo a stored save nor keep the webview from getting the result.
 			try {
 				await provider.postStateToWebview()
+				await provider.getCurrentTask()?.reevaluatePendingAutoApproval()
 			} catch (error) {
 				provider.log(
 					`[updateSettings] Could not refresh the webview state: ${error instanceof Error ? error.message : String(error)}`,
@@ -1298,6 +1344,17 @@ export const webviewMessageHandler = async (
 				messageTs: message.messageTs,
 			})
 			break
+		case "selectFiles": {
+			const selected = await selectFiles(message.bool ?? true)
+			await provider.postMessageToWebview({
+				type: "selectedFiles",
+				images: selected.images,
+				filePaths: selected.filePaths,
+				context: message.context,
+				messageTs: message.messageTs,
+			})
+			break
+		}
 		case "exportCurrentTask":
 			const currentTaskId = provider.getCurrentTask()?.taskId
 			if (currentTaskId) {
@@ -2617,6 +2674,15 @@ export const webviewMessageHandler = async (
 			await handleMessageModificationsOperation(message.value, "delete")
 			break
 		}
+		case "revertToMessage": {
+			if (typeof message.value !== "number" || !message.value) {
+				await vscode.window.showErrorMessage(t("common:errors.message.invalid_timestamp_for_deletion"))
+				break
+			}
+
+			await handleRevertToMessage(message.value)
+			break
+		}
 		case "submitEditedMessage": {
 			if (
 				provider.getCurrentTask() &&
@@ -2670,6 +2736,7 @@ export const webviewMessageHandler = async (
 		case "autoApprovalEnabled":
 			await updateGlobalState("autoApprovalEnabled", message.bool ?? false)
 			await provider.postStateToWebview()
+			await provider.getCurrentTask()?.reevaluatePendingAutoApproval()
 			break
 		case "enhancePrompt":
 			if (message.text) {
@@ -4213,6 +4280,33 @@ export const webviewMessageHandler = async (
 			await handleRequestRules(provider, getCurrentCwd())
 			break
 		}
+		case "requestPendingChanges": {
+			await provider.postMessageToWebview({
+				type: "pendingChanges",
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(),
+			})
+			break
+		}
+		case "acceptPendingChange": {
+			if (message.text) {
+				PendingChangesManager.getInstance().acceptFile(message.text)
+			}
+			break
+		}
+		case "rejectPendingChange": {
+			if (message.text) {
+				await PendingChangesManager.getInstance().rejectFile(message.text)
+			}
+			break
+		}
+		case "acceptAllPendingChanges": {
+			PendingChangesManager.getInstance().acceptAll()
+			break
+		}
+		case "rejectAllPendingChanges": {
+			await PendingChangesManager.getInstance().rejectAll()
+			break
+		}
 		case "createRule": {
 			await handleCreateRule(provider, getCurrentCwd(), message)
 			break
@@ -4418,6 +4512,10 @@ export const webviewMessageHandler = async (
 		}
 		case "removeQueuedMessage": {
 			provider.getCurrentTask()?.messageQueueService.removeMessage(message.text ?? "")
+			break
+		}
+		case "sendQueuedMessageNow": {
+			await provider.sendQueuedMessageNow(message.text ?? "")
 			break
 		}
 		case "editQueuedMessage": {

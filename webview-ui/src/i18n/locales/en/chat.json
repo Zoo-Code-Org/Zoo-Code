@@ -20,8 +20,13 @@
 	"unpin": "Unpin",
 	"pin": "Pin",
 	"fileChangesInConversation": {
-		"header_one": "{{count}} file changed in this conversation",
-		"header_other": "{{count}} files changed in this conversation",
+		"header_one": "{{count}} file changed",
+		"header_other": "{{count}} files changed",
+		"review": "Review",
+		"acceptAll": "Accept all",
+		"rejectAll": "Reject all",
+		"acceptFile": "Accept changes in this file",
+		"rejectFile": "Reject changes in this file",
 		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}"
 	},
 	"retry": {
@@ -211,6 +216,31 @@
 	"addPhotos": "Add photos",
 	"mentionFile": "Mention a file",
 	"composerActions": "Composer actions",
+	"composerMenu": {
+		"files": "Files",
+		"folder": "Folder",
+		"mentions": "Mentions",
+		"actions": "Actions",
+		"browser": "Browser",
+		"browserOn": "On",
+		"browserOff": "Off"
+	},
+	"browser": {
+		"wantsTo": "Zoo wants to run a browser action ({{action}})",
+		"did": "Zoo ran a browser action ({{action}})",
+		"actions": {
+			"launch": "open page",
+			"click": "click",
+			"type": "type text",
+			"fill": "fill field",
+			"press_key": "press key",
+			"wait": "wait",
+			"hover": "hover",
+			"scroll_down": "scroll down",
+			"scroll_up": "scroll up",
+			"close": "close browser"
+		}
+	},
 	"pressToSend": "Press {{keyCombination}} to send",
 	"stopTts": "Stop text-to-speech",
 	"typeMessage": "Type a message...",
@@ -401,7 +431,11 @@
 		"triggerLabel_other": "{{count}} auto-approved",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Enabled",
-		"toggleAriaLabel": "Toggle auto-approval"
+		"toggleAriaLabel": "Toggle auto-approval",
+		"executeScopeDcg": "Commands: DCG guard",
+		"executeScopeAll": "Commands: all (*)",
+		"executeScopeList": "Commands: allowlist ({{count}})",
+		"allowAllCommands": "All (*)"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Released",
@@ -420,7 +454,29 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Copy to input (same as shift + click)",
-		"timerPrefix": "Auto-approve enabled. Selecting in {{seconds}}s…"
+		"timerPrefix": "Auto-approve enabled. Selecting in {{seconds}}s…",
+		"recommended": "Recommended",
+		"otherPlaceholder": "Type your own answer…",
+		"otherRowPlaceholder": "Other (write your answer)",
+		"multiSelect": "Multi-select",
+		"continue": "Continue",
+		"skip": "Skip",
+		"submit": "Submit",
+		"submitSelected": "Submit ({{count}})",
+		"prevQuestion": "Previous question",
+		"nextQuestion": "Next question",
+		"collapse": "Collapse",
+		"expand": "Expand"
+	},
+	"markdown": {
+		"widgetTitle": "Interactive widget",
+		"alerts": {
+			"note": "Note",
+			"tip": "Tip",
+			"important": "Important",
+			"warning": "Warning",
+			"caution": "Caution"
+		}
 	},
 	"costs": {
 		"totalWithSubtasks": "Total Cost (including subtasks): ${{cost}}",
@@ -473,7 +529,10 @@
 	},
 	"queuedMessages": {
 		"title": "Queued Messages",
-		"clickToEdit": "Click to edit message"
+		"clickToEdit": "Click to edit message",
+		"sendNow": "Send now",
+		"edit": "Edit",
+		"delete": "Delete"
 	},
 	"contextMenu": {
 		"noResults": "No results",

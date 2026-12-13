@@ -33,6 +33,7 @@ import { registerCopilotModelBroadcast } from "./services/language-models/copilo
 import { ClineProviderFactory } from "./core/webview/ClineProviderFactory"
 import { WebviewFocusTracker } from "./core/webview/WebviewFocusTracker"
 import { DIFF_VIEW_URI_SCHEME } from "./integrations/editor/DiffViewProvider"
+import { PendingChangesManager } from "./integrations/editor/PendingChangesManager"
 import { Terminal } from "./integrations/terminal/Terminal"
 import { TerminalRegistry } from "./integrations/terminal/TerminalRegistry"
 import { openAiCodexOAuthManager } from "./integrations/openai-codex/oauth"
@@ -369,6 +370,8 @@ export async function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(
 		vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider),
 	)
+
+	PendingChangesManager.getInstance().register(context)
 
 	context.subscriptions.push(vscode.window.registerUriHandler({ handleUri }))
 

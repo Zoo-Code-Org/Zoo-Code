@@ -119,7 +119,7 @@ export function MarketplaceListView({ stateManager, allTags, filteredTags, filte
 												</Button>
 											)}
 										</div>
-										<CommandList className="max-h-[200px] overflow-y-auto bg-vscode-dropdown-background divide-y divide-vscode-panel-border">
+										<CommandList className="max-h-[200px] overflow-y-auto bg-popover text-popover-foreground divide-y divide-vscode-panel-border">
 											<CommandEmpty className="p-2 text-sm text-vscode-descriptionForeground">
 												{t("marketplace:filters.tags.noResults")}
 											</CommandEmpty>

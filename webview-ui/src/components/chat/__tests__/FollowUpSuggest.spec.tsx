@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from "react"
-import { render, screen, act } from "@testing-library/react"
+import { render, screen, act, fireEvent } from "@testing-library/react"
 import { TooltipProvider } from "@radix-ui/react-tooltip"
 import type { SuggestionItem } from "@roo-code/types"
 
@@ -812,6 +812,91 @@ describe("FollowUpSuggest", () => {
 
 			expect(screen.getByText("Second")).toBeInTheDocument()
 			expect(screen.queryByText("First")).not.toBeInTheDocument()
+		})
+	})
+
+	describe("skip button and recommended prefix stripping", () => {
+		it("renders a Skip button when allowCustomInput is true and sends skip answer on click", () => {
+			renderWithTestProviders(
+				<FollowUpSuggest
+					suggestions={[{ answer: "(Recommended) Choice A" }, { answer: "Choice B" }]}
+					onSuggestionClick={mockOnSuggestionClick}
+					ts={123}
+					onCancelAutoApproval={mockOnCancelAutoApproval}
+					allowCustomInput
+				/>,
+				defaultTestState,
+			)
+
+			const skipBtn = screen.getByRole("button", { name: "chat:followUpSuggest.skip" })
+			fireEvent.click(skipBtn)
+
+			expect(mockOnCancelAutoApproval).toHaveBeenCalled()
+			expect(mockOnSuggestionClick).toHaveBeenCalledWith(
+				{ answer: "chat:followUpSuggest.skip" },
+				expect.any(Object),
+			)
+		})
+
+		it("strips (Recommended) prefix from answer when clicking a suggestion", () => {
+			renderWithTestProviders(
+				<FollowUpSuggest
+					suggestions={[{ answer: "(Recommended) Choice A" }]}
+					onSuggestionClick={mockOnSuggestionClick}
+					ts={123}
+					onCancelAutoApproval={mockOnCancelAutoApproval}
+					allowCustomInput
+				/>,
+				defaultTestState,
+			)
+
+			fireEvent.click(screen.getByText("Choice A"))
+			expect(mockOnSuggestionClick).toHaveBeenCalledWith({ answer: "Choice A" }, expect.any(Object))
+		})
+	})
+
+	describe("multi-step wizard and multi-select", () => {
+		it("walks through multiple steps and submits combined answers across steps", () => {
+			renderWithTestProviders(
+				<FollowUpSuggest
+					questions={[
+						{
+							question: "First step question",
+							multiSelect: false,
+							suggest: [{ answer: "Alpha" }, { answer: "Beta" }],
+						},
+						{
+							question: "Second step question",
+							multiSelect: true,
+							suggest: [{ answer: "Red" }, { answer: "Blue" }],
+						},
+					]}
+					onSuggestionClick={mockOnSuggestionClick}
+					ts={456}
+					onCancelAutoApproval={mockOnCancelAutoApproval}
+					allowCustomInput
+				/>,
+				defaultTestState,
+			)
+
+			expect(screen.getByText("1/2")).toBeInTheDocument()
+			expect(screen.getByText("First step question")).toBeInTheDocument()
+
+			// Step 1 click auto-advances to step 2
+			fireEvent.click(screen.getByText("Alpha"))
+			expect(screen.getByText("2/2")).toBeInTheDocument()
+			expect(screen.getByText("Second step question")).toBeInTheDocument()
+			expect(screen.getByText("chat:followUpSuggest.multiSelect")).toBeInTheDocument()
+
+			// Step 2 multi-select picks two choices and submits together
+			fireEvent.click(screen.getByText("Red"))
+			fireEvent.click(screen.getByText("Blue"))
+			fireEvent.click(screen.getByRole("button", { name: /chat:followUpSuggest\.submit/ }))
+
+			expect(mockOnSuggestionClick).toHaveBeenCalledWith(
+				{ answer: "1. First step question: Alpha\n2. Second step question: Red; Blue" },
+				expect.any(Object),
+			)
 		})
 	})
 })

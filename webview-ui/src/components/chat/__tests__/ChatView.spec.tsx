@@ -16,11 +16,11 @@ import type { SuggestionItem } from "@roo-code/types"
 
 import ChatView, { ChatViewProps } from "../ChatView"
 
-const mockVirtuosoState = vi.hoisted(() => ({
+const mockVirtualizerState = vi.hoisted(() => ({
 	lastConfig: null as {
-		computeItemKey?: (index: number, item: ClineMessage) => React.Key
-		defaultItemHeight?: number
-		increaseViewportBy?: number | { top?: number; bottom?: number }
+		itemSize?: number
+		bufferSize?: number
+		itemKeys: Array<React.Key | null>
 	} | null,
 	lastData: [] as ClineMessage[],
 }))
@@ -125,38 +125,29 @@ vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
 }))
 
-// Mock react-virtuoso to render items directly without virtualization
+// Mock virtua to render items directly without virtualization
 // This allows tests to verify items rendered in the chat list
-vi.mock("react-virtuoso", () => ({
-	Virtuoso: function MockVirtuoso({
-		data,
-		itemContent,
-		computeItemKey,
-		defaultItemHeight,
-		increaseViewportBy,
+vi.mock("virtua", () => ({
+	Virtualizer: function MockVirtualizer({
+		data = [],
+		children,
+		itemSize,
+		bufferSize,
 	}: {
-		data: ClineMessage[]
-		itemContent: (index: number, item: ClineMessage) => React.ReactNode
-		computeItemKey?: (index: number, item: ClineMessage) => React.Key
-		defaultItemHeight?: number
-		increaseViewportBy?: number | { top?: number; bottom?: number }
+		data?: ClineMessage[]
+		children: (item: ClineMessage, index: number) => React.ReactElement
+		itemSize?: number
+		bufferSize?: number
 	}) {
-		mockVirtuosoState.lastConfig = {
-			computeItemKey,
-			defaultItemHeight,
-			increaseViewportBy,
+		const elements = data.map((item, index) => children(item, index))
+		mockVirtualizerState.lastConfig = {
+			itemSize,
+			bufferSize,
+			itemKeys: elements.map((el) => el.key),
 		}
-		mockVirtuosoState.lastData = data
+		mockVirtualizerState.lastData = data
 
-		return (
-			<div data-testid="virtuoso-item-list">
-				{data.map((item, index) => (
-					<div key={computeItemKey?.(index, item) ?? item.ts} data-testid={`virtuoso-item-${index}`}>
-						{itemContent(index, item)}
-					</div>
-				))}
-			</div>
-		)
+		return <>{elements}</>
 	},
 }))
 
@@ -468,7 +459,7 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 
 		await waitFor(() => {
-			const toolRows = mockVirtuosoState.lastData.filter(
+			const toolRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "ask" && message.ask === "tool",
 			)
 			const [toolRow] = toolRows
@@ -505,10 +496,10 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 
 		await waitFor(() => {
-			const textRows = mockVirtuosoState.lastData.filter(
+			const textRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "say" && message.say === "text" && message.text === preamble,
 			)
-			const toolRows = mockVirtuosoState.lastData.filter(
+			const toolRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "ask" && message.ask === "tool",
 			)
 
@@ -753,7 +744,7 @@ describe("ChatView - Sound Playing Tests", () => {
 describe("ChatView - Virtualization Configuration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		mockVirtuosoState.lastConfig = null
+		mockVirtualizerState.lastConfig = null
 	})
 
 	it("preserves the row instance when a partial message completes", async () => {
@@ -796,15 +787,34 @@ describe("ChatView - Virtualization Configuration", () => {
 		})
 
 		await waitFor(() => {
-			expect(mockVirtuosoState.lastConfig).not.toBeNull()
+			expect(mockVirtualizerState.lastConfig).not.toBeNull()
 		})
 
-		expect(mockVirtuosoState.lastConfig?.defaultItemHeight).toBe(180)
-		expect(mockVirtuosoState.lastConfig?.increaseViewportBy).toEqual({ top: 600, bottom: 800 })
-		expect(mockVirtuosoState.lastConfig?.computeItemKey?.(1, { type: "say", ts: rowTs })).toBe(`${rowTs}-1`)
-		expect(mockVirtuosoState.lastConfig?.computeItemKey?.(1, { type: "say", ts: rowTs, partial: true })).toBe(
-			`${rowTs}-1`,
-		)
+		expect(mockVirtualizerState.lastConfig?.itemSize).toBe(220)
+		expect(mockVirtualizerState.lastConfig?.bufferSize).toBe(520)
+		expect(mockVirtualizerState.lastConfig?.itemKeys[0]).toBe(`${rowTs}-0`)
+
+		mockPostMessage({
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: taskTs,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "text",
+					ts: rowTs,
+					text: "Visible row",
+					partial: true,
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(mockVirtualizerState.lastConfig?.itemKeys[0]).toBe(`${rowTs}-0`)
+		})
 	})
 })
 
@@ -1930,5 +1940,51 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 
 		await respond("test-task-id")
 		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+	})
+
+	it("approves pending command prompt on window Enter when focus is outside interactive elements", async () => {
+		const { container, getByText } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: Date.now(), text: "pnpm test" },
+			],
+		})
+
+		await waitFor(() => expect(getByText("chat:runCommand.title")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.keyDown(container.firstElementChild!, { key: "Enter" })
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+		})
+	})
+
+	it("clears approval buttons when a pending ask transitions to isAnswered=true", async () => {
+		const askTs = Date.now()
+		const { queryByText, getByText } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: askTs - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: askTs, text: "pnpm test" },
+			],
+		})
+
+		await waitFor(() => expect(getByText("chat:runCommand.title")).toBeInTheDocument())
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: askTs - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: askTs, text: "pnpm test", isAnswered: true },
+			],
+		})
+
+		await waitFor(() => expect(queryByText("chat:runCommand.title")).not.toBeInTheDocument())
 	})
 })

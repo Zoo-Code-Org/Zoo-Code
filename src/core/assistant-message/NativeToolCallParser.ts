@@ -561,10 +561,16 @@ export class NativeToolCallParser {
 				break
 
 			case "ask_followup_question":
-				if (partialArgs.question !== undefined || partialArgs.follow_up !== undefined) {
+				if (
+					partialArgs.question !== undefined ||
+					partialArgs.follow_up !== undefined ||
+					partialArgs.questions !== undefined
+				) {
 					nativeArgs = {
 						question: partialArgs.question,
 						follow_up: Array.isArray(partialArgs.follow_up) ? partialArgs.follow_up : undefined,
+						multi_select: this.coerceOptionalBoolean(partialArgs.multi_select),
+						questions: Array.isArray(partialArgs.questions) ? partialArgs.questions : undefined,
 					}
 				}
 				break
@@ -593,6 +599,17 @@ export class NativeToolCallParser {
 						prompt: partialArgs.prompt,
 						path: partialArgs.path,
 						image: partialArgs.image,
+					}
+				}
+				break
+
+			case "browser_action":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						url: partialArgs.url,
+						coordinate: partialArgs.coordinate,
+						text: partialArgs.text,
 					}
 				}
 				break
@@ -912,16 +929,19 @@ export class NativeToolCallParser {
 					break
 
 				case "ask_followup_question":
-					// Require a question and a present follow_up. When follow_up is
-					// present-but-not-an-array (e.g. an object/string/number produced by
-					// incremental JSON parsing), we still construct nativeArgs and forward
-					// the raw value so the tool can emit a precise "must be an array" error
-					// instead of the generic parser failure, which would surface as a
-					// misleading "Missing value for required parameter 'follow_up'" error.
-					if (args.question !== undefined && args.follow_up !== undefined) {
+					// Require a question and a present follow_up (or non-empty questions).
+					// When follow_up is present-but-not-an-array, forward the raw value so
+					// the tool emits a precise validation error.
+					if (
+						(args.question !== undefined && args.follow_up !== undefined) ||
+						(Array.isArray(args.questions) && args.questions.length > 0)
+					) {
+						const multiSelect = this.coerceOptionalBoolean(args.multi_select)
 						nativeArgs = {
-							question: args.question,
+							question: args.question ?? "",
 							follow_up: args.follow_up,
+							...(multiSelect !== undefined ? { multi_select: multiSelect } : {}),
+							...(Array.isArray(args.questions) ? { questions: args.questions } : {}),
 						} as NativeArgsFor<TName>
 					}
 					break
@@ -941,6 +961,17 @@ export class NativeToolCallParser {
 							prompt: args.prompt,
 							path: args.path,
 							image: args.image,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "browser_action":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							url: args.url,
+							coordinate: args.coordinate,
+							text: args.text,
 						} as NativeArgsFor<TName>
 					}
 					break
