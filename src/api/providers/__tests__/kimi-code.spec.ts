@@ -1,7 +1,7 @@
 import { buildApiHandler } from "../../index"
 import { KimiCodeHandler } from "../kimi-code"
 
-import { clearAllMocks } from "../../../test-utils/reset"
+import { resetAllMocks } from "../../../test-utils/reset"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 const { mockGetAccessToken, mockForceRefreshAccessToken, mockGetModels } = vi.hoisted(() => ({
@@ -24,7 +24,8 @@ vi.mock("../fetchers/modelCache", () => ({
 
 describe("KimiCodeHandler", () => {
 	beforeEach(() => {
-		clearAllMocks()
+		vi.spyOn(globalThis, "fetch")
+		resetAllMocks()
 		mockGetAccessToken.mockResolvedValue("oauth-token")
 		mockForceRefreshAccessToken.mockResolvedValue("refreshed-token")
 		mockGetModels.mockRejectedValue(new Error("offline"))
