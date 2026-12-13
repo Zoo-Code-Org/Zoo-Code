@@ -31,6 +31,7 @@ const TestComponent = () => {
 		setAllowedCommands,
 		soundEnabled,
 		showWelcome,
+		didHydrateState,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
 		clineMessages,
@@ -48,6 +49,7 @@ const TestComponent = () => {
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
 			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
+			<div data-testid="hydrated">{JSON.stringify(didHydrateState)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
 				Update Commands
@@ -1215,6 +1217,10 @@ describe("incremental transcript integration", () => {
 			</ExtensionStateContextProvider>,
 		)
 		const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test" }
+		expect(screen.getByTestId("hydrated")).toHaveTextContent("false")
+		receive({ type: "state", state: { apiConfiguration: {} } })
+		expect(screen.getByTestId("hydrated")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
 		receive({
 			type: "state",
 			state: { apiConfiguration, soundEnabled: false, clineMessagesSeq: 1, clineMessages: [] },
@@ -1231,6 +1237,35 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
 		expect(screen.getByTestId("current-task-id")).toHaveTextContent("recovered-task")
 		expectMessages([recovered])
+	})
+
+	it("applies settings from a rejected delta while keeping the displayed task pinned", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "b",
+				clineMessagesSeq: 3,
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "test" },
+				soundEnabled: true,
+			},
+			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
+		expectMessages([first])
+		receive({ type: "clineMessagesSync", state: { currentTaskId: "b", clineMessagesSeq: 4, clineMessages: [] } })
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("b")
+		expectMessages([])
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 
 	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {

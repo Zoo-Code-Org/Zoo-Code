@@ -422,6 +422,7 @@ export const ExtensionStateContextProvider: React.FC<{
 				case "state": {
 					let newState = message.state ?? {}
 					const delta = message.clineMessagesDelta
+					let rejectedDelta = false
 					if (delta && !messagesAreStale(newState, clineMessagesSeqRef.current)) {
 						const messages = applyClineMessagesDelta(
 							{
@@ -436,10 +437,21 @@ export const ExtensionStateContextProvider: React.FC<{
 							newState.currentTaskId !== delta.taskId ||
 							newState.clineMessagesSeq === undefined
 						) {
-							setState((previous) => ({ ...previous, clineMessagesSyncNeeded: true }))
-							break
+							rejectedDelta = true
+							const {
+								clineMessages: _messages,
+								clineMessagesSeq: _sequence,
+								currentTaskId: _taskId,
+								currentTaskItem: _task,
+								currentTaskTodos: _todos,
+								messageQueue: _queue,
+								mcpToolStatus: _tools,
+								...settings
+							} = newState
+							newState = settings
+						} else {
+							newState = { ...newState, clineMessages: messages }
 						}
-						newState = { ...newState, clineMessages: messages }
 					}
 
 					const staleMessages = messagesAreStale(newState, clineMessagesSeqRef.current)
@@ -478,12 +490,19 @@ export const ExtensionStateContextProvider: React.FC<{
 					setState((prevState) => ({
 						...mergeExtensionState(prevState, newState),
 						clineMessagesSyncNeeded:
-							newState.clineMessages !== undefined && !staleMessages
+							rejectedDelta ||
+							(newState.clineMessages !== undefined && !staleMessages
 								? false
-								: prevState.clineMessagesSyncNeeded,
+								: prevState.clineMessagesSyncNeeded),
 					}))
 					if (message.type === "clineMessagesSync") break
-					setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
+					if (
+						!rejectedDelta ||
+						newState.apiConfiguration !== undefined ||
+						newState.zooCodeIsAuthenticated !== undefined
+					) {
+						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
+					}
 					setDidHydrateState(true)
 					recordDiagnosticsHydration(true)
 					// Update alwaysAllowFollowupQuestions if present in state message

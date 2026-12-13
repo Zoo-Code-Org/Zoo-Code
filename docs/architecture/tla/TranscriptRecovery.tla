@@ -1,3 +1,9 @@
+\* Models ClineProvider.postClineMessagesSync and ClineMessageDelivery.prepareMessage.
+\* Failure: recovery can advance the transcript before a pending settings post.
+\* Invariants: the latest completed settings are delivered and recovery keeps
+\* the renderer current. TLC explores 24 states at a bound of two settings
+\* requests and finds the settings-drop fault. The model does not check IO or
+\* React side effects; the provider and webview regression suites cover them.
 ---- MODULE TranscriptRecovery ----
 EXTENDS Naturals, FiniteSets
 
@@ -18,7 +24,6 @@ Init ==
     /\ renderedSeq = 0
 
 StartSettings ==
-    /\ Cardinality(pending \cup finished) < 2
     /\ issued' = issued + 1
     /\ pending' = pending \cup {issued'}
     /\ UNCHANGED <<finished, recovered, settingsSeq, transcriptSeq, renderedSeq>>

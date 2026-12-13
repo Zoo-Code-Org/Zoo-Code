@@ -630,7 +630,7 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "webviewDidLaunch":
-			provider.supportsClineMessagesDelta ||= message.supportsClineMessagesDelta === true
+			provider.beginWebviewTranscriptSession(message.supportsClineMessagesDelta === true)
 			// Load custom modes first
 			const customModes = await provider.customModesManager.getCustomModes()
 			await updateGlobalState("customModes", customModes)

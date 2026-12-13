@@ -18,6 +18,10 @@ export class ClineMessageDelivery {
 		{ fields: Record<string, unknown>; fieldCount: number; fingerprint: string }
 	>()
 
+	resetTranscript() {
+		this.previous = undefined
+	}
+
 	prepare(
 		state: Pick<ExtensionState, "clineMessages"> & Partial<ExtensionState>,
 		forceFull = false,

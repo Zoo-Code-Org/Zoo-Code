@@ -430,6 +430,8 @@ export class ClineProvider
 	 * Used by the frontend to reject stale state that arrives out-of-order.
 	 */
 	private clineMessagesSeq = 0
+	private transcriptRendererEpoch = 0
+	private awaitingTranscriptHydration = false
 	public supportsClineMessagesDelta = false
 	private readonly clineMessageDelivery = new ClineMessageDelivery()
 
@@ -1356,6 +1358,7 @@ export class ClineProvider
 		// Assigning HTML only after hydration also keeps webview messages from racing
 		// the settings snapshot applied above.
 		this.setWebviewMessageListener(webviewView)
+		this.beginWebviewTranscriptSession()
 		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
 
@@ -3078,27 +3081,43 @@ export class ClineProvider
 		await this.postStateToWebview()
 	}
 
+	public beginWebviewTranscriptSession(supportsDelta = false) {
+		this.supportsClineMessagesDelta ||= supportsDelta
+		this.transcriptRendererEpoch++
+		this.awaitingTranscriptHydration = true
+		this.clineMessageDelivery.resetTranscript()
+	}
+
 	async postStateToWebview() {
 		const viewEpoch = this.webviewRecoveryEpoch
+		const rendererEpoch = this.transcriptRendererEpoch
 		while (!this._disposed) {
 			const owner = this.getCurrentTask()
 			const clineMessagesSeq = ++this.clineMessagesSeq
 			const generation = owner?.transcriptGeneration
 			const state = await this.getStateToPostToWebview()
-			if (this._disposed || viewEpoch !== this.webviewRecoveryEpoch) return
+			if (
+				this._disposed ||
+				viewEpoch !== this.webviewRecoveryEpoch ||
+				rendererEpoch !== this.transcriptRendererEpoch
+			)
+				return
 			if (owner !== this.getCurrentTask()) continue
 			if (state.currentTaskId !== owner?.taskId) return
 			// A history-free post can replace the transcript but cannot finish full-state hydration.
 			if (generation !== owner?.transcriptGeneration) continue
 			state.clineMessagesSeq = clineMessagesSeq
 			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
-			if (message) await this.postMessageToWebview(message)
+			if (message) {
+				if (message.state?.clineMessages !== undefined) this.awaitingTranscriptHydration = false
+				await this.postMessageToWebview(message)
+			}
 			return
 		}
 	}
 
 	async postClineMessagesSync() {
-		if (this._disposed || !this.supportsClineMessagesDelta) return
+		if (this._disposed || this.awaitingTranscriptHydration || !this.supportsClineMessagesDelta) return
 		// Read the current transcript without awaiting unrelated settings or
 		// history. Only a regular state post can advance settings delivery.
 		const owner = this.getCurrentTask()
@@ -3124,12 +3143,19 @@ export class ClineProvider
 	 *   `taskHistoryUpdated` / `taskHistoryItemUpdated`.
 	 */
 	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
+		if (this._disposed || this.awaitingTranscriptHydration) return
+		const rendererEpoch = this.transcriptRendererEpoch
+		const viewEpoch = this.webviewRecoveryEpoch
 		const clineMessagesSeq = ++this.clineMessagesSeq
 		const owner = this.getCurrentTask()
 		const generation = owner?.transcriptGeneration
 		// Do not count the placeholder history array as a published history snapshot.
 		const { taskHistory: _omit, ...state } = await this.getStateToPostToWebview({ includeTaskHistory: false })
 		if (
+			this._disposed ||
+			rendererEpoch !== this.transcriptRendererEpoch ||
+			viewEpoch !== this.webviewRecoveryEpoch ||
+			this.awaitingTranscriptHydration ||
 			owner !== this.getCurrentTask() ||
 			state.currentTaskId !== owner?.taskId ||
 			generation !== owner?.transcriptGeneration
@@ -4175,6 +4201,7 @@ export class ClineProvider
 			) {
 				return
 			}
+			this.beginWebviewTranscriptSession()
 			view.webview.html = html
 			this.resetWebviewHeartbeatGrace()
 			const revision = this.webviewHeartbeatRevision

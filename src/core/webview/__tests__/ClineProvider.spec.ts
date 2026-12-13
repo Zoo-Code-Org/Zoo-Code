@@ -3713,6 +3713,50 @@ describe("ClineProvider", () => {
 		expect(post).not.toHaveBeenCalled()
 	})
 
+	test("blocks history-free state until the new renderer receives its full snapshot", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview()
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const current = { ...first, ts: 2, text: "new" }
+		const state = { ...base, currentTaskId: task.taskId, clineMessages: [first] }
+		let releaseOld!: (state: ExtensionState) => void
+		let releaseLaunch!: (state: ExtensionState) => void
+		const old = new Promise<ExtensionState>((resolve) => {
+			releaseOld = resolve
+		})
+		const launch = new Promise<ExtensionState>((resolve) => {
+			releaseLaunch = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(state)
+			.mockReturnValueOnce(old)
+			.mockReturnValueOnce(launch)
+			.mockResolvedValueOnce({ ...state, clineMessages: [first, current] })
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		const pendingOld = provider.postStateToWebviewWithoutTaskHistory()
+		provider.beginWebviewTranscriptSession(true)
+		const pendingLaunch = provider.postStateToWebview()
+		releaseOld(state)
+		await pendingOld
+		await provider.postStateToWebviewWithoutTaskHistory()
+		await provider.postClineMessagesSync()
+		expect(post).toHaveBeenCalledTimes(1)
+		releaseLaunch({ ...state, soundEnabled: true })
+		await pendingLaunch
+		expect(post.mock.calls[1]?.[0]).toMatchObject({
+			type: "state",
+			state: { taskHistory: base.taskHistory, soundEnabled: true, clineMessages: [first], clineMessagesSeq: 3 },
+		})
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toMatchObject({
+			baseSeq: 3,
+			updates: [{ index: 1, message: current }],
+		})
+	})
+
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)

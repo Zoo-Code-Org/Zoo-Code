@@ -152,6 +152,7 @@ const mockClineProvider = {
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
 	postClineMessagesSync: vi.fn(),
+	beginWebviewTranscriptSession: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -757,6 +758,9 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		const provider = Object.assign({}, mockClineProvider, {
 			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
 			supportsClineMessagesDelta: false,
+			beginWebviewTranscriptSession: vi.fn(function (this: ClineProvider, supports: boolean) {
+				this.supportsClineMessagesDelta ||= supports
+			}),
 			postStateToWebview: vi.fn<ClineProvider["postStateToWebview"]>(),
 			postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>(),
 			getMcpHub: vi.fn().mockReturnValue(undefined),
