@@ -1,10 +1,16 @@
 import axios from "axios"
 
-import type { ModelRecord } from "@roo-code/types"
-import { isLiteLLMPreserveReasoningModel, isLiteLLMThoughtSignatureModel } from "@roo-code/types"
+import {
+	isLiteLLMPreserveReasoningModel,
+	isLiteLLMThoughtSignatureModel,
+	providerIdentifiers,
+	type ModelInfo,
+	type ModelRecord,
+} from "@roo-code/types"
 
 import { DEFAULT_HEADERS } from "../constants"
 import { throwIfAborted } from "../utils/abort-signal"
+import { enrichModelInfoFromModelsDev, fetchModelsDevCatalog, resolveModelsDevMatch } from "./modelsDev"
 /**
  * Fetches available models from a LiteLLM server
  *
@@ -34,7 +40,10 @@ export async function getLiteLLMModels(
 		// Normalize the pathname by removing trailing slashes and multiple slashes
 		urlObj.pathname = urlObj.pathname.replace(/\/+$/, "").replace(/\/+/g, "/") + "/v1/model/info"
 		const url = urlObj.href
-		const response = await axios.get(url, { headers, signal: opts?.signal })
+		const [response, catalog] = await Promise.all([
+			axios.get(url, { headers, signal: opts?.signal }),
+			fetchModelsDevCatalog(opts?.signal),
+		])
 		const models: ModelRecord = {}
 
 		// Process the model info from the response
@@ -54,7 +63,7 @@ export async function getLiteLLMModels(
 					isLiteLLMPreserveReasoningModel(modelName) || isLiteLLMPreserveReasoningModel(litellmModelName)
 				const requiresThoughtSignatures = isLiteLLMThoughtSignatureModel(litellmModelName)
 
-				models[modelName] = {
+				const baseModel: ModelInfo = {
 					maxTokens: modelInfo.max_output_tokens || modelInfo.max_tokens || 8192,
 					contextWindow: modelInfo.max_input_tokens || 200000,
 					supportsImages: Boolean(modelInfo.supports_vision),
@@ -88,6 +97,15 @@ export async function getLiteLLMModels(
 					...(requiresThoughtSignatures && { requiresThoughtSignatures: true }),
 					description: `${modelName} via LiteLLM proxy`,
 				}
+
+				const match = resolveModelsDevMatch(catalog, providerIdentifiers.litellm, litellmModelName, [modelName])
+				models[modelName] = enrichModelInfoFromModelsDev(modelName, baseModel, match, {
+					hasExplicitImages: modelInfo.supports_vision !== undefined,
+					fillMaxTokens: !modelInfo.max_output_tokens && !modelInfo.max_tokens,
+					allowPricing: false,
+					allowCanonicalPromptCache: modelInfo.supports_prompt_caching === undefined,
+					fillReasoning: !isGpt6Astra,
+				})
 			}
 		} else {
 			// If response.data.data is not in the expected format, consider it an error.

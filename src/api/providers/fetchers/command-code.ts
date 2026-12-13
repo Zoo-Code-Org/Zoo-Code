@@ -1,10 +1,23 @@
 import axios from "axios"
 import { z } from "zod"
 
-import type { ModelInfo } from "@roo-code/types"
-import { commandCodeDefaultModelInfo, COMMAND_CODE_BASE_URL } from "@roo-code/types"
+import {
+	commandCodeDefaultModelInfo,
+	COMMAND_CODE_BASE_URL,
+	providerIdentifiers,
+	type ModelInfo,
+} from "@roo-code/types"
 
 import { throwIfAborted } from "../utils/abort-signal"
+import {
+	enrichModelInfoFromModelsDev,
+	fetchModelsDevCatalog,
+	hasImageModality,
+	resolveModelsDevMatch,
+	type ModelsDevMatch,
+} from "./modelsDev"
+
+const FALLBACK_MAX_TOKENS = 32_768
 
 // The Command Code `/models` endpoint follows the OpenAI `/models` shape and is
 // public (no key required). Only models that can answer on /chat/completions are
@@ -32,15 +45,16 @@ const displayName = (name: string | undefined, id: string): string => (name ?? i
 const VISION_TOKEN = /(?:^|[-_./])(?:vl\d*|vision)(?:[-_./]|$)/
 
 /**
- * The public catalog exposes no capability flags, so image support is inferred
- * from the model family. Errs on the side of text-only for unknown IDs so the
- * composer does not offer attachments the gateway would reject.
+ * Fallback image-support inference when neither `/models` nor `models.dev`
+ * provides modality metadata. Errs on the side of text-only for unknown IDs so
+ * the composer does not offer attachments the gateway would reject.
  */
 export const inferSupportsImages = (modelId: string): boolean => {
 	const id = modelId.toLowerCase()
 	const leaf = id.split("/").pop() ?? id
 
 	if (VISION_TOKEN.test(id) || id.includes("vision")) return true
+	if (id.includes("deepseek-v4.1")) return true
 	if (id.includes("gemini") || id.includes("claude")) return true
 	if (id.includes("pixtral") || id.includes("llava")) return true
 	if (/gemma-3(?:[-_./]|$)/.test(id)) return true
@@ -52,31 +66,6 @@ export const inferSupportsImages = (modelId: string): boolean => {
 
 	return false
 }
-
-const resolveSupportsImages = (model: CommandCodeModel): boolean => {
-	const apiFlag = model.supports_images ?? model.supportsImages
-	if (apiFlag !== undefined) return apiFlag
-
-	const modalityInput = model.modalities?.input
-	if (modalityInput) {
-		return modalityInput.some((modality) => /image|vision/i.test(modality))
-	}
-
-	return inferSupportsImages(model.id)
-}
-
-export const parseCommandCodeModel = (model: CommandCodeModel): ModelInfo => ({
-	maxTokens: commandCodeDefaultModelInfo.maxTokens,
-	contextWindow: model.context_length ?? commandCodeDefaultModelInfo.contextWindow,
-	supportsImages: resolveSupportsImages(model),
-	supportsPromptCache: false,
-	description: model.name,
-	displayName: displayName(model.name, model.id),
-	// The /models payload carries no capability flags, so reasoning support is
-	// inferred from the model family. Values mirror the published per-model
-	// effort lists; "disable" is the explicit off switch.
-	supportsReasoningEffort: inferReasoningEfforts(model.id),
-})
 
 type ReasoningEffort = "disable" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
 
@@ -93,6 +82,48 @@ export const inferReasoningEfforts = (modelId: string): ReasoningEffort[] | unde
 	return undefined
 }
 
+export const parseCommandCodeModel = (model: CommandCodeModel, modelsDevMatch?: ModelsDevMatch): ModelInfo => {
+	const apiFlag = model.supports_images ?? model.supportsImages
+	const hasExplicitImages = apiFlag !== undefined || model.modalities?.input !== undefined
+	const initialSupportsImages =
+		apiFlag !== undefined
+			? apiFlag
+			: model.modalities?.input !== undefined
+				? hasImageModality(model.modalities.input)
+				: inferSupportsImages(model.id)
+
+	const baseInfo: ModelInfo = {
+		maxTokens: FALLBACK_MAX_TOKENS,
+		contextWindow: model.context_length ?? commandCodeDefaultModelInfo.contextWindow,
+		supportsImages: initialSupportsImages,
+		supportsPromptCache: false,
+		displayName: displayName(model.name, model.id),
+	}
+
+	const enriched = enrichModelInfoFromModelsDev(model.id, baseInfo, modelsDevMatch, {
+		hasExplicitImages,
+		fillMaxTokens: true,
+		allowPricing: true,
+		allowCanonicalPromptCache: true,
+	})
+	if (!enriched.description && model.name) {
+		enriched.description = model.name
+	}
+
+	if (
+		enriched.supportsReasoningEffort === undefined &&
+		!enriched.supportsReasoningBinary &&
+		modelsDevMatch?.entry.reasoning !== false
+	) {
+		const fallbackReasoning = inferReasoningEfforts(model.id)
+		if (fallbackReasoning) {
+			enriched.supportsReasoningEffort = fallbackReasoning
+		}
+	}
+
+	return enriched
+}
+
 const supportsChatCompletions = (model: CommandCodeModel): boolean =>
 	!model.supported_endpoints || model.supported_endpoints.includes("/chat/completions")
 
@@ -103,10 +134,13 @@ export async function getCommandCodeModels(
 	const models: Record<string, ModelInfo> = {}
 
 	try {
-		const response = await axios.get(`${COMMAND_CODE_BASE_URL}/models`, {
-			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-			signal: opts?.signal,
-		})
+		const [response, catalog] = await Promise.all([
+			axios.get(`${COMMAND_CODE_BASE_URL}/models`, {
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				signal: opts?.signal,
+			}),
+			fetchModelsDevCatalog(opts?.signal),
+		])
 
 		const result = commandCodeModelsResponseSchema.safeParse(response.data)
 		const rawData = result.success ? result.data.data : response.data?.data
@@ -127,7 +161,8 @@ export async function getCommandCodeModels(
 			if (!supportsChatCompletions(parsed.data)) {
 				continue
 			}
-			models[parsed.data.id] = parseCommandCodeModel(parsed.data)
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.commandCode, parsed.data.id)
+			models[parsed.data.id] = parseCommandCodeModel(parsed.data, match)
 		}
 	} catch (error) {
 		throwIfAborted(opts?.signal)

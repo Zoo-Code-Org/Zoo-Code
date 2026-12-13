@@ -1,9 +1,21 @@
 import axios from "axios"
 import { z } from "zod"
 
-import { NANOGPT_BASE_URL, nanoGptDefaultModelInfo, type ModelInfo, type ModelRecord } from "@roo-code/types"
+import {
+	NANOGPT_BASE_URL,
+	nanoGptDefaultModelInfo,
+	providerIdentifiers,
+	type ModelInfo,
+	type ModelRecord,
+} from "@roo-code/types"
 
 import { throwIfAborted } from "../utils/abort-signal"
+import {
+	enrichModelInfoFromModelsDev,
+	fetchModelsDevCatalog,
+	resolveModelsDevMatch,
+	type ModelsDevMatch,
+} from "./modelsDev"
 
 const nanoGptReasoningEfforts: NonNullable<ModelInfo["supportsReasoningEffort"]> = ["low", "medium", "high"]
 const nanoGptReasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
@@ -44,45 +56,58 @@ const nanoGptModelsResponseSchema = z.object({
 	data: z.array(z.unknown()),
 })
 
-export const parseNanoGptModel = (model: NanoGptModel): ModelInfo => ({
-	contextWindow: model.context_length ?? nanoGptDefaultModelInfo.contextWindow,
-	maxTokens: model.max_output_tokens ?? nanoGptDefaultModelInfo.maxTokens,
-	supportsPromptCache: false,
-	...(model.capabilities?.vision !== undefined ? { supportsImages: model.capabilities.vision } : {}),
-	...(model.capabilities?.reasoning !== undefined
-		? {
-				supportsReasoningEffort: model.capabilities.reasoning
-					? (model.reasoning_efforts ?? [...nanoGptReasoningEfforts])
-					: false,
-			}
-		: {}),
-	...(model.name !== undefined ? { displayName: model.name } : {}),
-	...(model.description !== undefined ? { description: model.description } : {}),
-	...(model.pricing?.prompt !== undefined ? { inputPrice: model.pricing.prompt } : {}),
-	...(model.pricing?.completion !== undefined ? { outputPrice: model.pricing.completion } : {}),
-	...(model.pricing?.cacheReadInputPer1kTokens !== undefined
-		? { cacheReadsPrice: model.pricing.cacheReadInputPer1kTokens * 1_000 }
-		: {}),
-	...(model.pricing?.cacheWriteInputPer1kTokens !== undefined
-		? { cacheWritesPrice: model.pricing.cacheWriteInputPer1kTokens * 1_000 }
-		: {}),
-	...(nanoGptAstraModelIds.has(model.id)
-		? {
-				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"] as const,
-				requiredReasoningEffort: true,
-				reasoningEffort: "medium" as const,
-				supportsTemperature: false,
-			}
-		: {}),
-})
+export const parseNanoGptModel = (model: NanoGptModel, modelsDevMatch?: ModelsDevMatch): ModelInfo => {
+	const baseInfo: ModelInfo = {
+		contextWindow: model.context_length ?? nanoGptDefaultModelInfo.contextWindow,
+		maxTokens: model.max_output_tokens ?? nanoGptDefaultModelInfo.maxTokens,
+		supportsPromptCache: false,
+		...(model.capabilities?.vision !== undefined ? { supportsImages: model.capabilities.vision } : {}),
+		...(model.capabilities?.reasoning !== undefined
+			? {
+					supportsReasoningEffort: model.capabilities.reasoning
+						? (model.reasoning_efforts ?? [...nanoGptReasoningEfforts])
+						: false,
+				}
+			: {}),
+		...(model.name !== undefined ? { displayName: model.name } : {}),
+		...(model.description !== undefined ? { description: model.description } : {}),
+		...(model.pricing?.prompt !== undefined ? { inputPrice: model.pricing.prompt } : {}),
+		...(model.pricing?.completion !== undefined ? { outputPrice: model.pricing.completion } : {}),
+		...(model.pricing?.cacheReadInputPer1kTokens !== undefined
+			? { cacheReadsPrice: model.pricing.cacheReadInputPer1kTokens * 1_000 }
+			: {}),
+		...(model.pricing?.cacheWriteInputPer1kTokens !== undefined
+			? { cacheWritesPrice: model.pricing.cacheWriteInputPer1kTokens * 1_000 }
+			: {}),
+		...(nanoGptAstraModelIds.has(model.id)
+			? {
+					supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"] as const,
+					requiredReasoningEffort: true,
+					reasoningEffort: "medium" as const,
+					supportsTemperature: false,
+				}
+			: {}),
+	}
+
+	return enrichModelInfoFromModelsDev(model.id, baseInfo, modelsDevMatch, {
+		hasExplicitImages: model.capabilities?.vision !== undefined,
+		fillMaxTokens: model.max_output_tokens == null,
+		allowPricing: true,
+		allowCanonicalPromptCache: true,
+		fillReasoning: model.capabilities?.reasoning === undefined && !nanoGptAstraModelIds.has(model.id),
+	})
+}
 
 /** Fetches NanoGPT's public detailed catalog, optionally scoped by a Bearer key. */
 export async function getNanoGptModels(apiKey?: string, opts?: { signal?: AbortSignal }): Promise<ModelRecord> {
 	try {
-		const response = await axios.get(`${NANOGPT_BASE_URL}/models?detailed=true`, {
-			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-			signal: opts?.signal,
-		})
+		const [response, catalog] = await Promise.all([
+			axios.get(`${NANOGPT_BASE_URL}/models?detailed=true`, {
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				signal: opts?.signal,
+			}),
+			fetchModelsDevCatalog(opts?.signal),
+		])
 		const responseResult = nanoGptModelsResponseSchema.safeParse(response.data)
 		if (!responseResult.success) {
 			console.warn("NanoGPT models response did not match the expected top-level schema")
@@ -103,7 +128,8 @@ export async function getNanoGptModels(apiKey?: string, opts?: { signal?: AbortS
 				continue
 			}
 
-			models[modelResult.data.id] = parseNanoGptModel(modelResult.data)
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.nanogpt, modelResult.data.id)
+			models[modelResult.data.id] = parseNanoGptModel(modelResult.data, match)
 		}
 
 		return models

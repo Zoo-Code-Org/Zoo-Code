@@ -16,13 +16,16 @@ export const COMMAND_CODE_BASE_URL = "https://api.commandcode.ai/provider/v1"
 export const commandCodeDefaultModelId = "deepseek/deepseek-v4.1-flash"
 
 export const commandCodeDefaultModelInfo: ModelInfo = {
-	maxTokens: 32_768,
+	maxTokens: 384_000,
 	contextWindow: 1_000_000,
-	supportsImages: false,
-	supportsPromptCache: false,
-	// Pricing is intentionally omitted: the /models payload carries no rates,
-	// and the OpenAI chat-completions path exposes no reliable per-model price.
-	description: "Command Code model. Available models and metadata are resolved dynamically from /provider/v1/models.",
+	supportsImages: true,
+	supportsPromptCache: true,
+	supportsReasoningEffort: ["disable", "low", "high", "max"],
+	inputPrice: 0.15,
+	outputPrice: 0.6,
+	cacheReadsPrice: 0.003,
+	description:
+		"Command Code model. Available models and metadata are resolved dynamically from /provider/v1/models and models.dev.",
 }
 
 const COMMAND_CODE_MODEL_ID_FIELD = "commandCodeModelId"

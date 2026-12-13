@@ -1,8 +1,9 @@
 import type { ModelRecord } from "@roo-code/types"
-import { deepSeekModels, DEEP_SEEK_DEFAULT_TEMPERATURE } from "@roo-code/types"
+import { deepSeekModels, DEEP_SEEK_DEFAULT_TEMPERATURE, providerIdentifiers } from "@roo-code/types"
 
 import { DEFAULT_HEADERS } from "../constants"
 import { throwIfAborted } from "../utils/abort-signal"
+import { enrichModelInfoFromModelsDev, fetchModelsDevCatalog, resolveModelsDevMatch } from "./modelsDev"
 
 /**
  * Fetches available models from the DeepSeek API and merges them with known specs.
@@ -29,10 +30,13 @@ export async function getDeepSeekModels(
 		headers["Authorization"] = `Bearer ${apiKey}`
 	}
 
-	const response = await fetch(url, {
-		headers,
-		signal: opts?.signal,
-	})
+	const [response, catalog] = await Promise.all([
+		fetch(url, {
+			headers,
+			signal: opts?.signal,
+		}),
+		fetchModelsDevCatalog(opts?.signal),
+	])
 
 	if (!response.ok) {
 		// An aborted request must reject instead of taking the static-models
@@ -86,17 +90,31 @@ export async function getDeepSeekModels(
 		if (knownSpecs) {
 			models[modelId] = { ...knownSpecs }
 		} else {
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.deepseek, modelId)
+			const enriched = enrichModelInfoFromModelsDev(
+				modelId,
+				{
+					maxTokens: 8192,
+					contextWindow: 128_000,
+					supportsImages: false,
+					supportsPromptCache: true,
+					defaultTemperature: DEEP_SEEK_DEFAULT_TEMPERATURE,
+					description: `DeepSeek model: ${modelId}`,
+				},
+				match,
+				{
+					hasExplicitImages: false,
+					fillMaxTokens: true,
+					allowPricing: true,
+					allowCanonicalPromptCache: true,
+				},
+			)
 			models[modelId] = {
-				maxTokens: 8192,
-				contextWindow: 128_000,
-				supportsImages: false,
-				supportsPromptCache: true,
-				inputPrice: 0.28,
-				outputPrice: 0.42,
-				cacheWritesPrice: 0.28,
-				cacheReadsPrice: 0.028,
-				defaultTemperature: DEEP_SEEK_DEFAULT_TEMPERATURE,
-				description: `DeepSeek model: ${modelId}`,
+				...enriched,
+				inputPrice: enriched.inputPrice ?? 0.28,
+				outputPrice: enriched.outputPrice ?? 0.42,
+				cacheWritesPrice: enriched.cacheWritesPrice ?? 0.28,
+				cacheReadsPrice: enriched.cacheReadsPrice ?? 0.028,
 			}
 		}
 	}
