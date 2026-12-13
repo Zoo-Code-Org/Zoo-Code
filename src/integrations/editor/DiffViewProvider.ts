@@ -20,9 +20,10 @@ import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
 import { Task } from "../../core/task/Task"
 
 import { DecorationController } from "./DecorationController"
+import { DIFF_VIEW_URI_SCHEME } from "./diffViewUriScheme"
 import { PendingChangesManager } from "./PendingChangesManager"
 
-export const DIFF_VIEW_URI_SCHEME = "cline-diff"
+export { DIFF_VIEW_URI_SCHEME }
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 
 // TODO: https://github.com/cline/cline/pull/3354

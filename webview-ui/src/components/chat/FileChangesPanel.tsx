@@ -283,7 +283,12 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 											? () =>
 													vscode.postMessage({
 														type: "openFile",
-														text: path.startsWith("./") ? path : "./" + path,
+														text:
+															path.startsWith("/") ||
+															/^[a-zA-Z]:[\\/]/.test(path) ||
+															path.startsWith("./")
+																? path
+																: "./" + path,
 													})
 											: undefined
 									}

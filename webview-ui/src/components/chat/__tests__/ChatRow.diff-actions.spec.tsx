@@ -159,6 +159,26 @@ describe("ChatRow - inline diff stats and actions", () => {
 		})
 	})
 
+	it("preserves absolute paths without prepending './' for outside-workspace newFileCreated", () => {
+		const message = createToolAskMessage({
+			tool: "newFileCreated",
+			path: "/home/nubuck/Desktop/random",
+			isOutsideWorkspace: true,
+			content: "+hello",
+			diffStats: { added: 1, removed: 0 },
+		})
+
+		const { container } = renderChatRow(message)
+		const openFileIcon = container.querySelector(".codicon-link-external") as HTMLElement | null
+		expect(openFileIcon).toBeInTheDocument()
+		fireEvent.click(openFileIcon!)
+
+		expect(mockPostMessage).toHaveBeenCalledWith({
+			type: "openFile",
+			text: "/home/nubuck/Desktop/random",
+		})
+	})
+
 	it("preserves protected and outside-workspace messaging in unified branch", () => {
 		const outsideWorkspaceMessage = createToolAskMessage({
 			tool: "searchAndReplace",

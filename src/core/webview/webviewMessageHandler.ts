@@ -115,7 +115,8 @@ import { openMention } from "../mentions"
 import { generatedSegments, normalizeSegments, userSegments, userText } from "../../shared/mentionSegments"
 import { resolveImageMentions } from "../mentions/resolveImageMentions"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
-import { getWorkspacePath } from "../../utils/path"
+import { arePathsEqual, getWorkspacePath } from "../../utils/path"
+import { DIFF_VIEW_URI_SCHEME } from "../../integrations/editor/diffViewUriScheme"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Mode, defaultModeSlug } from "../../shared/modes"
 import { buildApiHandler, type ApiHandler } from "../../api"
@@ -127,6 +128,69 @@ import { getCommand } from "../../utils/commands"
 import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
+
+function extractContentFromNewFilePayload(payload: string): string {
+	const lines = payload.split(/\r?\n/)
+	let inHunk = false
+	const out: string[] = []
+	for (const line of lines) {
+		if (line.startsWith("@@")) {
+			inHunk = true
+			continue
+		}
+		if (!inHunk) {
+			continue
+		}
+		if (line.startsWith("+") || line.startsWith(" ")) {
+			out.push(line.slice(1))
+		}
+	}
+	return inHunk ? out.join("\n") : payload
+}
+
+async function openPendingNewFileDiffPreview(
+	provider: ClineProvider,
+	targetPath: string,
+	cwd: string,
+): Promise<boolean> {
+	const task = provider.getCurrentTask?.()
+	const messages = task?.clineMessages
+	if (!Array.isArray(messages) || (await fileExistsAtPath(targetPath))) {
+		return false
+	}
+
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]
+		if (msg.type !== "ask" || msg.ask !== "tool" || msg.isAnswered || !msg.text) {
+			continue
+		}
+		try {
+			const tool = JSON.parse(msg.text) as { tool?: string; path?: string; content?: string; diff?: string }
+			if (tool.tool !== "newFileCreated" || !tool.path) {
+				continue
+			}
+			const resolvedToolPath = path.isAbsolute(tool.path)
+				? path.normalize(tool.path)
+				: path.resolve(cwd, tool.path)
+			if (!arePathsEqual(resolvedToolPath, targetPath)) {
+				continue
+			}
+			const rawPayload = tool.content ?? tool.diff ?? ""
+			const proposedContent = extractContentFromNewFilePayload(rawPayload)
+			const fileName = path.basename(targetPath)
+			const leftUri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({ query: "" })
+			const rightUri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({
+				query: Buffer.from(proposedContent, "utf-8").toString("base64"),
+			})
+			await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, `${fileName} (Pending)`)
+			return true
+		} catch {
+			// Ignore malformed tool payloads and continue searching.
+		}
+	}
+
+	return false
+}
 
 // Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
 // setting, awaits a persistence write, then applies the new live telemetry state -- with no
@@ -2202,6 +2266,12 @@ export const webviewMessageHandler = async (
 			if (fromMarkdown && (await isRealPathOutsideWorkspace(filePath))) {
 				rejectOutsideWorkspace()
 				break
+			}
+			if (!fromMarkdown && !message.values?.create) {
+				const cwd = getCurrentCwd()
+				if (await openPendingNewFileDiffPreview(provider, filePath, cwd)) {
+					break
+				}
 			}
 			await openFile(
 				filePath,

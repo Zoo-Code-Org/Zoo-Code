@@ -391,5 +391,14 @@ describe("Path Utilities", () => {
 					: "/Users/test/project/./src/../src/file.txt"
 			expect(getReadablePath(cwd, filePath)).toBe("src/file.txt")
 		})
+
+		it("preserves leading slash when cwd is filesystem root or empty", () => {
+			if (process.platform !== "win32") {
+				expect(getReadablePath("/", "/home/nubuck/Desktop/random")).toBe("/home/nubuck/Desktop/random")
+			}
+			const rootDir = path.parse(process.cwd()).root
+			const target = path.join(rootDir, "tmp", "demo.txt")
+			expect(getReadablePath(rootDir, target)).toBe(target.toPosix())
+		})
 	})
 })

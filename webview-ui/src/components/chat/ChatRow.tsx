@@ -679,7 +679,11 @@ export const ChatRowContent = ({
 			return undefined
 		}
 
-		return () => vscode.postMessage({ type: "openFile", text: "./" + tool.path })
+		const targetPath =
+			tool.path.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(tool.path) || tool.path.startsWith("./")
+				? tool.path
+				: "./" + tool.path
+		return () => vscode.postMessage({ type: "openFile", text: targetPath })
 	}, [tool])
 
 	const followUpData = useMemo(() => {
