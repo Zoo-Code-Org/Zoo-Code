@@ -480,6 +480,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
 	/**
+	 * The queued message whose response slot write is scheduled by
+	 * `submitQueuedMessage` and has not run yet.
+	 */
+	private scheduledQueuedMessage?: QueuedMessage
+	/**
+	 * The queued message that left the queue through `submitQueuedMessage` and sits
+	 * unread in the response slot. Until an `ask()` consumes it, a new ask or a
+	 * button click returns it to the front of the queue, so a message that left the
+	 * queue always reaches the conversation (issue 2475). See
+	 * docs/architecture/tla/QueuedMessageSlot.tla.
+	 */
+	private undeliveredQueuedMessage?: QueuedMessage
+	/**
 	 * Structured detail of the automatic denial that resolved the current ask,
 	 * set when `checkAutoApproval` denies via policy (denylist, blanket
 	 * auto-deny, or a DCG block in blanket mode) and consumed (cleared) by the
@@ -860,7 +873,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		this.messageQueueService.on("stateChanged", this.messageQueueStateChangedHandler)
-		this.messageQueueService.on("drained", (queued) => this.submitQueuedMessage(queued))
+		this.messageQueueService.on("drained", (queued) => {
+			// The queue already removed this message. Send it when the slot admits it.
+			// Otherwise it goes back to the front, ahead of the messages behind it,
+			// so it is not overwritten. A later drain pass sends it once the slot frees.
+			if (this.maySendQueuedMessageToSlot()) {
+				this.submitQueuedMessage(queued)
+			} else {
+				this.messageQueueService.requeueMessage(queued)
+			}
+			this.processQueuedMessages()
+		})
 
 		// Set up diff strategy
 		this.diffStrategy = new MultiSearchReplaceDiffStrategy(diffFuzzyThreshold)
@@ -1948,6 +1971,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
+		// A queued message still unread in the slot belongs to no ask now. It goes back
+		// to the queue before the queued-message gate below runs, so this ask treats it
+		// like any other queued message instead of clearing it with the slot.
+		this.returnUndeliveredQueuedMessage()
+
 		let askTs: number
 
 		// Resolve auto-approval before adding the message so the state snapshot
@@ -2045,6 +2073,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (isUpdatingPreviousPartial) {
 					// This is the complete version of a previously partial
 					// message, so replace the partial with the complete version.
+					this.returnUndeliveredQueuedMessage()
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
@@ -2078,6 +2107,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
+					this.returnUndeliveredQueuedMessage()
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
@@ -2096,6 +2126,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
+			this.returnUndeliveredQueuedMessage()
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
@@ -2456,6 +2487,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponseImages = undefined
 			this.askResponseSegments = undefined
 			this.pendingAutoDenyDetail = undefined
+			this.undeliveredQueuedMessage = undefined
 
 			// Switch back to an active state.
 			if (this.idleAsk || this.resumableAsk || this.interactiveAsk) {
@@ -2467,6 +2499,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			this.emit(RooCodeEventName.TaskAskResponded)
 			return result
+		} catch (error) {
+			// The poll did not consume the slot. A drained message still unread in
+			// the slot goes back to the front, so an aborted or ignored ask does
+			// not drop it (issue 2475).
+			this.returnUndeliveredQueuedMessage()
+			throw error
 		} finally {
 			// Teardown for every settle path: the normal resolve and the
 			// abort/supersession throws that never reach the result handling
@@ -2485,6 +2523,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	) {
 		// Clear any pending auto-approval timeout when user responds
 		this.cancelAutoApprovalTimeout()
+
+		// A click or a later message must not replace a queued message that no ask has read.
+		this.returnUndeliveredQueuedMessage()
 
 		this.askResponse = askResponse
 		this.askResponseText = text
@@ -2667,6 +2708,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Handle the message directly instead of routing through the webview.
 				// This avoids a race condition where the webview's message state hasn't
 				// hydrated yet, causing it to interpret the message as a new task request.
+				// A queued message still unread in the slot goes back to the front first,
+				// so this send cannot overwrite it (issue 2475).
+				this.returnUndeliveredQueuedMessage()
 				this.handleWebviewAskResponse("messageResponse", text, images, trimmed)
 			} else {
 				console.error("[Task#submitUserMessage] Provider reference lost")
@@ -6614,8 +6658,51 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this._messageManager
 	}
 
+	/**
+	 * A queued message that sits unread in the slot goes back to the front of the
+	 * queue. Nothing to do while its write is only scheduled, or while the slot holds
+	 * a response that did not come from the queue.
+	 */
+	private returnUndeliveredQueuedMessage(): void {
+		// A scheduled write has not landed: still queued by nobody, slot still holds the old ask response. Return on scheduled identity alone.
+		const queued = this.undeliveredQueuedMessage ?? this.scheduledQueuedMessage
+		if (queued && (this.scheduledQueuedMessage === queued || this.askResponse === "messageResponse")) {
+			this.messageQueueService.requeueMessage(queued)
+			this.undeliveredQueuedMessage = undefined
+			// A scheduled write that was returned must not land in the slot of the new ask.
+			if (this.scheduledQueuedMessage === queued) {
+				this.scheduledQueuedMessage = undefined
+			}
+		}
+	}
+
+	/**
+	 * The slot holds one response and an ask reads it once. A queued message may leave
+	 * the queue only when the slot is free and no drained message is scheduled or
+	 * unread. Two drains in one tick then cannot collapse into one response
+	 * (issue 2475). A message that leaves the queue while no ask waits is held in
+	 * the slot and returned to the front by the next ask or click, so it stays
+	 * queued in effect. See docs/architecture/tla/QueuedMessageSlot.tla.
+	 */
+	private maySendQueuedMessageToSlot(): boolean {
+		return (
+			this.askResponse === undefined &&
+			this.scheduledQueuedMessage === undefined &&
+			this.undeliveredQueuedMessage === undefined
+		)
+	}
+
 	private submitQueuedMessage(queued: QueuedMessage): void {
+		this.scheduledQueuedMessage = queued
+		// The slot write is deferred one tick; a click or a new ask in that tick returns it (see returnUndeliveredQueuedMessage).
 		setTimeout(() => {
+			if (this.scheduledQueuedMessage !== queued) {
+				// Returned to the queue by a click or a new ask before the write ran.
+				return
+			}
+			this.scheduledQueuedMessage = undefined
+			// The write into the slot is synchronous inside submitUserMessage.
+			this.undeliveredQueuedMessage = queued
 			this.submitUserMessage(queued.text, queued.images, undefined, undefined, queued.segments).catch((err) =>
 				console.error(`[Task] Failed to submit queued message:`, err),
 			)
@@ -6627,15 +6714,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * This ensures that queued user messages are sent when appropriate,
 	 * preventing them from getting stuck in the queue.
 	 *
+	 * A message leaves the queue only when an ask can read it (see
+	 * `maySendQueuedMessageToSlot`). Otherwise it stays queued for the next ask.
+	 *
 	 * @param context - Context string for logging (e.g., the calling tool name)
 	 */
 	public processQueuedMessages(): void {
 		try {
-			if (!this.messageQueueService.isEmpty()) {
+			// One send at a time: a message scheduled or unread in the slot blocks
+			// the next drain, so two drains in one tick cannot overwrite each other.
+			// The loop re-checks the gate after each send; a later trigger sends the
+			// next queued message once the slot frees.
+			while (!this.messageQueueService.isEmpty() && this.maySendQueuedMessageToSlot()) {
 				const queued = this.messageQueueService.drain()
-				if (queued) {
-					this.submitQueuedMessage(queued)
+				if (!queued) {
+					break
 				}
+				this.submitQueuedMessage(queued)
 			}
 		} catch (e) {
 			console.error(`[Task] Queue processing error:`, e)

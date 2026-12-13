@@ -191,4 +191,32 @@ describe("MessageQueueService segments", () => {
 			expect(queue.commitEdit(id, token, "late", [])).toBe(false)
 		})
 	})
+
+	// Issue 2475: a drained message that no ask can read goes back to the front.
+	describe("requeueMessage", () => {
+		it("puts a drained message back at the front, ahead of the messages behind it", () => {
+			const queue = new MessageQueueService()
+			const first = queue.addMessage("first")!
+			queue.addMessage("second")
+			expect(queue.drain()).toEqual(first)
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(["second"])
+
+			queue.requeueMessage(first)
+
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(["first", "second"])
+			expect(queue.drain()).toEqual(first)
+		})
+
+		it("keeps a queued message where it is and does not notify listeners", () => {
+			const queue = new MessageQueueService()
+			const message = queue.addMessage("queued")!
+			const states: number[] = []
+			queue.on("stateChanged", (messages) => states.push(messages.length))
+
+			queue.requeueMessage(message)
+
+			expect(queue.messages).toStrictEqual([message])
+			expect(states).toStrictEqual([])
+		})
+	})
 })

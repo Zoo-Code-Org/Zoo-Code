@@ -88,6 +88,20 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return token
 	}
 
+	/**
+	 * Puts a message that left the queue back at its front, ahead of the messages queued
+	 * behind it, so a later consumer still delivers it in order. A message that is
+	 * already queued stays where it is. See docs/architecture/tla/QueuedMessageSlot.tla.
+	 */
+	public requeueMessage(message: QueuedMessage): void {
+		if (this._messages.some((queued) => queued.id === message.id)) {
+			return
+		}
+
+		this._messages.unshift(message)
+		this.emit("stateChanged", this._messages)
+	}
+
 	/** Sets text, segments and images together for the newest edit, then lets the message go. */
 	public commitEdit(id: string, token: number, text: string, images?: string[], segments?: unknown): boolean {
 		const { message } = this.findMessage(id)
