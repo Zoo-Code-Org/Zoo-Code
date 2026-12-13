@@ -202,9 +202,7 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 			expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
 			expect(await fs.readdir(outside)).not.toContain("pending-skill")
 			if (refused) {
-				const retainedEntries = await fs
-					.readdir(path.join(retainedRoot, "pending-skill"))
-					.catch(() => [] as string[])
+				const retainedEntries = await fs.readdir(path.join(retainedRoot, "pending-skill"))
 				for (const entry of retainedEntries) {
 					expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
 				}

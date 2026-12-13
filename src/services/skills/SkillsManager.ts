@@ -126,6 +126,18 @@ async function publishSkillFile(
 			if (`${rootRelativeStat.dev}:${rootRelativeStat.ino}` !== `${openedStat.dev}:${openedStat.ino}`) {
 				throw new Error(`Skill directory changed during publication: ${parentDir}`)
 			}
+			// Re-verify against the pinned root handle identity. A second
+			// swap that moved the root entry after the open still resolves
+			// through the pinned root, so the stat must match the handle.
+			const pinnedRootAgain = await fs.stat(realRoot)
+			if (`${pinnedRootAgain.dev}:${pinnedRootAgain.ino}` !== `${rootStat.dev}:${rootStat.ino}`) {
+				throw new Error(`Skill directory changed during publication: ${parentDir}`)
+			}
+			// The child identity through the pinned root must match too.
+			const childThroughRoot = await fs.stat(path.join(realRoot, relativeParent))
+			if (`${childThroughRoot.dev}:${childThroughRoot.ino}` !== `${openedStat.dev}:${openedStat.ino}`) {
+				throw new Error(`Skill directory changed during publication: ${parentDir}`)
+			}
 		}
 		const parentStat = await dirHandle.stat()
 		if (!parentStat.isDirectory()) {

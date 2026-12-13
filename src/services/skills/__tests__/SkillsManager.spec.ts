@@ -1306,6 +1306,49 @@ Instructions`)
 				consoleErrorSpy.mockRestore()
 			})
 
+			it("refuses an update after a transient scan error kept the skill (round 4)", async () => {
+				const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+				mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+				mockRealpath.mockImplementation(async (value: string) => value)
+				mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["root-skill"] : []))
+				const skillDir = p(globalSkillsDir, "root-skill")
+				mockStat.mockImplementation(async (pathArg: string) => {
+					if (pathArg === skillDir) return { isDirectory: () => true, dev: 1, ino: 2 }
+					throw enoent()
+				})
+				mockFileExists.mockImplementation(async (file: string) => file === p(skillDir, "SKILL.md"))
+				mockReadFile.mockResolvedValue(`---
+name: root-skill
+description: A root skill
+---
+Instructions`)
+				// Root resolves as a real directory first, then as a symlink
+				// target identity. Discovery retains globalSkillsDir.
+				mockLstat.mockImplementation(async (pathArg: string) => ({
+					isSymbolicLink: () => pathArg === globalSkillsDir,
+					isDirectory: () => true,
+				}))
+				try {
+					await skillsManager.discoverSkills()
+					// Transient scan error: the skill is kept with its root.
+					const ioError = Object.assign(new Error("i/o error"), { code: "EIO" })
+					mockDirectoryExists.mockImplementation(async (dir: string) => {
+						if (dir === globalSkillsDir) throw ioError
+						return false
+					})
+					await skillsManager.discoverSkills()
+					expect(skillsManager.getSkill("root-skill", "global")).toBeDefined()
+					// Error clears; the update must still refuse the symlinked root.
+					mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+					await expect(skillsManager.updateSkillModes("root-skill", "global", ["code"])).rejects.toThrow(
+						"skills:errors.symlinked_root_read_only",
+					)
+					expect(mockOpen).not.toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+				} finally {
+					consoleErrorSpy.mockRestore()
+				}
+			})
+
 			it("should keep the skills of a symlinked root that fails to resolve, until it resolves again", async () => {
 				const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 				const rootTarget = p(SHARED_DIR, "root-target")
