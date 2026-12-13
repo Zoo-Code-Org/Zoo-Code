@@ -65,6 +65,39 @@ Element.prototype.scrollIntoView = vi.fn()
 
 // Ensure all dynamic imports are settled before jsdom teardown to prevent
 // EnvironmentTeardownError. See https://github.com/vitest-dev/vitest/issues/9872
+// Mute jsdom's own log for caught render errors, and surface surprises (#2352).
+// jsdom logs "Uncaught" only when no window error handler calls preventDefault.
+// That log travels the worker RPC and can race teardown. A test that expects
+// the error sets globalThis.__suppressNextWindowErrors = true before each test.
+// The setup afterEach clears the flag, so one caught error can fire two window
+// events and still pass. Any other collected error fails its afterEach.
+const unexpectedWindowErrors: string[] = []
+
+declare global {
+	var __suppressNextWindowErrors: boolean | undefined
+}
+
+window.addEventListener("error", (event) => {
+	event.preventDefault()
+	if (globalThis.__suppressNextWindowErrors) {
+		return
+	}
+	unexpectedWindowErrors.push(event.error instanceof Error ? event.error.message : event.message)
+})
+
 afterEach(async () => {
+	// Flush deferred logs (React dev console.error) before any file-level
+	// afterEach restores mocks. Timer and MessageChannel tasks both run.
+	await new Promise((resolve) => setTimeout(resolve, 0))
+	await new Promise((resolve) => {
+		const channel = new MessageChannel()
+		channel.port1.onmessage = () => resolve(undefined)
+		channel.port2.postMessage(null)
+	})
 	await vi.dynamicImportSettled()
+	globalThis.__suppressNextWindowErrors = false
+	if (unexpectedWindowErrors.length > 0) {
+		const messages = unexpectedWindowErrors.splice(0, unexpectedWindowErrors.length)
+		throw new Error(`Unexpected window error(s): ${messages.join("; ")}`)
+	}
 })
