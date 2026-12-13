@@ -42,6 +42,9 @@ const persistPortPlugin = (): Plugin => ({
 			const port = address && typeof address === "object" ? address.port : null
 
 			if (port) {
+				// The document lives on a VS Code webview origin, not the Vite origin.
+				// Use the bound port, including Vite's fallback when 5173 is occupied.
+				viteDevServer.config.server.origin = `http://127.0.0.1:${port}`
 				fs.writeFileSync(resolve(__dirname, "..", ".vite-port"), port.toString())
 				console.log(`[Vite Plugin] Server started on port ${port}`)
 			} else {

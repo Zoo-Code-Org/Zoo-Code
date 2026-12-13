@@ -3281,6 +3281,25 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
+		"%s limits development image access to the active Vite origin",
+		async (build) => {
+			vi.mocked(axios.get).mockResolvedValue({ data: "" })
+			const html = await provider[build](mockWebviewView.webview)
+			const images = html.match(/img-src ([^;]+)/)?.[1]?.split(/\s+/)
+			expect(images).toBeDefined()
+			const entryOrigin = html.match(/src="(http:\/\/127\.0\.0\.1:\d+)\/src\/index\.tsx"/)?.[1]
+			if (build === "getHMRHtmlContent") {
+				expect(entryOrigin).toBeDefined()
+				expect(images).toContain(entryOrigin)
+			} else {
+				expect(entryOrigin).toBeUndefined()
+			}
+			expect(images?.filter((source) => source.startsWith("http:"))).toEqual(entryOrigin ? [entryOrigin] : [])
+			expect(images).not.toContain("*")
+		},
+	)
+
 	// Provider lookups run in the extension host, so configured endpoints must never reach the CSP.
 	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
 		"%s keeps configured provider endpoints out of the CSP",

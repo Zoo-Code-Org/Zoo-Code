@@ -27,7 +27,7 @@ const monocartReporter: ReporterDescription = [
 
 export default defineConfig({
 	testDir: "./src",
-	testMatch: "**/*.visual.tsx",
+	testMatch: ["**/*.visual.tsx", "**/*.browser.ts"],
 	outputDir: path.resolve(dirname, "test-results"),
 	snapshotPathTemplate: "{testDir}/{testFileDir}/__screenshots__/{arg}{ext}",
 	fullyParallel: true,
@@ -57,6 +57,12 @@ export default defineConfig({
 	projects: [
 		{
 			name: "chromium",
+			testMatch: "**/*.visual.tsx",
+			use: { browserName: "chromium" },
+		},
+		{
+			name: "debug-assets",
+			testMatch: "**/*.browser.ts",
 			use: { browserName: "chromium" },
 		},
 	],
