@@ -1053,12 +1053,12 @@ items:
             key: NIA_API_KEY
             placeholder: your_nia_api_key_here
     - id: opendata-best
-      name: OpenData Best
+      name: OpenData Shop
       description:
           Live public web data for AI agents. Get product, property, job, hotel and local business listings from 114
           public websites as structured rows. The catalog tools are free. Data jobs cost a fixed price per delivered row
           from a prepaid wallet.
-      author: OpenData Best
+      author: OpenData Shop
       url: https://github.com/kaneliu120/opendata-best-mcp
       tags:
           - web-data
@@ -1071,7 +1071,7 @@ items:
       content:
           - name: Remote Server (OAuth)
             prerequisites:
-                - OpenData Best account (https://shop.opendata.best)
+                - OpenData Shop account (https://shop.opendata.best)
             content: |
                 {
                   "type": "streamable-http",
@@ -1079,7 +1079,7 @@ items:
                 }
           - name: Remote Server (API Key)
             prerequisites:
-                - OpenData Best API key (https://shop.opendata.best/pages/account/ai)
+                - OpenData Shop API key (https://shop.opendata.best/pages/ai)
             content: |
                 {
                   "type": "streamable-http",
@@ -1089,7 +1089,7 @@ items:
                   }
                 }
             parameters:
-                - name: OpenData Best API Key
+                - name: OpenData Shop API Key
                   key: OPENDATA_API_KEY
                   placeholder: your_opendata_api_key
           - name: Free Catalog (No Account)
