@@ -338,25 +338,35 @@ describe("empty-response history persistence (issue 2691)", () => {
 		}
 	}
 
+	// Real file writes can delay the retry prompt on a busy runner.
+	function waitForRetryPrompt(task: Task) {
+		return vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"), { timeout: 6000 })
+	}
+
 	/** Keep the real ask wait pending across a poll, then deliver the webview response. */
 	async function runWithRetryResponse(
 		task: Task,
 		response: "yesButtonClicked" | "noButtonClicked" | "messageResponse",
 		text?: string,
 	) {
+		let promptReady = false
 		let settled = false
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent()).finally(() => {
 			settled = true
 		})
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await waitForRetryPrompt(task)
+			promptReady = true
 			// ask() polls every 100 ms. It must stay pending without a response.
 			await new Promise((resolve) => setTimeout(resolve, 150))
 			expect(settled).toBe(false)
 			expect(countSavedResults(task.apiConversationHistory, TOOL_USE_ID)).toBe(1)
 			expect(task.messageCounts.user).toBe(1)
 		} finally {
-			task.handleWebviewAskResponse(response, text)
+			// ask() clears an early reply when it opens. Abort on a missing prompt
+			// so cleanup cannot hang and hide the original assertion failure.
+			if (promptReady) task.handleWebviewAskResponse(response, text)
+			else setAbortLatch(task, true)
 			await run
 		}
 		return run
@@ -691,7 +701,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementationOnce(() => firstAttempt.body)
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await waitForRetryPrompt(task)
 		} finally {
 			setAbortLatch(task, true)
 			await run
