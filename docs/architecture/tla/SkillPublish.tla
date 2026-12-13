@@ -7,13 +7,14 @@
 \* Invariant: PublishedInsideOnly and NoStagedLeftOnRefuse. See the .cfg files.
 \* Expect: path publication fails after a late swap; descriptor holds. A broken
 \*   cleanup fails NoStagedLeftOnRefuse. The refuse path runs in every config.
-\* Result: gate green after review round 1. Base passes in 20 states. Path
-\*   fails in 12. NoCleanup fails in 11. The spec splits containment
+\* Result: gate green after review round 2. Base passes in 24 states. Path
+\*   fails in 15. NoCleanup fails in 21. The spec splits containment
 \*   validation from the parent open. It adds post-staging failure
 \*   transitions. Cost: one variable tuple. This model does not prove
 \*   the code. The unit oracle decides code behavior.
-\* Review ratchet PR #2955 round 1: added 2 (boundary split, post-stage
-\*   failure). Covered 1 (late swap). Gap 0.
+\* Review ratchet PR #2955: round 1 added 2 (boundary split, post-stage
+\*   failure). Round 2 added 2 (validated swap, stage preservation).
+\*   Covered 1 (late swap). Gap 0.
 \* Unit oracle: SkillsManager.publishSwap.spec.ts (real filesystem race).
 \* Abstraction: the descriptor route never resolves outside the pinned parent.
 \*   The code also refuses when the path identity changed. Both keep containment.
@@ -35,7 +36,9 @@ TypeOK ==
 
 PublishedInsideOnly == ~outside
 
-NoStagedLeftOnRefuse == (phase = "done" /\ refused) => stage = "cleaned"
+\* Refined PR #2955 round 2: an early refusal stages nothing. The invariant
+\* requires cleaned only when a file was staged.
+NoStagedLeftOnRefuse == (phase = "done" /\ refused /\ stage /= "none") => stage = "cleaned"
 
 Init ==
     /\ phase = "init"
@@ -64,6 +67,15 @@ Validate ==
     /\ phase' = "validated"
     /\ UNCHANGED <<swapped, inside, outside, stage, parentsMatch>>
 
+\* Boundary swap: the attacker swaps between validation and the open.
+\* Added PR #2955 round 2. The open then records a mismatch.
+SwapValidated ==
+    /\ phase = "validated"
+    /\ ~refused
+    /\ ~swapped
+    /\ swapped' = TRUE
+    /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
+
 \* Parent open. It records whether the opened parent matches the validated
 \* directory. A swap between validation and open records a mismatch.
 OpenParent ==
@@ -81,18 +93,27 @@ SwapMid ==
     /\ swapped' = TRUE
     /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
 
-\* Publication goes outside only when the opened parent does not match the
-\* validated directory, or on the path route after a swap.
+\* Publication goes outside only on the path route after a swap.
+\* A parent mismatch on the descriptor route refuses (code behavior):
+\* the fallback identity bind fails closed. Modeled as a refusal here.
 Publish ==
     /\ phase = "opened"
     /\ ~refused
-    /\ IF (PinnedPublish /\ parentsMatch) \/ ~swapped
-        THEN /\ inside' = TRUE
-             /\ outside' = FALSE
-        ELSE /\ outside' = TRUE
-             /\ inside' = FALSE
-    /\ phase' = "published"
-    /\ UNCHANGED <<swapped, refused, stage, parentsMatch>>
+    /\ IF PinnedPublish /\ ~parentsMatch
+        THEN /\ refused' = TRUE
+             /\ inside' = inside
+             /\ outside' = outside
+             /\ phase' = "validated"
+        ELSE IF ~swapped \/ (PinnedPublish /\ parentsMatch)
+            THEN /\ inside' = TRUE
+                 /\ outside' = FALSE
+                 /\ refused' = refused
+                 /\ phase' = "published"
+            ELSE /\ outside' = TRUE
+                 /\ inside' = FALSE
+                 /\ refused' = refused
+                 /\ phase' = "published"
+    /\ UNCHANGED <<swapped, stage, parentsMatch>>
 
 \* Post-staging failure: write, sync, recheck, or rename fails after staging.
 \* Added PR #2955 round 1. Routes through Cleanup like an early refusal.
@@ -108,19 +129,20 @@ Cleanup ==
     /\ phase \in {"validated", "opened"}
     /\ refused
     /\ IF Fault = "noCleanup"
-        THEN stage' = "staged"
+        THEN stage' = stage
         ELSE stage' = "cleaned"
     /\ phase' = "cleaned"
     /\ UNCHANGED <<swapped, inside, outside, refused, parentsMatch>>
 
 Finish ==
-    /\ phase \in {"published", "cleaned"}
+    /\ phase \in {"published", "cleaned"} \/ (phase = "validated" /\ refused /\ stage = "none")
     /\ phase' = "done"
     /\ UNCHANGED <<swapped, inside, outside, refused, stage, parentsMatch>>
 
 Next ==
     \/ SwapEarly
     \/ Validate
+    \/ SwapValidated
     \/ OpenParent
     \/ SwapMid
     \/ Publish

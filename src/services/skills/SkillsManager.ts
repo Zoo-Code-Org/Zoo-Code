@@ -27,6 +27,8 @@ const SKILLS_WATCH_PATTERN = "{*,*/SKILL.md}"
 interface DiscoveryPass {
 	/** Skills found in this pass. Published to the manager only when the pass ends. */
 	skills: Map<string, SkillMetadata>
+	/** Skill key -> configured root that discovery used. */
+	skillRoots: Map<string, string>
 	/** SKILL.md paths of the skills found in this pass that come from a symlinked container. */
 	containerSkillPaths: Set<string>
 	/** Symlinked containers found in this pass: real path -> the root entry that links to it. */
@@ -79,6 +81,7 @@ async function publishSkillFile(
 	fileName: string,
 	content: string,
 	expectedRoot: string,
+	testBarrier?: () => Promise<void>,
 ): Promise<void> {
 	const stagedName = `.${fileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 	const useDescriptor = process.platform === "linux"
@@ -108,7 +111,21 @@ async function publishSkillFile(
 			const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
 			dirHandle = await fs.open(parentRelPath, pinFlags())
 		} else {
+			// Non-Linux has no openat. Open by path, then bind to the pinned
+			// root: the opened parent must still resolve inside the pinned
+			// root, and its identity must match a fresh root-relative stat.
+			// A root-entry swap between containment and open fails closed.
 			dirHandle = await fs.open(parentDir, pinFlags())
+			const openedReal = await fs.realpath(parentDir)
+			const normOpened = openedReal.replaceAll("\\", "/")
+			if (!(normOpened === normRoot || normOpened.startsWith(normRoot + "/"))) {
+				throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
+			}
+			const rootRelativeStat = await fs.stat(path.join(realRoot, relativeParent))
+			const openedStat = await dirHandle.stat()
+			if (`${rootRelativeStat.dev}:${rootRelativeStat.ino}` !== `${openedStat.dev}:${openedStat.ino}`) {
+				throw new Error(`Skill directory changed during publication: ${parentDir}`)
+			}
 		}
 		const parentStat = await dirHandle.stat()
 		if (!parentStat.isDirectory()) {
@@ -116,6 +133,10 @@ async function publishSkillFile(
 		}
 		const parentId = `${parentStat.dev}:${parentStat.ino}`
 		parentStatId = parentId
+		// Test barrier (PR #2955 round 2). Production never passes a hook.
+		if (testBarrier) {
+			await testBarrier()
+		}
 		// A zero identity cannot pin. Fail closed instead of comparing 0:0.
 		if (parentStat.dev === 0 && parentStat.ino === 0) {
 			throw new Error(`Cannot pin the skill directory identity: ${parentDir}`)
@@ -231,6 +252,11 @@ export class SkillsManager {
 	// Skills root -> the real path it last resolved to, so a root that later fails to
 	// resolve still covers the skills found under its target
 	private rootRealPaths: Map<string, string> = new Map()
+	// Skill key -> configured root that discovery used (last matching root wins).
+	private skillRoots: Map<string, string> = new Map()
+	// Test-only barrier inside publishSkillFile (#2203 round 2). Undefined in production.
+	// Cast through bracket access in tests (typed-test rule).
+	private testPublishBarrier?: () => Promise<void>
 	private providerRef: WeakRef<ClineProvider>
 	private disposables: vscode.Disposable[] = []
 	// Keyed by container real path. VS Code watchers don't follow symlinks.
@@ -270,6 +296,7 @@ export class SkillsManager {
 		// during the scan, and a pass that throws leaves them untouched.
 		const pass: DiscoveryPass = {
 			skills: new Map(),
+			skillRoots: new Map(),
 			containerSkillPaths: new Set(),
 			containers: new Map(),
 			failedPaths: [],
@@ -311,6 +338,7 @@ export class SkillsManager {
 		}
 
 		this.skills = pass.skills
+		this.skillRoots = pass.skillRoots
 		this.containerSkillPaths = pass.containerSkillPaths
 		this.containers = pass.containers
 	}
@@ -386,7 +414,7 @@ export class SkillsManager {
 
 		for (const entryName of directSkills) {
 			// The skill name comes from the entry name (symlink name if symlinked)
-			await this.loadSkillMetadata(pass, path.join(realDirPath, entryName), source, mode, entryName)
+			await this.loadSkillMetadata(pass, path.join(realDirPath, entryName), source, mode, entryName, dirPath)
 		}
 	}
 
@@ -462,6 +490,7 @@ export class SkillsManager {
 		source: "global" | "project",
 		mode?: string,
 		skillName?: string,
+		configuredRoot?: string,
 	): Promise<string | undefined> {
 		const skillMdPath = path.join(skillDir, "SKILL.md")
 
@@ -549,6 +578,9 @@ export class SkillsManager {
 				mode: primaryMode, // Deprecated: kept for backward compatibility
 				modeSlugs, // New: array of mode slugs, undefined = any mode
 			})
+			if (configuredRoot) {
+				pass.skillRoots.set(skillKey, configuredRoot)
+			}
 			return skillMdPath
 		} catch (error) {
 			console.error(`Failed to load skill at ${skillDir}:`, error)
@@ -1093,27 +1125,6 @@ Add your skill instructions here.
 	}
 
 	/**
-	 * Find the configured skills root that contains the skill's resolved path.
-	 * Returns undefined when no configured root matches (the publish helper
-	 * still enforces containment against the derived root).
-	 */
-	private async findConfiguredRootForSkill(skill: SkillMetadata): Promise<string | undefined> {
-		const dirs = await this.getSkillsDirectories()
-		const skillRealDir = await fs.realpath(path.dirname(skill.path)).catch(() => path.dirname(skill.path))
-		for (const { dir } of dirs) {
-			if (skill.source && dir) {
-				const realDir = await fs.realpath(dir).catch(() => dir)
-				const normDir = realDir.replaceAll("\\", "/")
-				const normSkill = skillRealDir.replaceAll("\\", "/")
-				if (normSkill === normDir || normSkill.startsWith(normDir + "/")) {
-					return dir
-				}
-			}
-		}
-		return undefined
-	}
-
-	/**
 	 * Update the mode associations for a skill by modifying its SKILL.md frontmatter.
 	 * @param name - Skill name
 	 * @param source - Where the skill is located ("global" or "project")
@@ -1135,14 +1146,12 @@ Add your skill instructions here.
 
 		this.assertNotContainerSkill(skill)
 
-		// Refuse a symlinked configured skills root (#2203). Discovery may
-		// read through it. The derived root from skill.path is already
-		// resolved, so check the configured roots for this source instead.
-		const configuredRoot = await this.findConfiguredRootForSkill(skill)
-		if (configuredRoot) {
-			const rootLink = await fs.lstat(configuredRoot)
+		// Refuse a symlinked skills root used by discovery (#2203).
+		const retainedRoot = this.skillRoots.get(this.getSkillKey(skill.name, skill.source, skill.mode))
+		if (retainedRoot) {
+			const rootLink = await fs.lstat(retainedRoot)
 			if (rootLink.isSymbolicLink()) {
-				throw new Error(t("skills:errors.symlinked_root_read_only", { path: configuredRoot }))
+				throw new Error(t("skills:errors.symlinked_root_read_only", { path: retainedRoot }))
 			}
 		}
 
@@ -1163,7 +1172,13 @@ Add your skill instructions here.
 
 		// Serialize back to SKILL.md format and publish pinned (#2203).
 		const newContent = matter.stringify({ content: body }, frontmatter)
-		await publishSkillFile(path.dirname(skill.path), "SKILL.md", newContent, path.dirname(path.dirname(skill.path)))
+		await publishSkillFile(
+			path.dirname(skill.path),
+			"SKILL.md",
+			newContent,
+			path.dirname(path.dirname(skill.path)),
+			this.testPublishBarrier,
+		)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -1352,5 +1367,6 @@ Add your skill instructions here.
 		this.containerSkillPaths.clear()
 		this.containers.clear()
 		this.rootRealPaths.clear()
+		this.skillRoots.clear()
 	}
 }

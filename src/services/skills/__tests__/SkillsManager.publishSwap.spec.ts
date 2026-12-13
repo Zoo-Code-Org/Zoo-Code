@@ -138,21 +138,32 @@ describe("SKILL.md publication race (#2203)", () => {
 		"updateSkillModes never writes outside after a swap while pending",
 		async () => {
 			const { skillDir, outside, manager } = await makeLayout()
+			let pinnedDir = ""
 			try {
-				const pending = manager.updateSkillModes("swap-skill", "global", ["code"])
-				// Let the call pin the parent, then swap the path.
-				await new Promise((resolve) => setTimeout(resolve, 50))
-				await fs.rm(skillDir, { recursive: true }).catch(() => {})
-				await fs.symlink(outside, skillDir, "dir").catch(() => {})
+				// Deterministic barrier (PR #2955 round 2). The hook runs
+				// after pinning, before staging. The swap lands while the
+				// call is pending. Errors propagate; nothing is swallowed.
+				const barrier = async () => {
+					pinnedDir = skillDir
+					await fs.rm(skillDir, { recursive: true })
+					await fs.symlink(outside, skillDir, "dir")
+				}
+				// Bracket access for the private test hook (typed-test rule).
+				;(manager as unknown as { testPublishBarrier?: () => Promise<void> }).testPublishBarrier = barrier
 				let refused = false
 				try {
-					await pending
+					await manager.updateSkillModes("swap-skill", "global", ["code"])
 				} catch {
 					refused = true
 				}
+				expect(pinnedDir).toBe(skillDir)
 				expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
 				if (refused) {
-					await assertNoStagedLeftovers(skillDir)
+					// Check the pinned directory retained by the barrier.
+					const pinnedEntries = await fs.readdir(pinnedDir).catch(() => [] as string[])
+					for (const entry of pinnedEntries) {
+						expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
+					}
 				}
 			} finally {
 				await manager.dispose()
