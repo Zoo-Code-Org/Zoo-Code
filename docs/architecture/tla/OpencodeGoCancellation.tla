@@ -1,0 +1,149 @@
+---- MODULE OpencodeGoCancellation ----
+\* Purpose: model the OpencodeGoHandler createMessage bridge and completePrompt pass-through across the three wire formats.
+\* Source: OpencodeGoHandler.createMessage bridge + catch blocks + resolveModelWithAbort + completePrompt across the three wire formats
+
+\* (Anthropic /v1/messages, OpenAI chat.completions, Responses /v1/responses).
+\* Branch-only: the bridge and the catch blocks (branch feat/abort-r1-u2-opencode-go + head of #1652, closes #2511; #1653 carries both files byte-identically).
+
+\* resolveModelWithAbort is ON MAIN (#1651, src/api/providers/utils/abort-signal.ts).
+\* Sink: the three wire requests and their catch blocks (abort normalization vs wrap identity vs timeout verdict); the SDK and wire formats are oracles.
+
+\* C4: the #1652 body pins AbortError for aborted completions and SDK connection/timeout errors (old direction); the series direction (PR #2627,
+\* the opencode-go review threads) is TimeoutError via createTimeoutError; this spec models the series direction.
+
+\* F1 An SDK deadline reports AbortError instead of the phase-aware TimeoutError the series pins.
+\* F2 A pre-aborted task still runs request work instead of fast-failing.
+
+\* F3 A mid-stream non-abort error loses its 'Opencode Go completion error:' wrap identity.
+\* F4 A stream error exit skips the bridge detach, so the caller signal keeps the listener.
+
+\* Invariants: TimeoutVerdictDistinct (F1), PreAbortedFastFails (F2), NonAbortErrorKeepsWrap (F3), BridgeDetachedOnEveryExit (F4).
+\* EXPECTED: base clean; TimeoutAsAbortError reports AbortError at a deadline; PreAbortedRuns runs request work for a pre-aborted task;
+
+\* WrapLost reports AbortError mid-stream; DetachSkipped keeps the listener attached; no new failure expected.
+\* Configs: OpencodeGoCancellation.cfg (Variant = Fixed) must pass; TimeoutAsAbortError.cfg, PreAbortedRuns.cfg, WrapLost.cfg,
+
+\* DetachSkipped.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
+\* Ratchet: 0 covered, 0 added, 0 gap; no review round has run on this spec file yet.
+
+\* Result: base passes (27 states, depth 4); TimeoutAsAbortError violates F1 at 16 states (depth 4); PreAbortedRuns violates F2 at 14 states (depth 3);
+\* WrapLost violates F3 at 17 states (depth 4); DetachSkipped violates F4 at 16 states (depth 4); found vs expected: all held.
+
+\* Adjacency: AbortBridge (#2626) owns bridge ordering and the detach contract; ProviderAbortErrors (Stage 1A) owns the phase/cause report; cite, do not merge.
+\* Cost: about 12 agent minutes for both Stage 1B modules.
+
+EXTENDS Naturals
+
+Variant == "Fixed"
+
+VARIABLES format, preAborted, requestStarted, deadlineHit, streamError, exitKind, listener, verdict, phase
+
+vars == <<format, preAborted, requestStarted, deadlineHit, streamError, exitKind, listener, verdict, phase>>
+
+Init ==
+  /\ format \in {"anthropic", "chatcompletions", "responses"}
+  /\ preAborted \in {TRUE, FALSE}
+  /\ requestStarted = FALSE
+  /\ deadlineHit = FALSE
+  /\ streamError = FALSE
+  /\ exitKind = "none"
+  /\ listener = "none"
+  /\ verdict = "none"
+  /\ phase = "none"
+
+\* The createMessage bridge attaches the caller abort listener (Bedrock pattern).
+Bridge ==
+  /\ listener = "none"
+  /\ listener' = "attached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, exitKind, verdict, phase>>
+
+\* The entry fast-fail: a pre-aborted task settles as the provider AbortError before any
+\* request work. PreAbortedRuns removes this check, so the task runs.
+
+EntryFastFail ==
+  /\ Variant = "Fixed"
+  /\ preAborted
+  /\ listener = "attached"
+  /\ verdict = "none"
+  /\ verdict' = "AbortError"
+  /\ exitKind' = "error"
+  /\ listener' = "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
+
+\* Request work: the wire request or catalog lookup starts. Fixed keeps a pre-aborted
+\* task out of this step; PreAbortedRuns drops that guard.
+
+RequestWork ==
+  /\ listener = "attached"
+  /\ ~requestStarted
+  /\ verdict = "none"
+  /\ (Variant = "PreAbortedRuns" \/ ~preAborted)
+  /\ requestStarted' = TRUE
+  /\ UNCHANGED <<format, preAborted, deadlineHit, streamError, exitKind, listener, verdict, phase>>
+
+\* The SDK deadline reaches the catch: Fixed reports the phase-aware TimeoutError from
+\* createTimeoutError; TimeoutAsAbortError reports the old AbortError; same finally detach.
+
+DeadlineHit ==
+  /\ requestStarted
+  /\ verdict = "none"
+  /\ exitKind = "none"
+  /\ deadlineHit' = TRUE
+  /\ verdict' = IF Variant = "TimeoutAsAbortError" THEN "AbortError" ELSE "TimeoutError"
+  /\ phase' = IF Variant = "TimeoutAsAbortError" THEN "none" ELSE "completion-request"
+  /\ exitKind' = "error"
+  /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, streamError>>
+
+\* A mid-stream non-abort error. Fixed keeps the wrapped 'Opencode Go completion error:'
+\* identity; WrapLost misclassifies the error as an abort, so the wrap is lost.
+
+StreamError ==
+  /\ requestStarted
+  /\ verdict = "none"
+  /\ exitKind = "none"
+  /\ streamError' = TRUE
+  /\ verdict' = IF Variant = "WrapLost" THEN "AbortError" ELSE "wrapped"
+  /\ exitKind' = "error"
+  /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, phase>>
+
+\* The stream ends normally; the answer is reported and the bridge detaches.
+FinishStream ==
+  /\ requestStarted
+  /\ verdict = "none"
+  /\ exitKind = "none"
+  /\ exitKind' = "normal"
+  /\ verdict' = "answer"
+  /\ listener' = "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
+
+Next == Bridge \/ EntryFastFail \/ RequestWork \/ DeadlineHit \/ StreamError \/ FinishStream
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ format \in {"anthropic", "chatcompletions", "responses"}
+  /\ preAborted \in BOOLEAN
+  /\ requestStarted \in BOOLEAN /\ deadlineHit \in BOOLEAN /\ streamError \in BOOLEAN
+  /\ exitKind \in {"none", "normal", "error"}
+  /\ listener \in {"none", "attached", "detached"}
+  /\ verdict \in {"none", "AbortError", "TimeoutError", "wrapped", "answer"}
+  /\ phase \in {"none", "completion-request"}
+
+\* F1: a deadline reports the phase-aware TimeoutError, named by its phase, never
+\* AbortError. The 'model discovery' phase shares the same builder shape (oracle).
+
+TimeoutVerdictDistinct == deadlineHit => verdict = "TimeoutError" /\ phase # "none"
+
+\* F2: a pre-aborted task never starts request work; the fast-fail settles it first.
+PreAbortedFastFails == preAborted => ~requestStarted
+
+\* F3: a mid-stream non-abort error keeps the wrapped identity.
+NonAbortErrorKeepsWrap == streamError => verdict = "wrapped"
+
+\* F4: every exit path detaches the bridge (normal end, deadline, stream error, and the
+\* pre-aborted fast-fail alike).
+
+BridgeDetachedOnEveryExit == exitKind # "none" => listener = "detached"
+====
