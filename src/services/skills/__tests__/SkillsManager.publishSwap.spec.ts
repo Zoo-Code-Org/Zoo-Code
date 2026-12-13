@@ -102,7 +102,11 @@ async function assertNoStagedLeftovers(dir: string) {
 	}
 }
 
-describe("SKILL.md publication race (#2203)", () => {
+// Entire suite is POSIX-only. On Windows the real-symlink fixtures need
+// privileges the CI runner lacks, and the suite is skipped at collection
+// time so no worker touches symlink APIs. The mocked suite covers win32
+// through the fallback path.
+describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)", () => {
 	it.skipIf(process.platform === "win32")(
 		"updateSkillModes never writes outside the root after a parent swap",
 		async () => {
@@ -138,38 +142,77 @@ describe("SKILL.md publication race (#2203)", () => {
 		"updateSkillModes never writes outside after a swap while pending",
 		async () => {
 			const { skillDir, outside, manager } = await makeLayout()
-			let pinnedDir = ""
+			// Retained original directory. The barrier renames it aside so
+			// the test can inspect the pinned directory after refusal.
+			const retainedDir = skillDir + "-retained"
 			try {
-				// Deterministic barrier (PR #2955 round 2). The hook runs
+				// Deterministic barrier (PR #2955 rounds 2-3). The hook runs
 				// after pinning, before staging. The swap lands while the
-				// call is pending. Errors propagate; nothing is swallowed.
+				// call is pending. Swap errors propagate to the update call.
 				const barrier = async () => {
-					pinnedDir = skillDir
-					await fs.rm(skillDir, { recursive: true })
+					await fs.rename(skillDir, retainedDir)
 					await fs.symlink(outside, skillDir, "dir")
 				}
 				// Bracket access for the private test hook (typed-test rule).
 				;(manager as unknown as { testPublishBarrier?: () => Promise<void> }).testPublishBarrier = barrier
 				let refused = false
+				let failure: unknown
 				try {
 					await manager.updateSkillModes("swap-skill", "global", ["code"])
-				} catch {
+				} catch (error) {
 					refused = true
+					failure = error
 				}
-				expect(pinnedDir).toBe(skillDir)
+				// The barrier must have run. A barrier failure refuses too,
+				// but only through the call. Verify the swap landed.
+				const linkTarget = await fs.readlink(skillDir)
+				expect(linkTarget).toBe(outside)
 				expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
 				if (refused) {
-					// Check the pinned directory retained by the barrier.
-					const pinnedEntries = await fs.readdir(pinnedDir).catch(() => [] as string[])
-					for (const entry of pinnedEntries) {
+					// Retained pinned directory: no staged leftovers.
+					const retainedEntries = await fs.readdir(retainedDir)
+					for (const entry of retainedEntries) {
 						expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
 					}
+					void failure
 				}
 			} finally {
 				await manager.dispose()
 			}
 		},
 	)
+
+	it.skipIf(process.platform === "win32")("createSkill never writes outside after a swap while pending", async () => {
+		const { skillsRoot, outside, manager } = await makeLayout()
+		const retainedRoot = skillsRoot + "-retained"
+		try {
+			const barrier = async () => {
+				await fs.rename(skillsRoot, retainedRoot)
+				await fs.symlink(outside, skillsRoot, "dir")
+			}
+			;(manager as unknown as { testPublishBarrier?: () => Promise<void> }).testPublishBarrier = barrier
+			let refused = false
+			try {
+				await manager.createSkill("pending-skill", "global", "A pending skill")
+			} catch {
+				refused = true
+			}
+			const linkTarget = await fs.readlink(skillsRoot)
+			expect(linkTarget).toBe(outside)
+			expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
+			expect(await fs.readdir(outside)).not.toContain("pending-skill")
+			if (refused) {
+				const retainedEntries = await fs
+					.readdir(path.join(retainedRoot, "pending-skill"))
+					.catch(() => [] as string[])
+				for (const entry of retainedEntries) {
+					expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
+				}
+			}
+		} finally {
+			await manager.dispose()
+		}
+	})
 
 	it.skipIf(process.platform === "win32")(
 		"updateSkillModes publishes inside the root when no swap occurs",

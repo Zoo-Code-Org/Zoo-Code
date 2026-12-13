@@ -7,8 +7,8 @@
 \* Invariant: PublishedInsideOnly and NoStagedLeftOnRefuse. See the .cfg files.
 \* Expect: path publication fails after a late swap; descriptor holds. A broken
 \*   cleanup fails NoStagedLeftOnRefuse. The refuse path runs in every config.
-\* Result: gate green after review round 2. Base passes in 24 states. Path
-\*   fails in 15. NoCleanup fails in 21. The spec splits containment
+\* Result: gate green after review round 2. Base passes in 22 states. Path
+\*   fails in 14. NoCleanup fails in 21. The spec splits containment
 \*   validation from the parent open. It adds post-staging failure
 \*   transitions. Cost: one variable tuple. This model does not prove
 \*   the code. The unit oracle decides code behavior.
@@ -80,6 +80,7 @@ SwapValidated ==
 \* directory. A swap between validation and open records a mismatch.
 OpenParent ==
     /\ phase = "validated"
+    /\ ~refused
     /\ parentsMatch' = ~swapped
     /\ stage' = "staged"
     /\ phase' = "opened"

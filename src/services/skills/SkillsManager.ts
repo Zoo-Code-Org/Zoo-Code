@@ -332,6 +332,10 @@ export class SkillsManager {
 			if (pass.skills.has(key)) continue
 			if (!isUnderAny(skill.path, pass.failedPaths) && !isUnderAny(skill.path, keptContainers)) continue
 			pass.skills.set(key, skill)
+			const keptRoot = this.skillRoots.get(key)
+			if (keptRoot) {
+				pass.skillRoots.set(key, keptRoot)
+			}
 			if (this.containerSkillPaths.has(skill.path)) {
 				pass.containerSkillPaths.add(skill.path)
 			}
@@ -834,7 +838,7 @@ Add your skill instructions here.
 `
 
 		// Publish the SKILL.md file through the pinned parent (#2203).
-		await publishSkillFile(skillDir, "SKILL.md", skillContent, skillsDir)
+		await publishSkillFile(skillDir, "SKILL.md", skillContent, skillsDir, this.testPublishBarrier)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -1147,12 +1151,16 @@ Add your skill instructions here.
 		this.assertNotContainerSkill(skill)
 
 		// Refuse a symlinked skills root used by discovery (#2203).
+		// Fail closed when discovery did not retain a root for this skill.
 		const retainedRoot = this.skillRoots.get(this.getSkillKey(skill.name, skill.source, skill.mode))
-		if (retainedRoot) {
-			const rootLink = await fs.lstat(retainedRoot)
-			if (rootLink.isSymbolicLink()) {
-				throw new Error(t("skills:errors.symlinked_root_read_only", { path: retainedRoot }))
-			}
+		if (!retainedRoot) {
+			throw new Error(
+				t("skills:errors.symlinked_root_read_only", { path: path.dirname(path.dirname(skill.path)) }),
+			)
+		}
+		const rootLink = await fs.lstat(retainedRoot)
+		if (rootLink.isSymbolicLink()) {
+			throw new Error(t("skills:errors.symlinked_root_read_only", { path: retainedRoot }))
 		}
 
 		// Read the current SKILL.md file
