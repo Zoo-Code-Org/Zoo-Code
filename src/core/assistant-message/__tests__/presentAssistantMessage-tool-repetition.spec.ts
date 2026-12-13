@@ -176,6 +176,7 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 			toolRepetitionDetector: detector,
 			providerRef: {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						customModes: [],

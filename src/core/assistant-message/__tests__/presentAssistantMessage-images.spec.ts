@@ -82,6 +82,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 			},
 			providerRef: {
 				deref: () => ({
+					getSkillsManager: () => undefined,
 					getState: vi.fn().mockResolvedValue({
 						mode: "code",
 						// Poisoned: disagrees with baseSnapshot, so a live

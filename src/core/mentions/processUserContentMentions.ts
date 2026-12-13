@@ -4,6 +4,7 @@ import type { MentionSegment } from "@roo-code/types"
 import { parseMentions, MentionContentBlock } from "./index"
 import { FileContextTracker } from "../context-tracking/FileContextTracker"
 import type { SkillLookup } from "../../services/skills/skillInvocation"
+import type { RooIgnoreController } from "../ignore/RooIgnoreController"
 
 type TextPart = Anthropic.Messages.TextBlockParam
 
@@ -91,4 +92,48 @@ export async function expandUserMentions({
 	}
 
 	return { content: [{ type: "text", text }, ...extra], mode: commandMode }
+}
+
+export interface ExpandFeedbackMentionsResult {
+	/** Feedback text with each known command mention replaced by its clean reference. */
+	text: string
+	/** Command bodies and mention content to append after the text, as a message box gets them. */
+	appendedContent: string
+}
+
+/**
+ * Expand user-typed mentions in ask-response feedback with the same
+ * parseMentions pass a message box gets. Feedback enters the task outside
+ * userInputContent, so without this pass a slash command typed into a deny
+ * box reaches the model raw (#1047).
+ */
+export async function expandFeedbackMentions(
+	text: string,
+	deps: {
+		cwd: string
+		fileContextTracker?: FileContextTracker
+		rooIgnoreController?: RooIgnoreController
+		showRooIgnoredFiles?: boolean
+		includeDiagnosticMessages?: boolean
+		maxDiagnosticMessages?: number
+		skillsManager?: SkillLookup
+		currentMode?: string
+	},
+): Promise<ExpandFeedbackMentionsResult> {
+	const result = await parseMentions(
+		text,
+		deps.cwd,
+		deps.fileContextTracker,
+		deps.rooIgnoreController,
+		deps.showRooIgnoredFiles ?? false,
+		deps.includeDiagnosticMessages ?? true,
+		deps.maxDiagnosticMessages ?? 50,
+		deps.skillsManager,
+		deps.currentMode ?? "code",
+	)
+	const parts = result.contentBlocks.map((block) => block.content)
+	if (result.slashCommandHelp) {
+		parts.push(result.slashCommandHelp)
+	}
+	return { text: result.text, appendedContent: parts.join("\n\n") }
 }

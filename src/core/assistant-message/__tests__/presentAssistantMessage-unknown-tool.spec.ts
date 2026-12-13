@@ -73,6 +73,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 						disabledTools: ["new_task"],
 						experiments: { customTools: true },
 					}),
+					getSkillsManager: () => undefined,
 				}),
 			},
 			say: vi.fn().mockResolvedValue(undefined),
