@@ -1,5 +1,6 @@
 import { Task } from "../task/Task"
 import { ClineProvider } from "./ClineProvider"
+import { PartialCheckpointRestoreError } from "../checkpoints/PartialCheckpointRestoreError"
 import { saveTaskMessages } from "../task-persistence"
 import * as vscode from "vscode"
 import pWaitFor from "p-wait-for"
@@ -94,7 +95,12 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				error: error instanceof Error ? error.message : String(error),
 			}),
 		)
-		if (operation === "delete" && !checkpointRestored && currentCline.abort) {
+		if (
+			operation === "delete" &&
+			!checkpointRestored &&
+			currentCline.abort &&
+			!(error instanceof PartialCheckpointRestoreError)
+		) {
 			try {
 				const restart = t("common:checkpoints.restart")
 				const response = await vscode.window.showWarningMessage(

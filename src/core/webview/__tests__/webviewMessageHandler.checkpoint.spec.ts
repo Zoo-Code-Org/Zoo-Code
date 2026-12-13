@@ -340,6 +340,23 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		)
 	})
 
+	it("does not restore a checkpoint onto another task selected during cancellation", async () => {
+		const replacement = createFixture()
+		replacement.taskDouble.taskId = "another-task"
+		fixture.providerDouble.cancelTask.mockImplementationOnce(async () => {
+			fixture.providerDouble.getCurrentTask.mockReturnValue(replacement.task)
+		})
+
+		await webviewMessageHandler(fixture.provider, {
+			type: "checkpointRestore",
+			payload: { ts: 4, commitHash: LATEST_CHECKPOINT, mode: "restore" },
+		})
+
+		expect(replacement.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.checkpoint_failed")
+	})
+
 	describe("completion checkpoint actions", () => {
 		it("diffs the checkpoint created after the latest prompt", async () => {
 			await webviewMessageHandler(fixture.provider, { type: "completionCheckpointDiff" })

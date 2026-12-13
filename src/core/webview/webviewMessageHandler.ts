@@ -2212,7 +2212,12 @@ export const webviewMessageHandler = async (
 						return
 					}
 
-					await provider.getCurrentTask()?.checkpointRestore(result.data)
+					const restoredTask = provider.getCurrentTask()
+					if (!restoredTask || restoredTask.taskId !== taskBeforeCancel?.taskId) {
+						void vscode.window.showErrorMessage(t("common:errors.checkpoint_failed"))
+						return
+					}
+					await restoredTask.checkpointRestore(result.data)
 				} catch (error) {
 					console.error("[checkpointRestore] checkpointRestore failed:", error)
 					void vscode.window.showErrorMessage(

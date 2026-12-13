@@ -6,6 +6,7 @@ import { ClineProvider } from "../ClineProvider"
 import { handleCheckpointRestoreOperation, type CheckpointRestoreConfig } from "../checkpointRestoreHandler"
 import { PendingEditOperationStore } from "../PendingEditOperationStore"
 import { saveTaskMessages } from "../../task-persistence"
+import { PartialCheckpointRestoreError } from "../../checkpoints/PartialCheckpointRestoreError"
 import { t } from "../../../i18n"
 
 const { constructTask, showWarningMessage } = vi.hoisted(() => ({
@@ -254,6 +255,21 @@ describe("checkpointRestoreHandler", () => {
 			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		},
 	)
+
+	it("does not offer restart after the workspace was restored and history saving failed", async () => {
+		const failure = new PartialCheckpointRestoreError(new Error("Could not save rewound API history"))
+		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(failure)
+
+		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(failure)
+
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:errors.checkpoint_restore_failed: The workspace was restored, but the task history could not be saved.",
+		)
+		expect(showWarningMessage).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+		expect(saveTaskMessages).not.toHaveBeenCalled()
+	})
 
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))

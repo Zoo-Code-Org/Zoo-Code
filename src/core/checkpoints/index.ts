@@ -13,6 +13,7 @@ import { t } from "../../i18n"
 import { getApiMetrics } from "../../shared/getApiMetrics"
 
 import { DIFF_VIEW_URI_SCHEME } from "../../integrations/editor/DiffViewProvider"
+import { PartialCheckpointRestoreError } from "./PartialCheckpointRestoreError"
 
 import { CheckpointServiceOptions, RepoPerTaskCheckpointService } from "../../services/checkpoints"
 
@@ -257,9 +258,11 @@ export async function checkpointRestore(
 	const provider = task.providerRef.deref()
 
 	try {
+		if (provider?.getCurrentTask() !== task) {
+			throw new Error("The task changed before the checkpoint could be restored.")
+		}
 		await service.restoreCheckpoint(commitHash)
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
-		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		if (mode === "restore") {
 			// Calculate metrics from messages that will be deleted (must be done before rewind)
@@ -271,9 +274,13 @@ export async function checkpointRestore(
 
 			// Use MessageManager to properly handle context-management events
 			// This ensures orphaned Summary messages and truncation markers are cleaned up
-			await task.messageManager.rewindToTimestamp(ts, {
-				includeTargetMessage: operation === "edit",
-			})
+			try {
+				await task.messageManager.rewindToTimestamp(ts, {
+					includeTargetMessage: operation === "edit",
+				})
+			} catch (error) {
+				throw new PartialCheckpointRestoreError(error)
+			}
 
 			// Report the deleted API request metrics
 			await task.say(
@@ -287,6 +294,8 @@ export async function checkpointRestore(
 				} satisfies ClineApiReqInfo),
 			)
 		}
+
+		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		// The task is already cancelled by the provider beforehand, but we
 		// need to re-init to get the updated messages.

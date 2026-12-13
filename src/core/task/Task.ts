@@ -1583,9 +1583,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Replaces the entire API conversation history and persists the new state. */
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
-		if (persist) {
-			await this.saveApiConversationHistory(false)
-		}
+		return persist ? this.saveApiConversationHistory(false) : undefined
 	}
 
 	/**
@@ -1792,9 +1790,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
 		this.hydrateClineMessages(newMessages)
-		if (persist) {
-			await this.saveClineMessages(false)
-		}
+		return persist ? this.saveClineMessages(false) : undefined
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -3172,6 +3168,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	private static readonly initialPromptSaveFailure =
+		"Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent."
+
+	private async retryInitialPrompt(): Promise<boolean> {
+		do {
+			const { response } = await this.ask(
+				"api_req_failed",
+				Task.initialPromptSaveFailure,
+				undefined,
+				undefined,
+				true,
+			)
+			if (response !== "yesButtonClicked" || this.abort || this.abandoned) return false
+			await this.say("api_req_retried")
+			if (this.abort || this.abandoned) return false
+		} while (this.unsavedHistory.has("chat"))
+		return true
+	}
+
 	private async startTask(task?: string, images?: string[]): Promise<void> {
 		try {
 			// `conversationHistory` (for API) and `clineMessages` (for webview)
@@ -3189,19 +3204,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
 			await this.say("text", task, images)
-			while (this.unsavedHistory.has("chat")) {
-				// Reuse the pre-request retry controls so both chat and CLI can retry this task.
-				const { response } = await this.ask(
-					"api_req_failed",
-					"Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent.",
-					undefined,
-					undefined,
-					true,
-				)
-				if (response !== "yesButtonClicked" || this.abort || this.abandoned) return
-				await this.say("api_req_retried")
-				if (this.abort || this.abandoned) return
-			}
+			if (this.unsavedHistory.has("chat") && !(await this.retryInitialPrompt())) return
 
 			// Surface once per new task which `disabledTools` entries carry no
 			// disabling weight (protocol tools are exempt from user disabling).
@@ -3259,6 +3262,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async resumeTaskFromHistory() {
 		try {
 			const modifiedClineMessages = [...(await this.getSavedClineMessages())]
+			const requestStarted = modifiedClineMessages.some((message) => message.say === "api_req_started")
 
 			if (this.abort || this.abandoned) {
 				return
@@ -3336,6 +3340,29 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// This is important in case the user deletes messages without resuming
 			// the task first.
 			this.hydrateApiConversationHistory(savedApiConversationHistory)
+			const prompt = this.clineMessages[0]
+			if (
+				!requestStarted &&
+				savedApiConversationHistory.length === 0 &&
+				prompt?.say === "text" &&
+				this.clineMessages.some(
+					(message) =>
+						message.ask === "api_req_failed" &&
+						message.isProtected &&
+						message.text === Task.initialPromptSaveFailure,
+				)
+			) {
+				this.markInitialized()
+				if (await this.retryInitialPrompt()) {
+					await this.initiateTaskLoop(
+						this.userInputContent(prompt.text ?? "", this.segments).then((content) => [
+							...content,
+							...formatResponse.imageBlocks(prompt.images),
+						]),
+					)
+				}
+				return
+			}
 			await this.settleInterruptedCreateSubtaskBeforeReplay()
 			if (
 				this.pendingAction &&
@@ -6525,6 +6552,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (options.mode === "restore") {
 			// A rewind must be able to persist its histories before changing the workspace.
 			await getTaskDirectoryPath(this.globalStoragePath, this.taskId, { requireWritable: true })
+			if (this.providerRef.deref()?.getCurrentTask() !== this) {
+				throw new Error("The task changed before the checkpoint could be restored.")
+			}
 		}
 		return checkpointRestore(this, options)
 	}

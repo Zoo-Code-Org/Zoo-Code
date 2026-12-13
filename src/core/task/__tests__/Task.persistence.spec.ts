@@ -1658,8 +1658,18 @@ describe("Task persistence", () => {
 
 	// ── saveClineMessages ────────────────────────────────────────────────
 
-	it.each(["restore", "preview"] as const)("restores a recorded workspace checkpoint in %s mode", async (mode) => {
+	it.each([
+		{ mode: "restore" },
+		{ mode: "preview" },
+		{ mode: "restore", failure: "chat" },
+		{ mode: "restore", failure: "API" },
+		{ mode: "restore", failure: "owner" },
+	] as const)("restores a recorded workspace checkpoint in $mode mode ($failure)", async (scenario) => {
+		const { mode } = scenario
+		const failure = "failure" in scenario ? scenario.failure : undefined
 		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+		const current = vi.fn().mockReturnValue(task)
+		mockProvider.getCurrentTask = current
 		const commitHash = "a".repeat(40)
 		task.enableCheckpoints = true
 		task.checkpointService = RepoPerTaskCheckpointService.create({
@@ -1689,7 +1699,13 @@ describe("Task persistence", () => {
 			{ ts: 3, role: "assistant", content: "rewind" },
 		]
 
+		if (failure === "chat") mockSaveTaskMessages.mockRejectedValueOnce(new Error("chat write failed"))
+		if (failure === "API") mockSaveApiMessages.mockRejectedValueOnce(new Error("API write failed"))
 		const restoring = task.checkpointRestore({ ts: 2, commitHash, mode })
+		const outcome = restoring.then(
+			() => undefined,
+			(error: unknown) => error,
+		)
 		try {
 			if (mode === "restore") {
 				await new Promise<void>((resolve) => setImmediate(resolve))
@@ -1697,13 +1713,37 @@ describe("Task persistence", () => {
 				expect(restore).not.toHaveBeenCalled()
 				expect(mockSaveTaskMessages).not.toHaveBeenCalled()
 				expect(mockSaveApiMessages).not.toHaveBeenCalled()
+				if (failure === "owner") current.mockReturnValue({ taskId: task.taskId })
 			}
 		} finally {
 			storageReady.resolve(os.tmpdir())
-			await restoring
+			await outcome
 		}
 
+		if (failure === "owner") {
+			expect(await outcome).toMatchObject({
+				message: "The task changed before the checkpoint could be restored.",
+			})
+			expect(restore).not.toHaveBeenCalled()
+			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
+			expect(mockSaveApiMessages).not.toHaveBeenCalled()
+			expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+			return
+		}
 		expect(restore).toHaveBeenCalledOnce()
+		if (failure) {
+			expect(await outcome).toMatchObject({
+				name: "PartialCheckpointRestoreError",
+				cause: expect.objectContaining({ message: `Could not save rewound ${failure} history` }),
+			})
+			expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+			expect(mockProvider.postMessageToWebview).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "currentCheckpointUpdated" }),
+			)
+			if (failure === "chat") expect(mockSaveApiMessages).not.toHaveBeenCalled()
+			return
+		}
+		expect(await outcome).toBeUndefined()
 		expect(mockProvider.cancelTask).toHaveBeenCalledOnce()
 		if (mode === "restore") {
 			expect(task.clineMessages.map((message) => message.say)).toEqual(["text", "api_req_deleted"])
@@ -1721,6 +1761,30 @@ describe("Task persistence", () => {
 	})
 
 	describe("history save notifications", () => {
+		it("clears only the warning for the history that successfully saved", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			task.clineMessages = [{ ts: 1, type: "say", say: "text", text: "test" }]
+			const notify = vi.mocked(vscode.window.showErrorMessage)
+			notify.mockClear()
+			const failure = new Error("write failed")
+			mockSaveTaskMessages.mockRejectedValueOnce(failure)
+			mockSaveApiMessages
+				.mockRejectedValueOnce(failure)
+				.mockRejectedValueOnce(failure)
+				.mockResolvedValueOnce(undefined)
+				.mockRejectedValueOnce(failure)
+			await expect(task["saveClineMessages"]()).resolves.toBe(false)
+			await expect(task["saveApiConversationHistory"]()).resolves.toBe(false)
+			await expect(task["saveClineMessages"]()).resolves.toBe(true)
+			await expect(task["saveApiConversationHistory"]()).resolves.toBe(false)
+			expect(notify.mock.calls).toEqual([
+				["Zoo could not save this task's chat history. write failed"],
+				["Zoo could not save this task's API history. write failed"],
+			])
+			await expect(task["saveApiConversationHistory"]()).resolves.toBe(true)
+			await expect(task["saveApiConversationHistory"]()).resolves.toBe(false)
+			expect(notify).toHaveBeenNthCalledWith(3, "Zoo could not save this task's API history. write failed")
+		})
 		it.each(["chat", "API"] as const)("reports a %s failure once until the next successful write", async (kind) => {
 			const task = new Task({
 				provider: mockProvider,
@@ -1748,6 +1812,51 @@ describe("Task persistence", () => {
 			expect(notify).toHaveBeenCalledTimes(2)
 		})
 	})
+
+	it.each(["yesButtonClicked", "noButtonClicked"] as const)(
+		"reopens a never-sent initial prompt and waits for an explicit response (%s)",
+		async (response) => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			mockReadTaskMessages.mockResolvedValue([
+				{ ts: 1, type: "say", say: "text", text: "Original unsent prompt" },
+				{
+					ts: 2,
+					type: "ask",
+					ask: "api_req_failed",
+					isProtected: true,
+					text: "Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent.",
+				},
+			])
+			mockReadApiMessages.mockResolvedValue([])
+			const answer = createDeferred<{ response: typeof response }>()
+			const ready = createDeferred<void>()
+			const ask = vi.spyOn(task, "ask").mockImplementation(async () => {
+				ready.resolve()
+				return answer.promise
+			})
+			const start = vi.spyOn(getTaskPersistenceAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+			const reopening = getTaskPersistenceAccess(task).resumeTaskFromHistory()
+			await Promise.race([ready.promise, reopening])
+			expect(ask).toHaveBeenCalledExactlyOnceWith(
+				"api_req_failed",
+				expect.stringContaining("The prompt has not been sent."),
+				undefined,
+				undefined,
+				true,
+			)
+			expect(start).not.toHaveBeenCalled()
+			answer.resolve({ response })
+			await reopening
+			if (response === "yesButtonClicked") {
+				expect(start).toHaveBeenCalledOnce()
+				expect(await start.mock.calls[0][0]).toEqual([
+					{ type: "text", text: "<user_message>\nOriginal unsent prompt\n</user_message>" },
+				])
+			} else {
+				expect(start).not.toHaveBeenCalled()
+			}
+		},
+	)
 
 	describe("saveClineMessages", () => {
 		it("returns true on success", async () => {

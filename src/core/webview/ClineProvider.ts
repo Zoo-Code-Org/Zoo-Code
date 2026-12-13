@@ -350,6 +350,7 @@ export class ClineProvider
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
+	private latestHistoryNavigation?: symbol
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -1504,7 +1505,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; requireExisting?: boolean },
+		options?: { startTask?: boolean; requireExisting?: boolean; assertCurrent?: () => void },
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1525,7 +1526,7 @@ export class ClineProvider
 	public restartTaskIfCurrent(
 		task: Task,
 		preparedHistory?: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { requireExisting?: boolean },
+		options?: { requireExisting?: boolean; assertCurrent?: () => void },
 	): Promise<boolean> {
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
@@ -1556,8 +1557,9 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; requireExisting?: boolean },
+		options?: { startTask?: boolean; requireExisting?: boolean; assertCurrent?: () => void },
 	): Promise<Task> {
+		options?.assertCurrent?.()
 		if (this.pendingCancelledChildInterruptions?.has(historyItem.id)) {
 			throw new Error("Task interruption is still pending for " + historyItem.id)
 		}
@@ -1682,6 +1684,7 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		options?.assertCurrent?.()
 		if (options?.requireExisting && !this.getTaskHistoryItem(historyItem.id)) throw new Error("Task not found")
 		const task = new Task({
 			provider: this,
@@ -1725,6 +1728,13 @@ export class ClineProvider
 					)
 				}
 
+				try {
+					options?.assertCurrent?.()
+				} catch (error) {
+					removeTaskEventListeners(this.taskEventListeners, task)
+					await task.abortTask(true).catch(() => {})
+					throw error
+				}
 				removeTaskEventListeners(this.taskEventListeners, oldTask)
 
 				// Replace in-place: preserves stack index and current pointer
@@ -2871,6 +2881,12 @@ export class ClineProvider
 	}
 
 	async showTaskWithId(id: string) {
+		const navigation = Symbol()
+		this.latestHistoryNavigation = navigation
+		const isCurrent = () => this.latestHistoryNavigation === navigation && !this._disposed
+		const assertCurrent = () => {
+			if (!isCurrent()) throw new Error("A newer task navigation superseded this request")
+		}
 		const startedAt = Date.now()
 		this.diagnosticsRecorder.record({
 			boundary: "task-navigation",
@@ -2884,18 +2900,20 @@ export class ClineProvider
 			const recovered = this.pendingCancelledChildInterruptions?.has(id)
 				? await this.recoverCancelledChildInterruption((await this.getTaskWithId(id)).historyItem)
 				: undefined
+			if (!isCurrent()) return
 			const current = this.getCurrentTask()
+			const options = { requireExisting: recovered !== undefined, assertCurrent }
 			if (id !== current?.taskId) {
 				const historyItem = recovered ?? (await this.getTaskWithId(id)).historyItem
-				if (recovered) await this.createTaskWithHistoryItem(historyItem, { requireExisting: true })
-				else await this.createTaskWithHistoryItem(historyItem)
+				if (!isCurrent()) return
+				await this.createTaskWithHistoryItem(historyItem, options)
 			} else if (current.abort || current.abandoned) {
 				// A failed cancellation lookup leaves the stopped task visible.
 				// A later history lookup can replace it once storage is available.
-				if (recovered) await this.restartTaskIfCurrent(current, recovered, { requireExisting: true })
-				else await this.restartTaskIfCurrent(current)
+				await this.restartTaskIfCurrent(current, recovered, options)
 			}
 
+			if (!isCurrent()) return
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 			this.diagnosticsRecorder.record({
 				boundary: "task-navigation",
@@ -2906,6 +2924,7 @@ export class ClineProvider
 				messageCount: this.getCurrentTask()?.clineMessages.length ?? 0,
 			})
 		} catch (error) {
+			if (!isCurrent()) return
 			this.diagnosticsRecorder.record({
 				boundary: "task-navigation",
 				phase: "failure",

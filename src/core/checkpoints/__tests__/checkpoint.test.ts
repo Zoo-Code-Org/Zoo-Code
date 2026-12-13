@@ -80,6 +80,7 @@ describe("Checkpoint functionality", () => {
 			postMessageToWebview: vi.fn(),
 			postStateToWebview: vi.fn(),
 			cancelTask: vi.fn(),
+			getCurrentTask: () => mockTask,
 		}
 
 		// Create mock task

@@ -543,6 +543,55 @@ describe("subtask return production contract (#2677)", () => {
 		}
 	})
 
+	it("persists the recovered interruption without replacing a newer history selection", async () => {
+		const store = provider["taskHistoryStore"]
+		const other = history("other", { workspace: storage })
+		await store.upsert(other)
+		await provider.removeClineFromStack()
+		let finishAbort!: () => void
+		const abortReady = new Promise<void>((resolve) => {
+			finishAbort = resolve
+		})
+		provider["pendingCancelledChildInterruptions"].set(child.taskId, {
+			parentTaskId: "parent",
+			instanceId: child.instanceId,
+			abortReady,
+		})
+		let markRead!: () => void
+		const firstRead = new Promise<void>((resolve) => {
+			markRead = resolve
+		})
+		const getTask = provider.getTaskWithId.bind(provider)
+		vi.spyOn(provider, "getTaskWithId").mockImplementationOnce(async (id) => {
+			expect(id).toBe(child.taskId)
+			const result = await getTask(id)
+			markRead()
+			return result
+		})
+		const create = provider.createTaskWithHistoryItem.bind(provider)
+		const install = vi
+			.spyOn(provider, "createTaskWithHistoryItem")
+			.mockImplementation((item, options) => create(item, { ...options, startTask: false }))
+		const older = provider.showTaskWithId(child.taskId)
+		try {
+			await Promise.race([
+				firstRead,
+				older.then(() => {
+					throw new Error("Recovery returned before reading the child")
+				}),
+			])
+			await provider.showTaskWithId(other.id)
+			expect(provider.getCurrentTask()?.taskId).toBe(other.id)
+		} finally {
+			finishAbort()
+			await older
+		}
+		expect(install).toHaveBeenCalledOnce()
+		expect(provider.getCurrentTask()?.taskId).toBe(other.id)
+		expect(store.get(child.taskId)?.status).toBe("interrupted")
+		expect(provider["pendingCancelledChildInterruptions"].has(child.taskId)).toBe(false)
+	})
+
 	it("checks existence again when recovery queues a restart of the current task", async () => {
 		const store = provider["taskHistoryStore"]
 		await child.abortTask()

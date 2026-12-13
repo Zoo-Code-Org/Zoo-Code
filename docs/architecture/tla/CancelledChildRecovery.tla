@@ -4,9 +4,11 @@
 \* Expect: a task switch can strand an interruption. Nested completion can drop a new one.
 \* Each failed commit must preserve the marker. A successful commit can clear its own marker.
 \* A held handoff can settle before recovery takes the parent lock.
-\* Cost: one small spec, seven fault configs, and the production handoff replays.
-\* TLC: fixed 49 states. Seven fault configurations violate their invariants.
-\* Review ratchet: added 6, covered 0, gap 0.
+\* Cost: one small spec, fault configs, and the production handoff replays.
+\* TLC: fixed 59 states. Eight fault configurations violate their invariants.
+\* Review ratchet: added 7, covered 0, gap 0.
+\* A committed grandchild can precede a failed parent write. The failed
+\* parent write keeps the parent delegated and does not start continuation.
 \* Local review: an old ancestor read must not detach a child after nested handoff.
 \* Review #2742, discussion_r4881071745: a deleted task must stay closed.
 \* Review #2742, discussion_r4881362612: also check deletion before a queued restart.
@@ -94,8 +96,19 @@ FailCompletion ==
     /\ pending' = IF Fault = "clear-on-failure" THEN "none" ELSE pending
     /\ UNCHANGED <<status, owner, captured, resumed, ancestorAttached>>
 
-CommitCompletion ==
+CommitGrandchild ==
     /\ step = "completing"
+    /\ step' = "grandchild-written"
+    /\ UNCHANGED <<status, pending, owner, captured, resumed, ancestorAttached>>
+
+FailParentCompletion ==
+    /\ step = "grandchild-written"
+    /\ step' = "parent-write-failed"
+    /\ pending' = IF Fault = "clear-on-parent-failure" THEN "none" ELSE pending
+    /\ UNCHANGED <<status, owner, captured, resumed, ancestorAttached>>
+
+CommitCompletion ==
+    /\ step = "grandchild-written"
     /\ status' = "active"
     /\ pending' = IF pending = captured \/ Fault = "clear-replacement"
                   THEN "none" ELSE pending
@@ -163,7 +176,8 @@ RestoreRollback ==
 
 Next ==
     \/ SwitchTask \/ ReadParent \/ Handoff \/ FinishParentRead \/ TryRecovery \/ FailRecovery \/ RetryRecovery
-    \/ BeginCompletion \/ InjectReplacementForCleanupCheck \/ FailCompletion \/ CommitCompletion
+    \/ BeginCompletion \/ InjectReplacementForCleanupCheck \/ FailCompletion
+    \/ CommitGrandchild \/ FailParentCompletion \/ CommitCompletion
     \/ DeleteDuringWait \/ ResumeWaitingNavigation \/ ReturnFromRecovery \/ QueueRestart \/ RunQueuedRestart
     \/ FailNestedHandoff \/ RecoverRollback \/ NavigateDuringRollback \/ RestoreRollback
 
@@ -177,6 +191,8 @@ DeletedStaysClosed == step = "deleted-done" => ~resumed
 
 FailureKeepsMarker == /\ (step = "retry-recovery" => pending = "old")
     /\ ((step = "retry-completion" /\ captured # "none") => pending # "none")
+    /\ (step = "parent-write-failed" =>
+        (status = "delegated" /\ ~resumed /\ (captured # "none" => pending # "none")))
 
 ReplacementKeepsOwnership == (step = "new-at-commit" /\ captured # "new")
     => (pending = "new" /\ ~resumed)

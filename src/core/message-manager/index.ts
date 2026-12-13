@@ -123,7 +123,9 @@ export class MessageManager {
 	 * Truncate clineMessages to the specified index.
 	 */
 	private async truncateClineMessages(toIndex: number): Promise<void> {
-		await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))
+		if ((await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))) === false) {
+			throw new Error("Could not save rewound chat history")
+		}
 	}
 
 	/**
@@ -208,6 +210,12 @@ export class MessageManager {
 			apiHistory = cleanupAfterTruncation(apiHistory)
 		}
 
+		const historyChanged =
+			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
+		if (historyChanged && (await this.task.overwriteApiConversationHistory(apiHistory)) === false) {
+			throw new Error("Could not save rewound API history")
+		}
+
 		// Step 6: Cleanup orphaned command output artifacts
 		// Collect timestamps from remaining messages to identify valid artifact IDs
 		// Artifacts whose IDs don't match any remaining message timestamp will be removed
@@ -232,14 +240,6 @@ export class MessageManager {
 			this.cleanupOrphanedArtifacts(validIds).catch((error) => {
 				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
 			})
-		}
-
-		// Only write if the history actually changed
-		const historyChanged =
-			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
-
-		if (historyChanged) {
-			await this.task.overwriteApiConversationHistory(apiHistory)
 		}
 	}
 
