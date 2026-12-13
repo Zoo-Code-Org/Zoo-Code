@@ -1,0 +1,726 @@
+{
+	"version": 1,
+	"checkers": [
+		{
+			"id": "lifecycle",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-task-lifecycle.ts",
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "store-concurrency",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-task-store-concurrency.ts",
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "provider-handoff",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-provider-handoff-scheduler.ts",
+			"bounds": {
+				"maxDepth": 15,
+				"maxStates": 20000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "cleanup-protocol",
+			"command": "cleanup-protocol:model-check",
+			"script": "scripts/check-task-cleanup-protocol.ts",
+			"bounds": {
+				"maxDepth": 20,
+				"maxStates": 100000
+			},
+			"workflowStep": false
+		},
+		{
+			"id": "parser-scope",
+			"command": "parser-scope:model-check",
+			"script": "scripts/check-native-tool-call-parser-scoping.ts",
+			"bounds": {},
+			"workflowStep": false
+		},
+		{
+			"id": "completion-persistence",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-completion-persistence.ts",
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 1000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "file-replacement-restart",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-file-replacement-restart.ts",
+			"bounds": {
+				"maxStates": 10000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "delegated-mode-readers",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-delegated-mode-readers.ts",
+			"bounds": {},
+			"workflowStep": true
+		},
+		{
+			"id": "tool-turn",
+			"command": "tool-turn:model-check",
+			"script": "scripts/check-tool-turn-continuation.ts",
+			"bounds": {
+				"maxDepth": 60,
+				"maxStates": 500000
+			},
+			"workflowStep": false
+		},
+		{
+			"id": "queue-landing",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-queue-ask-landing.ts",
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 50000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "run-state-kernel",
+			"command": "lifecycle:model-check",
+			"script": "scripts/check-run-state-kernel.ts",
+			"bounds": {
+				"maxDepth": 20,
+				"maxStates": 20000
+			},
+			"workflowStep": true
+		},
+		{
+			"id": "mcp-selection",
+			"command": "mcp-tools:model-check",
+			"script": "scripts/check-mcp-tool-selection.ts",
+			"bounds": {
+				"maxDepth": 6,
+				"maxStates": 500
+			},
+			"workflowStep": false
+		},
+		{
+			"id": "mcp-request-prep",
+			"command": "mcp-tools:model-check",
+			"script": "scripts/check-mcp-request-preparation.ts",
+			"bounds": {
+				"maxDepth": 8,
+				"maxStates": 100
+			},
+			"workflowStep": false
+		},
+		{
+			"id": "webview-recovery",
+			"command": "webview-recovery:model-check",
+			"script": "scripts/check-webview-recovery.ts",
+			"bounds": {
+				"maxDepth": 100,
+				"maxStates": 100000
+			},
+			"workflowStep": false
+		},
+		{
+			"id": "fanout",
+			"command": "fanout-protocol:model-check",
+			"script": "scripts/check-task-fanout-protocol.ts",
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 500
+			},
+			"workflowStep": false
+		}
+	],
+	"entries": [
+		{
+			"gap": "LIFE-GAP-001",
+			"owner": "P1",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-002",
+			"owner": "P1",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-003",
+			"owner": "P5",
+			"checker": "queue-landing",
+			"symbols": [
+				{
+					"file": "scripts/check-queue-ask-landing.ts",
+					"symbol": "MAX_DEPTH"
+				},
+				{
+					"file": "src/core/message-queue/MessageQueueService.ts",
+					"symbol": "MessageQueueService"
+				}
+			],
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 50000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-004",
+			"owner": "P2",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-005",
+			"owner": "P2",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-006",
+			"owner": "P2",
+			"checker": "completion-persistence",
+			"symbols": [
+				{
+					"file": "scripts/check-completion-persistence.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 1000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-007",
+			"owner": "P5",
+			"checker": "delegated-mode-readers",
+			"symbols": [
+				{
+					"file": "scripts/check-delegated-mode-readers.ts",
+					"symbol": "selectHandoffExecutionContext"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-008",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-009",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-010",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-011",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-012",
+			"owner": "P1",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-013",
+			"owner": "P3",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-014",
+			"owner": "P7",
+			"checker": "provider-handoff",
+			"symbols": [
+				{
+					"file": "scripts/check-provider-handoff-scheduler.ts",
+					"symbol": "MAX_DEPTH"
+				},
+				{
+					"file": "scripts/check-provider-handoff-scheduler.ts",
+					"symbol": "EXPECTED_ACTIONS"
+				}
+			],
+			"bounds": {
+				"maxDepth": 15,
+				"maxStates": 20000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-015",
+			"owner": "P8",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-016",
+			"owner": "P8",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-traceability-manifest.mjs",
+					"symbol": "validateManifest"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-017",
+			"owner": "P1",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-018",
+			"owner": "P3",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-019",
+			"owner": "P3",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-020",
+			"owner": "P1",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-021",
+			"owner": "P2",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-022",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-023",
+			"owner": "P2",
+			"checker": "store-concurrency",
+			"symbols": [
+				{
+					"file": "scripts/check-task-store-concurrency.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 32,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-024",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-025",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-026",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-027",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-028",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-029",
+			"owner": "P6",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-030",
+			"owner": "P4",
+			"checker": "run-state-kernel",
+			"symbols": [
+				{
+					"file": "scripts/check-run-state-kernel.ts",
+					"symbol": "MAX_DEPTH"
+				},
+				{
+					"file": "src/core/task/run-state/runState.ts",
+					"symbol": "nextRunState"
+				}
+			],
+			"bounds": {
+				"maxDepth": 20,
+				"maxStates": 20000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-031",
+			"owner": "P5",
+			"checker": "queue-landing",
+			"symbols": [
+				{
+					"file": "scripts/check-queue-ask-landing.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 10,
+				"maxStates": 50000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-032",
+			"owner": "P6",
+			"checker": "webview-recovery",
+			"symbols": [
+				{
+					"file": "scripts/check-webview-recovery.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 100,
+				"maxStates": 100000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-033",
+			"owner": "P6",
+			"checker": "tool-turn",
+			"symbols": [
+				{
+					"file": "scripts/check-tool-turn-continuation.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 60,
+				"maxStates": 500000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-034",
+			"owner": "P8",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-traceability-manifest-lib.mjs",
+					"symbol": "validateManifest"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-035",
+			"owner": "P5",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-036",
+			"owner": "P5",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-037",
+			"owner": "P5",
+			"checker": "tool-turn",
+			"symbols": [
+				{
+					"file": "scripts/check-tool-turn-continuation.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 60,
+				"maxStates": 500000
+			}
+		},
+		{
+			"gap": "LIFE-GAP-038",
+			"owner": "P4",
+			"checker": "parser-scope",
+			"symbols": [
+				{
+					"file": "scripts/check-native-tool-call-parser-scoping.ts",
+					"symbol": "MAX_TOTAL_ACTIONS"
+				}
+			],
+			"bounds": {}
+		},
+		{
+			"gap": "LIFE-GAP-039",
+			"owner": "P1",
+			"checker": "lifecycle",
+			"symbols": [
+				{
+					"file": "scripts/check-task-lifecycle.ts",
+					"symbol": "MAX_DEPTH"
+				}
+			],
+			"bounds": {
+				"maxDepth": 12,
+				"maxStates": 10000
+			}
+		}
+	]
+}

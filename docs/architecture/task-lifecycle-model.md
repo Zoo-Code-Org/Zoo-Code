@@ -6,6 +6,8 @@ Zoo Code checks task lifecycle protocols through one umbrella command for indepe
 pnpm lifecycle:model-check
 ```
 
+The machine-readable traceability record is [traceability-manifest.json](./traceability-manifest.json). The validator (`pnpm traceability:validate`) checks the manifest. Every register row has an entry. Every cited file exists. Every cited symbol appears in its file. No gap has a duplicate row. Documented bounds equal the checker constants. Run it locally before you push. A follow-up change adds the CI step. Bounds and counts in prose are summaries; the manifest is the source of truth, and drift fails the check.
+
 The baseline command runs thirteen independent bounded checks in sequence:
 
 1. the persisted task delegation lifecycle;
