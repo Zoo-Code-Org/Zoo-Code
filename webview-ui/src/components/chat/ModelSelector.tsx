@@ -1,6 +1,6 @@
 import React from "react"
 import { Fzf } from "fzf"
-import { Check, ChevronRight, Cpu, Gauge, Network, Terminal, X } from "lucide-react"
+import { Check, ChevronRight, Cpu, Gauge, Network, Pin, Terminal, X } from "lucide-react"
 import { RiGrokAiFill, RiOpenaiFill, RiZhipuAiFill } from "react-icons/ri"
 import {
 	SiAnthropic,
@@ -233,11 +233,25 @@ export const ModelSelector = ({
 }: ModelSelectorProps) => {
 	const [open, setOpen] = React.useState(false)
 	const [usageOpen, setUsageOpen] = React.useState(false)
+	const [manageProfilesOpen, setManageProfilesOpen] = React.useState(false)
 	const [searchValue, setSearchValue] = React.useState("")
 	const searchInputRef = React.useRef<HTMLInputElement>(null)
 	const portalContainer = useRooPortal("roo-portal")
 	const { t } = useAppTranslation()
-	const { organizationAllowList, currentApiConfigName } = useExtensionState()
+	const {
+		organizationAllowList,
+		currentApiConfigName,
+		listApiConfigMeta,
+		pinnedApiConfigs,
+		togglePinnedApiConfig,
+		pinnedModels,
+		togglePinnedModel,
+	} = useExtensionState()
+
+	const pinnedProfiles = React.useMemo(
+		() => (listApiConfigMeta ?? []).filter((config) => Boolean(pinnedApiConfigs?.[config.id])),
+		[listApiConfigMeta, pinnedApiConfigs],
+	)
 
 	const providerRaw = apiConfiguration.apiProvider || providerIdentifiers.openrouter
 	const provider: ProviderName | undefined = isRetiredProvider(providerRaw) ? undefined : providerRaw
@@ -344,6 +358,49 @@ export const ModelSelector = ({
 		[field, handleModelChange, selectedModelId],
 	)
 
+	const modelPinKey = React.useCallback((id: string) => `${provider ?? "default"}:${id}`, [provider])
+
+	const { pinnedModelIds, unpinnedModelIds } = React.useMemo(() => {
+		const pinned: string[] = []
+		const unpinned: string[] = []
+		for (const id of filteredModelIds) {
+			if (pinnedModels?.[modelPinKey(id)]) {
+				pinned.push(id)
+			} else {
+				unpinned.push(id)
+			}
+		}
+		return { pinnedModelIds: pinned, unpinnedModelIds: unpinned }
+	}, [filteredModelIds, modelPinKey, pinnedModels])
+
+	const handleTogglePinModel = React.useCallback(
+		(modelId: string) => {
+			const key = modelPinKey(modelId)
+			togglePinnedModel?.(key)
+			vscode.postMessage({ type: "toggleModelPin", text: key })
+		},
+		[modelPinKey, togglePinnedModel],
+	)
+
+	const handleTogglePinProfile = React.useCallback(
+		(configId: string) => {
+			togglePinnedApiConfig?.(configId)
+			vscode.postMessage({ type: "toggleApiConfigPin", text: configId })
+		},
+		[togglePinnedApiConfig],
+	)
+
+	const handleSelectProfile = React.useCallback(
+		(configId: string, configName: string) => {
+			if (configName !== currentApiConfigName) {
+				vscode.postMessage({ type: "loadApiConfigurationById", text: configId })
+			}
+			setOpen(false)
+			setSearchValue("")
+		},
+		[currentApiConfigName],
+	)
+
 	const onClearSearch = React.useCallback(() => {
 		setSearchValue("")
 		searchInputRef.current?.focus()
@@ -354,6 +411,7 @@ export const ModelSelector = ({
 		if (!isOpen) {
 			setSearchValue("")
 			setUsageOpen(false)
+			setManageProfilesOpen(false)
 		}
 	}, [])
 
@@ -362,6 +420,84 @@ export const ModelSelector = ({
 			searchInputRef.current.focus()
 		}
 	}, [open])
+
+	const renderModelRow = (modelId: string, isPinned: boolean) => {
+		const isSelected = modelId === selectedModelId
+		const modelInfo = filteredModelRecord?.[modelId]
+		const reasoning = getModelReasoningSummary(modelInfo)
+		const parts: string[] = []
+		if (typeof modelInfo?.contextWindow === "number" && modelInfo.contextWindow > 0) {
+			parts.push(`${formatLargeNumber(modelInfo.contextWindow, t)} ${t("chat:modelSelector.contextShort")}`)
+		}
+		if (typeof modelInfo?.maxTokens === "number" && modelInfo.maxTokens > 0) {
+			parts.push(`${formatLargeNumber(modelInfo.maxTokens, t)} ${t("chat:modelSelector.outputShort")}`)
+		}
+		if (reasoning.shortHint !== null) {
+			parts.push(reasoning.shortHint || t("chat:modelSelector.reasoningSupported"))
+		}
+
+		const pinLabel = isPinned ? t("chat:unpin") : t("chat:pin")
+
+		return (
+			<div
+				key={isPinned ? `pinned:${modelId}` : modelId}
+				className={cn(
+					"group flex items-center gap-0.5 pr-1.5 hover:bg-vscode-list-hoverBackground",
+					isSelected && "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground",
+				)}>
+				<button
+					type="button"
+					onClick={() => handleSelect(modelId)}
+					aria-current={isSelected ? "true" : undefined}
+					className="flex-1 min-w-0 px-3 py-2 text-sm text-left cursor-pointer flex items-center gap-2.5 bg-transparent border-0 text-inherit focus-visible:outline focus-visible:outline-1 focus-visible:outline-vscode-focusBorder"
+					data-testid="model-selector-item">
+					<ModelIcon modelId={modelId} displayName={modelInfo?.displayName} provider={provider} />
+					<div className="flex-1 min-w-0 flex flex-col gap-0.5">
+						<div className="flex items-center justify-between gap-2 min-w-0">
+							<span data-testid="model-selector-name" className="min-w-0 truncate">
+								{modelInfo?.displayName ?? modelId}
+							</span>
+							{modelInfo && (
+								<StandardTooltip
+									side="top"
+									delay={200}
+									maxWidth={280}
+									className={chatTriggerTooltipClassName}
+									content={<ModelCapabilityTooltipContent modelId={modelId} modelInfo={modelInfo} />}>
+									<span
+										data-testid="model-selector-caps-trigger"
+										className="inline-flex shrink-0 items-center">
+										<ModelCapabilityIcons modelInfo={modelInfo} showFallbackInfo />
+									</span>
+								</StandardTooltip>
+							)}
+						</div>
+						{parts.length > 0 && (
+							<div className="min-w-0 truncate text-[11px] leading-tight text-vscode-descriptionForeground opacity-75">
+								{parts.join(" · ")}
+							</div>
+						)}
+					</div>
+					<Check className={cn("size-4 shrink-0 p-0.5", isSelected ? "opacity-100" : "opacity-0")} />
+				</button>
+				<button
+					type="button"
+					data-testid="model-selector-pin-model"
+					aria-label={pinLabel}
+					title={pinLabel}
+					aria-pressed={isPinned}
+					onClick={() => handleTogglePinModel(modelId)}
+					className={cn(
+						"inline-flex size-6 shrink-0 items-center justify-center rounded border-0 bg-transparent cursor-pointer hover:bg-vscode-toolbar-hoverBackground",
+						isPinned
+							? "text-vscode-focusBorder"
+							: "opacity-30 group-hover:opacity-85 hover:!opacity-100 focus-visible:opacity-100",
+					)}>
+					<Pin className={cn("size-3.5", isPinned && "fill-current")} />
+				</button>
+			</div>
+		)
+	}
 
 	const triggerClasses = cn(
 		"inline-flex items-center gap-1.5 relative whitespace-nowrap px-1.5 py-1 text-xs",
@@ -448,6 +584,114 @@ export const ModelSelector = ({
 						</div>
 					)}
 
+					{listApiConfigMeta && listApiConfigMeta.length > 0 && (
+						<div
+							data-testid="model-selector-pinned-profiles"
+							className="shrink-0 border-b border-vscode-dropdown-border px-2.5 py-2 bg-vscode-sideBar-background/30">
+							<div className="mb-1.5 flex items-center justify-between gap-2 px-0.5 text-[11px] font-medium text-vscode-descriptionForeground">
+								<span className="inline-flex items-center gap-1">
+									<Pin className="size-3 shrink-0 opacity-75" />
+									<span>{t("chat:modelSelector.pinnedProfiles")}</span>
+								</span>
+								<button
+									type="button"
+									data-testid="model-selector-manage-profiles"
+									aria-expanded={manageProfilesOpen}
+									onClick={() => setManageProfilesOpen((prev) => !prev)}
+									className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-vscode-descriptionForeground hover:bg-vscode-list-hoverBackground hover:text-vscode-foreground cursor-pointer border-0 bg-transparent">
+									<span>{t("chat:modelSelector.manageProfiles")}</span>
+									<ChevronRight
+										className={cn("size-3 transition-transform", manageProfilesOpen && "rotate-90")}
+									/>
+								</button>
+							</div>
+							{manageProfilesOpen ? (
+								<div className="max-h-36 overflow-y-auto space-y-0.5">
+									{listApiConfigMeta.map((profile) => {
+										const isPinned = Boolean(pinnedApiConfigs?.[profile.id])
+										const isActiveProfile = profile.name === currentApiConfigName
+										const profileProvider =
+											profile.apiProvider && !isRetiredProvider(profile.apiProvider)
+												? profile.apiProvider
+												: undefined
+										return (
+											<div
+												key={profile.id}
+												className={cn(
+													"flex items-center gap-1 rounded-md pr-1 hover:bg-vscode-list-hoverBackground",
+													isActiveProfile &&
+														"bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground",
+												)}>
+												<button
+													type="button"
+													onClick={() => handleSelectProfile(profile.id, profile.name)}
+													className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent px-2 py-1 text-left text-xs text-inherit cursor-pointer">
+													<ModelIcon modelId={profile.modelId} provider={profileProvider} />
+													<span className="truncate font-medium">{profile.name}</span>
+													{profile.modelId && (
+														<span className="ml-auto truncate text-[10px] opacity-65 max-w-[130px]">
+															{profile.modelId}
+														</span>
+													)}
+												</button>
+												<button
+													type="button"
+													data-testid={`model-selector-pin-profile-${profile.id}`}
+													aria-label={isPinned ? t("chat:unpin") : t("chat:pin")}
+													title={isPinned ? t("chat:unpin") : t("chat:pin")}
+													aria-pressed={isPinned}
+													onClick={() => handleTogglePinProfile(profile.id)}
+													className={cn(
+														"inline-flex size-6 shrink-0 items-center justify-center rounded border-0 bg-transparent cursor-pointer hover:bg-vscode-toolbar-hoverBackground",
+														isPinned
+															? "opacity-100 text-vscode-focusBorder"
+															: "opacity-55 hover:opacity-100",
+													)}>
+													<Pin className={cn("size-3", isPinned && "fill-current")} />
+												</button>
+											</div>
+										)
+									})}
+								</div>
+							) : (
+								pinnedProfiles.length > 0 && (
+									<div className="flex flex-wrap gap-1.5">
+										{pinnedProfiles.map((profile) => {
+											const isActiveProfile = profile.name === currentApiConfigName
+											const profileProvider =
+												profile.apiProvider && !isRetiredProvider(profile.apiProvider)
+													? profile.apiProvider
+													: undefined
+											return (
+												<button
+													key={profile.id}
+													type="button"
+													data-testid="model-selector-pinned-profile"
+													aria-pressed={isActiveProfile}
+													title={
+														profile.modelId
+															? `${profile.name} · ${profile.modelId}`
+															: profile.name
+													}
+													onClick={() => handleSelectProfile(profile.id, profile.name)}
+													className={cn(
+														"inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-colors cursor-pointer",
+														isActiveProfile
+															? "border-vscode-focusBorder/60 bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground font-medium"
+															: "border-zoo-composer-menu-border bg-vscode-editor-background/70 text-vscode-foreground hover:bg-vscode-list-hoverBackground",
+													)}>
+													<ModelIcon modelId={profile.modelId} provider={profileProvider} />
+													<span className="truncate max-w-[140px]">{profile.name}</span>
+													{isActiveProfile && <Check className="size-3 shrink-0" />}
+												</button>
+											)
+										})}
+									</div>
+								)
+							)}
+						</div>
+					)}
+
 					<div className="max-h-[300px] min-h-12 overflow-y-auto">
 						{isLoading ? (
 							<div className="py-2 px-3 text-sm text-vscode-foreground/70" role="status">
@@ -459,84 +703,21 @@ export const ModelSelector = ({
 							</div>
 						) : (
 							<div className="py-1">
-								{filteredModelIds.map((modelId) => {
-									const isSelected = modelId === selectedModelId
-									const modelInfo = filteredModelRecord?.[modelId]
-									const reasoning = getModelReasoningSummary(modelInfo)
-									const parts: string[] = []
-									if (typeof modelInfo?.contextWindow === "number" && modelInfo.contextWindow > 0) {
-										parts.push(
-											`${formatLargeNumber(modelInfo.contextWindow, t)} ${t("chat:modelSelector.contextShort")}`,
-										)
-									}
-									if (typeof modelInfo?.maxTokens === "number" && modelInfo.maxTokens > 0) {
-										parts.push(
-											`${formatLargeNumber(modelInfo.maxTokens, t)} ${t("chat:modelSelector.outputShort")}`,
-										)
-									}
-									if (reasoning.shortHint !== null) {
-										parts.push(reasoning.shortHint || t("chat:modelSelector.reasoningSupported"))
-									}
-
-									return (
-										<StandardTooltip
-											key={modelId}
-											side="top"
-											delay={250}
-											maxWidth={280}
-											className={chatTriggerTooltipClassName}
-											content={
-												modelInfo ? (
-													<ModelCapabilityTooltipContent
-														modelId={modelId}
-														modelInfo={modelInfo}
-													/>
-												) : undefined
-											}>
-											<button
-												type="button"
-												onClick={() => handleSelect(modelId)}
-												aria-current={isSelected ? "true" : undefined}
-												className={cn(
-													"w-full px-3 py-2 text-sm text-left cursor-pointer flex items-center gap-2.5",
-													"bg-transparent border-0 text-vscode-foreground",
-													"focus-visible:outline focus-visible:outline-1 focus-visible:outline-vscode-focusBorder",
-													"hover:bg-vscode-list-hoverBackground",
-													isSelected
-														? "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground"
-														: "",
-												)}
-												data-testid="model-selector-item">
-												<ModelIcon
-													modelId={modelId}
-													displayName={modelInfo?.displayName}
-													provider={provider}
-												/>
-												<div className="flex-1 min-w-0 flex flex-col gap-0.5">
-													<div className="flex items-center justify-between gap-2 min-w-0">
-														<span
-															data-testid="model-selector-name"
-															className="min-w-0 truncate">
-															{modelInfo?.displayName ?? modelId}
-														</span>
-														<ModelCapabilityIcons modelInfo={modelInfo} />
-													</div>
-													{parts.length > 0 && (
-														<div className="min-w-0 truncate text-[11px] leading-tight text-vscode-descriptionForeground opacity-75">
-															{parts.join(" · ")}
-														</div>
-													)}
-												</div>
-												<Check
-													className={cn(
-														"size-4 shrink-0 p-0.5",
-														isSelected ? "opacity-100" : "opacity-0",
-													)}
-												/>
-											</button>
-										</StandardTooltip>
-									)
-								})}
+								{pinnedModelIds.length > 0 && (
+									<div className="border-b border-vscode-dropdown-border/70 pb-1 mb-1">
+										<div className="px-3 py-1 text-[11px] font-medium text-vscode-descriptionForeground flex items-center gap-1">
+											<Pin className="size-3 shrink-0 opacity-75" />
+											<span>{t("chat:modelSelector.pinnedModels")}</span>
+										</div>
+										{pinnedModelIds.map((modelId) => renderModelRow(modelId, true))}
+									</div>
+								)}
+								{pinnedModelIds.length > 0 && unpinnedModelIds.length > 0 && (
+									<div className="px-3 py-1 text-[11px] font-medium text-vscode-descriptionForeground">
+										{t("chat:modelSelector.allModels")}
+									</div>
+								)}
+								{unpinnedModelIds.map((modelId) => renderModelRow(modelId, false))}
 							</div>
 						)}
 					</div>

@@ -1,4 +1,4 @@
-import { Brain, Check, Database, Image, Wrench, X } from "lucide-react"
+import { Brain, Check, Database, Image, Info, Wrench, X } from "lucide-react"
 
 import { type ModelInfo } from "@roo-code/types"
 
@@ -40,7 +40,13 @@ export function getModelReasoningSummary(info?: ModelInfo): ModelReasoningSummar
 /**
  * Compact inline capability icons displayed inside model dropdown rows.
  */
-export function ModelCapabilityIcons({ modelInfo }: { modelInfo?: ModelInfo }) {
+export function ModelCapabilityIcons({
+	modelInfo,
+	showFallbackInfo = false,
+}: {
+	modelInfo?: ModelInfo
+	showFallbackInfo?: boolean
+}) {
 	if (!modelInfo) {
 		return null
 	}
@@ -52,7 +58,7 @@ export function ModelCapabilityIcons({ modelInfo }: { modelInfo?: ModelInfo }) {
 		modelInfo.supportsPromptCache ||
 		modelInfo.supportsToolCalling === false
 
-	if (!showAny) {
+	if (!showAny && !showFallbackInfo) {
 		return null
 	}
 
@@ -63,6 +69,9 @@ export function ModelCapabilityIcons({ modelInfo }: { modelInfo?: ModelInfo }) {
 			{modelInfo.supportsPromptCache && <Database className="size-3.5 shrink-0" data-testid="model-cap-cache" />}
 			{modelInfo.supportsToolCalling === false && (
 				<Wrench className="size-3.5 shrink-0 text-vscode-errorForeground" data-testid="model-cap-no-tools" />
+			)}
+			{!showAny && showFallbackInfo && (
+				<Info className="size-3 shrink-0 opacity-45 hover:opacity-100" data-testid="model-cap-info" />
 			)}
 		</span>
 	)

@@ -146,6 +146,8 @@ export interface ExtensionStateContextType extends ExtensionState {
 	pinnedApiConfigs?: Record<string, boolean>
 	setPinnedApiConfigs: (value: Record<string, boolean>) => void
 	togglePinnedApiConfig: (configName: string) => void
+	pinnedModels?: Record<string, boolean>
+	togglePinnedModel: (modelKey: string) => void
 	setHistoryPreviewCollapsed: (value: boolean) => void
 	setReasoningBlockCollapsed: (value: boolean) => void
 	chatFontSize?: number
@@ -303,6 +305,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	maxImageFileSize: 5, // Default max image file size in MB
 	maxTotalImageSize: 20, // Default max total image size in MB
 	pinnedApiConfigs: {}, // Empty object for pinned API configs
+	pinnedModels: {}, // Empty object for pinned models per provider
 	terminalZshOhMy: false, // Default Oh My Zsh integration setting
 	terminalZshP10k: false, // Default Powerlevel10k integration setting
 	terminalZdotdir: false, // Default ZDOTDIR handling setting
@@ -773,17 +776,16 @@ export const ExtensionStateContextProvider: React.FC<{
 			togglePinnedApiConfig: (configId: string) =>
 				setState((prevState) => {
 					const currentPinned = prevState.pinnedApiConfigs || {}
-					const newPinned = {
-						...currentPinned,
-						[configId]: !currentPinned[configId],
-					}
-
-					// If the config is now unpinned, remove it from the object
-					if (!newPinned[configId]) {
-						delete newPinned[configId]
-					}
-
+					const newPinned = { ...currentPinned, [configId]: !currentPinned[configId] }
+					if (!newPinned[configId]) delete newPinned[configId]
 					return { ...prevState, pinnedApiConfigs: newPinned }
+				}),
+			togglePinnedModel: (modelKey: string) =>
+				setState((prevState) => {
+					const currentPinned = prevState.pinnedModels || {}
+					const newPinned = { ...currentPinned, [modelKey]: !currentPinned[modelKey] }
+					if (!newPinned[modelKey]) delete newPinned[modelKey]
+					return { ...prevState, pinnedModels: newPinned }
 				}),
 			setHistoryPreviewCollapsed: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, historyPreviewCollapsed: value })),

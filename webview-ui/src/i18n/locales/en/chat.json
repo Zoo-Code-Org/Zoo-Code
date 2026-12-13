@@ -180,6 +180,10 @@
 	},
 	"modelSelector": {
 		"title": "Models",
+		"pinnedProfiles": "Pinned profiles",
+		"manageProfiles": "Profiles",
+		"pinnedModels": "Pinned models",
+		"allModels": "All models",
 		"usage": "Usage",
 		"settings": "Model Settings",
 		"description": "Choose the model used for this API configuration.",

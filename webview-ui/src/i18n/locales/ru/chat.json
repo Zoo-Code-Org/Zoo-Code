@@ -122,6 +122,10 @@
 	},
 	"modelSelector": {
 		"title": "Модели",
+		"pinnedProfiles": "Избранные профили",
+		"manageProfiles": "Профили",
+		"pinnedModels": "Избранные модели",
+		"allModels": "Все модели",
 		"usage": "Использование",
 		"settings": "Настройки модели",
 		"description": "Выберите модель для этой конфигурации API.",
