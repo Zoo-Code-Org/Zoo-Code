@@ -84,6 +84,7 @@ async function publishSkillFile(
 	const useDescriptor = process.platform === "linux"
 	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	let parentStatId = ""
 	try {
 		// Pin the root first. Containment is checked against its realpath.
 		const realRoot = await fs.realpath(expectedRoot)
@@ -93,7 +94,10 @@ async function publishSkillFile(
 			throw new Error(`Skills root is not a directory: ${expectedRoot}`)
 		}
 		const parentReal = await fs.realpath(parentDir)
-		if (!isUnderAny(parentReal, [realRoot])) {
+		// Normalize separators. Win32 paths use backslash on every host.
+		const normRoot = realRoot.replaceAll("\\", "/")
+		const normParent = parentReal.replaceAll("\\", "/")
+		if (!(normParent === normRoot || normParent.startsWith(normRoot + "/"))) {
 			throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
 		}
 		dirHandle = await fs.open(parentDir, pinFlags())
@@ -102,6 +106,7 @@ async function publishSkillFile(
 			throw new Error(`Skill parent is not a directory: ${parentDir}`)
 		}
 		const parentId = `${parentStat.dev}:${parentStat.ino}`
+		parentStatId = parentId
 		// A zero identity cannot pin. Fail closed instead of comparing 0:0.
 		if (parentStat.dev === 0 && parentStat.ino === 0) {
 			throw new Error(`Cannot pin the skill directory identity: ${parentDir}`)
@@ -143,11 +148,18 @@ async function publishSkillFile(
 			}
 		}
 	} catch (error) {
-		// Remove the staged sidecar through the pinned handle. The parent
-		// path may be gone or swapped, so the unlink never uses the path.
+		// Remove the staged sidecar. On Linux the unlink goes through the
+		// pinned handle, so a swapped path cannot redirect it. On other
+		// platforms unlink by lexical path only when the parent still
+		// names the pinned directory.
 		try {
-			if (dirHandle) {
+			if (dirHandle && useDescriptor) {
 				await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
+			} else if (dirHandle) {
+				const current = await fs.stat(parentDir).catch(() => undefined)
+				if (current && `${current.dev}:${current.ino}` === `${parentStatId}`) {
+					await fs.unlink(path.join(parentDir, stagedName))
+				}
 			}
 		} catch {
 			// Best effort: the staged file may never have been created.
