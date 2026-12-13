@@ -1417,7 +1417,7 @@ describe("ChatTextArea", () => {
 	describe("blank suggestion copy crash (issue #1226)", () => {
 		const getSendButton = (container: HTMLElement) => {
 			const buttons = container.querySelectorAll("button")
-			return Array.from(buttons).find((button) => button.querySelector(".lucide-arrow-up") !== null)
+			return Array.from(buttons).find((button) => button.querySelector(".lucide-arrow-right") !== null)
 		}
 
 		it("renders without crashing and treats an undefined inputValue as empty", () => {

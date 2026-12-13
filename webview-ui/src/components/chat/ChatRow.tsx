@@ -150,6 +150,53 @@ function getLinkedChildTaskId(
 	return isAssignedToAnotherAsk ? undefined : childTaskId
 }
 
+interface CompactReadFileRowProps {
+	path?: string
+	content?: string
+	reason?: string
+	startLine?: number
+	verb: string
+}
+
+const CompactReadFileRow = ({ path, content, reason, startLine, verb }: CompactReadFileRowProps) => {
+	const { fileName, dirPath, fileIconUrl } = getFileDisplayInfo(path)
+	const lineSuffix = startLine ? `#L${startLine}` : ""
+	return (
+		<div
+			onClick={() =>
+				vscode.postMessage({
+					type: "openFile",
+					text: content,
+					values: startLine ? { line: startLine } : undefined,
+				})
+			}
+			className="group flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
+			<span className="shrink-0">{verb}</span>
+			{fileIconUrl ? (
+				<img src={fileIconUrl} alt="" className="size-3.5 shrink-0" />
+			) : (
+				<FileCode2 className="size-3.5 shrink-0 opacity-75" />
+			)}
+			<PathTooltip content={formatPathTooltip(path, reason)}>
+				<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+					<span className="shrink-0 font-medium text-vscode-foreground/90">
+						{fileName || formatPathTooltip(path, reason)}
+						{lineSuffix && (
+							<span className="ml-1 font-normal text-vscode-descriptionForeground">{lineSuffix}</span>
+						)}
+					</span>
+					{dirPath && (
+						<span className="min-w-0 truncate text-[11px] text-vscode-descriptionForeground/70">
+							{dirPath}
+						</span>
+					)}
+				</div>
+			</PathTooltip>
+			<ChevronRight className="ml-auto size-3.5 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
+		</div>
+	)
+}
+
 interface CompactExpandableToolRowProps {
 	icon: React.ReactNode
 	label: React.ReactNode
@@ -247,7 +294,7 @@ const ChatRow = memo(
 
 		// we cannot return null as virtuoso does not support it, so we use a separate visibleMessages array to filter out messages that should not be rendered
 		return (
-			<div ref={rowRef} className="px-[15px] py-[10px] pr-[6px]">
+			<div ref={rowRef} className="px-[15px] py-[10px]">
 				<ChatRowContent {...props} />
 			</div>
 		)
@@ -668,6 +715,22 @@ export const ChatRowContent = ({
 				const isBatchRequest = message.type === "ask" && tool.batchFiles && Array.isArray(tool.batchFiles)
 
 				if (isBatchRequest) {
+					if (message.isAnswered === true) {
+						return (
+							<div className="flex flex-col gap-0.5">
+								{(tool.batchFiles || []).map((file, index) => (
+									<CompactReadFileRow
+										key={`${file.path}-${index}-${message.ts}`}
+										path={file.path}
+										content={file.content}
+										reason={file.lineSnippet}
+										verb={t("chat:fileOperations.didRead")}
+									/>
+								))}
+							</div>
+						)
+					}
+
 					return (
 						<>
 							<div style={headerStyle}>
@@ -688,39 +751,23 @@ export const ChatRowContent = ({
 				}
 
 				// Regular single file read request
-				if (message.type === "say") {
-					const { fileName, fileIconUrl } = getFileDisplayInfo(tool.path)
-					const lineSuffix = tool.startLine ? `#L${tool.startLine}` : ""
+				if (message.type === "say" || message.isAnswered === true) {
 					return (
-						<div
-							onClick={() =>
-								vscode.postMessage({
-									type: "openFile",
-									text: tool.content,
-									values: tool.startLine ? { line: tool.startLine } : undefined,
-								})
-							}
-							className="group flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
-							<span className="shrink-0">{t("chat:fileOperations.didRead")}</span>
-							{fileIconUrl ? (
-								<img src={fileIconUrl} alt="" className="size-3.5 shrink-0" />
-							) : (
-								<FileCode2 className="size-3.5 shrink-0 opacity-75" />
-							)}
-							<PathTooltip content={formatPathTooltip(tool.path, tool.reason)}>
-								<span className="min-w-0 truncate font-medium text-vscode-foreground/90">
-									{fileName || formatPathTooltip(tool.path, tool.reason)}
-									{lineSuffix && (
-										<span className="ml-1 font-normal text-vscode-descriptionForeground">
-											{lineSuffix}
-										</span>
-									)}
-								</span>
-							</PathTooltip>
-							<ChevronRight className="ml-auto size-3.5 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
-						</div>
+						<CompactReadFileRow
+							path={tool.path}
+							content={tool.content}
+							reason={tool.reason}
+							startLine={tool.startLine}
+							verb={t("chat:fileOperations.didRead")}
+						/>
 					)
 				}
+
+				const {
+					fileName: askFileName,
+					dirPath: askDirPath,
+					fileIconUrl: askFileIconUrl,
+				} = getFileDisplayInfo(tool.path)
 
 				return (
 					<>
@@ -739,7 +786,7 @@ export const ChatRowContent = ({
 						<div className="pl-6">
 							<ToolUseBlock>
 								<ToolUseBlockHeader
-									className="group"
+									className="group gap-2"
 									onClick={() =>
 										vscode.postMessage({
 											type: "openFile",
@@ -747,13 +794,23 @@ export const ChatRowContent = ({
 											values: tool.startLine ? { line: tool.startLine } : undefined,
 										})
 									}>
-									{tool.path?.startsWith(".") && <span>.</span>}
+									{askFileIconUrl ? (
+										<img src={askFileIconUrl} alt="" className="size-3.5 shrink-0" />
+									) : (
+										<FileCode2 className="size-3.5 shrink-0 opacity-75" />
+									)}
 									<PathTooltip content={formatPathTooltip(tool.path, tool.reason)}>
-										<span className="whitespace-nowrap overflow-hidden text-ellipsis text-left mr-2 rtl">
-											{formatPathTooltip(tool.path, tool.reason)}
-										</span>
+										<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+											<span className="shrink-0 font-medium text-vscode-foreground">
+												{askFileName || formatPathTooltip(tool.path, tool.reason)}
+											</span>
+											{askDirPath && (
+												<span className="min-w-0 truncate text-[11px] text-vscode-descriptionForeground">
+													{askDirPath}
+												</span>
+											)}
+										</div>
 									</PathTooltip>
-									<div style={{ flexGrow: 1 }}></div>
 									<SquareArrowOutUpRight
 										className="w-4 shrink-0 codicon codicon-link-external opacity-0 group-hover:opacity-100 transition-opacity"
 										style={{ fontSize: 13.5, margin: "1px 0" }}
@@ -833,7 +890,7 @@ export const ChatRowContent = ({
 				)
 			}
 			case "listFilesTopLevel":
-				if (message.type === "say") {
+				if (message.type === "say" || message.isAnswered === true) {
 					const label = tool.isOutsideWorkspace
 						? t("chat:directoryOperations.didViewTopLevelOutsideWorkspace")
 						: t("chat:directoryOperations.didViewTopLevel")
@@ -884,7 +941,7 @@ export const ChatRowContent = ({
 					</>
 				)
 			case "listFilesRecursive":
-				if (message.type === "say") {
+				if (message.type === "say" || message.isAnswered === true) {
 					const label = tool.isOutsideWorkspace
 						? t("chat:directoryOperations.didViewRecursiveOutsideWorkspace")
 						: t("chat:directoryOperations.didViewRecursive")
@@ -935,7 +992,7 @@ export const ChatRowContent = ({
 					</>
 				)
 			case "searchFiles":
-				if (message.type === "say") {
+				if (message.type === "say" || message.isAnswered === true) {
 					return (
 						<CompactExpandableToolRow
 							icon={toolIcon("search")}
@@ -1435,7 +1492,7 @@ export const ChatRowContent = ({
 									"overflow-hidden whitespace-pre-wrap",
 									isEditing
 										? "w-full rounded-xl border border-vscode-panel-border bg-vscode-editor-background text-vscode-editor-foreground"
-										: "max-w-[85%] rounded-2xl bg-vscode-foreground/[0.08] px-3.5 py-2 text-vscode-foreground cursor-text",
+										: "max-w-[85%] rounded-xl bg-vscode-foreground/[0.08] px-3 py-1.5 text-vscode-foreground cursor-text",
 								)}>
 								{isEditing ? (
 									<div className="flex flex-col gap-2">
@@ -1470,14 +1527,41 @@ export const ChatRowContent = ({
 									<Thumbnails images={message.images} style={{ marginTop: "8px" }} />
 								)}
 							</div>
-							{/* Timestamp + subtle action bar aligned below the right-aligned bubble */}
+							{/* Timestamp + subtle action bar aligned flush-right below the bubble */}
 							{!isEditing && (
-								<div className="mt-1 flex items-center justify-end gap-2 text-vscode-descriptionForeground">
+								<div className="mt-1.5 flex items-center justify-end gap-2.5 pr-1 text-vscode-descriptionForeground">
+									<div
+										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
+										style={{ visibility: isStreaming ? "hidden" : "visible" }}
+										title={t("chat:queuedMessages.clickToEdit")}
+										onClick={(e) => {
+											e.stopPropagation()
+											handleEditClick()
+										}}>
+										<Edit
+											className="w-3.5 h-3.5 shrink-0"
+											aria-label={t("common:confirmation.editMessage")}
+										/>
+									</div>
+									<div
+										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
+										style={{ visibility: isStreaming ? "hidden" : "visible" }}
+										title={t("common:confirmation.deleteMessage")}
+										onClick={(e) => {
+											e.stopPropagation()
+											vscode.postMessage({ type: "deleteMessage", value: message.ts })
+										}}>
+										<Trash2
+											className="w-3.5 h-3.5 shrink-0"
+											aria-label={t("common:confirmation.deleteMessage")}
+										/>
+									</div>
 									{isShowableTimestamp(message.ts) && (
 										<MessageTimestamp
 											ts={message.ts}
 											timeFormat={timeFormat}
 											dateFormat={dateFormat}
+											className="mr-0.5"
 										/>
 									)}
 									{message.text && (
@@ -1503,32 +1587,6 @@ export const ChatRowContent = ({
 										<Undo2
 											className="w-3.5 h-3.5 shrink-0"
 											aria-label={t("common:confirmation.revertToMessage")}
-										/>
-									</div>
-									<div
-										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
-										style={{ visibility: isStreaming ? "hidden" : "visible" }}
-										title={t("chat:queuedMessages.clickToEdit")}
-										onClick={(e) => {
-											e.stopPropagation()
-											handleEditClick()
-										}}>
-										<Edit
-											className="w-3.5 h-3.5 shrink-0"
-											aria-label={t("common:confirmation.editMessage")}
-										/>
-									</div>
-									<div
-										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
-										style={{ visibility: isStreaming ? "hidden" : "visible" }}
-										title={t("common:confirmation.deleteMessage")}
-										onClick={(e) => {
-											e.stopPropagation()
-											vscode.postMessage({ type: "deleteMessage", value: message.ts })
-										}}>
-										<Trash2
-											className="w-3.5 h-3.5 shrink-0"
-											aria-label={t("common:confirmation.deleteMessage")}
 										/>
 									</div>
 								</div>

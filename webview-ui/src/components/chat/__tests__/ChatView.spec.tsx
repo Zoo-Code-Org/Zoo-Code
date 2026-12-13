@@ -244,6 +244,7 @@ interface ChatTextAreaProps {
 	inputValue?: string
 	setInputValue?: (value: string) => void
 	sendingDisabled?: boolean
+	selectApiConfigDisabled?: boolean
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
@@ -285,6 +286,7 @@ vi.mock("../ChatTextArea", () => {
 						}
 					}}
 					data-sending-disabled={props.sendingDisabled}
+					data-select-api-config-disabled={props.selectApiConfigDisabled}
 				/>
 			</div>
 		)
@@ -1986,5 +1988,36 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		})
 
 		await waitFor(() => expect(queryByText("chat:runCommand.title")).not.toBeInTheDocument())
+	})
+
+	it("keeps model/profile/reasoning selectors enabled while streaming and disables only during manual condense", async () => {
+		const { getByTestId } = renderChatView()
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Working" },
+				{ type: "say", say: "api_req_started", ts: Date.now() - 1000, text: "{}" },
+			],
+		})
+		await waitFor(() => expect(getByTestId("task-header")).toBeInTheDocument())
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+
+		// Task is mid-stream: sendingDisabled is true, but selectApiConfigDisabled remains false
+		await waitFor(() => {
+			expect(input().getAttribute("data-sending-disabled")).toBe("true")
+			expect(input().getAttribute("data-select-api-config-disabled")).toBe("false")
+		})
+
+		// Once task reaches ask/completion_result, manual context condense locks selectors until response
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Working" },
+				{ type: "ask", ask: "completion_result", ts: Date.now() - 500, text: "Done", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+		fireEvent.click(getByTestId("mock-condense"))
+		await waitFor(() => expect(input().getAttribute("data-select-api-config-disabled")).toBe("true"))
 	})
 })

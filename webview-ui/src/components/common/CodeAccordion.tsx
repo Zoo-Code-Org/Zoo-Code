@@ -125,16 +125,20 @@ const CodeAccordion = ({
 					) : isFeedback ? (
 						<div className="flex items-center">
 							<span className={`codicon codicon-${isFeedback ? "feedback" : "codicon-output"} mr-1.5`} />
-							<span className="whitespace-nowrap overflow-hidden text-ellipsis mr-2 rtl">
-								{isFeedback ? t("chat:codeAccordion.userEdits") : t("chat:codeAccordion.consoleLogs")}
+							<span className="whitespace-nowrap overflow-hidden text-ellipsis mr-2 [direction:rtl]">
+								<bdo dir="ltr">
+									{isFeedback
+										? t("chat:codeAccordion.userEdits")
+										: t("chat:codeAccordion.consoleLogs")}
+								</bdo>
 							</span>
 						</div>
 					) : (
 						<>
 							{path?.startsWith(".") && <span>.</span>}
 							<PathTooltip content={formatPathTooltip(path)}>
-								<span className="whitespace-nowrap overflow-hidden text-ellipsis text-left mr-2 rtl">
-									{formatPathTooltip(path)}
+								<span className="whitespace-nowrap overflow-hidden text-ellipsis text-left mr-2 [direction:rtl]">
+									<bdo dir="ltr">{formatPathTooltip(path)}</bdo>
 								</span>
 							</PathTooltip>
 						</>
