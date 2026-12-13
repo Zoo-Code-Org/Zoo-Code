@@ -2,6 +2,8 @@ import path from "node:path"
 
 import { type ProviderSettings, RooCodeEventName } from "@roo-code/types"
 
+import { subagents } from "../../subagents/manager"
+import { attemptCompletionTool } from "../../tools/AttemptCompletionTool"
 import { Task } from "../Task"
 import { ObservationRegistry } from "../observationRegistry"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -90,6 +92,78 @@ describe("Task dispose method", () => {
 		if (task && !skipCleanup) {
 			await task.dispose().catch(() => {})
 		}
+	})
+
+	test.each(["abort", "abort and abandon", "abandon", "dispose", "complete"] as const)(
+		"releases only this task's workers on %s",
+		async (action) => {
+			const other = { taskId: "other" }
+			const worker = (signal: AbortSignal) =>
+				new Promise<string>((resolve) => signal.addEventListener("abort", () => resolve("stopped")))
+			const save = vi.spyOn(task, "persistSubagentResult").mockResolvedValue(undefined)
+			subagents.configure(true, 2)
+			try {
+				subagents.spawn(task, "own", "Own", worker, { type: "ask", ask: "tool", ts: 1 })
+				const otherId = subagents.spawn(other, "other", "Other", worker)
+				expect(subagents.status(task)[0].state).toBe("running")
+				switch (action) {
+					case "abort":
+						task.requestAbort(false)
+						break
+					case "abort and abandon":
+						task.requestAbort(true)
+						break
+					case "abandon":
+						task.requestAbandon()
+						break
+					case "dispose":
+						task.requestDispose()
+						break
+					case "complete": {
+						vi.spyOn(task, "waitForCurrentAssistantMessagePersistence").mockResolvedValue(true)
+						const atCompletion = vi.fn(() => subagents.status(task))
+						task.on(RooCodeEventName.TaskCompleted, atCompletion)
+						await attemptCompletionTool["emitPublicTaskCompleted"](task)
+						expect(atCompletion).toHaveReturnedWith([])
+						break
+					}
+				}
+				expect(subagents.status(task)).toEqual([])
+				expect(save).toHaveBeenCalledWith(
+					expect.objectContaining({
+						subagentResult: expect.objectContaining({ state: "cancelled", parent: task.taskId }),
+					}),
+				)
+				expect(subagents.status(other, [otherId])[0].state).toBe("running")
+			} finally {
+				subagents.release(task)
+				subagents.release(other)
+				await subagents.flushResults(task)
+				save.mockRestore()
+			}
+		},
+	)
+
+	test("waits for the cancellation write during task disposal", async () => {
+		let finish!: () => void
+		const write = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const save = vi.spyOn(task, "persistSubagentResult").mockReturnValue(write)
+		subagents.configure(true, 1)
+		subagents.spawn(task, "own", "Own", async () => "late", { type: "ask", ask: "tool", ts: 1 })
+		const disposed = vi.fn()
+		const disposal = task.dispose().then(disposed)
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 0))
+			expect(save).toHaveBeenCalledOnce()
+			expect(disposed).not.toHaveBeenCalled()
+		} finally {
+			finish()
+			await disposal
+			save.mockRestore()
+		}
+		expect(disposed).toHaveBeenCalledOnce()
 	})
 
 	test("should expose completion of deferred command output cleanup", async () => {
