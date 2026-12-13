@@ -1381,7 +1381,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							apiConfiguration={apiConfiguration}
 							disabled={selectApiConfigDisabled}
 							title={t("chat:reasoningEffortSelector.title")}
-							triggerClassName="min-w-[28px] max-w-[110px] flex-shrink min-[310px]:flex-shrink-0"
+							triggerClassName="size-7 flex-shrink-0"
 						/>
 						<ApiConfigSelector
 							value={currentConfigId}

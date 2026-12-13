@@ -81,6 +81,7 @@ export default defineConfig(({ mode }) => {
 	]
 
 	return {
+		base: "./",
 		plugins,
 		resolve: {
 			tsconfigPaths: true,

@@ -298,7 +298,7 @@ export const stories: Record<string, Story> = {
 			openAiCustomModelInfo: {
 				contextWindow: 128_000,
 				supportsPromptCache: false,
-				supportsReasoningEffort: ["low", "medium", "high"],
+				supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
 				reasoningEffort: "medium",
 			},
 		} satisfies import("@roo-code/types").ProviderSettings

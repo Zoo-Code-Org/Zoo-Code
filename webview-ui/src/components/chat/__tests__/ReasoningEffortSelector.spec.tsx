@@ -79,19 +79,20 @@ describe("ReasoningEffortSelector", () => {
 		expect(container).toBeEmptyDOMElement()
 	})
 
-	test("shows the active effort on the trigger, resolving the model default", () => {
+	test("shows the active effort icon on the trigger, resolving the model default", () => {
 		renderSelector({})
 
-		expect(screen.getByTestId("reasoning-effort-selector-trigger")).toHaveTextContent(
-			"settings:providers.reasoningEffort.medium",
+		expect(screen.getByTestId("reasoning-effort-selector-trigger")).toHaveAccessibleName(
+			"Reasoning effort: Meerkat (settings:providers.reasoningEffort.medium)",
 		)
+		expect(screen.getByTestId("reasoning-effort-icon-medium")).toHaveClass("size-5")
 	})
 
 	test("shows Off when reasoning is disabled by the profile", () => {
 		renderSelector({ enableReasoningEffort: false, reasoningEffort: "high" })
 
-		expect(screen.getByTestId("reasoning-effort-selector-trigger")).toHaveTextContent(
-			"chat:reasoningEffortSelector.off",
+		expect(screen.getByTestId("reasoning-effort-selector-trigger")).toHaveAccessibleName(
+			"Reasoning effort: chat:reasoningEffortSelector.off",
 		)
 	})
 
@@ -121,7 +122,7 @@ describe("ReasoningEffortSelector", () => {
 		renderSelector({ reasoningEffort: "low", reasoningEffortOverride: "high" })
 
 		const trigger = screen.getByTestId("reasoning-effort-selector-trigger")
-		expect(trigger).toHaveTextContent("settings:providers.reasoningEffort.high")
+		expect(trigger).toHaveAccessibleName("Reasoning effort: Hawk (settings:providers.reasoningEffort.high)")
 		expect(screen.getByTestId("reasoning-effort-override-indicator")).toBeInTheDocument()
 
 		fireEvent.click(trigger)
@@ -134,7 +135,7 @@ describe("ReasoningEffortSelector", () => {
 		{
 			label: "a supported concrete override on a disabled profile",
 			configuration: { enableReasoningEffort: false, reasoningEffort: "low", reasoningEffortOverride: "high" },
-			triggerLabel: "settings:providers.reasoningEffort.high",
+			triggerLabel: "Reasoning effort: Hawk (settings:providers.reasoningEffort.high)",
 			selectedItem: "reasoning-effort-item-high",
 			overrideActive: true,
 		},
@@ -145,7 +146,7 @@ describe("ReasoningEffortSelector", () => {
 				reasoningEffort: "medium",
 				reasoningEffortOverride: "disable",
 			},
-			triggerLabel: "chat:reasoningEffortSelector.off",
+			triggerLabel: "Reasoning effort: chat:reasoningEffortSelector.off",
 			selectedItem: "reasoning-effort-item-disable",
 			overrideActive: true,
 			supportedEfforts: ["disable", "medium"] as const,
@@ -153,7 +154,7 @@ describe("ReasoningEffortSelector", () => {
 		{
 			label: "an unsupported override",
 			configuration: { enableReasoningEffort: false, reasoningEffort: "low", reasoningEffortOverride: "xhigh" },
-			triggerLabel: "chat:reasoningEffortSelector.off",
+			triggerLabel: "Reasoning effort: chat:reasoningEffortSelector.off",
 			selectedItem: "reasoning-effort-item-default",
 			overrideActive: false,
 		},
@@ -177,7 +178,7 @@ describe("ReasoningEffortSelector", () => {
 			renderSelector(configuration)
 
 			const trigger = screen.getByTestId("reasoning-effort-selector-trigger")
-			expect(trigger).toHaveTextContent(triggerLabel)
+			expect(trigger).toHaveAccessibleName(triggerLabel)
 			const indicator = screen.queryByTestId("reasoning-effort-override-indicator")
 			if (overrideActive) expect(indicator).toBeInTheDocument()
 			else expect(indicator).not.toBeInTheDocument()
@@ -213,6 +214,17 @@ describe("ReasoningEffortSelector", () => {
 		})
 	})
 
+	test("keeps native button semantics for keyboard interaction", () => {
+		renderSelector({})
+		const trigger = screen.getByTestId("reasoning-effort-selector-trigger")
+		fireEvent.click(trigger)
+		const defaultButton = screen.getByTestId("reasoning-effort-item-default")
+		expect(defaultButton).toHaveRole("button")
+		expect(defaultButton).not.toHaveAttribute("role", "menuitemradio")
+		expect(defaultButton).not.toHaveAttribute("aria-checked")
+		expect(defaultButton.parentElement).not.toHaveAttribute("role", "menu")
+	})
+
 	test("labels the disable entry as Off when the model supports it", () => {
 		selectedModel.value = {
 			provider: providerIdentifiers.openai,
@@ -234,11 +246,48 @@ describe("ReasoningEffortSelector", () => {
 		)
 	})
 
+	test("keeps none and minimal distinct while mapping all supplied animal levels", () => {
+		selectedModel.value = {
+			provider: providerIdentifiers.openai,
+			id: "test-model",
+			info: {
+				...capableInfo,
+				supportsReasoningEffort: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+			},
+		}
+
+		renderSelector({ reasoningEffortOverride: "minimal" })
+		fireEvent.click(screen.getByTestId("reasoning-effort-selector-trigger"))
+
+		expect(screen.getByTestId("reasoning-effort-item-none")).toHaveTextContent(
+			"settings:providers.reasoningEffort.none",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-minimal")).toHaveTextContent(
+			"settings:providers.reasoningEffort.minimal",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-low")).toHaveTextContent(
+			"Lemming (settings:providers.reasoningEffort.low)",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-medium")).toHaveTextContent(
+			"Meerkat (settings:providers.reasoningEffort.medium)",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-high")).toHaveTextContent(
+			"Hawk (settings:providers.reasoningEffort.high)",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-xhigh")).toHaveTextContent(
+			"Elephant (settings:providers.reasoningEffort.xhigh)",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-max")).toHaveTextContent(
+			"Mandrill (settings:providers.reasoningEffort.max)",
+		)
+		expect(screen.getByTestId("reasoning-effort-item-minimal")).toHaveAttribute("aria-current", "true")
+	})
+
 	test("ignores an override the active model does not support", () => {
 		renderSelector({ reasoningEffort: "low", reasoningEffortOverride: "xhigh" })
 
 		const trigger = screen.getByTestId("reasoning-effort-selector-trigger")
-		expect(trigger).toHaveTextContent("settings:providers.reasoningEffort.low")
+		expect(trigger).toHaveAccessibleName("Reasoning effort: Lemming (settings:providers.reasoningEffort.low)")
 		expect(screen.queryByTestId("reasoning-effort-override-indicator")).not.toBeInTheDocument()
 
 		fireEvent.click(trigger)
