@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { ZodError } from "zod"
 import { onTestFinished } from "vitest"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -212,6 +214,62 @@ describe("subagent tool dispatch", () => {
 		expect(
 			await dispatchSubagent(task, "wait_agent", { ids: [id], mode: "any", timeout_ms: 1000 }, "wait", policy),
 		).toMatchObject({ timedOut: false, agents: [{ id, state: "cancelled" }] })
+	})
+
+	it.each(["abort", "abandoned"] as const)("blocks a start after the task sets %s", async (flag) => {
+		const { task, start, budget } = setup()
+		Object.assign(task, { [flag]: true })
+		await expect(start()).rejects.toThrow("Subagents are unavailable.")
+		expect(subagents.status(task)).toEqual([])
+		expect(build).not.toHaveBeenCalled()
+		expect(budget.reserveAgentRequest).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ field: "message", input: { message: "a".repeat(16001) } },
+		{ field: "title", input: { message: "Review", title: "b".repeat(121) } },
+	])("rejects an oversized $field before starting a worker", async ({ input }) => {
+		const { task, policy } = setup()
+		await expect(dispatchSubagent(task, "spawn_agent", input, "call", policy)).rejects.toBeInstanceOf(ZodError)
+		expect(build).not.toHaveBeenCalled()
+		expect(subagents.status(task)).toEqual([])
+	})
+
+	it("accepts the maximum message and title lengths", async () => {
+		const { task, policy, createMessage, approval } = setup()
+		createMessage.mockReturnValueOnce(asyncStreamFrom([{ type: "text", text: "done" }]))
+		const input = { message: "a".repeat(16000), title: "b".repeat(120) }
+		const run = await dispatchSubagent(task, "spawn_agent", input, "call", policy, approval)
+		if (!("id" in run)) throw new Error("Missing run ID")
+		expect(run.title).toBe(input.title)
+		await expect(dispatchSubagent(task, "wait_agent", { ids: [run.id] }, "wait", policy)).resolves.toMatchObject({
+			agents: [{ state: "succeeded" }],
+		})
+	})
+
+	it.each(["get_agent_status", "wait_agent"] as const)("limits %s to eight run IDs", async (name) => {
+		const { task, policy } = setup()
+		subagents.configure(true, 2)
+		const ids = Array.from({ length: 9 }, (_, i) => subagents.spawn(task, String(i), "review", async () => "done"))
+		const accepted = await dispatchSubagent(task, name, { ids: ids.slice(0, 8) }, "ok", policy)
+		expect("agents" in accepted ? accepted.agents : accepted).toHaveLength(8)
+		await expect(dispatchSubagent(task, name, { ids }, "too-many", policy)).rejects.toBeInstanceOf(ZodError)
+	})
+
+	it.each([0, 120001])("rejects a wait timeout of %i ms before ID lookup", async (timeout_ms) => {
+		const { task, policy } = setup()
+		await expect(
+			dispatchSubagent(task, "wait_agent", { ids: [randomUUID()], timeout_ms }, "wait", policy),
+		).rejects.toBeInstanceOf(ZodError)
+	})
+
+	it.each([1, 120000])("accepts the wait boundary of %i ms", async (timeout_ms) => {
+		const { task, policy } = setup()
+		subagents.configure(true, 1)
+		const id = subagents.spawn(task, "call", "review", async () => "done")
+		await expect(
+			dispatchSubagent(task, "wait_agent", { ids: [id], timeout_ms }, "wait", policy),
+		).resolves.toMatchObject({ timedOut: false, agents: [{ state: "succeeded" }] })
 	})
 
 	it("rejects disabled and malformed requests before constructing a provider", async () => {
