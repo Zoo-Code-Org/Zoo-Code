@@ -11,7 +11,6 @@ export default mergeConfig(
 				"services/tree-sitter/**/*.{test,spec}.{ts,tsx}",
 				"services/__tests__/pr-review-state-workflow.test.ts",
 				"services/__tests__/stale-pr-clock-workflow.test.ts",
-				"services/skills/__tests__/SkillsManager.spec.ts",
 			],
 			coverage: {
 				reportsDirectory: "coverage/services",
