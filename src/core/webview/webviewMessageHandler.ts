@@ -4307,6 +4307,29 @@ export const webviewMessageHandler = async (
 			await PendingChangesManager.getInstance().rejectAll()
 			break
 		}
+		case "subagentWorktreeAction": {
+			const currentTask = provider.getCurrentTask()
+			const subagentId = message.subagentId?.trim()
+			const action = message.subagentWorktreeAction
+			if (!currentTask || !subagentId || (action !== "merge" && action !== "discard")) {
+				break
+			}
+			const { mergeSubagentWorktree, discardSubagentWorktree } = await import("../subagents/SubagentManager")
+			const result =
+				action === "merge"
+					? await mergeSubagentWorktree({ parentTaskId: currentTask.taskId, subagentId })
+					: await discardSubagentWorktree({ parentTaskId: currentTask.taskId, subagentId })
+			if (result.ok) {
+				await currentTask.updateSubagentWorktreeResolution(
+					subagentId,
+					action === "merge" ? "merged" : "discarded",
+				)
+				vscode.window.showInformationMessage(result.message)
+			} else {
+				vscode.window.showErrorMessage(result.message)
+			}
+			break
+		}
 		case "createRule": {
 			await handleCreateRule(provider, getCurrentCwd(), message)
 			break

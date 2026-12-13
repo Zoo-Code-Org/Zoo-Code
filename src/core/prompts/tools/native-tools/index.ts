@@ -6,21 +6,34 @@ import askFollowupQuestion from "./ask_followup_question"
 import attemptCompletion from "./attempt_completion"
 import browserAction from "./browser_action"
 import codebaseSearch from "./codebase_search"
+import codeNavigation from "./code_navigation"
 import editTool from "./edit"
 import executeCommand from "./execute_command"
+import fetchUrl from "./fetch_url"
 import generateImage from "./generate_image"
+import getDiagnostics from "./get_diagnostics"
 import listFiles from "./list_files"
+import manageSubagentWorktree from "./manage_subagent_worktree"
 import mcpLoadTool from "./mcp_load"
+import memorySave from "./memory_save"
+import messageSubagent from "./message_subagent"
 import newTask from "./new_task"
+import presentPlan from "./present_plan"
+import readBackgroundOutput from "./read_background_output"
 import readCommandOutput from "./read_command_output"
+import renderWidget from "./render_widget"
+import runSubagents from "./run_subagents"
 import { createReadFileTool, type ReadFileToolOptions } from "./read_file"
 import runSlashCommand from "./run_slash_command"
 import skill from "./skill"
 import searchReplace from "./search_replace"
 import edit_file from "./edit_file"
 import searchFiles from "./search_files"
+import startBackgroundCommand from "./start_background_command"
+import stopBackgroundCommand from "./stop_background_command"
 import switchMode from "./switch_mode"
 import updateTodoList from "./update_todo_list"
+import webSearch from "./web_search"
 import writeToFile from "./write_to_file"
 
 export { getMcpServerTools } from "./mcp_server"
@@ -58,10 +71,20 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		attemptCompletion,
 		browserAction,
 		codebaseSearch,
+		codeNavigation,
 		executeCommand,
+		fetchUrl,
 		generateImage,
+		getDiagnostics,
 		listFiles,
+		manageSubagentWorktree,
+		memorySave,
+		messageSubagent,
 		newTask,
+		presentPlan,
+		readBackgroundOutput,
+		renderWidget,
+		runSubagents,
 		readCommandOutput,
 		createReadFileTool(readFileOptions),
 		runSlashCommand,
@@ -70,8 +93,11 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		edit_file,
 		editTool,
 		searchFiles,
+		startBackgroundCommand,
+		stopBackgroundCommand,
 		switchMode,
 		updateTodoList,
+		webSearch,
 		writeToFile,
 		...(mcpLoad ? [mcpLoadTool] : []),
 	] satisfies OpenAI.Chat.ChatCompletionTool[]

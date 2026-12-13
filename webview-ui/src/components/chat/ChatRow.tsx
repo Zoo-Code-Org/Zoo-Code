@@ -18,6 +18,17 @@ import { COMMAND_OUTPUT_STRING } from "@roo/combineCommandSequences"
 import { safeJsonParse } from "@roo/core"
 
 import { useExtensionState } from "@src/context/ExtensionStateContext"
+import { ChatRowStaticContext } from "@src/context/ChatRowStaticContext"
+
+function useChatRowStaticState() {
+	const staticContext = React.useContext(ChatRowStaticContext)
+	if (staticContext !== undefined) {
+		return staticContext
+	}
+	// Fallback for unit tests that mock useExtensionState without mounting ExtensionStateContextProvider.
+	// eslint-disable-next-line react-hooks/rules-of-hooks
+	return useExtensionState()
+}
 import { findMatchingResourceOrTemplate } from "@src/utils/mcp"
 import { vscode } from "@src/utils/vscode"
 import { formatPathTooltip } from "@src/utils/formatPathTooltip"
@@ -69,7 +80,6 @@ import {
 	PocketKnife,
 	FolderTree,
 	SquareTerminal,
-	MessageCircle,
 	Repeat2,
 	Split,
 	ArrowRight,
@@ -81,6 +91,7 @@ import { PathTooltip } from "../ui/PathTooltip"
 import { OpenMarkdownPreviewButton } from "./OpenMarkdownPreviewButton"
 import { SeeNewChangesButtons } from "./SeeNewChangesButtons"
 import { BrowserActionToolBlock } from "./BrowserActionToolBlock"
+import { ExtraToolBlock, EXTRA_TOOL_KINDS } from "./ExtraToolBlock"
 
 // Helper function to get previous todos before a specific message
 function getPreviousTodos(messages: ClineMessage[], currentMessageTs: number): any[] {
@@ -290,7 +301,7 @@ const ChatRow = memo(
 			observer.observe(el)
 
 			return () => observer.disconnect()
-		}, [isLast, onHeightChange, message])
+		}, [isLast, onHeightChange, message.ts])
 
 		// we cannot return null as virtuoso does not support it, so we use a separate visibleMessages array to filter out messages that should not be rendered
 		return (
@@ -304,6 +315,121 @@ const ChatRow = memo(
 )
 
 export default ChatRow
+
+const TodoListToolRow = memo(({ messageTs, todos }: { messageTs: number; todos: any[] }) => {
+	const { clineMessages } = useExtensionState()
+	const previousTodos = useMemo(() => getPreviousTodos(clineMessages, messageTs), [clineMessages, messageTs])
+	return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
+})
+
+const NewTaskToolRow = memo(({ message, tool }: { message: ClineMessage; tool: ClineSayTool }) => {
+	const { t } = useAppTranslation()
+	const { clineMessages, currentTaskItem } = useExtensionState()
+	const childTaskId = getLinkedChildTaskId(message, clineMessages, currentTaskItem?.childIds ?? [])
+	const currentMessageIndex = clineMessages.findIndex((msg) => msg.ts === message.ts)
+	const nextMessage = currentMessageIndex >= 0 ? clineMessages[currentMessageIndex + 1] : undefined
+	const isFollowedBySubtaskResult = nextMessage?.type === "say" && nextMessage?.say === "subtask_result"
+
+	return (
+		<div className="rounded-xl border border-vscode-panel-border/75 bg-vscode-foreground/[0.02] px-3 py-2.5">
+			<div className="flex items-center gap-2 mb-1.5 text-[13px] font-medium text-vscode-foreground">
+				<Split className="size-4 shrink-0 opacity-80" />
+				<span>
+					<Trans
+						t={t}
+						i18nKey="chat:subtasks.wantsToCreate"
+						components={{ code: <code>{tool.mode}</code> }}
+						values={{ mode: tool.mode }}
+					/>
+				</span>
+			</div>
+			<div className="text-xs text-vscode-descriptionForeground">
+				<MarkdownBlock markdown={tool.content} />
+				{childTaskId && !isFollowedBySubtaskResult && (
+					<button
+						className="cursor-pointer flex gap-1 items-center mt-2 text-xs text-vscode-textLink-foreground hover:underline font-normal"
+						onClick={() => vscode.postMessage({ type: "showTaskWithId", text: childTaskId })}>
+						{t("chat:subtasks.goToSubtask")}
+						<ArrowRight className="size-3" />
+					</button>
+				)}
+			</div>
+		</div>
+	)
+})
+
+const SubtaskResultRow = memo(({ message }: { message: ClineMessage }) => {
+	const { t } = useAppTranslation()
+	const { clineMessages, currentTaskItem } = useExtensionState()
+	const completedChildTaskId = getLinkedChildTaskId(
+		message,
+		clineMessages,
+		currentTaskItem?.childIds ?? [],
+		currentTaskItem?.completedByChildId,
+	)
+	return (
+		<div className="rounded-xl border border-vscode-panel-border/75 bg-vscode-foreground/[0.02] px-3 py-2.5">
+			<div className="flex items-center gap-1.5 mb-1.5 text-[13px] font-medium text-vscode-foreground">
+				<span>{t("chat:subtasks.resultContent")}</span>
+				<Check className="size-3.5 text-vscode-charts-green" />
+			</div>
+			<div className="text-xs text-vscode-descriptionForeground">
+				<MarkdownBlock markdown={message.text} />
+			</div>
+			{completedChildTaskId && (
+				<button
+					className="cursor-pointer flex gap-1 items-center mt-2 text-xs text-vscode-textLink-foreground hover:underline font-normal"
+					onClick={() => vscode.postMessage({ type: "showTaskWithId", text: completedChildTaskId })}>
+					{t("chat:subtasks.goToSubtask")}
+					<ArrowRight className="size-3" />
+				</button>
+			)}
+		</div>
+	)
+})
+
+const UserFeedbackEditArea = memo(
+	({
+		editedContent,
+		setEditedContent,
+		placeholderText,
+		editImages,
+		setEditImages,
+		onSend,
+		onSelectImages,
+		onCancel,
+	}: {
+		editedContent: string
+		setEditedContent: React.Dispatch<React.SetStateAction<string>>
+		placeholderText: string
+		editImages: string[]
+		setEditImages: React.Dispatch<React.SetStateAction<string[]>>
+		onSend: () => void
+		onSelectImages: () => void
+		onCancel: () => void
+	}) => {
+		const { apiConfiguration } = useChatRowStaticState()
+		const { info: model } = useSelectedModel(apiConfiguration)
+		return (
+			<div className="flex flex-col gap-2">
+				<ChatTextArea
+					inputValue={editedContent}
+					setInputValue={setEditedContent}
+					sendingDisabled={false}
+					selectApiConfigDisabled={true}
+					placeholderText={placeholderText}
+					selectedImages={editImages}
+					setSelectedImages={setEditImages}
+					onSend={onSend}
+					onSelectImages={onSelectImages}
+					shouldDisableImages={!model?.supportsImages}
+					isEditMode={true}
+					onCancel={onCancel}
+				/>
+			</div>
+		)
+	},
+)
 
 export const ChatRowContent = ({
 	message,
@@ -322,18 +448,8 @@ export const ChatRowContent = ({
 }: ChatRowContentProps) => {
 	const { t } = useAppTranslation()
 
-	const {
-		mcpServers,
-		alwaysAllowMcp,
-		currentCheckpoint,
-		apiConfiguration,
-		clineMessages,
-		currentTaskItem,
-		enableCheckpoints,
-		timeFormat,
-		dateFormat,
-	} = useExtensionState()
-	const { info: model } = useSelectedModel(apiConfiguration)
+	const { mcpServers, alwaysAllowMcp, currentCheckpoint, enableCheckpoints, timeFormat, dateFormat } =
+		useChatRowStaticState()
 	const [isEditing, setIsEditing] = useState(false)
 	const [editedContent, setEditedContent] = useState("")
 	const [editImages, setEditImages] = useState<string[]>([])
@@ -607,6 +723,52 @@ export const ChatRowContent = ({
 				}
 
 				// Regular single file diff
+				if (message.isAnswered === true) {
+					const { fileName, dirPath, fileIconUrl } = getFileDisplayInfo(tool.path)
+					return (
+						<CompactExpandableToolRow
+							icon={
+								fileIconUrl ? (
+									<img src={fileIconUrl} alt="" className="size-3.5 shrink-0" />
+								) : (
+									toolIcon("diff")
+								)
+							}
+							label={
+								<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+									<span className="shrink-0 font-medium text-vscode-foreground/90">
+										{fileName || formatPathTooltip(tool.path)}
+									</span>
+									{dirPath && (
+										<span className="min-w-0 truncate text-[11px] text-vscode-descriptionForeground/70">
+											{dirPath}
+										</span>
+									)}
+									{tool.diffStats && (tool.diffStats.added > 0 || tool.diffStats.removed > 0) && (
+										<span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] font-medium tabular-nums">
+											<span className="text-vscode-charts-green">+{tool.diffStats.added}</span>
+											<span className="text-vscode-charts-red">-{tool.diffStats.removed}</span>
+										</span>
+									)}
+								</div>
+							}
+							isExpanded={isExpanded}
+							onToggle={handleToggleExpand}
+							accordionProps={{
+								path: tool.path,
+								code: unifiedDiff ?? tool.content ?? tool.diff ?? "",
+								language: "diff",
+								progressStatus: message.progressStatus,
+								isLoading: message.partial,
+								isExpanded,
+								onToggleExpand: handleToggleExpand,
+								onJumpToFile: onJumpToCreatedFile,
+								diffStats: tool.diffStats,
+							}}
+						/>
+					)
+				}
+
 				return (
 					<>
 						<div style={headerStyle}>
@@ -681,9 +843,14 @@ export const ChatRowContent = ({
 				)
 			case "codebaseSearch": {
 				return (
-					<div style={headerStyle}>
+					<div
+						className={cn(
+							message.isAnswered === true
+								? "flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground"
+								: "flex items-center gap-2.5 mb-2.5 font-bold",
+						)}>
 						{toolIcon("search")}
-						<span style={{ fontWeight: "bold" }}>
+						<span className="min-w-0 truncate">
 							{tool.path ? (
 								<Trans
 									t={t}
@@ -705,10 +872,7 @@ export const ChatRowContent = ({
 			}
 			case "updateTodoList" as any: {
 				const todos = (tool as any).todos || []
-				// Get previous todos from the latest todos in the task context
-				const previousTodos = getPreviousTodos(clineMessages, message.ts)
-
-				return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
+				return <TodoListToolRow messageTs={message.ts} todos={todos} />
 			}
 			case "readFile":
 				// Check if this is a batch file permission request
@@ -831,14 +995,7 @@ export const ChatRowContent = ({
 							</span>
 						</div>
 						<div
-							style={{
-								marginTop: "4px",
-								backgroundColor: "var(--vscode-editor-background)",
-								border: "1px solid var(--vscode-editorGroup-border)",
-								borderRadius: "4px",
-								overflow: "hidden",
-								cursor: "pointer",
-							}}
+							className="mt-1 rounded-xl border border-vscode-panel-border/75 bg-vscode-foreground/[0.02] overflow-hidden cursor-pointer"
 							onClick={handleToggleExpand}>
 							<ToolUseBlockHeader
 								className="group"
@@ -1058,90 +1215,57 @@ export const ChatRowContent = ({
 				)
 			case "switchMode":
 				return (
-					<>
-						<div style={headerStyle}>
-							<PocketKnife className="w-4 shrink-0" />
-							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask" ? (
-									<>
-										{tool.reason ? (
-											<Trans
-												t={t}
-												i18nKey="chat:modes.wantsToSwitchWithReason"
-												components={{ code: <code className="font-medium">{tool.mode}</code> }}
-												values={{ mode: tool.mode, reason: tool.reason }}
-											/>
-										) : (
-											<Trans
-												t={t}
-												i18nKey="chat:modes.wantsToSwitch"
-												components={{ code: <code className="font-medium">{tool.mode}</code> }}
-												values={{ mode: tool.mode }}
-											/>
-										)}
-									</>
-								) : (
-									<>
-										{tool.reason ? (
-											<Trans
-												t={t}
-												i18nKey="chat:modes.didSwitchWithReason"
-												components={{ code: <code className="font-medium">{tool.mode}</code> }}
-												values={{ mode: tool.mode, reason: tool.reason }}
-											/>
-										) : (
-											<Trans
-												t={t}
-												i18nKey="chat:modes.didSwitch"
-												components={{ code: <code className="font-medium">{tool.mode}</code> }}
-												values={{ mode: tool.mode }}
-											/>
-										)}
-									</>
-								)}
-							</span>
-						</div>
-					</>
+					<div
+						className={cn(
+							"flex items-center gap-2",
+							message.type === "say" || message.isAnswered === true
+								? "rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground"
+								: "mb-2.5 font-bold",
+						)}>
+						<PocketKnife className="size-4 shrink-0 opacity-80" />
+						<span className="min-w-0">
+							{message.type === "ask" ? (
+								<>
+									{tool.reason ? (
+										<Trans
+											t={t}
+											i18nKey="chat:modes.wantsToSwitchWithReason"
+											components={{ code: <code className="font-medium">{tool.mode}</code> }}
+											values={{ mode: tool.mode, reason: tool.reason }}
+										/>
+									) : (
+										<Trans
+											t={t}
+											i18nKey="chat:modes.wantsToSwitch"
+											components={{ code: <code className="font-medium">{tool.mode}</code> }}
+											values={{ mode: tool.mode }}
+										/>
+									)}
+								</>
+							) : (
+								<>
+									{tool.reason ? (
+										<Trans
+											t={t}
+											i18nKey="chat:modes.didSwitchWithReason"
+											components={{ code: <code className="font-medium">{tool.mode}</code> }}
+											values={{ mode: tool.mode, reason: tool.reason }}
+										/>
+									) : (
+										<Trans
+											t={t}
+											i18nKey="chat:modes.didSwitch"
+											components={{ code: <code className="font-medium">{tool.mode}</code> }}
+											values={{ mode: tool.mode }}
+										/>
+									)}
+								</>
+							)}
+						</span>
+					</div>
 				)
 			case "newTask":
-				const childTaskId = getLinkedChildTaskId(message, clineMessages, currentTaskItem?.childIds ?? [])
-
-				// Check if the next message is a subtask_result - if so, don't show the button
-				// since the result is displayed right after this message
-				const currentMessageIndex = clineMessages.findIndex((msg) => msg.ts === message.ts)
-				const nextMessage = currentMessageIndex >= 0 ? clineMessages[currentMessageIndex + 1] : undefined
-				const isFollowedBySubtaskResult = nextMessage?.type === "say" && nextMessage?.say === "subtask_result"
-
-				return (
-					<>
-						<div style={headerStyle}>
-							<Split className="size-4" />
-							<span style={{ fontWeight: "bold" }}>
-								<Trans
-									t={t}
-									i18nKey="chat:subtasks.wantsToCreate"
-									components={{ code: <code>{tool.mode}</code> }}
-									values={{ mode: tool.mode }}
-								/>
-							</span>
-						</div>
-						<div className="border-l border-muted-foreground/80 ml-2 pl-4 pb-1">
-							<MarkdownBlock markdown={tool.content} />
-							<div>
-								{childTaskId && !isFollowedBySubtaskResult && (
-									<button
-										className="cursor-pointer flex gap-1 items-center mt-2 text-vscode-descriptionForeground hover:text-vscode-descriptionForeground hover:underline font-normal"
-										onClick={() =>
-											vscode.postMessage({ type: "showTaskWithId", text: childTaskId })
-										}>
-										{t("chat:subtasks.goToSubtask")}
-										<ArrowRight className="size-3" />
-									</button>
-								)}
-							</div>
-						</div>
-					</>
-				)
+				return <NewTaskToolRow message={message} tool={tool} />
 			case "finishTask":
 				return (
 					<>
@@ -1167,14 +1291,7 @@ export const ChatRowContent = ({
 							</span>
 						</div>
 						<div
-							style={{
-								marginTop: "4px",
-								backgroundColor: "var(--vscode-editor-background)",
-								border: "1px solid var(--vscode-editorGroup-border)",
-								borderRadius: "4px",
-								overflow: "hidden",
-								cursor: "pointer",
-							}}
+							className="mt-1 rounded-xl border border-vscode-panel-border/75 bg-vscode-foreground/[0.02] overflow-hidden cursor-pointer"
 							onClick={handleToggleExpand}>
 							<ToolUseBlockHeader
 								className="group"
@@ -1273,7 +1390,30 @@ export const ChatRowContent = ({
 						t={t}
 					/>
 				)
+			case "runSubagents":
+			case "presentPlan":
+			case "fetchUrl":
+			case "webSearch":
+			case "getDiagnostics":
+			case "codeNavigation":
+			case "messageSubagent":
+			case "manageSubagentWorktree":
+			case "memorySave":
+			case "readBackgroundOutput":
+			case "stopBackgroundCommand":
+				return (
+					<ExtraToolBlock tool={tool} isAsk={message.type === "ask"} isPartial={Boolean(message.partial)} />
+				)
 			default:
+				if (EXTRA_TOOL_KINDS.has(tool.tool)) {
+					return (
+						<ExtraToolBlock
+							tool={tool}
+							isAsk={message.type === "ask"}
+							isPartial={Boolean(message.partial)}
+						/>
+					)
+				}
 				return null
 		}
 	}
@@ -1290,33 +1430,8 @@ export const ChatRowContent = ({
 							showCopyButton={true}
 						/>
 					)
-				case "subtask_result": {
-					const completedChildTaskId = getLinkedChildTaskId(
-						message,
-						clineMessages,
-						currentTaskItem?.childIds ?? [],
-						currentTaskItem?.completedByChildId,
-					)
-					return (
-						<div className="border-l border-muted-foreground/80 ml-2 pl-4 pt-2 pb-1 -mt-5">
-							<div style={headerStyle}>
-								<span style={{ fontWeight: "bold" }}>{t("chat:subtasks.resultContent")}</span>
-								<Check className="size-3" />
-							</div>
-							<MarkdownBlock markdown={message.text} />
-							{completedChildTaskId && (
-								<button
-									className="cursor-pointer flex gap-1 items-center mt-2 text-vscode-descriptionForeground hover:text-vscode-descriptionForeground hover:underline font-normal"
-									onClick={() =>
-										vscode.postMessage({ type: "showTaskWithId", text: completedChildTaskId })
-									}>
-									{t("chat:subtasks.goToSubtask")}
-									<ArrowRight className="size-3" />
-								</button>
-							)}
-						</div>
-					)
-				}
+				case "subtask_result":
+					return <SubtaskResultRow message={message} />
 				case "reasoning":
 					return (
 						<ReasoningBlock
@@ -1458,14 +1573,11 @@ export const ChatRowContent = ({
 					return null // we should never see this message type
 				case "text":
 					return (
-						<div className="group">
-							<div style={headerStyle}>
-								<MessageCircle className="w-4 shrink-0" />
-								<span style={{ fontWeight: "bold" }}>{t("chat:text.rooSaid")}</span>
-								<div style={{ flexGrow: 1 }} />
+						<div className="group relative">
+							<div className="absolute right-0 top-0 z-10 opacity-0 transition-opacity group-hover:opacity-100">
 								<OpenMarkdownPreviewButton markdown={message.text} />
 							</div>
-							<div className="pl-6">
+							<div>
 								<Markdown markdown={message.text} partial={message.partial} />
 								{message.images && message.images.length > 0 && (
 									<div style={{ marginTop: "10px" }}>
@@ -1478,7 +1590,7 @@ export const ChatRowContent = ({
 							{/* When the reply was sent. Held back while it streams, so the line does not appear and
 							    shift as the text grows. */}
 							{!message.partial && isShowableTimestamp(message.ts) && (
-								<div className="ml-6 mt-1">
+								<div className="mt-1">
 									<MessageTimestamp ts={message.ts} timeFormat={timeFormat} dateFormat={dateFormat} />
 								</div>
 							)}
@@ -1495,22 +1607,16 @@ export const ChatRowContent = ({
 										: "max-w-[85%] rounded-xl bg-vscode-foreground/[0.08] px-3 py-1.5 text-vscode-foreground cursor-text",
 								)}>
 								{isEditing ? (
-									<div className="flex flex-col gap-2">
-										<ChatTextArea
-											inputValue={editedContent}
-											setInputValue={setEditedContent}
-											sendingDisabled={false}
-											selectApiConfigDisabled={true}
-											placeholderText={t("chat:editMessage.placeholder")}
-											selectedImages={editImages}
-											setSelectedImages={setEditImages}
-											onSend={handleSaveEdit}
-											onSelectImages={handleSelectImages}
-											shouldDisableImages={!model?.supportsImages}
-											isEditMode={true}
-											onCancel={handleCancelEdit}
-										/>
-									</div>
+									<UserFeedbackEditArea
+										editedContent={editedContent}
+										setEditedContent={setEditedContent}
+										placeholderText={t("chat:editMessage.placeholder")}
+										editImages={editImages}
+										setEditImages={setEditImages}
+										onSend={handleSaveEdit}
+										onSelectImages={handleSelectImages}
+										onCancel={handleCancelEdit}
+									/>
 								) : (
 									<div
 										className="wrap-anywhere rounded-md transition-colors"
@@ -1861,7 +1967,24 @@ export const ChatRowContent = ({
 									t={t}
 								/>
 							)
+						case "runSubagents":
+						case "presentPlan":
+						case "fetchUrl":
+						case "webSearch":
+						case "getDiagnostics":
+						case "codeNavigation":
+						case "messageSubagent":
+						case "manageSubagentWorktree":
+						case "memorySave":
+						case "readBackgroundOutput":
+						case "stopBackgroundCommand":
+							return <ExtraToolBlock tool={sayTool} isAsk={false} isPartial={Boolean(message.partial)} />
 						default:
+							if (EXTRA_TOOL_KINDS.has(sayTool.tool)) {
+								return (
+									<ExtraToolBlock tool={sayTool} isAsk={false} isPartial={Boolean(message.partial)} />
+								)
+							}
 							return null
 					}
 				case "image":

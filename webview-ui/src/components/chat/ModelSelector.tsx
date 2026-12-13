@@ -50,6 +50,11 @@ import { filterModels } from "@/components/settings/utils/organizationFilters"
 
 import { IconButton } from "./IconButton"
 import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipClassName } from "./chatControlStyles"
+import {
+	getModelReasoningSummary,
+	ModelCapabilityIcons,
+	ModelCapabilityTooltipContent,
+} from "@/components/common/ModelCapabilities"
 
 const providerIcons: Partial<Record<ProviderName, React.ElementType<{ className?: string }>>> = {
 	[providerIdentifiers.anthropic]: SiAnthropic,
@@ -208,24 +213,6 @@ function useModelListForProvider(provider: ProviderName | undefined, apiConfigur
 
 		return { isUnsupported: false as const, field, models, isLoading }
 	}, [provider, field, isUnsupported, isStatic, apiConfiguration, allRouterModels, routerModelsData, isLoading])
-}
-
-const reasoningHint = (info?: ModelInfo): string | null => {
-	const supports = info?.supportsReasoningEffort
-
-	if (Array.isArray(supports)) {
-		const levels = supports.filter((level) => level !== "disable")
-		if (levels.length === 0) {
-			return null
-		}
-		return levels.length > 2 ? `${levels[0]}…${levels[levels.length - 1]}` : levels.join("/")
-	}
-
-	if (supports === true || info?.supportsReasoningBinary) {
-		return ""
-	}
-
-	return null
 }
 
 interface ModelSelectorProps {
@@ -475,68 +462,79 @@ export const ModelSelector = ({
 								{filteredModelIds.map((modelId) => {
 									const isSelected = modelId === selectedModelId
 									const modelInfo = filteredModelRecord?.[modelId]
+									const reasoning = getModelReasoningSummary(modelInfo)
+									const parts: string[] = []
+									if (typeof modelInfo?.contextWindow === "number" && modelInfo.contextWindow > 0) {
+										parts.push(
+											`${formatLargeNumber(modelInfo.contextWindow, t)} ${t("chat:modelSelector.contextShort")}`,
+										)
+									}
+									if (typeof modelInfo?.maxTokens === "number" && modelInfo.maxTokens > 0) {
+										parts.push(
+											`${formatLargeNumber(modelInfo.maxTokens, t)} ${t("chat:modelSelector.outputShort")}`,
+										)
+									}
+									if (reasoning.shortHint !== null) {
+										parts.push(reasoning.shortHint || t("chat:modelSelector.reasoningSupported"))
+									}
+
 									return (
-										<button
-											type="button"
+										<StandardTooltip
 											key={modelId}
-											onClick={() => handleSelect(modelId)}
-											aria-current={isSelected ? "true" : undefined}
-											className={cn(
-												"w-full px-3 py-1.5 text-sm text-left cursor-pointer flex items-center gap-2",
-												"bg-transparent border-0 text-vscode-foreground",
-												"focus-visible:outline focus-visible:outline-1 focus-visible:outline-vscode-focusBorder",
-												"hover:bg-vscode-list-hoverBackground",
-												isSelected
-													? "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground"
-													: "",
-											)}
-											data-testid="model-selector-item">
-											<ModelIcon
-												modelId={modelId}
-												displayName={modelInfo?.displayName}
-												provider={provider}
-											/>
-											<div className="flex-1 min-w-0">
-												<div className="flex min-w-0 flex-col gap-0.5 @min-[360px]/model-menu:flex-row @min-[360px]/model-menu:items-baseline @min-[360px]/model-menu:gap-2">
-													<span
-														data-testid="model-selector-name"
-														className="min-w-0 wrap-anywhere">
-														{modelInfo?.displayName ?? modelId}
-													</span>
-													{(() => {
-														const parts: string[] = []
-														if (
-															typeof modelInfo?.contextWindow === "number" &&
-															modelInfo.contextWindow > 0
-														) {
-															parts.push(
-																`${formatLargeNumber(modelInfo.contextWindow, t)} ${t("chat:modelSelector.contextShort")}`,
-															)
-														}
-														if (
-															typeof modelInfo?.maxTokens === "number" &&
-															modelInfo.maxTokens > 0
-														) {
-															parts.push(
-																`${formatLargeNumber(modelInfo.maxTokens, t)} ${t("chat:modelSelector.outputShort")}`,
-															)
-														}
-														const hint = reasoningHint(modelInfo)
-														if (hint !== null) {
-															parts.push(
-																hint || t("chat:modelSelector.reasoningSupported"),
-															)
-														}
-														return parts.length > 0 ? (
-															<span className="min-w-0 wrap-anywhere text-[11px] text-vscode-descriptionForeground opacity-70 @min-[360px]/model-menu:ml-auto @min-[360px]/model-menu:max-w-[50%]">
-																{parts.join(" · ")}
-															</span>
-														) : null
-													})()}
+											side="top"
+											delay={250}
+											maxWidth={280}
+											className={chatTriggerTooltipClassName}
+											content={
+												modelInfo ? (
+													<ModelCapabilityTooltipContent
+														modelId={modelId}
+														modelInfo={modelInfo}
+													/>
+												) : undefined
+											}>
+											<button
+												type="button"
+												onClick={() => handleSelect(modelId)}
+												aria-current={isSelected ? "true" : undefined}
+												className={cn(
+													"w-full px-3 py-2 text-sm text-left cursor-pointer flex items-center gap-2.5",
+													"bg-transparent border-0 text-vscode-foreground",
+													"focus-visible:outline focus-visible:outline-1 focus-visible:outline-vscode-focusBorder",
+													"hover:bg-vscode-list-hoverBackground",
+													isSelected
+														? "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground"
+														: "",
+												)}
+												data-testid="model-selector-item">
+												<ModelIcon
+													modelId={modelId}
+													displayName={modelInfo?.displayName}
+													provider={provider}
+												/>
+												<div className="flex-1 min-w-0 flex flex-col gap-0.5">
+													<div className="flex items-center justify-between gap-2 min-w-0">
+														<span
+															data-testid="model-selector-name"
+															className="min-w-0 truncate">
+															{modelInfo?.displayName ?? modelId}
+														</span>
+														<ModelCapabilityIcons modelInfo={modelInfo} />
+													</div>
+													{parts.length > 0 && (
+														<div className="min-w-0 truncate text-[11px] leading-tight text-vscode-descriptionForeground opacity-75">
+															{parts.join(" · ")}
+														</div>
+													)}
 												</div>
-											</div>
-											{isSelected && <Check className="ml-auto size-4 shrink-0 p-0.5" />}
-										</button>
+												<Check
+													className={cn(
+														"size-4 shrink-0 p-0.5",
+														isSelected ? "opacity-100" : "opacity-0",
+													)}
+												/>
+											</button>
+										</StandardTooltip>
 									)
 								})}
 							</div>

@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from "@/utils/test-utils"
 import { friendliModels, providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 
 import { ModelSelector } from "../ModelSelector"
+import { ModelCapabilityTooltipContent } from "@/components/common/ModelCapabilities"
 
 vi.mock("@/utils/vscode", () => ({
 	vscode: {
@@ -527,5 +528,80 @@ describe("ModelSelector", () => {
 		fireEvent.click(unsupportedTrigger)
 
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "switchTab", tab: "settings" })
+	})
+
+	describe("model capability indicators and hover tooltip content", () => {
+		test("renders inline capability badges for vision, reasoning, cache, and disabled tools", () => {
+			routerModelsResult.value = {
+				data: {
+					[providerIdentifiers.commandCode]: {
+						"full-model": {
+							contextWindow: 1_000_000,
+							maxTokens: 32_768,
+							supportsImages: true,
+							supportsPromptCache: true,
+							supportsReasoningEffort: ["disable", "low", "high"],
+							supportsToolCalling: true,
+						},
+						"no-tools-model": {
+							contextWindow: 64_000,
+							supportsImages: false,
+							supportsPromptCache: false,
+							supportsToolCalling: false,
+						},
+					},
+				},
+				isLoading: false,
+			}
+
+			render(
+				<ModelSelector
+					apiConfiguration={{
+						apiProvider: providerIdentifiers.commandCode,
+						commandCodeModelId: "full-model",
+					}}
+					title="Select model"
+				/>,
+			)
+
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+			const items = screen.getAllByTestId("model-selector-item")
+			expect(items).toHaveLength(2)
+
+			const fullItem = items[0]
+			expect(fullItem.querySelector('[data-testid="model-cap-images"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-reasoning"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-cache"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-no-tools"]')).not.toBeInTheDocument()
+
+			const noToolsItem = items[1]
+			expect(noToolsItem.querySelector('[data-testid="model-cap-images"]')).not.toBeInTheDocument()
+			expect(noToolsItem.querySelector('[data-testid="model-cap-no-tools"]')).toBeInTheDocument()
+		})
+
+		test("renders detailed capability summary for hover tooltip", () => {
+			render(
+				<ModelCapabilityTooltipContent
+					modelId="deepseek/deepseek-v4.1-flash"
+					modelInfo={{
+						displayName: "DeepSeek V4.1 Flash",
+						contextWindow: 1_000_000,
+						maxTokens: 32_768,
+						supportsImages: false,
+						supportsPromptCache: false,
+						supportsReasoningEffort: ["disable", "low", "high", "max"],
+						supportsToolCalling: true,
+					}}
+				/>,
+			)
+
+			const tooltip = screen.getByTestId("model-capability-tooltip")
+			expect(tooltip).toHaveTextContent("DeepSeek V4.1 Flash")
+			expect(tooltip).toHaveTextContent("deepseek/deepseek-v4.1-flash")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.imagesNotSupported")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.reasoningSupported (low, high, max)")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.cacheNotSupported")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.toolsSupported")
+		})
 	})
 })

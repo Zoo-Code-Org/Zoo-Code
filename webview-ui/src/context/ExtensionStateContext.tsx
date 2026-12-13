@@ -31,6 +31,7 @@ import {
 } from "@roo-code/types"
 
 import { findLastIndex } from "@roo/array"
+import { ChatRowStaticContext, type ChatRowStaticContextType } from "./ChatRowStaticContext"
 
 import { checkExistKey } from "@roo/checkExistApiConfig"
 import { Mode, defaultModeSlug, defaultPrompts } from "@roo/modes"
@@ -334,6 +335,11 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	maxDiagnosticMessages: 50,
 	openRouterImageApiKey: "",
 	openRouterImageGenerationSelectedModel: "",
+	webSearchProvider: "duckduckgo",
+	webSearchApiKey: "",
+	subagentApiConfigName: "",
+	autoMemoryEnabled: true,
+	lifecycleHooksJson: "",
 	includeCurrentTime: true,
 	includeCurrentCost: true,
 	lockApiConfigAcrossModes: false,
@@ -878,7 +884,57 @@ export const ExtensionStateContextProvider: React.FC<{
 		],
 	)
 
-	return <ExtensionStateContext.Provider value={contextValue}>{children}</ExtensionStateContext.Provider>
+	const chatRowStaticValue = useMemo<ChatRowStaticContextType>(
+		() => ({
+			mcpServers,
+			alwaysAllowMcp: state.alwaysAllowMcp,
+			currentCheckpoint,
+			apiConfiguration: state.apiConfiguration,
+			currentTaskItem: state.currentTaskItem,
+			enableCheckpoints: state.enableCheckpoints,
+			timeFormat: state.timeFormat ?? "auto",
+			dateFormat: state.dateFormat ?? "auto",
+		}),
+		[
+			mcpServers,
+			state.alwaysAllowMcp,
+			currentCheckpoint,
+			state.apiConfiguration,
+			state.currentTaskItem,
+			state.enableCheckpoints,
+			state.timeFormat,
+			state.dateFormat,
+		],
+	)
+
+	return (
+		<ExtensionStateContext.Provider value={contextValue}>
+			<ChatRowStaticContext.Provider value={chatRowStaticValue}>{children}</ChatRowStaticContext.Provider>
+		</ExtensionStateContext.Provider>
+	)
+}
+
+export const useChatRowStaticState = () => {
+	const staticContext = React.useContext(ChatRowStaticContext)
+	if (staticContext !== undefined) {
+		return staticContext
+	}
+	// Fallback when partial test mocks provide only useExtensionState without rendering ExtensionStateContextProvider.
+	// eslint-disable-next-line react-hooks/rules-of-hooks
+	const fullContext = React.useContext(ExtensionStateContext)
+	if (fullContext !== undefined) {
+		return {
+			mcpServers: fullContext.mcpServers,
+			alwaysAllowMcp: fullContext.alwaysAllowMcp,
+			currentCheckpoint: fullContext.currentCheckpoint,
+			apiConfiguration: fullContext.apiConfiguration,
+			currentTaskItem: fullContext.currentTaskItem,
+			enableCheckpoints: fullContext.enableCheckpoints,
+			timeFormat: fullContext.timeFormat ?? "auto",
+			dateFormat: fullContext.dateFormat ?? "auto",
+		}
+	}
+	throw new Error("useChatRowStaticState must be used within an ExtensionStateContextProvider")
 }
 
 export const useExtensionState = () => {

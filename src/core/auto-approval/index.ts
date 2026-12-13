@@ -557,12 +557,67 @@ export async function checkAutoApproval({
 			return state.alwaysAllowModeSwitch === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
-		if (tool?.tool === "browserAction") {
+		if (tool?.tool === "browserAction" || tool?.tool === "fetchUrl" || tool?.tool === "webSearch") {
 			return state.alwaysAllowBrowser === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "presentPlan") {
+			return { decision: "ask" }
+		}
+
+		if (tool?.tool === "renderWidget") {
+			return { decision: "approve" }
+		}
+
+		if (tool?.tool === "getDiagnostics" || tool?.tool === "codeNavigation") {
+			const isOutside = !!tool.isOutsideWorkspace
+			const allowed =
+				state.alwaysAllowReadOnly === true && (!isOutside || state.alwaysAllowReadOnlyOutsideWorkspace === true)
+			return allowed ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "readBackgroundOutput") {
+			return state.alwaysAllowReadOnly === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "stopBackgroundCommand") {
+			return state.alwaysAllowExecute === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "memorySave") {
+			return state.alwaysAllowWrite === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (["newTask", "finishTask"].includes(tool?.tool)) {
 			return state.alwaysAllowSubtasks === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "runSubagents") {
+			if (state.alwaysAllowSubtasks !== true) {
+				return { decision: "ask" }
+			}
+			const hasWriteAgent = Array.isArray(tool.subagents) && tool.subagents.some((s) => s.access === "write")
+			if (hasWriteAgent && state.alwaysAllowWrite !== true) {
+				return { decision: "ask" }
+			}
+			return { decision: "approve" }
+		}
+
+		if (tool?.tool === "messageSubagent") {
+			if (state.alwaysAllowSubtasks !== true) {
+				return { decision: "ask" }
+			}
+			const isWriteSubagent = Array.isArray(tool.subagents) && tool.subagents.some((s) => s.access === "write")
+			if (isWriteSubagent && state.alwaysAllowWrite !== true) {
+				return { decision: "ask" }
+			}
+			return { decision: "approve" }
+		}
+
+		if (tool?.tool === "manageSubagentWorktree") {
+			return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+				? { decision: "approve" }
+				: { decision: "ask" }
 		}
 
 		const targets = fileTargets === undefined ? undefined : validFileTargets(tool, fileTargets)

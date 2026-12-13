@@ -1502,6 +1502,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								setImageGenerationProvider={setImageGenerationProvider}
 								setOpenRouterImageApiKey={setOpenRouterImageApiKey}
 								setImageGenerationSelectedModel={setImageGenerationSelectedModel}
+								webSearchProvider={cachedState.webSearchProvider}
+								webSearchApiKey={cachedState.webSearchApiKey}
+								subagentApiConfigName={cachedState.subagentApiConfigName}
+								autoMemoryEnabled={cachedState.autoMemoryEnabled}
+								lifecycleHooksJson={cachedState.lifecycleHooksJson}
+								listApiConfigMeta={listApiConfigMeta}
+								setCachedStateField={setCachedStateField}
 							/>
 						)}
 

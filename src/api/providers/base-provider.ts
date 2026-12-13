@@ -119,7 +119,12 @@ export abstract class BaseProvider implements ApiHandler {
 					// Handle nullable types by removing null
 					if (Array.isArray(normalizedProp.type) && normalizedProp.type.includes("null")) {
 						const nonNullTypes = normalizedProp.type.filter((t: string) => t !== "null")
-						normalizedProp.type = nonNullTypes.length === 1 ? nonNullTypes[0] : nonNullTypes
+						if (nonNullTypes.length > 0) {
+							normalizedProp.type = nonNullTypes.length === 1 ? nonNullTypes[0] : nonNullTypes
+							if (Array.isArray(normalizedProp.enum)) {
+								normalizedProp.enum = normalizedProp.enum.filter((v: unknown) => v !== null)
+							}
+						}
 					}
 
 					// Recursively process nested objects

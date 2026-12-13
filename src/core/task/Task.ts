@@ -419,7 +419,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private taskApiConfigReady: Promise<void>
 
 	providerRef: WeakRef<ClineProvider>
-	private readonly globalStoragePath: string
+	public readonly globalStoragePath: string
 	// Monotonic cancellation counter. `requestAbort()` and `requestDispose()` advance
 	// this fence, and the guarded-write path compares the value it captured when the
 	// write was queued with the value at publish time, so a queued write cannot publish
@@ -748,6 +748,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Initial status for the task's history item (set at creation time to avoid race conditions)
 	private readonly initialStatus?: "active" | "delegated" | "completed" | "interrupted"
 	private pendingAction?: PendingTaskAction
+
+	// Active background subagent abort controllers (cascaded on abort or dispose)
+	private readonly activeSubagentAbortControllers = new Set<AbortController>()
 
 	// MessageManager for high-level message operations (lazy initialized)
 	private _messageManager?: MessageManager
@@ -1882,6 +1885,48 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.emit(RooCodeEventName.Message, { action: "updated", message })
 	}
 
+	public async updateSubagentWorktreeResolution(
+		subagentId: string,
+		resolution: "merged" | "discarded",
+	): Promise<void> {
+		let updated = false
+		for (let i = this.clineMessages.length - 1; i >= 0; i--) {
+			const msg = this.clineMessages[i]
+			if ((msg.say !== "tool" && msg.ask !== "tool") || !msg.text) {
+				continue
+			}
+			try {
+				const parsed = JSON.parse(msg.text) as {
+					tool?: string
+					subagents?: Array<{
+						id?: string
+						worktreeResolution?: string
+						worktreePath?: string
+						branch?: string
+					}>
+				}
+				if (parsed.tool !== "runSubagents" || !Array.isArray(parsed.subagents)) {
+					continue
+				}
+				const target = parsed.subagents.find((s) => s.id === subagentId)
+				if (!target) {
+					continue
+				}
+				target.worktreeResolution = resolution
+				target.worktreePath = undefined
+				target.branch = undefined
+				msg.text = JSON.stringify(parsed)
+				await this.updateClineMessage(msg)
+				updated = true
+			} catch {
+				// ignore malformed message text
+			}
+		}
+		if (updated) {
+			await this.saveClineMessages()
+		}
+	}
+
 	/**
 	 * Persist the message array, then refresh the derived metadata / task-history entries.
 	 *
@@ -2644,6 +2689,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Suppress the checkpoint_saved chat row for this particular checkpoint to keep the timeline clean.
 		if (askResponse === "messageResponse") {
 			void this.checkpointSave(false, true)
+			if (text?.trim()) {
+				const cueText = text
+				void this.providerRef
+					.deref()
+					?.getState()
+					.then((memState) => {
+						if (memState?.autoMemoryEnabled !== false && this.globalStoragePath && this.cwd) {
+							void import("../../services/memory/ProjectMemoryService").then(({ ProjectMemoryService }) =>
+								ProjectMemoryService.maybeCaptureUserCue({
+									globalStoragePath: this.globalStoragePath,
+									workspaceCwd: this.cwd,
+									text: cueText,
+								}),
+							)
+						}
+					})
+					.catch(() => {})
+			}
 		}
 
 		// Mark the last follow-up question as answered
@@ -3778,6 +3841,31 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// the resumed run's, and only if it advances monotonically.
 		this.cancellationGeneration++
 		this.driveRunEvent({ tag: "abortRequested", abandoned: isAbandoned })
+		this.abortActiveSubagents()
+	}
+
+	public registerSubagentAbortController(controller: AbortController): void {
+		if (this.abort || this.abandoned) {
+			controller.abort(new Error("Parent task already aborted"))
+			return
+		}
+		this.activeSubagentAbortControllers.add(controller)
+	}
+
+	public unregisterSubagentAbortController(controller: AbortController): void {
+		this.activeSubagentAbortControllers.delete(controller)
+	}
+
+	private abortActiveSubagents(): void {
+		for (const controller of this.activeSubagentAbortControllers) {
+			if (!controller.signal.aborted) {
+				controller.abort(new Error("Parent task stopped"))
+			}
+		}
+		this.activeSubagentAbortControllers.clear()
+		void import("../../services/command/BackgroundCommandManager")
+			.then(({ BackgroundCommandManager }) => BackgroundCommandManager.getInstance().stopAllForTask(this.taskId))
+			.catch(() => {})
 	}
 
 	requestAbandon(): void {
@@ -3916,6 +4004,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.requestDispose()
 
 		// Cancel any in-progress HTTP request
+		this.abortActiveSubagents()
+		void import("../subagents/SubagentManager")
+			.then(({ clearSubagentSessionsForTask }) => clearSubagentSessionsForTask(this.taskId))
+			.catch(() => {})
 		try {
 			this.cancelCurrentRequest()
 		} catch (error) {
@@ -5603,7 +5695,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// the runtime path; prefer the caller's per-request snapshot when threaded.
 			const modelInfo = requestModelInfo ?? (await this.safeEnsureModelFetched())
 
-			return SYSTEM_PROMPT(
+			const memorySection =
+				requestState?.autoMemoryEnabled !== false && this.globalStoragePath && this.cwd
+					? await (async () => {
+							try {
+								const { ProjectMemoryService } =
+									await import("../../services/memory/ProjectMemoryService")
+								return await ProjectMemoryService.formatPromptSection(this.globalStoragePath, this.cwd)
+							} catch {
+								return undefined
+							}
+						})()
+					: undefined
+
+			const systemPrompt = await SYSTEM_PROMPT(
 				provider.context,
 				this.cwd,
 				false,
@@ -5634,6 +5739,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				modelInfo,
 				failures,
 			)
+
+			return memorySection ? `${systemPrompt}\n\n${memorySection}` : systemPrompt
 		})()
 	}
 
@@ -6255,7 +6362,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			)
 		}
 
-		const shouldIncludeTools = allTools.length > 0
+		const shouldIncludeTools = allTools.length > 0 && modelInfo?.supportsToolCalling !== false
 
 		// Create an AbortController to allow cancelling the request mid-stream
 		this.currentRequestAbortController = new AbortController()

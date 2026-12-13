@@ -1,7 +1,6 @@
-import dns from "node:dns/promises"
 import fs from "node:fs"
-import net from "node:net"
 import type * as playwright from "playwright-core"
+import { validateSafeUrl } from "../network/ssrfGuard"
 
 export interface BrowserActionResult {
 	screenshot?: string
@@ -57,8 +56,6 @@ const ALLOWED_NAMED_KEYS = new Set([
 
 const ALLOWED_MODIFIERS = new Set(["Control", "ControlOrMeta", "Meta", "Alt", "Shift"])
 
-const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata", "instance-data"])
-
 const SYSTEM_CHROME_PATHS: Partial<Record<NodeJS.Platform, string[]>> = {
 	linux: [
 		"/usr/bin/google-chrome",
@@ -95,83 +92,8 @@ function findSystemChromePath(): string | undefined {
 	return candidates.find((candidate) => fs.existsSync(candidate))
 }
 
-function isBlockedIpAddress(ip: string): boolean {
-	const lower = ip.toLowerCase()
-	if (lower.startsWith("::ffff:")) {
-		const mapped = lower.slice(7)
-		if (net.isIPv4(mapped)) {
-			return isBlockedIpAddress(mapped)
-		}
-		const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-		if (hexMatch) {
-			const hi = Number.parseInt(hexMatch[1], 16)
-			const lo = Number.parseInt(hexMatch[2], 16)
-			return isBlockedIpAddress(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`)
-		}
-	}
-	if (net.isIPv4(lower)) {
-		const octets = lower.split(".").map(Number)
-		const [a, b] = octets
-		// Block 0.0.0.0/8 and link-local / cloud metadata 169.254.0.0/16. Loopback 127.0.0.0/8 stays allowed for local dev servers.
-		return a === 0 || (a === 169 && b === 254)
-	}
-	if (net.isIPv6(lower)) {
-		// Block unspecified ::, IPv6 link-local fe80::/10, and AWS IPv6 metadata fd00:ec2::254.
-		if (lower === "::" || lower.startsWith("fd00:ec2::254")) {
-			return true
-		}
-		const firstGroup = lower.split(":")[0]
-		if (firstGroup) {
-			const firstHextet = Number.parseInt(firstGroup, 16)
-			if (firstHextet >= 0xfe80 && firstHextet <= 0xfebf) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 export async function validateNavigationUrl(url: string): Promise<URL> {
-	let parsedUrl: URL
-	try {
-		parsedUrl = new URL(url)
-	} catch {
-		throw new Error(`Invalid URL '${url}'. Include protocol, e.g. 'http://localhost:3000'.`)
-	}
-	if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-		throw new Error(`Unsupported URL protocol '${parsedUrl.protocol}'. Only http:// and https:// are allowed.`)
-	}
-
-	const rawHost = parsedUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase()
-	if (!rawHost) {
-		throw new Error(`Invalid URL '${url}': missing hostname.`)
-	}
-	if (BLOCKED_METADATA_HOSTS.has(rawHost)) {
-		throw new Error(`Navigation to cloud metadata host '${rawHost}' is blocked for security.`)
-	}
-
-	if (net.isIP(rawHost)) {
-		if (isBlockedIpAddress(rawHost)) {
-			throw new Error(`Navigation to restricted IP address '${rawHost}' is blocked for security.`)
-		}
-		return parsedUrl
-	}
-
-	if (rawHost !== "localhost") {
-		try {
-			const resolved = await dns.lookup(rawHost, { all: true })
-			if (resolved.some((entry) => isBlockedIpAddress(entry.address))) {
-				throw new Error(`Navigation to '${rawHost}' resolved to a blocked link-local or unspecified address.`)
-			}
-		} catch (error) {
-			if (error instanceof Error && error.message.includes("blocked")) {
-				throw error
-			}
-			// DNS resolution failures are left to Chromium's own navigation error reporting.
-		}
-	}
-
-	return parsedUrl
+	return validateSafeUrl(url, { allowLocalDev: true })
 }
 
 export function validatePressKey(key: string): string {

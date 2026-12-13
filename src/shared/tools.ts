@@ -124,6 +124,21 @@ export const toolParamNames = [
 	// read_file legacy format parameter (backward compatibility)
 	"files",
 	"line_ranges",
+	"subagent_id",
+	"title",
+	"plan",
+	"process_id",
+	"max_chars",
+	"raw",
+	"max_results",
+	"severity",
+	"character",
+	"target_mode",
+	"category",
+	"max_turns",
+	"tasks",
+	"html",
+	"height",
 ] as const
 
 export type ToolParamName = (typeof toolParamNames)[number]
@@ -176,6 +191,71 @@ export type NativeToolArgs = {
 	}
 	run_slash_command: { command: string; args?: string }
 	skill: { skill: string; args?: string }
+	run_subagents: {
+		tasks: Array<{
+			role: string
+			prompt: string
+			mode?: string | null
+			access?: "read_only" | "write" | null
+			workspace?: "worktree" | "inherit" | null
+		}>
+		max_turns?: number | null
+	}
+	message_subagent: {
+		subagent_id: string
+		message: string
+		max_turns?: number | null
+	}
+	manage_subagent_worktree: {
+		subagent_id: string
+		action: "merge" | "discard"
+	}
+	fetch_url: {
+		url: string
+		max_chars?: number | null
+		raw?: boolean | null
+	}
+	web_search: {
+		query: string
+		max_results?: number | null
+	}
+	get_diagnostics: {
+		path?: string | null
+		severity?: "error" | "warning" | "info" | "hint" | null
+	}
+	code_navigation: {
+		action: "definition" | "references" | "symbols" | "hover" | "incoming_calls" | "outgoing_calls"
+		path?: string | null
+		line?: number | null
+		character?: number | null
+		query?: string | null
+	}
+	present_plan: {
+		title: string
+		plan: string
+		target_mode?: string | null
+	}
+	render_widget: {
+		title: string
+		html: string
+		height?: number | null
+	}
+	memory_save: {
+		action: "save" | "delete" | "list"
+		category?: "project_fact" | "architecture" | "convention" | "user_preference" | "command" | null
+		content?: string | null
+	}
+	start_background_command: {
+		command: string
+		cwd?: string | null
+	}
+	read_background_output: {
+		process_id: string
+		offset?: number | null
+	}
+	stop_background_command: {
+		process_id: string
+	}
 	search_files: { path: string; regex: string; file_pattern?: string | null }
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
@@ -242,20 +322,42 @@ export type ToolGroupConfig = {
 // Define available tool groups.
 export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 	read: {
-		tools: ["read_file", "search_files", "list_files", "codebase_search"],
+		tools: [
+			"read_file",
+			"search_files",
+			"list_files",
+			"codebase_search",
+			"get_diagnostics",
+			"code_navigation",
+			"fetch_url",
+			"web_search",
+		],
 	},
 	edit: {
 		tools: ["apply_diff", "write_to_file", "generate_image"],
 		customTools: ["edit", "search_replace", "edit_file", "apply_patch"],
 	},
 	command: {
-		tools: ["execute_command", "read_command_output"],
+		tools: [
+			"execute_command",
+			"read_command_output",
+			"start_background_command",
+			"read_background_output",
+			"stop_background_command",
+		],
 	},
 	mcp: {
 		tools: ["use_mcp_tool", "access_mcp_resource", "mcp_load"],
 	},
 	modes: {
-		tools: ["switch_mode", "new_task"],
+		tools: [
+			"switch_mode",
+			"new_task",
+			"run_subagents",
+			"message_subagent",
+			"manage_subagent_worktree",
+			"present_plan",
+		],
 		alwaysAvailable: true,
 	},
 }
@@ -266,6 +368,16 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"attempt_completion",
 	"switch_mode",
 	"new_task",
+	"run_subagents",
+	"message_subagent",
+	"manage_subagent_worktree",
+	"fetch_url",
+	"web_search",
+	"get_diagnostics",
+	"code_navigation",
+	"present_plan",
+	"render_widget",
+	"memory_save",
 	"update_todo_list",
 	"run_slash_command",
 	"skill",

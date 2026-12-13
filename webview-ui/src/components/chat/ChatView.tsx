@@ -443,6 +443,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 										setSecondaryButtonKey("chat:reject.title")
 									}
 									break
+								case "presentPlan":
+									setPrimaryButtonKey("chat:plan.approve")
+									setSecondaryButtonKey("chat:plan.revise")
+									break
 								default:
 									setPrimaryButtonKey("chat:approve.title")
 									setSecondaryButtonKey("chat:reject.title")
@@ -1653,7 +1657,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					lastModifiedMessage={isLast ? lastModifiedMessage : undefined}
 					isLast={isLast}
 					onHeightChange={handleRowHeightChange}
-					isStreaming={isStreaming}
+					isStreaming={isLast ? isStreaming : false}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
 					onFollowUpUnmount={handleFollowUpUnmount}
@@ -1662,16 +1666,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					editable={
 						messageOrGroup.type === "ask" &&
 						messageOrGroup.ask === "tool" &&
+						enableButtons &&
+						Boolean(primaryButtonText) &&
+						Boolean(messageOrGroup.text?.includes("updateTodoList")) &&
 						(() => {
-							let tool: any = {}
 							try {
-								tool = JSON.parse(messageOrGroup.text || "{}")
-							} catch (_) {
-								if (messageOrGroup.text?.includes("updateTodoList")) {
-									tool = { tool: "updateTodoList" }
-								}
+								const parsed = JSON.parse(messageOrGroup.text || "{}")
+								return parsed.tool === "updateTodoList"
+							} catch {
+								return true
 							}
-							return tool.tool === "updateTodoList" && enableButtons && !!primaryButtonText
 						})()
 					}
 					hasCheckpoint={hasCheckpoint}

@@ -6,6 +6,7 @@ import {
 	commandCodeDefaultModelInfo,
 	COMMAND_CODE_BASE_URL,
 	providerIdentifiers,
+	type ModelInfo,
 	type ModelRecord,
 } from "@roo-code/types"
 
@@ -26,6 +27,72 @@ import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 
 /**
+ * Resolves a valid `reasoning_effort` for the target Command Code model,
+ * clamping unsupported high tiers (e.g. `max` -> `xhigh` -> `high`) or
+ * omitting the parameter when the model does not accept that effort level.
+ */
+function resolveSupportedReasoningEffort(
+	effort: string | undefined,
+	enableReasoningEffort: boolean | undefined,
+	supportsReasoningEffort: ModelInfo["supportsReasoningEffort"],
+): string | undefined {
+	if (!enableReasoningEffort || !supportsReasoningEffort || !effort || effort === "disable" || effort === "none") {
+		return undefined
+	}
+
+	if (!Array.isArray(supportsReasoningEffort)) {
+		return effort
+	}
+
+	const allowed = supportsReasoningEffort.filter((level) => level !== "disable" && level !== "none")
+	if (allowed.includes(effort as (typeof allowed)[number])) {
+		return effort
+	}
+	if (effort === "max" && allowed.includes("xhigh")) {
+		return "xhigh"
+	}
+	if ((effort === "max" || effort === "xhigh") && allowed.includes("high")) {
+		return "high"
+	}
+	return undefined
+}
+
+/**
+ * Adds model and gateway error metadata to Command Code 4xx/5xx API errors
+ * without stripping OpenAI SDK fields (`status`, `code`, `param`, `error`)
+ * required by retry and context-window handlers.
+ */
+function enrichCommandCodeError(error: unknown, modelId: string): unknown {
+	if (!(error instanceof Error)) {
+		return error
+	}
+	const apiErr = error as Error & {
+		status?: number
+		code?: string
+		param?: string
+		type?: string
+		error?: { message?: string; code?: string; param?: string; type?: string }
+	}
+	if (apiErr.status !== 400) {
+		return error
+	}
+	const nestedMsg = apiErr.error?.message
+	const code = apiErr.code ?? apiErr.error?.code
+	const param = apiErr.param ?? apiErr.error?.param
+	const details = [
+		`model=${modelId}`,
+		code ? `code=${code}` : undefined,
+		param ? `param=${param}` : undefined,
+		nestedMsg && !apiErr.message.includes(nestedMsg) ? nestedMsg : undefined,
+	].filter(Boolean)
+
+	if (details.length > 0) {
+		apiErr.message = `${apiErr.message} (${details.join(", ")})`
+	}
+	return apiErr
+}
+
+/**
  * API handler for Command Code's Provider API, an OpenAI-compatible gateway
  * over Command Code's model catalog.
  *
@@ -44,7 +111,7 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 			options,
 			name: providerIdentifiers.commandCode,
 			baseURL: COMMAND_CODE_BASE_URL,
-			apiKey: options.commandCodeApiKey,
+			apiKey: options.commandCodeApiKey?.trim(),
 			modelId: options.commandCodeModelId,
 			defaultModelId: commandCodeDefaultModelId,
 			defaultModelInfo: commandCodeDefaultModelInfo,
@@ -75,6 +142,9 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 			...convertToOpenAiMessages(messages),
 		]
 
+		const tools = info.supportsToolCalling === false ? undefined : this.convertToolsForOpenAI(metadata?.tools)
+		const hasTools = Boolean(tools && tools.length > 0)
+
 		const body: OpenAI.Chat.ChatCompletionCreateParams = {
 			model: modelId,
 			messages: openAiMessages,
@@ -82,25 +152,32 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 			max_tokens: info.maxTokens,
 			stream: true,
 			stream_options: { include_usage: true },
-			tools: this.convertToolsForOpenAI(metadata?.tools),
-			tool_choice: metadata?.tool_choice,
-			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+			...(hasTools
+				? {
+						tools,
+						tool_choice: metadata?.tool_choice,
+						parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+					}
+				: {}),
 		}
 
-		// Only forward an effort the user picked explicitly; an unset/disabled
-		// value sends no reasoning parameter at all.
-		const effort = this.options.reasoningEffort
-		if (
-			this.options.enableReasoningEffort &&
-			info.supportsReasoningEffort &&
-			effort &&
-			effort !== "disable" &&
-			effort !== "none"
-		) {
+		// Only forward an effort the user picked explicitly and the target model accepts;
+		// an unsupported effort would trigger a 400 from the gateway.
+		const effort = resolveSupportedReasoningEffort(
+			this.options.reasoningEffort,
+			this.options.enableReasoningEffort,
+			info.supportsReasoningEffort,
+		)
+		if (effort) {
 			;(body as unknown as Record<string, unknown>).reasoning_effort = effort
 		}
 
-		const completion = await unwrapWithRateLimitHeaders(this.name, this.client.chat.completions.create(body))
+		let completion
+		try {
+			completion = await unwrapWithRateLimitHeaders(this.name, this.client.chat.completions.create(body))
+		} catch (error) {
+			throw enrichCommandCodeError(error, modelId)
+		}
 
 		for await (const chunk of completion) {
 			const delta = chunk.choices[0]?.delta

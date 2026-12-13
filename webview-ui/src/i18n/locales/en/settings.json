@@ -1003,6 +1003,26 @@
 		}
 	},
 	"experimental": {
+		"autoMemory": {
+			"name": "Project auto-memory",
+			"description": "Persist non-sensitive workspace facts, build commands, and conventions across sessions inside VS Code storage."
+		},
+		"webSearch": {
+			"name": "Web search provider",
+			"apiKeyPlaceholder": "Enter Tavily or Brave Search API key",
+			"duckduckgo": "DuckDuckGo (No API Key)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Subagent API profile",
+			"inherit": "Inherit active task profile",
+			"description": "Optional separate provider configuration profile (e.g. a faster/cheaper model) for background subagents."
+		},
+		"lifecycleHooks": {
+			"name": "Lifecycle hooks (JSON)",
+			"description": "Optional shell hooks (afterFileEdit, beforeCommand, afterTaskComplete). Commands must still pass allowlist & DCG checks."
+		},
 		"DIFF_STRATEGY_UNIFIED": {
 			"name": "Use experimental unified diff strategy",
 			"description": "Enable the experimental unified diff strategy. This strategy might reduce the number of retries caused by model errors but may cause unexpected behavior or incorrect edits. Only enable if you understand the risks and are willing to carefully review all changes."

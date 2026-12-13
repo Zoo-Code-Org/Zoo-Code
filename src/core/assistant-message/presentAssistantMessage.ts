@@ -35,6 +35,21 @@ import { askFollowupQuestionTool } from "../tools/AskFollowupQuestionTool"
 import { switchModeTool } from "../tools/SwitchModeTool"
 import { attemptCompletionTool, AttemptCompletionCallbacks } from "../tools/AttemptCompletionTool"
 import { newTaskTool } from "../tools/NewTaskTool"
+import { runSubagentsTool } from "../tools/RunSubagentsTool"
+import { messageSubagentTool } from "../tools/MessageSubagentTool"
+import { manageSubagentWorktreeTool } from "../tools/ManageSubagentWorktreeTool"
+import { fetchUrlTool } from "../tools/FetchUrlTool"
+import { webSearchTool } from "../tools/WebSearchTool"
+import { getDiagnosticsTool } from "../tools/GetDiagnosticsTool"
+import { codeNavigationTool } from "../tools/CodeNavigationTool"
+import { presentPlanTool } from "../tools/PresentPlanTool"
+import { renderWidgetTool } from "../tools/RenderWidgetTool"
+import { memorySaveTool } from "../tools/MemorySaveTool"
+import { startBackgroundCommandTool } from "../tools/StartBackgroundCommandTool"
+import { readBackgroundOutputTool } from "../tools/ReadBackgroundOutputTool"
+import { stopBackgroundCommandTool } from "../tools/StopBackgroundCommandTool"
+import { runLifecycleHooks } from "../../services/hooks/HooksManager"
+import { ProjectMemoryService } from "../../services/memory/ProjectMemoryService"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
@@ -554,6 +569,33 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						const modeName = getModeBySlug(mode, customModes)?.name ?? mode
 						return `[${block.name} in ${modeName} mode: '${message}']`
 					}
+					case "run_subagents": {
+						const count = Array.isArray(block.nativeArgs?.tasks) ? block.nativeArgs.tasks.length : 0
+						return `[${block.name}${count > 0 ? ` (${count} subagent(s))` : ""}]`
+					}
+					case "message_subagent":
+						return `[${block.name} '${block.params.subagent_id}']`
+					case "manage_subagent_worktree":
+						return `[${block.name} (${block.params.action ?? "action"}) '${block.params.subagent_id}']`
+					case "fetch_url":
+						return `[${block.name} '${block.params.url}']`
+					case "web_search":
+						return `[${block.name} '${block.params.query}']`
+					case "get_diagnostics":
+						return `[${block.name}${block.params.path ? ` for '${block.params.path}'` : ""}]`
+					case "code_navigation":
+						return `[${block.name} (${block.params.action ?? "query"})]`
+					case "present_plan":
+						return `[${block.name} '${block.nativeArgs?.title ?? block.params.title ?? ""}']`
+					case "render_widget":
+						return `[${block.name} '${block.nativeArgs?.title ?? block.params.title ?? ""}']`
+					case "memory_save":
+						return `[${block.name} (${block.params.action ?? "save"})]`
+					case "start_background_command":
+						return `[${block.name} '${block.params.command}']`
+					case "read_background_output":
+					case "stop_background_command":
+						return `[${block.name} '${block.params.process_id}']`
 					case "run_slash_command":
 						return `[${block.name} for '${block.params.command}'${block.params.args ? ` with args: ${block.params.args}` : ""}]`
 					case "skill":
@@ -1014,6 +1056,21 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						pushToolResult,
 						toolCallId,
 					})
+					if (!block.partial && !cline.didRejectTool && !cline.didToolFailInCurrentTurn) {
+						const executedCmd = block.nativeArgs?.command ?? block.params.command ?? ""
+						if (executedCmd) {
+							const memProvider = cline.providerRef.deref()
+							void memProvider?.getState().then((memState) => {
+								if (memState?.autoMemoryEnabled !== false && cline.globalStoragePath && cline.cwd) {
+									void ProjectMemoryService.maybeCaptureCommandMemory({
+										globalStoragePath: cline.globalStoragePath,
+										workspaceCwd: cline.cwd,
+										command: executedCmd,
+									})
+								}
+							})
+						}
+					}
 					break
 				case "read_command_output":
 					await readCommandOutputTool.handle(cline, block as ToolUse<"read_command_output">, {
@@ -1072,6 +1129,111 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						toolCallId,
 					})
 					break
+				case "run_subagents":
+					await checkpointSaveAndMark(cline)
+					await runSubagentsTool.handle(cline, block as ToolUse<"run_subagents">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "message_subagent":
+					await messageSubagentTool.handle(cline, block as ToolUse<"message_subagent">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "manage_subagent_worktree":
+					await manageSubagentWorktreeTool.handle(cline, block as ToolUse<"manage_subagent_worktree">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "fetch_url":
+					await fetchUrlTool.handle(cline, block as ToolUse<"fetch_url">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "web_search":
+					await webSearchTool.handle(cline, block as ToolUse<"web_search">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "get_diagnostics":
+					await getDiagnosticsTool.handle(cline, block as ToolUse<"get_diagnostics">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "code_navigation":
+					await codeNavigationTool.handle(cline, block as ToolUse<"code_navigation">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "present_plan":
+					await presentPlanTool.handle(cline, block as ToolUse<"present_plan">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "render_widget":
+					await renderWidgetTool.handle(cline, block as ToolUse<"render_widget">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "memory_save":
+					await memorySaveTool.handle(cline, block as ToolUse<"memory_save">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "start_background_command":
+					await startBackgroundCommandTool.handle(cline, block as ToolUse<"start_background_command">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "read_background_output":
+					await readBackgroundOutputTool.handle(cline, block as ToolUse<"read_background_output">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "stop_background_command":
+					await stopBackgroundCommandTool.handle(cline, block as ToolUse<"stop_background_command">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
 				case "attempt_completion": {
 					const completionCallbacks: AttemptCompletionCallbacks = {
 						askApproval,
@@ -1086,6 +1248,17 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						block as ToolUse<"attempt_completion">,
 						completionCallbacks,
 					)
+					if (!block.partial && !cline.didToolFailInCurrentTurn) {
+						const hookProvider = cline.providerRef.deref()
+						void hookProvider?.getState().then((hookState) =>
+							runLifecycleHooks({
+								event: "afterTaskComplete",
+								cwd: cline.cwd,
+								globalStoragePath: cline.globalStoragePath,
+								state: hookState,
+							}),
+						)
+					}
 					break
 				}
 				case "run_slash_command":
@@ -1198,6 +1371,23 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 	// skip execution since `didRejectTool` and iterate until `contentIndex` is
 	// set to message length and it sets userMessageContentReady to true itself
 	// (instead of preemptively doing it in iterator).
+	if (
+		!block.partial &&
+		!cline.didRejectTool &&
+		!cline.didToolFailInCurrentTurn &&
+		["write_to_file", "apply_diff", "edit", "edit_file", "search_replace", "apply_patch"].includes(block.name)
+	) {
+		const hookProvider = cline.providerRef.deref()
+		void hookProvider?.getState().then((hookState) =>
+			runLifecycleHooks({
+				event: "afterFileEdit",
+				cwd: cline.cwd,
+				globalStoragePath: cline.globalStoragePath,
+				state: hookState,
+			}),
+		)
+	}
+
 	if (!block.partial || cline.didRejectTool || cline.didAlreadyUseTool) {
 		// Block is finished streaming and executing.
 		if (cline.currentStreamingContentIndex === cline.assistantMessageContent.length - 1) {

@@ -289,6 +289,11 @@ export const globalSettingsSchema = z.object({
 	execaShellPath: z.string().optional(),
 
 	diagnosticsEnabled: z.boolean().optional(),
+	webSearchProvider: z.enum(["duckduckgo", "tavily", "brave"]).optional(),
+	webSearchApiKey: z.string().optional(),
+	subagentApiConfigName: z.string().optional(),
+	autoMemoryEnabled: z.boolean().optional(),
+	lifecycleHooksJson: z.string().optional(),
 	autoCloseZooOpenedFiles: z.boolean().optional(),
 	autoCloseZooOpenedFilesAfterUserEdited: z.boolean().optional(),
 	autoCloseZooOpenedNewFiles: z.boolean().optional(),
@@ -434,6 +439,7 @@ export const SECRET_STATE_KEYS = [
 // Global secrets that are part of GlobalSettings (not ProviderSettings)
 export const GLOBAL_SECRET_KEYS = [
 	"openRouterImageApiKey", // For image generation
+	"webSearchApiKey", // For web_search provider API keys (Tavily/Brave)
 ] as const
 
 // Type for the actual secret storage keys
