@@ -206,6 +206,15 @@ export class FileContextTracker {
 		return files
 	}
 
+	// Reports and clears one external-edit flag. apply_diff calls this once per outcome.
+	hasFileChangedExternally(filePath: string): boolean {
+		const changed = this.recentlyModifiedFiles.has(filePath)
+		if (changed) {
+			this.recentlyModifiedFiles.delete(filePath)
+		}
+		return changed
+	}
+
 	/**
 	 * Gets a list of unique file paths that Roo has read during this task.
 	 * Files are sorted by most recently read first, so if there's a character

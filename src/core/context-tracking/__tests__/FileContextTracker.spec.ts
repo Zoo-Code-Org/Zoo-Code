@@ -84,3 +84,26 @@ describe("FileContextTracker.addFileToFileContextTracker", () => {
 		expect(written.files_in_context[1].record_state).toBe("active")
 	})
 })
+
+describe("FileContextTracker.hasFileChangedExternally", () => {
+	let tracker: FileContextTracker
+	const mockProvider = {
+		contextProxy: {
+			globalStorageUri: { fsPath: "/storage" },
+		},
+	} as any
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		tracker = new FileContextTracker(mockProvider, "task-1")
+	})
+
+	it("reports true once per external edit, then clears the flag", () => {
+		// The watcher records the same relative key that apply_diff queries.
+		;(tracker as any).recentlyModifiedFiles.add("src/index.ts")
+
+		expect(tracker.hasFileChangedExternally("src/index.ts")).toBe(true)
+		expect(tracker.hasFileChangedExternally("src/index.ts")).toBe(false)
+		expect(tracker.hasFileChangedExternally("src/other.ts")).toBe(false)
+	})
+})

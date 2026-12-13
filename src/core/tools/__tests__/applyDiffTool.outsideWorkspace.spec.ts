@@ -122,7 +122,10 @@ describe("ApplyDiffTool isOutsideWorkspace", () => {
 				scrollToFirstDiff: vi.fn(),
 				pushToolWriteResult: vi.fn().mockResolvedValue("Changes successfully applied."),
 			},
-			fileContextTracker: { trackFileContext: vi.fn().mockResolvedValue(undefined) },
+			fileContextTracker: {
+				trackFileContext: vi.fn().mockResolvedValue(undefined),
+				hasFileChangedExternally: vi.fn().mockReturnValue(false),
+			},
 			say: vi.fn().mockResolvedValue(undefined),
 			ask: vi.fn().mockResolvedValue(undefined),
 			recordToolError: vi.fn(),

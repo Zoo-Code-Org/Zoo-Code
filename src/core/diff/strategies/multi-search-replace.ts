@@ -7,6 +7,7 @@ import { ToolUse, DiffStrategy, DiffResult } from "../../../shared/tools"
 import { normalizeString } from "../../../utils/text-normalization"
 
 const BUFFER_LINES = 40 // Number of extra context lines to show before and after matches
+const MAX_FUZZY_SCORED_POSITIONS = 20000 // Levenshtein budget per fuzzy scan; anchored scans stay exact.
 // Real malformed markers are short; longer lines skip the hint regex entirely.
 const MAX_MARKER_HINT_LINE_LENGTH = 64
 
@@ -35,11 +36,19 @@ function getSimilarity(original: string, search: string): number {
 /**
  * Performs a "middle-out" search of `lines` (between [startIndex, endIndex]) to find
  * the slice that is most similar to `searchChunk`. Returns the best score, index, and matched text.
+ * Scored positions stop at `maxScoredPositions`. `truncated` reports that the stop cut the scan.
  */
-function fuzzySearch(lines: string[], searchChunk: string, startIndex: number, endIndex: number) {
+function fuzzySearch(
+	lines: string[],
+	searchChunk: string,
+	startIndex: number,
+	endIndex: number,
+	maxScoredPositions: number = MAX_FUZZY_SCORED_POSITIONS,
+) {
 	let bestScore = 0
 	let bestMatchIndex = -1
 	let bestMatchContent = ""
+	let scoredPositions = 0
 	const searchLen = searchChunk.split(/\r?\n/).length
 
 	// Middle-out from the midpoint
@@ -47,10 +56,22 @@ function fuzzySearch(lines: string[], searchChunk: string, startIndex: number, e
 	let leftIndex = midPoint
 	let rightIndex = midPoint + 1
 
+	let truncated = false
 	while (leftIndex >= startIndex || rightIndex <= endIndex - searchLen) {
+		if (scoredPositions >= maxScoredPositions) {
+			truncated = true
+			break
+		}
 		if (leftIndex >= startIndex) {
 			const originalChunk = lines.slice(leftIndex, leftIndex + searchLen).join("\n")
 			const similarity = getSimilarity(originalChunk, searchChunk)
+			scoredPositions++
+			if (searchLen === 1 && originalChunk === searchChunk) {
+				bestScore = similarity
+				bestMatchIndex = leftIndex
+				bestMatchContent = originalChunk
+				break
+			}
 			if (similarity > bestScore) {
 				bestScore = similarity
 				bestMatchIndex = leftIndex
@@ -62,6 +83,13 @@ function fuzzySearch(lines: string[], searchChunk: string, startIndex: number, e
 		if (rightIndex <= endIndex - searchLen) {
 			const originalChunk = lines.slice(rightIndex, rightIndex + searchLen).join("\n")
 			const similarity = getSimilarity(originalChunk, searchChunk)
+			scoredPositions++
+			if (searchLen === 1 && originalChunk === searchChunk) {
+				bestScore = similarity
+				bestMatchIndex = rightIndex
+				bestMatchContent = originalChunk
+				break
+			}
 			if (similarity > bestScore) {
 				bestScore = similarity
 				bestMatchIndex = rightIndex
@@ -71,7 +99,7 @@ function fuzzySearch(lines: string[], searchChunk: string, startIndex: number, e
 		}
 	}
 
-	return { bestScore, bestMatchIndex, bestMatchContent }
+	return { bestScore, bestMatchIndex, bestMatchContent, truncated }
 }
 
 export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
@@ -413,6 +441,8 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 		let resultLines = originalContent.split(/\r?\n/)
 		let delta = 0
 		const diffResults: DiffResult[] = []
+		const warnings: string[] = []
+		let capWarned = false
 		let appliedCount = 0
 		const replacements = matches
 			.map((match) => ({
@@ -503,14 +533,28 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 
 			// If no match found yet, try middle-out search within bounds
 			if (matchIndex === -1) {
+				const scanIsAnchored = startLine !== 0
 				const {
 					bestScore,
 					bestMatchIndex,
 					bestMatchContent: midContent,
-				} = fuzzySearch(resultLines, searchChunk, searchStartIndex, searchEndIndex)
+					truncated,
+				} = fuzzySearch(
+					resultLines,
+					searchChunk,
+					searchStartIndex,
+					searchEndIndex,
+					scanIsAnchored ? Number.POSITIVE_INFINITY : MAX_FUZZY_SCORED_POSITIONS,
+				)
 				matchIndex = bestMatchIndex
 				bestMatchScore = bestScore
 				bestMatchContent = midContent
+				if (truncated && !capWarned) {
+					capWarned = true
+					warnings.push(
+						"Fuzzy search skipped part of the file (window cap). Retry with :start_line: for a full scan.",
+					)
+				}
 			}
 
 			// Try aggressive line number stripping as a fallback if regular matching fails
@@ -527,7 +571,20 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 					bestScore,
 					bestMatchIndex,
 					bestMatchContent: aggContent,
-				} = fuzzySearch(resultLines, aggressiveSearchChunk, searchStartIndex, searchEndIndex)
+					truncated: aggTruncated,
+				} = fuzzySearch(
+					resultLines,
+					aggressiveSearchChunk,
+					searchStartIndex,
+					searchEndIndex,
+					startLine ? Number.POSITIVE_INFINITY : MAX_FUZZY_SCORED_POSITIONS,
+				)
+				if (aggTruncated && !capWarned) {
+					capWarned = true
+					warnings.push(
+						"Fuzzy search skipped part of the file (window cap). Retry with :start_line: for a full scan.",
+					)
+				}
 				if (bestMatchIndex !== -1 && bestScore >= this.fuzzyThreshold) {
 					matchIndex = bestMatchIndex
 					bestMatchScore = bestScore
@@ -628,6 +685,13 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 			const beforeMatch = resultLines.slice(0, matchIndex)
 			const afterMatch = resultLines.slice(matchIndex + searchLines.length)
 			resultLines = [...beforeMatch, ...indentedReplaceLines, ...afterMatch]
+			// Warn once per inexact block so the model can verify a silent fuzzy hit.
+			if (bestMatchScore < 1) {
+				const anchorLine = startLine || matchIndex + 1
+				warnings.push(
+					`Applied at ${Math.floor(bestMatchScore * 100)}% similarity (anchor line ${anchorLine} -> actual line ${matchIndex + 1}). Verify the result with read_file.`,
+				)
+			}
 			delta = delta - matchedLines.length + replaceLines.length
 			appliedCount++
 		}
@@ -636,6 +700,7 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 			return {
 				success: false,
 				failParts: diffResults,
+				warnings,
 			}
 		}
 		return {
@@ -643,6 +708,7 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 			content: finalContent,
 			failParts: diffResults,
 			blockCount: matches.length,
+			warnings,
 		}
 	}
 

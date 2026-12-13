@@ -98,7 +98,10 @@ describe("ApplyDiffTool failure reporting", () => {
 				scrollToFirstDiff: vi.fn(),
 				pushToolWriteResult: vi.fn().mockResolvedValue("Changes successfully applied."),
 			},
-			fileContextTracker: { trackFileContext: vi.fn().mockResolvedValue(undefined) },
+			fileContextTracker: {
+				trackFileContext: vi.fn().mockResolvedValue(undefined),
+				hasFileChangedExternally: vi.fn().mockReturnValue(false),
+			},
 			say: vi.fn().mockResolvedValue(undefined),
 			ask: vi.fn().mockResolvedValue(undefined),
 			recordToolError: vi.fn(),
@@ -516,6 +519,51 @@ describe("ApplyDiffTool failure reporting", () => {
 			expect(output).toContain("Applied 2 of 3")
 			expect(output).toContain("FAILURE-MARKER-1")
 			expect(output).not.toContain("--- Diff block")
+		})
+
+		it("renders fuzzy-match and cap warnings from the strategy result", async () => {
+			const warnings = [
+				"Applied at 94% similarity (anchor line 70 -> actual line 72). Verify the result with read_file.",
+				"Fuzzy search skipped part of the file (window cap). Retry with :start_line: for a full scan.",
+			]
+			const output = await runApplyDiff({ success: true, content: "updated content", failParts: [], warnings }, 2)
+
+			expect(output).toContain(warnings[0])
+			expect(output).toContain(warnings[1])
+		})
+
+		it("renders the cap notice on the failure path too", async () => {
+			const output = await runApplyDiff(
+				{
+					success: false,
+					failParts: makeFailureSet(1),
+					warnings: [
+						"Fuzzy search skipped part of the file (window cap). Retry with :start_line: for a full scan.",
+					],
+				},
+				1,
+			)
+
+			expect(output).toContain("window cap")
+			expect(output).toContain("FAILURE-MARKER-1")
+		})
+
+		it("reports file-changed true when the tracker saw an external edit, and clears it", async () => {
+			;(mockTask.fileContextTracker!.hasFileChangedExternally as ReturnType<typeof vi.fn>).mockReturnValue(true)
+			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)
+
+			expect(output).toContain("file changed since last read: true")
+			expect(mockTask.fileContextTracker!.hasFileChangedExternally).toHaveBeenCalledWith(testFilePath)
+			expect(
+				(mockTask.fileContextTracker!.hasFileChangedExternally as ReturnType<typeof vi.fn>).mock.calls.length,
+			).toBe(1)
+		})
+
+		it("keeps file-changed out of the outcome when the tracker saw no external edit", async () => {
+			;(mockTask.fileContextTracker!.hasFileChangedExternally as ReturnType<typeof vi.fn>).mockReturnValue(false)
+			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)
+
+			expect(output).not.toContain("file changed since last read: true")
 		})
 	})
 })

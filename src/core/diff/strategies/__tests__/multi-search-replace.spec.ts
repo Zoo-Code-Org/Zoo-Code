@@ -1554,6 +1554,92 @@ function sum(a, b) {
 			}
 		})
 
+		it("reports the fuzzy warning for every inexact block and stays silent for exact blocks", async () => {
+			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
+			// Exact block on alpha. Inexact block on beta with an anchor two lines above the real start.
+			const content =
+				"function alpha(x: number) {\n	return x + 1;\n}\n" + "function beta(y: number) {\n	return y * 2;\n}\n"
+			const diff =
+				"<<<<<<< SEARCH\n" +
+				"function alpha(x: number) {\n	return x + 1;\n}\n" +
+				"=======\n" +
+				"function alpha(x: number) {\n	return x + 2;\n}\n" +
+				">>>>>>> REPLACE\n\n" +
+				"<<<<<<< SEARCH\n" +
+				":start_line:2\n" +
+				"-------\n" +
+				"function beta(y: number) {\n	return y * 2\n}\n" +
+				"=======\n" +
+				"function beta(y: number) {\n	return y * 3;\n}\n" +
+				">>>>>>> REPLACE"
+
+			const result = await strategy.applyDiff(content, diff)
+			expect(result.success).toBe(true)
+			if (result.success) {
+				expect(result.warnings).toEqual([
+					expect.stringMatching(
+						/^Applied at \d+% similarity \(anchor line 2 -> actual line 4\)\. Verify the result with read_file\.$/,
+					),
+				])
+				expect(result.content).toContain("return x + 2;")
+				expect(result.content).toContain("return y * 3;")
+			}
+		})
+
+		it("returns no fuzzy warning when every block matches exactly", async () => {
+			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
+			const diff =
+				"<<<<<<< SEARCH\n" +
+				"function calculateTotal(price: number, tax: number) {\n" +
+				"	const subtotal = price;\n" +
+				"	return subtotal + tax;\n" +
+				"}\n" +
+				"=======\n" +
+				"function calculateTotal(price: number, tax: number) {\n" +
+				"	const subtotal = price;\n" +
+				"	return (subtotal + tax) * 1.1;\n" +
+				"}\n" +
+				">>>>>>> REPLACE"
+
+			const result = await strategy.applyDiff(originalContent, diff)
+			expect(result.success).toBe(true)
+			if (result.success) {
+				expect(result.warnings).toEqual([])
+			}
+		})
+
+		it("emits no cap notice for an exact single-line hit", async () => {
+			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
+			const content = "first line\nthe target\nafter line\n"
+			const diff = "<<<<<<< SEARCH\nthe target\n=======\nchanged target\n>>>>>>> REPLACE"
+
+			const result = await strategy.applyDiff(content, diff)
+			expect(result.success).toBe(true)
+			if (result.success) {
+				expect(result.content).toContain("changed target")
+				expect(result.warnings).toEqual([])
+			}
+		})
+
+		it("caps scored positions on a large file without a start line and reports the cap", async () => {
+			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
+			// 25001 lines put the exact target past the 20000-position budget from the midpoint.
+			// The scan stops short, so the block fails and the failure carries the cap notice.
+			const filler = Array.from({ length: 25000 }, (_, i) => `filler line ${i}`).join("\n")
+			const target = "the exact target line content here"
+			const original = `${filler}\n${target}\n`
+			const diff = `<<<<<<< SEARCH\n${target}\n=======\nreplacement-content\n>>>>>>> REPLACE`
+
+			const started = Date.now()
+			const result = await strategy.applyDiff(original, diff)
+			const elapsed = Date.now() - started
+			expect(elapsed).toBeLessThan(5000)
+			expect(result.success).toBe(false)
+			expect(result.warnings).toEqual([
+				"Fuzzy search skipped part of the file (window cap). Retry with :start_line: for a full scan.",
+			])
+		})
+
 		it("should fail with near-miss match when threshold is set to 1.0", async () => {
 			const strategy = new MultiSearchReplaceDiffStrategy(1.0)
 			const diff =
