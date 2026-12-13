@@ -42,7 +42,8 @@
 		"language": "Taal",
 		"about": "Over Zoo Code",
 		"skills": "Skills",
-		"rules": "Regels"
+		"rules": "Regels",
+		"browser": "Browser"
 	},
 	"about": {
 		"bugReport": {
@@ -352,6 +353,10 @@
 		},
 		"maxLimits": {
 			"description": "Automatisch verzoeken indienen tot aan deze limieten voordat om goedkeuring wordt gevraagd om door te gaan."
+		},
+		"browser": {
+			"label": "Browser",
+			"description": "Start, klik, typ, scrol en sluit de browser automatisch zonder goedkeuring te vragen (schakel alleen in op vertrouwde pagina's; onbetrouwbare sites kunnen prompt-injectie proberen)"
 		}
 	},
 	"providers": {
@@ -722,7 +727,9 @@
 			"step2": "2. Authenticeer met je account",
 			"step3": "3. OAuth-referenties worden automatisch opgeslagen",
 			"setupInstructions": "Installatie-instructies"
-		}
+		},
+		"commandCodeApiKey": "Command Code API-sleutel",
+		"getCommandCodeApiKey": "Command Code API-sleutel ophalen"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -963,6 +970,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamisch denkwerk",
 			"description": "Bereidt het set_thinking_effort-gereedschap voor op latere ondersteuning: deze instelling slaat alleen de voorkeur op, het gedrag per verzoek volgt in later werk. (experimenteel)"
+		},
+		"autoMemory": {
+			"name": "Automatisch projectgeheugen",
+			"description": "Bewaar niet-gevoelige werkruimtefeiten, build-opdrachten en conventies tussen sessies in de VS Code-opslag."
+		},
+		"webSearch": {
+			"name": "Webzoekprovider",
+			"apiKeyPlaceholder": "Voer Tavily- of Brave Search-API-sleutel in",
+			"duckduckgo": "DuckDuckGo (Geen API-sleutel)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Subagent-API-profiel",
+			"inherit": "Profiel van actieve taak overnemen",
+			"description": "Optioneel apart providerconfiguratieprofiel (bijv. een sneller/goedkoper model) voor achtergrond-subagents."
+		},
+		"lifecycleHooks": {
+			"name": "Lifecycle-hooks (JSON)",
+			"description": "Optionele shell-hooks (afterFileEdit, beforeCommand, afterTaskComplete). Opdrachten moeten nog steeds door de toestemmingslijst en DCG-controles komen."
 		}
 	},
 	"temperature": {
@@ -1210,6 +1237,30 @@
 			"history": "Takengeschiedenis",
 			"relative": "5 min geleden",
 			"hover": "(bij aanwijzen: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Browserautomatiseringstool (Playwright) inschakelen",
+			"description": "Staat de agent toe pagina's te openen, op elementen te klikken, tekst te typen, schermafbeeldingen te maken en consolelogs te lezen."
+		},
+		"headless": {
+			"label": "Headless-modus",
+			"description": "Voer de browser uit zonder zichtbaar venster. Schakel uit om browseracties in realtime te bekijken."
+		},
+		"useSystemChrome": {
+			"label": "Systeem-Google Chrome / Chromium verkiezen",
+			"description": "Probeer een geïnstalleerd Chrome/Chromium-binaire bestand te starten voordat Playwright Chromium wordt gebruikt."
+		},
+		"viewport": {
+			"label": "Viewport-grootte",
+			"description": "Afmetingen van de browserviewport voor schermafbeeldingen en klikcoördinaten.",
+			"options": {
+				"largeDesktop": "Grote desktop (1280x800)",
+				"wideDesktop": "Brede desktop (1440x900)",
+				"smallDesktop": "Kleine desktop (1024x768)",
+				"compact": "Compact (900x600)"
+			}
 		}
 	}
 }

@@ -23,7 +23,12 @@
 		"header_one": "{{count}} file modificato in questa conversazione",
 		"header_many": "{{count}} file modificati in questa conversazione",
 		"header_other": "{{count}} file modificati in questa conversazione",
-		"lineStatsAriaLabel": "Righe aggiunte: {{added}}, righe rimosse: {{removed}}"
+		"lineStatsAriaLabel": "Righe aggiunte: {{added}}, righe rimosse: {{removed}}",
+		"review": "Rivedi",
+		"acceptAll": "Accetta tutto",
+		"rejectAll": "Rifiuta tutto",
+		"acceptFile": "Accetta le modifiche in questo file",
+		"rejectFile": "Rifiuta le modifiche in questo file"
 	},
 	"tokenProgress": {
 		"availableSpace": "Spazio disponibile: {{amount}} tokens",
@@ -116,7 +121,47 @@
 		"description": "Scegli il modello da usare per questa configurazione API.",
 		"searchPlaceholder": "Cerca modelli...",
 		"unsupportedTooltip": "Il modello di questo provider si configura nelle Impostazioni",
-		"loading": "Caricamento dei modelli..."
+		"loading": "Caricamento dei modelli...",
+		"pinnedProfiles": "Profili fissati",
+		"manageProfiles": "Profili",
+		"pinnedModels": "Modelli fissati",
+		"allModels": "Tutti i modelli",
+		"usage": "Utilizzo",
+		"resetSoon": "Ripristino a breve",
+		"resetInDaysHours": "Si ripristina tra {{days}}g {{hours}}h",
+		"resetInHoursMinutes": "Si ripristina tra {{hours}}h {{minutes}}m",
+		"resetInMinutes": "Si ripristina tra {{minutes}}m",
+		"contextShort": "contesto",
+		"outputShort": "output",
+		"reasoningSupported": "ragionamento",
+		"reasoningNotSupported": "Ragionamento non supportato",
+		"imagesSupported": "Immagini (visione)",
+		"imagesNotSupported": "Immagini non supportate",
+		"cacheSupported": "Cache dei prompt",
+		"cacheNotSupported": "Nessuna cache dei prompt",
+		"toolsSupported": "Chiamata strumenti",
+		"toolsNotSupported": "Strumenti non supportati",
+		"effortTitle": "Livello di ragionamento",
+		"effortDefault": "Predefinito",
+		"effortDefaultShort": "Predef.",
+		"effortShort": {
+			"off": "Off",
+			"minimal": "Min",
+			"low": "Basso",
+			"medium": "Medio",
+			"high": "Alto",
+			"xhigh": "xAlto",
+			"max": "Max"
+		},
+		"effortLevels": {
+			"none": "Nessuno",
+			"minimal": "Minimo",
+			"low": "Basso",
+			"medium": "Medio",
+			"high": "Alto",
+			"xhigh": "Extra alto",
+			"max": "Massimo"
+		}
 	},
 	"lockApiConfigAcrossModes": "Blocca la configurazione API per tutte le modalità in questo workspace",
 	"unlockApiConfigAcrossModes": "La configurazione API è bloccata per tutte le modalità in questo workspace (clicca per sbloccare)",
@@ -136,7 +181,29 @@
 		"settings": "Impostazioni Modalità",
 		"description": "Personalità specializzate che adattano il comportamento di Zoo.",
 		"searchPlaceholder": "Cerca modalità...",
-		"noResults": "Nessun risultato trovato"
+		"noResults": "Nessun risultato trovato",
+		"modes": {
+			"architect": {
+				"name": "Architetto",
+				"description": "Pianifica e progetta prima di implementare"
+			},
+			"code": {
+				"name": "Codice",
+				"description": "Scrivi, modifica e rifattorizza il codice"
+			},
+			"ask": {
+				"name": "Chiedi",
+				"description": "Ottieni risposte e spiegazioni"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "Diagnostica e risolvi i problemi del software"
+			},
+			"orchestrator": {
+				"name": "Orchestratore",
+				"description": "Coordina attività tra più modalità"
+			}
+		}
 	},
 	"errorReadingFile": "Errore nella lettura del file",
 	"noValidImages": "Nessuna immagine valida è stata elaborata",
@@ -297,7 +364,12 @@
 		"triggerLabel_other": "{{count}} approvati automaticamente",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Attivato",
-		"toggleAriaLabel": "Attiva/disattiva approvazione automatica"
+		"toggleAriaLabel": "Attiva/disattiva approvazione automatica",
+		"askForApproval": "Chiedi approvazione",
+		"executeScopeDcg": "Comandi: protezione DCG",
+		"executeScopeAll": "Comandi: tutti (*)",
+		"executeScopeList": "Comandi: lista consentita ({{count}})",
+		"allowAllCommands": "Tutti (*)"
 	},
 	"reasoning": {
 		"thinking": "Sto pensando",
@@ -329,7 +401,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Copia nell'input (o Shift + clic)",
-		"timerPrefix": "Approvazione automatica abilitata. Selezione tra {{seconds}}s…"
+		"timerPrefix": "Approvazione automatica abilitata. Selezione tra {{seconds}}s…",
+		"recommended": "Consigliato",
+		"otherPlaceholder": "Scrivi la tua risposta…",
+		"otherRowPlaceholder": "Altro (scrivi la tua risposta)",
+		"multiSelect": "Selezione multipla",
+		"continue": "Continua",
+		"skip": "Salta",
+		"submit": "Invia",
+		"submitSelected": "Invia ({{count}})",
+		"prevQuestion": "Domanda precedente",
+		"nextQuestion": "Prossima domanda",
+		"collapse": "Comprimi",
+		"expand": "Espandi"
 	},
 	"announcement": {
 		"title": "Rilasciato Zoo Code {{version}}",
@@ -447,7 +531,10 @@
 	},
 	"queuedMessages": {
 		"title": "Messaggi in coda",
-		"clickToEdit": "Clicca per modificare il messaggio"
+		"clickToEdit": "Clicca per modificare il messaggio",
+		"sendNow": "Invia ora",
+		"edit": "Modifica",
+		"delete": "Elimina"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo vuole eseguire un comando slash",
@@ -514,5 +601,91 @@
 		"hiddenLines_one": "{{count}} riga nascosta",
 		"hiddenLines_many": "{{count}} di righe nascoste",
 		"hiddenLines_other": "{{count}} righe nascoste"
+	},
+	"selectProfile": "Seleziona profilo",
+	"projectSelector": {
+		"openFolder": "Apri cartella",
+		"noProject": "Nessun progetto",
+		"currentProject": "Progetto: {{name}}",
+		"selectProject": "Seleziona progetto",
+		"searchPlaceholder": "Cerca progetti..."
+	},
+	"addPhotos": "Aggiungi foto",
+	"mentionFile": "Menziona un file",
+	"composerActions": "Azioni compositore",
+	"composerMenu": {
+		"files": "File",
+		"folder": "Cartella",
+		"mentions": "Menzioni",
+		"actions": "Azioni",
+		"browser": "Browser",
+		"browserOn": "Attivo",
+		"browserOff": "Disattivo"
+	},
+	"browser": {
+		"wantsTo": "Zoo vuole eseguire un'azione del browser ({{action}})",
+		"did": "Zoo ha eseguito un'azione del browser ({{action}})",
+		"actions": {
+			"launch": "apri pagina",
+			"click": "clic",
+			"type": "digita testo",
+			"fill": "compila campo",
+			"press_key": "premi tasto",
+			"wait": "attendi",
+			"hover": "passa il cursore",
+			"scroll_down": "scorri giù",
+			"scroll_up": "scorri su",
+			"close": "chiudi browser"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo vuole eseguire {{count}} subagent",
+		"running": "Subagent ({{completed}}/{{total}})",
+		"completed": "Subagent ({{completed}}/{{total}} completati)",
+		"readOnly": "sola lettura",
+		"writeWorktree": "worktree",
+		"writeShared": "scrittura",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} file",
+		"worktreeBranch": "Branch",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Unisci",
+		"discardWorktree": "Scarta",
+		"worktreeMerged": "Worktree unito nell'area di lavoro principale",
+		"worktreeDiscarded": "Modifiche del worktree scartate"
+	},
+	"plan": {
+		"wantsToPresent": "Piano proposto",
+		"presented": "Piano",
+		"approve": "Approva e implementa",
+		"revise": "Modifica piano"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo vuole recuperare l'URL",
+		"fetchedUrl": "URL recuperato",
+		"wantsToSearchWeb": "Zoo vuole cercare sul web",
+		"searchedWeb": "Ricerca web completata",
+		"wantsToCheckDiagnostics": "Zoo vuole controllare la diagnostica",
+		"checkedDiagnostics": "Diagnostica controllata",
+		"workspaceScope": "area di lavoro",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Invia messaggio al subagent",
+		"mergeWorktree": "Unisci worktree del subagent",
+		"discardWorktree": "Scarta worktree del subagent",
+		"memoryAction": "Memoria ({{action}})",
+		"readBackground": "Leggi output del comando in background",
+		"stopBackground": "Ferma comando in background",
+		"widgetTitle": "Widget interattivo",
+		"widgetLoading": "Creazione widget interattivo..."
+	},
+	"markdown": {
+		"widgetTitle": "Widget interattivo",
+		"alerts": {
+			"note": "Nota",
+			"tip": "Suggerimento",
+			"important": "Importante",
+			"warning": "Avviso",
+			"caution": "Attenzione"
+		}
 	}
 }

@@ -42,7 +42,8 @@
 		"language": "語言",
 		"about": "關於 Zoo Code",
 		"skills": "Skills",
-		"rules": "規則"
+		"rules": "規則",
+		"browser": "瀏覽器"
 	},
 	"about": {
 		"bugReport": {
@@ -378,7 +379,11 @@
 		"maxLimits": {
 			"description": "在達到這些限制之前自動發送請求，超過後將詢問核准以繼續。"
 		},
-		"toggleAriaLabel": "切換自動核准狀態"
+		"toggleAriaLabel": "切換自動核准狀態",
+		"browser": {
+			"label": "瀏覽器",
+			"description": "無需詢問核准即可自動啟動、點擊、輸入、捲動與關閉瀏覽器（僅在受信任的頁面上啟用；不受信任的網站可能會嘗試提示詞注入）"
+		}
 	},
 	"providers": {
 		"configProfile": "設定檔",
@@ -748,7 +753,9 @@
 			"step2": "2. 使用你的帳號進行驗證",
 			"step3": "3. OAuth 憑證將自動儲存",
 			"setupInstructions": "設定說明"
-		}
+		},
+		"commandCodeApiKey": "Command Code API 金鑰",
+		"getCommandCodeApiKey": "取得 Command Code API 金鑰"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -989,6 +996,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "動態思考強度",
 			"description": "為後續支援準備 set_thinking_effort 工具：此設定僅儲存偏好，逐次請求的工具行為會在後續工作中提供。（實驗性）"
+		},
+		"autoMemory": {
+			"name": "專案自動記憶",
+			"description": "在 VS Code 儲存空間中跨工作階段保留非敏感的工作區資訊、建置命令與慣例。"
+		},
+		"webSearch": {
+			"name": "網頁搜尋供應商",
+			"apiKeyPlaceholder": "輸入 Tavily 或 Brave Search API 金鑰",
+			"duckduckgo": "DuckDuckGo（無需 API 金鑰）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "子代理 API 設定檔",
+			"inherit": "繼承目前任務的設定檔",
+			"description": "可選的獨立供應商設定檔（例如更快或更實惠的模型），用於背景子代理。"
+		},
+		"lifecycleHooks": {
+			"name": "生命週期勾點（JSON）",
+			"description": "可選的 Shell 勾點（afterFileEdit、beforeCommand、afterTaskComplete）。命令仍必須通過允許清單與 DCG 檢查。"
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "任務歷史",
 			"relative": "5 分鐘前",
 			"hover": "（懸停：{{value}}）"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "啟用瀏覽器自動化工具（Playwright）",
+			"description": "允許代理開啟頁面、點擊元素、輸入文字、擷取畫面截圖並讀取主控台記錄。"
+		},
+		"headless": {
+			"label": "無頭模式",
+			"description": "在不顯示可見視窗的情況下執行瀏覽器。停用此選項即可即時觀看瀏覽器操作。"
+		},
+		"useSystemChrome": {
+			"label": "優先使用系統的 Google Chrome / Chromium",
+			"description": "在退回使用 Playwright Chromium 之前，先嘗試啟動已安裝的 Chrome/Chromium 執行檔。"
+		},
+		"viewport": {
+			"label": "檢視區大小",
+			"description": "用於截圖與點擊座標的瀏覽器檢視區尺寸。",
+			"options": {
+				"largeDesktop": "大型桌面 (1280x800)",
+				"wideDesktop": "寬螢幕桌面 (1440x900)",
+				"smallDesktop": "小型桌面 (1024x768)",
+				"compact": "精簡 (900x600)"
+			}
 		}
 	}
 }

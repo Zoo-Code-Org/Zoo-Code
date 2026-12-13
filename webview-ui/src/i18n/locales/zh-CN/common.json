@@ -57,7 +57,8 @@
 		"editOnly": "否，仅编辑消息",
 		"deleteOnly": "否，仅删除消息",
 		"restoreToCheckpoint": "是，恢复存档点",
-		"proceed": "继续"
+		"proceed": "继续",
+		"revertToMessage": "撤回到此消息（将文本恢复到输入框）"
 	},
 	"time_ago": {
 		"just_now": "刚刚",

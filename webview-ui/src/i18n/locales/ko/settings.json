@@ -42,7 +42,8 @@
 		"language": "언어",
 		"about": "Zoo Code 정보",
 		"skills": "Skills",
-		"rules": "규칙"
+		"rules": "규칙",
+		"browser": "브라우저"
 	},
 	"about": {
 		"bugReport": {
@@ -351,6 +352,10 @@
 		},
 		"maxLimits": {
 			"description": "이러한 한도까지 자동으로 요청을 수행한 후, 계속 진행하기 위한 승인을 요청합니다."
+		},
+		"browser": {
+			"label": "브라우저",
+			"description": "승인 요청 없이 브라우저 실행, 클릭, 입력, 스크롤 및 닫기를 자동으로 수행합니다(신뢰할 수 있는 페이지에서만 활성화하세요. 신뢰할 수 없는 사이트는 프롬프트 인젝션을 시도할 수 있습니다)"
 		}
 	},
 	"providers": {
@@ -721,7 +726,9 @@
 			"step2": "2. 계정으로 인증",
 			"step3": "3. OAuth 자격 증명이 자동으로 저장됩니다",
 			"setupInstructions": "설정 안내"
-		}
+		},
+		"commandCodeApiKey": "Command Code API 키",
+		"getCommandCodeApiKey": "Command Code API 키 받기"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -962,6 +969,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "동적 사고 노력",
 			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"
+		},
+		"autoMemory": {
+			"name": "프로젝트 자동 메모리",
+			"description": "민감하지 않은 작업 영역 정보, 빌드 명령 및 규칙을 세션 간에 VS Code 저장소에 유지합니다."
+		},
+		"webSearch": {
+			"name": "웹 검색 공급자",
+			"apiKeyPlaceholder": "Tavily 또는 Brave Search API 키 입력",
+			"duckduckgo": "DuckDuckGo (API 키 없음)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "서브에이전트 API 프로필",
+			"inherit": "활성 작업 프로필 상속",
+			"description": "백그라운드 서브에이전트를 위한 선택적 별도 공급자 구성 프로필(예: 더 빠르거나 저렴한 모델)입니다."
+		},
+		"lifecycleHooks": {
+			"name": "수명 주기 훅 (JSON)",
+			"description": "선택적 셸 훅(afterFileEdit, beforeCommand, afterTaskComplete)입니다. 명령은 계속 허용 목록 및 DCG 검사를 통과해야 합니다."
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "작업 기록",
 			"relative": "5분 전",
 			"hover": "(호버: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "브라우저 자동화 도구(Playwright) 활성화",
+			"description": "에이전트가 페이지를 열고 요소를 클릭하고 텍스트를 입력하며 스크린샷을 캡처하고 콘솔 로그를 읽을 수 있도록 합니다."
+		},
+		"headless": {
+			"label": "헤드리스 모드",
+			"description": "화면에 창을 표시하지 않고 브라우저를 실행합니다. 브라우저 동작을 실시간으로 보려면 비활성화하세요."
+		},
+		"useSystemChrome": {
+			"label": "시스템 Google Chrome / Chromium 우선 사용",
+			"description": "Playwright Chromium으로 대체하기 전에 설치된 Chrome/Chromium 바이너리 실행을 시도합니다."
+		},
+		"viewport": {
+			"label": "뷰포트 크기",
+			"description": "스크린샷 및 클릭 좌표에 사용되는 브라우저 뷰포트 크기입니다.",
+			"options": {
+				"largeDesktop": "큰 데스크톱 (1280x800)",
+				"wideDesktop": "와이드 데스크톱 (1440x900)",
+				"smallDesktop": "작은 데스크톱 (1024x768)",
+				"compact": "컴팩트 (900x600)"
+			}
 		}
 	}
 }

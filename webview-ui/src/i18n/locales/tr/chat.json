@@ -22,7 +22,12 @@
 	"fileChangesInConversation": {
 		"header_one": "Bu sohbette {{count}} dosya değiştirildi",
 		"header_other": "Bu sohbette {{count}} dosya değiştirildi",
-		"lineStatsAriaLabel": "Eklenen satır: {{added}}, silinen satır: {{removed}}"
+		"lineStatsAriaLabel": "Eklenen satır: {{added}}, silinen satır: {{removed}}",
+		"review": "İncele",
+		"acceptAll": "Tümünü kabul et",
+		"rejectAll": "Tümünü reddet",
+		"acceptFile": "Bu dosyadaki değişiklikleri kabul et",
+		"rejectFile": "Bu dosyadaki değişiklikleri reddet"
 	},
 	"tokenProgress": {
 		"availableSpace": "Kullanılabilir alan: {{amount}} token",
@@ -115,7 +120,47 @@
 		"description": "Bu API yapılandırması için kullanılacak modeli seçin.",
 		"searchPlaceholder": "Model ara...",
 		"unsupportedTooltip": "Bu sağlayıcının modeli Ayarlar'da yapılandırılır",
-		"loading": "Modeller yükleniyor..."
+		"loading": "Modeller yükleniyor...",
+		"pinnedProfiles": "Sabitlenen profiller",
+		"manageProfiles": "Profiller",
+		"pinnedModels": "Sabitlenen modeller",
+		"allModels": "Tüm modeller",
+		"usage": "Kullanım",
+		"resetSoon": "Yakında sıfırlanır",
+		"resetInDaysHours": "{{days}}g {{hours}}s içinde sıfırlanır",
+		"resetInHoursMinutes": "{{hours}}s {{minutes}}d içinde sıfırlanır",
+		"resetInMinutes": "{{minutes}}d içinde sıfırlanır",
+		"contextShort": "bağlam",
+		"outputShort": "çıkış",
+		"reasoningSupported": "akıl yürütme",
+		"reasoningNotSupported": "Akıl yürütme desteklenmiyor",
+		"imagesSupported": "Görseller (görme)",
+		"imagesNotSupported": "Görseller desteklenmiyor",
+		"cacheSupported": "İstem önbelleği",
+		"cacheNotSupported": "İstem önbelleği yok",
+		"toolsSupported": "Araç çağırma",
+		"toolsNotSupported": "Araçlar desteklenmiyor",
+		"effortTitle": "Akıl yürütme düzeyi",
+		"effortDefault": "Varsayılan",
+		"effortDefaultShort": "Vars.",
+		"effortShort": {
+			"off": "Kapalı",
+			"minimal": "Min",
+			"low": "Düşük",
+			"medium": "Orta",
+			"high": "Yüksek",
+			"xhigh": "xYüksek",
+			"max": "Maks"
+		},
+		"effortLevels": {
+			"none": "Yok",
+			"minimal": "En az",
+			"low": "Düşük",
+			"medium": "Orta",
+			"high": "Yüksek",
+			"xhigh": "Çok yüksek",
+			"max": "Maksimum"
+		}
 	},
 	"lockApiConfigAcrossModes": "Bu çalışma alanındaki tüm modlarda API yapılandırmasını kilitle",
 	"unlockApiConfigAcrossModes": "Bu çalışma alanındaki tüm modlarda API yapılandırması kilitli (kilidi açmak için tıkla)",
@@ -135,7 +180,29 @@
 		"settings": "Mod Ayarları",
 		"description": "Zoo'nun davranışını özelleştiren uzmanlaşmış kişilikler.",
 		"searchPlaceholder": "Modları ara...",
-		"noResults": "Sonuç bulunamadı"
+		"noResults": "Sonuç bulunamadı",
+		"modes": {
+			"architect": {
+				"name": "Mimar",
+				"description": "Uygulamadan önce planlayın ve tasarlayın"
+			},
+			"code": {
+				"name": "Kod",
+				"description": "Kod yazın, değiştirin ve yeniden düzenleyin"
+			},
+			"ask": {
+				"name": "Sor",
+				"description": "Yanıtlar ve açıklamalar alın"
+			},
+			"debug": {
+				"name": "Hata Ayıklama",
+				"description": "Yazılım sorunlarını teşhis edin ve giderin"
+			},
+			"orchestrator": {
+				"name": "Orkestratör",
+				"description": "Birden fazla mod arasında görevleri koordine edin"
+			}
+		}
 	},
 	"errorReadingFile": "Dosya okuma hatası",
 	"noValidImages": "Hiçbir geçerli resim işlenmedi",
@@ -296,7 +363,12 @@
 		"triggerLabel_other": "{{count}} otomatik onaylandı",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Etkin",
-		"toggleAriaLabel": "Otomatik onayı aç/kapat"
+		"toggleAriaLabel": "Otomatik onayı aç/kapat",
+		"askForApproval": "Onay iste",
+		"executeScopeDcg": "Komutlar: DCG koruması",
+		"executeScopeAll": "Komutlar: tümü (*)",
+		"executeScopeList": "Komutlar: izin listesi ({{count}})",
+		"allowAllCommands": "Tümü (*)"
 	},
 	"reasoning": {
 		"thinking": "Düşünüyor",
@@ -327,7 +399,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Giriş alanına kopyala (veya Shift + tıklama)",
-		"timerPrefix": "Otomatik onay etkinleştirildi. {{seconds}}s içinde seçim yapılıyor…"
+		"timerPrefix": "Otomatik onay etkinleştirildi. {{seconds}}s içinde seçim yapılıyor…",
+		"recommended": "Önerilen",
+		"otherPlaceholder": "Kendi yanıtınızı yazın…",
+		"otherRowPlaceholder": "Diğer (yanıtınızı yazın)",
+		"multiSelect": "Çoklu seçim",
+		"continue": "Devam et",
+		"skip": "Atla",
+		"submit": "Gönder",
+		"submitSelected": "Gönder ({{count}})",
+		"prevQuestion": "Önceki soru",
+		"nextQuestion": "Sonraki soru",
+		"collapse": "Daralt",
+		"expand": "Genişlet"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} yayınlandı",
@@ -443,7 +527,10 @@
 	},
 	"queuedMessages": {
 		"title": "Sıradaki Mesajlar",
-		"clickToEdit": "Mesajı düzenlemek için tıkla"
+		"clickToEdit": "Mesajı düzenlemek için tıkla",
+		"sendNow": "Şimdi gönder",
+		"edit": "Düzenle",
+		"delete": "Sil"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo bir slash komutu çalıştırmak istiyor",
@@ -509,5 +596,91 @@
 	"diffView": {
 		"hiddenLines_one": "{{count}} gizli satır",
 		"hiddenLines_other": "{{count}} gizli satır"
+	},
+	"selectProfile": "Profil seç",
+	"projectSelector": {
+		"openFolder": "Klasör aç",
+		"noProject": "Proje yok",
+		"currentProject": "Proje: {{name}}",
+		"selectProject": "Proje seç",
+		"searchPlaceholder": "Projelerde ara..."
+	},
+	"addPhotos": "Fotoğraf ekle",
+	"mentionFile": "Bir dosyadan bahset",
+	"composerActions": "Oluşturucu eylemleri",
+	"composerMenu": {
+		"files": "Dosyalar",
+		"folder": "Klasör",
+		"mentions": "Bahsetmeler",
+		"actions": "Eylemler",
+		"browser": "Tarayıcı",
+		"browserOn": "Açık",
+		"browserOff": "Kapalı"
+	},
+	"browser": {
+		"wantsTo": "Zoo bir tarayıcı eylemi çalıştırmak istiyor ({{action}})",
+		"did": "Zoo bir tarayıcı eylemi çalıştırdı ({{action}})",
+		"actions": {
+			"launch": "sayfa aç",
+			"click": "tıkla",
+			"type": "metin yaz",
+			"fill": "alanı doldur",
+			"press_key": "tuşa bas",
+			"wait": "bekle",
+			"hover": "üzerine gel",
+			"scroll_down": "aşağı kaydır",
+			"scroll_up": "yukarı kaydır",
+			"close": "tarayıcıyı kapat"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo {{count}} alt ajan çalıştırmak istiyor",
+		"running": "Alt ajanlar ({{completed}}/{{total}})",
+		"completed": "Alt ajanlar ({{completed}}/{{total}} tamamlandı)",
+		"readOnly": "salt okunur",
+		"writeWorktree": "worktree",
+		"writeShared": "yazma",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} dosya",
+		"worktreeBranch": "Dal",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Birleştir",
+		"discardWorktree": "At",
+		"worktreeMerged": "Worktree ana çalışma alanıyla birleştirildi",
+		"worktreeDiscarded": "Worktree değişiklikleri atıldı"
+	},
+	"plan": {
+		"wantsToPresent": "Önerilen Plan",
+		"presented": "Plan",
+		"approve": "Onayla ve Uygula",
+		"revise": "Planı Gözden Geçir"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo URL getirmek istiyor",
+		"fetchedUrl": "URL getirildi",
+		"wantsToSearchWeb": "Zoo web'de arama yapmak istiyor",
+		"searchedWeb": "Web'de arandı",
+		"wantsToCheckDiagnostics": "Zoo tanılamaları incelemek istiyor",
+		"checkedDiagnostics": "Tanılamalar kontrol edildi",
+		"workspaceScope": "çalışma alanı",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Alt ajana mesaj gönder",
+		"mergeWorktree": "Alt ajan worktree'sini birleştir",
+		"discardWorktree": "Alt ajan worktree'sini at",
+		"memoryAction": "Bellek ({{action}})",
+		"readBackground": "Arka plan komutu çıktısını oku",
+		"stopBackground": "Arka plan komutunu durdur",
+		"widgetTitle": "Etkileşimli Araç",
+		"widgetLoading": "Etkileşimli araç oluşturuluyor..."
+	},
+	"markdown": {
+		"widgetTitle": "Etkileşimli araç",
+		"alerts": {
+			"note": "Not",
+			"tip": "İpucu",
+			"important": "Önemli",
+			"warning": "Uyarı",
+			"caution": "Dikkat"
+		}
 	}
 }

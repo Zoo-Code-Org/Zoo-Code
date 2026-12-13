@@ -53,6 +53,8 @@ import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipCl
 import { AutoApproveDropdown } from "./AutoApproveDropdown"
 import { MAX_IMAGES_PER_MESSAGE } from "./constants"
 import ContextMenu from "./ContextMenu"
+import { IndexingStatusBadge } from "./IndexingStatusBadge"
+import { ZooCodeAuthBadge } from "./ZooCodeAuthBadge"
 import { usePromptHistory } from "./hooks/usePromptHistory"
 
 const COMPOSER_TEXT = "px-3 pb-2 font-vscode-font-family text-base leading-vscode-editor-line-height"
@@ -1611,6 +1613,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								</button>
 							</StandardTooltip>
 						)}
+						{!isEditMode && <IndexingStatusBadge />}
+						{!isEditMode && <ZooCodeAuthBadge className="ml-0" />}
 						{showStop && hasInputContent && onEnqueueMessage && (
 							<StandardTooltip content={t("chat:enqueueMessage")} className={chatTriggerTooltipClassName}>
 								<button

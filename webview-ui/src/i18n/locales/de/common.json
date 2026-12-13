@@ -57,7 +57,8 @@
 		"editOnly": "Nein, nur Nachricht bearbeiten",
 		"deleteOnly": "Nein, nur Nachricht löschen",
 		"restoreToCheckpoint": "Ja, Checkpoint wiederherstellen",
-		"proceed": "Fortfahren"
+		"proceed": "Fortfahren",
+		"revertToMessage": "Bis zu dieser Nachricht rückgängig machen (Text im Eingabefeld wiederherstellen)"
 	},
 	"time_ago": {
 		"just_now": "gerade eben",

@@ -57,7 +57,8 @@
 		"editOnly": "No, només editar el missatge",
 		"deleteOnly": "No, només eliminar el missatge",
 		"restoreToCheckpoint": "Sí, restaurar el punt de control",
-		"proceed": "Continuar"
+		"proceed": "Continuar",
+		"revertToMessage": "Desfés fins aquest missatge (restaura el text a l'entrada)"
 	},
 	"time_ago": {
 		"just_now": "ara mateix",

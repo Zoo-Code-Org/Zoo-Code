@@ -121,7 +121,10 @@ const VARIANT_SUFFIX = /(?::(?:free|extended|thinking|exacto|tee)|\s*\(latest\))
 let cachedCatalog: { data: ModelsDevCatalog; expiresAt: number } | undefined
 let inFlightCatalog: Promise<ModelsDevCatalog | undefined> | undefined
 
-/** Clears cached `models.dev` data (used by unit tests). */
+/**
+ * Clears cached `models.dev` data.
+ * @internal
+ */
 export function clearModelsDevCache(): void {
 	cachedCatalog = undefined
 	inFlightCatalog = undefined

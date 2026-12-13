@@ -57,7 +57,8 @@
 		"editOnly": "Tidak, edit pesan saja",
 		"deleteOnly": "Tidak, hapus pesan saja",
 		"restoreToCheckpoint": "Ya, pulihkan checkpoint",
-		"proceed": "Lanjutkan"
+		"proceed": "Lanjutkan",
+		"revertToMessage": "Urungkan hingga pesan ini (pulihkan teks ke input)"
 	},
 	"time_ago": {
 		"just_now": "baru saja",

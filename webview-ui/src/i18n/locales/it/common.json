@@ -57,7 +57,8 @@
 		"editOnly": "No, modifica solo il messaggio",
 		"deleteOnly": "No, elimina solo il messaggio",
 		"restoreToCheckpoint": "Sì, ripristina il checkpoint",
-		"proceed": "Procedi"
+		"proceed": "Procedi",
+		"revertToMessage": "Annulla fino a questo messaggio (ripristina il testo nell'input)"
 	},
 	"time_ago": {
 		"just_now": "proprio ora",

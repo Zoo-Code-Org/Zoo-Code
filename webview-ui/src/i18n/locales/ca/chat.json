@@ -23,7 +23,12 @@
 		"header_one": "{{count}} fitxer canviat en aquesta conversa",
 		"header_many": "{{count}} fitxers canviats en aquesta conversa",
 		"header_other": "{{count}} fitxers canviats en aquesta conversa",
-		"lineStatsAriaLabel": "Línies afegides: {{added}}, línies eliminades: {{removed}}"
+		"lineStatsAriaLabel": "Línies afegides: {{added}}, línies eliminades: {{removed}}",
+		"review": "Revisa",
+		"acceptAll": "Accepta-ho tot",
+		"rejectAll": "Rebutja-ho tot",
+		"acceptFile": "Accepta els canvis d'aquest fitxer",
+		"rejectFile": "Rebutja els canvis d'aquest fitxer"
 	},
 	"tokenProgress": {
 		"availableSpace": "Espai disponible: {{amount}} tokens",
@@ -116,7 +121,47 @@
 		"description": "Tria el model que s'utilitzarà per a aquesta configuració d'API.",
 		"searchPlaceholder": "Cerca models...",
 		"unsupportedTooltip": "El model d'aquest proveïdor es configura a Configuració",
-		"loading": "Carregant models..."
+		"loading": "Carregant models...",
+		"pinnedProfiles": "Perfils fixats",
+		"manageProfiles": "Perfils",
+		"pinnedModels": "Models fixats",
+		"allModels": "Tots els models",
+		"usage": "Ús",
+		"resetSoon": "Es restableix aviat",
+		"resetInDaysHours": "Es restableix d'aquí a {{days}}d {{hours}}h",
+		"resetInHoursMinutes": "Es restableix d'aquí a {{hours}}h {{minutes}}m",
+		"resetInMinutes": "Es restableix d'aquí a {{minutes}}m",
+		"contextShort": "context",
+		"outputShort": "sortida",
+		"reasoningSupported": "raonament",
+		"reasoningNotSupported": "Raonament no compatible",
+		"imagesSupported": "Imatges (visió)",
+		"imagesNotSupported": "Imatges no compatibles",
+		"cacheSupported": "Memòria cau de prompts",
+		"cacheNotSupported": "Sense memòria cau de prompts",
+		"toolsSupported": "Crida d'eines",
+		"toolsNotSupported": "Eines no compatibles",
+		"effortTitle": "Esforç de raonament",
+		"effortDefault": "Per defecte",
+		"effortDefaultShort": "Defecte",
+		"effortShort": {
+			"off": "Des.",
+			"minimal": "Mín.",
+			"low": "Baix",
+			"medium": "Mitjà",
+			"high": "Alt",
+			"xhigh": "xAlt",
+			"max": "Màx"
+		},
+		"effortLevels": {
+			"none": "Cap",
+			"minimal": "Mínim",
+			"low": "Baix",
+			"medium": "Mitjà",
+			"high": "Alt",
+			"xhigh": "Extra alt",
+			"max": "Màxim"
+		}
 	},
 	"lockApiConfigAcrossModes": "Bloqueja la configuració de l'API a tots els modes en aquest espai de treball",
 	"unlockApiConfigAcrossModes": "La configuració de l'API està bloquejada a tots els modes en aquest espai de treball (fes clic per desbloquejar)",
@@ -136,7 +181,29 @@
 		"settings": "Configuració de Modes",
 		"description": "Personalitats especialitzades que adapten el comportament de Zoo.",
 		"searchPlaceholder": "Cerca modes...",
-		"noResults": "No s'han trobat resultats"
+		"noResults": "No s'han trobat resultats",
+		"modes": {
+			"architect": {
+				"name": "Arquitecte",
+				"description": "Planifica i dissenya abans d'implementar"
+			},
+			"code": {
+				"name": "Codi",
+				"description": "Escriu, modifica i refactoritza codi"
+			},
+			"ask": {
+				"name": "Pregunta",
+				"description": "Obtén respostes i explicacions"
+			},
+			"debug": {
+				"name": "Depuració",
+				"description": "Diagnostica i soluciona problemes de programari"
+			},
+			"orchestrator": {
+				"name": "Orquestrador",
+				"description": "Coordina tasques entre múltiples modes"
+			}
+		}
 	},
 	"errorReadingFile": "Error en llegir el fitxer",
 	"noValidImages": "No s'ha processat cap imatge vàlida",
@@ -297,7 +364,12 @@
 		"triggerLabel_other": "{{count}} aprovacions automàtiques",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Activat",
-		"toggleAriaLabel": "Commuta l'aprovació automàtica"
+		"toggleAriaLabel": "Commuta l'aprovació automàtica",
+		"askForApproval": "Demana aprovació",
+		"executeScopeDcg": "Ordres: protecció DCG",
+		"executeScopeAll": "Ordres: totes (*)",
+		"executeScopeList": "Ordres: llista permesa ({{count}})",
+		"allowAllCommands": "Totes (*)"
 	},
 	"reasoning": {
 		"thinking": "Pensant",
@@ -329,7 +401,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Copiar a l'entrada (o Shift + clic)",
-		"timerPrefix": "Aprovació automàtica habilitada. Seleccionant en {{seconds}}s…"
+		"timerPrefix": "Aprovació automàtica habilitada. Seleccionant en {{seconds}}s…",
+		"recommended": "Recomanat",
+		"otherPlaceholder": "Escriu la teva resposta…",
+		"otherRowPlaceholder": "Altres (escriu la teva resposta)",
+		"multiSelect": "Selecció múltiple",
+		"continue": "Continua",
+		"skip": "Omet",
+		"submit": "Envia",
+		"submitSelected": "Envia ({{count}})",
+		"prevQuestion": "Pregunta anterior",
+		"nextQuestion": "Pregunta següent",
+		"collapse": "Replega",
+		"expand": "Desplega"
 	},
 	"announcement": {
 		"title": "S'ha publicat Zoo Code {{version}}",
@@ -431,7 +515,10 @@
 	},
 	"queuedMessages": {
 		"title": "Missatges en cua",
-		"clickToEdit": "Feu clic per editar el missatge"
+		"clickToEdit": "Feu clic per editar el missatge",
+		"sendNow": "Envia ara",
+		"edit": "Edita",
+		"delete": "Suprimeix"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo vol executar una comanda slash",
@@ -514,5 +601,91 @@
 		"hiddenLines_one": "{{count}} línia oculta",
 		"hiddenLines_many": "{{count}} de línies ocultes",
 		"hiddenLines_other": "{{count}} línies ocultes"
+	},
+	"selectProfile": "Selecciona un perfil",
+	"projectSelector": {
+		"openFolder": "Obre una carpeta",
+		"noProject": "Cap projecte",
+		"currentProject": "Projecte: {{name}}",
+		"selectProject": "Selecciona un projecte",
+		"searchPlaceholder": "Cerca projectes..."
+	},
+	"addPhotos": "Afegeix fotos",
+	"mentionFile": "Esmenta un fitxer",
+	"composerActions": "Accions de l'editor",
+	"composerMenu": {
+		"files": "Fitxers",
+		"folder": "Carpeta",
+		"mentions": "Mencions",
+		"actions": "Accions",
+		"browser": "Navegador",
+		"browserOn": "Activat",
+		"browserOff": "Desactivat"
+	},
+	"browser": {
+		"wantsTo": "Zoo vol executar una acció del navegador ({{action}})",
+		"did": "Zoo ha executat una acció del navegador ({{action}})",
+		"actions": {
+			"launch": "obre pàgina",
+			"click": "clic",
+			"type": "escriu text",
+			"fill": "omple camp",
+			"press_key": "prem tecla",
+			"wait": "espera",
+			"hover": "passa el cursor",
+			"scroll_down": "desplaça avall",
+			"scroll_up": "desplaça amunt",
+			"close": "tanca el navegador"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo vol executar {{count}} subagent(s)",
+		"running": "Subagents ({{completed}}/{{total}})",
+		"completed": "Subagents ({{completed}}/{{total}} fets)",
+		"readOnly": "només lectura",
+		"writeWorktree": "worktree",
+		"writeShared": "escriptura",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} fitxer(s)",
+		"worktreeBranch": "Branca",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Fusiona",
+		"discardWorktree": "Descarta",
+		"worktreeMerged": "Worktree fusionat a l'espai de treball principal",
+		"worktreeDiscarded": "Canvis del worktree descartats"
+	},
+	"plan": {
+		"wantsToPresent": "Pla proposat",
+		"presented": "Pla",
+		"approve": "Aprova i implementa",
+		"revise": "Revisa el pla"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo vol obtenir l'URL",
+		"fetchedUrl": "URL obtinguda",
+		"wantsToSearchWeb": "Zoo vol cercar al web",
+		"searchedWeb": "Cerca web realitzada",
+		"wantsToCheckDiagnostics": "Zoo vol inspeccionar els diagnòstics",
+		"checkedDiagnostics": "Diagnòstics comprovats",
+		"workspaceScope": "espai de treball",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Envia missatge al subagent",
+		"mergeWorktree": "Fusiona el worktree del subagent",
+		"discardWorktree": "Descarta el worktree del subagent",
+		"memoryAction": "Memòria ({{action}})",
+		"readBackground": "Llegeix la sortida de l'ordre en segon pla",
+		"stopBackground": "Atura l'ordre en segon pla",
+		"widgetTitle": "Giny interactiu",
+		"widgetLoading": "Construint giny interactiu..."
+	},
+	"markdown": {
+		"widgetTitle": "Giny interactiu",
+		"alerts": {
+			"note": "Nota",
+			"tip": "Consell",
+			"important": "Important",
+			"warning": "Advertència",
+			"caution": "Precaució"
+		}
 	}
 }

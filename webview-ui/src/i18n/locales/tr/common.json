@@ -57,7 +57,8 @@
 		"editOnly": "Hayır, sadece mesajı düzenle",
 		"deleteOnly": "Hayır, sadece mesajı sil",
 		"restoreToCheckpoint": "Evet, kontrol noktasını geri yükle",
-		"proceed": "Devam Et"
+		"proceed": "Devam Et",
+		"revertToMessage": "Bu mesaja kadar geri al (metni giriş alanına geri yükle)"
 	},
 	"time_ago": {
 		"just_now": "şimdi",

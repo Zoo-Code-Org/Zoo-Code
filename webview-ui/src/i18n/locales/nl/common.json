@@ -57,7 +57,8 @@
 		"editOnly": "Nee, alleen bericht bewerken",
 		"deleteOnly": "Nee, alleen bericht verwijderen",
 		"restoreToCheckpoint": "Ja, checkpoint herstellen",
-		"proceed": "Doorgaan"
+		"proceed": "Doorgaan",
+		"revertToMessage": "Ongedaan maken tot dit bericht (tekst herstellen in invoerveld)"
 	},
 	"time_ago": {
 		"just_now": "zojuist",

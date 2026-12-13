@@ -21,7 +21,12 @@
 	"pin": "고정하기",
 	"fileChangesInConversation": {
 		"header_other": "이 대화에서 {{count}}개 파일이 변경됨",
-		"lineStatsAriaLabel": "추가된 줄: {{added}}, 삭제된 줄: {{removed}}"
+		"lineStatsAriaLabel": "추가된 줄: {{added}}, 삭제된 줄: {{removed}}",
+		"review": "검토",
+		"acceptAll": "모두 수락",
+		"rejectAll": "모두 거부",
+		"acceptFile": "이 파일의 변경 사항 수락",
+		"rejectFile": "이 파일의 변경 사항 거부"
 	},
 	"tokenProgress": {
 		"availableSpace": "사용 가능한 공간: {{amount}} 토큰",
@@ -126,7 +131,29 @@
 		"settings": "모드 설정",
 		"description": "Zoo의 행동을 맞춤화하는 전문화된 페르소나.",
 		"searchPlaceholder": "모드 검색...",
-		"noResults": "결과를 찾을 수 없습니다"
+		"noResults": "결과를 찾을 수 없습니다",
+		"modes": {
+			"architect": {
+				"name": "Architect",
+				"description": "구현 전에 계획 및 설계"
+			},
+			"code": {
+				"name": "Code",
+				"description": "코드 작성, 수정 및 리팩터링"
+			},
+			"ask": {
+				"name": "Ask",
+				"description": "답변 및 설명 얻기"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "소프트웨어 문제 진단 및 해결"
+			},
+			"orchestrator": {
+				"name": "Orchestrator",
+				"description": "여러 모드에 걸쳐 작업 조정"
+			}
+		}
 	},
 	"modelSelector": {
 		"title": "모델",
@@ -134,7 +161,47 @@
 		"description": "이 API 구성에서 사용할 모델을 선택하세요.",
 		"searchPlaceholder": "모델 검색...",
 		"unsupportedTooltip": "이 공급자의 모델은 설정에서 구성합니다",
-		"loading": "모델 로드 중..."
+		"loading": "모델 로드 중...",
+		"pinnedProfiles": "고정된 프로필",
+		"manageProfiles": "프로필",
+		"pinnedModels": "고정된 모델",
+		"allModels": "모든 모델",
+		"usage": "사용량",
+		"resetSoon": "곧 초기화",
+		"resetInDaysHours": "{{days}}일 {{hours}}시간 후 초기화",
+		"resetInHoursMinutes": "{{hours}}시간 {{minutes}}분 후 초기화",
+		"resetInMinutes": "{{minutes}}분 후 초기화",
+		"contextShort": "컨텍스트",
+		"outputShort": "출력",
+		"reasoningSupported": "추론",
+		"reasoningNotSupported": "추론 미지원",
+		"imagesSupported": "이미지(비전)",
+		"imagesNotSupported": "이미지 미지원",
+		"cacheSupported": "프롬프트 캐시",
+		"cacheNotSupported": "프롬프트 캐시 없음",
+		"toolsSupported": "도구 호출",
+		"toolsNotSupported": "도구 미지원",
+		"effortTitle": "추론 강도",
+		"effortDefault": "기본값",
+		"effortDefaultShort": "기본",
+		"effortShort": {
+			"off": "끔",
+			"minimal": "최소",
+			"low": "낮음",
+			"medium": "중간",
+			"high": "높음",
+			"xhigh": "매우 높음",
+			"max": "최대"
+		},
+		"effortLevels": {
+			"none": "없음",
+			"minimal": "최소",
+			"low": "낮음",
+			"medium": "중간",
+			"high": "높음",
+			"xhigh": "매우 높음",
+			"max": "최대"
+		}
 	},
 	"errorReadingFile": "파일 읽기 오류",
 	"noValidImages": "처리된 유효한 이미지가 없습니다",
@@ -293,7 +360,12 @@
 		"triggerLabel_other": "{{count}}개 자동 승인됨",
 		"triggerLabelAll": "BRRR",
 		"enabled": "활성화됨",
-		"toggleAriaLabel": "자동 승인 전환"
+		"toggleAriaLabel": "자동 승인 전환",
+		"askForApproval": "승인 요청",
+		"executeScopeDcg": "명령: DCG 가드",
+		"executeScopeAll": "명령: 모두 (*)",
+		"executeScopeList": "명령: 허용 목록 ({{count}})",
+		"allowAllCommands": "모두 (*)"
 	},
 	"reasoning": {
 		"thinking": "생각 중",
@@ -323,7 +395,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "입력창에 복사 (또는 Shift + 클릭)",
-		"timerPrefix": "자동 승인 활성화됨. {{seconds}}초 후 선택 중…"
+		"timerPrefix": "자동 승인 활성화됨. {{seconds}}초 후 선택 중…",
+		"recommended": "추천",
+		"otherPlaceholder": "직접 답변 입력…",
+		"otherRowPlaceholder": "기타(답변 작성)",
+		"multiSelect": "다중 선택",
+		"continue": "계속",
+		"skip": "건너뛰기",
+		"submit": "제출",
+		"submitSelected": "제출 ({{count}})",
+		"prevQuestion": "이전 질문",
+		"nextQuestion": "다음 질문",
+		"collapse": "접기",
+		"expand": "펼치기"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} 출시",
@@ -437,7 +521,10 @@
 	},
 	"queuedMessages": {
 		"title": "대기열 메시지",
-		"clickToEdit": "클릭하여 메시지 편집"
+		"clickToEdit": "클릭하여 메시지 편집",
+		"sendNow": "지금 보내기",
+		"edit": "편집",
+		"delete": "삭제"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo가 슬래시 명령어를 실행하려고 합니다",
@@ -502,5 +589,91 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "숨겨진 줄 {{count}}개"
+	},
+	"selectProfile": "프로필 선택",
+	"projectSelector": {
+		"openFolder": "폴더 열기",
+		"noProject": "프로젝트 없음",
+		"currentProject": "프로젝트: {{name}}",
+		"selectProject": "프로젝트 선택",
+		"searchPlaceholder": "프로젝트 검색..."
+	},
+	"addPhotos": "사진 추가",
+	"mentionFile": "파일 멘션",
+	"composerActions": "작성기 작업",
+	"composerMenu": {
+		"files": "파일",
+		"folder": "폴더",
+		"mentions": "멘션",
+		"actions": "작업",
+		"browser": "브라우저",
+		"browserOn": "켜짐",
+		"browserOff": "꺼짐"
+	},
+	"browser": {
+		"wantsTo": "Zoo가 브라우저 작업({{action}})을 실행하려고 합니다",
+		"did": "Zoo가 브라우저 작업({{action}})을 실행했습니다",
+		"actions": {
+			"launch": "페이지 열기",
+			"click": "클릭",
+			"type": "텍스트 입력",
+			"fill": "필드 채우기",
+			"press_key": "키 누르기",
+			"wait": "대기",
+			"hover": "마우스 오버",
+			"scroll_down": "아래로 스크롤",
+			"scroll_up": "위로 스크롤",
+			"close": "브라우저 닫기"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo가 {{count}}개의 서브에이전트를 실행하려고 합니다",
+		"running": "서브에이전트 ({{completed}}/{{total}})",
+		"completed": "서브에이전트 ({{completed}}/{{total}} 완료)",
+		"readOnly": "읽기 전용",
+		"writeWorktree": "worktree",
+		"writeShared": "쓰기",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}}개 파일",
+		"worktreeBranch": "브랜치",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "병합",
+		"discardWorktree": "삭제",
+		"worktreeMerged": "Worktree가 기본 작업 영역에 병합됨",
+		"worktreeDiscarded": "Worktree 변경 사항이 삭제됨"
+	},
+	"plan": {
+		"wantsToPresent": "제안된 계획",
+		"presented": "계획",
+		"approve": "승인 및 구현",
+		"revise": "계획 수정"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo가 URL을 가져오려고 합니다",
+		"fetchedUrl": "URL 가져옴",
+		"wantsToSearchWeb": "Zoo가 웹을 검색하려고 합니다",
+		"searchedWeb": "웹 검색됨",
+		"wantsToCheckDiagnostics": "Zoo가 진단을 검사하려고 합니다",
+		"checkedDiagnostics": "진단 확인됨",
+		"workspaceScope": "작업 영역",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "서브에이전트에게 메시지 보내기",
+		"mergeWorktree": "서브에이전트 worktree 병합",
+		"discardWorktree": "서브에이전트 worktree 삭제",
+		"memoryAction": "메모리 ({{action}})",
+		"readBackground": "백그라운드 명령 출력 읽기",
+		"stopBackground": "백그라운드 명령 중지",
+		"widgetTitle": "대화형 위젯",
+		"widgetLoading": "대화형 위젯 생성 중..."
+	},
+	"markdown": {
+		"widgetTitle": "대화형 위젯",
+		"alerts": {
+			"note": "참고",
+			"tip": "팁",
+			"important": "중요",
+			"warning": "경고",
+			"caution": "주의"
+		}
 	}
 }

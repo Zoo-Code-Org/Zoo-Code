@@ -57,7 +57,8 @@
 		"editOnly": "아니요, 메시지만 편집",
 		"deleteOnly": "아니요, 메시지만 삭제",
 		"restoreToCheckpoint": "예, 체크포인트 복원",
-		"proceed": "계속"
+		"proceed": "계속",
+		"revertToMessage": "이 메시지까지 실행 취소(입력창에 텍스트 복원)"
 	},
 	"time_ago": {
 		"just_now": "방금",

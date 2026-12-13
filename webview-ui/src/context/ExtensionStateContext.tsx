@@ -916,29 +916,6 @@ export const ExtensionStateContextProvider: React.FC<{
 	)
 }
 
-export const useChatRowStaticState = () => {
-	const staticContext = React.useContext(ChatRowStaticContext)
-	if (staticContext !== undefined) {
-		return staticContext
-	}
-	// Fallback when partial test mocks provide only useExtensionState without rendering ExtensionStateContextProvider.
-	// eslint-disable-next-line react-hooks/rules-of-hooks
-	const fullContext = React.useContext(ExtensionStateContext)
-	if (fullContext !== undefined) {
-		return {
-			mcpServers: fullContext.mcpServers,
-			alwaysAllowMcp: fullContext.alwaysAllowMcp,
-			currentCheckpoint: fullContext.currentCheckpoint,
-			apiConfiguration: fullContext.apiConfiguration,
-			currentTaskItem: fullContext.currentTaskItem,
-			enableCheckpoints: fullContext.enableCheckpoints,
-			timeFormat: fullContext.timeFormat ?? "auto",
-			dateFormat: fullContext.dateFormat ?? "auto",
-		}
-	}
-	throw new Error("useChatRowStaticState must be used within an ExtensionStateContextProvider")
-}
-
 export const useExtensionState = () => {
 	const context = React.useContext(ExtensionStateContext)
 

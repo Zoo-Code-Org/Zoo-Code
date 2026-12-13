@@ -42,7 +42,8 @@
 		"language": "Ngôn ngữ",
 		"about": "Giới thiệu",
 		"skills": "Skills",
-		"rules": "Quy tắc"
+		"rules": "Quy tắc",
+		"browser": "Trình duyệt"
 	},
 	"about": {
 		"bugReport": {
@@ -351,6 +352,10 @@
 		},
 		"maxLimits": {
 			"description": "Tự động thực hiện các yêu cầu lên đến các giới hạn này trước khi xin phê duyệt để tiếp tục."
+		},
+		"browser": {
+			"label": "Trình duyệt",
+			"description": "Tự động mở, nhấp, nhập, cuộn và đóng trình duyệt mà không cần hỏi xác nhận (chỉ bật trên các trang đáng tin cậy; các trang không đáng tin cậy có thể thử chèn prompt)"
 		}
 	},
 	"providers": {
@@ -721,7 +726,9 @@
 			"step2": "2. Xác thực bằng tài khoản của bạn",
 			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
 			"setupInstructions": "Hướng dẫn thiết lập"
-		}
+		},
+		"commandCodeApiKey": "Khóa API Command Code",
+		"getCommandCodeApiKey": "Lấy khóa API Command Code"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -962,6 +969,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Nỗ lực suy nghĩ động",
 			"description": "Chuẩn bị công cụ set_thinking_effort cho hỗ trợ sau này: cài đặt này chỉ lưu tùy chọn, hành vi theo từng yêu cầu sẽ đến trong công việc tiếp theo. (thử nghiệm)"
+		},
+		"autoMemory": {
+			"name": "Bộ nhớ tự động của dự án",
+			"description": "Lưu các thông tin không nhạy cảm của không gian làm việc, lệnh build và quy ước giữa các phiên trong bộ nhớ VS Code."
+		},
+		"webSearch": {
+			"name": "Nhà cung cấp tìm kiếm web",
+			"apiKeyPlaceholder": "Nhập khóa API Tavily hoặc Brave Search",
+			"duckduckgo": "DuckDuckGo (Không cần khóa API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Hồ sơ API tác nhân con",
+			"inherit": "Kế thừa hồ sơ tác vụ hiện tại",
+			"description": "Hồ sơ cấu hình nhà cung cấp riêng tùy chọn (ví dụ mô hình nhanh/rẻ hơn) cho các tác nhân con chạy nền."
+		},
+		"lifecycleHooks": {
+			"name": "Hook vòng đời (JSON)",
+			"description": "Các hook shell tùy chọn (afterFileEdit, beforeCommand, afterTaskComplete). Lệnh vẫn phải vượt qua kiểm tra danh sách cho phép và DCG."
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "Lịch sử nhiệm vụ",
 			"relative": "5 phút trước",
 			"hover": "(di chuột: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Bật công cụ tự động hóa trình duyệt (Playwright)",
+			"description": "Cho phép tác nhân mở trang, nhấp phần tử, nhập văn bản, chụp ảnh màn hình và đọc nhật ký console."
+		},
+		"headless": {
+			"label": "Chế độ không giao diện (headless)",
+			"description": "Chạy trình duyệt mà không hiển thị cửa sổ. Tắt tùy chọn này để xem các thao tác trình duyệt theo thời gian thực."
+		},
+		"useSystemChrome": {
+			"label": "Ưu tiên Google Chrome / Chromium của hệ thống",
+			"description": "Thử khởi chạy tệp thực thi Chrome/Chromium đã cài sẵn trước khi dùng Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Kích thước khung nhìn (viewport)",
+			"description": "Kích thước khung nhìn trình duyệt dùng cho ảnh chụp màn hình và tọa độ nhấp.",
+			"options": {
+				"largeDesktop": "Màn hình lớn (1280x800)",
+				"wideDesktop": "Màn hình rộng (1440x900)",
+				"smallDesktop": "Màn hình nhỏ (1024x768)",
+				"compact": "Thu gọn (900x600)"
+			}
 		}
 	}
 }

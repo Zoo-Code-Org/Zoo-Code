@@ -57,7 +57,8 @@
 		"editOnly": "否，僅編輯訊息",
 		"deleteOnly": "否，僅刪除訊息",
 		"restoreToCheckpoint": "是，還原檢查點",
-		"proceed": "繼續"
+		"proceed": "繼續",
+		"revertToMessage": "還原至此訊息（將文字還原至輸入框）"
 	},
 	"time_ago": {
 		"just_now": "剛剛",

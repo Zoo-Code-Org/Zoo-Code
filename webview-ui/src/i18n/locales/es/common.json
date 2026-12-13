@@ -57,7 +57,8 @@
 		"editOnly": "No, solo editar el mensaje",
 		"deleteOnly": "No, solo eliminar el mensaje",
 		"restoreToCheckpoint": "Sí, restaurar el punto de control",
-		"proceed": "Continuar"
+		"proceed": "Continuar",
+		"revertToMessage": "Deshacer hasta este mensaje (restaurar el texto en la entrada)"
 	},
 	"time_ago": {
 		"just_now": "ahora mismo",

@@ -57,7 +57,8 @@
 		"editOnly": "Không, chỉ chỉnh sửa tin nhắn",
 		"deleteOnly": "Không, chỉ xóa tin nhắn",
 		"restoreToCheckpoint": "Có, khôi phục checkpoint",
-		"proceed": "Tiếp Tục"
+		"proceed": "Tiếp Tục",
+		"revertToMessage": "Hoàn tác đến tin nhắn này (khôi phục văn bản vào ô nhập)"
 	},
 	"time_ago": {
 		"just_now": "vừa xong",

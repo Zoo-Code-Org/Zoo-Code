@@ -57,7 +57,8 @@
 		"editOnly": "Nie, tylko edytuj wiadomość",
 		"deleteOnly": "Nie, tylko usuń wiadomość",
 		"restoreToCheckpoint": "Tak, przywróć punkt kontrolny",
-		"proceed": "Kontynuuj"
+		"proceed": "Kontynuuj",
+		"revertToMessage": "Cofnij do tej wiadomości (przywróć tekst do pola wprowadzania)"
 	},
 	"time_ago": {
 		"just_now": "przed chwilą",

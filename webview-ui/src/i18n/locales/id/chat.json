@@ -24,7 +24,12 @@
 	"pin": "Pin",
 	"fileChangesInConversation": {
 		"header_other": "{{count}} file diubah dalam percakapan ini",
-		"lineStatsAriaLabel": "Baris ditambahkan: {{added}}, baris dihapus: {{removed}}"
+		"lineStatsAriaLabel": "Baris ditambahkan: {{added}}, baris dihapus: {{removed}}",
+		"review": "Tinjau",
+		"acceptAll": "Terima semua",
+		"rejectAll": "Tolak semua",
+		"acceptFile": "Terima perubahan di file ini",
+		"rejectFile": "Tolak perubahan di file ini"
 	},
 	"retry": {
 		"title": "Coba Lagi",
@@ -144,7 +149,47 @@
 		"description": "Pilih model yang digunakan untuk konfigurasi API ini.",
 		"searchPlaceholder": "Cari model...",
 		"unsupportedTooltip": "Model penyedia ini dikonfigurasi di Pengaturan",
-		"loading": "Memuat model..."
+		"loading": "Memuat model...",
+		"pinnedProfiles": "Profil yang disematkan",
+		"manageProfiles": "Profil",
+		"pinnedModels": "Model yang disematkan",
+		"allModels": "Semua model",
+		"usage": "Penggunaan",
+		"resetSoon": "Segera diatur ulang",
+		"resetInDaysHours": "Diatur ulang dalam {{days}}h {{hours}}j",
+		"resetInHoursMinutes": "Diatur ulang dalam {{hours}}j {{minutes}}m",
+		"resetInMinutes": "Diatur ulang dalam {{minutes}}m",
+		"contextShort": "konteks",
+		"outputShort": "keluaran",
+		"reasoningSupported": "penalaran",
+		"reasoningNotSupported": "Penalaran tidak didukung",
+		"imagesSupported": "Gambar (visi)",
+		"imagesNotSupported": "Gambar tidak didukung",
+		"cacheSupported": "Cache prompt",
+		"cacheNotSupported": "Tanpa cache prompt",
+		"toolsSupported": "Pemanggilan alat",
+		"toolsNotSupported": "Alat tidak didukung",
+		"effortTitle": "Tingkat penalaran",
+		"effortDefault": "Bawaan",
+		"effortDefaultShort": "Bawaan",
+		"effortShort": {
+			"off": "Mati",
+			"minimal": "Min",
+			"low": "Rendah",
+			"medium": "Sedang",
+			"high": "Tinggi",
+			"xhigh": "xTinggi",
+			"max": "Maks"
+		},
+		"effortLevels": {
+			"none": "Tidak ada",
+			"minimal": "Minimal",
+			"low": "Rendah",
+			"medium": "Sedang",
+			"high": "Tinggi",
+			"xhigh": "Ekstra tinggi",
+			"max": "Maksimal"
+		}
 	},
 	"lockApiConfigAcrossModes": "Kunci konfigurasi API di semua mode dalam workspace ini",
 	"unlockApiConfigAcrossModes": "Konfigurasi API terkunci di semua mode dalam workspace ini (klik untuk membuka kunci)",
@@ -156,7 +201,29 @@
 		"settings": "Pengaturan Mode",
 		"description": "Persona khusus yang menyesuaikan perilaku Zoo.",
 		"searchPlaceholder": "Cari mode...",
-		"noResults": "Tidak ada hasil yang ditemukan"
+		"noResults": "Tidak ada hasil yang ditemukan",
+		"modes": {
+			"architect": {
+				"name": "Arsitek",
+				"description": "Rencanakan dan desain sebelum implementasi"
+			},
+			"code": {
+				"name": "Kode",
+				"description": "Tulis, ubah, dan refaktor kode"
+			},
+			"ask": {
+				"name": "Tanya",
+				"description": "Dapatkan jawaban dan penjelasan"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "Diagnosis dan perbaiki masalah perangkat lunak"
+			},
+			"orchestrator": {
+				"name": "Orkestrator",
+				"description": "Koordinasikan tugas di berbagai mode"
+			}
+		}
 	},
 	"addImages": "Tambahkan gambar ke pesan",
 	"pressToSend": "Tekan {{keyCombination}} untuk mengirim",
@@ -352,7 +419,12 @@
 		"triggerLabel_other": "{{count}} disetujui otomatis",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Aktif",
-		"toggleAriaLabel": "Alihkan persetujuan otomatis"
+		"toggleAriaLabel": "Alihkan persetujuan otomatis",
+		"askForApproval": "Minta persetujuan",
+		"executeScopeDcg": "Perintah: penjaga DCG",
+		"executeScopeAll": "Perintah: semua (*)",
+		"executeScopeList": "Perintah: daftar izin ({{count}})",
+		"allowAllCommands": "Semua (*)"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Dirilis",
@@ -371,7 +443,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Salin ke input (sama dengan shift + klik)",
-		"timerPrefix": "Persetujuan otomatis diaktifkan. Memilih dalam {{seconds}}s…"
+		"timerPrefix": "Persetujuan otomatis diaktifkan. Memilih dalam {{seconds}}s…",
+		"recommended": "Direkomendasikan",
+		"otherPlaceholder": "Tulis jawaban Anda sendiri…",
+		"otherRowPlaceholder": "Lainnya (tulis jawaban Anda)",
+		"multiSelect": "Pilih banyak",
+		"continue": "Lanjutkan",
+		"skip": "Lewati",
+		"submit": "Kirim",
+		"submitSelected": "Kirim ({{count}})",
+		"prevQuestion": "Pertanyaan sebelumnya",
+		"nextQuestion": "Pertanyaan berikutnya",
+		"collapse": "Ciutkan",
+		"expand": "Luaskan"
 	},
 	"costs": {
 		"totalWithSubtasks": "Total Biaya (termasuk subtugas): ${{cost}}",
@@ -443,7 +527,10 @@
 	},
 	"queuedMessages": {
 		"title": "Pesan Antrian",
-		"clickToEdit": "Klik untuk mengedit pesan"
+		"clickToEdit": "Klik untuk mengedit pesan",
+		"sendNow": "Kirim sekarang",
+		"edit": "Edit",
+		"delete": "Hapus"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo ingin menjalankan perintah slash",
@@ -508,5 +595,91 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} baris tersembunyi"
+	},
+	"selectProfile": "Pilih profil",
+	"projectSelector": {
+		"openFolder": "Buka folder",
+		"noProject": "Tidak ada proyek",
+		"currentProject": "Proyek: {{name}}",
+		"selectProject": "Pilih proyek",
+		"searchPlaceholder": "Cari proyek..."
+	},
+	"addPhotos": "Tambah foto",
+	"mentionFile": "Sebutkan file",
+	"composerActions": "Tindakan komposer",
+	"composerMenu": {
+		"files": "File",
+		"folder": "Folder",
+		"mentions": "Sebutan",
+		"actions": "Tindakan",
+		"browser": "Peramban",
+		"browserOn": "Aktif",
+		"browserOff": "Nonaktif"
+	},
+	"browser": {
+		"wantsTo": "Zoo ingin menjalankan tindakan peramban ({{action}})",
+		"did": "Zoo menjalankan tindakan peramban ({{action}})",
+		"actions": {
+			"launch": "buka halaman",
+			"click": "klik",
+			"type": "ketik teks",
+			"fill": "isi kolom",
+			"press_key": "tekan tombol",
+			"wait": "tunggu",
+			"hover": "arahkan kursor",
+			"scroll_down": "gulir ke bawah",
+			"scroll_up": "gulir ke atas",
+			"close": "tutup peramban"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo ingin menjalankan {{count}} subagen",
+		"running": "Subagen ({{completed}}/{{total}})",
+		"completed": "Subagen ({{completed}}/{{total}} selesai)",
+		"readOnly": "hanya baca",
+		"writeWorktree": "worktree",
+		"writeShared": "tulis",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} file",
+		"worktreeBranch": "Cabang",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Gabungkan",
+		"discardWorktree": "Buang",
+		"worktreeMerged": "Worktree digabungkan ke ruang kerja utama",
+		"worktreeDiscarded": "Perubahan worktree dibuang"
+	},
+	"plan": {
+		"wantsToPresent": "Rencana yang Diusulkan",
+		"presented": "Rencana",
+		"approve": "Setujui & Terapkan",
+		"revise": "Revisi Rencana"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo ingin mengambil URL",
+		"fetchedUrl": "URL diambil",
+		"wantsToSearchWeb": "Zoo ingin mencari di web",
+		"searchedWeb": "Pencarian web selesai",
+		"wantsToCheckDiagnostics": "Zoo ingin memeriksa diagnostik",
+		"checkedDiagnostics": "Diagnostik diperiksa",
+		"workspaceScope": "ruang kerja",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Kirim pesan ke subagen",
+		"mergeWorktree": "Gabungkan worktree subagen",
+		"discardWorktree": "Buang worktree subagen",
+		"memoryAction": "Memori ({{action}})",
+		"readBackground": "Baca output perintah latar belakang",
+		"stopBackground": "Hentikan perintah latar belakang",
+		"widgetTitle": "Widget Interaktif",
+		"widgetLoading": "Membangun widget interaktif..."
+	},
+	"markdown": {
+		"widgetTitle": "Widget interaktif",
+		"alerts": {
+			"note": "Catatan",
+			"tip": "Tips",
+			"important": "Penting",
+			"warning": "Peringatan",
+			"caution": "Perhatian"
+		}
 	}
 }

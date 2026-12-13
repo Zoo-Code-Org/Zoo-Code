@@ -42,7 +42,8 @@
 		"language": "Langue",
 		"about": "À propos de Zoo Code",
 		"skills": "Skills",
-		"rules": "Règles"
+		"rules": "Règles",
+		"browser": "Navigateur"
 	},
 	"about": {
 		"bugReport": {
@@ -353,6 +354,10 @@
 		},
 		"maxLimits": {
 			"description": "Effectuer automatiquement des requêtes jusqu'à ces limites avant de demander une autorisation pour continuer."
+		},
+		"browser": {
+			"label": "Navigateur",
+			"description": "Lance, clique, saisit, fait défiler et ferme le navigateur automatiquement sans demander d'approbation (activer uniquement sur des pages de confiance ; les sites non fiables peuvent tenter une injection de prompt)"
 		}
 	},
 	"providers": {
@@ -723,7 +728,9 @@
 			"step2": "2. Authentifie-toi avec ton compte",
 			"step3": "3. Les identifiants OAuth seront enregistrés automatiquement",
 			"setupInstructions": "Instructions de configuration"
-		}
+		},
+		"commandCodeApiKey": "Clé API Command Code",
+		"getCommandCodeApiKey": "Obtenir la clé API Command Code"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -964,6 +971,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Effort de réflexion dynamique",
 			"description": "Prépare l'outil set_thinking_effort pour une prise en charge ultérieure : ce réglage ne stocke que la préférence, le comportement par requête arrivera dans un travail ultérieur. (expérimental)"
+		},
+		"autoMemory": {
+			"name": "Mémoire automatique du projet",
+			"description": "Conserve les faits non sensibles de l'espace de travail, les commandes de compilation et les conventions entre les sessions dans le stockage de VS Code."
+		},
+		"webSearch": {
+			"name": "Fournisseur de recherche web",
+			"apiKeyPlaceholder": "Saisissez la clé API Tavily ou Brave Search",
+			"duckduckgo": "DuckDuckGo (Sans clé API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Profil API des sous-agents",
+			"inherit": "Hériter du profil de la tâche active",
+			"description": "Profil de configuration de fournisseur séparé facultatif (par ex. un modèle plus rapide/économique) pour les sous-agents en arrière-plan."
+		},
+		"lifecycleHooks": {
+			"name": "Hooks de cycle de vie (JSON)",
+			"description": "Hooks shell facultatifs (afterFileEdit, beforeCommand, afterTaskComplete). Les commandes doivent toujours réussir les vérifications de liste autorisée et DCG."
 		}
 	},
 	"temperature": {
@@ -1213,6 +1240,30 @@
 			"history": "Historique des tâches",
 			"relative": "il y a 5 min",
 			"hover": "(survol : {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Activer l'outil d'automatisation du navigateur (Playwright)",
+			"description": "Permet à l'agent d'ouvrir des pages, cliquer sur des éléments, saisir du texte, capturer des écrans et lire les journaux de la console."
+		},
+		"headless": {
+			"label": "Mode sans tête (headless)",
+			"description": "Exécute le navigateur sans afficher de fenêtre visible. Désactivez pour observer les actions du navigateur en temps réel."
+		},
+		"useSystemChrome": {
+			"label": "Préférer Google Chrome / Chromium du système",
+			"description": "Tente de lancer un binaire Chrome/Chromium installé avant de se rabattre sur le Chromium de Playwright."
+		},
+		"viewport": {
+			"label": "Taille du viewport",
+			"description": "Dimensions du viewport du navigateur utilisées pour les captures d'écran et les coordonnées de clic.",
+			"options": {
+				"largeDesktop": "Grand bureau (1280x800)",
+				"wideDesktop": "Bureau large (1440x900)",
+				"smallDesktop": "Petit bureau (1024x768)",
+				"compact": "Compact (900x600)"
+			}
 		}
 	}
 }

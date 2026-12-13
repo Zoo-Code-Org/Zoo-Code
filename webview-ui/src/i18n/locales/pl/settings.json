@@ -42,7 +42,8 @@
 		"language": "Język",
 		"about": "O Zoo Code",
 		"skills": "Skills",
-		"rules": "Reguły"
+		"rules": "Reguły",
+		"browser": "Przeglądarka"
 	},
 	"about": {
 		"bugReport": {
@@ -354,6 +355,10 @@
 		},
 		"maxLimits": {
 			"description": "Automatycznie składaj zapytania do tych limitów przed poproszeniem o zgodę na kontynuowanie."
+		},
+		"browser": {
+			"label": "Przeglądarka",
+			"description": "Automatycznie uruchamiaj, klikaj, wpisuj tekst, przewijaj i zamykaj przeglądarkę bez pytania o zgodę (włączaj tylko na zaufanych stronach; niezaufane witryny mogą próbować wstrzykiwania promptów)"
 		}
 	},
 	"providers": {
@@ -724,7 +729,9 @@
 			"step2": "2. Uwierzytelnij się swoim kontem",
 			"step3": "3. Poświadczenia OAuth zostaną zapisane automatycznie",
 			"setupInstructions": "Instrukcja konfiguracji"
-		}
+		},
+		"commandCodeApiKey": "Klucz API Command Code",
+		"getCommandCodeApiKey": "Uzyskaj klucz API Command Code"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -965,6 +972,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamiczny wysiłek myślowy",
 			"description": "Przygotowuje narzędzie set_thinking_effort do późniejszego wsparcia: to ustawienie zapisuje tylko preferencję, zachowanie na żądanie pojawi się w kolejnych pracach. (eksperymentalne)"
+		},
+		"autoMemory": {
+			"name": "Automatyczna pamięć projektu",
+			"description": "Zachowuj niewrażliwe informacje o obszarze roboczym, polecenia budowania i konwencje między sesjami w pamięci VS Code."
+		},
+		"webSearch": {
+			"name": "Dostawca wyszukiwania w sieci",
+			"apiKeyPlaceholder": "Wpisz klucz API Tavily lub Brave Search",
+			"duckduckgo": "DuckDuckGo (Bez klucza API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Profil API podagentów",
+			"inherit": "Dziedzicz profil aktywnego zadania",
+			"description": "Opcjonalny oddzielny profil konfiguracji dostawcy (np. szybszy lub tańszy model) dla podagentów działających w tle."
+		},
+		"lifecycleHooks": {
+			"name": "Hooki cyklu życia (JSON)",
+			"description": "Opcjonalne hooki powłoki (afterFileEdit, beforeCommand, afterTaskComplete). Polecenia nadal muszą przechodzić weryfikację listy dozwolonych i DCG."
 		}
 	},
 	"temperature": {
@@ -1216,6 +1243,30 @@
 			"history": "Historia zadań",
 			"relative": "5 min temu",
 			"hover": "(po najechaniu: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Włącz narzędzie automatyzacji przeglądarki (Playwright)",
+			"description": "Pozwala agentowi otwierać strony, klikać elementy, wpisywać tekst, robić zrzuty ekranu i odczytywać logi konsoli."
+		},
+		"headless": {
+			"label": "Tryb headless",
+			"description": "Uruchamiaj przeglądarkę bez widocznego okna. Wyłącz, aby obserwować działania przeglądarki w czasie rzeczywistym."
+		},
+		"useSystemChrome": {
+			"label": "Preferuj systemowy Google Chrome / Chromium",
+			"description": "Spróbuj uruchomić zainstalowany plik binarny Chrome/Chromium przed przejściem na Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Rozmiar obszaru wyświetlania (viewport)",
+			"description": "Wymiary obszaru roboczego przeglądarki używane do zrzutów ekranu i współrzędnych kliknięć.",
+			"options": {
+				"largeDesktop": "Duży pulpit (1280x800)",
+				"wideDesktop": "Szeroki pulpit (1440x900)",
+				"smallDesktop": "Mały pulpit (1024x768)",
+				"compact": "Kompaktowy (900x600)"
+			}
 		}
 	}
 }

@@ -56,9 +56,6 @@ export const WINDOW_SHADE_SETTINGS = {
 	collapsedHeight: 500, // Default collapsed height in pixels
 }
 
-// Tolerance in pixels for determining when a container is considered "at the bottom"
-export const SCROLL_SNAP_TOLERANCE = 20
-
 /*
 overflowX: auto + inner div with padding results in an issue where the top/left/bottom padding renders but the right padding inside does not count as overflow as the width of the element is not exceeded. Once the inner div is outside the boundaries of the parent it counts as overflow.
 https://stackoverflow.com/questions/60778406/why-is-padding-right-clipped-with-overflowscroll/77292459#77292459

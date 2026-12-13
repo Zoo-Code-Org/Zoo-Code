@@ -42,7 +42,8 @@
 		"language": "言語",
 		"about": "Zoo Codeについて",
 		"skills": "Skills",
-		"rules": "ルール"
+		"rules": "ルール",
+		"browser": "ブラウザー"
 	},
 	"about": {
 		"bugReport": {
@@ -351,6 +352,10 @@
 		},
 		"maxLimits": {
 			"description": "これらの上限まで自動的にリクエストを行い、その後継続の承認を求めます。"
+		},
+		"browser": {
+			"label": "ブラウザー",
+			"description": "確認を求めずにブラウザーの起動、クリック、入力、スクロール、終了を自動実行します（信頼できるページでのみ有効にしてください。信頼できないサイトはプロンプトインジェクションを試みる可能性があります）"
 		}
 	},
 	"providers": {
@@ -721,7 +726,9 @@
 			"step2": "2. アカウントで認証",
 			"step3": "3. OAuth 認証情報は自動的に保存されます",
 			"setupInstructions": "セットアップ手順"
-		}
+		},
+		"commandCodeApiKey": "Command Code API キー",
+		"getCommandCodeApiKey": "Command Code API キーを取得"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -962,6 +969,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "ダイナミック思考強度",
 			"description": "set_thinking_effort ツールを将来のサポートに備えて準備します。この設定は選好を保存するだけで、リクエストごとの動作は後続の作業で提供されます。（実験的機能）"
+		},
+		"autoMemory": {
+			"name": "プロジェクト自動メモリ",
+			"description": "機密ではないワークスペースの事実、ビルドコマンド、規約をセッションをまたいで VS Code ストレージに保持します。"
+		},
+		"webSearch": {
+			"name": "Web 検索プロバイダー",
+			"apiKeyPlaceholder": "Tavily または Brave Search の API キーを入力",
+			"duckduckgo": "DuckDuckGo（API キー不要）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "サブエージェント API プロファイル",
+			"inherit": "アクティブなタスクのプロファイルを継承",
+			"description": "バックグラウンドのサブエージェント用のオプションの別プロバイダー設定プロファイル（より高速・低コストなモデルなど）。"
+		},
+		"lifecycleHooks": {
+			"name": "ライフサイクルフック（JSON）",
+			"description": "オプションのシェルフック（afterFileEdit、beforeCommand、afterTaskComplete）。コマンドは引き続き許可リストと DCG チェックを通過する必要があります。"
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "タスク履歴",
 			"relative": "5分前",
 			"hover": "(ホバー: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "ブラウザー自動化ツール（Playwright）を有効にする",
+			"description": "エージェントがページを開き、要素をクリックし、テキストを入力し、スクリーンショットを撮り、コンソールログを読み取れるようにします。"
+		},
+		"headless": {
+			"label": "ヘッドレスモード",
+			"description": "可視ウィンドウを表示せずにブラウザーを実行します。ブラウザーの操作をリアルタイムで見るには無効にしてください。"
+		},
+		"useSystemChrome": {
+			"label": "システムの Google Chrome / Chromium を優先する",
+			"description": "Playwright の Chromium にフォールバックする前に、インストール済みの Chrome/Chromium バイナリの起動を試みます。"
+		},
+		"viewport": {
+			"label": "ビューポートサイズ",
+			"description": "スクリーンショットやクリック座標に使用するブラウザーのビューポート寸法。",
+			"options": {
+				"largeDesktop": "大型デスクトップ (1280x800)",
+				"wideDesktop": "ワイドデスクトップ (1440x900)",
+				"smallDesktop": "小型デスクトップ (1024x768)",
+				"compact": "コンパクト (900x600)"
+			}
 		}
 	}
 }

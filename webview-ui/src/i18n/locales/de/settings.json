@@ -42,7 +42,8 @@
 		"language": "Sprache",
 		"about": "Über Zoo Code",
 		"skills": "Skills",
-		"rules": "Regeln"
+		"rules": "Regeln",
+		"browser": "Browser"
 	},
 	"about": {
 		"bugReport": {
@@ -352,6 +353,10 @@
 		},
 		"maxLimits": {
 			"description": "Anfragen bis zu diesen Grenzwerten automatisch stellen, bevor um Genehmigung zur Fortsetzung gebeten wird."
+		},
+		"browser": {
+			"label": "Browser",
+			"description": "Browser automatisch starten, klicken, tippen, scrollen und schließen ohne Nachfrage (nur auf vertrauenswürdigen Seiten aktivieren; unsichere Seiten können Prompt-Injection versuchen)"
 		}
 	},
 	"providers": {
@@ -722,7 +727,9 @@
 			"step2": "2. Melde dich mit deinem Konto an",
 			"step3": "3. Die OAuth-Anmeldedaten werden automatisch gespeichert",
 			"setupInstructions": "Einrichtungsanleitung"
-		}
+		},
+		"commandCodeApiKey": "Command Code API-Schlüssel",
+		"getCommandCodeApiKey": "Command Code API-Schlüssel abrufen"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -963,6 +970,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamische Denkintensität",
 			"description": "Bereitet das set_thinking_effort-Tool für spätere Unterstützung vor: Diese Einstellung speichert nur die Präferenz, das Verhalten pro Anfrage folgt in späterer Arbeit. (experimentell)"
+		},
+		"autoMemory": {
+			"name": "Automatischer Projektspeicher",
+			"description": "Speichert nicht-sensible Workspace-Fakten, Build-Befehle und Konventionen sitzungsübergreifend im VS-Code-Speicher."
+		},
+		"webSearch": {
+			"name": "Websuchanbieter",
+			"apiKeyPlaceholder": "Tavily- oder Brave Search-API-Schlüssel eingeben",
+			"duckduckgo": "DuckDuckGo (Kein API-Schlüssel)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Subagent-API-Profil",
+			"inherit": "Aktives Aufgabenprofil übernehmen",
+			"description": "Optionales separates Provider-Konfigurationsprofil (z. B. ein schnelleres/günstigeres Modell) für Subagents im Hintergrund."
+		},
+		"lifecycleHooks": {
+			"name": "Lifecycle-Hooks (JSON)",
+			"description": "Optionale Shell-Hooks (afterFileEdit, beforeCommand, afterTaskComplete). Befehle müssen weiterhin die Positivliste und DCG-Prüfungen bestehen."
 		}
 	},
 	"temperature": {
@@ -1210,6 +1237,30 @@
 			"history": "Aufgabenverlauf",
 			"relative": "vor 5 Min.",
 			"hover": "(Hover: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Browser-Automatisierungswerkzeug (Playwright) aktivieren",
+			"description": "Ermöglicht dem Agenten, Seiten zu öffnen, Elemente anzuklicken, Text einzugeben, Screenshots aufzunehmen und Konsolenprotokolle zu lesen."
+		},
+		"headless": {
+			"label": "Headless-Modus",
+			"description": "Führt den Browser ohne sichtbares Fenster aus. Deaktivieren, um Browser-Aktionen in Echtzeit zu beobachten."
+		},
+		"useSystemChrome": {
+			"label": "Installiertes Google Chrome / Chromium bevorzugen",
+			"description": "Versucht zuerst, eine installierte Chrome-/Chromium-Datei zu starten, bevor auf Playwright-Chromium zurückgegriffen wird."
+		},
+		"viewport": {
+			"label": "Viewport-Größe",
+			"description": "Browser-Viewport-Abmessungen für Screenshots und Klick-Koordinaten.",
+			"options": {
+				"largeDesktop": "Großer Desktop (1280x800)",
+				"wideDesktop": "Breiter Desktop (1440x900)",
+				"smallDesktop": "Kleiner Desktop (1024x768)",
+				"compact": "Kompakt (900x600)"
+			}
 		}
 	}
 }

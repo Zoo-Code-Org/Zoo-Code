@@ -42,7 +42,8 @@
 		"language": "语言",
 		"about": "关于 Zoo Code",
 		"skills": "Skills",
-		"rules": "规则"
+		"rules": "规则",
+		"browser": "浏览器"
 	},
 	"about": {
 		"bugReport": {
@@ -351,6 +352,10 @@
 		},
 		"maxLimits": {
 			"description": "在请求批准继续之前，自动发出请求，最多不超过这些限制。"
+		},
+		"browser": {
+			"label": "浏览器",
+			"description": "无需询问批准即可自动启动、点击、输入、滚动和关闭浏览器（仅在受信任页面上启用；不受信任的站点可能会尝试提示词注入）"
 		}
 	},
 	"providers": {
@@ -721,7 +726,9 @@
 			"step2": "2. 使用你的账号进行身份验证",
 			"step3": "3. OAuth 凭据将自动保存",
 			"setupInstructions": "设置说明"
-		}
+		},
+		"commandCodeApiKey": "Command Code API 密钥",
+		"getCommandCodeApiKey": "获取 Command Code API 密钥"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -962,6 +969,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "动态思考强度",
 			"description": "为后续支持准备 set_thinking_effort 工具：此设置仅保存偏好，按请求的工具行为将在后续工作中提供。（实验性功能）"
+		},
+		"autoMemory": {
+			"name": "项目自动记忆",
+			"description": "在 VS Code 存储中跨会话保留非敏感的工作区信息、构建命令和项目约定。"
+		},
+		"webSearch": {
+			"name": "网页搜索提供商",
+			"apiKeyPlaceholder": "输入 Tavily 或 Brave Search API 密钥",
+			"duckduckgo": "DuckDuckGo（无需 API 密钥）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "子智能体 API 配置文件",
+			"inherit": "继承当前任务的配置文件",
+			"description": "可选的独立提供商配置文件（例如更快/更便宜的模型），用于后台子智能体。"
+		},
+		"lifecycleHooks": {
+			"name": "生命周期钩子（JSON）",
+			"description": "可选的 Shell 钩子（afterFileEdit、beforeCommand、afterTaskComplete）。命令仍必须通过允许列表和 DCG 检查。"
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "任务历史",
 			"relative": "5 分钟前",
 			"hover": "（悬停：{{value}}）"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "启用浏览器自动化工具（Playwright）",
+			"description": "允许智能体打开网页、点击元素、输入文本、截取屏幕截图并读取控制台日志。"
+		},
+		"headless": {
+			"label": "无头模式",
+			"description": "在后台运行浏览器而不显示可见窗口。关闭此项可实时观看浏览器操作。"
+		},
+		"useSystemChrome": {
+			"label": "优先使用系统安装的 Google Chrome / Chromium",
+			"description": "在回退到 Playwright 内置 Chromium 之前，先尝试启动已安装的 Chrome/Chromium。"
+		},
+		"viewport": {
+			"label": "视口大小",
+			"description": "用于截图和点击坐标的浏览器视口尺寸。",
+			"options": {
+				"largeDesktop": "大桌面 (1280x800)",
+				"wideDesktop": "宽屏桌面 (1440x900)",
+				"smallDesktop": "小桌面 (1024x768)",
+				"compact": "紧凑 (900x600)"
+			}
 		}
 	}
 }

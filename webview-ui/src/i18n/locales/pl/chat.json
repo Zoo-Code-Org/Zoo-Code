@@ -24,7 +24,12 @@
 		"header_few": "{{count}} pliki zmienione w tej rozmowie",
 		"header_many": "{{count}} plików zmienionych w tej rozmowie",
 		"header_other": "{{count}} pliku zmienionego w tej rozmowie",
-		"lineStatsAriaLabel": "Dodane wiersze: {{added}}, usunięte wiersze: {{removed}}"
+		"lineStatsAriaLabel": "Dodane wiersze: {{added}}, usunięte wiersze: {{removed}}",
+		"review": "Przejrzyj",
+		"acceptAll": "Zaakceptuj wszystko",
+		"rejectAll": "Odrzuć wszystko",
+		"acceptFile": "Zaakceptuj zmiany w tym pliku",
+		"rejectFile": "Odrzuć zmiany w tym pliku"
 	},
 	"tokenProgress": {
 		"availableSpace": "Dostępne miejsce: {{amount}} tokenów",
@@ -117,7 +122,47 @@
 		"description": "Wybierz model używany w tej konfiguracji API.",
 		"searchPlaceholder": "Szukaj modeli...",
 		"unsupportedTooltip": "Model tego dostawcy jest konfigurowany w Ustawieniach",
-		"loading": "Ładowanie modeli..."
+		"loading": "Ładowanie modeli...",
+		"pinnedProfiles": "Przypięte profile",
+		"manageProfiles": "Profile",
+		"pinnedModels": "Przypięte modele",
+		"allModels": "Wszystkie modele",
+		"usage": "Użycie",
+		"resetSoon": "Wkrótce reset",
+		"resetInDaysHours": "Reset za {{days}}d {{hours}}g",
+		"resetInHoursMinutes": "Reset za {{hours}}g {{minutes}}m",
+		"resetInMinutes": "Reset za {{minutes}}m",
+		"contextShort": "kontekst",
+		"outputShort": "wyjście",
+		"reasoningSupported": "rozumowanie",
+		"reasoningNotSupported": "Rozumowanie nieobsługiwane",
+		"imagesSupported": "Obrazy (wizja)",
+		"imagesNotSupported": "Obrazy nieobsługiwane",
+		"cacheSupported": "Pamięć podręczna promptów",
+		"cacheNotSupported": "Brak pamięci podręcznej promptów",
+		"toolsSupported": "Wywoływanie narzędzi",
+		"toolsNotSupported": "Narzędzia nieobsługiwane",
+		"effortTitle": "Poziom rozumowania",
+		"effortDefault": "Domyślny",
+		"effortDefaultShort": "Domyśl.",
+		"effortShort": {
+			"off": "Wył.",
+			"minimal": "Min",
+			"low": "Niski",
+			"medium": "Średni",
+			"high": "Wysoki",
+			"xhigh": "xWys.",
+			"max": "Maks"
+		},
+		"effortLevels": {
+			"none": "Brak",
+			"minimal": "Minimalny",
+			"low": "Niski",
+			"medium": "Średni",
+			"high": "Wysoki",
+			"xhigh": "Bardzo wysoki",
+			"max": "Maksymalny"
+		}
 	},
 	"lockApiConfigAcrossModes": "Zablokuj konfigurację API dla wszystkich trybów w tym obszarze roboczym",
 	"unlockApiConfigAcrossModes": "Konfiguracja API jest zablokowana dla wszystkich trybów w tym obszarze roboczym (kliknij, aby odblokować)",
@@ -137,7 +182,29 @@
 		"settings": "Ustawienia Trybów",
 		"description": "Wyspecjalizowane persony, które dostosowują zachowanie Zoo.",
 		"searchPlaceholder": "Szukaj trybów...",
-		"noResults": "Nie znaleziono wyników"
+		"noResults": "Nie znaleziono wyników",
+		"modes": {
+			"architect": {
+				"name": "Architekt",
+				"description": "Planuj i projektuj przed implementacją"
+			},
+			"code": {
+				"name": "Kod",
+				"description": "Pisz, modyfikuj i refaktoryzuj kod"
+			},
+			"ask": {
+				"name": "Zapytaj",
+				"description": "Uzyskaj odpowiedzi i wyjaśnienia"
+			},
+			"debug": {
+				"name": "Debugowanie",
+				"description": "Diagnozuj i naprawiaj problemy z oprogramowaniem"
+			},
+			"orchestrator": {
+				"name": "Orkiestrator",
+				"description": "Koordynuj zadania między wieloma trybami"
+			}
+		}
 	},
 	"errorReadingFile": "Błąd odczytu pliku",
 	"noValidImages": "Nie przetworzono żadnych prawidłowych obrazów",
@@ -299,7 +366,12 @@
 		"triggerLabel_other": "{{count}} automatycznie zatwierdzonego",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Włączone",
-		"toggleAriaLabel": "Przełącz automatyczne zatwierdzanie"
+		"toggleAriaLabel": "Przełącz automatyczne zatwierdzanie",
+		"askForApproval": "Pytaj o zgodę",
+		"executeScopeDcg": "Polecenia: ochrona DCG",
+		"executeScopeAll": "Polecenia: wszystkie (*)",
+		"executeScopeList": "Polecenia: lista dozwolonych ({{count}})",
+		"allowAllCommands": "Wszystkie (*)"
 	},
 	"reasoning": {
 		"thinking": "Myślenie",
@@ -332,7 +404,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Kopiuj do pola wprowadzania (lub Shift + kliknięcie)",
-		"timerPrefix": "Automatyczne zatwierdzanie włączone. Zaznaczanie za {{seconds}}s…"
+		"timerPrefix": "Automatyczne zatwierdzanie włączone. Zaznaczanie za {{seconds}}s…",
+		"recommended": "Zalecane",
+		"otherPlaceholder": "Wpisz własną odpowiedź…",
+		"otherRowPlaceholder": "Inne (wpisz swoją odpowiedź)",
+		"multiSelect": "Wielokrotny wybór",
+		"continue": "Kontynuuj",
+		"skip": "Pomiń",
+		"submit": "Prześlij",
+		"submitSelected": "Prześlij ({{count}})",
+		"prevQuestion": "Poprzednie pytanie",
+		"nextQuestion": "Następne pytanie",
+		"collapse": "Zwiń",
+		"expand": "Rozwiń"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} wydany",
@@ -452,7 +536,10 @@
 	},
 	"queuedMessages": {
 		"title": "Wiadomości w kolejce",
-		"clickToEdit": "Kliknij, aby edytować wiadomość"
+		"clickToEdit": "Kliknij, aby edytować wiadomość",
+		"sendNow": "Wyślij teraz",
+		"edit": "Edytuj",
+		"delete": "Usuń"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo chce uruchomić komendę slash",
@@ -520,5 +607,91 @@
 		"hiddenLines_few": "{{count}} ukryte wiersze",
 		"hiddenLines_many": "{{count}} ukrytych wierszy",
 		"hiddenLines_other": "{{count}} ukrytego wiersza"
+	},
+	"selectProfile": "Wybierz profil",
+	"projectSelector": {
+		"openFolder": "Otwórz folder",
+		"noProject": "Brak projektu",
+		"currentProject": "Projekt: {{name}}",
+		"selectProject": "Wybierz projekt",
+		"searchPlaceholder": "Szukaj projektów..."
+	},
+	"addPhotos": "Dodaj zdjęcia",
+	"mentionFile": "Wspomnij o pliku",
+	"composerActions": "Akcje edytora",
+	"composerMenu": {
+		"files": "Pliki",
+		"folder": "Folder",
+		"mentions": "Wzmianki",
+		"actions": "Akcje",
+		"browser": "Przeglądarka",
+		"browserOn": "Wł.",
+		"browserOff": "Wył."
+	},
+	"browser": {
+		"wantsTo": "Zoo chce wykonać akcję przeglądarki ({{action}})",
+		"did": "Zoo wykonał akcję przeglądarki ({{action}})",
+		"actions": {
+			"launch": "otwórz stronę",
+			"click": "kliknięcie",
+			"type": "wpisz tekst",
+			"fill": "wypełnij pole",
+			"press_key": "naciśnij klawisz",
+			"wait": "czekaj",
+			"hover": "najedź",
+			"scroll_down": "przewiń w dół",
+			"scroll_up": "przewiń w górę",
+			"close": "zamknij przeglądarkę"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo chce uruchomić {{count}} podagentów",
+		"running": "Podagenci ({{completed}}/{{total}})",
+		"completed": "Podagenci ({{completed}}/{{total}} gotowe)",
+		"readOnly": "tylko do odczytu",
+		"writeWorktree": "worktree",
+		"writeShared": "zapis",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} plik(ów)",
+		"worktreeBranch": "Gałąź",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Scal",
+		"discardWorktree": "Odrzuć",
+		"worktreeMerged": "Worktree scalono z głównym obszarem roboczym",
+		"worktreeDiscarded": "Odrzucono zmiany w worktree"
+	},
+	"plan": {
+		"wantsToPresent": "Proponowany plan",
+		"presented": "Plan",
+		"approve": "Zatwierdź i wdróż",
+		"revise": "Popraw plan"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo chce pobrać adres URL",
+		"fetchedUrl": "Pobrano URL",
+		"wantsToSearchWeb": "Zoo chce przeszukać sieć",
+		"searchedWeb": "Przeszukano sieć",
+		"wantsToCheckDiagnostics": "Zoo chce sprawdzić diagnostykę",
+		"checkedDiagnostics": "Sprawdzono diagnostykę",
+		"workspaceScope": "obszar roboczy",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Wyślij wiadomość do podagenta",
+		"mergeWorktree": "Scal worktree podagenta",
+		"discardWorktree": "Odrzuć worktree podagenta",
+		"memoryAction": "Pamięć ({{action}})",
+		"readBackground": "Odczytaj wynik polecenia w tle",
+		"stopBackground": "Zatrzymaj polecenie w tle",
+		"widgetTitle": "Interaktywny widżet",
+		"widgetLoading": "Tworzenie interaktywnego widżetu..."
+	},
+	"markdown": {
+		"widgetTitle": "Interaktywny widżet",
+		"alerts": {
+			"note": "Uwaga",
+			"tip": "Wskazówka",
+			"important": "Ważne",
+			"warning": "Ostrzeżenie",
+			"caution": "Ostrożnie"
+		}
 	}
 }

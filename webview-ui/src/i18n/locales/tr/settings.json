@@ -42,7 +42,8 @@
 		"language": "Dil",
 		"about": "Zoo Code Hakkında",
 		"skills": "Skills",
-		"rules": "Kurallar"
+		"rules": "Kurallar",
+		"browser": "Tarayıcı"
 	},
 	"about": {
 		"bugReport": {
@@ -352,6 +353,10 @@
 		},
 		"maxLimits": {
 			"description": "Bu sınırlara ulaşana kadar otomatik olarak istekleri yap, sonrasında devam etmek için onay iste."
+		},
+		"browser": {
+			"label": "Tarayıcı",
+			"description": "Onay istemeden tarayıcıyı otomatik olarak başlatır, tıklar, yazar, kaydırır ve kapatır (yalnızca güvenilir sayfalarda etkinleştirin; güvenilmeyen siteler istem enjeksiyonu deneyebilir)"
 		}
 	},
 	"providers": {
@@ -722,7 +727,9 @@
 			"step2": "2. Hesabınla kimlik doğrula",
 			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
 			"setupInstructions": "Kurulum talimatları"
-		}
+		},
+		"commandCodeApiKey": "Command Code API Anahtarı",
+		"getCommandCodeApiKey": "Command Code API Anahtarı Al"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -963,6 +970,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dinamik düşünme çabası",
 			"description": "set_thinking_effort aracını sonraki destek için hazırlar: bu ayar yalnızca tercihi saklar, istek başına davranış sonraki çalışmada gelir. (deneysel)"
+		},
+		"autoMemory": {
+			"name": "Proje otomatik belleği",
+			"description": "Hassas olmayan çalışma alanı bilgilerini, derleme komutlarını ve kuralları oturumlar arasında VS Code depolamasında saklar."
+		},
+		"webSearch": {
+			"name": "Web arama sağlayıcısı",
+			"apiKeyPlaceholder": "Tavily veya Brave Search API anahtarını girin",
+			"duckduckgo": "DuckDuckGo (API Anahtarı Yok)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Alt ajan API profili",
+			"inherit": "Etkin görev profilini devral",
+			"description": "Arka plan alt ajanları için isteğe bağlı ayrı sağlayıcı yapılandırma profili (ör. daha hızlı/ekonomik bir model)."
+		},
+		"lifecycleHooks": {
+			"name": "Yaşam döngüsü kancaları (JSON)",
+			"description": "İsteğe bağlı kabuk kancaları (afterFileEdit, beforeCommand, afterTaskComplete). Komutlar yine de izin listesi ve DCG kontrollerinden geçmelidir."
 		}
 	},
 	"temperature": {
@@ -1210,6 +1237,30 @@
 			"history": "Görev geçmişi",
 			"relative": "5 dk önce",
 			"hover": "(üzerine gelince: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Tarayıcı otomasyon aracını (Playwright) etkinleştir",
+			"description": "Aracının sayfaları açmasına, öğelere tıklamasına, metin yazmasına, ekran görüntüsü almasına ve konsol günlüklerini okumasına olanak tanır."
+		},
+		"headless": {
+			"label": "Başsız (headless) mod",
+			"description": "Tarayıcıyı görünür bir pencere göstermeden çalıştırır. Tarayıcı eylemlerini gerçek zamanlı izlemek için devre dışı bırakın."
+		},
+		"useSystemChrome": {
+			"label": "Sistemdeki Google Chrome / Chromium'u tercih et",
+			"description": "Playwright Chromium'a geçmeden önce yüklü bir Chrome/Chromium ikili dosyasını başlatmayı dener."
+		},
+		"viewport": {
+			"label": "Görünüm alanı (viewport) boyutu",
+			"description": "Ekran görüntüleri ve tıklama koordinatları için kullanılan tarayıcı görünüm alanı boyutları.",
+			"options": {
+				"largeDesktop": "Büyük Masaüstü (1280x800)",
+				"wideDesktop": "Geniş Masaüstü (1440x900)",
+				"smallDesktop": "Küçük Masaüstü (1024x768)",
+				"compact": "Kompakt (900x600)"
+			}
 		}
 	}
 }

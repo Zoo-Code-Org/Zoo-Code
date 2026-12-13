@@ -42,7 +42,8 @@
 		"language": "Bahasa",
 		"about": "Tentang Zoo Code",
 		"skills": "Skills",
-		"rules": "Aturan"
+		"rules": "Aturan",
+		"browser": "Peramban"
 	},
 	"about": {
 		"bugReport": {
@@ -351,6 +352,10 @@
 		},
 		"maxLimits": {
 			"description": "Secara otomatis membuat permintaan hingga batas ini sebelum meminta persetujuan untuk melanjutkan."
+		},
+		"browser": {
+			"label": "Peramban",
+			"description": "Jalankan, klik, ketik, gulir, dan tutup peramban secara otomatis tanpa meminta persetujuan (aktifkan hanya di halaman tepercaya; situs tidak tepercaya dapat mencoba injeksi prompt)"
 		}
 	},
 	"providers": {
@@ -721,7 +726,9 @@
 			"step2": "2. Autentikasi menggunakan akunmu",
 			"step3": "3. Kredensial OAuth akan disimpan secara otomatis",
 			"setupInstructions": "Petunjuk penyiapan"
-		}
+		},
+		"commandCodeApiKey": "Kunci API Command Code",
+		"getCommandCodeApiKey": "Dapatkan Kunci API Command Code"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -962,6 +969,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Usaha berpikir dinamis",
 			"description": "Menyiapkan alat set_thinking_effort untuk dukungan berikutnya: pengaturan ini hanya menyimpan preferensi, perilaku per permintaan akan datang pada pekerjaan lanjutan. (eksperimental)"
+		},
+		"autoMemory": {
+			"name": "Memori otomatis proyek",
+			"description": "Menyimpan fakta ruang kerja non-sensitif, perintah build, dan konvensi antar sesi di penyimpanan VS Code."
+		},
+		"webSearch": {
+			"name": "Penyedia pencarian web",
+			"apiKeyPlaceholder": "Masukkan kunci API Tavily atau Brave Search",
+			"duckduckgo": "DuckDuckGo (Tanpa Kunci API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Profil API subagen",
+			"inherit": "Warisi profil tugas aktif",
+			"description": "Profil konfigurasi penyedia terpisah opsional (misalnya model yang lebih cepat/hemat) untuk subagen latar belakang."
+		},
+		"lifecycleHooks": {
+			"name": "Hook siklus hidup (JSON)",
+			"description": "Hook shell opsional (afterFileEdit, beforeCommand, afterTaskComplete). Perintah tetap harus lulus pemeriksaan daftar izin & DCG."
 		}
 	},
 	"temperature": {
@@ -1207,6 +1234,30 @@
 			"history": "Riwayat tugas",
 			"relative": "5 menit lalu",
 			"hover": "(arahkan kursor: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Aktifkan alat otomatisasi peramban (Playwright)",
+			"description": "Memungkinkan agen membuka halaman, mengeklik elemen, mengetik teks, mengambil tangkapan layar, dan membaca log konsol."
+		},
+		"headless": {
+			"label": "Mode headless",
+			"description": "Jalankan peramban tanpa menampilkan jendela yang terlihat. Nonaktifkan untuk melihat tindakan peramban secara langsung."
+		},
+		"useSystemChrome": {
+			"label": "Utamakan Google Chrome / Chromium sistem",
+			"description": "Coba jalankan biner Chrome/Chromium yang terinstal sebelum beralih ke Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Ukuran viewport",
+			"description": "Dimensi viewport peramban yang digunakan untuk tangkapan layar dan koordinat klik.",
+			"options": {
+				"largeDesktop": "Desktop Besar (1280x800)",
+				"wideDesktop": "Desktop Lebar (1440x900)",
+				"smallDesktop": "Desktop Kecil (1024x768)",
+				"compact": "Ringkas (900x600)"
+			}
 		}
 	}
 }

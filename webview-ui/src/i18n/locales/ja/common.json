@@ -57,7 +57,8 @@
 		"editOnly": "いいえ、メッセージのみ編集",
 		"deleteOnly": "いいえ、メッセージのみ削除",
 		"restoreToCheckpoint": "はい、チェックポイントを復元",
-		"proceed": "続行"
+		"proceed": "続行",
+		"revertToMessage": "このメッセージまで元に戻す（入力欄にテキストを復元）"
 	},
 	"time_ago": {
 		"just_now": "たった今",
