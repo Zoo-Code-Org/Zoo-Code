@@ -91,6 +91,7 @@ export class TaskHistoryStore {
 	private fsWatcher: fsSync.FSWatcher | null = null
 	private reconcileTimer: ReturnType<typeof setTimeout> | null = null
 	private disposed = false
+	private disposing: Promise<void> | undefined
 
 	/**
 	 * Promise that resolves when initialization is complete.
@@ -150,19 +151,32 @@ export class TaskHistoryStore {
 
 	/**
 	 * Flush pending writes, clear watchers, release resources.
+	 *
+	 * Disposal drains the in-process write lock before it settles. A queued
+	 * write therefore commits before disposal completes. New work submitted
+	 * after disposal runs only in explicit tests that reuse the store.
 	 */
-	dispose(): void {
-		this.disposed = true
+	dispose(): Promise<void> {
+		if (!this.disposing) {
+			this.disposing = (async () => {
+				try {
+					await this.writeLock
+				} finally {
+					this.disposed = true
 
-		if (this.reconcileTimer) {
-			clearTimeout(this.reconcileTimer)
-			this.reconcileTimer = null
-		}
+					if (this.reconcileTimer) {
+						clearTimeout(this.reconcileTimer)
+						this.reconcileTimer = null
+					}
 
-		if (this.fsWatcher) {
-			this.fsWatcher.close()
-			this.fsWatcher = null
+					if (this.fsWatcher) {
+						this.fsWatcher.close()
+						this.fsWatcher = null
+					}
+				}
+			})()
 		}
+		return this.disposing
 	}
 
 	// ────────────────────────────── Reads ──────────────────────────────
@@ -269,27 +283,15 @@ export class TaskHistoryStore {
 	/**
 	 * Delete a single task's history item.
 	 *
-	 * Deletion is best-effort: the unlink runs under the same per-file
-	 * advisory lock as `safeWriteJson`, so a locked read-modify-write (for
-	 * example the settlement in `clearPendingActionIfMatching`) cannot
-	 * interleave with it. A lock or unlink failure is swallowed because the
-	 * file may already be deleted; the in-memory eviction and the write
-	 * through still complete.
+	 * The unlink runs under the same per-file advisory lock as
+	 * `safeWriteJson`, so a locked read-modify-write cannot interleave.
+	 * A missing file counts as a completed deletion. Any other failure
+	 * keeps the cache record and rejects, so the caller never reports a
+	 * delete success over a file that stays on disk.
 	 */
 	async delete(taskId: string): Promise<void> {
 		return this.withLock(async () => {
-			this.cache.delete(taskId)
-			this.taskFileMtimes.delete(taskId)
-
-			// Remove per-task file (best-effort)
-			try {
-				const filePath = await this.getTaskFilePath(taskId)
-				await deleteJsonFile(filePath)
-			} catch (error) {
-				if (getErrorCode(error) !== "ENOENT")
-					console.warn("[TaskHistoryStore] Failed to delete task history:", error)
-				// File may already be deleted
-			}
+			await this.unlinkTaskFile(taskId)
 
 			// Call onWrite callback inside the lock for serialized write-through
 			if (this.onWrite) {
@@ -307,24 +309,28 @@ export class TaskHistoryStore {
 	 */
 	async deleteMany(taskIds: string[]): Promise<void> {
 		return this.withLock(async () => {
+			const failures: Array<{ taskId: string; error: Error }> = []
 			for (const taskId of taskIds) {
-				this.cache.delete(taskId)
-				this.taskFileMtimes.delete(taskId)
-
-				// Remove per-task file (best-effort)
 				try {
-					const filePath = await this.getTaskFilePath(taskId)
-					await deleteJsonFile(filePath)
+					await this.unlinkTaskFile(taskId)
 				} catch (error) {
-					if (getErrorCode(error) !== "ENOENT")
-						console.warn("[TaskHistoryStore] Failed to delete task history:", error)
-					// File may already be deleted
+					failures.push({
+						taskId,
+						error: error instanceof Error ? error : new Error(String(error)),
+					})
 				}
 			}
 
 			// Call onWrite callback inside the lock for serialized write-through
 			if (this.onWrite) {
 				await this.onWrite(this.getAll())
+			}
+
+			if (failures.length > 0) {
+				throw new Error(
+					`[TaskHistoryStore] Failed to delete task histories: ${failures.map((failure) => failure.taskId).join(", ")}`,
+					{ cause: failures[0].error },
+				)
 			}
 		})
 	}
@@ -449,6 +455,27 @@ export class TaskHistoryStore {
 	 * non-reentrant lock.
 	 */
 	private async reconcileDelegationStateCore(persistedActiveIds: ReadonlySet<string>): Promise<void> {
+		// Both interrupt paths settle the same rejected action. Startup is
+		// the second path beside the live cancel and evict paths. This core
+		// runs under the write lock, so it settles through the locked helper.
+		for (const item of Array.from(this.cache.values())) {
+			if ((item.status ?? "active") !== "interrupted" || item.pendingAction?.kind !== "create_subtask") {
+				continue
+			}
+			const attempts = item.pendingActionAttempts ?? 0
+			if (attempts >= 1) {
+				continue
+			}
+			try {
+				await this.clearPendingActionLocked(item.id, item.pendingAction.actionId)
+			} catch (error) {
+				console.error(
+					`[TaskHistoryStore] Failed to settle pending action for interrupted task ${item.id}:`,
+					error,
+				)
+				await this.bumpPendingActionAttemptsLocked(item.id, item.pendingAction.actionId, attempts)
+			}
+		}
 		// Only statuses loaded from persistence represent sessions that could have
 		// been orphaned by a crash. A delegated parent repaired to active earlier in
 		// this pass remains resumable and must not be mistaken for a second orphaned
@@ -1189,9 +1216,18 @@ export class TaskHistoryStore {
 			try {
 				writtenSecond = await this.writeTaskFile(mergedSecond, this.buildDelta(secondId, second, updatedSecond))
 			} catch (error) {
-				// First record is committed on disk. Update cache so it
-				// reflects disk state before propagating the error.
-				this.cache.set(firstId, writtenFirst)
+				// The first write is durable. Roll it back before the error
+				// surfaces, so both records converge without a restart.
+				// A failed rollback rethrows the original error and keeps
+				// the cache at the durable first state for startup repair.
+				try {
+					// Delta writes reject the restore transition, so the
+					// rollback writes the prior record as a full record.
+					const restoredFirst = await this.writeTaskFile(first)
+					this.cache.set(firstId, restoredFirst)
+				} catch {
+					this.cache.set(firstId, writtenFirst)
+				}
 				throw error
 			}
 
@@ -1229,69 +1265,137 @@ export class TaskHistoryStore {
 	 * or the persisted record is invalid or belongs to a different task ID.
 	 */
 	public async clearPendingActionIfMatching(taskId: string, expectedActionId: string): Promise<HistoryItem> {
+		return this.withLock(() => this.clearPendingActionLocked(taskId, expectedActionId))
+	}
+
+	/**
+	 * Unlink one task file under its per-file lock. A missing file counts as
+	 * deleted. Any other failure rejects and keeps the cache record.
+	 */
+	private async unlinkTaskFile(taskId: string): Promise<void> {
+		try {
+			const filePath = await this.getTaskFilePath(taskId)
+			await deleteJsonFile(filePath)
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT") {
+				throw new Error(
+					`[TaskHistoryStore] Failed to delete task history ${taskId}: ${error instanceof Error ? error.message : String(error)}`,
+					{ cause: error },
+				)
+			}
+			// File may already be deleted
+		}
+
+		this.cache.delete(taskId)
+		this.taskFileMtimes.delete(taskId)
+	}
+
+	/**
+	 * Settle a rejected pending create_subtask action on an interrupted task.
+	 * The settlement is one durable write through the disk-authoritative
+	 * compare-and-clear. A failed write persists one attempt counter on the
+	 * record before the error surfaces, so replay stays bounded.
+	 */
+	/**
+	 * Persist one settlement attempt for a still-pending rejected action.
+	 * Callers hold the write lock. A failed counter write keeps the record
+	 * unchanged; the caller decides whether to surface the original error.
+	 */
+	private async bumpPendingActionAttemptsLocked(taskId: string, actionId: string, attempts: number): Promise<void> {
+		const current = this.cache.get(taskId)
+		if (current?.pendingAction?.actionId !== actionId) {
+			return
+		}
+		const bounded: HistoryItem = { ...current, pendingActionAttempts: attempts + 1 }
+		try {
+			await this.writeTaskFile(bounded)
+			this.cache.set(taskId, bounded)
+		} catch {
+			// The counter write failed too. Keep the record unchanged.
+		}
+	}
+
+	public async settleRejectedPendingActionIfPresent(taskId: string): Promise<void> {
 		return this.withLock(async () => {
 			const cached = this.cache.get(taskId)
-			if (!cached) {
-				throw new Error(`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`)
+			if (!cached || (cached.status ?? "active") !== "interrupted") {
+				return
 			}
-			const filePath = await this.getTaskFilePath(taskId)
-			let authoritative: HistoryItem = cached
-			let missingDiskRecord = false
+			const pending = cached.pendingAction
+			if (pending?.kind !== "create_subtask") {
+				return
+			}
+			const attempts = cached.pendingActionAttempts ?? 0
+			if (attempts >= 1) {
+				return
+			}
 			try {
-				await safeWriteJson(filePath, cached, {
-					merge: (existing) => {
-						if (existing === null || existing === undefined) {
-							// Writing the cached record back would recreate a task
-							// another host deleted, so drop the stale entry first.
-							// A throwing merge writes nothing, so the deleted
-							// record stays deleted.
-							missingDiskRecord = true
-							this.cache.delete(taskId)
-							this.taskFileMtimes.delete(taskId)
-							throw new Error(
-								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`,
-							)
-						}
-						// Validate the locked disk record with the canonical
-						// task-history schema (#1726). Settlement must not
-						// rewrite malformed data and must not clear the action
-						// on a record persisted under a different task ID, so
-						// both cases drop the stale cache entry and fail
-						// closed without touching the disk record.
-						const parsed = historyItemSchema.safeParse(existing)
-						if (!parsed.success) {
-							this.cache.delete(taskId)
-							this.taskFileMtimes.delete(taskId)
-							throw new Error(
-								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has an invalid disk record`,
-							)
-						}
-						if (parsed.data.id !== taskId) {
-							this.cache.delete(taskId)
-							this.taskFileMtimes.delete(taskId)
-							throw new Error(
-								`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has a disk record with mismatched id ${parsed.data.id}`,
-							)
-						}
-						const disk = existing as HistoryItem
-						authoritative = settleRejectedCreateSubtaskAction(disk, expectedActionId)
-						return authoritative
-					},
-				})
-			} catch (error) {
-				if (missingDiskRecord) {
-					throw new Error(
-						`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`,
-					)
+				const settledItem = await this.clearPendingActionLocked(taskId, pending.actionId)
+				if (settledItem.pendingAction?.actionId === pending.actionId) {
+					// Settlement returned the action. Bound the replay.
+					await this.bumpPendingActionAttemptsLocked(taskId, pending.actionId, attempts)
 				}
+			} catch (error) {
+				await this.bumpPendingActionAttemptsLocked(taskId, pending.actionId, attempts)
 				throw error
 			}
-			this.cache.set(taskId, authoritative)
-			if (this.onWrite) {
-				await this.onWrite(this.getAll())
-			}
-			return authoritative
 		})
+	}
+
+	/**
+	 * Disk-authoritative compare-and-clear without re-entering the write
+	 * lock. Callers hold the lock and pass a task that is in the cache.
+	 */
+	private async clearPendingActionLocked(taskId: string, expectedActionId: string): Promise<HistoryItem> {
+		const cached = this.cache.get(taskId)
+		if (!cached) {
+			throw new Error(`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`)
+		}
+		const filePath = await this.getTaskFilePath(taskId)
+		let authoritative: HistoryItem = cached
+		let missingDiskRecord = false
+		try {
+			await safeWriteJson(filePath, cached, {
+				merge: (existing) => {
+					if (existing === null || existing === undefined) {
+						missingDiskRecord = true
+						this.cache.delete(taskId)
+						this.taskFileMtimes.delete(taskId)
+						throw new Error(
+							`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`,
+						)
+					}
+					const parsed = historyItemSchema.safeParse(existing)
+					if (!parsed.success) {
+						this.cache.delete(taskId)
+						this.taskFileMtimes.delete(taskId)
+						throw new Error(
+							`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has an invalid disk record`,
+						)
+					}
+					if (parsed.data.id !== taskId) {
+						this.cache.delete(taskId)
+						this.taskFileMtimes.delete(taskId)
+						throw new Error(
+							`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} has a disk record with mismatched id ${parsed.data.id}`,
+						)
+					}
+					const disk = existing as HistoryItem
+					authoritative = settleRejectedCreateSubtaskAction(disk, expectedActionId)
+					return authoritative
+				},
+			})
+		} catch (error) {
+			if (missingDiskRecord) {
+				throw new Error(`[TaskHistoryStore] clearPendingActionIfMatching: task ${taskId} not found in cache`)
+			}
+			throw error
+		}
+		this.cache.set(taskId, authoritative)
+		if (this.onWrite) {
+			await this.onWrite(this.getAll())
+		}
+		return authoritative
 	}
 
 	// ────────────────────────────── Private: Write lock ──────────────────────────────

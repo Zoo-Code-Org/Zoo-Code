@@ -29,6 +29,8 @@ vi.mock("fs/promises", () => ({
 	rmdir: vi.fn().mockResolvedValue(undefined),
 	access: vi.fn().mockResolvedValue(undefined),
 	rm: vi.fn().mockResolvedValue(undefined),
+	realpath: vi.fn().mockImplementation(async (target: string) => target),
+	stat: vi.fn().mockResolvedValue({ mtimeMs: 0 }),
 }))
 
 vi.mock("axios", () => ({

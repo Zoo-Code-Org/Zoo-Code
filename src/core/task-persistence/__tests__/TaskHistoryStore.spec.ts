@@ -706,7 +706,7 @@ describe("TaskHistoryStore", () => {
 			).rejects.toThrow("[TaskHistoryStore] atomicUpdatePair: nonexistent-parent not found")
 		})
 
-		it("partial failure: first file write lands, second throws — error surfaces; cache unchanged (known disk/cache divergence)", async () => {
+		it("partial failure: second write throws, first write rolls back, error surfaces", async () => {
 			await store.initialize()
 
 			const child = makeHistoryItem({ id: "child-partial", status: "active", ts: 1000 })
@@ -732,19 +732,18 @@ describe("TaskHistoryStore", () => {
 				),
 			).rejects.toThrow("second writeTaskFile failed")
 
-			// First file write landed on disk (known limitation — no rollback)
+			// The rollback rewrites the first record to its prior state.
 			const childFile = path.join(tmpDir, "tasks", "child-partial", GlobalFileNames.historyItem)
 			const childDisk = JSON.parse(await fs.readFile(childFile, "utf8"))
-			expect(childDisk.status).toBe("completed")
+			expect(childDisk.status).toBe("active")
 
 			// Second file write did not land
 			const parentFile = path.join(tmpDir, "tasks", "parent-partial", GlobalFileNames.historyItem)
 			const parentDisk = JSON.parse(await fs.readFile(parentFile, "utf8"))
 			expect(parentDisk.status).toBe("delegated")
 
-			// First record's cache IS updated (it was committed to disk).
-			// Second record's cache is unchanged (write never completed).
-			expect(store.get("child-partial")?.status).toBe("completed")
+			// The rollback restores both records before the error surfaces.
+			expect(store.get("child-partial")?.status).toBe("active")
 			expect(store.get("parent-partial")?.status).toBe("delegated")
 		})
 

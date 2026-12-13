@@ -51,6 +51,8 @@ export const historyItemSchema = z.object({
 	completedByChildId: z.string().optional(), // Child that completed and resumed this parent
 	completionResultSummary: z.string().optional(), // Summary from completed child
 	pendingAction: pendingTaskActionSchema.optional(),
+	// Persisted settlement attempts for a rejected pending action. The bound is one.
+	pendingActionAttempts: z.number().int().nonnegative().optional().catch(undefined),
 })
 
 export type HistoryItem = z.infer<typeof historyItemSchema>

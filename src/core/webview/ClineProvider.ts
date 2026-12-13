@@ -1061,7 +1061,7 @@ export class ClineProvider
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
 		this.taskTitleService.dispose()
-		this.taskHistoryStore.dispose()
+		await this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
 		this.diagnosticsRequestBroker.dispose()
@@ -2997,8 +2997,17 @@ export class ClineProvider
 				this.taskTitleService.cancel(taskId, "deleted")
 			}
 
-			// Delete all tasks from state in one batch
-			await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			// Delete all tasks from state in one batch. A failed unlink keeps
+			// that record in the store, so report the failure instead of
+			// removing the task directory and posting a clean state.
+			try {
+				await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			} catch (error) {
+				console.error(
+					`[deleteTaskWithId] Failed to delete task histories for ${id}: ${error instanceof Error ? error.message : String(error)}`,
+				)
+				throw error
+			}
 			this.recentTasksCache = undefined
 
 			// Delete associated shadow repositories or branches and task directories
@@ -3041,7 +3050,14 @@ export class ClineProvider
 
 	async deleteTaskFromState(id: string) {
 		this.taskTitleService.cancel(id, "deleted")
-		await this.taskHistoryStore.delete(id)
+		try {
+			await this.taskHistoryStore.delete(id)
+		} catch (error) {
+			console.error(
+				`[deleteTaskFromState] Failed to delete task history for ${id}: ${error instanceof Error ? error.message : String(error)}`,
+			)
+			throw error
+		}
 		this.recentTasksCache = undefined
 
 		await this.postStateToWebview()
