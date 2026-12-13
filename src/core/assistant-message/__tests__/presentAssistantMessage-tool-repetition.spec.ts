@@ -1,5 +1,6 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-tool-repetition.spec.ts
 
+import * as agentDispatch from "../../subagents/dispatch"
 import { DispatchState } from "../../task/dispatchState"
 import { providerIdentifiers } from "@roo-code/types"
 
@@ -205,11 +206,13 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 		)
 	}
 
+	function taskDouble() {
+		// The double supplies streaming state, approval, error recording, and tool result callbacks.
+		return mockTask as unknown as Parameters<typeof presentAssistantMessage>[0]
+	}
+
 	async function present() {
-		await presentAssistantMessage(
-			mockTask as unknown as Parameters<typeof presentAssistantMessage>[0],
-			baseSnapshot,
-		)
+		await presentAssistantMessage(taskDouble(), baseSnapshot)
 	}
 
 	/**
@@ -241,6 +244,41 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 			expect(mockTask.recordToolError).toHaveBeenCalledWith(name)
 		},
 	)
+
+	it.each(["stop_agent", "spawn_agent"] as const)("blocks completion after %s dispatch fails", async (name) => {
+		const dispatch = vi.spyOn(agentDispatch, "dispatchSubagent").mockRejectedValueOnce(new Error("unavailable"))
+		try {
+			startNextTurn([
+				{
+					type: "tool_use",
+					id: "failed",
+					name,
+					params: {},
+					nativeArgs: name === "spawn_agent" ? { message: "Review" } : { id: "worker" },
+					partial: false,
+				},
+			])
+			await present()
+			expect(dispatch).toHaveBeenCalledOnce()
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith(name)
+			const { attemptCompletionTool } = await vi.importActual<typeof import("../../tools/AttemptCompletionTool")>(
+				"../../tools/AttemptCompletionTool",
+			)
+			const pushToolResult = vi.fn()
+			await attemptCompletionTool.execute({ result: "done" }, taskDouble(), {
+				toolCallId: "complete",
+				askApproval: vi.fn(),
+				handleError: vi.fn(),
+				askFinishSubTaskApproval: vi.fn(),
+				toolDescription: () => "complete",
+				pushToolResult,
+			})
+			expect(pushToolResult).toHaveBeenCalledWith(expect.stringContaining("attempt_completion_tool_failed"))
+		} finally {
+			dispatch.mockRestore()
+		}
+	})
 
 	it.each(["partial", "denied"] as const)("does not dispatch a %s spawn", async (state) => {
 		const ask = vi.fn().mockResolvedValue({ response: "noButtonClicked" })

@@ -47,6 +47,27 @@ it("requests snapshots on reopen and stops the selected live agent", () => {
 	expect(screen.getByRole("status")).toHaveTextContent("Cancelled")
 })
 
+it("follows a queued run when output starts until the user scrolls up", () => {
+	render(<SubagentMonitor />)
+	const update = (state: string, output: string) =>
+		act(() => {
+			const agents = [{ id: "one", parent: "parent", title: "Review", state, output, activity: "", tokens: 0 }]
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "subagentSnapshot", agents } }))
+		})
+	update("queued", "")
+	const panel = screen.getByText("Waiting for an available slot.").parentElement!
+	Object.defineProperties(panel, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } })
+	panel.scrollTop = 0
+	update("running", "first")
+	expect(panel.scrollTop).toBe(500)
+	panel.scrollTop = 100
+	fireEvent.scroll(panel)
+	update("running", "second")
+	expect(panel.scrollTop).toBe(100)
+	fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }))
+	expect(panel.scrollTop).toBe(500)
+})
+
 it("shows only one answer and keeps the selected run across updates", () => {
 	render(<SubagentMonitor />)
 	const update = (secondState: string) =>
