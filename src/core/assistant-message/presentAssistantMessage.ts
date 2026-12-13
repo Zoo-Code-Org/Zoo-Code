@@ -1059,7 +1059,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					if (!block.partial && !cline.didRejectTool && !cline.didToolFailInCurrentTurn) {
 						const executedCmd = block.nativeArgs?.command ?? block.params.command ?? ""
 						if (executedCmd) {
-							const memProvider = cline.providerRef.deref()
+							const memProvider = cline.providerRef?.deref()
 							void memProvider?.getState().then((memState) => {
 								if (memState?.autoMemoryEnabled !== false && cline.globalStoragePath && cline.cwd) {
 									void ProjectMemoryService.maybeCaptureCommandMemory({
@@ -1249,7 +1249,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						completionCallbacks,
 					)
 					if (!block.partial && !cline.didToolFailInCurrentTurn) {
-						const hookProvider = cline.providerRef.deref()
+						const hookProvider = cline.providerRef?.deref()
 						void hookProvider?.getState().then((hookState) =>
 							runLifecycleHooks({
 								event: "afterTaskComplete",
@@ -1377,7 +1377,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 		!cline.didToolFailInCurrentTurn &&
 		["write_to_file", "apply_diff", "edit", "edit_file", "search_replace", "apply_patch"].includes(block.name)
 	) {
-		const hookProvider = cline.providerRef.deref()
+		const hookProvider = cline.providerRef?.deref()
 		void hookProvider?.getState().then((hookState) =>
 			runLifecycleHooks({
 				event: "afterFileEdit",

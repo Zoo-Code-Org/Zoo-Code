@@ -1245,6 +1245,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				deepseek: {},
 				moonshot: {},
 				"opencode-go": mockModels,
+				"command-code": mockModels,
 				kenari: mockModels,
 				nanogpt: mockModels,
 				"kimi-code": {},
@@ -1544,6 +1545,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				deepseek: {},
 				moonshot: {},
 				"opencode-go": mockModels,
+				"command-code": mockModels,
 				kenari: mockModels,
 				nanogpt: mockModels,
 				"kimi-code": {},
@@ -1572,8 +1574,10 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			.mockResolvedValueOnce(mockModels) // zoo-gateway
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm
 			.mockResolvedValueOnce(mockModels) // opencode-go
+			.mockResolvedValueOnce(mockModels) // command-code
 			.mockResolvedValueOnce(mockModels) // kenari
 			.mockResolvedValueOnce(mockModels) // nanogpt
+			.mockResolvedValueOnce(mockModels) // friendli
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "requestRouterModels",
@@ -1610,6 +1614,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				deepseek: {},
 				moonshot: {},
 				"opencode-go": mockModels,
+				"command-code": mockModels,
 				kenari: mockModels,
 				nanogpt: mockModels,
 				"kimi-code": {},

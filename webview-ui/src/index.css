@@ -29,6 +29,13 @@
 		--vscode-contrastBorder,
 		color-mix(in srgb, var(--vscode-foreground) 14%, transparent)
 	);
+	--shadow-sm: 0 1px 4px color-mix(in srgb, var(--vscode-widget-shadow, rgba(0, 0, 0, 0.25)) 60%, transparent);
+	--shadow-md:
+		0 4px 14px -2px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.32)),
+		0 1px 4px -1px color-mix(in srgb, var(--vscode-widget-shadow, rgba(0, 0, 0, 0.32)) 55%, transparent);
+	--shadow-lg:
+		0 10px 26px -4px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4)),
+		0 3px 8px -2px color-mix(in srgb, var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4)) 60%, transparent);
 }
 
 @theme {

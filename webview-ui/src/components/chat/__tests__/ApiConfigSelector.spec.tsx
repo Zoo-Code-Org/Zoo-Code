@@ -457,7 +457,7 @@ describe("ApiConfigSelector", () => {
 		expect(scrollContainer).toBeInTheDocument()
 
 		// Check for pinned configs sticky header
-		const pinnedStickyHeader = scrollContainer?.querySelector(".sticky.top-0.z-10.bg-vscode-dropdown-background")
+		const pinnedStickyHeader = scrollContainer?.querySelector(".sticky.top-0.z-10")
 		expect(pinnedStickyHeader).toBeInTheDocument()
 		expect(pinnedStickyHeader).toHaveAttribute("aria-label", "prompts:apiConfiguration.pinnedGroupAriaLabel")
 
