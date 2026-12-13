@@ -152,6 +152,8 @@ describe("SkillsManager", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockLstat.mockReset()
+		// Default: no symlinks. Symlink cases override with mockSymlinks.
+		mockLstat.mockImplementation(async () => ({ isSymbolicLink: () => false }))
 		mockHomedir.mockReturnValue(HOME_DIR)
 		// Default handle for the pinned publish helper (#2203). The writeFile
 		// capture lets tests assert the staged frontmatter content.
@@ -186,7 +188,7 @@ describe("SkillsManager", () => {
 		mockDirectoryExists.mockImplementation(async (dir: string) => dir === projectSkillsDir)
 		mockRealpath.mockImplementation(async (value: string) => value)
 		mockReaddir.mockImplementation(async (dir: string) => (dir === projectSkillsDir ? ["example"] : []))
-		mockStat.mockResolvedValue({ isDirectory: () => true })
+		mockStat.mockResolvedValue({ isDirectory: () => true, dev: 1, ino: 2 })
 		mockFileExists.mockResolvedValue(true)
 		const instructions = `---${language}\n(globalThis.frontmatterExecuted(), {})\n---\nInstructions`
 		const valid = `---\nname: example\ndescription: Example skill\n---\n${instructions}`
@@ -237,7 +239,7 @@ describe("SkillsManager", () => {
 			mockDirectoryExists.mockImplementation(async (dir: string) => dir === projectSkillsDir)
 			mockRealpath.mockImplementation(async (value: string) => value)
 			mockReaddir.mockImplementation(async (dir: string) => (dir === projectSkillsDir ? ["example"] : []))
-			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockStat.mockResolvedValue({ isDirectory: () => true, dev: 1, ino: 2 })
 			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue(`---${language}\n${metadata}\n---\nInstructions`)
 			await skillsManager.discoverSkills()

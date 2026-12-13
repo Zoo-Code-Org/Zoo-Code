@@ -85,6 +85,7 @@ async function publishSkillFile(
 	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let parentStatId = ""
+	let committed = false
 	try {
 		// Pin the root first. Containment is checked against its realpath.
 		const realRoot = await fs.realpath(expectedRoot)
@@ -100,7 +101,15 @@ async function publishSkillFile(
 		if (!(normParent === normRoot || normParent.startsWith(normRoot + "/"))) {
 			throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
 		}
-		dirHandle = await fs.open(parentDir, pinFlags())
+		// Resolve the parent relative to the pinned root handle on Linux.
+		// A root-entry swap after containment cannot redirect the open.
+		const relativeParent = path.relative(realRoot, parentReal)
+		if (useDescriptor && rootHandle) {
+			const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
+			dirHandle = await fs.open(parentRelPath, pinFlags())
+		} else {
+			dirHandle = await fs.open(parentDir, pinFlags())
+		}
 		const parentStat = await dirHandle.stat()
 		if (!parentStat.isDirectory()) {
 			throw new Error(`Skill parent is not a directory: ${parentDir}`)
@@ -139,30 +148,42 @@ async function publishSkillFile(
 			}
 		}
 		await fs.rename(stagedPath, targetPath)
-		if (!useDescriptor) {
-			const dirSync = await fs.open(parentReal, pinFlags())
-			try {
-				await dirSync.sync()
-			} finally {
-				await dirSync.close()
-			}
-		}
-	} catch (error) {
-		// Remove the staged sidecar. On Linux the unlink goes through the
-		// pinned handle, so a swapped path cannot redirect it. On other
-		// platforms unlink by lexical path only when the parent still
-		// names the pinned directory.
+		committed = true
+		// Sync the parent directory entry after rename. Windows needs write
+		// access for FlushFileBuffers, so skip the sync there. The rename is
+		// already committed, so a sync failure must not report failure.
 		try {
-			if (dirHandle && useDescriptor) {
-				await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
-			} else if (dirHandle) {
-				const current = await fs.stat(parentDir).catch(() => undefined)
-				if (current && `${current.dev}:${current.ino}` === `${parentStatId}`) {
-					await fs.unlink(path.join(parentDir, stagedName))
+			if (useDescriptor && dirHandle) {
+				await dirHandle.sync()
+			} else if (process.platform !== "win32") {
+				const dirSync = await fs.open(parentReal, pinFlags())
+				try {
+					await dirSync.sync()
+				} finally {
+					await dirSync.close()
 				}
 			}
-		} catch {
-			// Best effort: the staged file may never have been created.
+		} catch (syncError) {
+			console.error(`Failed to sync skill directory after publication: ${parentDir}:`, syncError)
+		}
+	} catch (error) {
+		if (!committed) {
+			// Remove the staged sidecar. On Linux the unlink goes through the
+			// pinned handle, so a swapped path cannot redirect it. On other
+			// platforms unlink by lexical path only when the parent still
+			// names the pinned directory.
+			try {
+				if (dirHandle && useDescriptor) {
+					await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
+				} else if (dirHandle) {
+					const current = await fs.stat(parentDir).catch(() => undefined)
+					if (current && `${current.dev}:${current.ino}` === `${parentStatId}`) {
+						await fs.unlink(path.join(parentDir, stagedName))
+					}
+				}
+			} catch {
+				// Best effort: the staged file may never have been created.
+			}
 		}
 		throw error
 	} finally {
@@ -745,9 +766,13 @@ export class SkillsManager {
 			throw new Error(t("skills:errors.already_exists", { name, path: skillMdPath }))
 		}
 
-		// Create the skill directory through the pinned skills root (#2203).
-		// A swapped root cannot redirect the mkdir outside the selected root.
+		// Refuse a symlinked skills root before any write (#2203).
+		// Discovery may read through it. Publication writes only a real root.
 		await fs.mkdir(skillsDir, { recursive: true })
+		const rootLink = await fs.lstat(skillsDir)
+		if (rootLink.isSymbolicLink()) {
+			throw new Error(t("skills:errors.symlinked_root_read_only", { path: skillsDir }))
+		}
 		await ensurePinnedChildDir(skillsDir, name)
 
 		// Generate SKILL.md content with frontmatter
@@ -1068,6 +1093,27 @@ Add your skill instructions here.
 	}
 
 	/**
+	 * Find the configured skills root that contains the skill's resolved path.
+	 * Returns undefined when no configured root matches (the publish helper
+	 * still enforces containment against the derived root).
+	 */
+	private async findConfiguredRootForSkill(skill: SkillMetadata): Promise<string | undefined> {
+		const dirs = await this.getSkillsDirectories()
+		const skillRealDir = await fs.realpath(path.dirname(skill.path)).catch(() => path.dirname(skill.path))
+		for (const { dir } of dirs) {
+			if (skill.source && dir) {
+				const realDir = await fs.realpath(dir).catch(() => dir)
+				const normDir = realDir.replaceAll("\\", "/")
+				const normSkill = skillRealDir.replaceAll("\\", "/")
+				if (normSkill === normDir || normSkill.startsWith(normDir + "/")) {
+					return dir
+				}
+			}
+		}
+		return undefined
+	}
+
+	/**
 	 * Update the mode associations for a skill by modifying its SKILL.md frontmatter.
 	 * @param name - Skill name
 	 * @param source - Where the skill is located ("global" or "project")
@@ -1088,6 +1134,17 @@ Add your skill instructions here.
 		}
 
 		this.assertNotContainerSkill(skill)
+
+		// Refuse a symlinked configured skills root (#2203). Discovery may
+		// read through it. The derived root from skill.path is already
+		// resolved, so check the configured roots for this source instead.
+		const configuredRoot = await this.findConfiguredRootForSkill(skill)
+		if (configuredRoot) {
+			const rootLink = await fs.lstat(configuredRoot)
+			if (rootLink.isSymbolicLink()) {
+				throw new Error(t("skills:errors.symlinked_root_read_only", { path: configuredRoot }))
+			}
+		}
 
 		// Read the current SKILL.md file
 		const fileContent = await fs.readFile(skill.path, "utf-8")

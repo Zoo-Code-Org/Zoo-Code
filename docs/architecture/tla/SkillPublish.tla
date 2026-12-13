@@ -3,13 +3,17 @@
 \* Sink: publication of the staged file. Descriptor route: /proc/self/fd publish.
 \* Failure 1: a symlink swap between validation and publication sends the
 \*   write outside the selected skills root.
-\* Failure 2: a refusal leaves a staged sidecar file behind.
+\* Failure 2: a failure after staging leaves a staged sidecar file behind.
 \* Invariant: PublishedInsideOnly and NoStagedLeftOnRefuse. See the .cfg files.
 \* Expect: path publication fails after a late swap; descriptor holds. A broken
 \*   cleanup fails NoStagedLeftOnRefuse. The refuse path runs in every config.
-\* Result: gate green. Base passes in 11 states. Path fails in 8. NoCleanup
-\*   fails in 10. Cost: one variable tuple, six booleans and phases. This
-\*   model does not prove the code. The unit oracle decides code behavior.
+\* Result: gate green after review round 1. Base passes in 20 states. Path
+\*   fails in 12. NoCleanup fails in 11. The spec splits containment
+\*   validation from the parent open. It adds post-staging failure
+\*   transitions. Cost: one variable tuple. This model does not prove
+\*   the code. The unit oracle decides code behavior.
+\* Review ratchet PR #2955 round 1: added 2 (boundary split, post-stage
+\*   failure). Covered 1 (late swap). Gap 0.
 \* Unit oracle: SkillsManager.publishSwap.spec.ts (real filesystem race).
 \* Abstraction: the descriptor route never resolves outside the pinned parent.
 \*   The code also refuses when the path identity changed. Both keep containment.
@@ -18,15 +22,16 @@ EXTENDS Naturals
 
 CONSTANTS PublishMode, Fault
 
-VARIABLES phase, swapped, inside, outside, refused, stage
+VARIABLES phase, swapped, inside, outside, refused, stage, parentsMatch
 
 TypeOK ==
-    /\ phase \in {"init", "validated", "published", "cleaned", "done"}
+    /\ phase \in {"init", "validated", "opened", "published", "cleaned", "done"}
     /\ swapped \in BOOLEAN
     /\ inside \in BOOLEAN
     /\ outside \in BOOLEAN
     /\ refused \in BOOLEAN
     /\ stage \in {"none", "staged", "cleaned"}
+    /\ parentsMatch \in BOOLEAN
 
 PublishedInsideOnly == ~outside
 
@@ -39,6 +44,7 @@ Init ==
     /\ outside = FALSE
     /\ refused = FALSE
     /\ stage = "none"
+    /\ parentsMatch = FALSE
 
 PinnedPublish == PublishMode = "descriptor" /\ Fault /= "path"
 
@@ -47,61 +53,81 @@ SwapEarly ==
     /\ phase = "init"
     /\ ~swapped
     /\ swapped' = TRUE
-    /\ UNCHANGED <<phase, inside, outside, refused, stage>>
+    /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
 
-\* Validation pins the parent and stages the file. An early swap refuses.
+\* Containment validation only. Staging is separate (added PR #2955 round 1).
 Validate ==
     /\ phase = "init"
     /\ IF swapped
         THEN refused' = TRUE
         ELSE refused' = FALSE
-    /\ stage' = "staged"
     /\ phase' = "validated"
-    /\ UNCHANGED <<swapped, inside, outside>>
+    /\ UNCHANGED <<swapped, inside, outside, stage, parentsMatch>>
 
-\* Late swap: the attacker swaps the parent after validation.
-SwapLate ==
+\* Parent open. It records whether the opened parent matches the validated
+\* directory. A swap between validation and open records a mismatch.
+OpenParent ==
     /\ phase = "validated"
+    /\ parentsMatch' = ~swapped
+    /\ stage' = "staged"
+    /\ phase' = "opened"
+    /\ UNCHANGED <<swapped, inside, outside, refused>>
+
+\* Mid swap: the attacker swaps the parent after the open.
+SwapMid ==
+    /\ phase = "opened"
     /\ ~refused
     /\ ~swapped
     /\ swapped' = TRUE
-    /\ UNCHANGED <<phase, inside, outside, refused, stage>>
+    /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
 
-\* Publication goes outside only on the path route after a swap.
+\* Publication goes outside only when the opened parent does not match the
+\* validated directory, or on the path route after a swap.
 Publish ==
-    /\ phase = "validated"
+    /\ phase = "opened"
     /\ ~refused
-    /\ IF PinnedPublish \/ ~swapped
+    /\ IF (PinnedPublish /\ parentsMatch) \/ ~swapped
         THEN /\ inside' = TRUE
              /\ outside' = FALSE
         ELSE /\ outside' = TRUE
              /\ inside' = FALSE
     /\ phase' = "published"
-    /\ UNCHANGED <<swapped, refused, stage>>
+    /\ UNCHANGED <<swapped, refused, stage, parentsMatch>>
+
+\* Post-staging failure: write, sync, recheck, or rename fails after staging.
+\* Added PR #2955 round 1. Routes through Cleanup like an early refusal.
+FailAfterStage ==
+    /\ phase = "opened"
+    /\ ~refused
+    /\ refused' = TRUE
+    /\ phase' = "validated"
+    /\ UNCHANGED <<swapped, inside, outside, stage, parentsMatch>>
 
 \* Cleanup removes the staged file. The sabotage fault breaks the removal.
 Cleanup ==
-    /\ phase = "validated"
+    /\ phase \in {"validated", "opened"}
     /\ refused
     /\ IF Fault = "noCleanup"
         THEN stage' = "staged"
         ELSE stage' = "cleaned"
     /\ phase' = "cleaned"
-    /\ UNCHANGED <<swapped, inside, outside, refused>>
+    /\ UNCHANGED <<swapped, inside, outside, refused, parentsMatch>>
 
 Finish ==
     /\ phase \in {"published", "cleaned"}
     /\ phase' = "done"
-    /\ UNCHANGED <<swapped, inside, outside, refused, stage>>
+    /\ UNCHANGED <<swapped, inside, outside, refused, stage, parentsMatch>>
 
 Next ==
     \/ SwapEarly
     \/ Validate
-    \/ SwapLate
+    \/ OpenParent
+    \/ SwapMid
     \/ Publish
+    \/ FailAfterStage
     \/ Cleanup
     \/ Finish
 
-Spec == Init /\ [][Next]_<<phase, swapped, inside, outside, refused, stage>>
+Spec == Init /\ [][Next]_<<phase, swapped, inside, outside, refused, stage, parentsMatch>>
 
 ====

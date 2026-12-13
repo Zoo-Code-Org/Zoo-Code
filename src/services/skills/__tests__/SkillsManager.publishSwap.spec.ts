@@ -132,6 +132,34 @@ describe("SKILL.md publication race (#2203)", () => {
 		},
 	)
 
+	// Pending-swap test (PR #2955 round 1): the swap lands while the
+	// update call is pending, after pinning. The pinned handle decides.
+	it.skipIf(process.platform === "win32")(
+		"updateSkillModes never writes outside after a swap while pending",
+		async () => {
+			const { skillDir, outside, manager } = await makeLayout()
+			try {
+				const pending = manager.updateSkillModes("swap-skill", "global", ["code"])
+				// Let the call pin the parent, then swap the path.
+				await new Promise((resolve) => setTimeout(resolve, 50))
+				await fs.rm(skillDir, { recursive: true }).catch(() => {})
+				await fs.symlink(outside, skillDir, "dir").catch(() => {})
+				let refused = false
+				try {
+					await pending
+				} catch {
+					refused = true
+				}
+				expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
+				if (refused) {
+					await assertNoStagedLeftovers(skillDir)
+				}
+			} finally {
+				await manager.dispose()
+			}
+		},
+	)
+
 	it.skipIf(process.platform === "win32")(
 		"updateSkillModes publishes inside the root when no swap occurs",
 		async () => {
