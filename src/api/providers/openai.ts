@@ -40,6 +40,7 @@ import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
+import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
@@ -264,11 +265,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			let stream
 			try {
-				stream = await this.client.chat.completions.create(requestOptions, {
-					signal: metadata?.abortSignal,
-					...(hasUsableTimeout(metadata?.timeoutMs) ? { timeout: toSdkTimeoutMs(metadata.timeoutMs) } : {}),
-					...(isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
-				})
+				stream = await unwrapWithRateLimitHeaders(
+					this.providerName,
+					this.client.chat.completions.create(requestOptions, {
+						signal: metadata?.abortSignal,
+						...(hasUsableTimeout(metadata?.timeoutMs)
+							? { timeout: toSdkTimeoutMs(metadata.timeoutMs) }
+							: {}),
+						...(isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
+					}),
+				)
 			} catch (error) {
 				throw handleOpenAIError(error, this.providerName)
 			}

@@ -1518,6 +1518,24 @@ export const webviewMessageHandler = async (
 		case "requestProviderInfo":
 			await handleRequestProviderInfo(provider, message)
 			break
+		case "openProjectFolder": {
+			const folderPath = typeof message.text === "string" ? message.text.trim() : ""
+			if (folderPath) {
+				try {
+					const stat = await fs.stat(folderPath)
+					if (stat.isDirectory()) {
+						await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folderPath), {
+							forceNewWindow: false,
+						})
+					}
+				} catch {
+					await vscode.commands.executeCommand("workbench.action.files.openFolder")
+				}
+			} else {
+				await vscode.commands.executeCommand("workbench.action.files.openFolder")
+			}
+			break
+		}
 		case RouterModelsMessageType.flushRouterModels: {
 			const { apiConfiguration } = await provider.getState()
 			const routerNameFlush: RouterName = toRouterName(message.text)
@@ -1579,6 +1597,7 @@ export const webviewMessageHandler = async (
 						[providerIdentifiers.deepseek]: {},
 						[providerIdentifiers.moonshot]: {},
 						[providerIdentifiers.opencodeGo]: {},
+						[providerIdentifiers.commandCode]: {},
 						[providerIdentifiers.kenari]: {},
 						[providerIdentifiers.nanogpt]: {},
 						[providerIdentifiers.kimiCode]: {},
@@ -1740,6 +1759,24 @@ export const webviewMessageHandler = async (
 			candidates.push({
 				key: providerIdentifiers.opencodeGo,
 				options: { provider: providerIdentifiers.opencodeGo, apiKey: opencodeGoApiKey },
+			})
+
+			// Command Code's /models endpoint is public, so it is fetched
+			// unconditionally like openrouter/kenari above; the key is still
+			// forwarded when present.
+			const commandCodeApiKey = message?.values?.commandCodeApiKey ?? apiConfiguration.commandCodeApiKey
+
+			if (message?.values?.commandCodeApiKey) {
+				await flushModels(
+					{ provider: providerIdentifiers.commandCode, apiKey: commandCodeApiKey },
+					handlerFor(apiConfiguration, providerIdentifiers.commandCode),
+					true,
+				)
+			}
+
+			candidates.push({
+				key: providerIdentifiers.commandCode,
+				options: { provider: providerIdentifiers.commandCode, apiKey: commandCodeApiKey },
 			})
 
 			// Kenari's /models endpoint is public — it returns the full model list with no

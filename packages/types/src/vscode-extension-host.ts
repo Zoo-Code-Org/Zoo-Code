@@ -28,9 +28,26 @@ import type { WorktreeIncludeStatus } from "./worktree.js"
 export type ProviderInfoKind = keyof ProviderInfoResultMap
 
 export interface ProviderInfoParams {
+	provider?: string
 	apiKey?: string
 	baseUrl?: string
 	modelId?: string
+}
+
+export interface ProviderUsageLimitItem {
+	id: string
+	label: string
+	remainingPercent?: number
+	valueText: string
+	resetAtMs?: number
+	resetText?: string
+}
+
+export interface ProviderUsageSummary {
+	provider: string
+	title?: string
+	limits: ProviderUsageLimitItem[]
+	updatedAt: number
 }
 
 /** Result of each lookup. The host and the webview share it, so the kind fixes the result type. */
@@ -51,6 +68,7 @@ export interface ProviderInfoResultMap {
 		org_balance: string
 		config: { aliases?: Record<string, unknown> }
 	} | null
+	providerUsage: ProviderUsageSummary | null
 }
 
 /**
@@ -597,6 +615,7 @@ export interface WebviewMessage {
 		| "webviewHeartbeat"
 		| "webviewDidFocus"
 		| "newTask"
+		| "openProjectFolder"
 		| "askResponse"
 		| "terminalOperation"
 		| "clearTask"

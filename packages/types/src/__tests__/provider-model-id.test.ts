@@ -19,6 +19,7 @@ const expectedModelIdKeys = [
 	"litellmModelId",
 	"vercelAiGatewayModelId",
 	"opencodeGoModelId",
+	"commandCodeModelId",
 	"kenariModelId",
 	"nanoGptModelId",
 	"zooGatewayModelId",

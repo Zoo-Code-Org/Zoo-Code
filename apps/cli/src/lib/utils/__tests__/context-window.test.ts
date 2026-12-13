@@ -13,6 +13,7 @@ describe("getContextWindow", () => {
 		[providerIdentifiers.litellm, "litellmModelId"],
 		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayModelId"],
 		[providerIdentifiers.opencodeGo, "opencodeGoModelId"],
+		[providerIdentifiers.commandCode, "commandCodeModelId"],
 		[providerIdentifiers.kenari, "kenariModelId"],
 		[providerIdentifiers.nanogpt, "nanoGptModelId"],
 		[providerIdentifiers.zooGateway, "zooGatewayModelId"],

@@ -62,7 +62,7 @@ const Thumbnails = ({ images, style, setImages, onHeightChange }: ThumbnailsProp
 							width: 34,
 							height: 34,
 							objectFit: "cover",
-							borderRadius: 4,
+							borderRadius: 6,
 							cursor: "pointer",
 						}}
 						onClick={() => handleImageClick(image)}

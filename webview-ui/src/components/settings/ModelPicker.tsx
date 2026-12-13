@@ -41,6 +41,7 @@ type ModelIdKey = keyof Pick<
 	| "litellmModelId"
 	| "vercelAiGatewayModelId"
 	| "opencodeGoModelId"
+	| "commandCodeModelId"
 	| "kenariModelId"
 	| "nanoGptModelId"
 	| "zooGatewayModelId"

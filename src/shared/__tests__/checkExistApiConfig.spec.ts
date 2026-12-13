@@ -215,6 +215,7 @@ describe("checkExistKey", () => {
 		[providerIdentifiers.friendli, "friendliApiKey"],
 		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayApiKey"],
 		[providerIdentifiers.opencodeGo, "opencodeGoApiKey"],
+		[providerIdentifiers.commandCode, "commandCodeApiKey"],
 		[providerIdentifiers.kenari, "kenariApiKey"],
 		[providerIdentifiers.nanogpt, "nanoGptApiKey"],
 		[providerIdentifiers.baseten, "basetenApiKey"],

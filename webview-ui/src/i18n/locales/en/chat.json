@@ -135,7 +135,11 @@
 	},
 	"selectMode": "Select mode for interaction",
 	"selectApiConfig": "Select API configuration",
+	"selectProfile": "Select profile",
 	"selectModel": "Select model",
+	"projectSelector": {
+		"openFolder": "Open folder"
+	},
 	"lockApiConfigAcrossModes": "Lock API configuration across all modes in this workspace",
 	"unlockApiConfigAcrossModes": "API configuration is locked across all modes in this workspace (click to unlock)",
 	"enhancePrompt": "Enhance prompt with additional context",
@@ -145,22 +149,72 @@
 		"settings": "Mode Settings",
 		"description": "Specialized personas that tailor Zoo's behavior.",
 		"searchPlaceholder": "Search modes...",
-		"noResults": "No results found"
+		"noResults": "No results found",
+		"modes": {
+			"architect": {
+				"name": "Architect",
+				"description": "Plan and design before implementation"
+			},
+			"code": {
+				"name": "Code",
+				"description": "Write, modify, and refactor code"
+			},
+			"ask": {
+				"name": "Ask",
+				"description": "Get answers and explanations"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "Diagnose and fix software issues"
+			},
+			"orchestrator": {
+				"name": "Orchestrator",
+				"description": "Coordinate tasks across multiple modes"
+			}
+		}
 	},
 	"modelSelector": {
 		"title": "Models",
+		"usage": "Usage",
 		"settings": "Model Settings",
 		"description": "Choose the model used for this API configuration.",
 		"searchPlaceholder": "Search models...",
 		"unsupportedTooltip": "This provider's model is configured in Settings",
-		"loading": "Loading models..."
+		"loading": "Loading models...",
+		"contextShort": "context",
+		"outputShort": "output",
+		"reasoningSupported": "reasoning",
+		"effortTitle": "Reasoning effort",
+		"effortDefault": "Default",
+		"effortDefaultShort": "Default",
+		"effortShort": {
+			"off": "Off",
+			"minimal": "Min",
+			"low": "Low",
+			"medium": "Med",
+			"high": "High",
+			"xhigh": "xHigh",
+			"max": "Max"
+		},
+		"effortLevels": {
+			"none": "None",
+			"minimal": "Minimal",
+			"low": "Low",
+			"medium": "Medium",
+			"high": "High",
+			"xhigh": "Extra high",
+			"max": "Max"
+		}
 	},
 	"enhancePromptDescription": "The 'Enhance Prompt' button helps improve your prompt by providing additional context, clarification, or rephrasing. Try typing a prompt in here and clicking the button again to see how it works.",
 	"addImages": "Add images to message",
+	"addPhotos": "Add photos",
+	"mentionFile": "Mention a file",
+	"composerActions": "Composer actions",
 	"pressToSend": "Press {{keyCombination}} to send",
 	"stopTts": "Stop text-to-speech",
 	"typeMessage": "Type a message...",
-	"typeTask": "Type your task here...",
+	"typeTask": "Build anything",
 	"addContext": "@ to add context, / for commands",
 	"dragFiles": "hold shift to drag in files",
 	"dragFilesImages": "hold shift to drag in files/images",
@@ -340,6 +394,7 @@
 		"none": "None",
 		"description": "Run these actions without asking for permission. Only enable for actions you fully trust.",
 		"triggerLabelOff": "Auto-approve off",
+		"askForApproval": "Ask for approval",
 		"triggerLabelOffShort": "Off",
 		"triggerLabel_zero": "0 auto-approve",
 		"triggerLabel_one": "{{count}} auto-approved",

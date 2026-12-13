@@ -173,6 +173,7 @@ describe("Model Validation Functions", () => {
 		poe: {},
 		deepseek: {},
 		"opencode-go": {},
+		"command-code": {},
 		kenari: {},
 		nanogpt: {},
 		"zoo-gateway": {},

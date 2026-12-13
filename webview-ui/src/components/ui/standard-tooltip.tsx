@@ -23,6 +23,8 @@ interface StandardTooltipProps {
 	maxWidth?: number | string
 	/** Delay in milliseconds before showing the tooltip */
 	delay?: number
+	/** Optional controlled open state (e.g. false while an attached popover is open) */
+	open?: boolean
 }
 
 /**
@@ -59,6 +61,7 @@ export function StandardTooltip({
 	asChild = true,
 	maxWidth,
 	delay = STANDARD_TOOLTIP_DELAY,
+	open,
 }: StandardTooltipProps) {
 	// Don't render tooltip if content is empty or only whitespace.
 	if (!content || (typeof content === "string" && !content.trim())) {
@@ -68,7 +71,7 @@ export function StandardTooltip({
 	const style = maxWidth ? { maxWidth: typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth } : undefined
 
 	return (
-		<Tooltip delayDuration={delay}>
+		<Tooltip open={open} delayDuration={delay}>
 			<TooltipTrigger asChild={asChild}>{children}</TooltipTrigger>
 			<TooltipContent
 				side={side}

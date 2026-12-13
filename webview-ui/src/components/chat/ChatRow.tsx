@@ -15,8 +15,6 @@ import type {
 	CompletionCheckpoint,
 } from "@roo-code/types"
 
-import { Mode } from "@roo/modes"
-
 import { COMMAND_OUTPUT_STRING } from "@roo/combineCommandSequences"
 import { safeJsonParse } from "@roo/core"
 
@@ -229,7 +227,6 @@ export const ChatRowContent = ({
 		mcpServers,
 		alwaysAllowMcp,
 		currentCheckpoint,
-		mode,
 		apiConfiguration,
 		clineMessages,
 		currentTaskItem,
@@ -240,7 +237,6 @@ export const ChatRowContent = ({
 	const { info: model } = useSelectedModel(apiConfiguration)
 	const [isEditing, setIsEditing] = useState(false)
 	const [editedContent, setEditedContent] = useState("")
-	const [editMode, setEditMode] = useState<Mode>(mode || "code")
 	const [editImages, setEditImages] = useState<string[]>([])
 
 	// Handle message events for image selection during edit mode
@@ -266,18 +262,16 @@ export const ChatRowContent = ({
 		setIsEditing(true)
 		setEditedContent(message.text || "")
 		setEditImages(message.images || [])
-		setEditMode(mode || "code")
 		// Edit mode is now handled entirely in the frontend
 		// No need to notify the backend
-	}, [message.text, message.images, mode])
+	}, [message.text, message.images])
 
 	// Handle cancel edit
 	const handleCancelEdit = useCallback(() => {
 		setIsEditing(false)
 		setEditedContent(message.text || "")
 		setEditImages(message.images || [])
-		setEditMode(mode || "code")
-	}, [message.text, message.images, mode])
+	}, [message.text, message.images])
 
 	// Handle save edit
 	const handleSaveEdit = useCallback(() => {
@@ -1291,9 +1285,6 @@ export const ChatRowContent = ({
 											onSend={handleSaveEdit}
 											onSelectImages={handleSelectImages}
 											shouldDisableImages={!model?.supportsImages}
-											mode={editMode}
-											setMode={setEditMode}
-											modeShortcutText=""
 											isEditMode={true}
 											onCancel={handleCancelEdit}
 										/>

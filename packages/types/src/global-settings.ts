@@ -407,6 +407,7 @@ export const SECRET_STATE_KEYS = [
 	"friendliApiKey",
 	"vercelAiGatewayApiKey",
 	"opencodeGoApiKey",
+	"commandCodeApiKey",
 	"kenariApiKey",
 	"nanoGptApiKey",
 	"basetenApiKey",

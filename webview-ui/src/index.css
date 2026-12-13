@@ -24,6 +24,13 @@
 
 @plugin "tailwindcss-animate";
 
+@theme inline {
+	--color-zoo-composer-menu-border: var(
+		--vscode-contrastBorder,
+		color-mix(in srgb, var(--vscode-foreground) 14%, transparent)
+	);
+}
+
 @theme {
 	--font-display: var(--vscode-font-family);
 
@@ -265,6 +272,15 @@ html {
 body {
 	margin: 0;
 	line-height: 1.25;
+}
+
+.vscode-dark .zoo-composer-card {
+	background-color: #191a1b;
+}
+
+/* The positioning wrapper can overlap a different toolbar button after a resize. */
+[data-radix-popper-content-wrapper]:has(> .zoo-chat-trigger-tooltip) {
+	pointer-events: none;
 }
 
 body.scrollable,

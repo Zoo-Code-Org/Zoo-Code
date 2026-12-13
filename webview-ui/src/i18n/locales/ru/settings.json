@@ -393,6 +393,8 @@
 		"getOpencodeGoApiKey": "Получить ключ API Opencode Go",
 		"kenariApiKey": "Ключ API Kenari",
 		"getKenariApiKey": "Получить ключ API Kenari",
+		"commandCodeApiKey": "Ключ API Command Code",
+		"getCommandCodeApiKey": "Получить ключ API Command Code",
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "Ключ API NanoGPT",

@@ -96,6 +96,73 @@ describe("ModelSelector", () => {
 		expect(screen.getByTestId("model-selector-trigger")).toBeDisabled()
 	})
 
+	test.each([
+		["google/gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "gemini"],
+		["claude-sonnet-4-6", undefined, "claude"],
+		["openai/o3-mini", undefined, "openai"],
+		["gateway/deepseek/deepseek-v4-flash", undefined, "deepseek"],
+		["qwen3.5-coder", undefined, "qwen"],
+		["custom/123", "MiniMax M2.7", "minimax"],
+		["other/my-gemini-wrapper", "Private model", providerIdentifiers.commandCode],
+	])("uses the right icon for %s through Command Code", (modelId, displayName, icon) => {
+		routerModelsResult.value = {
+			data: { [providerIdentifiers.commandCode]: { [modelId]: { ...base, displayName } } },
+			isLoading: false,
+		}
+		render(
+			<ModelSelector
+				apiConfiguration={{ apiProvider: providerIdentifiers.commandCode, commandCodeModelId: modelId }}
+				title="Select model"
+			/>,
+		)
+		const trigger = screen.getByTestId("model-selector-trigger")
+		const iconSelector = `[data-model-icon="${icon}"] svg`
+		expect(trigger.querySelector(iconSelector)).toBeInTheDocument()
+		fireEvent.click(trigger)
+		expect(screen.getByTestId("model-selector-item").querySelector(iconSelector)).toBeInTheDocument()
+	})
+
+	test("opens the Command Code catalog and patches only its own model field", () => {
+		const current = "deepseek/custom"
+		const next = "google/next"
+		routerModelsResult.value = { data: undefined, isLoading: true }
+		const config: ProviderSettings = { apiProvider: providerIdentifiers.commandCode, commandCodeModelId: current }
+		const { rerender } = render(<ModelSelector apiConfiguration={config} title="Select model" />)
+		const trigger = screen.getByTestId("model-selector-trigger")
+		expect(trigger).toHaveTextContent(current)
+		fireEvent.click(trigger)
+		expect(screen.getByRole("status")).toBeInTheDocument()
+
+		routerModelsResult.value = {
+			data: {
+				[providerIdentifiers.commandCode]: {
+					[current]: { ...base, supportsReasoningEffort: ["disable", "high"] },
+					[next]: { ...base, displayName: "Next model" },
+				},
+				[providerIdentifiers.openrouter]: { "unrelated-model": base },
+			},
+			isLoading: false,
+		}
+		rerender(<ModelSelector apiConfiguration={config} title="Select model" />)
+		expect(screen.getAllByTestId("model-selector-name").map((item) => item.textContent)).toEqual([
+			current,
+			"Next model",
+		])
+		fireEvent.click(screen.getByRole("button", { name: /Next model/ }))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateProfileModel",
+			text: "default",
+			values: {
+				expectedProvider: providerIdentifiers.commandCode,
+				patch: expect.objectContaining({
+					commandCodeModelId: next,
+					reasoningEffort: null,
+					enableReasoningEffort: null,
+				}),
+			},
+		})
+	})
+
 	test("shows a search bar since anthropic has more than 6 models and filters the list", () => {
 		render(<ModelSelector apiConfiguration={anthropicConfig} title="Select model" />)
 
@@ -278,7 +345,9 @@ describe("ModelSelector", () => {
 
 		fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
-		const labels = screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+		const labels = screen
+			.getAllByTestId("model-selector-item")
+			.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		expect(labels).toEqual(["model-active", "model-new"])
 	})
 
@@ -297,7 +366,9 @@ describe("ModelSelector", () => {
 		)
 		fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
-		const labels = screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+		const labels = screen
+			.getAllByTestId("model-selector-item")
+			.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		expect(labels).toEqual(["model-a", "model-c"])
 	})
 
@@ -317,7 +388,10 @@ describe("ModelSelector", () => {
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
 			const items = screen.getAllByTestId("model-selector-item")
-			expect(items.map((el) => el.textContent)).toEqual(["vendor/model-one", "vendor/model-two"])
+			expect(items.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)).toEqual([
+				"vendor/model-one",
+				"vendor/model-two",
+			])
 
 			fireEvent.click(items[1])
 
@@ -383,7 +457,9 @@ describe("ModelSelector", () => {
 		const openPicker = () => {
 			render(<ModelSelector apiConfiguration={friendliConfig} title="Select model" />)
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
-			return screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+			return screen
+				.getAllByTestId("model-selector-item")
+				.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		}
 
 		test("requests the Friendli catalog", () => {
@@ -418,7 +494,10 @@ describe("ModelSelector", () => {
 		})
 
 		test("replaces the static list with the fetched catalog in the same mounted picker", () => {
-			const listed = () => screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+			const listed = () =>
+				screen
+					.getAllByTestId("model-selector-item")
+					.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 			const { rerender } = render(<ModelSelector apiConfiguration={friendliConfig} title="Select model" />)
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
 			expect(listed()).toEqual(staticIds)

@@ -1,6 +1,16 @@
 import React from "react"
 import { Fzf } from "fzf"
-import { Check, X } from "lucide-react"
+import {
+	Bug,
+	Check,
+	Code2,
+	DraftingCompass,
+	MessageCircleQuestion,
+	Sparkles,
+	Workflow,
+	X,
+	type LucideIcon,
+} from "lucide-react"
 
 import { type ModeConfig, type CustomModePrompts, TelemetryEventName } from "@roo-code/types"
 
@@ -16,8 +26,24 @@ import { useRooPortal } from "@/components/ui/hooks/useRooPortal"
 import { Popover, PopoverContent, PopoverTrigger, StandardTooltip } from "@/components/ui"
 
 import { IconButton } from "./IconButton"
+import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipClassName } from "./chatControlStyles"
 
 const SEARCH_THRESHOLD = 6
+
+// Built-in modes ship emoji in their stored names. Use real icons instead and
+// localize their labels; anything unknown (a user's own mode) keeps its name.
+const BUILT_IN_MODE_ICONS: Record<string, LucideIcon> = {
+	architect: DraftingCompass,
+	code: Code2,
+	ask: MessageCircleQuestion,
+	debug: Bug,
+	orchestrator: Workflow,
+}
+
+// eslint-disable-next-line no-misleading-character-class
+const EMOJI_PREFIX = /^\p{Extended_Pictographic}[\uFE0F\u200D\u20E3]*\s*/u
+
+const stripLeadingEmoji = (value: string) => value.replace(EMOJI_PREFIX, "")
 
 interface ModeSelectorProps {
 	value: Mode
@@ -29,6 +55,12 @@ interface ModeSelectorProps {
 	customModes?: ModeConfig[]
 	customModePrompts?: CustomModePrompts
 	disableSearch?: boolean
+	/** Skip the hover tooltip where the trigger already labels the control, e.g. the composer. */
+	hideTooltip?: boolean
+	/** Render only the mode icon (when available) to save horizontal space. */
+	iconOnly?: boolean
+	/** Optional classes for the popover menu surface (e.g. higher z-index when nested). */
+	menuClassName?: string
 }
 
 export const ModeSelector = ({
@@ -41,6 +73,9 @@ export const ModeSelector = ({
 	customModes,
 	customModePrompts,
 	disableSearch = false,
+	hideTooltip = false,
+	iconOnly = false,
+	menuClassName,
 }: ModeSelectorProps) => {
 	const [open, setOpen] = React.useState(false)
 	const [searchValue, setSearchValue] = React.useState("")
@@ -210,6 +245,32 @@ export const ModeSelector = ({
 		}
 	}, [open])
 
+	const presentMode = React.useCallback(
+		(mode: (typeof modes)[number] | undefined) => {
+			if (!mode) return { icon: undefined, name: "", description: undefined }
+			const builtIn = mode.slug in BUILT_IN_MODE_ICONS
+			// Fall back to the stored label when a translation is absent (or stubbed in tests).
+			const localize = (field: "name" | "description", fallback: string) => {
+				const key = `chat:modeSelector.modes.${mode.slug}.${field}`
+				const translated = t(key)
+				return translated === key ? fallback : translated
+			}
+			return {
+				// Custom modes get a neutral icon so every row is visually anchored.
+				icon: BUILT_IN_MODE_ICONS[mode.slug] ?? Sparkles,
+				name: builtIn ? localize("name", stripLeadingEmoji(mode.name)) : stripLeadingEmoji(mode.name),
+				description: mode.description
+					? builtIn
+						? localize("description", mode.description)
+						: mode.description
+					: undefined,
+			}
+		},
+		[t],
+	)
+
+	const selectedPresentation = presentMode(selectedMode)
+
 	// Determine if search should be shown.
 	const showSearch = !disableSearch && modes.length > SEARCH_THRESHOLD
 
@@ -218,27 +279,58 @@ export const ModeSelector = ({
 
 	return (
 		<Popover open={open} onOpenChange={onOpenChange} data-testid="mode-selector-root">
-			<StandardTooltip content={title}>
-				<PopoverTrigger
-					disabled={disabled}
-					data-testid="mode-selector-trigger"
-					className={cn(
-						"inline-flex items-center relative whitespace-nowrap px-1.5 py-1 text-xs",
-						selectorTriggerClassName,
-						disabled ? "opacity-50 cursor-not-allowed" : enabledSelectorTriggerClassName,
-						triggerClassName,
-						!disabled && !hasOpenedModeSelector
-							? "bg-primary opacity-90 hover:bg-primary-hover text-vscode-button-foreground"
-							: null,
-					)}>
-					<span className="truncate">{selectedMode?.name || ""}</span>
-				</PopoverTrigger>
-			</StandardTooltip>
+			{(() => {
+				const showIconOnly = iconOnly && Boolean(selectedPresentation.icon)
+				const triggerLabel = selectedPresentation.name ? `${title}: ${selectedPresentation.name}` : title
+				const trigger = (
+					<PopoverTrigger
+						disabled={disabled}
+						data-testid="mode-selector-trigger"
+						aria-label={showIconOnly ? triggerLabel : title}
+						className={cn(
+							"inline-flex items-center relative whitespace-nowrap px-1.5 py-1 text-xs",
+							selectorTriggerClassName,
+							disabled ? "opacity-50 cursor-not-allowed" : enabledSelectorTriggerClassName,
+							triggerClassName,
+							!disabled && !hasOpenedModeSelector
+								? "bg-primary opacity-90 hover:bg-primary-hover text-vscode-button-foreground"
+								: null,
+						)}>
+						{selectedPresentation.icon && (
+							<selectedPresentation.icon
+								aria-hidden="true"
+								className={cn("size-3.5 shrink-0", !showIconOnly && "mr-1")}
+							/>
+						)}
+						{!showIconOnly && <span className="truncate">{selectedPresentation.name}</span>}
+					</PopoverTrigger>
+				)
+				return hideTooltip && !showIconOnly ? (
+					trigger
+				) : (
+					<StandardTooltip
+						open={open ? false : undefined}
+						content={triggerLabel}
+						className={chatTriggerTooltipClassName}>
+						{trigger}
+					</StandardTooltip>
+				)
+			})()}
 			<PopoverContent
+				data-testid="mode-selector-menu"
 				align="start"
 				sideOffset={4}
 				container={portalContainer}
-				className="p-0 overflow-hidden min-w-80 max-w-9/10">
+				onOpenAutoFocus={(e) => {
+					if (!showSearch) e.preventDefault()
+				}}
+				onCloseAutoFocus={(e) => e.preventDefault()}
+				className={cn(
+					chatMenuBoundsClassName,
+					chatMenuSurfaceClassName,
+					"w-[min(20rem,calc(100vw-16px))] p-0 overflow-hidden",
+					menuClassName,
+				)}>
 				<div className="flex flex-col w-full">
 					{/* Show search bar only when there are more than SEARCH_THRESHOLD items, otherwise show info blurb */}
 					{showSearch ? (
@@ -276,6 +368,8 @@ export const ModeSelector = ({
 							<div className="py-1">
 								{filteredModes.map((mode) => {
 									const isSelected = mode.slug === value
+									const presentation = presentMode(mode)
+									const ModeIcon = presentation.icon
 									return (
 										<div
 											key={mode.slug}
@@ -289,11 +383,17 @@ export const ModeSelector = ({
 													: "",
 											)}
 											data-testid="mode-selector-item">
+											{ModeIcon && (
+												<ModeIcon
+													aria-hidden="true"
+													className="mr-2 size-4 shrink-0 opacity-90"
+												/>
+											)}
 											<div className="flex-1 min-w-0">
-												<div className="font-bold truncate">{mode.name}</div>
-												{mode.description && (
+												<div className="font-bold truncate">{presentation.name}</div>
+												{presentation.description && (
 													<div className="text-xs text-vscode-descriptionForeground truncate">
-														{mode.description}
+														{presentation.description}
 													</div>
 												)}
 											</div>

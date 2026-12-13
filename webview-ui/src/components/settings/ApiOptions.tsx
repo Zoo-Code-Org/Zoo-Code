@@ -85,6 +85,7 @@ import {
 	Friendli,
 	VercelAiGateway,
 	OpenCodeGo,
+	CommandCode,
 	Kenari,
 	NanoGPT,
 	ZooGateway,
@@ -696,6 +697,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.opencodeGo && (
 						<OpenCodeGo
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.commandCode && (
+						<CommandCode
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

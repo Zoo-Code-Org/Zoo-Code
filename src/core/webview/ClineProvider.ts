@@ -78,6 +78,7 @@ import {
 	isRetiredProvider,
 	modelIdKeys,
 	providerIdentifiers,
+	reasoningEffortsExtended,
 } from "@roo-code/types"
 import { RateLimitClock, createRateLimitClock } from "../task/RateLimitClock"
 import { TaskRegistry } from "../task/TaskRegistry"
@@ -239,6 +240,10 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"awsCustomArnBaseModelId",
 	"awsModelContextWindow",
 ])
+
+// Reasoning level switches the composer can write. Cleared with null/undefined like the
+// reset-only keys above, but a valid level may be set because the effort picker needs it.
+const PROFILE_REASONING_PATCH_KEYS: ReadonlySet<string> = new Set(["reasoningEffort", "enableReasoningEffort"])
 
 type GetStateOptions = {
 	includeTaskHistory?: boolean
@@ -2348,7 +2353,31 @@ export class ClineProvider
 					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
 
 					for (const [key, value] of Object.entries(patch)) {
-						if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
+						if (PROFILE_REASONING_PATCH_KEYS.has(key)) {
+							if (key === "reasoningEffort") {
+								if (value === null || value === undefined) {
+									delete merged[key]
+									continue
+								}
+
+								if (
+									typeof value !== "string" ||
+									(value !== "disable" &&
+										!reasoningEffortsExtended.includes(
+											value as (typeof reasoningEffortsExtended)[number],
+										))
+								) {
+									throw new Error(`Key "reasoningEffort" must be a known level or null`)
+								}
+							} else if (value === null || value === undefined) {
+								delete merged[key]
+								continue
+							} else if (typeof value !== "boolean") {
+								throw new Error(`Key "enableReasoningEffort" must be a boolean or null`)
+							}
+
+							merged[key] = value
+						} else if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
 							if (typeof value !== "string" || value.length === 0) {
 								throw new Error(`Key "${key}" must be a non-empty string in a model patch`)
 							}

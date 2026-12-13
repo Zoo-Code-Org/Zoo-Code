@@ -464,6 +464,8 @@
 		"getOpencodeGoApiKey": "Get Opencode Go API Key",
 		"kenariApiKey": "Kenari API Key",
 		"getKenariApiKey": "Get Kenari API Key",
+		"commandCodeApiKey": "Command Code API Key",
+		"getCommandCodeApiKey": "Get Command Code API Key",
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API Key",

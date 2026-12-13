@@ -44,6 +44,7 @@ import {
 	FriendliHandler,
 	VercelAiGatewayHandler,
 	OpencodeGoHandler,
+	CommandCodeHandler,
 	KenariHandler,
 	NanoGptHandler,
 	ZooGatewayHandler,
@@ -288,6 +289,8 @@ export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 			return new VercelAiGatewayHandler(options)
 		case providerIdentifiers.opencodeGo:
 			return new OpencodeGoHandler(options)
+		case providerIdentifiers.commandCode:
+			return new CommandCodeHandler(options)
 		case providerIdentifiers.kenari:
 			return new KenariHandler(options)
 		case providerIdentifiers.nanogpt:

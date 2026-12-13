@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@/utils/test-utils"
+import { render, screen, fireEvent, waitFor, within } from "@/utils/test-utils"
 import { vscode } from "@/utils/vscode"
 import { providerIdentifiers } from "@roo-code/types"
 
@@ -288,25 +288,15 @@ describe("ApiConfigSelector", () => {
 		const trigger = screen.getByTestId("dropdown-trigger")
 		fireEvent.click(trigger)
 
-		const content = screen.getByTestId("popover-content")
-		// Get all config items by looking for the group class
-		const configRows = content.querySelectorAll(".group")
-
-		// Extract the config names from each row
-		const configNames: string[] = []
-		configRows.forEach((row) => {
-			// Find the first span that's flex-shrink-0 (the profile name)
-			const nameElement = row.querySelector(".flex-1 span.flex-shrink-0")
-			if (nameElement?.textContent) {
-				configNames.push(nameElement.textContent)
-			}
+		const configRows = within(screen.getByTestId("popover-content")).getAllByRole("button", {
+			name: /^Config [123]/,
 		})
 
 		// Pinned configs should appear first
-		expect(configNames[0]).toBe("Config 1")
-		expect(configNames[1]).toBe("Config 3")
+		expect(configRows[0]).toHaveAccessibleName(/^Config 1/)
+		expect(configRows[1]).toHaveAccessibleName(/^Config 3/)
 		// Unpinned config should appear after separator
-		expect(configNames[2]).toBe("Config 2")
+		expect(configRows[2]).toHaveAccessibleName(/^Config 2/)
 	})
 
 	test("toggles pin status when pin button is clicked", () => {
@@ -429,11 +419,9 @@ describe("ApiConfigSelector", () => {
 		fireEvent.change(searchInput, { target: { value: "Config" } })
 
 		// Pin a config
-		const config2Row = screen.getByText("Config 2").closest("div")
-		const pinButton = config2Row?.querySelector("button")
-		if (pinButton) {
-			fireEvent.click(pinButton)
-		}
+		const config2Row = screen.getByText("Config 2").closest(".group")
+		if (!(config2Row instanceof HTMLElement)) throw new Error("Missing Config 2 row")
+		fireEvent.click(within(config2Row).getByRole("button", { name: "chat:pin" }))
 
 		// Search value should be maintained
 		expect(searchInput.value).toBe("Config")
@@ -479,16 +467,12 @@ describe("ApiConfigSelector", () => {
 		expect(screen.getAllByText("Config 3").length).toBeGreaterThan(0)
 
 		// Verify pinned container contains the pinned configs
-		if (pinnedStickyHeader) {
-			const elements = pinnedStickyHeader.querySelectorAll(".flex-shrink-0")
-			const pinnedConfigTexts = Array.from(elements)
-				.map((el) => (el as Element).textContent)
-				.filter((text) => text?.startsWith("Config"))
-
-			expect(pinnedConfigTexts).toContain("Config 1")
-			expect(pinnedConfigTexts).toContain("Config 2")
-			expect(pinnedConfigTexts).toContain("Config 3")
-		}
+		if (!(pinnedStickyHeader instanceof HTMLElement)) throw new Error("Missing pinned profiles")
+		const pinnedProfiles = within(pinnedStickyHeader).getAllByRole("button", { name: /^Config / })
+		expect(pinnedProfiles).toHaveLength(3)
+		expect(pinnedProfiles[0]).toHaveAccessibleName(/^Config 1/)
+		expect(pinnedProfiles[1]).toHaveAccessibleName(/^Config 2/)
+		expect(pinnedProfiles[2]).toHaveAccessibleName(/^Config 3/)
 
 		// Check for unpinned configs section
 		const unpinnedSection = scrollContainer?.querySelector(
