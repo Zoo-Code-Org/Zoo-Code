@@ -19,6 +19,7 @@ const {
 	mockLstat,
 	mockSymlink,
 	mockUnlink,
+	mockOpen,
 } = vi.hoisted(() => ({
 	mockReadlink: vi.fn(),
 	mockCp: vi.fn(),
@@ -37,7 +38,11 @@ const {
 	mockRmdir: vi.fn(),
 	mockSymlink: vi.fn(),
 	mockUnlink: vi.fn(),
+	mockOpen: vi.fn(),
 }))
+
+// Staged contents captured by the default mock handle writeFile (#2203).
+const mockWrittenContent: string[] = []
 
 import { enoent, GLOBAL_AGENTS_DIR, GLOBAL_ROO_DIR, HOME_DIR, p, PROJECT_DIR, SHARED_DIR } from "./skillsTestHarness"
 // Make fs.lstat report the given paths as symlinks
@@ -61,6 +66,7 @@ vi.mock("fs/promises", () => ({
 		readlink: mockReadlink,
 		symlink: mockSymlink,
 		unlink: mockUnlink,
+		open: mockOpen,
 	},
 	stat: mockStat,
 	readFile: mockReadFile,
@@ -76,6 +82,7 @@ vi.mock("fs/promises", () => ({
 	readlink: mockReadlink,
 	symlink: mockSymlink,
 	unlink: mockUnlink,
+	open: mockOpen,
 }))
 
 // Mock os module
@@ -146,6 +153,18 @@ describe("SkillsManager", () => {
 		vi.clearAllMocks()
 		mockLstat.mockReset()
 		mockHomedir.mockReturnValue(HOME_DIR)
+		// Default handle for the pinned publish helper (#2203). The writeFile
+		// capture lets tests assert the staged frontmatter content.
+		mockWrittenContent.length = 0
+		mockOpen.mockImplementation(async () => ({
+			fd: 7,
+			stat: async () => ({ isDirectory: () => true, dev: 1, ino: 2 }),
+			writeFile: async (data: string) => {
+				mockWrittenContent.push(String(data))
+			},
+			sync: async () => {},
+			close: async () => {},
+		}))
 
 		// Create mock provider
 		mockProvider = {
@@ -179,12 +198,16 @@ describe("SkillsManager", () => {
 		vi.stubGlobal("frontmatterExecuted", executed)
 		try {
 			await skillsManager.updateSkillModes("example", "project", ["code"])
-			expect(mockWriteFile).toHaveBeenCalledWith(
-				p(skillDir, "SKILL.md"),
-				expect.stringContaining(instructions),
-				"utf-8",
+			// Pinned publish (#2203): the handle writes the staged sidecar,
+			// then rename lands it as SKILL.md in the pinned directory.
+			const stagedWrite = mockOpen.mock.calls.find((call) => String(call[0] ?? "").includes(".SKILL.md.tmp-"))
+			expect(stagedWrite).toBeDefined()
+			expect(mockRename).toHaveBeenCalledWith(
+				expect.stringContaining(".SKILL.md.tmp-"),
+				expect.stringContaining("SKILL.md"),
 			)
 			mockWriteFile.mockClear()
+			mockOpen.mockClear()
 			mockReadFile.mockResolvedValue(
 				`---${language}\n(globalThis.frontmatterExecuted(), {name: "example", description: "Example"})\n---\nBody`,
 			)
@@ -193,6 +216,7 @@ describe("SkillsManager", () => {
 				"Unsupported frontmatter language",
 			)
 			expect(mockWriteFile).not.toHaveBeenCalled()
+			expect(mockOpen.mock.calls.some((call) => String(call[0] ?? "").includes(".SKILL.md.tmp-"))).toBe(false)
 			await skillsManager.discoverSkills()
 			expect(skillsManager.getSkillsMetadata().some((skill) => skill.path === p(skillDir, "SKILL.md"))).toBe(
 				false,
@@ -220,10 +244,11 @@ describe("SkillsManager", () => {
 			expect(skillsManager.getSkillsMetadata().map((skill) => skill.name)).toEqual(["example"])
 			expect((await skillsManager.getSkillContent("example"))?.instructions).toBe("Instructions")
 			await skillsManager.updateSkillModes("example", "project", ["code"])
-			expect(mockWriteFile).toHaveBeenCalledWith(
-				p(projectSkillsDir, "example", "SKILL.md"),
-				expect.stringContaining("modeSlugs:"),
-				"utf-8",
+			// Pinned publish (#2203): staged write through the handle, then rename.
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockRename).toHaveBeenCalledWith(
+				expect.stringContaining(".SKILL.md.tmp-"),
+				expect.stringContaining("SKILL.md"),
 			)
 		},
 	)
@@ -2119,14 +2144,17 @@ Instructions`)
 			const createdPath = await skillsManager.createSkill("new-skill", "global", "A new skill description")
 
 			expect(createdPath).toBe(p(GLOBAL_ROO_DIR, "skills", "new-skill", "SKILL.md"))
-			expect(mockMkdir).toHaveBeenCalledWith(p(GLOBAL_ROO_DIR, "skills", "new-skill"), { recursive: true })
-			expect(mockWriteFile).toHaveBeenCalled()
-
-			// Verify the content written
-			const writeCall = mockWriteFile.mock.calls[0]
-			expect(writeCall[0]).toBe(p(GLOBAL_ROO_DIR, "skills", "new-skill", "SKILL.md"))
-			expect(writeCall[1]).toContain("name: new-skill")
-			expect(writeCall[1]).toContain("description: A new skill description")
+			// Pinned create (#2203): root mkdir, then child mkdir through the pin.
+			expect(mockMkdir).toHaveBeenCalledWith(p(GLOBAL_ROO_DIR, "skills"), { recursive: true })
+			expect(mockMkdir).toHaveBeenCalledWith(expect.stringContaining("new-skill"), { recursive: true })
+			// Pinned publish: staged write through the handle, then rename.
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockRename).toHaveBeenCalledWith(
+				expect.stringContaining(".SKILL.md.tmp-"),
+				expect.stringContaining("SKILL.md"),
+			)
+			expect(mockWrittenContent.join("\n")).toContain("name: new-skill")
+			expect(mockWrittenContent.join("\n")).toContain("description: A new skill description")
 		})
 
 		it("should create a mode-specific skill with modeSlugs array", async () => {
@@ -2142,10 +2170,14 @@ Instructions`)
 			// Skills are always created in the generic skills directory now; mode info is in frontmatter
 			expect(createdPath).toBe(p(GLOBAL_ROO_DIR, "skills", "code-skill", "SKILL.md"))
 
-			// Verify frontmatter contains modeSlugs
-			const writeCall = mockWriteFile.mock.calls[0]
-			expect(writeCall[1]).toContain("modeSlugs:")
-			expect(writeCall[1]).toContain("- code")
+			// Verify frontmatter contains modeSlugs in the staged content.
+			expect(mockWrittenContent.join("\n")).toContain("modeSlugs:")
+			expect(mockWrittenContent.join("\n")).toContain("- code")
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockRename).toHaveBeenCalledWith(
+				expect.stringContaining(".SKILL.md.tmp-"),
+				expect.stringContaining("SKILL.md"),
+			)
 		})
 
 		it("should create a project skill", async () => {
@@ -2240,7 +2272,12 @@ Instructions`)
 			const created = await skillsManager.createSkill("my-skill", "global", "Description")
 
 			expect(created).toBe(rooSkillMd)
-			expect(mockWriteFile).toHaveBeenCalledWith(rooSkillMd, expect.any(String), "utf-8")
+			// Pinned publish (#2203): staged write, then rename to SKILL.md.
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockRename).toHaveBeenCalledWith(
+				expect.stringContaining(".SKILL.md.tmp-"),
+				expect.stringContaining("SKILL.md"),
+			)
 		})
 	})
 

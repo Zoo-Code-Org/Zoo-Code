@@ -1,4 +1,5 @@
 import * as fs from "fs/promises"
+import { constants as fsConstants } from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
 import matter from "gray-matter"
@@ -48,6 +49,136 @@ function isUnderAny(filePath: string, dirs: Iterable<string>): boolean {
 		if (filePath === dir || filePath.startsWith(dir + path.sep)) return true
 	}
 	return false
+}
+
+/**
+ * Flags for pinning a directory. Windows lacks O_NOFOLLOW and O_DIRECTORY in
+ * fs.constants. On win32 the pin degrades to a plain open. Containment there
+ * rests on the (dev, ino) re-check and the realpath containment below.
+ */
+function pinFlags(): number {
+	return fsConstants.O_RDONLY | (fsConstants.O_DIRECTORY ?? 0) | (fsConstants.O_NOFOLLOW ?? 0)
+}
+
+/**
+ * Publish staged content as SKILL.md inside the pinned skill directory (#2203).
+ *
+ * The selected skills root is resolved with realpath and pinned by identity.
+ * The parent directory is pinned by its (dev, ino) identity, and its realpath
+ * must stay inside the pinned root before any byte is staged. Publication
+ * stages through the pinned handle on Linux (/proc/self/fd/<dirfd>), so a
+ * path swap after pinning cannot redirect the write. On other platforms the
+ * helper stages beside the target, re-checks the parent identity before the
+ * staged open and again before rename, fsyncs the parent directory, and
+ * fails closed on mismatch. The staged sidecar is removed on every failure
+ * path through the pinned handle. A symlinked skill directory or skills
+ * root is refused: the write needs a real directory inside the root.
+ */
+async function publishSkillFile(
+	parentDir: string,
+	fileName: string,
+	content: string,
+	expectedRoot: string,
+): Promise<void> {
+	const stagedName = `.${fileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+	const useDescriptor = process.platform === "linux"
+	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	try {
+		// Pin the root first. Containment is checked against its realpath.
+		const realRoot = await fs.realpath(expectedRoot)
+		rootHandle = await fs.open(realRoot, pinFlags())
+		const rootStat = await rootHandle.stat()
+		if (!rootStat.isDirectory()) {
+			throw new Error(`Skills root is not a directory: ${expectedRoot}`)
+		}
+		const parentReal = await fs.realpath(parentDir)
+		if (!isUnderAny(parentReal, [realRoot])) {
+			throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
+		}
+		dirHandle = await fs.open(parentDir, pinFlags())
+		const parentStat = await dirHandle.stat()
+		if (!parentStat.isDirectory()) {
+			throw new Error(`Skill parent is not a directory: ${parentDir}`)
+		}
+		const parentId = `${parentStat.dev}:${parentStat.ino}`
+		// A zero identity cannot pin. Fail closed instead of comparing 0:0.
+		if (parentStat.dev === 0 && parentStat.ino === 0) {
+			throw new Error(`Cannot pin the skill directory identity: ${parentDir}`)
+		}
+		const dirPrefix = (fd: number) => `/proc/self/fd/${fd}`
+		const stagedPath = useDescriptor
+			? path.join(dirPrefix(dirHandle.fd), stagedName)
+			: path.join(parentDir, stagedName)
+		const targetPath = useDescriptor ? path.join(dirPrefix(dirHandle.fd), fileName) : path.join(parentDir, fileName)
+		if (!useDescriptor) {
+			// Re-check identity before the staged open. A late swap refuses
+			// before any byte is staged outside the pinned directory.
+			const current = await fs.stat(parentDir)
+			if (`${current.dev}:${current.ino}` !== parentId) {
+				throw new Error(`Skill directory changed during publication: ${parentDir}`)
+			}
+		}
+		const writeHandle = await fs.open(stagedPath, "wx")
+		try {
+			await writeHandle.writeFile(content, "utf-8")
+			await writeHandle.sync()
+		} finally {
+			await writeHandle.close()
+		}
+		if (!useDescriptor) {
+			// Fail closed if the parent path no longer names the pinned directory.
+			const current = await fs.stat(parentDir)
+			if (`${current.dev}:${current.ino}` !== parentId) {
+				throw new Error(`Skill directory changed during publication: ${parentDir}`)
+			}
+		}
+		await fs.rename(stagedPath, targetPath)
+		if (!useDescriptor) {
+			const dirSync = await fs.open(parentReal, pinFlags())
+			try {
+				await dirSync.sync()
+			} finally {
+				await dirSync.close()
+			}
+		}
+	} catch (error) {
+		// Remove the staged sidecar through the pinned handle. The parent
+		// path may be gone or swapped, so the unlink never uses the path.
+		try {
+			if (dirHandle) {
+				await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
+			}
+		} catch {
+			// Best effort: the staged file may never have been created.
+		}
+		throw error
+	} finally {
+		await dirHandle?.close().catch(() => {})
+		await rootHandle?.close().catch(() => {})
+	}
+}
+
+/**
+ * Create entryName inside ancestor through a pinned handle (#2203).
+ * On Linux the creation goes through /proc/self/fd/<dirfd>, so a symlink
+ * swap of ancestor after pinning cannot redirect the mkdir. Returns the
+ * lexical path. Callers publish inside it with publishSkillFile, which
+ * re-pins the new directory before any write.
+ */
+async function ensurePinnedChildDir(ancestor: string, entryName: string): Promise<string> {
+	const useDescriptor = process.platform === "linux"
+	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	try {
+		dirHandle = await fs.open(ancestor, pinFlags())
+		const mkdirPath = useDescriptor
+			? path.join(`/proc/self/fd/${dirHandle.fd}`, entryName)
+			: path.join(ancestor, entryName)
+		await fs.mkdir(mkdirPath, { recursive: true })
+		return path.join(ancestor, entryName)
+	} finally {
+		await dirHandle?.close().catch(() => {})
+	}
 }
 
 /**
@@ -602,8 +733,10 @@ export class SkillsManager {
 			throw new Error(t("skills:errors.already_exists", { name, path: skillMdPath }))
 		}
 
-		// Create the skill directory
-		await fs.mkdir(skillDir, { recursive: true })
+		// Create the skill directory through the pinned skills root (#2203).
+		// A swapped root cannot redirect the mkdir outside the selected root.
+		await fs.mkdir(skillsDir, { recursive: true })
+		await ensurePinnedChildDir(skillsDir, name)
 
 		// Generate SKILL.md content with frontmatter
 		const titleName = name
@@ -631,8 +764,8 @@ ${frontmatterLines.join("\n")}
 Add your skill instructions here.
 `
 
-		// Write the SKILL.md file
-		await fs.writeFile(skillMdPath, skillContent, "utf-8")
+		// Publish the SKILL.md file through the pinned parent (#2203).
+		await publishSkillFile(skillDir, "SKILL.md", skillContent, skillsDir)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -959,9 +1092,9 @@ Add your skill instructions here.
 			delete frontmatter.mode
 		}
 
-		// Serialize back to SKILL.md format
+		// Serialize back to SKILL.md format and publish pinned (#2203).
 		const newContent = matter.stringify({ content: body }, frontmatter)
-		await fs.writeFile(skill.path, newContent, "utf-8")
+		await publishSkillFile(path.dirname(skill.path), "SKILL.md", newContent, path.dirname(path.dirname(skill.path)))
 
 		// Refresh skills list
 		await this.discoverSkills()
