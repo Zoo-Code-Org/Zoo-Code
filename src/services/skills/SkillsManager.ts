@@ -1,5 +1,5 @@
 import * as fs from "fs/promises"
-import { constants as fsConstants } from "fs"
+import * as fsSync from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
 import matter from "gray-matter"
@@ -59,7 +59,7 @@ function isUnderAny(filePath: string, dirs: Iterable<string>): boolean {
  * rests on the (dev, ino) re-check and the realpath containment below.
  */
 function pinFlags(): number {
-	return fsConstants.O_RDONLY | (fsConstants.O_DIRECTORY ?? 0) | (fsConstants.O_NOFOLLOW ?? 0)
+	return fsSync.constants.O_RDONLY | (fsSync.constants.O_DIRECTORY ?? 0) | (fsSync.constants.O_NOFOLLOW ?? 0)
 }
 
 /**
