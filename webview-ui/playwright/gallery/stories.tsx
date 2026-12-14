@@ -103,7 +103,8 @@ export const stories: Record<string, Story> = {
 			},
 		}
 		return (
-			<AppProviders initialState={{
+			<AppProviders
+				initialState={{
 					apiConfiguration,
 					routerModels: routerModels as unknown as import("@roo-code/types").RouterModels,
 				}}>
