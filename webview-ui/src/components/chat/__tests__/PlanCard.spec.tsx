@@ -26,7 +26,10 @@ describe("PlanCard, WidgetCard & ExtraToolBlock", () => {
 		const iframe = container.querySelector("iframe")
 		expect(iframe).not.toBeNull()
 		expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts")
-		expect(decodeURIComponent(iframe?.getAttribute("src") ?? "")).toContain("SVG Chart")
+		const decodedSrc = decodeURIComponent(iframe?.getAttribute("src") ?? "")
+		expect(decodedSrc).toContain("SVG Chart")
+		expect(decodedSrc).toContain("overflow-x: hidden")
+		expect(decodedSrc).toContain("border-radius: 9999px")
 	})
 
 	it("renders loading placeholder while WidgetCard is streaming partial HTML", () => {

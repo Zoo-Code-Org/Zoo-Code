@@ -110,7 +110,9 @@ const CodeAccordion = ({
 							)}
 							<PathTooltip content={formatPathTooltip(path)}>
 								<div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-									<span className="shrink-0 font-medium text-vscode-foreground">{fileName}</span>
+									<span className="min-w-0 truncate font-medium text-vscode-foreground">
+										{fileName}
+									</span>
 									{dirPath && (
 										<span className="min-w-0 flex-1 truncate text-[11px] text-vscode-descriptionForeground/80">
 											{dirPath}

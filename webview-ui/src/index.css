@@ -294,39 +294,62 @@ body {
 	pointer-events: none;
 }
 
+*::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+*::-webkit-scrollbar-button {
+	display: none;
+	width: 0;
+	height: 0;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+	background-color: transparent !important;
+}
+
+*::-webkit-scrollbar-thumb {
+	background-color: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, 0.4));
+	border: 2px solid transparent;
+	background-clip: padding-box;
+	border-radius: 9999px !important;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+	background-color: var(--vscode-scrollbarSlider-hoverBackground, rgba(121, 121, 121, 0.6));
+}
+
+*::-webkit-scrollbar-thumb:active {
+	background-color: var(--vscode-scrollbarSlider-activeBackground, rgba(121, 121, 121, 0.75));
+}
+
 body.scrollable,
 .scrollable {
-	border-color: transparent;
 	overflow-anchor: none;
-	transition: border-color 0.7s linear;
-}
-
-body:hover.scrollable,
-body:hover .scrollable,
-body:focus-within.scrollable,
-body:focus-within .scrollable {
-	border-color: var(--vscode-scrollbarSlider-background);
-	transition: none;
-}
-
-.scrollable::-webkit-scrollbar-corner {
-	background-color: transparent !important;
 }
 
 .scrollable::-webkit-scrollbar-thumb {
 	background-color: transparent;
-	border-color: inherit;
-	border-right-style: inset;
-	border-right-width: calc(100vw + 100vh);
-	border-radius: unset !important;
+	border: 2px solid transparent;
+	background-clip: padding-box;
+	border-radius: 9999px !important;
+}
+
+body:hover.scrollable::-webkit-scrollbar-thumb,
+body:hover .scrollable::-webkit-scrollbar-thumb,
+body:focus-within.scrollable::-webkit-scrollbar-thumb,
+body:focus-within .scrollable::-webkit-scrollbar-thumb {
+	background-color: var(--vscode-scrollbarSlider-background);
 }
 
 .scrollable::-webkit-scrollbar-thumb:hover {
-	border-color: var(--vscode-scrollbarSlider-hoverBackground);
+	background-color: var(--vscode-scrollbarSlider-hoverBackground) !important;
 }
 
 .scrollable::-webkit-scrollbar-thumb:active {
-	border-color: var(--vscode-scrollbarSlider-activeBackground);
+	background-color: var(--vscode-scrollbarSlider-activeBackground) !important;
 }
 
 /**
