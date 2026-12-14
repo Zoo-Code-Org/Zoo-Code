@@ -18,13 +18,37 @@ export interface FileChangeEntry {
 }
 
 /**
- * Derives a list of file changes from clineMessages for the current conversation.
+ * Derives a list of file changes from clineMessages.
+ *
  * Includes:
  * - type "say" + say "tool" (applied tool results, if any are ever pushed that way)
  * - type "ask" + ask "tool" (tool approval messages; after approval the message stays as ask, so this is where file edits appear in the UI)
+ *
+ * By default only the latest agent turn is scanned: a turn starts at the task's first
+ * message or at any user feedback, and ends before the next one. Pass `allTurns: true`
+ * to aggregate the whole task.
  */
-export function fileChangesFromMessages(messages: ClineMessage[] | undefined): FileChangeEntry[] {
+export function fileChangesFromMessages(
+	messages: ClineMessage[] | undefined,
+	options: { allTurns?: boolean } = {},
+): FileChangeEntry[] {
 	if (!messages?.length) return []
+
+	// The last user turn boundary: everything after it belongs to the agent's current run.
+	if (!options.allTurns) {
+		let turnStart = 0
+		for (let i = 0; i < messages.length; i++) {
+			const msg = messages[i]
+			const isUserTurn =
+				(msg.type === "say" &&
+					(msg.say === "task" || msg.say === "user_feedback" || msg.say === "user_feedback_diff")) ||
+				(msg.type === "ask" && msg.ask === "followup" && msg.isAnswered)
+			if (isUserTurn) {
+				turnStart = i
+			}
+		}
+		messages = messages.slice(turnStart)
+	}
 
 	const entries: FileChangeEntry[] = []
 
