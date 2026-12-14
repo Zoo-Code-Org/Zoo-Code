@@ -40,6 +40,35 @@ describe("ssrfGuard + web tools", () => {
 				}),
 			).rejects.toThrow(/blocked/i)
 		})
+
+		it("retries transient EAI_AGAIN DNS errors and falls back to IPv4 resolution", async () => {
+			const eaiAgain = Object.assign(new Error("getaddrinfo EAI_AGAIN raw.githubusercontent.com"), {
+				code: "EAI_AGAIN",
+			})
+			const flakyDns = vi
+				.fn()
+				.mockRejectedValueOnce(eaiAgain)
+				.mockResolvedValueOnce([{ address: "185.199.108.133", family: 4 }])
+
+			const url = await validateSafeUrl("https://raw.githubusercontent.com/org/repo/main/README.md", {
+				dnsLookup: flakyDns,
+			})
+			expect(url.hostname).toBe("raw.githubusercontent.com")
+			expect(flakyDns).toHaveBeenCalledTimes(2)
+
+			// Default lookup fallback path: lookup fails with EAI_AGAIN, resolve4 returns public IP.
+			const dnsMod = (await import("node:dns/promises")).default
+			const lookupSpy = vi.spyOn(dnsMod, "lookup").mockRejectedValue(eaiAgain)
+			const resolve4Spy = vi.spyOn(dnsMod, "resolve4").mockResolvedValue(["185.199.108.133"])
+			try {
+				const fallbackUrl = await validateSafeUrl("https://raw.githubusercontent.com/org/repo/main/file.ts")
+				expect(fallbackUrl.hostname).toBe("raw.githubusercontent.com")
+				expect(resolve4Spy).toHaveBeenCalledWith("raw.githubusercontent.com")
+			} finally {
+				lookupSpy.mockRestore()
+				resolve4Spy.mockRestore()
+			}
+		})
 	})
 
 	describe("fetchSafeUrl redirect protection", () => {

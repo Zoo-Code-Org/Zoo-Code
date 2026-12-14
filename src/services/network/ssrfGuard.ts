@@ -119,7 +119,42 @@ export interface ValidateUrlOptions {
 	dnsLookup?: DnsLookupFn
 }
 
-const defaultDnsLookup: DnsLookupFn = (hostname) => dns.lookup(hostname, { all: true })
+const TRANSIENT_DNS_CODES = new Set(["EAI_AGAIN", "ETIMEDOUT", "ECONNREFUSED"])
+
+function isTransientDnsError(error: unknown): boolean {
+	if (!error || typeof error !== "object") {
+		return false
+	}
+	const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : ""
+	if (TRANSIENT_DNS_CODES.has(code)) {
+		return true
+	}
+	const message = error instanceof Error ? error.message : String(error)
+	return /\b(EAI_AGAIN|ETIMEDOUT)\b/i.test(message)
+}
+
+const defaultDnsLookup: DnsLookupFn = async (hostname) => {
+	try {
+		return await dns.lookup(hostname, { all: true })
+	} catch (firstError) {
+		if (!isTransientDnsError(firstError)) {
+			throw firstError
+		}
+		// Retry once on transient libc getaddrinfo errors, then try IPv4-only lookup / c-ares resolve4
+		// (still returning concrete IPs so private/restricted range checks remain enforced).
+		await new Promise((resolve) => setTimeout(resolve, 150))
+		try {
+			return await dns.lookup(hostname, { all: true })
+		} catch {
+			try {
+				return await dns.lookup(hostname, { family: 4, all: true })
+			} catch {
+				const ipv4Addrs = await dns.resolve4(hostname)
+				return ipv4Addrs.map((address) => ({ address, family: 4 }))
+			}
+		}
+	}
+}
 
 export async function validateSafeUrl(url: string, options: ValidateUrlOptions = {}): Promise<URL> {
 	const { allowLocalDev = false, dnsLookup = defaultDnsLookup } = options
@@ -170,7 +205,16 @@ export async function validateSafeUrl(url: string, options: ValidateUrlOptions =
 	}
 
 	try {
-		const resolved = await dnsLookup(rawHost)
+		let resolved: Array<{ address: string; family: number }>
+		try {
+			resolved = await dnsLookup(rawHost)
+		} catch (firstLookupErr) {
+			if (!isTransientDnsError(firstLookupErr) || dnsLookup === defaultDnsLookup) {
+				throw firstLookupErr
+			}
+			await new Promise((resolve) => setTimeout(resolve, 150))
+			resolved = await dnsLookup(rawHost)
+		}
 		if (resolved.some((entry) => isBlockedIp(entry.address))) {
 			throw new Error(`Host '${rawHost}' resolved to a restricted/private IP address and was blocked.`)
 		}
