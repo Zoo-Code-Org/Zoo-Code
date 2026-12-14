@@ -176,6 +176,23 @@ describe("CommandCodeHandler", () => {
 		expect(mockCreate.mock.calls[1][0].reasoning_effort).toBeUndefined()
 	})
 
+	it("forwards metadata.reasoningEffort when user left reasoning on Auto and clamps safely", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "deepseek/deepseek-v4.1-flash",
+		})
+		attachClientMock(handler)
+
+		await drainStream(
+			handler.createMessage("sys", [{ role: "user", content: "hi" }] as Anthropic.Messages.MessageParam[], {
+				taskId: "t-auto",
+				reasoningEffort: "low",
+			}),
+		)
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low")
+	})
+
 	it("enriches 400 errors with model and gateway code/param details while preserving status", async () => {
 		const handler = new CommandCodeHandler({
 			commandCodeApiKey: "cmd_test_key",

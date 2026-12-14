@@ -119,10 +119,9 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
-		// The catalog is public, but it stores inferred capability metadata
-		// (image/reasoning support). Serving it from the persisted cache would
-		// keep stale capabilities across extension upgrades, so skip the cache.
-		return { urlScoped: false, keyScoped: false, authScoped: true }
+		// The catalog is public and keyed safely by provider name without auth scoping,
+		// so new tasks reuse the in-memory catalog instead of re-fetching /models every time.
+		return { urlScoped: false, keyScoped: false, authScoped: false }
 	}
 
 	async fetchModels(options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
@@ -161,13 +160,19 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 				: {}),
 		}
 
-		// Only forward an effort the user picked explicitly and the target model accepts;
-		// an unsupported effort would trigger a 400 from the gateway.
-		const effort = resolveSupportedReasoningEffort(
-			this.options.reasoningEffort,
-			this.options.enableReasoningEffort,
-			info.supportsReasoningEffort,
-		)
+		// Forward explicit user choice or adaptive `Auto` level from Task metadata,
+		// clamped to levels the target model accepts so the gateway never 400s.
+		const hasExplicitOff =
+			this.options.enableReasoningEffort === false ||
+			this.options.reasoningEffort === "disable" ||
+			this.options.reasoningEffort === "none"
+		const effectiveEffort = hasExplicitOff
+			? this.options.reasoningEffort
+			: (this.options.reasoningEffort ?? metadata?.reasoningEffort)
+		const effectiveEnabled = hasExplicitOff
+			? false
+			: (this.options.enableReasoningEffort ?? Boolean(effectiveEffort))
+		const effort = resolveSupportedReasoningEffort(effectiveEffort, effectiveEnabled, info.supportsReasoningEffort)
 		if (effort) {
 			;(body as unknown as Record<string, unknown>).reasoning_effort = effort
 		}

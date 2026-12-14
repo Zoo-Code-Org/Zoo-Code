@@ -33,6 +33,7 @@ const SEARCH_THRESHOLD = 6
 // Built-in modes ship emoji in their stored names. Use real icons instead and
 // localize their labels; anything unknown (a user's own mode) keeps its name.
 const BUILT_IN_MODE_ICONS: Record<string, LucideIcon> = {
+	auto: Sparkles,
 	architect: DraftingCompass,
 	code: Code2,
 	ask: MessageCircleQuestion,

@@ -8,6 +8,7 @@ import {
 	type ProviderSettings,
 	type ModelInfo,
 	type ModelRecord,
+	type ReasoningEffortExtended,
 } from "@roo-code/types"
 
 import { getRouterRemovalMessage } from "../core/config/routerRemoval"
@@ -114,6 +115,11 @@ export interface ApiHandlerCreateMessageMetadata {
 	 * When false, only one tool call is returned per response.
 	 */
 	parallelToolCalls?: boolean
+	/**
+	 * Adaptive per-request reasoning effort resolved when user selected `Auto`.
+	 * Only used by handlers when the profile leaves reasoning on default/Auto.
+	 */
+	reasoningEffort?: ReasoningEffortExtended
 	/**
 	 * Optional array of tool names that the model is allowed to call.
 	 * When provided, all tool definitions are passed to the model (so it can reference
