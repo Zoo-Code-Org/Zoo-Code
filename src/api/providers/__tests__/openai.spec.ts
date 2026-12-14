@@ -306,7 +306,7 @@ describe("OpenAI Compatible proxy signatures", () => {
 			expect(target.getThoughtSignatureOrigin()).not.toBe(source.getThoughtSignatureOrigin())
 			const request: OpenAI.Chat.ChatCompletionCreateParams = mockCreate.mock.calls.at(-1)![0]
 			const assistant = request.messages.find((message) => message.role === "assistant")
-			expect(assistant).toMatchObject({ tool_calls: [{ id: expect.stringMatching(/^call_1_[a-f0-9]{16}$/) }] })
+			expect(assistant).toMatchObject({ tool_calls: [{ id: expect.stringMatching(/^call__1___[a-f0-9]{16}$/) }] })
 			expect(assistant).not.toHaveProperty("tool_calls.0.provider_specific_fields.thought_signature")
 			expect(JSON.stringify(request.messages)).not.toContain(TEST_THOUGHT_SIGNATURE)
 			expect(JSON.stringify(request.messages)).not.toContain("__thought__")

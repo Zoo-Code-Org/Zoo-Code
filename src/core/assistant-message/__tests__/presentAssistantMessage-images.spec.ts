@@ -1,6 +1,7 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-images.spec.ts
 
 import { DispatchState } from "../../task/dispatchState"
+import { sanitizeToolUseId } from "../../../utils/tool-id"
 import { describe, it, expect, beforeEach, beforeAll, vi } from "vitest"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import { presentAssistantMessage } from "../presentAssistantMessage"
@@ -138,11 +139,11 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 
 		// Find the tool_result block
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 
 		expect(toolResult).toBeDefined()
-		expect(toolResult.tool_use_id).toBe(toolCallId)
+		expect(toolResult.tool_use_id).toBe(sanitizeToolUseId(toolCallId))
 
 		// For native tool calling, tool_result content should be a string (text only)
 		expect(typeof toolResult.content).toBe("string")
@@ -177,7 +178,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 
 		expect(toolResult).toBeDefined()
@@ -234,7 +235,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 
 		expect(toolResult).toBeDefined()
@@ -272,12 +273,12 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 
 			// Find the tool_result for the second tool
 			const toolResult = mockTask.userMessageContent.find(
-				(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId2,
+				(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId2),
 			)
 
 			// Verify that a tool_result block was created (not a text block)
 			expect(toolResult).toBeDefined()
-			expect(toolResult.tool_use_id).toBe(toolCallId2)
+			expect(toolResult.tool_use_id).toBe(sanitizeToolUseId(toolCallId2))
 			expect(toolResult.is_error).toBe(true)
 			expect(toolResult.content).toContain("due to user rejecting a previous tool")
 
@@ -336,7 +337,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 
 			// Find the tool_result
 			const toolResult = mockTask.userMessageContent.find(
-				(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+				(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 			)
 
 			// Verify tool_result was created for partial block
@@ -402,7 +403,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 							block.type === "tool_result",
 					)
 					.map((block: Anthropic.ToolResultBlockParam) => block.tool_use_id),
-			).toEqual([toolCallId1, toolCallId2])
+			).toEqual([sanitizeToolUseId(toolCallId1), sanitizeToolUseId(toolCallId2)])
 			expect(
 				mockTask.userMessageContent
 					.filter((block: UserContentBlock): block is Anthropic.ImageBlockParam => block.type === "image")
@@ -463,7 +464,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 							block.type === "tool_result",
 					)
 					.map((block: Anthropic.ToolResultBlockParam) => block.tool_use_id),
-			).toEqual([toolCallId1, toolCallId2])
+			).toEqual([sanitizeToolUseId(toolCallId1), sanitizeToolUseId(toolCallId2)])
 			expect(
 				mockTask.userMessageContent
 					.filter((block: UserContentBlock): block is Anthropic.ImageBlockParam => block.type === "image")

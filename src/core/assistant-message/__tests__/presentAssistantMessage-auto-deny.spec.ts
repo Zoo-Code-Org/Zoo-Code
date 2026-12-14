@@ -1,6 +1,7 @@
 // npx vitest run core/assistant-message/__tests__/presentAssistantMessage-auto-deny.spec.ts
 
 import { DispatchState, type PendingWork } from "../../task/dispatchState"
+import { sanitizeToolUseId } from "../../../utils/tool-id"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import { presentAssistantMessage } from "../presentAssistantMessage"
@@ -276,7 +277,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		// The denied command gets the structured auto_deny payload naming the reason.
 		const denialResult = mockTask.userMessageContent[0]
 		expect(denialResult.type).toBe("tool_result")
-		expect(denialResult.tool_use_id).toBe("call_exec")
+		expect(denialResult.tool_use_id).toBe(sanitizeToolUseId("call_exec"))
 		const denialPayload = JSON.parse(denialResult.content as string)
 		expect(denialPayload.status).toBe("denied")
 		expect(denialPayload.type).toBe("auto_deny")
@@ -301,7 +302,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		// The second tool in the same turn still executes normally.
 		expect(listFilesHandle).toHaveBeenCalledTimes(1)
 		const secondResult = mockTask.userMessageContent[1]
-		expect(secondResult.tool_use_id).toBe("call_ls")
+		expect(secondResult.tool_use_id).toBe(sanitizeToolUseId("call_ls"))
 		expect(secondResult.content).toBe("second tool executed")
 		expect(secondResult.is_error).toBeUndefined()
 	})
@@ -476,7 +477,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 
 		// Rejection wording stays the user-denial payload.
 		const denialResult = mockTask.userMessageContent[0]
-		expect(denialResult.tool_use_id).toBe("call_exec")
+		expect(denialResult.tool_use_id).toBe(sanitizeToolUseId("call_exec"))
 		const denialPayload = JSON.parse(denialResult.content as string)
 		expect(denialPayload.message).toBe("The user denied this operation.")
 		expect(denialPayload.type).toBeUndefined()
@@ -488,7 +489,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		// message and never executes.
 		expect(listFilesHandle).not.toHaveBeenCalled()
 		const skippedResult = mockTask.userMessageContent[1]
-		expect(skippedResult.tool_use_id).toBe("call_ls")
+		expect(skippedResult.tool_use_id).toBe(sanitizeToolUseId("call_ls"))
 		expect(skippedResult.is_error).toBe(true)
 		expect(skippedResult.content).toContain("due to user rejecting a previous tool")
 		expect(skippedResult.content).not.toContain("auto_deny")

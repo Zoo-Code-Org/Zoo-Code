@@ -903,11 +903,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this._started = true
 			this.startIdleTelemetryCheck()
 			if (task || images) {
-				void this.startTask(task, images).catch((error) => {
+				this._runPromise = this.startTask(task, images).catch((error) => {
 					console.error("[Task#constructor] startTask failed:", error)
 				})
 			} else if (historyItem) {
-				void this.resumeTaskFromHistory().catch((error) => {
+				this._runPromise = this.resumeTaskFromHistory().catch((error) => {
 					console.error("[Task#constructor] resumeTaskFromHistory failed:", error)
 				})
 			} else {
@@ -3069,27 +3069,38 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * has installed the task in the stack and wired listeners. The primary
 	 * use-case is delegation/rehydration flow where metadata and stack state
 	 * must be in place before the task begins writing history or emitting asks.
+	 *
+	 * The one run owns one promise. A start (or a run) after the first
+	 * start returns that promise, so a scheduler that awaits it waits
+	 * for the real settlement (LIFE-GAP-030).
 	 */
-	public start(): void {
+	public start(): Promise<void> {
+		if (this._runPromise !== undefined) {
+			return this._runPromise
+		}
 		if (this._started) {
-			return
+			return Promise.resolve()
 		}
 		this._started = true
 		this.startIdleTelemetryCheck()
 
 		const { task, images } = this.metadata
 
-		if (task || images) {
-			void this.startTask(task ?? undefined, images ?? undefined).catch((error) => {
-				console.error("[Task#start] startTask failed:", error)
-			})
-		}
+		this._runPromise =
+			task || images
+				? this.startTask(task ?? undefined, images ?? undefined).catch((error) => {
+						console.error("[Task#start] startTask failed:", error)
+					})
+				: Promise.resolve()
+		return this._runPromise
 	}
 
 	/**
 	 * Like `start()`, but returns the underlying promise so callers (e.g.
 	 * `TaskScheduler`) can await task completion and gate concurrency.
 	 * Idempotent: subsequent calls return the same in-flight promise.
+	 * A task already started by the constructor or by start() returns
+	 * its one run promise instead of a settled promise (LIFE-GAP-030).
 	 */
 	public run(): Promise<void> {
 		if (this._runPromise !== undefined) {
@@ -4583,6 +4594,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						const timeoutMs = DEFAULT_USAGE_COLLECTION_TIMEOUT_MS
 						const startTime = performance.now()
 						const modelId = getModelId(this.apiConfiguration)
+						// Request-generation ownership (LIFE-GAP-010): the drain
+						// belongs to the request that started it. A late report
+						// from an old generation counts usage for telemetry
+						// only. It must not write over a newer request's
+						// shared token state, message entry, or history.
+						const drainGeneration = this.cancellationGeneration
+						const drainIsCurrent = () => this.cancellationGeneration === drainGeneration
 
 						// Local variables to accumulate usage data without affecting the main flow
 						let bgInputTokens = currentTokens.input
@@ -4613,23 +4631,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								tokens.cacheWrite > 0 ||
 								tokens.cacheRead > 0
 							) {
-								// Update the shared variables atomically
-								inputTokens = tokens.input
-								outputTokens = tokens.output
-								cacheWriteTokens = tokens.cacheWrite
-								cacheWrite1hTokens = tokens.cacheWrite1h
-								cacheWrite12hTokens = tokens.cacheWrite12h
-								cacheReadTokens = tokens.cacheRead
-								totalCost = tokens.total
+								// A stale generation accounts usage only. Skip the
+								// shared-state, message, and history writes.
+								if (drainIsCurrent()) {
+									// Update the shared variables atomically
+									inputTokens = tokens.input
+									outputTokens = tokens.output
+									cacheWriteTokens = tokens.cacheWrite
+									cacheWrite1hTokens = tokens.cacheWrite1h
+									cacheWrite12hTokens = tokens.cacheWrite12h
+									cacheReadTokens = tokens.cacheRead
+									totalCost = tokens.total
 
-								// Update the API request message with the latest usage data
-								updateApiReqMsg()
-								await this.saveClineMessages()
+									// Update the API request message with the latest usage data
+									updateApiReqMsg()
+									await this.saveClineMessages()
 
-								// Update the specific message in the webview
-								const apiReqMessage = this.clineMessages[messageIndex]
-								if (apiReqMessage) {
-									await this.updateClineMessage(apiReqMessage)
+									// Update the specific message in the webview
+									const apiReqMessage = this.clineMessages[messageIndex]
+									if (apiReqMessage) {
+										await this.updateClineMessage(apiReqMessage)
+									}
 								}
 
 								// Capture telemetry with provider-aware cost calculation
@@ -4697,9 +4719,37 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 
 								const chunk = item.value
-								item = await (requestApi.requiresThoughtSignatureDrain
-									? nextChunkWithAbort()
-									: iterator.next())
+								// Race each read with the wall-clock deadline
+								// (LIFE-GAP-026). Checking elapsed time before
+								// the await cannot end a permanently pending
+								// read, so the drain would hang past its bound.
+								if (requestApi.requiresThoughtSignatureDrain) {
+									item = await nextChunkWithAbort()
+								} else {
+									const deadlineController = new AbortController()
+									const deadlineTimer = setTimeout(
+										() => deadlineController.abort(new Error("usage drain deadline")),
+										Math.max(0, timeoutMs - (performance.now() - startTime)),
+									)
+									try {
+										item = await detachOnAbort(iterator.next(), deadlineController.signal)
+									} catch {
+										// The deadline won, or the pending read
+										// failed after it. Stop the drain; the
+										// finally block still reports usage.
+										console.warn(
+											`[Background Usage Collection] Deadline hit during read for model: ${modelId}, processed ${chunkCount} chunks`,
+										)
+										// Detach first, then stop the request itself:
+										// return() queues behind the pending read,
+										// so the controller abort is what ends it.
+										this.currentRequestAbortController?.abort(new Error("usage drain deadline"))
+										Promise.resolve(iterator.return?.(undefined)).catch(() => {})
+										break
+									} finally {
+										clearTimeout(deadlineTimer)
+									}
+								}
 								chunkCount++
 
 								if (chunk && chunk.type === "usage") {
@@ -4771,6 +4821,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						})
 					}
 				} catch (error) {
+					// Parser cleanup owner (LIFE-GAP-024): the request scope
+					// dies with this request on every terminal path, not
+					// only on the normal finalize path below.
+					NativeToolCallParser.clearRawChunkState(nativeToolCallParserScope)
+					NativeToolCallParser.clearAllStreamingToolCalls(nativeToolCallParserScope)
+					this.streamingToolCallIndices.clear()
 					// Close the request generator so its `finally` releases the API
 					// work it holds (a replaced handler is disposed once nothing uses
 					// it). Async-generator `return()` queues behind a pending `next()`,
@@ -5028,6 +5084,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						}
 					}
 				}
+
+				// Parser cleanup owner (LIFE-GAP-024): the request scope dies
+				// here, after finalization consumed it. The catch path above
+				// clears it on abort and error. No terminal path leaves
+				// parser state live in the scope.
+				NativeToolCallParser.clearRawChunkState(nativeToolCallParserScope)
+				NativeToolCallParser.clearAllStreamingToolCalls(nativeToolCallParserScope)
+				this.streamingToolCallIndices.clear()
 
 				// IMPORTANT: Capture partialBlocks AFTER finalizeRawChunks() to avoid double-presentation.
 				// Tools finalized above are already presented, so we only want blocks still partial after finalization.

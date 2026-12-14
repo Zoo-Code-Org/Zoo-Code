@@ -8,10 +8,36 @@ export const OPENAI_CALL_ID_MAX_LENGTH = 64
 
 /**
  * Sanitize a tool_use ID to match API validation pattern: ^[a-zA-Z0-9_-]+$
- * Replaces any invalid character with underscore.
+ *
+ * The map must be injective (LIFE-GAP-038): a raw id and its tool_result
+ * pair through this one function, so two distinct raw ids must never
+ * share one canonical id. Replacing each bad byte with "_" is lossy:
+ * "call:a", "call/a", and "call_a" all become "call_a". History then
+ * keeps one call while execution keeps both, and a settlement for one
+ * raw call can clear another call's staged pending action.
+ *
+ * Each bad byte is escaped instead. "_" first becomes "__", so the
+ * marker can never be forged by the input. One bad byte then becomes
+ * "_x" plus four hex digits of its UTF-16 code unit. Replacing per code
+ * unit keeps surrogate pairs apart, so the map stays injective over
+ * every string. Valid ids pass through unchanged, so stored histories
+ * with valid ids keep their ids. One bad code unit becomes "_x" plus
+ * four hex digits, so the escape width is fixed and cannot overlap
+ * the next encoded unit.
  */
 export function sanitizeToolUseId(id: string): string {
-	return id.replace(/[^a-zA-Z0-9_-]/g, "_")
+	let result = ""
+	for (let i = 0; i < id.length; i++) {
+		const ch = id[i]
+		if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "-") {
+			result += ch
+		} else if (ch === "_") {
+			result += "__"
+		} else {
+			result += `_x${id.charCodeAt(i).toString(16).padStart(4, "0")}`
+		}
+	}
+	return result
 }
 
 /**

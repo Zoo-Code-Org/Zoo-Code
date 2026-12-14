@@ -1,6 +1,7 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-unknown-tool.spec.ts
 
 import { DispatchState } from "../../task/dispatchState"
+import { sanitizeToolUseId } from "../../../utils/tool-id"
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import { presentAssistantMessage } from "../presentAssistantMessage"
 import { isValidToolName, validateToolUse } from "../../tools/validateToolUse"
@@ -117,11 +118,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		// Verify that a tool_result with error was pushed
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 
 		expect(toolResult).toBeDefined()
-		expect(toolResult.tool_use_id).toBe(toolCallId)
+		expect(toolResult.tool_use_id).toBe(sanitizeToolUseId(toolCallId))
 		// The error is wrapped in JSON by formatResponse.toolError
 		expect(toolResult.content).toContain("nonexistent_tool")
 		expect(toolResult.content).toContain("does not exist")
@@ -199,7 +200,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		// Verify a tool_result was pushed (critical for API not to freeze)
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 		expect(toolResult).toBeDefined()
 	})
@@ -307,7 +308,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		// When didRejectTool is true, should send error tool_result
 		const toolResult = mockTask.userMessageContent.find(
-			(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item: any) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 
 		expect(toolResult).toBeDefined()

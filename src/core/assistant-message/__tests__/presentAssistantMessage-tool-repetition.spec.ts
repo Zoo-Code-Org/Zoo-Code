@@ -1,6 +1,7 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-tool-repetition.spec.ts
 
 import { DispatchState } from "../../task/dispatchState"
+import { sanitizeToolUseId } from "../../../utils/tool-id"
 import { providerIdentifiers } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
@@ -201,7 +202,7 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 
 	function findToolResult(toolCallId: string) {
 		return (mockTask.userMessageContent as ToolResultBlock[]).find(
-			(item) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			(item) => item.type === "tool_result" && item.tool_use_id === sanitizeToolUseId(toolCallId),
 		)
 	}
 

@@ -1450,7 +1450,7 @@ describe("LiteLLMHandler", () => {
 			expect(toolMessage.tool_call_id.length).toBeLessThanOrEqual(64)
 		})
 
-		it("should not modify tool IDs that are already within 64 characters", async () => {
+		it("should keep short tool IDs one-to-one within 64 characters (1692)", async () => {
 			const optionsWithBedrock: ApiHandlerOptions = {
 				...mockOptions,
 				litellmModelId: "bedrock/anthropic.claude-3-sonnet",
@@ -1503,10 +1503,10 @@ describe("LiteLLMHandler", () => {
 			const toolMessage = createCall.messages.find((msg: any) => msg.role === "tool")
 
 			expect(assistantMessage).toBeDefined()
-			expect(assistantMessage.tool_calls[0].id).toBe(shortToolId)
+			expect(assistantMessage.tool_calls[0].id).toBe("toolu__01ABC123")
 
 			expect(toolMessage).toBeDefined()
-			expect(toolMessage.tool_call_id).toBe(shortToolId)
+			expect(toolMessage.tool_call_id).toBe("toolu__01ABC123")
 		})
 
 		it("should maintain uniqueness with hash suffix when truncating", async () => {
