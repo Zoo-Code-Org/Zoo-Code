@@ -170,8 +170,8 @@
 		"toolsSupported": "Pemanggilan alat",
 		"toolsNotSupported": "Alat tidak didukung",
 		"effortTitle": "Tingkat penalaran",
-		"effortDefault": "Bawaan",
-		"effortDefaultShort": "Bawaan",
+		"effortDefault": "Otomatis",
+		"effortDefaultShort": "Otomatis",
 		"effortShort": {
 			"off": "Mati",
 			"minimal": "Min",
@@ -222,6 +222,10 @@
 			"orchestrator": {
 				"name": "Orkestrator",
 				"description": "Koordinasikan tugas di berbagai mode"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Menyesuaikan secara otomatis dengan tugas"
 			}
 		}
 	},
@@ -681,5 +685,25 @@
 			"warning": "Peringatan",
 			"caution": "Perhatian"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "Bekerja selama {{duration}}",
+		"working": "Sedang bekerja",
+		"running": "Menjalankan {{action}}",
+		"steps_other": "{{count}} langkah",
+		"actions": {
+			"readingFiles": "membaca file",
+			"editingFiles": "mengedit file",
+			"searchingCode": "mencari kode",
+			"runningCommand": "perintah",
+			"browsing": "peramban",
+			"thinking": "penalaran",
+			"updatingPlan": "memperbarui langkah",
+			"working": "tugas"
+		}
+	},
+	"liveChecklist": {
+		"title": "Progres tugas",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

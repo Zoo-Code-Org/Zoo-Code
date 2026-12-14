@@ -143,8 +143,8 @@
 		"toolsSupported": "Wywoływanie narzędzi",
 		"toolsNotSupported": "Narzędzia nieobsługiwane",
 		"effortTitle": "Poziom rozumowania",
-		"effortDefault": "Domyślny",
-		"effortDefaultShort": "Domyśl.",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Wył.",
 			"minimal": "Min",
@@ -203,6 +203,10 @@
 			"orchestrator": {
 				"name": "Orkiestrator",
 				"description": "Koordynuj zadania między wieloma trybami"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Automatycznie dostosowuje się do zadania"
 			}
 		}
 	},
@@ -693,5 +697,28 @@
 			"warning": "Ostrzeżenie",
 			"caution": "Ostrożnie"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "Czas pracy: {{duration}}",
+		"working": "Przetwarzanie",
+		"running": "Wykonywanie: {{action}}",
+		"steps_one": "{{count}} krok",
+		"steps_few": "{{count}} kroki",
+		"steps_many": "{{count}} kroków",
+		"steps_other": "{{count}} kroku",
+		"actions": {
+			"readingFiles": "odczyt plików",
+			"editingFiles": "edycja plików",
+			"searchingCode": "przeszukiwanie kodu",
+			"runningCommand": "polecenie",
+			"browsing": "przeglądarka",
+			"thinking": "rozumowanie",
+			"updatingPlan": "aktualizacja kroków",
+			"working": "zadanie"
+		}
+	},
+	"liveChecklist": {
+		"title": "Postęp zadania",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

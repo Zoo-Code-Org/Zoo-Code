@@ -141,8 +141,8 @@
 		"toolsSupported": "Araç çağırma",
 		"toolsNotSupported": "Araçlar desteklenmiyor",
 		"effortTitle": "Akıl yürütme düzeyi",
-		"effortDefault": "Varsayılan",
-		"effortDefaultShort": "Vars.",
+		"effortDefault": "Otomatik",
+		"effortDefaultShort": "Oto",
 		"effortShort": {
 			"off": "Kapalı",
 			"minimal": "Min",
@@ -201,6 +201,10 @@
 			"orchestrator": {
 				"name": "Orkestratör",
 				"description": "Birden fazla mod arasında görevleri koordine edin"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Göreve otomatik olarak uyum sağlar"
 			}
 		}
 	},
@@ -682,5 +686,26 @@
 			"warning": "Uyarı",
 			"caution": "Dikkat"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} çalıştı",
+		"working": "Çalışıyor",
+		"running": "Çalıştırılıyor: {{action}}",
+		"steps_one": "{{count}} adım",
+		"steps_other": "{{count}} adım",
+		"actions": {
+			"readingFiles": "dosya okuma",
+			"editingFiles": "dosya düzenleme",
+			"searchingCode": "kod arama",
+			"runningCommand": "komut",
+			"browsing": "tarayıcı",
+			"thinking": "akıl yürütme",
+			"updatingPlan": "adım güncelleme",
+			"working": "görev"
+		}
+	},
+	"liveChecklist": {
+		"title": "Görev ilerlemesi",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

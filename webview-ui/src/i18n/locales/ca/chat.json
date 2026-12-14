@@ -142,8 +142,8 @@
 		"toolsSupported": "Crida d'eines",
 		"toolsNotSupported": "Eines no compatibles",
 		"effortTitle": "Esforç de raonament",
-		"effortDefault": "Per defecte",
-		"effortDefaultShort": "Defecte",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Des.",
 			"minimal": "Mín.",
@@ -202,6 +202,10 @@
 			"orchestrator": {
 				"name": "Orquestrador",
 				"description": "Coordina tasques entre múltiples modes"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "S’adapta automàticament a la tasca"
 			}
 		}
 	},
@@ -687,5 +691,27 @@
 			"warning": "Advertència",
 			"caution": "Precaució"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "Treballat durant {{duration}}",
+		"working": "Treballant",
+		"running": "Executant {{action}}",
+		"steps_one": "{{count}} pas",
+		"steps_many": "{{count}} passos",
+		"steps_other": "{{count}} passos",
+		"actions": {
+			"readingFiles": "lectura de fitxers",
+			"editingFiles": "edició de fitxers",
+			"searchingCode": "cerca al codi",
+			"runningCommand": "ordre",
+			"browsing": "navegador",
+			"thinking": "raonament",
+			"updatingPlan": "actualització de passos",
+			"working": "tasca"
+		}
+	},
+	"liveChecklist": {
+		"title": "Progrés de la tasca",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

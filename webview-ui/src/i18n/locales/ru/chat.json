@@ -151,8 +151,8 @@
 		"toolsSupported": "Инструменты (tools)",
 		"toolsNotSupported": "Инструменты не поддерживаются",
 		"effortTitle": "Усилие рассуждения",
-		"effortDefault": "По умолчанию",
-		"effortDefaultShort": "По умолч.",
+		"effortDefault": "Авто",
+		"effortDefaultShort": "Авто",
 		"effortShort": {
 			"off": "Выкл",
 			"minimal": "Мин",
@@ -203,6 +203,10 @@
 			"orchestrator": {
 				"name": "Оркестратор",
 				"description": "Координация задач между режимами"
+			},
+			"auto": {
+				"name": "Авто",
+				"description": "Автоматически подстраивается под задачу"
 			}
 		}
 	},
@@ -694,5 +698,28 @@
 		"hiddenLines_few": "{{count}} скрытые строки",
 		"hiddenLines_many": "{{count}} скрытых строк",
 		"hiddenLines_other": "{{count}} скрытой строки"
+	},
+	"stepGroup": {
+		"workedFor": "Работа заняла {{duration}}",
+		"working": "Выполняется",
+		"running": "Выполняется: {{action}}",
+		"steps_one": "{{count}} шаг",
+		"steps_few": "{{count}} шага",
+		"steps_many": "{{count}} шагов",
+		"steps_other": "{{count}} шага",
+		"actions": {
+			"readingFiles": "чтение файлов",
+			"editingFiles": "правка файлов",
+			"searchingCode": "поиск по коду",
+			"runningCommand": "команда",
+			"browsing": "браузер",
+			"thinking": "рассуждение",
+			"updatingPlan": "обновление шагов",
+			"working": "задача"
+		}
+	},
+	"liveChecklist": {
+		"title": "Прогресс задачи",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

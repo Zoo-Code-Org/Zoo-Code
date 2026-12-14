@@ -142,8 +142,8 @@
 		"toolsSupported": "Chiamata strumenti",
 		"toolsNotSupported": "Strumenti non supportati",
 		"effortTitle": "Livello di ragionamento",
-		"effortDefault": "Predefinito",
-		"effortDefaultShort": "Predef.",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Off",
 			"minimal": "Min",
@@ -202,6 +202,10 @@
 			"orchestrator": {
 				"name": "Orchestratore",
 				"description": "Coordina attività tra più modalità"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Si adatta automaticamente al compito"
 			}
 		}
 	},
@@ -687,5 +691,27 @@
 			"warning": "Avviso",
 			"caution": "Attenzione"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "Ha lavorato per {{duration}}",
+		"working": "In corso",
+		"running": "Esecuzione: {{action}}",
+		"steps_one": "{{count}} passaggio",
+		"steps_many": "{{count}} passaggi",
+		"steps_other": "{{count}} passaggi",
+		"actions": {
+			"readingFiles": "lettura file",
+			"editingFiles": "modifica file",
+			"searchingCode": "ricerca nel codice",
+			"runningCommand": "comando",
+			"browsing": "browser",
+			"thinking": "ragionamento",
+			"updatingPlan": "aggiornamento passaggi",
+			"working": "attività"
+		}
+	},
+	"liveChecklist": {
+		"title": "Avanzamento attività",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

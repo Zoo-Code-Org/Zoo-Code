@@ -152,6 +152,10 @@
 			"orchestrator": {
 				"name": "Orchestrator",
 				"description": "여러 모드에 걸쳐 작업 조정"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "작업에 맞게 자동 적응"
 			}
 		}
 	},
@@ -182,8 +186,8 @@
 		"toolsSupported": "도구 호출",
 		"toolsNotSupported": "도구 미지원",
 		"effortTitle": "추론 강도",
-		"effortDefault": "기본값",
-		"effortDefaultShort": "기본",
+		"effortDefault": "자동",
+		"effortDefaultShort": "자동",
 		"effortShort": {
 			"off": "끔",
 			"minimal": "최소",
@@ -675,5 +679,25 @@
 			"warning": "경고",
 			"caution": "주의"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} 동안 작업함",
+		"working": "작업 중",
+		"running": "실행 중: {{action}}",
+		"steps_other": "{{count}}단계",
+		"actions": {
+			"readingFiles": "파일 읽기",
+			"editingFiles": "파일 편집",
+			"searchingCode": "코드 검색",
+			"runningCommand": "명령",
+			"browsing": "브라우저",
+			"thinking": "추론",
+			"updatingPlan": "단계 업데이트",
+			"working": "작업"
+		}
+	},
+	"liveChecklist": {
+		"title": "작업 진행률",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

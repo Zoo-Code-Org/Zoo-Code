@@ -179,6 +179,10 @@
 			"orchestrator": {
 				"name": "Orchestrator",
 				"description": "Coordinate tasks across multiple modes"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Automatically adapt to the task"
 			}
 		}
 	},
@@ -209,8 +213,8 @@
 		"toolsSupported": "Tool calling",
 		"toolsNotSupported": "Tools not supported",
 		"effortTitle": "Reasoning effort",
-		"effortDefault": "Default",
-		"effortDefaultShort": "Default",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Off",
 			"minimal": "Min",
@@ -669,5 +673,26 @@
 	"diffView": {
 		"hiddenLines_one": "{{count}} hidden line",
 		"hiddenLines_other": "{{count}} hidden lines"
+	},
+	"stepGroup": {
+		"workedFor": "Worked for {{duration}}",
+		"working": "Working",
+		"running": "Running {{action}}",
+		"steps_one": "{{count}} step",
+		"steps_other": "{{count}} steps",
+		"actions": {
+			"readingFiles": "file reads",
+			"editingFiles": "file edits",
+			"searchingCode": "code search",
+			"runningCommand": "command",
+			"browsing": "browser",
+			"thinking": "reasoning",
+			"updatingPlan": "step update",
+			"working": "task"
+		}
+	},
+	"liveChecklist": {
+		"title": "Task progress",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

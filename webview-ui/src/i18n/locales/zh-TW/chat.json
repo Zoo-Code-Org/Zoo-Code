@@ -167,8 +167,8 @@
 		"toolsSupported": "工具呼叫",
 		"toolsNotSupported": "不支援工具",
 		"effortTitle": "推理強度",
-		"effortDefault": "預設",
-		"effortDefaultShort": "預設",
+		"effortDefault": "自動",
+		"effortDefaultShort": "自動",
 		"effortShort": {
 			"off": "關",
 			"minimal": "最低",
@@ -218,6 +218,10 @@
 			"orchestrator": {
 				"name": "協調器",
 				"description": "跨多種模式協調任務"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "自動適應目前任務"
 			}
 		}
 	},
@@ -666,5 +670,25 @@
 			"warning": "警告",
 			"caution": "警告"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "已執行 {{duration}}",
+		"working": "正在處理",
+		"running": "正在執行：{{action}}",
+		"steps_other": "{{count}} 個步驟",
+		"actions": {
+			"readingFiles": "讀取檔案",
+			"editingFiles": "編輯檔案",
+			"searchingCode": "搜尋程式碼",
+			"runningCommand": "命令",
+			"browsing": "瀏覽器",
+			"thinking": "推理",
+			"updatingPlan": "更新步驟",
+			"working": "任務"
+		}
+	},
+	"liveChecklist": {
+		"title": "任務進度",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

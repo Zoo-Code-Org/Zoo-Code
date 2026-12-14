@@ -140,8 +140,8 @@
 		"toolsSupported": "Gọi công cụ",
 		"toolsNotSupported": "Không hỗ trợ công cụ",
 		"effortTitle": "Mức độ suy luận",
-		"effortDefault": "Mặc định",
-		"effortDefaultShort": "Mặc định",
+		"effortDefault": "Tự động",
+		"effortDefaultShort": "Tự động",
 		"effortShort": {
 			"off": "Tắt",
 			"minimal": "Tối thiểu",
@@ -200,6 +200,10 @@
 			"orchestrator": {
 				"name": "Điều phối",
 				"description": "Điều phối tác vụ qua nhiều chế độ"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Tự động thích ứng với tác vụ"
 			}
 		}
 	},
@@ -676,5 +680,25 @@
 			"warning": "Cảnh báo",
 			"caution": "Thận trọng"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "Đã thực hiện trong {{duration}}",
+		"working": "Đang xử lý",
+		"running": "Đang chạy: {{action}}",
+		"steps_other": "{{count}} bước",
+		"actions": {
+			"readingFiles": "đọc tệp",
+			"editingFiles": "sửa tệp",
+			"searchingCode": "tìm mã nguồn",
+			"runningCommand": "lệnh",
+			"browsing": "trình duyệt",
+			"thinking": "suy luận",
+			"updatingPlan": "cập nhật bước",
+			"working": "tác vụ"
+		}
+	},
+	"liveChecklist": {
+		"title": "Tiến độ tác vụ",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

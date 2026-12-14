@@ -141,8 +141,8 @@
 		"toolsSupported": "Werkzeugaufrufe",
 		"toolsNotSupported": "Werkzeuge nicht unterstützt",
 		"effortTitle": "Reasoning-Aufwand",
-		"effortDefault": "Standard",
-		"effortDefaultShort": "Standard",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Aus",
 			"minimal": "Min",
@@ -201,6 +201,10 @@
 			"orchestrator": {
 				"name": "Orchestrator",
 				"description": "Aufgaben über mehrere Modi hinweg koordinieren"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Automatisch an die Aufgabe anpassen"
 			}
 		}
 	},
@@ -681,5 +685,26 @@
 			"warning": "Warnung",
 			"caution": "Achtung"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} gearbeitet",
+		"working": "Arbeitet",
+		"running": "Führt aus: {{action}}",
+		"steps_one": "{{count}} Schritt",
+		"steps_other": "{{count}} Schritte",
+		"actions": {
+			"readingFiles": "Dateien lesen",
+			"editingFiles": "Dateien bearbeiten",
+			"searchingCode": "Code durchsuchen",
+			"runningCommand": "Befehl",
+			"browsing": "Browser",
+			"thinking": "Überlegung",
+			"updatingPlan": "Schritte aktualisieren",
+			"working": "Aufgabe"
+		}
+	},
+	"liveChecklist": {
+		"title": "Aufgabenfortschritt",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

@@ -140,8 +140,8 @@
 		"toolsSupported": "工具调用",
 		"toolsNotSupported": "不支持工具",
 		"effortTitle": "推理强度",
-		"effortDefault": "默认",
-		"effortDefaultShort": "默认",
+		"effortDefault": "自动",
+		"effortDefaultShort": "自动",
 		"effortShort": {
 			"off": "关",
 			"minimal": "最低",
@@ -200,6 +200,10 @@
 			"orchestrator": {
 				"name": "编排器",
 				"description": "跨多个模式协调任务"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "自动适应当前任务"
 			}
 		}
 	},
@@ -676,5 +680,25 @@
 			"warning": "警告",
 			"caution": "危险"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "已执行 {{duration}}",
+		"working": "正在处理",
+		"running": "正在执行：{{action}}",
+		"steps_other": "{{count}} 个步骤",
+		"actions": {
+			"readingFiles": "读取文件",
+			"editingFiles": "编辑文件",
+			"searchingCode": "搜索代码",
+			"runningCommand": "命令",
+			"browsing": "浏览器",
+			"thinking": "推理",
+			"updatingPlan": "更新步骤",
+			"working": "任务"
+		}
+	},
+	"liveChecklist": {
+		"title": "任务进度",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

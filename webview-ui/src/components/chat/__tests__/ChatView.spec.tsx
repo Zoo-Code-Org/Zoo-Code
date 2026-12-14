@@ -248,6 +248,7 @@ interface ChatTextAreaProps {
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
+	isStreaming?: boolean
 }
 
 const mockInputRef = React.createRef<HTMLInputElement>()
@@ -287,6 +288,7 @@ vi.mock("../ChatTextArea", () => {
 					}}
 					data-sending-disabled={props.sendingDisabled}
 					data-select-api-config-disabled={props.selectApiConfigDisabled}
+					data-is-streaming={String(Boolean(props.isStreaming))}
 				/>
 			</div>
 		)
@@ -2019,5 +2021,90 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
 		fireEvent.click(getByTestId("mock-condense"))
 		await waitFor(() => expect(input().getAttribute("data-select-api-config-disabled")).toBe("true"))
+	})
+
+	it("keeps composer Stop state active during running commands and command_output asks", async () => {
+		const ts = Date.now()
+		const { getByTestId } = renderChatView()
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+
+		// 1. Finished API call starts an interactive command ask -> waiting for user approval (not streaming)
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command", ts: ts - 1000, text: "pnpm test", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("false"))
+
+		// 2. Command is approved/answered and executes while api_req_started already has cost -> Stop stays active
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command", ts: ts - 1000, text: "pnpm test", partial: false, isAnswered: true },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("true"))
+
+		// 3. Long-running command emits command_output ask -> Stop stays active
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command_output", ts: ts - 500, text: "running..." },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("true"))
+
+		// 4. Completion clears Stop state back to Send
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "ask", ask: "completion_result", ts, text: "Done", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("false"))
+	})
+
+	it("renders live todo checklist inline inside the scrollable chat stream rather than pinned to the composer", async () => {
+		const ts = Date.now()
+		const { getByTestId, queryAllByTestId } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Build widget" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 2000,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [{ id: "1", content: "Old plan", status: "in_progress" }],
+					}),
+					isAnswered: true,
+				},
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 1000,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [
+							{ id: "1", content: "Step 1", status: "completed" },
+							{ id: "2", content: "Step 2", status: "in_progress" },
+						],
+					}),
+					isAnswered: true,
+				},
+			],
+		})
+
+		await waitFor(() => expect(queryAllByTestId("live-todo-checklist")).toHaveLength(1))
+
+		const list = getByTestId("virtuoso-item-list")
+		const checklist = getByTestId("live-todo-checklist")
+		expect(list.contains(checklist)).toBe(true)
 	})
 })

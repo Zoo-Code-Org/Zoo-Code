@@ -140,8 +140,8 @@
 		"toolsSupported": "ツール呼び出し",
 		"toolsNotSupported": "ツールに非対応",
 		"effortTitle": "推論レベル",
-		"effortDefault": "既定",
-		"effortDefaultShort": "既定",
+		"effortDefault": "自動",
+		"effortDefaultShort": "自動",
 		"effortShort": {
 			"off": "オフ",
 			"minimal": "最小",
@@ -200,6 +200,10 @@
 			"orchestrator": {
 				"name": "Orchestrator",
 				"description": "複数のモードにまたがるタスクを調整する"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "タスクに応じて自動適応"
 			}
 		}
 	},
@@ -675,5 +679,25 @@
 			"warning": "警告",
 			"caution": "注意"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} 実行しました",
+		"working": "実行中",
+		"running": "実行中: {{action}}",
+		"steps_other": "{{count}} ステップ",
+		"actions": {
+			"readingFiles": "ファイル読み取り",
+			"editingFiles": "ファイル編集",
+			"searchingCode": "コード検索",
+			"runningCommand": "コマンド",
+			"browsing": "ブラウザー",
+			"thinking": "推論",
+			"updatingPlan": "ステップ更新",
+			"working": "タスク"
+		}
+	},
+	"liveChecklist": {
+		"title": "タスクの進行状況",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

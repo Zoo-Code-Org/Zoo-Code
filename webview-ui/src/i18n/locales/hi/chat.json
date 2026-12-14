@@ -141,8 +141,8 @@
 		"toolsSupported": "टूल कॉलिंग",
 		"toolsNotSupported": "टूल समर्थित नहीं हैं",
 		"effortTitle": "रीज़निंग प्रयास",
-		"effortDefault": "डिफ़ॉल्ट",
-		"effortDefaultShort": "डिफ़ॉल्ट",
+		"effortDefault": "ऑटो",
+		"effortDefaultShort": "ऑटो",
 		"effortShort": {
 			"off": "बंद",
 			"minimal": "न्यूनतम",
@@ -201,6 +201,10 @@
 			"orchestrator": {
 				"name": "ऑर्केस्ट्रेटर",
 				"description": "कई मोड में कार्यों का समन्वय करें"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "कार्य के अनुसार स्वतः अनुकूलित होता है"
 			}
 		}
 	},
@@ -681,5 +685,26 @@
 			"warning": "चेतावनी",
 			"caution": "सावधानी"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} तक काम किया",
+		"working": "कार्य जारी है",
+		"running": "चल रहा है: {{action}}",
+		"steps_one": "{{count}} चरण",
+		"steps_other": "{{count}} चरण",
+		"actions": {
+			"readingFiles": "फ़ाइलें पढ़ना",
+			"editingFiles": "फ़ाइलें संपादित करना",
+			"searchingCode": "कोड खोजना",
+			"runningCommand": "कमांड",
+			"browsing": "ब्राउज़र",
+			"thinking": "तर्क",
+			"updatingPlan": "चरण अपडेट",
+			"working": "कार्य"
+		}
+	},
+	"liveChecklist": {
+		"title": "कार्य प्रगति",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

@@ -141,8 +141,8 @@
 		"toolsSupported": "Toolaanroepen",
 		"toolsNotSupported": "Tools niet ondersteund",
 		"effortTitle": "Redeneerinspanning",
-		"effortDefault": "Standaard",
-		"effortDefaultShort": "Standaard",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Uit",
 			"minimal": "Min",
@@ -193,6 +193,10 @@
 			"orchestrator": {
 				"name": "Orchestrator",
 				"description": "Coördineer taken over meerdere modi"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Past zich automatisch aan de taak aan"
 			}
 		}
 	},
@@ -681,5 +685,26 @@
 			"warning": "Waarschuwing",
 			"caution": "Voorzichtig"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} gewerkt",
+		"working": "Bezig",
+		"running": "Uitvoeren: {{action}}",
+		"steps_one": "{{count}} stap",
+		"steps_other": "{{count}} stappen",
+		"actions": {
+			"readingFiles": "bestanden lezen",
+			"editingFiles": "bestanden bewerken",
+			"searchingCode": "code doorzoeken",
+			"runningCommand": "opdracht",
+			"browsing": "browser",
+			"thinking": "redenering",
+			"updatingPlan": "stappen bijwerken",
+			"working": "taak"
+		}
+	},
+	"liveChecklist": {
+		"title": "Taakvoortgang",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

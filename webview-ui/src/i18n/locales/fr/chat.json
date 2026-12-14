@@ -142,8 +142,8 @@
 		"toolsSupported": "Appels d'outils",
 		"toolsNotSupported": "Outils non pris en charge",
 		"effortTitle": "Effort de raisonnement",
-		"effortDefault": "Par défaut",
-		"effortDefaultShort": "Défaut",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
 		"effortShort": {
 			"off": "Dés.",
 			"minimal": "Min",
@@ -202,6 +202,10 @@
 			"orchestrator": {
 				"name": "Orchestrateur",
 				"description": "Coordonner les tâches entre plusieurs modes"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "S’adapte automatiquement à la tâche"
 			}
 		}
 	},
@@ -687,5 +691,27 @@
 			"warning": "Avertissement",
 			"caution": "Attention"
 		}
+	},
+	"stepGroup": {
+		"workedFor": "A travaillé pendant {{duration}}",
+		"working": "En cours",
+		"running": "Exécution : {{action}}",
+		"steps_one": "{{count}} étape",
+		"steps_many": "{{count}} étapes",
+		"steps_other": "{{count}} étapes",
+		"actions": {
+			"readingFiles": "lecture de fichiers",
+			"editingFiles": "édition de fichiers",
+			"searchingCode": "recherche de code",
+			"runningCommand": "commande",
+			"browsing": "navigateur",
+			"thinking": "réflexion",
+			"updatingPlan": "mise à jour des étapes",
+			"working": "tâche"
+		}
+	},
+	"liveChecklist": {
+		"title": "Progression de la tâche",
+		"progress": "{{completed}}/{{total}}"
 	}
 }
