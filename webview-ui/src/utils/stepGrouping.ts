@@ -74,12 +74,30 @@ const NON_GROUPABLE_ASKS = new Set([
 	"api_req_failed",
 ])
 
-function getToolPayload(msg: ClineMessage): { tool?: string; todos?: TodoItem[] } | null {
-	const trimmed = msg.text?.trimStart()
-	if (!trimmed || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
-		return null
+export type ToolPayload = { tool?: string; todos?: TodoItem[] }
+
+/**
+ * Parsed tool payloads, cached per message object.
+ *
+ * The message list is updated by replacing the changed object, so a message's text never
+ * mutates in place. That makes the object a safe cache key: while the agent streams a turn,
+ * every frame reuses the same objects for earlier messages and only the growing tail message
+ * misses. Before this cache each tool message was parsed up to three times per frame, once
+ * per scan that inspects payloads.
+ */
+const payloadCache = new WeakMap<ClineMessage, ToolPayload | null>()
+
+function getToolPayload(msg: ClineMessage): ToolPayload | null {
+	if (payloadCache.has(msg)) {
+		return payloadCache.get(msg) ?? null
 	}
-	return safeJsonParse<{ tool?: string; todos?: TodoItem[] }>(trimmed) ?? null
+	const trimmed = msg.text?.trimStart()
+	let payload: ToolPayload | null = null
+	if (trimmed && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
+		payload = safeJsonParse<ToolPayload>(trimmed) ?? null
+	}
+	payloadCache.set(msg, payload)
+	return payload
 }
 
 function isUserTurnStart(msg: ClineMessage): boolean {
