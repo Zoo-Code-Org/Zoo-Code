@@ -7,10 +7,12 @@ import { useAppTranslation } from "@src/i18n/TranslationContext"
 
 interface LiveTodoChecklistProps {
 	todos?: TodoItem[]
+	/** True while the task is still running; a lingering pending todo then keeps a static icon. */
+	isActive?: boolean
 	className?: string
 }
 
-export const LiveTodoChecklist: React.FC<LiveTodoChecklistProps> = memo(({ todos, className }) => {
+export const LiveTodoChecklist: React.FC<LiveTodoChecklistProps> = memo(({ todos, isActive = false, className }) => {
 	const { t } = useAppTranslation()
 	const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null)
 
@@ -29,6 +31,9 @@ export const LiveTodoChecklist: React.FC<LiveTodoChecklistProps> = memo(({ todos
 	}
 
 	const allDone = completed === total
+	// The task may finish with intentionally undone items (for example a user decision).
+	// Only animate while the task is active so a finished checklist does not look busy.
+	const showActivity = isActive && !allDone
 	const isCollapsed = userCollapsed !== null ? userCollapsed : allDone
 
 	return (
@@ -46,8 +51,10 @@ export const LiveTodoChecklist: React.FC<LiveTodoChecklistProps> = memo(({ todos
 				<span className="flex min-w-0 items-center gap-1.5">
 					{allDone ? (
 						<CheckCircle2 className="size-3.5 shrink-0 text-vscode-charts-green" />
-					) : (
+					) : showActivity ? (
 						<Loader2 className="size-3.5 shrink-0 animate-spin text-vscode-focusBorder" />
+					) : (
+						<Circle className="size-3.5 shrink-0 text-vscode-descriptionForeground opacity-60" />
 					)}
 					<span className="truncate font-medium text-[12px]">
 						{isCollapsed && activeItem ? activeItem.content : t("chat:liveChecklist.title")}
@@ -75,7 +82,7 @@ export const LiveTodoChecklist: React.FC<LiveTodoChecklistProps> = memo(({ todos
 								)}>
 								{isDone ? (
 									<CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-vscode-charts-green" />
-								) : isInProgress ? (
+								) : isInProgress && isActive ? (
 									<Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-vscode-focusBorder" />
 								) : (
 									<Circle className="mt-0.5 size-3.5 shrink-0 opacity-45" />

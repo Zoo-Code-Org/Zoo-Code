@@ -55,3 +55,32 @@ describe("LiveTodoChecklist", () => {
 		expect(screen.getByText("Step one")).toBeInTheDocument()
 	})
 })
+
+describe("LiveTodoChecklist activity state", () => {
+	const doneTodos: TodoItem[] = [
+		{ id: "1", content: "Backend", status: "completed" },
+		{ id: "2", content: "Frontend", status: "completed" },
+		{ id: "3", content: "Tests", status: "completed" },
+	]
+
+	it("stops spinning when the task is finished with an intentionally pending todo", () => {
+		const todos = [...doneTodos, { id: "4", content: "Push — user decision", status: "pending" as const }]
+		const { container } = render(<LiveTodoChecklist todos={todos} isActive={false} />)
+
+		expect(container.querySelectorAll(".animate-spin")).toHaveLength(0)
+		expect(screen.getByText("Push — user decision")).toBeInTheDocument()
+	})
+
+	it("spins while the task is still active with pending work", () => {
+		const todos = [...doneTodos, { id: "4", content: "Push — user decision", status: "pending" as const }]
+		const { container } = render(<LiveTodoChecklist todos={todos} isActive />)
+
+		expect(container.querySelectorAll(".animate-spin").length).toBeGreaterThan(0)
+	})
+
+	it("shows a done state even when a stale active flag is passed", () => {
+		const { container } = render(<LiveTodoChecklist todos={doneTodos} isActive />)
+
+		expect(container.querySelectorAll(".animate-spin")).toHaveLength(0)
+	})
+})

@@ -69,8 +69,6 @@ import {
 	Eye,
 	FileDiff,
 	ListTree,
-	Edit,
-	Trash2,
 	Undo2,
 	Copy,
 	ChevronRight,
@@ -1603,6 +1601,9 @@ export const ChatRowContent = ({
 				case "user_feedback":
 					return (
 						<div className="group flex flex-col items-end">
+							{!isEditing && message.images && message.images.length > 0 && (
+								<Thumbnails images={message.images} size={64} style={{ marginBottom: "8px" }} />
+							)}
 							<div
 								className={cn(
 									"overflow-hidden whitespace-pre-wrap",
@@ -1633,39 +1634,10 @@ export const ChatRowContent = ({
 										<Mention text={message.text} />
 									</div>
 								)}
-								{!isEditing && message.images && message.images.length > 0 && (
-									<Thumbnails images={message.images} style={{ marginTop: "8px" }} />
-								)}
 							</div>
 							{/* Timestamp + subtle action bar aligned flush-right below the bubble */}
 							{!isEditing && (
-								<div className="mt-1.5 flex items-center justify-end gap-2.5 pr-1 text-vscode-descriptionForeground">
-									<div
-										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
-										style={{ visibility: isStreaming ? "hidden" : "visible" }}
-										title={t("chat:queuedMessages.clickToEdit")}
-										onClick={(e) => {
-											e.stopPropagation()
-											handleEditClick()
-										}}>
-										<Edit
-											className="w-3.5 h-3.5 shrink-0"
-											aria-label={t("common:confirmation.editMessage")}
-										/>
-									</div>
-									<div
-										className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
-										style={{ visibility: isStreaming ? "hidden" : "visible" }}
-										title={t("common:confirmation.deleteMessage")}
-										onClick={(e) => {
-											e.stopPropagation()
-											vscode.postMessage({ type: "deleteMessage", value: message.ts })
-										}}>
-										<Trash2
-											className="w-3.5 h-3.5 shrink-0"
-											aria-label={t("common:confirmation.deleteMessage")}
-										/>
-									</div>
+								<div className="mt-2 flex items-center justify-end gap-2 pr-1 text-vscode-descriptionForeground">
 									{isShowableTimestamp(message.ts) && (
 										<MessageTimestamp
 											ts={message.ts}

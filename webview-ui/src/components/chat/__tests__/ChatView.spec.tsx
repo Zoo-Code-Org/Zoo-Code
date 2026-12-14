@@ -16,6 +16,14 @@ import type { SuggestionItem } from "@roo-code/types"
 
 import ChatView, { ChatViewProps } from "../ChatView"
 
+// The chat rows that would render real accordions are mocked below, so keep the
+// file changes panel's accordion light instead of importing the diff highlighter.
+vi.mock("@src/components/common/CodeAccordion", () => ({
+	default: function MockCodeAccordion({ path }: { path?: string }) {
+		return <div data-testid="code-accordian">{path}</div>
+	},
+}))
+
 const mockVirtualizerState = vi.hoisted(() => ({
 	lastConfig: null as {
 		itemSize?: number
@@ -2106,5 +2114,127 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		const list = getByTestId("virtuoso-item-list")
 		const checklist = getByTestId("live-todo-checklist")
 		expect(list.contains(checklist)).toBe(true)
+	})
+
+	it("does not spin the todo checklist after the task completes with an undone todo", async () => {
+		const ts = Date.now()
+		const { getByTestId, queryAllByTestId } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 4000, text: "Build widget" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 3000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [
+							{ id: "1", content: "Step 1", status: "completed" },
+							{ id: "2", content: "Step 2", status: "completed" },
+							{ id: "3", content: "Push — user decision", status: "pending" },
+						],
+					}),
+				},
+				{ type: "ask", ask: "completion_result", ts: ts - 1000, text: "Done" },
+			],
+		})
+
+		await waitFor(() => expect(queryAllByTestId("live-todo-checklist")).toHaveLength(1))
+		expect(getByTestId("live-todo-checklist").querySelectorAll(".animate-spin")).toHaveLength(0)
+	})
+})
+
+describe("ChatView - File Changes Panel", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("renders the review panel in the stream right after the turn's file edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 3000, text: "Task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: Date.now() - 2000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "appliedDiff",
+						path: "src/a.ts",
+						diff: "diff --git a/src/a.ts b/src/a.ts",
+						diffStats: { added: 3, removed: 0 },
+					}),
+				},
+				{ type: "say", say: "text", ts: Date.now() - 1000, text: "Done." },
+			],
+		})
+
+		const header = await screen.findByText("chat:fileChangesInConversation.header")
+		const editRow = await screen.findByText(/appliedDiff/)
+		const summaryRow = screen.getByText(/"say":"text"/)
+
+		expect(editRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(header.compareDocumentPosition(summaryRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(screen.getByTestId("virtuoso-item-list").contains(header)).toBe(true)
+		expect(screen.getByTestId("total-added")).toHaveTextContent("+3")
+	})
+
+	it("does not render the review panel without file edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Task" },
+				{ type: "say", say: "text", ts: Date.now() - 1000, text: "No edits here." },
+			],
+		})
+
+		await screen.findByText(/No edits here/)
+		expect(screen.queryByText("chat:fileChangesInConversation.header")).not.toBeInTheDocument()
+	})
+})
+
+describe("ChatView - File Changes Panel completion", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("keeps the panel above a completion result that follows the edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 4000, text: "Task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: Date.now() - 3000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "newFileCreated",
+						path: "demo-second-file.txt",
+						content: "hello",
+						diffStats: { added: 3, removed: 0 },
+					}),
+				},
+				{
+					type: "say",
+					say: "completion_result",
+					ts: Date.now() - 1000,
+					text: "Task Completed: created the file.",
+				},
+			],
+		})
+
+		const header = await screen.findByText("chat:fileChangesInConversation.header")
+		const editRow = await screen.findByText(/newFileCreated/)
+		const completionRow = await screen.findByText(/Task Completed/)
+
+		expect(editRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(header.compareDocumentPosition(completionRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 	})
 })

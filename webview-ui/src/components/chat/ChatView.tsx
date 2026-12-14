@@ -75,6 +75,7 @@ import { WorktreeSelector } from "./WorktreeSelector"
 import { StepGroupRow } from "./StepGroupRow"
 import { LiveTodoChecklist } from "./LiveTodoChecklist"
 import FileChangesPanel from "./FileChangesPanel"
+import { fileChangesFromMessages } from "./utils/fileChangesFromMessages"
 import { useScrollLifecycle } from "@src/hooks/useScrollLifecycle"
 import { isMessageForCurrentTask, useManualCondenseWait } from "./hooks/useManualCondenseWait"
 
@@ -91,6 +92,18 @@ export interface ChatViewRef {
 import { MAX_IMAGES_PER_MESSAGE } from "./constants"
 const CHAT_VIRTUALIZER_ITEM_SIZE = 220
 const CHAT_VIRTUALIZER_BUFFER_SIZE = 520
+
+/** Synthetic feed row that renders the file changes panel inline, under the turn's edits. */
+interface FileChangesFeedItem {
+	kind: "file_changes"
+	ts: number
+}
+
+type ChatFeedItem = ChatDisplayItem | FileChangesFeedItem
+
+function isFileChangesFeedItem(item: ChatFeedItem): item is FileChangesFeedItem {
+	return "kind" in item && item.kind === "file_changes"
+}
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
 
@@ -1446,6 +1459,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [isCondensing, visibleMessages])
 
 	const hasPendingApprovalPrompt = enableButtons && Boolean(primaryButtonText)
+	// Declared before the feed so the live checklist can tell a running task from a
+	// completed one that intentionally left a todo unchecked.
+	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
+	const isWaitingForUserAction =
+		(hasApprovalButtons && clineAsk !== "command_output") ||
+		clineAsk === "followup" ||
+		lastMessage?.ask === "api_req_failed" ||
+		(!lastMessage?.partial &&
+			(lastMessage?.ask === "completion_result" ||
+				lastMessage?.ask === "resume_task" ||
+				lastMessage?.ask === "resume_completed_task" ||
+				lastMessage?.ask === "mistake_limit_reached"))
+	const isTaskRunning =
+		isStreaming ||
+		(messages.length > 0 && (clineAsk === "command_output" || (sendingDisabled && !isWaitingForUserAction)))
 	const displayItems = useMemo(
 		() =>
 			groupChatSteps(groupedMessages, {
@@ -1456,16 +1484,71 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[groupedMessages, isStreaming, hasPendingApprovalPrompt, latestTodos],
 	)
 
+	// The extension already scopes pending changes, and older entries carry no task id,
+	// so filter only when both sides have one.
+	const visiblePendingChanges = useMemo(
+		() =>
+			(pendingChanges ?? []).filter(
+				(change) => !change.taskId || !currentTaskId || change.taskId === currentTaskId,
+			),
+		[pendingChanges, currentTaskId],
+	)
+
+	const latestFileChanges = useMemo(() => fileChangesFromMessages(messages), [messages])
+
+	// Render the review panel inside the message stream, right after the turn's last
+	// file edit, instead of pinning it to the composer footer. Pending-only rows with
+	// no transcript card fall back to the end of the feed.
+	const feedItems = useMemo<ChatFeedItem[]>(() => {
+		if (latestFileChanges.length === 0 && visiblePendingChanges.length === 0) {
+			return displayItems
+		}
+
+		const changedTs = new Set(latestFileChanges.map((entry) => entry.ts))
+		const items: ChatFeedItem[] = [...displayItems]
+		let anchorIndex = -1
+
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i]
+			if (isFileChangesFeedItem(item)) continue
+			if (isStepGroupItem(item)) {
+				if (item.messages.some((message) => changedTs.has(message.ts))) {
+					anchorIndex = i
+				}
+			} else if (!isTodoChecklistItem(item) && changedTs.has(item.ts)) {
+				anchorIndex = i
+			}
+		}
+
+		items.splice(anchorIndex === -1 ? items.length : anchorIndex + 1, 0, {
+			kind: "file_changes",
+			ts: 0,
+		})
+		return items
+	}, [displayItems, latestFileChanges, visiblePendingChanges])
+
+	// The panel row is not a message: the last real row still needs the completion,
+	// follow-up, and streaming treatment that ChatRow applies to the final step.
+	const lastMessageIndex = useMemo(() => {
+		for (let i = feedItems.length - 1; i >= 0; i--) {
+			if (!isFileChangesFeedItem(feedItems[i])) {
+				return i
+			}
+		}
+		return -1
+	}, [feedItems])
+
 	const checkpointIndices = useMemo(() => {
 		const indices: number[] = []
-		for (let i = 0; i < displayItems.length; i++) {
-			const item = displayItems[i]
+		for (let i = 0; i < feedItems.length; i++) {
+			const item = feedItems[i]
+			if (isFileChangesFeedItem(item)) continue
 			if (!isStepGroupItem(item) && !isTodoChecklistItem(item) && item?.say === "checkpoint_saved") {
 				indices.push(i)
 			}
 		}
 		return indices
-	}, [displayItems])
+	}, [feedItems])
 
 	const hasLatestCheckpoint = checkpointIndices.length > 0
 	const checkpointJumpCursorRef = useRef<number | null>(null)
@@ -1490,7 +1573,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		virtualizerRef,
 		scrollContainerRef,
 		scrollViewportRef,
-		itemCount: displayItems.length,
+		itemCount: feedItems.length,
 		taskTs: task?.ts,
 		isStreaming,
 		isHidden,
@@ -1723,8 +1806,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	const itemContent = useCallback(
-		(index: number, item: ChatDisplayItem) => {
-			const isLast = index === displayItems.length - 1
+		(index: number, item: ChatFeedItem) => {
+			if (isFileChangesFeedItem(item)) {
+				return (
+					<FileChangesPanel
+						clineMessages={messages}
+						taskId={currentTaskId}
+						pendingChanges={visiblePendingChanges}
+					/>
+				)
+			}
+			const isLast = index === lastMessageIndex
 			if (isStepGroupItem(item)) {
 				return (
 					<StepGroupRow
@@ -1736,19 +1828,31 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				)
 			}
 			if (isTodoChecklistItem(item)) {
-				return <LiveTodoChecklist todos={item.todos} />
+				return <LiveTodoChecklist todos={item.todos} isActive={isTaskRunning} />
 			}
 			return renderChatRow(item, isLast)
 		},
-		[displayItems.length, expandedStepGroups, toggleStepGroup, renderChatRow],
+		[
+			lastMessageIndex,
+			expandedStepGroups,
+			toggleStepGroup,
+			renderChatRow,
+			messages,
+			currentTaskId,
+			visiblePendingChanges,
+			isTaskRunning,
+		],
 	)
 
-	const computeMessageKey = useCallback((index: number, item: ChatDisplayItem) => {
+	const computeMessageKey = useCallback((index: number, item: ChatFeedItem) => {
 		// Rows are re-keyed whenever everything after them shifts, which happens constantly
 		// while the agent works: a todo update inserts a checklist above later rows, and
 		// grouping splits or merges step runs. Including the index in the key remounted those
 		// rows and discarded expanded state, so group and checklist rows carry an identity
 		// that does not depend on their position.
+		if (isFileChangesFeedItem(item)) {
+			return "file-changes-panel"
+		}
 		if (isTodoChecklistItem(item)) {
 			return item.key
 		}
@@ -1859,19 +1963,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "condenseTaskContextRequest", text: taskId })
 	}
 
-	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
-	const isWaitingForUserAction =
-		(hasApprovalButtons && clineAsk !== "command_output") ||
-		clineAsk === "followup" ||
-		lastMessage?.ask === "api_req_failed" ||
-		(!lastMessage?.partial &&
-			(lastMessage?.ask === "completion_result" ||
-				lastMessage?.ask === "resume_task" ||
-				lastMessage?.ask === "resume_completed_task" ||
-				lastMessage?.ask === "mistake_limit_reached"))
-	const isTaskRunning =
-		isStreaming ||
-		(messages.length > 0 && (clineAsk === "command_output" || (sendingDisabled && !isWaitingForUserAction)))
 	const areButtonsVisible = showScrollToBottom || hasApprovalButtons
 	const currentTaskAggregatedCosts = currentTaskId ? aggregatedCostsMap.get(currentTaskId) : undefined
 
@@ -1951,14 +2042,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						<div
 							ref={scrollViewportRef}
 							data-testid="virtuoso-item-list"
-							data-count={displayItems.length}
+							data-count={feedItems.length}
 							className="scrollable flex-1 min-h-0 overflow-y-auto overscroll-contain mb-1"
 							onScroll={handleViewportScroll}>
 							<Virtualizer
 								ref={virtualizerRef}
 								key={task.ts}
 								scrollRef={scrollViewportRef}
-								data={displayItems}
+								data={feedItems}
 								bufferSize={CHAT_VIRTUALIZER_BUFFER_SIZE}
 								itemSize={CHAT_VIRTUALIZER_ITEM_SIZE}
 								onResize={handleContentResize}>
@@ -2023,15 +2114,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							</div>
 						)}
 					</div>
-					<FileChangesPanel
-						clineMessages={messages}
-						taskId={currentTaskId}
-						// The extension already scopes this list, and older pending entries carry no
-						// taskId, so filter only when both sides have one.
-						pendingChanges={(pendingChanges ?? []).filter(
-							(change) => !change.taskId || !currentTaskId || change.taskId === currentTaskId,
-						)}
-					/>
 					{areButtonsVisible && hasApprovalButtons && (
 						<div
 							className={`flex h-9 items-center mb-1 px-[15px] ${
