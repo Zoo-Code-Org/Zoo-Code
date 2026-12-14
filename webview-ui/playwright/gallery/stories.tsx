@@ -76,6 +76,33 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"cloudwise-settings": async () => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		// Unconfigured on purpose: the key field, the storage notice, the
+		// "get an API key" action and the model picker all render in this state.
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.cloudwise,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="cloudwise-settings-story">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"terminal-settings": async () => {
 		const [{ AppProviders }, { TerminalSettings }] = await Promise.all([
 			import("../AppProviders"),
