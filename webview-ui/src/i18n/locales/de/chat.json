@@ -27,7 +27,8 @@
 		"acceptAll": "Alle akzeptieren",
 		"rejectAll": "Alle ablehnen",
 		"acceptFile": "Änderungen in dieser Datei akzeptieren",
-		"rejectFile": "Änderungen in dieser Datei ablehnen"
+		"rejectFile": "Änderungen in dieser Datei ablehnen",
+		"deleteFile": "Diese Datei von der Festplatte löschen"
 	},
 	"tokenProgress": {
 		"availableSpace": "Verfügbarer Speicher: {{amount}} Tokens",

@@ -2023,7 +2023,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							</div>
 						)}
 					</div>
-					<FileChangesPanel clineMessages={messages} taskId={currentTaskId} pendingChanges={pendingChanges} />
+					<FileChangesPanel
+						clineMessages={messages}
+						taskId={currentTaskId}
+						// The extension already scopes this list, and older pending entries carry no
+						// taskId, so filter only when both sides have one.
+						pendingChanges={(pendingChanges ?? []).filter(
+							(change) => !change.taskId || !currentTaskId || change.taskId === currentTaskId,
+						)}
+					/>
 					{areButtonsVisible && hasApprovalButtons && (
 						<div
 							className={`flex h-9 items-center mb-1 px-[15px] ${

@@ -65,6 +65,28 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 		return map
 	}, [fileChanges])
 
+	// A file can be pending without a card in the transcript (an edit recorded before the
+	// message list was replayed, or a batch approval). Those rows still need a diff and the
+	// per-file actions, so they get a placeholder entry instead of being dropped.
+	const rows = useMemo(() => {
+		const merged = new Map(byPath)
+		for (const item of pendingChanges ?? []) {
+			// Same task scoping as `pendingByPath`; without it a placeholder row would leak
+			// another task's file into this task's panel.
+			if (item.taskId && taskId && item.taskId !== taskId) continue
+			if (merged.has(item.path)) continue
+			merged.set(item.path, [
+				{
+					path: item.path,
+					diff: item.isNewFile ? `New file: ${item.path}` : `Pending changes: ${item.path}`,
+					diffStats: { added: item.added, removed: item.removed },
+					hasOriginalContent: false,
+				} as FileChangeEntry,
+			])
+		}
+		return merged
+	}, [byPath, pendingChanges, taskId])
+
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
 		return fileChanges.reduce(
@@ -155,16 +177,21 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 	const pendingByPath = useMemo(() => {
 		const map = new Map<string, PendingFileChangeSummary>()
 		for (const item of pendingChanges ?? []) {
+			// Entries written before task ids existed carry none; they stay visible so an
+			// in-flight edit is never hidden. Once an entry has a task, only its own task shows it.
+			if (item.taskId && taskId && item.taskId !== taskId) {
+				continue
+			}
 			map.set(normalizePathKey(item.path), item)
 		}
 		return map
-	}, [pendingChanges])
+	}, [pendingChanges, taskId])
 
 	const hasPendingChanges = (pendingChanges?.length ?? 0) > 0
 
 	if (fileChanges.length === 0 && !hasPendingChanges) return null
 
-	const fileCount = Math.max(byPath.size, pendingByPath.size)
+	const fileCount = rows.size
 
 	return (
 		<Collapsible
@@ -204,13 +231,13 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 					<div className="flex items-center gap-1.5 shrink-0">
 						<button
 							type="button"
-							onClick={() => vscode.postMessage({ type: "rejectAllPendingChanges" })}
+							onClick={() => vscode.postMessage({ type: "rejectAllPendingChanges", taskId })}
 							className="inline-flex h-6 shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-xs font-medium text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.08] hover:text-vscode-foreground cursor-pointer transition-colors">
 							{t("chat:fileChangesInConversation.rejectAll")}
 						</button>
 						<button
 							type="button"
-							onClick={() => vscode.postMessage({ type: "acceptAllPendingChanges" })}
+							onClick={() => vscode.postMessage({ type: "acceptAllPendingChanges", taskId })}
 							className="inline-flex h-6 shrink-0 items-center rounded-md border-0 bg-vscode-button-background px-2.5 text-xs font-medium text-vscode-button-foreground hover:bg-vscode-button-hoverBackground cursor-pointer transition-colors">
 							{t("chat:fileChangesInConversation.acceptAll")}
 						</button>
@@ -227,7 +254,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 			</div>
 			<CollapsibleContent className="max-h-[40vh] overflow-y-auto">
 				<div className="flex flex-col border-t border-vscode-panel-border/60 divide-y divide-vscode-panel-border/40">
-					{Array.from(byPath.entries()).map(([path, entries]) => {
+					{Array.from(rows.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
 						const lookupPath = path.startsWith("./") ? path.slice(2) : path
@@ -264,6 +291,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 													vscode.postMessage({
 														type: "acceptPendingChange",
 														text: pendingItem.absolutePath,
+														taskId,
 													})
 											: undefined
 									}
@@ -273,11 +301,23 @@ const FileChangesPanel = memo(({ clineMessages, taskId, pendingChanges, classNam
 													vscode.postMessage({
 														type: "rejectPendingChange",
 														text: pendingItem.absolutePath,
+														taskId,
+													})
+											: undefined
+									}
+									onDeleteFile={
+										pendingItem
+											? () =>
+													vscode.postMessage({
+														type: "deletePendingChange",
+														text: pendingItem.absolutePath,
+														taskId,
 													})
 											: undefined
 									}
 									acceptFileLabel={t("chat:fileChangesInConversation.acceptFile")}
 									rejectFileLabel={t("chat:fileChangesInConversation.rejectFile")}
+									deleteFileLabel={t("chat:fileChangesInConversation.deleteFile")}
 									onJumpToFile={
 										path
 											? () =>

@@ -27,7 +27,8 @@
 		"rejectAll": "Reject all",
 		"acceptFile": "Accept changes in this file",
 		"rejectFile": "Reject changes in this file",
-		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}"
+		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}",
+		"deleteFile": "Delete this file from disk"
 	},
 	"retry": {
 		"title": "Retry",

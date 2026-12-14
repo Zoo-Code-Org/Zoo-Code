@@ -26,7 +26,8 @@
 		"acceptAll": "すべて承認",
 		"rejectAll": "すべて拒否",
 		"acceptFile": "このファイルの変更を承認",
-		"rejectFile": "このファイルの変更を拒否"
+		"rejectFile": "このファイルの変更を拒否",
+		"deleteFile": "このファイルをディスクから削除"
 	},
 	"tokenProgress": {
 		"availableSpace": "利用可能な空き容量: {{amount}} トークン",

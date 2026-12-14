@@ -31,7 +31,20 @@ export interface PendingFileChangeSummary {
 	removed: number
 	isNewFile: boolean
 	hunkCount: number
+	/**
+	 * Task that owns the unreviewed edit. Pending changes are tracked globally by absolute
+	 * path, so the webview filters by this to show a task only its own files.
+	 */
+	taskId?: string
 }
+
+/**
+ * What the user decided about a pending file shown in the task view.
+ * - `keep`   accepts the edit: the baseline moves forward, the file stays tracked until clean.
+ * - `revert` restores the baseline content, leaving the file on disk.
+ * - `delete` removes the file from disk and stops tracking it.
+ */
+export type PendingFileAction = "keep" | "revert" | "delete"
 
 /** Provider lookups the extension host runs for the webview, keeping provider origins out of the CSP. */
 export type ProviderInfoKind = keyof ProviderInfoResultMap
@@ -824,6 +837,7 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 		| "acceptPendingChange"
 		| "rejectPendingChange"
+		| "deletePendingChange"
 		| "acceptAllPendingChanges"
 		| "rejectAllPendingChanges"
 		| "requestPendingChanges"

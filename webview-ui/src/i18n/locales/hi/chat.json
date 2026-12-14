@@ -27,7 +27,8 @@
 		"acceptAll": "सभी स्वीकार करें",
 		"rejectAll": "सभी अस्वीकार करें",
 		"acceptFile": "इस फ़ाइल में परिवर्तन स्वीकार करें",
-		"rejectFile": "इस फ़ाइल में परिवर्तन अस्वीकार करें"
+		"rejectFile": "इस फ़ाइल में परिवर्तन अस्वीकार करें",
+		"deleteFile": "इस फ़ाइल को डिस्क से हटाएँ"
 	},
 	"tokenProgress": {
 		"availableSpace": "उपलब्ध स्थान: {{amount}} tokens",

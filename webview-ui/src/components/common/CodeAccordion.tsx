@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react"
 import { VSCodeProgressRing } from "@vscode/webview-ui-toolkit/react"
-import { Check, FileText, X } from "lucide-react"
+import { Check, FileText, Trash2, X } from "lucide-react"
 import { getIconForFilePath, getIconUrlByName } from "vscode-material-icons"
 import { type ToolProgressStatus } from "@roo-code/types"
 import { getLanguageFromPath } from "@src/utils/getLanguageFromPath"
@@ -29,8 +29,10 @@ interface CodeAccordionProps {
 	variant?: "default" | "file-row"
 	onAcceptFile?: () => void
 	onRejectFile?: () => void
+	onDeleteFile?: () => void
 	acceptFileLabel?: string
 	rejectFileLabel?: string
+	deleteFileLabel?: string
 }
 
 export function getFileDisplayInfo(path?: string) {
@@ -64,8 +66,10 @@ const CodeAccordion = ({
 	variant = "default",
 	onAcceptFile,
 	onRejectFile,
+	onDeleteFile,
 	acceptFileLabel,
 	rejectFileLabel,
+	deleteFileLabel,
 }: CodeAccordionProps) => {
 	const { t } = useAppTranslation()
 	const isFileRow = variant === "file-row"
@@ -171,7 +175,7 @@ const CodeAccordion = ({
 							</>
 						)
 					)}
-					{isFileRow && (onAcceptFile || onRejectFile) && (
+					{isFileRow && (onAcceptFile || onRejectFile || onDeleteFile) && (
 						<div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
 							{onAcceptFile && (
 								<button
@@ -197,6 +201,19 @@ const CodeAccordion = ({
 									title={rejectFileLabel}
 									className="inline-flex size-5 items-center justify-center rounded border-0 bg-transparent text-vscode-charts-red hover:bg-vscode-foreground/10 cursor-pointer">
 									<X className="size-3.5" aria-hidden />
+								</button>
+							)}
+							{onDeleteFile && (
+								<button
+									type="button"
+									onClick={(e) => {
+										e.stopPropagation()
+										onDeleteFile()
+									}}
+									aria-label={deleteFileLabel}
+									title={deleteFileLabel}
+									className="inline-flex size-5 items-center justify-center rounded border-0 bg-transparent text-vscode-descriptionForeground hover:bg-vscode-foreground/10 hover:text-vscode-charts-red cursor-pointer">
+									<Trash2 className="size-3.5" aria-hidden />
 								</button>
 							)}
 						</div>

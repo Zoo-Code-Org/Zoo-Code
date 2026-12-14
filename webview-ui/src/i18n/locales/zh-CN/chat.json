@@ -26,7 +26,8 @@
 		"acceptAll": "全部接受",
 		"rejectAll": "全部拒绝",
 		"acceptFile": "接受此文件中的更改",
-		"rejectFile": "拒绝此文件中的更改"
+		"rejectFile": "拒绝此文件中的更改",
+		"deleteFile": "从磁盘删除此文件"
 	},
 	"tokenProgress": {
 		"availableSpace": "可用: {{amount}}",

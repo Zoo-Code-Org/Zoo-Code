@@ -29,7 +29,8 @@
 		"rejectAll": "Отклонить всё",
 		"acceptFile": "Принять изменения в файле",
 		"rejectFile": "Отклонить изменения в файле",
-		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}"
+		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}",
+		"deleteFile": "Удалить этот файл с диска"
 	},
 	"retry": {
 		"title": "Повторить",

@@ -438,6 +438,9 @@ export class DiffViewProvider {
 			baselineContent: this.originalContent ?? "",
 			currentContent: normalizedEditedContent,
 			isNewFile: this.editType === "create",
+			// The task view groups pending files by task; a disposed task still leaves edits on disk,
+			// so the id is read here rather than looked up when the webview asks.
+			taskId: this.taskRef.deref()?.taskId,
 		})
 
 		if (normalizedEditedContent !== normalizedNewContent) {

@@ -39,6 +39,8 @@ export interface TrackedPendingFile {
 	baselineContent: string
 	lastKnownContent: string
 	isNewFile: boolean
+	/** Task that produced the unreviewed edit; used to scope the task view. */
+	taskId?: string
 }
 
 export interface ComputedPendingHunk {
@@ -64,6 +66,7 @@ export interface RecordPendingChangeInput {
 	baselineContent: string
 	currentContent: string
 	isNewFile: boolean
+	taskId?: string
 }
 
 /** Computes a zero-context patch and line totals between baseline and current content. */
@@ -314,6 +317,9 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 		const existing = this.trackedFiles.get(key)
 		const baselineContent = existing ? existing.baselineContent : input.baselineContent
 		const isNewFile = existing ? existing.isNewFile : input.isNewFile
+		// One file has one owner: the task that wrote it last. A rejected edit from an older
+		// task must not resurface under that task once a newer one has touched the file.
+		const taskId = input.taskId ?? existing?.taskId
 
 		const { hunks } = computePendingPatch(baselineContent, input.currentContent)
 		if (hunks.length === 0) {
@@ -330,14 +336,23 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 			baselineContent,
 			lastKnownContent: input.currentContent,
 			isNewFile,
+			taskId,
 		})
 		this.notifyAll()
 	}
 
-	/** Returns current pending file summaries for the webview. */
-	getSummaries(): PendingFileChangeSummary[] {
+	/**
+	 * Returns current pending file summaries.
+	 *
+	 * Pass a `taskId` to scope the result to one task's edits, which is what the task view
+	 * needs; omit it for the editors and commands that act on the whole workspace.
+	 */
+	getSummaries(taskId?: string): PendingFileChangeSummary[] {
 		const summaries: PendingFileChangeSummary[] = []
 		for (const entry of this.trackedFiles.values()) {
+			if (taskId !== undefined && entry.taskId !== taskId) {
+				continue
+			}
 			const current = this.getLiveText(entry)
 			const { hunks, added, removed } = computePendingPatch(entry.baselineContent, current)
 			if (hunks.length === 0) {
@@ -350,6 +365,7 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 				removed,
 				isNewFile: entry.isNewFile,
 				hunkCount: hunks.length,
+				taskId: entry.taskId,
 			})
 		}
 		return summaries
@@ -456,6 +472,18 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 		return deleted
 	}
 
+	/** Deletes the file from disk and stops tracking it. Used by the task view's Delete action. */
+	async deleteFile(target: string): Promise<boolean> {
+		const key = this.resolveTrackedKey(target)
+		if (!key) {
+			return false
+		}
+		await this.deleteFileFromDisk(key)
+		const removed = this.trackedFiles.delete(key)
+		this.notifyAll()
+		return removed
+	}
+
 	/** Rejects (reverts) all pending changes for a single file. */
 	async rejectFile(target: string): Promise<boolean> {
 		const key = this.resolveTrackedKey(target)
@@ -478,21 +506,35 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 		return true
 	}
 
-	/** Accepts all pending changes across all tracked files. */
-	acceptAll(): void {
-		if (this.trackedFiles.size === 0) {
+	/** Accepts every pending change, or only the ones owned by `taskId` when given. */
+	acceptAll(taskId?: string): void {
+		const keys = taskId === undefined ? Array.from(this.trackedFiles.keys()) : this.keysForTask(taskId)
+		if (keys.length === 0) {
 			return
 		}
-		this.trackedFiles.clear()
+		for (const key of keys) {
+			this.trackedFiles.delete(key)
+		}
 		this.notifyAll()
 	}
 
-	/** Rejects (reverts) all pending changes across all tracked files. */
-	async rejectAll(): Promise<void> {
-		const keys = Array.from(this.trackedFiles.keys())
+	/** Rejects (reverts) every pending change, or only the ones owned by `taskId` when given. */
+	async rejectAll(taskId?: string): Promise<void> {
+		const keys = taskId === undefined ? Array.from(this.trackedFiles.keys()) : this.keysForTask(taskId)
 		for (const key of keys) {
 			await this.rejectFile(key)
 		}
+	}
+
+	/** Keys of the tracked files owned by a task. */
+	private keysForTask(taskId: string): string[] {
+		const keys: string[] = []
+		for (const [key, entry] of this.trackedFiles) {
+			if (entry.taskId === taskId) {
+				keys.push(key)
+			}
+		}
+		return keys
 	}
 
 	dispose(): void {

@@ -26,7 +26,8 @@
 		"acceptAll": "모두 수락",
 		"rejectAll": "모두 거부",
 		"acceptFile": "이 파일의 변경 사항 수락",
-		"rejectFile": "이 파일의 변경 사항 거부"
+		"rejectFile": "이 파일의 변경 사항 거부",
+		"deleteFile": "디스크에서 이 파일 삭제"
 	},
 	"tokenProgress": {
 		"availableSpace": "사용 가능한 공간: {{amount}} 토큰",

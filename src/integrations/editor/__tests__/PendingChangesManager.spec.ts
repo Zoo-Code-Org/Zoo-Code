@@ -154,4 +154,83 @@ describe("PendingChangesManager", () => {
 			expect(manager.getSummaries()).toHaveLength(0)
 		})
 	})
+
+	describe("task scoping", () => {
+		const track = (manager: PendingChangesManager, filePath: string, taskId: string, current: string) => {
+			manager.recordChange({
+				absolutePath: filePath,
+				relPath: path.basename(filePath),
+				baselineContent: "base\n",
+				currentContent: current,
+				isNewFile: false,
+				taskId,
+			})
+		}
+
+		it("returns only the requested task's files and everything when no task is given", () => {
+			const manager = PendingChangesManager.getInstance()
+			const a = path.join(tempDir, "a.ts")
+			const b = path.join(tempDir, "b.ts")
+			track(manager, a, "task-a", "base\na\n")
+			track(manager, b, "task-b", "base\nb\n")
+
+			expect(manager.getSummaries("task-a").map((s) => s.path)).toEqual(["a.ts"])
+			expect(manager.getSummaries("task-b").map((s) => s.path)).toEqual(["b.ts"])
+			expect(
+				manager
+					.getSummaries()
+					.map((s) => s.path)
+					.sort(),
+			).toEqual(["a.ts", "b.ts"])
+			expect(manager.getSummaries("task-a")[0].taskId).toBe("task-a")
+		})
+
+		it("acceptAll and rejectAll only touch the given task", async () => {
+			const manager = PendingChangesManager.getInstance()
+			const a = path.join(tempDir, "a.ts")
+			const b = path.join(tempDir, "b.ts")
+			await fs.writeFile(a, "base\na\n", "utf8")
+			await fs.writeFile(b, "base\nb\n", "utf8")
+			track(manager, a, "task-a", "base\na\n")
+			track(manager, b, "task-b", "base\nb\n")
+
+			manager.acceptAll("task-a")
+			expect(manager.getSummaries("task-a")).toHaveLength(0)
+			expect(manager.getSummaries("task-b")).toHaveLength(1)
+
+			await manager.rejectAll("task-b")
+			expect(manager.getSummaries()).toHaveLength(0)
+			// Revert restored the baseline of b, which acceptAll never touched.
+			expect(await fs.readFile(b, "utf8")).toBe("base\n")
+		})
+
+		it("deleteFile removes the file from disk and stops tracking it", async () => {
+			const manager = PendingChangesManager.getInstance()
+			const created = path.join(tempDir, "created.ts")
+			await fs.writeFile(created, "new\n", "utf8")
+			manager.recordChange({
+				absolutePath: created,
+				relPath: "created.ts",
+				baselineContent: "",
+				currentContent: "new\n",
+				isNewFile: true,
+				taskId: "task-a",
+			})
+			expect(manager.getSummaries("task-a")).toHaveLength(1)
+
+			expect(await manager.deleteFile(created)).toBe(true)
+			await expect(fs.access(created)).rejects.toThrow()
+			expect(manager.getSummaries()).toHaveLength(0)
+		})
+
+		it("reassigns ownership to the task that writes last", () => {
+			const manager = PendingChangesManager.getInstance()
+			const shared = path.join(tempDir, "shared.ts")
+			track(manager, shared, "task-a", "base\nfirst\n")
+			track(manager, shared, "task-b", "base\nsecond\n")
+
+			expect(manager.getSummaries("task-a")).toHaveLength(0)
+			expect(manager.getSummaries("task-b")).toHaveLength(1)
+		})
+	})
 })

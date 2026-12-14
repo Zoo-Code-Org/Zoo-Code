@@ -28,7 +28,8 @@
 		"acceptAll": "Tout accepter",
 		"rejectAll": "Tout refuser",
 		"acceptFile": "Accepter les modifications de ce fichier",
-		"rejectFile": "Refuser les modifications de ce fichier"
+		"rejectFile": "Refuser les modifications de ce fichier",
+		"deleteFile": "Supprimer ce fichier du disque"
 	},
 	"tokenProgress": {
 		"availableSpace": "Espace disponible : {{amount}} tokens",

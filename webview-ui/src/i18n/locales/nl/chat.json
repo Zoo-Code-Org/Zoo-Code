@@ -27,7 +27,8 @@
 		"acceptAll": "Alles accepteren",
 		"rejectAll": "Alles weigeren",
 		"acceptFile": "Wijzigingen in dit bestand accepteren",
-		"rejectFile": "Wijzigingen in dit bestand weigeren"
+		"rejectFile": "Wijzigingen in dit bestand weigeren",
+		"deleteFile": "Dit bestand van de schijf verwijderen"
 	},
 	"retry": {
 		"title": "Opnieuw proberen",

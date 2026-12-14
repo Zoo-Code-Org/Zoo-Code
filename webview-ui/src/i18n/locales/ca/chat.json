@@ -28,7 +28,8 @@
 		"acceptAll": "Accepta-ho tot",
 		"rejectAll": "Rebutja-ho tot",
 		"acceptFile": "Accepta els canvis d'aquest fitxer",
-		"rejectFile": "Rebutja els canvis d'aquest fitxer"
+		"rejectFile": "Rebutja els canvis d'aquest fitxer",
+		"deleteFile": "Elimina aquest fitxer del disc"
 	},
 	"tokenProgress": {
 		"availableSpace": "Espai disponible: {{amount}} tokens",

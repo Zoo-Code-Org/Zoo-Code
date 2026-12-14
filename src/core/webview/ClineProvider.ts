@@ -1364,7 +1364,13 @@ export class ClineProvider
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
 		this.webviewDisposables.push(
 			PendingChangesManager.getInstance().onDidChangePendingChanges((pendingChanges) => {
-				void this.postMessageToWebview({ type: "pendingChanges", pendingChanges })
+				// The manager broadcasts every tracked file; keep only the focused task's edits so
+				// one task view never lists files another task wrote.
+				const taskId = this.getCurrentTask()?.taskId
+				void this.postMessageToWebview({
+					type: "pendingChanges",
+					pendingChanges: taskId ? pendingChanges.filter((change) => change.taskId === taskId) : [],
+				})
 			}),
 		)
 

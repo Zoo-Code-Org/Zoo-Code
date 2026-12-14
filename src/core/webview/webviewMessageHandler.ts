@@ -754,7 +754,7 @@ export const webviewMessageHandler = async (
 
 			await provider.postMessageToWebview({
 				type: "pendingChanges",
-				pendingChanges: PendingChangesManager.getInstance().getSummaries(),
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(provider.getCurrentTask()?.taskId),
 			})
 
 			provider.providerSettingsManager
@@ -4355,7 +4355,10 @@ export const webviewMessageHandler = async (
 		case "requestPendingChanges": {
 			await provider.postMessageToWebview({
 				type: "pendingChanges",
-				pendingChanges: PendingChangesManager.getInstance().getSummaries(),
+				// Scope to the focused task so a task view never lists another task's files.
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(
+					provider.getCurrentTask()?.taskId ?? message.taskId,
+				),
 			})
 			break
 		}
@@ -4371,12 +4374,19 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
+		case "deletePendingChange": {
+			if (message.text) {
+				await PendingChangesManager.getInstance().deleteFile(message.text)
+			}
+			break
+		}
 		case "acceptAllPendingChanges": {
-			PendingChangesManager.getInstance().acceptAll()
+			// The task view's Accept all covers this task's files only.
+			PendingChangesManager.getInstance().acceptAll(provider.getCurrentTask()?.taskId)
 			break
 		}
 		case "rejectAllPendingChanges": {
-			await PendingChangesManager.getInstance().rejectAll()
+			await PendingChangesManager.getInstance().rejectAll(provider.getCurrentTask()?.taskId)
 			break
 		}
 		case "subagentWorktreeAction": {

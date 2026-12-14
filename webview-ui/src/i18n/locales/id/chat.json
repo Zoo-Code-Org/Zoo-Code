@@ -29,7 +29,8 @@
 		"acceptAll": "Terima semua",
 		"rejectAll": "Tolak semua",
 		"acceptFile": "Terima perubahan di file ini",
-		"rejectFile": "Tolak perubahan di file ini"
+		"rejectFile": "Tolak perubahan di file ini",
+		"deleteFile": "Hapus berkas ini dari disk"
 	},
 	"retry": {
 		"title": "Coba Lagi",

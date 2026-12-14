@@ -28,7 +28,8 @@
 		"acceptAll": "Aceptar todo",
 		"rejectAll": "Rechazar todo",
 		"acceptFile": "Aceptar los cambios en este archivo",
-		"rejectFile": "Rechazar los cambios en este archivo"
+		"rejectFile": "Rechazar los cambios en este archivo",
+		"deleteFile": "Eliminar este archivo del disco"
 	},
 	"retry": {
 		"title": "Reintentar",

@@ -26,7 +26,8 @@
 		"acceptAll": "Chấp nhận tất cả",
 		"rejectAll": "Từ chối tất cả",
 		"acceptFile": "Chấp nhận thay đổi trong tệp này",
-		"rejectFile": "Từ chối thay đổi trong tệp này"
+		"rejectFile": "Từ chối thay đổi trong tệp này",
+		"deleteFile": "Xóa tệp này khỏi đĩa"
 	},
 	"tokenProgress": {
 		"availableSpace": "Không gian khả dụng: {{amount}} tokens",

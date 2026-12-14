@@ -27,7 +27,8 @@
 		"acceptAll": "Tümünü kabul et",
 		"rejectAll": "Tümünü reddet",
 		"acceptFile": "Bu dosyadaki değişiklikleri kabul et",
-		"rejectFile": "Bu dosyadaki değişiklikleri reddet"
+		"rejectFile": "Bu dosyadaki değişiklikleri reddet",
+		"deleteFile": "Bu dosyayı diskten sil"
 	},
 	"tokenProgress": {
 		"availableSpace": "Kullanılabilir alan: {{amount}} token",

@@ -26,7 +26,8 @@
 		"acceptAll": "全部接受",
 		"rejectAll": "全部拒絕",
 		"acceptFile": "接受此檔案中的變更",
-		"rejectFile": "拒絕此檔案中的變更"
+		"rejectFile": "拒絕此檔案中的變更",
+		"deleteFile": "從磁碟刪除此檔案"
 	},
 	"retry": {
 		"title": "重試",
