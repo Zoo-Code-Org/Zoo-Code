@@ -115,7 +115,7 @@ export class DeepSeekHandler extends OpenAiHandler {
 
 	override getModel() {
 		const id = this.options.apiModelId ?? deepSeekDefaultModelId
-		const knownInfo = deepSeekModels[id as keyof typeof deepSeekModels] as ModelInfo | undefined
+		const knownInfo: ModelInfo | undefined = deepSeekModels[id as keyof typeof deepSeekModels]
 		const fallbackInfo = deepSeekModels[deepSeekDefaultModelId]
 		// Unknown IDs must not inherit image support from the fallback model.
 		// DeepSeek rejects image_url parts for text-only models with a 400.
@@ -162,6 +162,8 @@ export class DeepSeekHandler extends OpenAiHandler {
 		// Text-only models must not receive image_url parts. DeepSeek rejects them with a 400.
 		// Strip images at the handler sink so direct createMessage callers stay safe.
 		// The Task door already strips images. This guard covers every other caller.
+		// Marker strings match the Task-door transform in image-cleaning.ts and the
+		// tool-result marker in r1-format.ts. Keep all three in sync.
 		const handlerMessages =
 			modelInfo.supportsImages === true
 				? messages

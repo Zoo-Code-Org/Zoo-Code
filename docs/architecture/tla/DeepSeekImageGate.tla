@@ -4,17 +4,17 @@
 \* Failure F1: a text-only model sends an image_url part. DeepSeek rejects the request with 400 unknown variant image_url.
 \* Failure F2: an unknown model ID inherits image capability from the fallback model and sends an image_url part.
 \* Failure F3: a text-only model loses text when you remove its images. The request must keep the text parts.
-\* Invariants: NoImageToTextOnly, UnknownIdNoImages, TextKept. The request builder and the API are oracles.
-\* Expect: Raw fails NoImageToTextOnly and UnknownIdNoImages. Fixed holds. TextKept holds in both variants.
-\* Each invariant bites alone. Raw fails UnknownIdNoImages on unknown with an image.
-\* NoHandlerGate fails NoImageToTextOnly on v4pro with an image. Fixed holds in 12 states.
+\* F3 has no TLA invariant. The deepseek.spec.ts tests check text survival on real code.
+\* Invariants: NoImageToTextOnly, UnknownIdNoImages. The request builder and the API are oracles.
+\* Expect: Raw fails NoImageToTextOnly and UnknownIdNoImages. Fixed holds in all variants.
+\* NoHandlerGate fails NoImageToTextOnly and UnknownIdNoImages. Both bite alone under Raw.
 \* Replay: deepseek.spec.ts sends images to v4pro and to a custom ID. Both tests fail before the fix.
-\* Cost: each TLC run takes less than 1 second. Agent work takes about 10 minutes.
+\* The tool_result branch is belt-and-braces. convertToR1Format already maps tool images to text.
+\* Cost: each TLC run takes less than 1 second. Agent work takes about 15 minutes.
 \* Review ratchet: 0 covered, 0 added, 0 gap. No review round yet.
 \* Gate: run TLA_JAR=<jar> ./check.sh DeepSeekImageGate. Spec.cfg must pass. Each variant cfg must fail.
 \* Property tests: src/api/providers/__tests__/deepseek.spec.ts and src/api/transform/__tests__/r1-format.spec.ts.
 \* Scope: this model covers DeepSeekHandler.createMessage only. Other convertToR1Format callers keep their own Task door.
-\* Note: TextKept is TRUE by construction. The property test checks text survival on real code.
 
 EXTENDS TLC
 CONSTANT Variant
@@ -50,5 +50,4 @@ Spec == Init /\ [][Next]_input
 
 NoImageToTextOnly == (input.modelId = "v4pro" /\ SendsImage(input.modelId, input.hasImage)) => FALSE
 UnknownIdNoImages == (input.modelId = "unknown" /\ SendsImage(input.modelId, input.hasImage)) => FALSE
-TextKept == TRUE
 ====
