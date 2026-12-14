@@ -247,6 +247,10 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 
 const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) on context window errors
 const MAX_CONTEXT_WINDOW_RETRIES = 3 // Maximum retries for context window errors
+// Cap on automatic stream retries for one user turn (#764). Each failed attempt
+// keeps history records. Without a cap, a persistently failing provider grows
+// retained state without bound. A user retry decision resets the counter.
+const MAX_AUTOMATIC_STREAM_RETRIES = 3
 
 export interface ToolExecutionContext {
 	toolCallId: string
@@ -4877,6 +4881,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
+						} else if ((currentItem.retryAttempt ?? 0) >= MAX_AUTOMATIC_STREAM_RETRIES) {
+							// Automatic retry cap (#764). Let the user decide once, as the
+							// output-limit branch above does. A yes resets the counter.
+							const { response } = await this.ask("api_req_failed", rawErrorMessage)
+
+							if (response !== "yesButtonClicked") {
+								throw new Error("API request failed")
+							}
+
+							await this.say("api_req_retried")
+							stack.push({
+								userContent: currentUserContent,
+								includeFileDetails: false,
+								retryAttempt: 0,
+							})
+							continue
 						} else {
 							// Stream failed - log the error and retry with the same content
 							// The existing rate limiting will prevent rapid retries
@@ -6177,7 +6197,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
+			// At the automatic retry cap (#764), fall through to the ask branch. The
+			// user decision then owns any further retry, and a yes resets the counter.
+			if (autoApprovalEnabled && retryAttempt < MAX_AUTOMATIC_STREAM_RETRIES) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 

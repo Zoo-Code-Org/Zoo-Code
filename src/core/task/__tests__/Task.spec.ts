@@ -703,6 +703,48 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("automatic mid-stream retry cap (#764)", () => {
+		async function* failingMidStream(): AsyncGenerator<ApiStreamChunk> {
+			yield { type: "text", text: "partial answer" }
+			throw new Error("stream terminated")
+		}
+
+		it("asks the user at the cap instead of retrying forever", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+
+			const askSpy = vi
+				.spyOn(task, "ask")
+				.mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
+			let calls = 0
+			const attemptApiRequestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls >= 12) {
+					// External stop only. A missing cap must not hang the test.
+					task.requestAbort(false)
+				}
+				return failingMidStream()
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+
+			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("stream terminated"))
+			expect(calls).toBeLessThanOrEqual(4)
+			expect(attemptApiRequestSpy.mock.calls.map(([retryAttempt]) => retryAttempt)).toEqual([0, 1, 2, 3])
+		})
+	})
+
 	/**
 	 * Issue #513 regression coverage. Provider catch blocks capture the failure
 	 * and re-throw, and the retry loop in Task#attemptApiRequest re-enters the
@@ -4518,6 +4560,66 @@ describe("Cline", () => {
 				])
 				expect(mockDelay).toHaveBeenCalledTimes(3)
 				expect(mockDelay).toHaveBeenCalledWith(1000)
+			})
+
+			it("stops automatic first-chunk retries at the cap (#764)", async () => {
+				const cline = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				vi.spyOn(getTaskTestAccess(cline), "getSystemPrompt").mockResolvedValue("mock system prompt")
+				vi.spyOn(cline, "say").mockResolvedValue(undefined)
+				const mockDelay = vi.fn().mockResolvedValue(undefined)
+				vi.spyOn(await import("delay"), "default").mockImplementation(mockDelay)
+
+				const mockError = new Error("API Error")
+				const mockFailedStream = {
+					// eslint-disable-next-line require-yield
+					async *[Symbol.asyncIterator]() {
+						throw mockError
+					},
+					async next() {
+						throw mockError
+					},
+					async return() {
+						return { done: true, value: undefined }
+					},
+					async throw(e: unknown) {
+						throw e
+					},
+					async [Symbol.asyncDispose]() {},
+				} as AsyncGenerator<ApiStreamChunk>
+
+				// A persistently failing provider. The guard against a runaway loop is
+				// external only: set the task abort flag after many calls so a missing
+				// cap cannot hang the test. The assertion then proves the loop stopped
+				// by itself, before that external stop.
+				const externalStopAt = 12
+				let createMessageCalls = 0
+				let stoppedByAbort = false
+				vi.spyOn(cline.api, "createMessage").mockImplementation(() => {
+					createMessageCalls++
+					if (createMessageCalls >= externalStopAt) {
+						stoppedByAbort = true
+						cline.requestAbort(false)
+					}
+					return mockFailedStream
+				})
+
+				const providerState = await mockProvider.getState()
+				vi.spyOn(mockProvider, "getState").mockResolvedValue({
+					...providerState,
+					apiConfiguration: mockApiConfig,
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 1,
+				})
+
+				const iterator = cline.attemptApiRequest(0)
+				await expect(iterator.next()).rejects.toThrow()
+				expect(stoppedByAbort).toBe(false)
+				expect(createMessageCalls).toBeLessThanOrEqual(4)
 			})
 
 			it("uses the task rate limit in retry backoff when focused provider state differs", async () => {
