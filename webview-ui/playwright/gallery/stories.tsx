@@ -84,11 +84,23 @@ export const stories: Record<string, Story> = {
 		])
 		// Unconfigured on purpose: the key field, the storage notice, the
 		// "get an API key" action and the model picker all render in this state.
+		// routerModels carries the catalog the picker lists, otherwise it has no
+		// options to show beyond the default id.
 		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
 			apiProvider: providerIdentifiers.cloudwise,
+			cloudWiseModelId: "glm-5.3",
+		}
+		const routerModels = {
+			[providerIdentifiers.cloudwise]: {
+				"glm-5.3": { maxTokens: 131072, contextWindow: 1048576, supportsPromptCache: true },
+				"glm-5.3-flash": { maxTokens: 131072, contextWindow: 1048576, supportsPromptCache: true },
+				"deepseek-v4-pro": { maxTokens: 393216, contextWindow: 1048576, supportsPromptCache: true },
+				"kimi-k3": { maxTokens: 943718, contextWindow: 1048576, supportsPromptCache: true },
+				"qwen3.7-max": { maxTokens: 131072, contextWindow: 1000000, supportsPromptCache: true },
+			},
 		}
 		return (
-			<AppProviders initialState={{ apiConfiguration }}>
+			<AppProviders initialState={{ apiConfiguration, routerModels }}>
 				<div
 					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
 					data-testid="cloudwise-settings-story">
