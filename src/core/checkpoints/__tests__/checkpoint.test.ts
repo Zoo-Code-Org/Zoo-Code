@@ -96,6 +96,9 @@ describe("Checkpoint functionality", () => {
 			apiConversationHistory: [],
 			pendingUserMessageCheckpoint: undefined,
 			say: vi.fn().mockResolvedValue(undefined),
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			recordDeletedApiRequests: vi.fn().mockResolvedValue(undefined),
 			overwriteClineMessages: vi.fn(),
 			overwriteApiConversationHistory: vi.fn(),
 			combineMessages: vi.fn().mockReturnValue([]),
@@ -250,6 +253,9 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledWith([
 				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
 			])
+			expect(mockTask.cancelCurrentRequest).toHaveBeenCalledBefore(mockTask.abortTask)
+			expect(mockTask.abortTask).toHaveBeenCalledBefore(mockCheckpointService.restoreCheckpoint)
+			expect(mockTask.recordDeletedApiRequests).toHaveBeenCalledBefore(mockProvider.cancelTask)
 			// For edit operation, should include the message being edited
 			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith([
 				{ ts: 1, say: "user", text: "Message 1" },
@@ -268,6 +274,8 @@ describe("Checkpoint functionality", () => {
 			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH)
 			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
 			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.abortTask).not.toHaveBeenCalled()
+			expect(mockTask.recordDeletedApiRequests).not.toHaveBeenCalled()
 			expect(mockProvider.cancelTask).toHaveBeenCalled()
 		})
 
@@ -303,7 +311,7 @@ describe("Checkpoint functionality", () => {
 				expect(mockTask.apiConversationHistory).toEqual(historyBeforeRestore)
 				expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
 				expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
-				expect(mockTask.say).not.toHaveBeenCalled()
+				expect(mockTask.recordDeletedApiRequests).not.toHaveBeenCalled()
 				expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
 				expect(mockProvider.cancelTask).not.toHaveBeenCalled()
 				expect(mockProvider.log).toHaveBeenCalledWith("[checkpointRestore] failed to restore checkpoint")

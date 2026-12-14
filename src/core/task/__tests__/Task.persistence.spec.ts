@@ -1662,10 +1662,11 @@ describe("Task persistence", () => {
 		{ mode: "restore" },
 		{ mode: "preview" },
 		{ mode: "restore", failure: "chat" },
-		{ mode: "restore", failure: "API" },
+		{ mode: "restore", operation: "edit", failure: "API" },
 		{ mode: "restore", failure: "owner" },
 	] as const)("restores a recorded workspace checkpoint in $mode mode ($failure)", async (scenario) => {
 		const { mode } = scenario
+		const operation = "operation" in scenario ? scenario.operation : "delete"
 		const failure = "failure" in scenario ? scenario.failure : undefined
 		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
 		const current = vi.fn().mockReturnValue(task)
@@ -1685,6 +1686,9 @@ describe("Task persistence", () => {
 			expect(hash).toBe(commitHash)
 			if (mode === "restore") {
 				expect(guard).toHaveBeenCalledWith(expect.any(String), task.taskId, { requireWritable: true })
+				expect(task.abort).toBe(true)
+				if (failure === "chat") mockSaveTaskMessages.mockRejectedValueOnce(new Error("chat write failed"))
+				if (failure === "API") mockSaveApiMessages.mockRejectedValueOnce(new Error("API write failed"))
 			} else {
 				expect(guard).not.toHaveBeenCalled()
 			}
@@ -1699,9 +1703,22 @@ describe("Task persistence", () => {
 			{ ts: 3, role: "assistant", content: "rewind" },
 		]
 
-		if (failure === "chat") mockSaveTaskMessages.mockRejectedValueOnce(new Error("chat write failed"))
-		if (failure === "API") mockSaveApiMessages.mockRejectedValueOnce(new Error("API write failed"))
-		const restoring = task.checkpointRestore({ ts: 2, commitHash, mode })
+		let askOutcome: Promise<unknown> | undefined
+		let checkAsk: (() => boolean) | undefined
+		const askWaiting = createDeferred<void>()
+		const askMaySettle = createDeferred<void>()
+		if (operation === "edit") {
+			mockPWaitFor.mockImplementationOnce((predicate: () => boolean) => {
+				checkAsk = predicate
+				askWaiting.resolve()
+				return askMaySettle.promise
+			})
+			askOutcome = task.ask("tool", "waiting on approval").catch((error: unknown) => error)
+			await askWaiting.promise
+			expect(checkAsk?.()).toBe(false)
+			mockSaveTaskMessages.mockClear()
+		}
+		const restoring = task.checkpointRestore({ ts: 2, commitHash, mode, operation })
 		const outcome = restoring.then(
 			() => undefined,
 			(error: unknown) => error,
@@ -1741,6 +1758,11 @@ describe("Task persistence", () => {
 				expect.objectContaining({ type: "currentCheckpointUpdated" }),
 			)
 			if (failure === "chat") expect(mockSaveApiMessages).not.toHaveBeenCalled()
+			if (operation === "edit") {
+				expect(checkAsk?.()).toBe(true)
+				askMaySettle.resolve()
+				expect(await askOutcome).toMatchObject({ message: expect.stringContaining("aborted") })
+			}
 			return
 		}
 		expect(await outcome).toBeUndefined()
@@ -1857,6 +1879,76 @@ describe("Task persistence", () => {
 			}
 		},
 	)
+
+	it("preserves the chat and API history when a failed chat rewind is retried", async () => {
+		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+		task.clineMessages = [
+			{ ts: 1, type: "say", say: "text", text: "keep this" },
+			{ ts: 2, type: "say", say: "text", text: "delete this" },
+		]
+		const originalApiHistory = [
+			{ ts: 1, role: "user", content: "keep this" },
+			{ ts: 2, role: "assistant", content: "delete this" },
+		] satisfies typeof task.apiConversationHistory
+		task.apiConversationHistory = originalApiHistory
+		mockSaveTaskMessages.mockRejectedValueOnce(new Error("chat write failed"))
+		await expect(task.messageManager.rewindToTimestamp(2)).rejects.toThrow("Could not save rewound chat history")
+		expect(task.clineMessages.map(({ ts }) => ts)).toEqual([1, 2])
+		expect(task.apiConversationHistory).toBe(originalApiHistory)
+		expect(mockSaveApiMessages).not.toHaveBeenCalled()
+
+		await task.messageManager.rewindToTimestamp(2)
+		expect(task.clineMessages.map(({ ts }) => ts)).toEqual([1])
+		expect(task.apiConversationHistory.map(({ ts }) => ts)).toEqual([1])
+		expect(mockSaveApiMessages).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ merge: false }))
+	})
+
+	it("persists the initial prompt's mention provenance and retains it after reopening", async () => {
+		const segments = [
+			{ text: "Read @/user-file", source: "user" as const },
+			{ text: "\nGenerated @/generated-file", source: "generated" as const },
+		]
+		const text = segments.map((segment) => segment.text).join("")
+		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false, segments })
+		vi.spyOn(getTaskPersistenceAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+		const resumeAsk = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+		mockSaveTaskMessages.mockRejectedValueOnce(new Error("initial save failed"))
+		await task["startTask"](text)
+		expect(resumeAsk).toHaveBeenCalledExactlyOnceWith(
+			"api_req_failed",
+			expect.stringContaining("The prompt has not been sent."),
+			undefined,
+			undefined,
+			true,
+		)
+		const [firstWrite] = mockSaveTaskMessages.mock.calls[0]!
+		expect(firstWrite.messages[0]).toMatchObject({ text, initialPromptSegments: segments })
+
+		const reopened = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+		mockReadTaskMessages.mockResolvedValue([
+			firstWrite.messages[0]!,
+			{
+				ts: Date.now(),
+				type: "ask",
+				ask: "api_req_failed",
+				isProtected: true,
+				text: resumeAsk.mock.calls[0]![1],
+			},
+		])
+		mockReadApiMessages.mockResolvedValue([])
+		vi.spyOn(reopened, "ask").mockResolvedValue({ response: "yesButtonClicked" })
+		const initiate = vi.spyOn(getTaskPersistenceAccess(reopened), "initiateTaskLoop").mockResolvedValue(undefined)
+		vi.mocked(parseMentions).mockClear()
+		await getTaskPersistenceAccess(reopened).resumeTaskFromHistory()
+		expect(initiate).toHaveBeenCalledOnce()
+		expect(await initiate.mock.calls[0]![0]).toEqual([
+			{
+				type: "text",
+				text: "<user_message>\nprocessed: Read @/user-file\nGenerated @/generated-file\n</user_message>",
+			},
+		])
+		expect(vi.mocked(parseMentions).mock.calls.map(([value]) => value)).toEqual([segments[0]!.text])
+	})
 
 	describe("saveClineMessages", () => {
 		it("returns true on success", async () => {

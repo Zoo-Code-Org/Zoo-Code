@@ -1,7 +1,6 @@
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
-import type { ClineApiReqInfo } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../task/Task"
@@ -261,6 +260,15 @@ export async function checkpointRestore(
 		if (provider?.getCurrentTask() !== task) {
 			throw new Error("The task changed before the checkpoint could be restored.")
 		}
+		if (mode === "restore" && !task.abort) {
+			// Close pending requests and revert any open editor preview before
+			// restoring the workspace. The task must stay stopped if a later write fails.
+			task.cancelCurrentRequest()
+			await task.abortTask()
+			if (provider?.getCurrentTask() !== task) {
+				throw new Error("The task changed before the checkpoint could be restored.")
+			}
+		}
 		await service.restoreCheckpoint(commitHash)
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
 
@@ -283,19 +291,17 @@ export async function checkpointRestore(
 			}
 
 			// Report the deleted API request metrics
-			await task.say(
-				"api_req_deleted",
-				JSON.stringify({
-					tokensIn: totalTokensIn,
-					tokensOut: totalTokensOut,
-					cacheWrites: totalCacheWrites,
-					cacheReads: totalCacheReads,
-					cost: totalCost,
-				} satisfies ClineApiReqInfo),
-			)
+			await task.recordDeletedApiRequests({
+				tokensIn: totalTokensIn,
+				tokensOut: totalTokensOut,
+				cacheWrites: totalCacheWrites,
+				cacheReads: totalCacheReads,
+				cost: totalCost,
+			})
 		}
 
-		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
+		if (provider?.getCurrentTask() !== task) return
+		await provider.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		// The task is already cancelled by the provider beforehand, but we
 		// need to re-init to get the updated messages.
@@ -307,7 +313,7 @@ export async function checkpointRestore(
 		// I'd like to revisit this in the future and try to improve the
 		// task flow and the communication between the webview and the
 		// `Task` instance.
-		provider?.cancelTask()
+		if (provider.getCurrentTask() === task) void provider.cancelTask()
 	} catch (error) {
 		provider?.log("[checkpointRestore] failed to restore checkpoint")
 		throw error

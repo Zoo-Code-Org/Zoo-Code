@@ -1789,8 +1789,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Also resets cloud sync tracking to avoid re-syncing previously synced messages.
 	 */
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
+		const previousMessages = this.clineMessages
 		this.hydrateClineMessages(newMessages)
-		return persist ? this.saveClineMessages(false) : undefined
+		if (!persist) return undefined
+
+		const replacement = this.clineMessages
+		const replacementLength = replacement.length
+		const saved = await this.saveClineMessages(false)
+		if (!saved && this.clineMessages === replacement) {
+			// Restore the previous transcript without overwriting another replacement
+			// or losing messages that arrived while persistence was pending.
+			this.hydrateClineMessages([...previousMessages, ...replacement.slice(replacementLength)])
+		}
+		return saved
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -2910,6 +2921,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		progressStatus?: ToolProgressStatus,
 		options: {
 			isNonInteractive?: boolean
+			initialPromptSegments?: MentionSegment[]
 		} = {},
 		contextCondense?: ContextCondense,
 		contextTruncation?: ContextTruncation,
@@ -3016,6 +3028,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				checkpoint,
 				contextCondense,
 				contextTruncation,
+				...(options.initialPromptSegments ? { initialPromptSegments: options.initialPromptSegments } : {}),
 			})
 		}
 	}
@@ -3203,7 +3216,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
-			await this.say("text", task, images)
+			const initialPromptSegments = this.segments ? normalizeSegments(task ?? "", this.segments) : undefined
+			if (initialPromptSegments?.length) {
+				await this.say("text", task, images, undefined, undefined, undefined, { initialPromptSegments })
+			} else {
+				await this.say("text", task, images)
+			}
 			if (this.unsavedHistory.has("chat") && !(await this.retryInitialPrompt())) return
 
 			// Surface once per new task which `disabledTools` entries carry no
@@ -3355,7 +3373,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.markInitialized()
 				if (await this.retryInitialPrompt()) {
 					await this.initiateTaskLoop(
-						this.userInputContent(prompt.text ?? "", this.segments).then((content) => [
+						this.userInputContent(prompt.text ?? "", prompt.initialPromptSegments).then((content) => [
 							...content,
 							...formatResponse.imageBlocks(prompt.images),
 						]),
@@ -6548,6 +6566,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		return cleanConversationHistory
 	}
+	public async recordDeletedApiRequests(info: ClineApiReqInfo): Promise<void> {
+		await this.addToClineMessages({
+			ts: Date.now(),
+			type: "say",
+			say: "api_req_deleted",
+			text: JSON.stringify(info),
+		})
+	}
+
 	public async checkpointRestore(options: CheckpointRestoreOptions) {
 		if (options.mode === "restore") {
 			// A rewind must be able to persist its histories before changing the workspace.

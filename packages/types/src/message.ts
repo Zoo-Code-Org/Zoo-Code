@@ -238,6 +238,14 @@ export const contextTruncationSchema = z.object({
 
 export type ContextTruncation = z.infer<typeof contextTruncationSchema>
 
+/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
+export const mentionSegmentSchema = z.object({
+	text: z.string(),
+	source: z.enum(["user", "generated"]),
+})
+
+export type MentionSegment = z.infer<typeof mentionSegmentSchema>
+
 /**
  * ClineMessage
  *
@@ -258,6 +266,7 @@ export const clineMessageSchema = z.object({
 	say: clineSaySchema.optional(),
 	text: z.string().optional(),
 	images: z.array(z.string()).optional(),
+	initialPromptSegments: mentionSegmentSchema.array().optional(),
 	partial: z.boolean().optional(),
 	reasoning: z.string().optional(),
 	conversationHistoryIndex: z.number().optional(),
@@ -367,18 +376,6 @@ export const tokenUsageSchema = z.object({
 })
 
 export type TokenUsage = z.infer<typeof tokenUsageSchema>
-
-/**
- * MentionSegment
- */
-
-/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
-export const mentionSegmentSchema = z.object({
-	text: z.string(),
-	source: z.enum(["user", "generated"]),
-})
-
-export type MentionSegment = z.infer<typeof mentionSegmentSchema>
 
 /**
  * QueuedMessage
