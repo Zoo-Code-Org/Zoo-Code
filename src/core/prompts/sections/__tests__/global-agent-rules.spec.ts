@@ -16,10 +16,14 @@ vi.mock("fs/promises", () => ({
 	},
 }))
 
+const { mockGetAgentsDirectoriesForCwd } = vi.hoisted(() => ({
+	mockGetAgentsDirectoriesForCwd: vi.fn(async (cwd: string) => [cwd, path.join(cwd, "child")]),
+}))
+
 vi.mock("../../../../services/roo-config", () => ({
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo")],
-	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd, path.join(cwd, "child")],
+	getAgentsDirectoriesForCwd: mockGetAgentsDirectoriesForCwd,
 	getGlobalHomeDirectory: () => "/mock/home",
 }))
 
@@ -147,6 +151,29 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 		expect(result).toContain("child agent rules")
 		expect(result.indexOf("global agent rules")).toBeLessThan(result.indexOf("project agent rules"))
 		expect(result.indexOf("project agent rules")).toBeLessThan(result.indexOf("child agent rules"))
+	})
+
+	it("loads the home file once when subfolder enumeration reaches the home directory", async () => {
+		vi.mocked(mockLstat).mockResolvedValue(fileStats as never)
+		vi.mocked(mockGetAgentsDirectoriesForCwd).mockResolvedValue([workspace, homeDir])
+		readByPath({
+			[path.join(homeDir, "AGENTS.md")]: "global agent rules",
+			[path.join(workspace, "AGENTS.md")]: "project agent rules",
+		})
+
+		const result = await addCustomInstructions("", "", workspace, "code", {
+			settings: {
+				todoListEnabled: true,
+				useAgentRules: true,
+				enableSubfolderRules: true,
+				newTaskRequireTodos: false,
+			},
+		})
+
+		expect(result).toContain("global agent rules")
+		expect(result).toContain("project agent rules")
+		expect(result.split("global agent rules")).toHaveLength(2)
+		expect(result.split("project agent rules")).toHaveLength(2)
 	})
 
 	it("applies the same gates to the home files as to project files", async () => {

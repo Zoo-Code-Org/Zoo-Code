@@ -440,6 +440,10 @@ async function loadAllAgentRulesFiles(
 	const directories = await getAgentsDirectoriesForCwd(cwd)
 
 	for (const directory of directories) {
+		// The home directory loads once at the top. Skip it here.
+		if (!isHomeProject && arePathsEqual(resolveForCompare(directory), resolveForCompare(homeDirectory))) {
+			continue
+		}
 		// Show path for all directories except the root
 		const showPath = directory !== cwd
 		const content = await loadAgentRulesFileFromDirectory(directory, showPath, cwd, failures)
