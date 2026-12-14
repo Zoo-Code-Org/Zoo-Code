@@ -69,4 +69,12 @@ describe("getToolUseGuidelinesSection", () => {
 		// Any injected filler in the false branch breaks this exact join.
 		expect(guidelines).toContain("gathering this information. It's critical")
 	})
+
+	it("adds concise execution efficiency rule when read_file or execute_command is enabled", () => {
+		const guidelines = getToolUseGuidelinesSection(policyFor(["read_file", "execute_command"]))
+
+		expect(guidelines).toContain("4. Keep execution focused and fast:")
+		expect(guidelines).toContain("prefer dedicated file and search tools")
+		expect(guidelines).toContain("--maxWorkers=2")
+	})
 })
