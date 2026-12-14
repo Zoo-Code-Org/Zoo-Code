@@ -46,13 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong Zoo Code v3.98.2
+## Điểm mới trong Zoo Code v3.102.0
 
-- 💫Trải nghiệm Zoo Pass với GLM-5.3-Flash không giới hạn miễn phí đến ngày 1 tháng 12 khi tài khoản Zoo Gateway của bạn có số dư bất kỳ.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Mô hình: Dùng Gemini 3.8 Flash và các mô hình mới Gemini 4 Carbon, Hydrogen và Neon. Đặt mức suy nghĩ xhigh cho Gemini.
-- 🌐 Responses API: Bật hỗ trợ Responses API cho nhà cung cấp tương thích OpenAI. Suy luận có dùng công cụ hoạt động trên các điểm cuối yêu cầu nó.
-- 🔧 Sửa lỗi: Yêu cầu Gemini trên Vertex không còn kết thúc bằng lượt của mô hình. Chữ ký suy nghĩ của Gemini vẫn nguyên vẹn qua LiteLLM. Tác vụ Ollama nén tại giới hạn ngữ cảnh đã cấu hình.
+- 🤖 Mô hình mới: Dùng GPT-6.3 Astra trên các nhà cung cấp OpenAI và OpenAI - ChatGPT Plus/Pro (Codex). Thêm MiniMax M4 với cửa sổ ngữ cảnh 1M. Thêm Claude Fable 5.2 trên nhà cung cấp Anthropic.
+- 💻 Inline Terminal: Chọn shell mà Inline Terminal dùng trong Cài đặt → Features → Terminal. Giá trị trống sẽ quay về shell mặc định của VS Code.
+- 🧰 Công cụ MCP: Zoo Code xếp hạng công cụ MCP theo tác vụ hiện tại và chỉ gửi các kết quả khớp tốt nhất khi máy chủ để lộ nhiều công cụ. Các lựa chọn đã xếp hạng vẫn được giữ qua các lượt.
 
 ## Zoo Code có thể làm gì cho BẠN?
 

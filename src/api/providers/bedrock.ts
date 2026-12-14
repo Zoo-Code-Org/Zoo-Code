@@ -10,12 +10,8 @@ import {
 	ToolConfiguration,
 	ToolChoice,
 } from "@aws-sdk/client-bedrock-runtime"
-import { NodeHttpHandler } from "@smithy/node-http-handler"
 import OpenAI from "openai"
-import { fromIni } from "@aws-sdk/credential-providers"
 import { Anthropic } from "@anthropic-ai/sdk"
-import { HttpProxyAgent } from "http-proxy-agent"
-import { HttpsProxyAgent } from "https-proxy-agent"
 
 import {
 	type ModelInfo,
@@ -24,14 +20,18 @@ import {
 	type BedrockServiceTier,
 	bedrockDefaultModelId,
 	bedrockModels,
+	getBedrockModelInfoWithPrices,
+	resolveBedrockErgoRoute,
+	type BedrockErgoRoute,
 	bedrockDefaultPromptRouterModelId,
 	BEDROCK_DEFAULT_TEMPERATURE,
 	BEDROCK_MAX_TOKENS,
 	BEDROCK_DEFAULT_CONTEXT,
 	AWS_INFERENCE_PROFILE_MAPPING,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
+	resolveBedrockRequestModelId,
+	stripBedrockInferencePrefix,
 	BEDROCK_THINKING_DISABLE_MODEL_IDS,
-	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_PRICING,
 	SERVICE_TIER_KEY,
@@ -51,9 +51,9 @@ import { convertToBedrockConverseMessages as sharedConverter } from "../transfor
 import { getModelParams } from "../transform/model-params"
 import { shouldUseReasoningBudget } from "../../shared/api"
 import { normalizeToolSchema } from "../../utils/json-schema"
-import { getSystemProxyUrl } from "../../utils/networkProxy"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { mergeAbortSignalAndTimeout } from "./utils/abort-signal"
+import { getBedrockCredentials, getBedrockProxyRequestHandler } from "./utils/bedrock-client"
 import { OutputTokenLimitError } from "./utils/output-token-limit-error"
 
 /************************************************************************************
@@ -228,6 +228,8 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	constructor(options: ProviderSettings) {
 		super()
 		this.options = options
+		// The settings preview trims the ARN, so the handler uses the same value. A blank ARN counts as no ARN.
+		this.options.awsCustomArn = this.options.awsCustomArn?.trim() || undefined
 		const region = this.options.awsRegion
 
 		// process the various user input options, be opinionated about the intent of the options
@@ -291,38 +293,16 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				// this provider fails to work with LiteLLM passthrough.
 				requestTimeout: 0,
 			}
-		} else if (this.options.awsUseProfile && this.options.awsProfile) {
-			// Use profile-based credentials if enabled and profile is set
-			clientConfig.credentials = fromIni({
-				profile: this.options.awsProfile,
-				ignoreCache: true,
-			})
-		} else if (this.options.awsAccessKey && this.options.awsSecretKey) {
-			// Use direct credentials if provided
-			clientConfig.credentials = {
-				accessKeyId: this.options.awsAccessKey,
-				secretAccessKey: this.options.awsSecretKey,
-				...(this.options.awsSessionToken ? { sessionToken: this.options.awsSessionToken } : {}),
-			}
+		} else {
+			clientConfig.credentials = getBedrockCredentials(this.options)
 		}
 
-		// When a corporate proxy is configured, Node resolves DNS locally before tunneling,
-		// causing ENOTFOUND for endpoints that only the proxy can reach. HttpProxyAgent and
-		// HttpsProxyAgent use CONNECT tunneling so the proxy handles DNS resolution instead.
-		//
-		// A custom endpoint (e.g. a VPC endpoint) is passed so NO_PROXY can bypass the proxy
-		// for directly-reachable hosts. For the default managed endpoint we don't reconstruct
-		// the hostname (the AWS SDK resolves it internally, and it varies by partition), so the
-		// proxy always applies there.
-		const proxyUrl = getSystemProxyUrl(
+		// The default managed endpoint is not rebuilt here (the SDK resolves it), so the proxy always applies to it.
+		const proxyHandler = getBedrockProxyRequestHandler(
 			typeof clientConfig.endpoint === "string" ? clientConfig.endpoint : undefined,
 		)
-		if (proxyUrl) {
-			clientConfig.requestHandler = new NodeHttpHandler({
-				httpAgent: new HttpProxyAgent(proxyUrl),
-				httpsAgent: new HttpsProxyAgent(proxyUrl),
-				requestTimeout: 0,
-			})
+		if (proxyHandler) {
+			clientConfig.requestHandler = proxyHandler
 		}
 
 		this.client = new BedrockRuntimeClient(clientConfig)
@@ -360,9 +340,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	}
 
 	// Helper to guess model info from custom modelId string if not in bedrockModels
-	private guessModelInfoFromId(modelId: string): Partial<ModelInfo> {
+	private guessModelInfoFromId(modelId: string): ModelInfo {
 		// Define a mapping for model ID patterns and their configurations
-		const modelConfigMap: Record<string, Partial<ModelInfo>> = {
+		const modelConfigMap: Record<string, ModelInfo> = {
 			"claude-4": {
 				maxTokens: 8192,
 				contextWindow: 200_000,
@@ -429,7 +409,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			}
 		},
 	): ApiStream {
+		this.assertCustomArnProvided()
 		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.ergoRoute)
 		const usePromptCache = Boolean(
 			(this.options.awsUsePromptCache ?? true) && this.supportsAwsPromptCache(modelConfig),
 		)
@@ -886,10 +868,23 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 	}
 
-	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		try {
-			const modelConfig = this.getModel()
+	private validateInferenceProfile(ergoRoute?: BedrockErgoRoute): void {
+		if (ergoRoute && !ergoRoute.valid) {
+			throw new Error(
+				this.options.awsCustomArn
+					? // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: // Labels: en/settings.json providers.awsGlobalInference and providers.awsCrossRegion.
+						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".',
+			)
+		}
+	}
 
+	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		this.assertCustomArnProvided()
+		const modelConfig = this.getModel()
+		this.validateInferenceProfile(modelConfig.ergoRoute)
+		try {
 			const inferenceConfig: BedrockInferenceConfig = {
 				maxTokens: modelConfig.maxTokens || (modelConfig.info.maxTokens as number),
 				// Claude 4.7+ (including 4.8) removed sampling parameters entirely —
@@ -991,7 +986,9 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		conversationId?: string, // Optional conversation ID to track cache points across messages
 	): { system: SystemContentBlock[]; messages: Message[] } {
 		// First convert messages using shared converter for proper image handling
-		const convertedMessages = sharedConverter(anthropicMessages as Anthropic.Messages.MessageParam[])
+		const convertedMessages = sharedConverter(anthropicMessages as Anthropic.Messages.MessageParam[], {
+			preserveReasoning: modelInfo?.preserveReasoning === true,
+		})
 
 		// If prompt caching is disabled, return the converted messages directly
 		if (!usePromptCache) {
@@ -1176,32 +1173,25 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		return this.parseBaseModelId(modelId)
 	}
 
-	//This strips any region prefix that used on cross-region model inference ARNs
+	// Strips a geographic or global inference-profile prefix.
 	private parseBaseModelId(modelId: string): string {
-		if (!modelId) {
-			return modelId
-		}
+		return stripBedrockInferencePrefix(modelId)
+	}
 
-		// Remove AWS cross-region inference profile prefixes
-		// as defined in AWS_INFERENCE_PROFILE_MAPPING
-		for (const [_, inferenceProfile] of AWS_INFERENCE_PROFILE_MAPPING) {
-			if (modelId.startsWith(inferenceProfile)) {
-				// Remove the inference profile prefix from the model ID
-				return modelId.substring(inferenceProfile.length)
-			}
+	// "custom-arn" is a picker sentinel, not a Bedrock model ID; never send it as ConverseCommand.modelId.
+	private assertCustomArnProvided(): void {
+		if (this.options.apiModelId === "custom-arn" && !this.options.awsCustomArn?.trim()) {
+			throw new Error("Enter a custom ARN in the Amazon Bedrock settings, or select a model from the list.")
 		}
-
-		// Also strip Global Inference profile prefix if present
-		if (modelId.startsWith("global.")) {
-			return modelId.substring("global.".length)
-		}
-
-		// Return the model ID as-is for all other cases
-		return modelId
 	}
 
 	//Prompt Router responses come back in a different sequence and the model used is in the response and must be fetched by name
 	getModelById(modelId: string, modelType?: string): { id: BedrockModelId | string; info: ModelInfo } {
+		// An unset apiModelId selects the default model through the normal lookup path.
+		if (!modelId) {
+			return this.getModelById(bedrockDefaultModelId, modelType)
+		}
+
 		// Try to find the model in bedrockModels
 		const baseModelId = this.parseBaseModelId(modelId) as BedrockModelId
 
@@ -1220,9 +1210,8 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			// Use heuristics for model info, then allow overrides from ProviderSettings
 			const guessed = this.guessModelInfoFromId(modelId)
 			model = {
-				id: bedrockDefaultModelId,
+				id: modelId,
 				info: {
-					...JSON.parse(JSON.stringify(bedrockModels[bedrockDefaultModelId])),
 					...guessed,
 				},
 			}
@@ -1240,6 +1229,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	}
 
 	override getModel(): {
+		ergoRoute?: BedrockErgoRoute
 		id: BedrockModelId | string
 		info: ModelInfo
 		maxTokens?: number
@@ -1247,6 +1237,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		reasoning?: any
 		reasoningBudget?: number
 	} {
+		const ergoRoute = resolveBedrockErgoRoute(this.options)
 		if (this.costModelConfig?.id?.trim().length > 0) {
 			// Get model params for cost model config
 			const params = getModelParams({
@@ -1256,39 +1247,18 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				settings: this.options,
 				defaultTemperature: BEDROCK_DEFAULT_TEMPERATURE,
 			})
-			return { ...this.costModelConfig, ...params }
+			return { ...this.costModelConfig, ...params, ergoRoute }
 		}
 
-		let modelConfig = undefined
+		// Model info comes from the model that a custom ARN points to, or from the selected model.
+		const modelConfig = this.options.awsCustomArn
+			? this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
+			: this.getModelById(this.options.apiModelId as string)
 
-		// If custom ARN is provided, use it
-		if (this.options.awsCustomArn) {
-			modelConfig = this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
+		// Undefined only for an empty custom ARN or an invalid Ergo route, which the request paths reject first.
+		modelConfig.id = resolveBedrockRequestModelId(this.options) ?? modelConfig.id
 
-			//If the user entered an ARN for a foundation-model they've done the same thing as picking from our list of options.
-			//We leave the model data matching the same as if a drop-down input method was used by not overwriting the model ID with the user input ARN
-			//Otherwise the ARN is not a foundation-model resource type that ARN should be used as the identifier in Bedrock interactions
-			if (this.arnInfo.modelType !== "foundation-model") modelConfig.id = this.options.awsCustomArn
-		} else {
-			//a model was selected from the drop down
-			modelConfig = this.getModelById(this.options.apiModelId as string)
-
-			// Apply Global Inference prefix if enabled and supported (takes precedence over cross-region)
-			const baseIdForGlobal = this.parseBaseModelId(modelConfig.id)
-			if (
-				this.options.awsUseGlobalInference &&
-				BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.includes(baseIdForGlobal as any)
-			) {
-				modelConfig.id = `global.${baseIdForGlobal}`
-			}
-			// Otherwise, add cross-region inference prefix if enabled
-			else if (this.options.awsUseCrossRegionInference && this.options.awsRegion) {
-				const prefix = AwsBedrockHandler.getPrefixForRegion(this.options.awsRegion)
-				if (prefix) {
-					modelConfig.id = `${prefix}${modelConfig.id}`
-				}
-			}
-		}
+		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)
 
 		// Check if 1M context is enabled for supported Claude 4 models
 		// getCapabilityModelId handles cross-region prefixes and custom ARNs
@@ -1344,14 +1314,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		// Don't override maxTokens/contextWindow here; handled in getModelById (and includes user overrides)
-		return { ...modelConfig, ...params } as {
-			id: BedrockModelId | string
-			info: ModelInfo
-			maxTokens?: number
-			temperature?: number
-			reasoning?: any
-			reasoningBudget?: number
-		}
+		return { ...modelConfig, ...params, ergoRoute }
 	}
 
 	/************************************************************************************
@@ -1449,18 +1412,6 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	 *     AMAZON REGIONS
 	 *
 	 *************************************************************************************/
-
-	private static getPrefixForRegion(region: string): string | undefined {
-		// Use AWS recommended inference profile prefixes
-		// Array is pre-sorted by pattern length (descending) to ensure more specific patterns match first
-		for (const [regionPattern, inferenceProfile] of AWS_INFERENCE_PROFILE_MAPPING) {
-			if (region.startsWith(regionPattern)) {
-				return inferenceProfile
-			}
-		}
-
-		return undefined
-	}
 
 	private static isSystemInferenceProfile(prefix: string): boolean {
 		// Check if the prefix is defined in AWS_INFERENCE_PROFILE_MAPPING
@@ -1593,7 +1544,7 @@ Please try:
 			logLevel: "error",
 		},
 		ON_DEMAND_NOT_SUPPORTED: {
-			patterns: ["with on-demand throughput isn’t supported."],
+			patterns: ["on-demand throughput isn't supported", "on-demand throughput is not supported"],
 			messageTemplate: `
 1. Try enabling cross-region inference in settings.
 2. Or, create an inference profile and then leverage the "Use custom ARN..." option of the model selector in settings.`,
@@ -1658,7 +1609,7 @@ Please check:
 			return "THROTTLING"
 		}
 
-		const errorMessage = error.message.toLowerCase()
+		const errorMessage = error.message.toLowerCase().replace(/[‘’]/g, "'")
 		const errorName = error.name.toLowerCase()
 
 		// Check each error type's patterns in order of specificity (most specific first)
@@ -1694,6 +1645,11 @@ Please check:
 	private formatErrorMessage(error: unknown, errorType: string, _isStreamContext: boolean): string {
 		const definition = AwsBedrockHandler.ERROR_TYPES[errorType] || AwsBedrockHandler.ERROR_TYPES.GENERIC
 		let template = definition.messageTemplate
+		if (errorType === "ON_DEMAND_NOT_SUPPORTED" && this.options.awsCustomArn) {
+			// A custom ARN bypasses the routing checkboxes, so only a different ARN can fix this.
+			template = `
+Select a geographic or global inference-profile ARN in the "Use custom ARN..." option of the model selector in settings. The cross-region and global inference settings do not apply to a custom ARN.`
+		}
 
 		// Prepare template variables
 		const templateVars: Record<string, string> = {}

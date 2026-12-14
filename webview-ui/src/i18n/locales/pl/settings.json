@@ -445,6 +445,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Użyj niestandardowego URL bazowego",
+		"useCustomDeploymentName": "Użyj niestandardowej nazwy wdrożenia",
+		"openAiNativeDeploymentName": "Nazwa wdrożenia",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Wysyłana jako model w żądaniach API zamiast wybranego modelu. Użyj, gdy punkt końcowy adresuje modele według nazwy wdrożenia, np. Azure AI Foundry. Możliwości i ceny nadal pochodzą z wybranego modelu.",
 		"useReasoning": "Włącz rozumowanie",
 		"customHeaders": "Niestandardowe nagłówki",
 		"headerName": "Nazwa nagłówka",
@@ -554,8 +558,24 @@
 		"awsSecretKey": "Klucz tajny AWS",
 		"awsSessionToken": "Token sesji AWS",
 		"awsRegion": "Region AWS",
-		"awsCrossRegion": "Użyj wnioskowania międzyregionalnego",
-		"awsGlobalInference": "Użyj globalnej inferencji (automatyczny wybór optymalnego regionu AWS)",
+		"awsCrossRegion": "Użyj geograficznego wnioskowania międzyregionalnego",
+		"awsGlobalInference": "Użyj wnioskowania globalnego (routing na całym świecie)",
+		"awsCrossRegionDescription": "AWS przetwarza żądania w regionach jednego obszaru geograficznego, na przykład w Europie dla eu-west-3. Gdy żadna opcja routingu nie jest włączona, Zoo Code nie dodaje prefiksu: identyfikator modelu bez prefiksu jest przetwarzany tylko w wybranym regionie. Niektóre modele, w tym Claude Sonnet 4.5, wymagają wnioskowania geograficznego lub globalnego.",
+		"awsGlobalInferenceDescription": "AWS może przetwarzać żądania w dowolnym komercyjnym regionie AWS na świecie. Ta opcja ma pierwszeństwo przed wnioskowaniem geograficznym.",
+		"awsRequestModelId": "Wysłane do AWS:",
+		"awsRequestArnRegion": "(region {{region}}, z ARN)",
+		"awsArnRouting": "Wybrany ARN określa, gdzie AWS przetwarza żądania, więc opcje routingu nie mają zastosowania. Profil aplikacji używa routingu modelu lub profilu, który zawiera.",
+		"awsCatalogOpen": "Wybierz ARN z konta AWS",
+		"awsCatalogLoading": "Wczytywanie modeli z AWS…",
+		"awsCatalogDescription": "Pokazuje modele i profile inferencji, które AWS wymienia dla Twojego konta w wybranym regionie. Wymaga poświadczeń IAM lub profilu z uprawnieniami bedrock:ListFoundationModels i bedrock:ListInferenceProfiles. Lista nie sprawdza uprawnień do użycia modelu ani obsługi narzędzi.",
+		"awsCatalogError": "Nie można wczytać modeli. Sprawdź poświadczenia/profil IAM, dostęp do sieci i uprawnienia do listowania.",
+		"awsCatalogEmpty": "AWS nie zwrócił żadnego użytecznego modelu dla tego regionu.",
+		"awsCatalogKinds": {
+			"regional": "Przetwarzane tylko w {{region}}",
+			"geographic": "Przetwarzane w regionach podanych pod każdym profilem",
+			"global": "Przetwarzane na całym świecie",
+			"application": "Profile inferencji aplikacji"
+		},
 		"awsServiceTier": "Warstwa usługi",
 		"awsServiceTierStandard": "Standard",
 		"awsServiceTierFlex": "Flex (50% zniżka)",
@@ -812,7 +832,7 @@
 		},
 		"advanced": {
 			"label": "Ustawienia terminala: Zaawansowane",
-			"description": "Te ustawienia mają zastosowanie tylko gdy 'Użyj terminala wbudowanego' jest wyłączone. Dotyczą tylko terminala VS Code i mogą wymagać ponownego uruchomienia IDE."
+			"description": "Ustawienia terminala wbudowanego w tej sekcji mają zastosowanie tylko wtedy, gdy opcja 'Użyj terminala wbudowanego' jest włączona. Pozostałe ustawienia w tej sekcji mają zastosowanie tylko wtedy, gdy jest ona wyłączona. Te ustawienia dotyczą tylko terminala VS Code i mogą wymagać ponownego uruchomienia IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Rozmiar podglądu wyjścia polecenia",
@@ -865,6 +885,10 @@
 			"description": "Domyślnie Zoo Code używa powłoki skonfigurowanej w VS Code. Wybierz profil powłoki z listy, aby użyć profilu ze ścieżką udostępnionego przez VS Code. Profile tylko ze źródłem (np. wbudowany wpis PowerShell) nie mogą być tutaj wyświetlone. <0>Dowiedz się więcej</0>",
 			"configureButton": "Wybierz domyślny profil w VS Code",
 			"noProfiles": "(brak profili ze ścieżką w terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Powłoka terminala wbudowanego",
+			"description": "Bezwzględna ścieżka do pliku wykonywalnego powłoki, w którym terminal wbudowany uruchamia polecenia, na przykład /bin/bash lub C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Pozostaw puste, aby użyć domyślnej powłoki platformy, a nie domyślnej powłoki VS Code. Domyślną powłoką platformy jest /bin/sh w systemach Linux i macOS oraz cmd.exe w systemie Windows."
 		}
 	},
 	"advancedSettings": {
@@ -1030,7 +1054,9 @@
 		"modelNotAllowed": "Model '{{model}}' nie jest dozwolony dla dostawcy '{{provider}}' przez Twoją organizację",
 		"profileInvalid": "Ten profil zawiera dostawcę lub model, który nie jest dozwolony przez Twoją organizację",
 		"qwenCodeOauthPath": "Musisz podać prawidłową ścieżkę do poświadczeń OAuth",
-		"zooGatewaySignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Gateway."
+		"zooGatewaySignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Gateway.",
+		"bedrockErgoArnInference": "Dla Amazon Ergo 1.0 włącz „{{globalOption}}” lub użyj ARN w regionie USA z opcją „{{crossRegionOption}}”.",
+		"bedrockErgoInference": "Dla Amazon Ergo 1.0 wybierz „{{globalOption}}” lub region USA z opcją „{{crossRegionOption}}”."
 	},
 	"placeholders": {
 		"apiKey": "Wprowadź klucz API...",
