@@ -352,12 +352,11 @@
 		"title": "Zoo Code {{version}} Released",
 		"support": "Please support Zoo Code by starring us on <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "What is new in Zoo Code v3.98.2",
-			"highlight0": "💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Models: Use Gemini 3.8 Flash and the new Gemini 4 Carbon, Hydrogen, and Neon models. Set xhigh thinking on Gemini.",
-			"highlight2": "🌐 Responses API: Turn on Responses API support for OpenAI Compatible providers. Reasoning with tool use works on endpoints that require it.",
-			"highlight3": "🔧 Fixes: Vertex Gemini requests no longer end on a model turn. Gemini thought signatures stay intact through LiteLLM. Ollama tasks condense at the configured context limit."
+			"heading": "What is new in Zoo Code v3.102.0",
+			"highlight0": "🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
+			"highlight2": "🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns."
 		}
 	},
 	"reasoning": {
@@ -463,14 +462,8 @@
 			"confirm": "Delete"
 		}
 	},
-	"tooManyTools": {
-		"title": "Too many tools enabled",
-		"toolsPart_one": "{{count}} tool",
-		"toolsPart_other": "{{count}} tools",
-		"serversPart_one": "{{count}} MCP server",
-		"serversPart_other": "{{count}} MCP servers",
-		"messageTemplate": "You have {{tools}} enabled via {{servers}}. Such a high number can confuse the model and lead to errors. Try to keep it below {{threshold}}.",
-		"openMcpSettings": "Open MCP Settings"
+	"dynamicToolsStatus": {
+		"summary": "MCP tools attached this turn: {{attached}} of {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Disabled tool ignored",
