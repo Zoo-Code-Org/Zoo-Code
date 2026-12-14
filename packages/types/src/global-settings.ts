@@ -72,6 +72,8 @@ export const DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT = false
 
 export const DEFAULT_TERMINAL_SANDBOX_ENABLED = true
 export const DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK = true
+export const DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS: string[] = []
+export const DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS: string[] = []
 
 export const DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED = false
 
@@ -229,6 +231,10 @@ export const globalSettingsSchema = z.object({
 	commandTimeoutAllowlist: z.array(z.string()).optional(),
 	terminalSandboxEnabled: z.boolean().optional(),
 	terminalSandboxAllowNetwork: z.boolean().optional(),
+	/** Extra absolute paths the terminal sandbox may write to beyond the workspace. */
+	terminalSandboxWritablePaths: z.array(z.string()).optional(),
+	/** Hosts the sandboxed command may reach when an allowlist is configured. */
+	terminalSandboxAllowedHosts: z.array(z.string()).optional(),
 	preventCompletionWithOpenTodos: z.boolean().optional(),
 	allowedMaxRequests: z.number().nullish(),
 	allowedMaxCost: z.number().nullish(),

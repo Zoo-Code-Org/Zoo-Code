@@ -388,6 +388,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		execaShellPath,
 		terminalSandboxEnabled,
 		terminalSandboxAllowNetwork,
+		terminalSandboxWritablePaths,
+		terminalSandboxAllowedHosts,
 		browserToolEnabled,
 		browserHeadless,
 		browserUseSystemChrome,
@@ -781,6 +783,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					execaShellPath: execaShellPath ?? "", // "" clears the saved Inline Terminal shell override
 					terminalSandboxEnabled: terminalSandboxEnabled ?? true,
 					terminalSandboxAllowNetwork: terminalSandboxAllowNetwork ?? true,
+					terminalSandboxWritablePaths: terminalSandboxWritablePaths ?? [],
+					terminalSandboxAllowedHosts: terminalSandboxAllowedHosts ?? [],
 					terminalOutputPreviewSize: terminalOutputPreviewSize ?? "medium",
 					mcpEnabled,
 					"mcp.dynamicLoad.threshold": cachedState["mcp.dynamicLoad.threshold"],
@@ -1434,6 +1438,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								execaShellPath={execaShellPath}
 								terminalSandboxEnabled={terminalSandboxEnabled}
 								terminalSandboxAllowNetwork={terminalSandboxAllowNetwork}
+								terminalSandboxWritablePaths={terminalSandboxWritablePaths}
+								terminalSandboxAllowedHosts={terminalSandboxAllowedHosts}
 								onTerminalProfilePickerOpened={() => setChangeDetected(true)}
 								setCachedStateField={setCachedStateField}
 							/>

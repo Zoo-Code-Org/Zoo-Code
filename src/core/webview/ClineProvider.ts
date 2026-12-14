@@ -69,6 +69,8 @@ import {
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
 	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 	DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+	DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+	DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
@@ -3309,6 +3311,8 @@ export class ClineProvider
 			execaShellPath,
 			terminalSandboxEnabled,
 			terminalSandboxAllowNetwork,
+			terminalSandboxWritablePaths,
+			terminalSandboxAllowedHosts,
 			mcpEnabled,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3515,6 +3519,8 @@ export class ClineProvider
 			execaShellPath,
 			terminalSandboxEnabled: terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 			terminalSandboxAllowNetwork: terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+			terminalSandboxWritablePaths: terminalSandboxWritablePaths ?? DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+			terminalSandboxAllowedHosts: terminalSandboxAllowedHosts ?? DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 			mcpEnabled: mcpEnabled ?? true,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3849,6 +3855,10 @@ export class ClineProvider
 			terminalSandboxEnabled: stateValues.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 			terminalSandboxAllowNetwork:
 				stateValues.terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+			terminalSandboxWritablePaths:
+				stateValues.terminalSandboxWritablePaths ?? DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+			terminalSandboxAllowedHosts:
+				stateValues.terminalSandboxAllowedHosts ?? DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,

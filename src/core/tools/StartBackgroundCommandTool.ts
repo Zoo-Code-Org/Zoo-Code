@@ -91,6 +91,8 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 			const sandboxPreview = prepareSandboxedCommand(normalizedCommand, {
 				enabled: providerState?.terminalSandboxEnabled ?? true,
 				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
+				writablePaths: providerState?.terminalSandboxWritablePaths,
+				allowedHosts: providerState?.terminalSandboxAllowedHosts,
 				cwd: workingDirectory,
 			})
 			const isProtectedAsk =
@@ -121,6 +123,8 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 			const freshSandbox = prepareSandboxedCommand(normalizedCommand, {
 				enabled: freshState?.terminalSandboxEnabled ?? true,
 				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
+				writablePaths: freshState?.terminalSandboxWritablePaths,
+				allowedHosts: freshState?.terminalSandboxAllowedHosts,
 				cwd: workingDirectory,
 			})
 

@@ -913,6 +913,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Sandbox'ta ek yazılabilir yollar",
+			"description": "Sandbox komutunun çalışma alanı dışında yazabileceği mutlak yollar, satır başına bir tane. Linux'ta bwrap ile okuma-yazma bağlanır; macOS'ta yazılabilir alt yollara eklenir.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Sandbox'ta izin verilen ana makineler",
+			"description": "Ayarlanırsa, bu listede olmayan ana makineleri belirten ağ komutları onay ister. Satır başına bir ana makine; *.github.com gibi joker karakterler desteklenir.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

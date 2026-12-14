@@ -914,6 +914,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Rutes d'escriptura addicionals a la sandbox",
+			"description": "Rutes absolutes on la comanda aïllada pot escriure fora de l'espai de treball, una per línia. A Linux es munten amb bwrap; a macOS s'afegeixen als subcamins escribibles.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Amfitrions permesos a la sandbox",
+			"description": "Si s'estableix, les ordres de xarxa amb amfitrions fora d'aquesta llista demanaran confirmació. Un amfitrió per línia; s'admeten comodins com *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

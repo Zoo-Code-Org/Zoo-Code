@@ -102,4 +102,74 @@ describe("TerminalSandbox", () => {
 		)
 		expect(formatSandboxFailureHint("normal test error", "bwrap")).toBe("")
 	})
+
+	it("binds extra writable paths in bwrap and adds them to the macOS writable subpaths", () => {
+		const existingPaths = new Set([
+			"/usr/bin/bwrap",
+			"/bin/bash",
+			"/tmp",
+			"/home/dev/project",
+			"/home/dev/shared",
+			"/Users/dev/app",
+			"/Users/dev/shared",
+			"/usr/bin/sandbox-exec",
+		])
+		const opts = {
+			enabled: true,
+			allowNetwork: true,
+			homeDir: "/home/dev",
+			envPath: "/usr/bin",
+			shellPath: "/bin/bash",
+			pathExists: (p: string) => existingPaths.has(p),
+			isDir: (p: string) => existingPaths.has(p) && !p.endsWith(".netrc"),
+		}
+
+		const linux = prepareSandboxedCommand("pnpm build", {
+			...opts,
+			cwd: "/home/dev/project",
+			platform: "linux",
+			writablePaths: ["/home/dev/shared", "/home/dev/missing"],
+		})
+		expect(linux.wrappedCommand).toContain("--bind /home/dev/shared /home/dev/shared")
+		expect(linux.wrappedCommand).not.toContain("/home/dev/missing")
+
+		const darwin = prepareSandboxedCommand("pnpm build", {
+			...opts,
+			cwd: "/Users/dev/app",
+			platform: "darwin",
+			writablePaths: ["/Users/dev/shared"],
+		})
+		expect(darwin.wrappedCommand).toContain('(subpath "/Users/dev/shared")')
+	})
+
+	it("flags commands that reach hosts outside the configured allowlist", () => {
+		const opts = {
+			enabled: true,
+			allowNetwork: true,
+			cwd: "/work",
+			platform: "win32" as const,
+		}
+
+		const blocked = prepareSandboxedCommand("curl https://evil.example/data", {
+			...opts,
+			allowedHosts: ["registry.npmjs.org"],
+		})
+		expect(blocked.requiresConfirmation).toBe(true)
+		expect(blocked.confirmationReason).toContain("evil.example")
+
+		const allowed = prepareSandboxedCommand("curl https://registry.npmjs.org/pkg", {
+			...opts,
+			allowedHosts: ["registry.npmjs.org"],
+		})
+		expect(allowed.requiresConfirmation).toBe(false)
+
+		const wildcard = prepareSandboxedCommand("git clone https://api.github.com/org/repo", {
+			...opts,
+			allowedHosts: ["*.github.com"],
+		})
+		expect(wildcard.requiresConfirmation).toBe(false)
+
+		const local = prepareSandboxedCommand("pytest -q", { ...opts, allowedHosts: ["registry.npmjs.org"] })
+		expect(local.requiresConfirmation).toBe(false)
+	})
 })

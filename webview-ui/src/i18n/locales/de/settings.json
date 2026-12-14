@@ -913,6 +913,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Zusätzliche beschreibbare Pfade in der Sandbox",
+			"description": "Absolute Pfade, in die der Sandbox-Befehl außerhalb des Workspace schreiben darf, eine Zeile pro Pfad. Unter Linux werden sie per bwrap beschreibbar eingebunden, auf macOS den beschreibbaren Unterpfaden hinzugefügt.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Erlaubte Hosts in der Sandbox",
+			"description": "Wenn gesetzt, werden Netzwerkbefehle mit Hosts außerhalb dieser Liste zur Bestätigung markiert. Ein Host pro Zeile; Platzhalter wie *.github.com werden unterstützt.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

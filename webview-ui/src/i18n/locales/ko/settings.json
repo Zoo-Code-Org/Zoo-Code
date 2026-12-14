@@ -912,6 +912,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "샌드박스의 추가 쓰기 가능 경로",
+			"description": "샌드박스 명령이 작업 공간 밖에서 쓸 수 있는 절대 경로(한 줄에 하나). Linux에서는 bwrap으로 읽기/쓰기 바인드되고 macOS에서는 쓰기 가능한 하위 경로에 추가됩니다.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "샌드박스에서 허용된 호스트",
+			"description": "설정하면 이 목록에 없는 호스트를 참조하는 네트워크 명령은 확인을 요구합니다. 한 줄에 하나의 호스트, *.github.com 같은 와일드카드를 지원합니다.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

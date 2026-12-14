@@ -912,6 +912,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Đường dẫn ghi bổ sung trong sandbox",
+			"description": "Đường dẫn tuyệt đối mà lệnh trong sandbox có thể ghi ra ngoài workspace, mỗi dòng một đường dẫn. Trên Linux chúng được gắn đọc-ghi bằng bwrap; trên macOS được thêm vào các đường dẫn con có thể ghi.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Máy chủ được phép trong sandbox",
+			"description": "Khi được đặt, các lệnh mạng nhắc đến máy chủ ngoài danh sách này sẽ yêu cầu xác nhận. Mỗi dòng một máy chủ; hỗ trợ ký tự đại diện như *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

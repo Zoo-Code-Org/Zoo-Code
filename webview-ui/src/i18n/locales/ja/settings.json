@@ -912,6 +912,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "サンドボックス内の追加書き込み可能パス",
+			"description": "ワークスペース外でサンドボックスのコマンドが書き込める絶対パス（1 行に 1 つ）。Linux では bwrap で読み書き可能にバインドされ、macOS では書き込み可能なサブパスに追加されます。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "サンドボックス内で許可するホスト",
+			"description": "設定すると、このリストにないホストを参照するネットワークコマンドは確認を求められます。1 行に 1 ホスト。*.github.com のようなワイルドカードに対応します。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

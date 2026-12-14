@@ -939,6 +939,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "沙箱中額外的可寫路徑",
+			"description": "沙箱命令可在工作區之外寫入的絕對路徑，每行一個。Linux 上透過 bwrap 以讀寫方式綁定；macOS 上加入可寫子路徑。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "沙箱中允許的主機",
+			"description": "設定後，提及不在此清單中的主機的網路命令將要求確認。每行一個主機；支援 *.github.com 之類的萬用字元。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

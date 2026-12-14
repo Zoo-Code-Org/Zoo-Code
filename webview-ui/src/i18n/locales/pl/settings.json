@@ -915,6 +915,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Dodatkowe zapisywalne ścieżki w piaskownicy",
+			"description": "Bezwzględne ścieżki, w których polecenie w piaskownicy może pisać poza obszarem roboczym, jedna na linię. W systemie Linux są montowane do zapisu przez bwrap, w macOS dodawane do zapisywalnych podścieżek.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Dozwolone hosty w piaskownicy",
+			"description": "Po ustawieniu polecenia sieciowe odwołujące się do hostów spoza tej listy poproszą o potwierdzenie. Jeden host na linię; obsługiwane są wieloznaczniki, np. *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

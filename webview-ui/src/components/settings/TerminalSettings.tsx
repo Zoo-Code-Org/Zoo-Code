@@ -1,7 +1,7 @@
 import { HTMLAttributes, useState, useCallback, useEffect } from "react"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { vscode } from "@/utils/vscode"
-import { VSCodeCheckbox, VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeCheckbox, VSCodeLink, VSCodeTextArea, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { Trans } from "react-i18next"
 import { buildDocLink } from "@src/utils/docLinks"
 import { useEvent, useMount } from "react-use"
@@ -36,6 +36,8 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	execaShellPath?: string
 	terminalSandboxEnabled?: boolean
 	terminalSandboxAllowNetwork?: boolean
+	terminalSandboxWritablePaths?: string[]
+	terminalSandboxAllowedHosts?: string[]
 	onTerminalProfilePickerOpened?: () => void
 	setCachedStateField: SetCachedStateField<
 		| "terminalOutputPreviewSize"
@@ -52,6 +54,8 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "execaShellPath"
 		| "terminalSandboxEnabled"
 		| "terminalSandboxAllowNetwork"
+		| "terminalSandboxWritablePaths"
+		| "terminalSandboxAllowedHosts"
 	>
 }
 
@@ -74,6 +78,8 @@ export const TerminalSettings = ({
 	execaShellPath,
 	terminalSandboxEnabled,
 	terminalSandboxAllowNetwork,
+	terminalSandboxWritablePaths,
+	terminalSandboxAllowedHosts,
 	onTerminalProfilePickerOpened,
 	setCachedStateField,
 	className,
@@ -205,25 +211,81 @@ export const TerminalSettings = ({
 				</SearchableSetting>
 
 				{(terminalSandboxEnabled ?? true) && (
-					<SearchableSetting
-						settingId="terminal-sandbox-allow-network"
-						section="terminal"
-						label={t("settings:terminal.sandboxAllowNetwork.label")}>
-						<VSCodeCheckbox
-							checked={terminalSandboxAllowNetwork ?? true}
-							onChange={(event) =>
-								setCachedStateField(
-									"terminalSandboxAllowNetwork",
-									(event.target as HTMLInputElement).checked,
-								)
-							}
-							data-testid="terminal-sandbox-allow-network-checkbox">
-							<span className="font-medium">{t("settings:terminal.sandboxAllowNetwork.label")}</span>
-						</VSCodeCheckbox>
-						<div className="text-vscode-descriptionForeground text-sm mt-1">
-							{t("settings:terminal.sandboxAllowNetwork.description")}
-						</div>
-					</SearchableSetting>
+					<>
+						<SearchableSetting
+							settingId="terminal-sandbox-allow-network"
+							section="terminal"
+							label={t("settings:terminal.sandboxAllowNetwork.label")}>
+							<VSCodeCheckbox
+								checked={terminalSandboxAllowNetwork ?? true}
+								onChange={(event) =>
+									setCachedStateField(
+										"terminalSandboxAllowNetwork",
+										(event.target as HTMLInputElement).checked,
+									)
+								}
+								data-testid="terminal-sandbox-allow-network-checkbox">
+								<span className="font-medium">{t("settings:terminal.sandboxAllowNetwork.label")}</span>
+							</VSCodeCheckbox>
+							<div className="text-vscode-descriptionForeground text-sm mt-1">
+								{t("settings:terminal.sandboxAllowNetwork.description")}
+							</div>
+						</SearchableSetting>
+
+						<SearchableSetting
+							settingId="terminal-sandbox-writable-paths"
+							section="terminal"
+							label={t("settings:terminal.sandboxWritablePaths.label")}>
+							<div className="font-medium mb-1">{t("settings:terminal.sandboxWritablePaths.label")}</div>
+							<div className="text-vscode-descriptionForeground text-sm mt-1 mb-2">
+								{t("settings:terminal.sandboxWritablePaths.description")}
+							</div>
+							<VSCodeTextArea
+								resize="vertical"
+								rows={3}
+								value={(terminalSandboxWritablePaths ?? []).join("\n")}
+								onInput={(event) =>
+									setCachedStateField(
+										"terminalSandboxWritablePaths",
+										((event.currentTarget as unknown as { value?: string })?.value ?? "")
+											.split("\n")
+											.map((line) => line.trim())
+											.filter(Boolean),
+									)
+								}
+								placeholder={t("settings:terminal.sandboxWritablePaths.placeholder")}
+								className="w-full"
+								data-testid="terminal-sandbox-writable-paths-input"
+							/>
+						</SearchableSetting>
+
+						<SearchableSetting
+							settingId="terminal-sandbox-allowed-hosts"
+							section="terminal"
+							label={t("settings:terminal.sandboxAllowedHosts.label")}>
+							<div className="font-medium mb-1">{t("settings:terminal.sandboxAllowedHosts.label")}</div>
+							<div className="text-vscode-descriptionForeground text-sm mt-1 mb-2">
+								{t("settings:terminal.sandboxAllowedHosts.description")}
+							</div>
+							<VSCodeTextArea
+								resize="vertical"
+								rows={3}
+								value={(terminalSandboxAllowedHosts ?? []).join("\n")}
+								onInput={(event) =>
+									setCachedStateField(
+										"terminalSandboxAllowedHosts",
+										((event.currentTarget as unknown as { value?: string })?.value ?? "")
+											.split("\n")
+											.map((line) => line.trim().toLowerCase())
+											.filter(Boolean),
+									)
+								}
+								placeholder={t("settings:terminal.sandboxAllowedHosts.placeholder")}
+								className="w-full"
+								data-testid="terminal-sandbox-allowed-hosts-input"
+							/>
+						</SearchableSetting>
+					</>
 				)}
 
 				{/* Advanced Settings */}

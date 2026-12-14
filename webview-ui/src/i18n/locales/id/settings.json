@@ -912,6 +912,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Jalur tulis tambahan di sandbox",
+			"description": "Jalur absolut tempat perintah sandbox boleh menulis di luar ruang kerja, satu per baris. Di Linux dipasang baca-tulis dengan bwrap; di macOS ditambahkan ke subjalur yang dapat ditulis.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Host yang diizinkan di sandbox",
+			"description": "Jika diatur, perintah jaringan yang menyebut host di luar daftar ini akan meminta konfirmasi. Satu host per baris; wildcard seperti *.github.com didukung.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

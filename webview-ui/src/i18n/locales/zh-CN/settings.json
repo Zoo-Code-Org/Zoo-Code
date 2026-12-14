@@ -912,6 +912,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "沙箱中额外的可写路径",
+			"description": "沙箱命令可在工作区之外写入的绝对路径，每行一个。Linux 上通过 bwrap 以读写方式绑定；macOS 上添加到可写子路径中。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "沙箱中允许的主机",
+			"description": "设置后，提到不在此列表中的主机的网络命令将要求确认。每行一个主机；支持 *.github.com 之类的通配符。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

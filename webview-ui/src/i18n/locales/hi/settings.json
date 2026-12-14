@@ -913,6 +913,16 @@
 		"sandboxAllowNetwork": {
 			"label": "Allow network access inside terminal sandbox",
 			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "सैंडबॉक्स में अतिरिक्त लिखने योग्य पथ",
+			"description": "वर्कस्पेस के बाहर पूर्ण पथ जहाँ सैंडबॉक्स कमांड लिख सकती है, प्रति पंक्ति एक। Linux पर इन्हें bwrap से लिखने योग्य बाइंड किया जाता है, macOS पर रिटनेबल सबपाथ में जोड़ा जाता है।",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "सैंडबॉक्स में अनुमत होस्ट",
+			"description": "सेट करने पर, इस सूची के बाहर के होस्ट वाली नेटवर्क कमांड पुष्टि माँगेंगी। प्रति पंक्ति एक होस्ट; *.github.com जैसे वाइल्डकार्ड समर्थित हैं।",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {

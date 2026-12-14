@@ -8,6 +8,18 @@ export interface TerminalSandboxOptions {
 	enabled: boolean
 	allowNetwork: boolean
 	cwd: string
+	/**
+	 * Extra absolute paths the sandbox may write to, beyond the workspace and caches.
+	 * They are bound read-write into the sandbox (bwrap) or added to the writable
+	 * subpaths (sandbox-exec).
+	 */
+	writablePaths?: string[]
+	/**
+	 * Hosts the sandboxed command may reach when `allowNetwork` is false. Non-matching
+	 * URLs are flagged for confirmation in the guard. This does not grant network by
+	 * itself — it narrows what is permitted once network is enabled by the user.
+	 */
+	allowedHosts?: string[]
 	platform?: NodeJS.Platform
 	homeDir?: string
 	envPath?: string
@@ -134,6 +146,26 @@ export function detectSandboxBackend(
 	return "guard"
 }
 
+/**
+ * Normalizes configured extra writable paths: absolute, resolved, de-duplicated, and
+ * only those that exist as directories. They never override the read-only root bind
+ * for sensitive paths (a user explicitly asked for them).
+ */
+function extraWritablePaths(opts: Required<Omit<TerminalSandboxOptions, "enabled">>, resolvedCwd: string): string[] {
+	const seen = new Set<string>()
+	const result: string[] = []
+	for (const raw of opts.writablePaths ?? []) {
+		const trimmed = raw?.trim()
+		if (!trimmed) continue
+		const abs = path.resolve(trimmed)
+		if (seen.has(abs) || isSameOrAncestor(abs, resolvedCwd)) continue
+		if (!opts.isDir(abs)) continue
+		seen.add(abs)
+		result.push(abs)
+	}
+	return result
+}
+
 function buildLinuxBwrapCommand(command: string, opts: Required<Omit<TerminalSandboxOptions, "enabled">>): string {
 	const resolvedCwd = path.resolve(opts.cwd)
 	const args: string[] = [
@@ -157,6 +189,10 @@ function buildLinuxBwrapCommand(command: string, opts: Required<Omit<TerminalSan
 		args.push("--bind", "/tmp", "/tmp")
 	} else {
 		args.push("--tmpfs", "/tmp")
+	}
+
+	for (const abs of extraWritablePaths(opts, resolvedCwd)) {
+		args.push("--bind", abs, abs)
 	}
 
 	if (opts.homeDir) {
@@ -192,6 +228,7 @@ function buildLinuxBwrapCommand(command: string, opts: Required<Omit<TerminalSan
 function buildDarwinSandboxCommand(command: string, opts: Required<Omit<TerminalSandboxOptions, "enabled">>): string {
 	const resolvedCwd = path.resolve(opts.cwd)
 	const writableSubpaths = [resolvedCwd, "/tmp", "/private/tmp", "/private/var/folders", "/dev"]
+	writableSubpaths.push(...extraWritablePaths(opts, resolvedCwd))
 
 	if (opts.homeDir) {
 		for (const rel of WRITABLE_CACHE_DIRS) {
@@ -232,13 +269,58 @@ function buildDarwinSandboxCommand(command: string, opts: Required<Omit<Terminal
 	return `${execBin} -p ${singleQuoteShell(profile)} ${singleQuoteShell(shell)} -c ${singleQuoteShell(command)}`
 }
 
-function evaluateGuardFallback(command: string): { requiresConfirmation: boolean; confirmationReason?: string } {
+const HOST_TOKEN_RE =
+	/(?:https?:\/\/)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::\d+)?/gi
+const NETWORK_COMMAND_RE =
+	/\b(curl|wget|nc|ncat|netcat|ssh|scp|rsync|git\s+(?:clone|fetch|pull|push)|pnpm\s+(?:add|install|publish)|npm\s+(?:install|publish)|pip\s+install|docker\s+(?:pull|login|push))\b/i
+
+function isHostAllowed(host: string, allowedHosts: string[]): boolean {
+	const normalized = host.toLowerCase()
+	return allowedHosts.some((pattern) => {
+		const p = pattern.trim().toLowerCase()
+		if (!p) return false
+		if (p.startsWith("*.")) {
+			return normalized.endsWith(p.slice(1)) && normalized !== p.slice(2)
+		}
+		return normalized === p
+	})
+}
+
+/**
+ * When an allowlist of hosts is configured, commands that talk to the network must
+ * only name hosts on the list. This applies to the guard/fallback path; the OS
+ * sandbox enforces network isolation separately.
+ */
+function checkAllowedHosts(
+	command: string,
+	allowedHosts: string[],
+): { requiresConfirmation: boolean; confirmationReason?: string } {
+	if (allowedHosts.length === 0) return { requiresConfirmation: false }
+	if (!NETWORK_COMMAND_RE.test(command)) return { requiresConfirmation: false }
+	const hosts = new Set<string>()
+	for (const match of command.matchAll(HOST_TOKEN_RE)) {
+		hosts.add(match[1].toLowerCase())
+	}
+	const disallowed = [...hosts].filter((host) => !isHostAllowed(host, allowedHosts))
+	if (disallowed.length > 0) {
+		return {
+			requiresConfirmation: true,
+			confirmationReason: `Network access to host(s) not on the sandbox allowlist: ${disallowed.join(", ")}`,
+		}
+	}
+	return { requiresConfirmation: false }
+}
+
+function evaluateGuardFallback(
+	command: string,
+	allowedHosts: string[] = [],
+): { requiresConfirmation: boolean; confirmationReason?: string } {
 	for (const rule of SENSITIVE_CMD_PATTERNS) {
 		if (rule.re.test(command)) {
 			return { requiresConfirmation: true, confirmationReason: rule.reason }
 		}
 	}
-	return { requiresConfirmation: false }
+	return checkAllowedHosts(command, allowedHosts)
 }
 
 /**
@@ -259,6 +341,8 @@ export function prepareSandboxedCommand(command: string, options: TerminalSandbo
 	const resolved: Required<Omit<TerminalSandboxOptions, "enabled">> = {
 		allowNetwork: options.allowNetwork,
 		cwd: options.cwd,
+		writablePaths: options.writablePaths ?? [],
+		allowedHosts: options.allowedHosts ?? [],
 		platform: options.platform ?? process.platform,
 		homeDir: options.homeDir ?? os.homedir(),
 		envPath: options.envPath ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -268,7 +352,7 @@ export function prepareSandboxedCommand(command: string, options: TerminalSandbo
 	}
 
 	const backend = detectSandboxBackend(resolved.platform, resolved.envPath, resolved.pathExists)
-	const guard = evaluateGuardFallback(command)
+	const guard = evaluateGuardFallback(command, resolved.allowedHosts)
 
 	if (backend === "bwrap") {
 		return {
