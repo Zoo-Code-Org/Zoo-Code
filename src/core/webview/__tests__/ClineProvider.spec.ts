@@ -3716,7 +3716,7 @@ describe("ClineProvider", () => {
 	test("blocks history-free state until the new renderer receives its full snapshot", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
-		provider.supportsClineMessagesDelta = true
+		expect(provider.supportsClineMessagesDelta).toBe(false)
 		const base = await provider.getStateToPostToWebview()
 		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
 		const current = { ...first, ts: 2, text: "new" }
@@ -3738,6 +3738,9 @@ describe("ClineProvider", () => {
 		await provider.postStateToWebview()
 		const pendingOld = provider.postStateToWebviewWithoutTaskHistory()
 		provider.beginWebviewTranscriptSession(true)
+		expect(provider.supportsClineMessagesDelta).toBe(true)
+		provider.beginWebviewTranscriptSession(false)
+		expect(provider.supportsClineMessagesDelta).toBe(true)
 		const pendingLaunch = provider.postStateToWebview()
 		releaseOld(state)
 		await pendingOld
@@ -4425,6 +4428,92 @@ describe("ClineProvider", () => {
 
 		// Should post state and theme to webview
 		expect(mockPostMessage).toHaveBeenCalled()
+	})
+
+	test("still sends a full launch snapshot when caching custom modes fails", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
+		const cacheError = new Error("cannot cache modes")
+		const write = vi.mocked(mockContext.globalState.update)
+		const update = write.getMockImplementation()!
+		write.mockImplementation((key, value) =>
+			key === "customModes" ? Promise.reject(cacheError) : update(key, value),
+		)
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		const log = vi.spyOn(provider, "log")
+
+		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+
+		expect(log).toHaveBeenCalledWith("Webview launch could not cache custom modes: Error: cannot cache modes")
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "theme" }))
+	})
+
+	test("retries failed full hydration on a heartbeat without sending a delta first", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
+		const state = await provider.getStateToPostToWebview()
+		let complete!: (state: ExtensionState) => void
+		const retry = new Promise<ExtensionState>((resolve) => {
+			complete = resolve
+		})
+		const read = vi
+			.spyOn(provider, "getStateToPostToWebview")
+			.mockRejectedValueOnce(new Error("history temporarily unavailable"))
+			.mockReturnValueOnce(retry)
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		await provider.postStateToWebviewWithoutTaskHistory()
+		await provider.postClineMessagesSync()
+		expect(read).toHaveBeenCalledTimes(1)
+
+		await handler({ type: "webviewHeartbeat" })
+		await handler({ type: "webviewHeartbeat" })
+		expect(read).toHaveBeenCalledTimes(2)
+		expect(post.mock.calls.map(([message]) => message.type)).not.toContain("state")
+		complete(state)
+		await hydrate.mock.results[1]?.value
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
+		await handler({ type: "webviewHeartbeat" })
+		expect(read).toHaveBeenCalledTimes(2)
+	})
+
+	test("a failed read from an old renderer does not start hydration for its replacement", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		let failOld!: (error: Error) => void
+		const pending = new Promise<ExtensionState>((_, reject) => {
+			failOld = reject
+		})
+		const read = vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(pending)
+		const oldEpoch = provider.beginWebviewTranscriptSession(true)
+		const oldHydration = provider.hydrateWebviewTranscript(oldEpoch)
+		expect(read).toHaveBeenCalledTimes(1)
+		const newEpoch = provider.beginWebviewTranscriptSession(true)
+		failOld(new Error("old renderer read failed"))
+		await oldHydration
+		provider.updateWebviewHeartbeat()
+		expect(read).toHaveBeenCalledTimes(1)
+
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		await provider.hydrateWebviewTranscript(newEpoch)
+		expect(read).toHaveBeenCalledTimes(2)
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
 	})
 
 	test("receives the launch message that the webview posts as soon as its HTML loads", async () => {

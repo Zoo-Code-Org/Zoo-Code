@@ -153,6 +153,7 @@ const mockClineProvider = {
 	postStateToWebview: vi.fn(),
 	postClineMessagesSync: vi.fn(),
 	beginWebviewTranscriptSession: vi.fn(),
+	hydrateWebviewTranscript: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -757,29 +758,20 @@ describe("webviewMessageHandler - transcript recovery", () => {
 	it.each([undefined, false, true])("negotiates transcript deltas when launch advertises %s", async (capability) => {
 		const provider = Object.assign({}, mockClineProvider, {
 			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
-			supportsClineMessagesDelta: false,
-			beginWebviewTranscriptSession: vi.fn(function (this: ClineProvider, supports: boolean) {
-				this.supportsClineMessagesDelta ||= supports
-			}),
-			postStateToWebview: vi.fn<ClineProvider["postStateToWebview"]>(),
+			beginWebviewTranscriptSession: vi.fn<ClineProvider["beginWebviewTranscriptSession"]>().mockReturnValue(17),
+			hydrateWebviewTranscript: vi.fn<ClineProvider["hydrateWebviewTranscript"]>(),
 			postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>(),
 			getMcpHub: vi.fn().mockReturnValue(undefined),
 			providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
 		})
-		const supportAtPost: boolean[] = []
-		vi.mocked(provider.postStateToWebview).mockImplementation(async () => {
-			supportAtPost.push(provider.supportsClineMessagesDelta)
-		})
-
 		await webviewMessageHandler(provider, {
 			type: "webviewDidLaunch",
 			...(capability === undefined ? {} : { supportsClineMessagesDelta: capability }),
 		})
 
-		expect(supportAtPost).toEqual([capability === true])
-		await webviewMessageHandler(provider, { type: "webviewDidLaunch", supportsClineMessagesDelta: false })
-		expect(supportAtPost).toEqual([capability === true, capability === true])
-		expect(provider.supportsClineMessagesDelta).toBe(capability === true)
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledExactlyOnceWith(capability === true)
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledBefore(provider.hydrateWebviewTranscript)
+		expect(provider.hydrateWebviewTranscript).toHaveBeenCalledExactlyOnceWith(17)
 	})
 
 	it("requests a full snapshot when the webview cannot apply an update", async () => {

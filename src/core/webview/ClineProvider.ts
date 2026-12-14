@@ -432,6 +432,7 @@ export class ClineProvider
 	private clineMessagesSeq = 0
 	private transcriptRendererEpoch = 0
 	private awaitingTranscriptHydration = false
+	private retryTranscriptHydration = false
 	public supportsClineMessagesDelta = false
 	private readonly clineMessageDelivery = new ClineMessageDelivery()
 
@@ -3085,7 +3086,25 @@ export class ClineProvider
 		this.supportsClineMessagesDelta ||= supportsDelta
 		this.transcriptRendererEpoch++
 		this.awaitingTranscriptHydration = true
+		this.retryTranscriptHydration = false
 		this.clineMessageDelivery.resetTranscript()
+		return this.transcriptRendererEpoch
+	}
+
+	public async hydrateWebviewTranscript(rendererEpoch = this.transcriptRendererEpoch) {
+		if (this._disposed || rendererEpoch !== this.transcriptRendererEpoch || !this.awaitingTranscriptHydration)
+			return
+		this.retryTranscriptHydration = false
+		try {
+			await this.postStateToWebview()
+		} catch (error) {
+			if (this._disposed || rendererEpoch !== this.transcriptRendererEpoch) return
+			this.log(`Webview hydration failed: ${error}`)
+		} finally {
+			if (!this._disposed && rendererEpoch === this.transcriptRendererEpoch) {
+				this.retryTranscriptHydration = this.awaitingTranscriptHydration
+			}
+		}
 	}
 
 	async postStateToWebview() {
@@ -3109,7 +3128,10 @@ export class ClineProvider
 			state.clineMessagesSeq = clineMessagesSeq
 			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
 			if (message) {
-				if (message.state?.clineMessages !== undefined) this.awaitingTranscriptHydration = false
+				if (message.state?.clineMessages !== undefined) {
+					this.awaitingTranscriptHydration = false
+					this.retryTranscriptHydration = false
+				}
 				await this.postMessageToWebview(message)
 			}
 			return
@@ -4089,6 +4111,7 @@ export class ClineProvider
 		this.webviewHealthySince = health.healthySince
 		this.lastReceivedWebviewHeartbeatAt = now
 		this.webviewHeartbeatCount++
+		if (this.retryTranscriptHydration) void this.hydrateWebviewTranscript()
 		// A new heartbeat invalidates the old warning action. Allow a fresh warning
 		// if this renderer stalls again, without replenishing its retry budget.
 		this.webviewRecoveryFailureReported = false

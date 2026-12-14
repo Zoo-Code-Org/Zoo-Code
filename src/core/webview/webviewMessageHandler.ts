@@ -630,12 +630,15 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "webviewDidLaunch":
-			provider.beginWebviewTranscriptSession(message.supportsClineMessagesDelta === true)
-			// Load custom modes first
-			const customModes = await provider.customModesManager.getCustomModes()
-			await updateGlobalState("customModes", customModes)
+			const rendererEpoch = provider.beginWebviewTranscriptSession(message.supportsClineMessagesDelta === true)
+			try {
+				const customModes = await provider.customModesManager.getCustomModes()
+				await updateGlobalState("customModes", customModes)
+			} catch (error) {
+				provider.log(`Webview launch could not cache custom modes: ${error}`)
+			}
 
-			await provider.postStateToWebview()
+			await provider.hydrateWebviewTranscript(rendererEpoch)
 			void provider.workspaceTracker
 				?.initializeFilePaths()
 				.catch((err) => provider.log(`Workspace initialization error: ${err}`)) // Don't await.
