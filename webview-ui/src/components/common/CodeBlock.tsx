@@ -11,8 +11,6 @@ import { StandardTooltip } from "@/components/ui"
 
 export const CODE_BLOCK_BG_COLOR =
 	"var(--vscode-textCodeBlock-background, var(--vscode-editor-background, var(--vscode-sideBar-background, rgb(30 30 30))))"
-export const CODE_BLOCK_TOOLBAR_BG_COLOR =
-	"color-mix(in srgb, var(--vscode-editor-background, var(--vscode-sideBar-background, rgb(30 30 30))) 90%, transparent)"
 
 const MAX_HIGHLIGHT_CACHE = 120
 const highlightCache = new Map<string, React.ReactNode>()
@@ -77,21 +75,25 @@ interface CodeBlockProps {
 const CodeBlockButton = styled.button`
 	background: transparent;
 	border: none;
-	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	color: var(--vscode-descriptionForeground, var(--vscode-icon-foreground, var(--vscode-foreground)));
 	cursor: pointer;
-	padding: 4px;
-	margin: 0 0px;
-	display: flex;
+	padding: 3px;
+	margin: 0;
+	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	opacity: 1;
-	border-radius: 3px;
-	margin-left: 4px;
-	height: 24px;
-	width: 24px;
+	opacity: 0.7;
+	border-radius: 4px;
+	height: 22px;
+	width: 22px;
+	transition:
+		opacity 0.15s,
+		background-color 0.15s,
+		color 0.15s;
 
 	&:hover {
 		background: var(--vscode-toolbar-hoverBackground);
+		color: var(--vscode-foreground);
 		opacity: 1;
 	}
 
@@ -101,32 +103,33 @@ const CodeBlockButton = styled.button`
 	}
 `
 
-const CodeBlockButtonWrapper = styled.div`
-	position: absolute;
-	top: 6px;
-	right: 6px;
-	height: auto;
-	z-index: 10;
-	background: ${CODE_BLOCK_TOOLBAR_BG_COLOR};
-	overflow: visible;
-	pointer-events: none;
-	opacity: 0;
-	padding: 4px 6px;
-	border-radius: 6px;
+const CodeBlockHeader = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 4px 8px 4px 12px;
+	min-height: 28px;
+	border-bottom: 1px solid color-mix(in srgb, var(--vscode-foreground, #cccccc) 8%, transparent);
+	background: color-mix(in srgb, var(--vscode-foreground, #cccccc) 3%, transparent);
+`
+
+const CodeBlockLanguage = styled.span`
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 11px;
+	line-height: 1;
+	color: var(--vscode-descriptionForeground);
+	user-select: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+`
+
+const CodeBlockActions = styled.div`
 	display: inline-flex;
 	align-items: center;
-	justify-content: center;
-
-	&:hover {
-		background: var(--vscode-editor-background);
-		opacity: 1 !important;
-	}
-
-	${CodeBlockButton} {
-		position: relative;
-		top: 0;
-		right: 0;
-	}
+	gap: 2px;
+	flex-shrink: 0;
 `
 
 const CodeBlockContainer = styled.div`
@@ -135,17 +138,6 @@ const CodeBlockContainer = styled.div`
 	contain: layout style;
 	border-radius: 10px;
 	background-color: ${CODE_BLOCK_BG_COLOR};
-
-	${CodeBlockButtonWrapper} {
-		opacity: 0;
-		pointer-events: none;
-		transition: opacity 0.15s;
-	}
-
-	&:hover ${CodeBlockButtonWrapper} {
-		opacity: 1;
-		pointer-events: all;
-	}
 `
 
 export const StyledPre = styled.div<{
@@ -159,15 +151,15 @@ export const StyledPre = styled.div<{
 		windowshade === "true" ? `${collapsedHeight || WINDOW_SHADE_SETTINGS.collapsedHeight}px` : "none"};
 	overflow-y: ${({ windowshade }) => (windowshade === "true" ? "clip" : "visible")};
 	overflow-x: ${({ wordwrap }) => (wordwrap === "false" ? "auto" : "hidden")};
-	padding: 8px 3px;
-	border-radius: 6px;
+	padding: 0;
+	border-radius: 0 0 10px 10px;
 	${({ preStyle }) => preStyle && { ...preStyle }}
 
 	pre {
 		background-color: ${CODE_BLOCK_BG_COLOR};
-		border-radius: 5px;
+		border-radius: 0 0 10px 10px;
 		margin: 0;
-		padding: 10px;
+		padding: 8px 12px;
 		width: 100%;
 		box-sizing: border-box;
 	}
@@ -351,33 +343,6 @@ const CodeBlock = memo(
 			}
 		}, [highlightedCode, source, collapsedHeight])
 
-		// Track text selection state
-		const [isSelecting, setIsSelecting] = useState(false)
-
-		useEffect(() => {
-			if (!preRef.current) return
-
-			const handleMouseDown = (e: MouseEvent) => {
-				// Only trigger if clicking the pre element directly
-				if (e.currentTarget === preRef.current) {
-					setIsSelecting(true)
-				}
-			}
-
-			const handleMouseUp = () => {
-				setIsSelecting(false)
-			}
-
-			const preElement = preRef.current
-			preElement.addEventListener("mousedown", handleMouseDown)
-			document.addEventListener("mouseup", handleMouseUp)
-
-			return () => {
-				preElement.removeEventListener("mousedown", handleMouseDown)
-				document.removeEventListener("mouseup", handleMouseUp)
-			}
-		}, [])
-
 		const handleCopy = useCallback(
 			(e: React.MouseEvent) => {
 				e.stopPropagation()
@@ -400,6 +365,41 @@ const CodeBlock = memo(
 
 		return (
 			<CodeBlockContainer ref={codeBlockRef}>
+				<CodeBlockHeader>
+					<CodeBlockLanguage>{currentLanguage}</CodeBlockLanguage>
+					<CodeBlockActions>
+						{showCollapseButton && (
+							<StandardTooltip
+								content={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
+								side="top">
+								<CodeBlockButton
+									type="button"
+									aria-label={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
+									onClick={toggleWindowShade}>
+									{windowShade ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+								</CodeBlockButton>
+							</StandardTooltip>
+						)}
+						<StandardTooltip
+							content={
+								showCopyFeedback
+									? t("chat:errorDetails.copied")
+									: t("chat:codeblock.tooltips.copy_code")
+							}
+							side="top">
+							<CodeBlockButton
+								type="button"
+								aria-label={t("chat:codeblock.tooltips.copy_code")}
+								onClick={handleCopy}>
+								{showCopyFeedback ? (
+									<Check size={14} className="text-vscode-charts-green" />
+								) : (
+									<Copy size={14} />
+								)}
+							</CodeBlockButton>
+						</StandardTooltip>
+					</CodeBlockActions>
+				</CodeBlockHeader>
 				<MemoizedStyledPre
 					preRef={preRef}
 					preStyle={preStyle}
@@ -423,26 +423,6 @@ const CodeBlock = memo(
 							<span>{t("chat:codeblock.tooltips.expand")}</span>
 						</button>
 					</div>
-				)}
-				{!isSelecting && (
-					<CodeBlockButtonWrapper style={{ gap: 0 }}>
-						{showCollapseButton && (
-							<StandardTooltip
-								content={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
-								side="top">
-								<CodeBlockButton
-									aria-label={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
-									onClick={toggleWindowShade}>
-									{windowShade ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-								</CodeBlockButton>
-							</StandardTooltip>
-						)}
-						<StandardTooltip content={t("chat:codeblock.tooltips.copy_code")} side="top">
-							<CodeBlockButton aria-label={t("chat:codeblock.tooltips.copy_code")} onClick={handleCopy}>
-								{showCopyFeedback ? <Check size={16} /> : <Copy size={16} />}
-							</CodeBlockButton>
-						</StandardTooltip>
-					</CodeBlockButtonWrapper>
 				)}
 			</CodeBlockContainer>
 		)

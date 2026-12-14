@@ -70,7 +70,6 @@ import {
 	FileDiff,
 	ListTree,
 	Undo2,
-	Copy,
 	ChevronRight,
 	MessageCircleQuestionMark,
 	SquareArrowOutUpRight,
@@ -87,6 +86,7 @@ import {
 import { cn } from "@/lib/utils"
 import { PathTooltip } from "../ui/PathTooltip"
 import { OpenMarkdownPreviewButton } from "./OpenMarkdownPreviewButton"
+import { CopyIconButton } from "../common/CopyIconButton"
 import { SeeNewChangesButtons } from "./SeeNewChangesButtons"
 import { BrowserActionToolBlock } from "./BrowserActionToolBlock"
 import { ExtraToolBlock, EXTRA_TOOL_KINDS } from "./ExtraToolBlock"
@@ -1603,11 +1603,8 @@ export const ChatRowContent = ({
 				case "text":
 					return (
 						<div className="group relative">
-							<div className="absolute right-0 top-0 z-10 opacity-0 transition-opacity group-hover:opacity-100">
-								<OpenMarkdownPreviewButton markdown={message.text} />
-							</div>
 							<div>
-								<Markdown markdown={message.text} partial={message.partial} />
+								<Markdown markdown={message.text} partial={message.partial} showCopyButton={false} />
 								{message.images && message.images.length > 0 && (
 									<div style={{ marginTop: "10px" }}>
 										{message.images.map((image, index) => (
@@ -1618,9 +1615,23 @@ export const ChatRowContent = ({
 							</div>
 							{/* When the reply was sent. Held back while it streams, so the line does not appear and
 							    shift as the text grows. */}
-							{!message.partial && isShowableTimestamp(message.ts) && (
-								<div className="mt-1">
-									<MessageTimestamp ts={message.ts} timeFormat={timeFormat} dateFormat={dateFormat} />
+							{!message.partial && (isShowableTimestamp(message.ts) || Boolean(message.text)) && (
+								<div className="mt-1.5 flex items-center gap-1.5 text-vscode-descriptionForeground">
+									{isShowableTimestamp(message.ts) && (
+										<MessageTimestamp
+											ts={message.ts}
+											timeFormat={timeFormat}
+											dateFormat={dateFormat}
+										/>
+									)}
+									{message.text && (
+										<CopyIconButton
+											text={message.text}
+											tooltip={t("chat:copyAsMarkdown")}
+											className="opacity-60 group-hover:opacity-100 hover:opacity-100"
+										/>
+									)}
+									<OpenMarkdownPreviewButton markdown={message.text} />
 								</div>
 							)}
 						</div>
@@ -1674,16 +1685,11 @@ export const ChatRowContent = ({
 										/>
 									)}
 									{message.text && (
-										<button
-											type="button"
-											className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-vscode-descriptionForeground opacity-60 hover:opacity-100 hover:text-vscode-foreground cursor-pointer transition-opacity"
-											title={t("chat:codeblock.tooltips.copy", "Copy")}
-											onClick={(e) => {
-												e.stopPropagation()
-												navigator.clipboard?.writeText(message.text || "").catch(() => {})
-											}}>
-											<Copy className="w-3.5 h-3.5 shrink-0" />
-										</button>
+										<CopyIconButton
+											text={message.text}
+											tooltip={t("common:mermaid.buttons.copy")}
+											className="opacity-60 hover:opacity-100"
+										/>
 									)}
 									<div
 										className="cursor-pointer shrink-0 opacity-60 hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground"
@@ -1765,15 +1771,28 @@ export const ChatRowContent = ({
 								<OpenMarkdownPreviewButton markdown={message.text} />
 							</div>
 							<div className="border-l border-green-600/30 ml-2 pl-4 pb-1">
-								<Markdown markdown={message.text} />
+								<Markdown markdown={message.text} partial={message.partial} showCopyButton={false} />
 								{!message.partial && enableCheckpoints !== false && completionCheckpoint ? (
 									<SeeNewChangesButtons key={completionCheckpoint.ts} />
 								) : null}
 							</div>
 							{/* When the final result was sent. Held back while it streams, like other replies. */}
-							{!message.partial && isShowableTimestamp(message.ts) && (
-								<div className="ml-6 mt-1">
-									<MessageTimestamp ts={message.ts} timeFormat={timeFormat} dateFormat={dateFormat} />
+							{!message.partial && (isShowableTimestamp(message.ts) || Boolean(message.text)) && (
+								<div className="ml-6 mt-1.5 flex items-center gap-1.5 text-vscode-descriptionForeground">
+									{isShowableTimestamp(message.ts) && (
+										<MessageTimestamp
+											ts={message.ts}
+											timeFormat={timeFormat}
+											dateFormat={dateFormat}
+										/>
+									)}
+									{message.text && (
+										<CopyIconButton
+											text={message.text}
+											tooltip={t("chat:copyAsMarkdown")}
+											className="opacity-60 group-hover:opacity-100 hover:opacity-100"
+										/>
+									)}
 								</div>
 							)}
 						</div>
@@ -2126,10 +2145,21 @@ export const ChatRowContent = ({
 									{icon}
 									{title}
 									<div style={{ flexGrow: 1 }} />
+									{!message.partial && message.text && (
+										<CopyIconButton
+											text={message.text}
+											tooltip={t("chat:copyAsMarkdown")}
+											className="opacity-60 group-hover:opacity-100 hover:opacity-100"
+										/>
+									)}
 									<OpenMarkdownPreviewButton markdown={message.text} />
 								</div>
 								<div style={{ color: "var(--vscode-charts-green)", paddingTop: 10 }}>
-									<Markdown markdown={message.text} partial={message.partial} />
+									<Markdown
+										markdown={message.text}
+										partial={message.partial}
+										showCopyButton={false}
+									/>
 									{!message.partial && enableCheckpoints !== false && completionCheckpoint ? (
 										<SeeNewChangesButtons key={completionCheckpoint.ts} />
 									) : null}

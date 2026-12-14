@@ -228,6 +228,9 @@ describe("CodeBlock", () => {
 			codeBlock.setAttribute("data-partially-visible", "true")
 		}
 
+		// Header displays language alongside the copy button so actions never overlap code
+		expect(screen.getByText("typescript")).toBeInTheDocument()
+
 		// Find the copy button by looking for the button containing the Copy icon
 		const buttons = screen.getAllByRole("button")
 		const copyButton = buttons.find((btn) => btn.querySelector("svg.lucide-copy"))
