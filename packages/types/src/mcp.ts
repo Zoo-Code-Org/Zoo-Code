@@ -1,5 +1,12 @@
 import { z } from "zod"
 
+/** Canonical generated names, including prefixes cut off at the provider's 64-character limit. */
+export function isCanonicalMcpToolName(name: string): boolean {
+	if (name.length > 64 || !/^mcp--[A-Za-z_][\w-]*$/.test(name)) return false
+	// Check the separator separately so two overlapping repetitions cannot backtrack.
+	return name.length === 64 || /--[A-Za-z_]/.test(name.slice(6))
+}
+
 /**
  * Maximum number of MCP tools that can be enabled before showing a warning.
  * LLMs tend to perform poorly when given too many tools to choose from.
