@@ -186,4 +186,42 @@ describe("stepGrouping", () => {
 
 		expect(result.filter(isTodoChecklistItem)).toHaveLength(2)
 	})
+
+	it("keeps one stable checklist identity per user turn while todos change", () => {
+		const turnStart = msg({ ts: 1000, say: "task", text: "Go" })
+		const todoAsk = (ts: number, status: string) =>
+			msg({
+				ts,
+				type: "ask",
+				ask: "tool",
+				isAnswered: true,
+				text: JSON.stringify({
+					tool: "updateTodoList",
+					todos: [{ id: "1", content: "Step", status }],
+				}),
+			})
+
+		// First update, then the same turn continues and the agent replaces the list.
+		const first = groupChatSteps([turnStart, todoAsk(2000, "in_progress")], {
+			isStreaming: true,
+			hasPendingApproval: false,
+		})
+		const second = groupChatSteps(
+			[
+				turnStart,
+				todoAsk(2000, "in_progress"),
+				msg({ ts: 3000, say: "reasoning", text: "Next" }),
+				todoAsk(4000, "completed"),
+			],
+			{ isStreaming: true, hasPendingApproval: false },
+		)
+
+		const firstKey = first.find(isTodoChecklistItem)?.key
+		const secondKey = second.find(isTodoChecklistItem)?.key
+
+		expect(firstKey).toBe("todo-turn-1000")
+		// Same turn, updated todos -> same identity, so the row is not remounted.
+		expect(secondKey).toBe(firstKey)
+		expect(second.find(isTodoChecklistItem)?.ts).toBe(4000)
+	})
 })

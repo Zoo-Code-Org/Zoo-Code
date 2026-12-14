@@ -14,6 +14,12 @@ export interface TodoChecklistItem {
 	kind: "todo_checklist"
 	ts: number
 	todos: TodoItem[]
+	/**
+	 * Identity of the checklist's placement in the timeline: the user turn it belongs to.
+	 * A turn only ever shows one checklist, so this stays stable while later `updateTodoList`
+	 * messages replace the todos in place. Without it the row re-keys on every update.
+	 */
+	key: string
 }
 
 export type ChatDisplayItem = ClineMessage | StepGroupItem | TodoChecklistItem
@@ -184,9 +190,13 @@ export function groupChatSteps(
 	let buffer: ClineMessage[] = []
 
 	// Keep only the latest resolved todo update in each user turn so intermediate updates
-	// update the checklist in place instead of cluttering the timeline.
+	// update the checklist in place instead of cluttering the timeline. The turn's anchor
+	// ts doubles as the checklist identity: it barely moves while the todos change, so the
+	// row is not unmounted and remounted (losing expanded state) on every update.
 	const keepTodoIndices = new Set<number>()
+	const checklistKeys = new Map<number, string>()
 	let latestTodoInTurn: number | null = null
+	let turnAnchorTs = messages[0]?.ts ?? 0
 	let hasPendingTodoAsk = false
 
 	for (let i = 0; i < messages.length; i++) {
@@ -195,8 +205,10 @@ export function groupChatSteps(
 		if (isUserTurnStart(msg)) {
 			if (latestTodoInTurn !== null) {
 				keepTodoIndices.add(latestTodoInTurn)
+				checklistKeys.set(latestTodoInTurn, `todo-turn-${turnAnchorTs}`)
 				latestTodoInTurn = null
 			}
+			turnAnchorTs = msg.ts
 			continue
 		}
 		if (getToolPayload(msg)?.tool === "updateTodoList") {
@@ -209,6 +221,7 @@ export function groupChatSteps(
 	}
 	if (latestTodoInTurn !== null) {
 		keepTodoIndices.add(latestTodoInTurn)
+		checklistKeys.set(latestTodoInTurn, `todo-turn-${turnAnchorTs}`)
 	}
 
 	const flushBuffer = (isEndOfList: boolean) => {
@@ -253,6 +266,7 @@ export function groupChatSteps(
 						kind: "todo_checklist",
 						ts: msg.ts,
 						todos,
+						key: checklistKeys.get(i) ?? `todo-turn-${turnAnchorTs}`,
 					})
 				}
 			}
@@ -275,6 +289,7 @@ export function groupChatSteps(
 			kind: "todo_checklist",
 			ts: (messages[0]?.ts ?? 0) + 1,
 			todos: options.latestTodos,
+			key: `todo-seed-${messages[0]?.ts ?? 0}`,
 		})
 	}
 
