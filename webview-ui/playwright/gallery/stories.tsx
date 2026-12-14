@@ -90,6 +90,9 @@ export const stories: Record<string, Story> = {
 			apiProvider: providerIdentifiers.cloudwise,
 			cloudWiseModelId: "glm-5.3",
 		}
+		// RouterModels is a full record over every dynamic provider and the story
+		// only carries the CloudWise slice; the provider reads its own key, and
+		// CloudWise.spec.tsx builds the same partial value the same way.
 		const routerModels = {
 			[providerIdentifiers.cloudwise]: {
 				"glm-5.3": { maxTokens: 131072, contextWindow: 1048576, supportsPromptCache: true },
@@ -100,7 +103,10 @@ export const stories: Record<string, Story> = {
 			},
 		}
 		return (
-			<AppProviders initialState={{ apiConfiguration, routerModels }}>
+			<AppProviders initialState={{
+					apiConfiguration,
+					routerModels: routerModels as unknown as import("@roo-code/types").RouterModels,
+				}}>
 				<div
 					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
 					data-testid="cloudwise-settings-story">
