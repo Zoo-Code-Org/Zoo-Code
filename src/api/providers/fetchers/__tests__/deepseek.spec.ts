@@ -51,7 +51,7 @@ describe("getDeepSeekModels", () => {
 		globalThis.fetch = vi.fn().mockResolvedValue({
 			ok: true,
 			json: vi.fn().mockResolvedValue({
-				data: [{ id: "deepseek-v4-flash" }, { id: "deepseek-v4-pro" }],
+				data: [{ id: "deepseek-v4-flash" }, { id: "deepseek-v4-pro" }, { id: "deepseek-custom-x" }],
 			}),
 		}) as unknown as typeof fetch
 
@@ -61,12 +61,17 @@ describe("getDeepSeekModels", () => {
 		// validation, so it must carry every static ID or validation
 		// rejects a picker-visible model (issue 1876). IDs the mock
 		// returns keep their fetched specs; omitted IDs keep the seeded
-		// static specs, so assert exact equality only for those.
-		for (const modelId of Object.keys(deepSeekModels)) {
-			expect(models[modelId]).toBeDefined()
-		}
+		// static specs, so assert exact equality only for those. The
+		// unknown fetched ID proves the fetched-entry loop still runs:
+		// removing it would drop unknown models from the catalog.
+		expect(Object.keys(models).sort()).toEqual([...Object.keys(deepSeekModels), "deepseek-custom-x"].sort())
 		expect(models["deepseek-flash"]).toEqual(deepSeekModels["deepseek-flash"])
 		expect(models["deepseek-v4-flash-vision-exp"]).toEqual(deepSeekModels["deepseek-v4-flash-vision-exp"])
+		expect(models["deepseek-custom-x"]).toMatchObject({
+			contextWindow: 128_000,
+			supportsImages: false,
+			description: "DeepSeek model: deepseek-custom-x",
+		})
 	})
 
 	it("throws for 404 responses when fallback flag is not enabled", async () => {

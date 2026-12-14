@@ -26,11 +26,14 @@
    one more model, but not deepseek-flash. Validation rejects the pick.
 
    Model: a stateless reader model. Init picks one catalog state per
-   reader. FetchedIds models the /models response ids. PickedIds models
-   the ids getStaticModelsForProvider returns. ValidatedIds models the
-   ids validation accepts. AlignmentMode selects the fix mechanism:
-   "fetched-only" reproduces the pre-fix code; "union" models the fix.
-   The /models parser and the settings store stay oracles.
+   reader. ApiIds models the /models response ids. PickedIds models the
+   ids getStaticModelsForProvider returns. ValidatedIds models the ids
+   validation accepts. CatalogMode selects whether the fetcher seeds the
+   static map ("union") or serves fetched ids only ("fetched-only").
+   ValidatorMode selects whether validation accepts static ids before the
+   catalog check ("static-first") or checks the catalog first
+   ("catalog-first"). The base cfg sets both to the fixed values. The
+   /models parser and the settings store stay oracles.
 
    Invariants (each is the opposite of one failure):
    PickedModelsAreValid -- F1: every picker model passes validation.
@@ -40,8 +43,15 @@
    UnknownModelRejected -- F2 opposite: a model in neither catalog is
    still rejected when the router catalog holds more than one model.
 
-   Sabotage: FetchedOnly sets AlignmentMode = "fetched-only" and must fail
-   PickedModelsAreValid only.
+   Sabotage: FetchedOnly sets CatalogMode = "fetched-only" and
+   ValidatorMode = "catalog-first" (the pre-fix code) and must fail
+   PickedModelsAreValid. The base cfg sets both modes to the fixed
+   values. The two modes keep the fetcher merge and the validator guard
+   independently modeled: either mode alone also passes validation in
+   this model, so each fix on its own repairs the defect.
+
+   Cost (2026-12-14): about 20 minutes to prepare the spec and cfgs;
+   each TLC run finishes in under a second (64 distinct states).
 
    Results (2026-12-14, TLC 1.7.4): base cfg passes with 64 distinct
    states. FetchedOnly fails PickedModelsAreValid with the picker holding
@@ -50,40 +60,51 @@
    pre-fix validation test fails with modelAvailability; both pass after
    the fix. Null result: no other dynamic provider merges a static picker
    map (Friendli prefers the fetched catalog on both readers).
-   Ratchet: 0 covered, 0 added, 0 gap (initial version).
+   Ratchet round 1 (PR #2981): 0 covered, 2 added, 0 gap.
+   added -- independent validator guard model (thread on ValidationIds):
+   CatalogMode and ValidatorMode. The base cfg enables both fixes;
+   FetchedOnly disables both.
+   added -- spec cost record (thread on the Results block).
 *)
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS ApiIds
-CONSTANT  AlignmentMode
+CONSTANT  CatalogMode
+CONSTANT  ValidatorMode
 
 VARIABLES apiIds, pickedIds, validatedIds
 vars == <<apiIds, pickedIds, validatedIds>>
 
 StaticIds == {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-vision-exp"}
 
-(* fetched-only: the pre-fix readers. union: the fix merges statics. *)
-EffectiveIds == IF AlignmentMode = "union" THEN apiIds \cup StaticIds ELSE apiIds
+(* fetched-only: the pre-fix fetcher. union: the fix seeds the static map. *)
+CatalogIds == IF CatalogMode = "union" THEN apiIds \cup StaticIds ELSE apiIds
 
 PickedModelsAreValid == StaticIds \subseteq validatedIds
 SingleModelCatalogSkipsCheck ==
-    \A m \in StaticIds : Cardinality(EffectiveIds) > 1 \/ m \in validatedIds
-UnknownModelRejected == "typo-model" \notin validatedIds \/ Cardinality(EffectiveIds) <= 1
+    \A m \in StaticIds : Cardinality(CatalogIds) > 1 \/ m \in validatedIds
+UnknownModelRejected == "typo-model" \notin validatedIds \/ Cardinality(CatalogIds) <= 1
 
 TypeOK ==
     /\ apiIds \subseteq ApiIds
     /\ pickedIds = StaticIds
     /\ validatedIds \subseteq ApiIds \cup StaticIds \cup {"typo-model"}
 
-ValidationIds(catalog) ==
+CatalogAccepted(catalog) ==
     IF Cardinality(catalog) > 1
     THEN catalog
     ELSE ApiIds \cup StaticIds \cup {"typo-model"}
 
+(* static-first: the fix accepts static ids before the catalog check. *)
+ValidationIds(catalog) ==
+    IF ValidatorMode = "static-first"
+    THEN CatalogAccepted(catalog) \cup StaticIds
+    ELSE CatalogAccepted(catalog)
+
 Init ==
     /\ apiIds \in SUBSET ApiIds
     /\ pickedIds = StaticIds
-    /\ validatedIds = ValidationIds(EffectiveIds)
+    /\ validatedIds = ValidationIds(CatalogIds)
 
 Next == UNCHANGED vars
 Spec == Init /\ [][Next]_vars
