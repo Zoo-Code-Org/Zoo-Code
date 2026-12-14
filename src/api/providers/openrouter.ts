@@ -333,7 +333,12 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// `anthropic/claude-opus-4.8`) are cacheable without a code change
 		// (#2502).
 		if (model.info.supportsPromptCache === true || OPEN_ROUTER_PROMPT_CACHING_MODELS.has(modelId)) {
-			if (modelId.startsWith("google")) {
+			// OpenRouter aliases can be prefixed with `~` (e.g.
+			// `~google/gemini-*-latest`), so the provider prefix must be read
+			// after stripping it, or these ids would fall through to the
+			// Anthropic breaker.
+			const bareModelId = modelId.replace(/^~/, "")
+			if (bareModelId.startsWith("google")) {
 				// Gemini markers keep their default TTL: ADR-0006 scopes the knob to
 				// Anthropic-shaped markers only, and Gemini has no 1h class.
 				addGeminiCacheBreakpoints(systemPrompt, openAiMessages)

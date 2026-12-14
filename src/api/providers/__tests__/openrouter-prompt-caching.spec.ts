@@ -336,28 +336,61 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 			],
 		})
 
-		const messages = body.messages as Array<Record<string, unknown>>
+		const messages = body.messages
 		// Assert the complete ordered message array: folded first user,
 		// assistant "answer", and user "latest" — no conversation history is
-		// dropped and no cached system message is injected.
-		expect(messages.length).toBe(3)
-
-		// 1. Folded first user message (contains system prompt + "first")
-		const foldedFirstUser = messages[0]
-		expect(foldedFirstUser.role).toBe("user")
-		expect(foldedFirstUser.content).toBe("system prompt\nfirst")
-		const serialized = JSON.stringify(messages)
-		expect(serialized.match(/system prompt/g)).toHaveLength(1)
-		expect(serialized).not.toContain("cache_control")
-
-		// 2. Assistant message
-		const assistantMsg = messages[1]
-		expect(assistantMsg.role).toBe("assistant")
-		expect(JSON.stringify(assistantMsg)).toContain("answer")
-
-		// 3. Latest user message
-		const latestUser = messages[2]
-		expect(latestUser.role).toBe("user")
-		expect(JSON.stringify(latestUser)).toContain("latest")
+		// dropped, duplicated, reordered, and no cached system message is
+		// injected. Exact equality (not substring checks) so duplicated
+		// content such as "latest\nlatest" cannot pass.
+		expect(messages).toEqual([
+			{ role: "user", content: "system prompt\nfirst" },
+			{ role: "assistant", content: "answer" },
+			{ role: "user", content: "latest" },
+		])
+		expect(JSON.stringify(messages)).not.toContain("cache_control")
 	})
+
+	it.each(["google/gemini-2.5-flash", "~google/gemini-2.5-flash"])(
+		"adds Gemini cache breakpoints for a non-allowlisted google id: %s",
+		async (modelId) => {
+			// Google ids that are not on the static allowlist must still get the
+			// Gemini markers when the catalog record reports supportsPromptCache.
+			// The `~` alias prefix must be stripped before the provider check, or
+			// the id would fall through to the Anthropic breaker.
+			const { body } = await replay(modelId, {
+				models: {
+					[modelId]: {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						supportsPromptCache: true,
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
+				},
+				messages: [
+					{ role: "user", content: "first" },
+					{ role: "assistant", content: "answer" },
+					{ role: "user", content: "latest" },
+				],
+			})
+
+			const messages = body.messages
+			// Assert the complete ordered array: system prompt with a Gemini
+			// cache_control marker, then the conversation. The Gemini breaker
+			// normalizes user text into parts and marks every 10th user message
+			// (none here: only two user turns), but it must not attach the
+			// Anthropic-shape markers to non-first user messages, and the
+			// conversation must survive in order with no duplication.
+			expect(messages).toEqual([
+				{
+					role: "system",
+					content: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
+				},
+				{ role: "user", content: [{ type: "text", text: "first" }] },
+				{ role: "assistant", content: "answer" },
+				{ role: "user", content: [{ type: "text", text: "latest" }] },
+			])
+		},
+	)
 })
