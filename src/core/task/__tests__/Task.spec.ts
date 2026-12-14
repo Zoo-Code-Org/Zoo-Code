@@ -698,6 +698,98 @@ describe("Cline", () => {
 				}
 			},
 		)
+		it.each([true, false])("does not complete prose followed by a tool call (valid=%s)", async (valid) => {
+			const task = await createTaskWithManualRetries()
+			task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+			const ask = vi.spyOn(task, "ask")
+			const completion = vi.fn()
+			task.on(RooCodeEventName.TaskCompleted, completion)
+			const read = vi.spyOn(readFileTool, "handle").mockImplementation(async (_task, block, callbacks) => {
+				if (!block.partial) callbacks.pushToolResult("read result")
+			})
+			let nextTurn: ApiMessage | undefined
+			const requests = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(() => {
+					getTaskTestAccess(task).requestPolicySnapshot = {
+						disabledTools: [],
+						customModes: [],
+						modelInfo: stubModelInfo,
+					}
+					return stream([
+						{ type: "text", text: "I?ll check the file." },
+						{
+							type: "tool_call",
+							id: "read",
+							name: "read_file",
+							arguments: valid ? '{"path":"README.md"}' : "not JSON",
+						},
+					])
+				})
+				.mockImplementationOnce(() => {
+					nextTurn = task.apiConversationHistory.at(-1)
+					task.requestAbort(false)
+					return stream([])
+				})
+
+			const { default: realPWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
+			await vi.mocked(pWaitFor).withImplementation(
+				(condition) => realPWaitFor(condition, { interval: 1, timeout: 1_000 }),
+				() => task.recursivelyMakeClineRequests([{ type: "text", text: "Read the file." }]),
+			)
+
+			expect(requests).toHaveBeenCalledTimes(2)
+			expect(ask.mock.calls.filter(([type]) => type === "completion_result")).toEqual([])
+			expect(completion).not.toHaveBeenCalled()
+			if (valid) {
+				expect(nextTurn?.content).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({ type: "tool_result", tool_use_id: "read", content: "read result" }),
+					]),
+				)
+			} else {
+				expect(read.mock.calls.filter(([owner]) => owner === task)).toEqual([])
+				expect(nextTurn?.content).toEqual(
+					expect.arrayContaining([{ type: "text", text: formatResponse.noToolsUsed(false) }]),
+				)
+			}
+		})
+
+		it("reports a failed plain-answer completion prompt and continues without emitting completion", async () => {
+			const task = await createTaskWithManualRetries()
+			task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)
+			task["saveClineMessages"] = vi.fn().mockResolvedValue(true)
+			const completed = vi.fn()
+			task.on(RooCodeEventName.TaskCompleted, completed)
+			const ask = vi.spyOn(task, "ask").mockRejectedValueOnce(new Error("completion dialog failed"))
+			let nextTurn: ApiMessage | undefined
+			const requests = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(() => stream([{ type: "text", text: "Here is my answer." }]))
+				.mockImplementationOnce(() => {
+					nextTurn = task.apiConversationHistory.at(-1)
+					task.requestAbort(false)
+					return stream([])
+				})
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "Question" }])
+
+			expect(ask).toHaveBeenCalledExactlyOnceWith("completion_result", "", false)
+			expect(requests).toHaveBeenCalledTimes(2)
+			expect(completed).not.toHaveBeenCalled()
+			expect(task.clineMessages).toContainEqual(
+				expect.objectContaining({
+					say: "error",
+					text: "Error inspecting site: completion dialog failed",
+				}),
+			)
+			expect(nextTurn?.content).toEqual(
+				expect.arrayContaining([
+					{ type: "text", text: "Error inspecting site: completion dialog failed. Please retry." },
+				]),
+			)
+		})
+
 		it("continues with the guard error after rejecting a plain response", async () => {
 			const task = await createTaskWithManualRetries()
 			task["saveApiConversationHistory"] = vi.fn().mockResolvedValue(true)

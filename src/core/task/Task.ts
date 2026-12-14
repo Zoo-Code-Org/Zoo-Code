@@ -4297,6 +4297,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					requestModelInfo: streamModelInfo,
 				})
 				let assistantMessage = ""
+				let receivedToolCall = false
 				let reasoningMessage = ""
 				const pendingGroundingSources: GroundingSource[] = []
 				this.isStreaming = true
@@ -4354,6 +4355,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 								break
 							case "tool_call_partial": {
+								receivedToolCall = true
 								// Process raw tool call chunk through NativeToolCallParser
 								// which handles tracking, buffering, and emits events
 								const events = NativeToolCallParser.processRawChunk(
@@ -4495,6 +4497,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							}
 
 							case "tool_call": {
+								receivedToolCall = true
 								// Legacy: Handle complete tool calls (for backward compatibility)
 								// Convert native tool call to ToolUse format
 								const toolUse = NativeToolCallParser.parseToolCall({
@@ -5277,7 +5280,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						(block) => block.type === "tool_use" || block.type === "mcp_tool_use",
 					)
 
-					if (!didToolUse && assistantMessage.trim() && !this.parentTaskId) {
+					if (!didToolUse && !receivedToolCall && assistantMessage.trim() && !this.parentTaskId) {
 						await this.completePlainTextResponse(assistantMessage.trim())
 						if (this.userMessageContent.length === 0) return true
 						stack.push({ userContent: [...this.userMessageContent], includeFileDetails: false })

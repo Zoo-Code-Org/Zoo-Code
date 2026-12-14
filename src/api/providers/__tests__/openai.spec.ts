@@ -446,6 +446,35 @@ describe("OpenAiHandler", () => {
 			expect(usageChunk?.outputTokens).toBe(5)
 		})
 
+		it.each([true, false])("reports Chat Completions output exhaustion (streaming=%s)", async (streaming) => {
+			const handler = new OpenAiHandler({ ...mockOptions, openAiStreamingEnabled: streaming })
+			if (streaming) {
+				mockCreate.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{ choices: [{ delta: { content: "Partial response" }, finish_reason: null }] },
+						{ choices: [{ delta: {}, finish_reason: "length" }] },
+					]),
+				)
+			} else {
+				mockCreate.mockResolvedValueOnce({
+					choices: [{ message: { content: "Partial response" }, finish_reason: "length" }],
+				})
+			}
+			await expect(collectStream(handler.createMessage("system", []))).rejects.toMatchObject({
+				name: "OutputTokenLimitError",
+			})
+		})
+
+		it("preserves the output limit error from a single-prompt completion", async () => {
+			const handler = new OpenAiHandler(mockOptions)
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "Partial response" }, finish_reason: "length" }],
+			})
+			await expect(handler.completePrompt("Summarize this.")).rejects.toMatchObject({
+				name: "OutputTokenLimitError",
+			})
+		})
+
 		it("should handle tool calls in non-streaming mode", async () => {
 			mockCreate.mockResolvedValueOnce({
 				choices: [
@@ -1843,7 +1872,7 @@ describe("OpenAiHandler", () => {
 			expect(toolCallEndChunks).toHaveLength(1)
 		})
 
-		it("should yield tool calls for O3 model even when finish_reason is not set (fallback behavior)", async () => {
+		it("does not finalize buffered O3 tools when the provider exhausts the output budget", async () => {
 			const o3Handler = new OpenAiHandler(o3Options)
 
 			mockCreate.mockImplementation(async (_options) =>
@@ -1876,18 +1905,17 @@ describe("OpenAiHandler", () => {
 			)
 
 			const stream = o3Handler.createMessage("system", [])
-			const chunks = await collectStream(stream)
-
-			// Provider now yields tool_call_partial chunks, NativeToolCallParser handles reassembly
-			const toolCallPartialChunks = chunks.filter((chunk) => chunk.type === "tool_call_partial")
-			expect(toolCallPartialChunks).toHaveLength(1)
-			expect(toolCallPartialChunks[0]).toEqual({
-				type: "tool_call_partial",
-				index: 0,
-				id: "call_o3_fallback",
-				name: "o3_fallback_tool",
-				arguments: '{"o3":"test"}',
+			expect(await stream.next()).toEqual({
+				done: false,
+				value: {
+					type: "tool_call_partial",
+					index: 0,
+					id: "call_o3_fallback",
+					name: "o3_fallback_tool",
+					arguments: '{"o3":"test"}',
+				},
 			})
+			await expect(stream.next()).rejects.toMatchObject({ name: "OutputTokenLimitError" })
 		})
 
 		it("should handle O3 model with streaming and exclude max_tokens when includeMaxTokens is false", async () => {

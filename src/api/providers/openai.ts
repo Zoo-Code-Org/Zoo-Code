@@ -287,6 +287,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			for await (const chunk of stream) {
 				const delta = chunk.choices?.[0]?.delta ?? {}
 				const finishReason = chunk.choices?.[0]?.finish_reason
+				if (finishReason === "length") throw new OutputTokenLimitError()
 				signatureReader.update(delta.tool_calls)
 
 				const reasoningText = extractReasoningFromDelta(delta)
@@ -344,7 +345,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				throw handleOpenAIError(error, this.providerName)
 			}
 
-			const message = response.choices?.[0]?.message
+			const choice = response.choices?.[0]
+			if (choice?.finish_reason === "length") throw new OutputTokenLimitError()
+			const message = choice?.message
 			signatureReader.update(message?.tool_calls)
 
 			if (message?.tool_calls) {
@@ -580,7 +583,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				throw handleOpenAIError(error, this.providerName)
 			}
 
-			return response.choices?.[0]?.message.content || ""
+			const choice = response.choices?.[0]
+			if (choice?.finish_reason === "length") throw new OutputTokenLimitError()
+			return choice?.message.content || ""
 		} catch (error) {
 			if (error instanceof OutputTokenLimitError) throw error
 			if (isRequestAborted(error, options?.abortSignal)) throw createAbortError(this.providerName)
@@ -684,7 +689,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				throw handleOpenAIError(error, this.providerName)
 			}
 
-			const message = response.choices?.[0]?.message
+			const choice = response.choices?.[0]
+			if (choice?.finish_reason === "length") throw new OutputTokenLimitError()
+			const message = choice?.message
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
@@ -712,6 +719,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		for await (const chunk of stream) {
 			const delta = chunk.choices?.[0]?.delta
 			const finishReason = chunk.choices?.[0]?.finish_reason
+			if (finishReason === "length") throw new OutputTokenLimitError()
 
 			if (delta) {
 				if (delta.content) {
