@@ -622,8 +622,6 @@
 		"modes": "Modes"
 	},
 	"todo": {
-		"partial": "{{completed}} of {{total}} to-dos done",
-		"complete": "{{total}} to-dos done",
 		"updated": "Updated the to-do list",
 		"listUpdated": "Todo List Updated",
 		"userEdit": "User Edit",

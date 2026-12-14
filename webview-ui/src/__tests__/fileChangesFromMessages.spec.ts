@@ -349,18 +349,6 @@ describe("fileChangesFromMessages", () => {
 			expect(paths).toEqual(["new.ts"])
 		})
 
-		it("aggregates every turn with allTurns", () => {
-			const messages = [
-				turn("task", "First"),
-				editMessage("old.ts"),
-				turn("user_feedback", "Next"),
-				editMessage("new.ts"),
-			]
-
-			const paths = fileChangesFromMessages(messages, { allTurns: true }).map((entry) => entry.path)
-			expect(paths).toEqual(["old.ts", "new.ts"])
-		})
-
 		it("treats an answered followup as a turn boundary", () => {
 			const messages = [
 				turn("task", "First"),

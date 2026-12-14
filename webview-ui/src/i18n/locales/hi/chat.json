@@ -548,8 +548,6 @@
 		"didRun": "Zoo ने एक स्लैश कमांड चलाया"
 	},
 	"todo": {
-		"partial": "{{total}} में से {{completed}} टू-डू हो गए",
-		"complete": "{{total}} टू-डू हो गए",
 		"updated": "टू-डू सूची अपडेट की गई",
 		"listUpdated": "टू-डू सूची अपडेट की गई",
 		"userEdit": "उपयोगकर्ता का संपादन",

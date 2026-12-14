@@ -553,8 +553,6 @@
 		"didRun": "Zoo ha eseguito un comando slash"
 	},
 	"todo": {
-		"partial": "{{completed}} di {{total}} cose da fare completate",
-		"complete": "{{total}} cose da fare completate",
 		"updated": "Aggiornata la lista delle cose da fare",
 		"listUpdated": "Lista delle attività aggiornata",
 		"userEdit": "Modifica dell'utente",

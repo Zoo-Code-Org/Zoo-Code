@@ -553,8 +553,6 @@
 		"modes": "Modes"
 	},
 	"todo": {
-		"partial": "{{completed}} de {{total}} tasques pendents fetes",
-		"complete": "{{total}} tasques pendents fetes",
 		"updated": "S'ha actualitzat la llista de tasques pendents",
 		"listUpdated": "Llista de tasques actualitzada",
 		"userEdit": "Edició de l'usuari",

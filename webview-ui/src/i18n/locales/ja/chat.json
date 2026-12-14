@@ -543,8 +543,6 @@
 		"didRun": "Zooはスラッシュコマンドを実行しました"
 	},
 	"todo": {
-		"partial": "{{total}}件中{{completed}}件のTo-Doが完了",
-		"complete": "{{total}}件のTo-Doが完了",
 		"updated": "To-Doリストを更新しました",
 		"listUpdated": "ToDo リストを更新しました",
 		"userEdit": "ユーザーによる編集",

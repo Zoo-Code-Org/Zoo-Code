@@ -534,8 +534,6 @@
 		"modes": "模式"
 	},
 	"todo": {
-		"partial": "已完成 {{completed}}／{{total}} 個待辦事項",
-		"complete": "已完成 {{total}} 個待辦事項",
 		"updated": "已更新待辦事項清單",
 		"listUpdated": "待辦清單已更新",
 		"userEdit": "使用者編輯",

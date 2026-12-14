@@ -548,8 +548,6 @@
 		"didRun": "Zoo heeft een slash commando uitgevoerd"
 	},
 	"todo": {
-		"partial": "{{completed}} van {{total}} to-do's voltooid",
-		"complete": "{{total}} to-do's voltooid",
 		"updated": "De to-do-lijst is bijgewerkt",
 		"listUpdated": "Takenlijst bijgewerkt",
 		"userEdit": "Gebruikersbewerking",

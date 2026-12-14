@@ -548,8 +548,6 @@
 		"didRun": "Zoo hat einen Slash-Befehl ausgeführt"
 	},
 	"todo": {
-		"partial": "{{completed}} von {{total}} To-Dos erledigt",
-		"complete": "{{total}} To-Dos erledigt",
 		"updated": "Die To-Do-Liste wurde aktualisiert",
 		"listUpdated": "To-do-Liste aktualisiert",
 		"userEdit": "Benutzeränderung",

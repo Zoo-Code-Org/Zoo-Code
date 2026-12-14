@@ -544,8 +544,6 @@
 		"didRun": "Zoo đã chạy lệnh slash"
 	},
 	"todo": {
-		"partial": "{{completed}} trong tổng số {{total}} công việc đã hoàn thành",
-		"complete": "{{total}} công việc đã hoàn thành",
 		"updated": "Đã cập nhật danh sách công việc",
 		"listUpdated": "Đã cập nhật danh sách việc cần làm",
 		"userEdit": "Chỉnh sửa của người dùng",

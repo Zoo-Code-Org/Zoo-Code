@@ -44,7 +44,6 @@ export interface TaskHeaderProps {
 	contextTokens: number
 	buttonsDisabled: boolean
 	handleCondenseContext: (taskId: string) => void
-	todos?: any[]
 }
 
 const TaskHeader = ({
@@ -61,7 +60,6 @@ const TaskHeader = ({
 	contextTokens,
 	buttonsDisabled,
 	handleCondenseContext,
-	todos: _todos,
 }: TaskHeaderProps) => {
 	const { t } = useAppTranslation()
 	const { apiConfiguration, currentTaskItem, timeFormat, dateFormat } = useExtensionState()

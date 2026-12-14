@@ -28,14 +28,11 @@ export interface FileChangeEntry {
  * message or at any user feedback, and ends before the next one. Pass `allTurns: true`
  * to aggregate the whole task.
  */
-export function fileChangesFromMessages(
-	messages: ClineMessage[] | undefined,
-	options: { allTurns?: boolean } = {},
-): FileChangeEntry[] {
+export function fileChangesFromMessages(messages: ClineMessage[] | undefined): FileChangeEntry[] {
 	if (!messages?.length) return []
 
 	// The last user turn boundary: everything after it belongs to the agent's current run.
-	if (!options.allTurns) {
+	{
 		let turnStart = 0
 		for (let i = 0; i < messages.length; i++) {
 			const msg = messages[i]

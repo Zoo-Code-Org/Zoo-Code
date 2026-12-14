@@ -544,8 +544,6 @@
 		"didRun": "Zoo 运行了斜杠命令"
 	},
 	"todo": {
-		"partial": "已完成 {{completed}} / {{total}} 个待办事项",
-		"complete": "已完成 {{total}} 个待办事项",
 		"updated": "已更新待办事项列表",
 		"listUpdated": "待办列表已更新",
 		"userEdit": "用户编辑",

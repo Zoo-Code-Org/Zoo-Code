@@ -549,8 +549,6 @@
 		"didRun": "Zoo telah menjalankan perintah slash"
 	},
 	"todo": {
-		"partial": "{{completed}} dari {{total}} to-do selesai",
-		"complete": "{{total}} to-do selesai",
 		"updated": "Memperbarui daftar to-do",
 		"listUpdated": "Daftar tugas diperbarui",
 		"userEdit": "Suntingan pengguna",
