@@ -21,6 +21,7 @@ vi.mock("../../../../services/roo-config", () => ({
 		return Promise.resolve([cwd])
 	}),
 	getGlobalRooDirectory: vi.fn().mockReturnValue("/mock/home/.roo"),
+	getGlobalHomeDirectory: vi.fn().mockReturnValue("/mock/home"),
 }))
 
 // Mock path.resolve and path.join to be predictable in tests

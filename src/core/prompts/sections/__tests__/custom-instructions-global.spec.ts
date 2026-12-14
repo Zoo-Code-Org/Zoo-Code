@@ -11,6 +11,7 @@ const {
 	mockGetAllRooDirectoriesForCwd,
 	mockGetAgentsDirectoriesForCwd,
 	mockGetGlobalRooDirectory,
+	mockGetGlobalHomeDirectory,
 } = vi.hoisted(() => ({
 	mockHomedir: vi.fn(),
 	mockStat: vi.fn(),
@@ -21,6 +22,7 @@ const {
 	mockGetAllRooDirectoriesForCwd: vi.fn(),
 	mockGetAgentsDirectoriesForCwd: vi.fn(),
 	mockGetGlobalRooDirectory: vi.fn(),
+	mockGetGlobalHomeDirectory: vi.fn(),
 }))
 
 // Mock os module
@@ -47,6 +49,7 @@ vi.mock("../../../../services/roo-config", () => ({
 	getAllRooDirectoriesForCwd: mockGetAllRooDirectoriesForCwd,
 	getAgentsDirectoriesForCwd: mockGetAgentsDirectoriesForCwd,
 	getGlobalRooDirectory: mockGetGlobalRooDirectory,
+	getGlobalHomeDirectory: mockGetGlobalHomeDirectory,
 }))
 
 import { loadRuleFiles, addCustomInstructions } from "../custom-instructions"
@@ -66,6 +69,7 @@ describe("custom-instructions global .roo support", () => {
 		// getAgentsDirectoriesForCwd returns parent directories (without .roo)
 		mockGetAgentsDirectoriesForCwd.mockResolvedValue([mockCwd])
 		mockGetGlobalRooDirectory.mockReturnValue(globalRooDir)
+		mockGetGlobalHomeDirectory.mockReturnValue(mockHomeDir)
 		// Default lstat to reject (file not found)
 		mockLstat.mockRejectedValue(new Error("ENOENT"))
 	})

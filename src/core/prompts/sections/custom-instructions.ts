@@ -1,8 +1,11 @@
 import fs from "fs/promises"
+import { realpathSync } from "fs"
 import path from "path"
 import { Dirent } from "fs"
 
 import { isLanguage } from "@roo-code/types"
+
+import { arePathsEqual } from "../../../utils/path"
 
 import type { SystemPromptSettings } from "../types"
 
@@ -11,6 +14,7 @@ import {
 	getRooDirectoriesForCwd,
 	getAllRooDirectoriesForCwd,
 	getAgentsDirectoriesForCwd,
+	getGlobalHomeDirectory,
 } from "../../../services/roo-config"
 
 export interface InstructionReadFailure {
@@ -32,6 +36,16 @@ function collectInstructionFailure(
 	const code = typeof errorCode === "string" ? errorCode : "UNKNOWN"
 	if (!ABSENT_SOURCE_CODES.includes(code)) {
 		failures?.push({ sourcePath, code })
+	}
+}
+
+// Resolve a path for the home-directory compare. A symlinked or redirected
+// home must still match the workspace that is the home directory.
+function resolveForCompare(dirPath: string): string {
+	try {
+		return realpathSync.native(dirPath)
+	} catch {
+		return path.resolve(dirPath)
 	}
 }
 
@@ -385,7 +399,10 @@ async function loadAgentRulesFileFromDirectory(
 }
 
 /**
- * Load all AGENTS.md files from project root and optionally subdirectories with .roo folders
+ * Load all AGENTS.md files from the home directory first, then the project
+ * root and optionally subdirectories with .roo folders.
+ * The home directory holds the global agent rules. A workspace that is the
+ * home directory loads each file once.
  * Returns combined content with clear path headers for each file
  *
  * @param cwd - Current working directory (project root)
@@ -398,6 +415,17 @@ async function loadAllAgentRulesFiles(
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
 	const agentRules: string[] = []
+	const homeDirectory = getGlobalHomeDirectory()
+	const isHomeProject = arePathsEqual(resolveForCompare(cwd), resolveForCompare(homeDirectory))
+
+	// Load the global agent rules from the home directory first. Skip the
+	// second load when the workspace is the home directory itself.
+	if (!isHomeProject) {
+		const globalContent = await loadAgentRulesFileFromDirectory(homeDirectory, true, cwd, failures)
+		if (globalContent && globalContent.trim()) {
+			agentRules.push(globalContent.trim())
+		}
+	}
 
 	// When subfolder rules are disabled, only load from root
 	if (!enableSubfolderRules) {
