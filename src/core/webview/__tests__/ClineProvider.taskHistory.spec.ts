@@ -1319,5 +1319,52 @@ describe("ClineProvider Task History Synchronization", () => {
 				}
 			},
 		)
+
+		it("deletes a cyclic child graph once and terminates (LIFE-GAP-041)", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "cycle-a", task: "A", childIds: ["cycle-b"] }), {
+				broadcast: false,
+			})
+			await provider.updateTaskHistory(
+				createHistoryItem({ id: "cycle-b", task: "B", parentTaskId: "cycle-a", childIds: ["cycle-a"] }),
+				{ broadcast: false },
+			)
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await provider.deleteTaskWithId("cycle-a")
+
+			expect(removeHistory).toHaveBeenCalledOnce()
+			expect(removeHistory.mock.calls[0][0]).toEqual(["cycle-a", "cycle-b"])
+		})
+
+		it("deletes a self-referencing child graph once and terminates (LIFE-GAP-041)", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "self-a", task: "A", childIds: ["self-a"] }), {
+				broadcast: false,
+			})
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await provider.deleteTaskWithId("self-a")
+
+			expect(removeHistory).toHaveBeenCalledOnce()
+			expect(removeHistory.mock.calls[0][0]).toEqual(["self-a"])
+		})
+
+		it("deletes a duplicate child graph once and terminates (LIFE-GAP-041)", async () => {
+			await provider.updateTaskHistory(
+				createHistoryItem({ id: "dup-a", task: "A", childIds: ["dup-b", "dup-b"] }),
+				{ broadcast: false },
+			)
+			await provider.updateTaskHistory(createHistoryItem({ id: "dup-b", task: "B", parentTaskId: "dup-a" }), {
+				broadcast: false,
+			})
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await provider.deleteTaskWithId("dup-a")
+
+			expect(removeHistory).toHaveBeenCalledOnce()
+			expect(removeHistory.mock.calls[0][0]).toEqual(["dup-a", "dup-b"])
+		})
 	})
 })

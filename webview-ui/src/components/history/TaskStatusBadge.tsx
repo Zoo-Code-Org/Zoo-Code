@@ -1,9 +1,14 @@
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { cn } from "@/lib/utils"
+import type { HistoryItemStatus } from "@roo-code/types"
+
 import { StandardTooltip } from "../ui"
 
+/** Statuses that carry a delegation badge. Other statuses render no badge. */
+export type TaskStatusBadgeStatus = Extract<HistoryItemStatus, "delegated" | "interrupted">
+
 interface TaskStatusBadgeProps {
-	status: "delegated" | "interrupted"
+	status: TaskStatusBadgeStatus
 	className?: string
 }
 

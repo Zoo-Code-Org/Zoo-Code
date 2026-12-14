@@ -3,7 +3,7 @@ import * as fs from "fs/promises"
 import * as path from "path"
 import * as vscode from "vscode"
 
-import { historyItemSchema } from "@roo-code/types"
+import { historyItemSchema, isSafeTaskId } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { Package } from "../../shared/package"
@@ -19,10 +19,9 @@ const IMPORTABLE_TASK_FILE_NAMES = [
 	GlobalFileNames.taskMetadata,
 ]
 
-// Reject task IDs that could cause path traversal or filesystem confusion.
-// Valid Roo task IDs are Unix-millisecond timestamps (all digits), but we
-// conservatively allow any name that doesn't contain path separators or dots,
-// and doesn't start with a hidden/reserved prefix.
+// Task ID path safety lives in the shared boundary (packages/types/taskId).
+// The importer uses it for directory names and history item ids. Imports keep
+// the older stricter rule: no dot at all. That rule stays import-local.
 const UNSAFE_TASK_ID_RE = /[/\\.]|^_/
 
 export interface RooHistoryImportPaths {
@@ -96,7 +95,9 @@ const validateHistoryItem = async (filePath: string, expectedTaskId: string): Pr
 		if (!parsed.success) {
 			return false
 		}
-		return parsed.data.id === expectedTaskId && !UNSAFE_TASK_ID_RE.test(parsed.data.id)
+		return (
+			parsed.data.id === expectedTaskId && isSafeTaskId(parsed.data.id) && !UNSAFE_TASK_ID_RE.test(parsed.data.id)
+		)
 	} catch {
 		return false
 	}
@@ -183,7 +184,7 @@ const collectImportableTaskPlans = async (sourceRoots: string[]) => {
 		}
 
 		for (const entry of entries) {
-			if (!entry.isDirectory() || UNSAFE_TASK_ID_RE.test(entry.name)) {
+			if (!entry.isDirectory() || !isSafeTaskId(entry.name) || UNSAFE_TASK_ID_RE.test(entry.name)) {
 				continue
 			}
 

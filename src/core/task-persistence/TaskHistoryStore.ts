@@ -4,7 +4,7 @@ import * as path from "path"
 import crypto from "crypto"
 
 import deepEqual from "fast-deep-equal"
-import { historyItemSchema, type HistoryItem } from "@roo-code/types"
+import { assertSafeTaskId, historyItemSchema, isSafeTaskId, type HistoryItem } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { LOCK_STALE_MS } from "../../utils/fileLock"
@@ -826,7 +826,7 @@ export class TaskHistoryStore {
 			const tasksDir = await this.getTasksDir()
 
 			for (const item of taskHistoryEntries) {
-				if (!item.id) {
+				if (!item.id || !isSafeTaskId(item.id)) {
 					continue
 				}
 
@@ -911,14 +911,25 @@ export class TaskHistoryStore {
 
 	/**
 	 * Read a HistoryItem from its per-task `history_item.json` file.
+	 *
+	 * Ordinary reads apply the shared schema (LIFE-GAP-018). A missing file,
+	 * malformed JSON, a schema-invalid record, or a record whose id differs
+	 * from the directory name returns null. The caller treats null as absent.
+	 * No record is quarantined by rename. Disk bytes stay untouched.
 	 */
 	private async readTaskFile(taskId: string): Promise<HistoryItem | null> {
+		if (!isSafeTaskId(taskId)) {
+			return null
+		}
 		const filePath = await this.getTaskFilePath(taskId)
 
 		try {
 			const raw = await readFileWithMissingRetry(filePath)
-			const item: HistoryItem = JSON.parse(raw)
-			return item.id ? item : null
+			const parsed = historyItemSchema.safeParse(JSON.parse(raw))
+			if (!parsed.success || parsed.data.id !== taskId) {
+				return null
+			}
+			return parsed.data
 		} catch {
 			return null
 		}
@@ -1115,12 +1126,12 @@ export class TaskHistoryStore {
 			return this.unreadableForAutoTitle(taskId, error)
 		}
 		try {
-			const item: unknown = JSON.parse(raw)
-			const id = typeof item === "object" && item !== null ? (item as { id?: unknown }).id : undefined
-			if (id !== taskId) {
-				return this.unreadableForAutoTitle(taskId, `task file has id ${JSON.stringify(id)}`)
+			const value: unknown = JSON.parse(raw)
+			const parsed = historyItemSchema.safeParse(value)
+			if (!parsed.success || parsed.data.id !== taskId) {
+				return this.unreadableForAutoTitle(taskId, `task file failed schema validation`)
 			}
-			return { kind: "found", item: item as HistoryItem }
+			return { kind: "found", item: parsed.data }
 		} catch (error) {
 			return this.unreadableForAutoTitle(taskId, error)
 		}
@@ -1323,6 +1334,7 @@ export class TaskHistoryStore {
 	 * Get the path to a task's `history_item.json` file.
 	 */
 	private async getTaskFilePath(taskId: string): Promise<string> {
+		assertSafeTaskId(taskId)
 		const tasksDir = await this.getTasksDir()
 		return path.join(tasksDir, taskId, GlobalFileNames.historyItem)
 	}

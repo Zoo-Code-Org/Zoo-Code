@@ -3,6 +3,8 @@ import * as path from "path"
 import * as fs from "fs/promises"
 import { constants as fsConstants } from "fs"
 
+import { assertSafeTaskId } from "@roo-code/types"
+
 import { Package } from "../shared/package"
 import { t } from "../i18n"
 
@@ -51,6 +53,7 @@ export async function getStorageBasePath(defaultPath: string): Promise<string> {
  * Gets the storage directory path for a task
  */
 export async function getTaskDirectoryPath(globalStoragePath: string, taskId: string): Promise<string> {
+	assertSafeTaskId(taskId)
 	const basePath = await getStorageBasePath(globalStoragePath)
 	const taskDir = path.join(basePath, "tasks", taskId)
 	await fs.mkdir(taskDir, { recursive: true })

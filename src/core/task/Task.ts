@@ -33,6 +33,7 @@ import {
 	type ExtensionState,
 	type ToolProgressStatus,
 	type HistoryItem,
+	type HistoryItemStatus,
 	type PendingTaskAction,
 	type CreateTaskOptions,
 	type ModelInfo,
@@ -273,7 +274,7 @@ export interface TaskOptions extends CreateTaskOptions {
 	initialTodos?: TodoItem[]
 	workspacePath?: string
 	/** Initial status for the task's history item (e.g., "active" for child tasks) */
-	initialStatus?: "active" | "delegated" | "completed" | "interrupted"
+	initialStatus?: HistoryItemStatus
 	rateLimitClock?: RateLimitClock
 	diffFuzzyThreshold?: number
 	/** Explicit task-local execution context for a delegated child. */
@@ -715,7 +716,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Historical cloud sync tracking retained only to avoid task resume churn.
 
 	// Initial status for the task's history item (set at creation time to avoid race conditions)
-	private readonly initialStatus?: "active" | "delegated" | "completed" | "interrupted"
+	private readonly initialStatus?: HistoryItemStatus
 	private pendingAction?: PendingTaskAction
 
 	// MessageManager for high-level message operations (lazy initialized)

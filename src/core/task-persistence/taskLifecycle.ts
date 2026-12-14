@@ -1,7 +1,7 @@
-import type { HistoryItem } from "@roo-code/types"
+import type { HistoryItem, HistoryItemStatus } from "@roo-code/types"
 
-/** Valid status values for a task's HistoryItem. */
-export type HistoryItemStatus = NonNullable<HistoryItem["status"]>
+/** Valid status values for a task's HistoryItem. The shared schema owns them. */
+export type { HistoryItemStatus }
 
 export const VALID_TASK_STATUS_TRANSITIONS: Readonly<Record<HistoryItemStatus, readonly HistoryItemStatus[]>> = {
 	active: ["delegated", "completed", "interrupted"],

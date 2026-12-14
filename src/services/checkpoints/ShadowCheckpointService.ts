@@ -8,6 +8,8 @@ import { simpleGit, SimpleGit, SimpleGitOptions } from "simple-git"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
+import { assertSafeTaskId } from "@roo-code/types"
+
 import { fileExistsAtPath } from "../../utils/fs"
 import { arePathsEqual } from "../../utils/path"
 import { executeRipgrep } from "../../services/search/file-search"
@@ -493,6 +495,7 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 	}
 
 	protected static taskRepoDir({ taskId, globalStorageDir }: { taskId: string; globalStorageDir: string }) {
+		assertSafeTaskId(taskId)
 		return path.join(globalStorageDir, "tasks", taskId, "checkpoints")
 	}
 

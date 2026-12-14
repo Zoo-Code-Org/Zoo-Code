@@ -2961,8 +2961,11 @@ export class ClineProvider
 		try {
 			await this.getTaskWithId(id)
 
-			// Collect all task IDs to delete (parent + all subtasks)
+			// Collect all task IDs to delete (parent + all subtasks). The
+			// traversal is cycle-safe and duplicate-safe (LIFE-GAP-041):
+			// a visited set bounds every graph. Each task enters once.
 			const allIdsToDelete: string[] = [id]
+			const visitedIds = new Set<string>([id])
 
 			if (cascadeSubtasks) {
 				// Recursively collect all child IDs
@@ -2971,6 +2974,10 @@ export class ClineProvider
 						const { historyItem: item } = await this.getTaskWithId(taskId)
 						if (item.childIds && item.childIds.length > 0) {
 							for (const childId of item.childIds) {
+								if (visitedIds.has(childId)) {
+									continue
+								}
+								visitedIds.add(childId)
 								allIdsToDelete.push(childId)
 								await collectChildIds(childId)
 							}
