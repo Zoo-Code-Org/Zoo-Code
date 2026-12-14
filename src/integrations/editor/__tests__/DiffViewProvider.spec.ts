@@ -822,6 +822,41 @@ describe("DiffViewProvider", () => {
 			},
 		)
 
+		it.each([true, false])(
+			"refreshes after the dirty editor buffer only when its save succeeds (%s)",
+			async (saved) => {
+				const provider = mockTask.providerRef.deref()!
+				vi.mocked(provider.getCurrentTask).mockReturnValue(mockTask)
+				let finishSave!: (saved: boolean) => void
+				let startSave!: () => void
+				const savingBuffer = new Promise<boolean>((resolve) => {
+					finishSave = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					startSave = resolve
+				})
+				const save = vi.fn(() => {
+					startSave()
+					return savingBuffer
+				})
+				vi.mocked(vscode.workspace.openTextDocument).mockResolvedValueOnce(
+					makeTextDocument({ isDirty: true, save }),
+				)
+				const notice = {
+					type: "fileEditCommitted",
+					fileEdit: { path: getReadablePath(mockCwd, "test.ts"), taskId: "file-edit-task" },
+				}
+				const writing = diffViewProvider.saveDirectly("test.ts", "new content", false, false)
+				await started
+				expect(vi.mocked(provider.postMessageToWebview).mock.calls).toEqual([[notice]])
+				finishSave(saved)
+				await writing
+				expect(vi.mocked(provider.postMessageToWebview).mock.calls).toEqual(
+					saved ? [[notice], [notice]] : [[notice]],
+				)
+			},
+		)
+
 		it("should write content directly to file without opening diff view", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
