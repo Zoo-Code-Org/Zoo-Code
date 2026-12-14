@@ -90,6 +90,8 @@ import { OpenMarkdownPreviewButton } from "./OpenMarkdownPreviewButton"
 import { SeeNewChangesButtons } from "./SeeNewChangesButtons"
 import { BrowserActionToolBlock } from "./BrowserActionToolBlock"
 import { ExtraToolBlock, EXTRA_TOOL_KINDS } from "./ExtraToolBlock"
+import { OutsideWorkspaceBadge } from "./OutsideWorkspaceBadge"
+import { MessageModificationConfirmationDialog } from "./MessageModificationConfirmationDialog"
 
 // Helper function to get previous todos before a specific message
 function getPreviousTodos(messages: ClineMessage[], currentMessageTs: number): any[] {
@@ -446,11 +448,13 @@ export const ChatRowContent = ({
 }: ChatRowContentProps) => {
 	const { t } = useAppTranslation()
 
-	const { mcpServers, alwaysAllowMcp, currentCheckpoint, enableCheckpoints, timeFormat, dateFormat } =
+	const { mcpServers, alwaysAllowMcp, currentCheckpoint, enableCheckpoints, cwd, timeFormat, dateFormat } =
 		useChatRowStaticState()
+	const isNoProject = cwd === ""
 	const [isEditing, setIsEditing] = useState(false)
 	const [editedContent, setEditedContent] = useState("")
 	const [editImages, setEditImages] = useState<string[]>([])
+	const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
 
 	// Handle message events for image selection during edit mode
 	useEffect(() => {
@@ -548,8 +552,12 @@ export const ChatRowContent = ({
 				}
 				return [
 					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4" />,
-					<span style={{ color: normalColor, fontWeight: "bold" }}>
-						{t("chat:commandExecution.running")}
+					<span
+						key="command-title"
+						className="inline-flex flex-wrap items-center gap-2"
+						style={{ color: normalColor, fontWeight: "bold" }}>
+						<span>{t("chat:commandExecution.running")}</span>
+						{!isCommandExecuting && !message.isAnswered && isNoProject && <OutsideWorkspaceBadge />}
 					</span>,
 				]
 			case "use_mcp_server":
@@ -648,6 +656,7 @@ export const ChatRowContent = ({
 		apiReqCancelReason,
 		cost,
 		apiRequestFailedMessage,
+		isNoProject,
 		t,
 		isLast,
 	])
@@ -698,6 +707,9 @@ export const ChatRowContent = ({
 				style={{ color: "var(--vscode-foreground)", marginBottom: "-1.5px" }}></span>
 		)
 
+		const outsideWorkspaceBadge = (show?: boolean, isProtected?: boolean) =>
+			show && !isProtected ? <OutsideWorkspaceBadge /> : null
+
 		switch (tool.tool as string) {
 			case "editedExistingFile":
 			case "appliedDiff":
@@ -718,6 +730,7 @@ export const ChatRowContent = ({
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToApplyBatchChanges")}
 								</span>
+								{outsideWorkspaceBadge(tool.isOutsideWorkspace)}
 							</div>
 							<BatchDiffApproval files={tool.batchDiffs} ts={message.ts} />
 						</>
@@ -789,6 +802,7 @@ export const ChatRowContent = ({
 										? t("chat:fileOperations.wantsToEditOutsideWorkspace")
 										: t("chat:fileOperations.wantsToEdit")}
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace, tool.isProtected)}
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
@@ -828,6 +842,7 @@ export const ChatRowContent = ({
 													lineNumber: tool.lineNumber,
 												})}
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace, tool.isProtected)}
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
@@ -904,6 +919,7 @@ export const ChatRowContent = ({
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToReadMultiple")}
 								</span>
+								{outsideWorkspaceBadge((tool.batchFiles || []).some((file) => file.isOutsideWorkspace))}
 							</div>
 							<BatchFilePermission
 								files={tool.batchFiles || []}
@@ -948,6 +964,7 @@ export const ChatRowContent = ({
 											})
 										: t("chat:fileOperations.wantsToRead")}
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace)}
 						</div>
 						<div className="pl-6">
 							<ToolUseBlock>
@@ -1087,6 +1104,7 @@ export const ChatRowContent = ({
 									? t("chat:directoryOperations.wantsToViewTopLevelOutsideWorkspace")
 									: t("chat:directoryOperations.wantsToViewTopLevel")}
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace)}
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
@@ -1138,6 +1156,7 @@ export const ChatRowContent = ({
 									? t("chat:directoryOperations.wantsToViewRecursiveOutsideWorkspace")
 									: t("chat:directoryOperations.wantsToViewRecursive")}
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace)}
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
@@ -1203,6 +1222,7 @@ export const ChatRowContent = ({
 									values={{ regex: tool.regex }}
 								/>
 							</span>
+							{outsideWorkspaceBadge(tool.isOutsideWorkspace)}
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
@@ -1365,6 +1385,7 @@ export const ChatRowContent = ({
 											: t("chat:fileOperations.wantsToGenerateImage")
 									: t("chat:fileOperations.didGenerateImage")}
 							</span>
+							{message.type === "ask" && outsideWorkspaceBadge(tool.isOutsideWorkspace, tool.isProtected)}
 						</div>
 						{message.type === "ask" && (
 							<div className="pl-6">
@@ -1385,6 +1406,7 @@ export const ChatRowContent = ({
 					<BrowserActionToolBlock
 						tool={tool}
 						isAsk={message.type === "ask"}
+						isOutsideWorkspace={isNoProject}
 						images={message.images}
 						isExpanded={isExpanded}
 						onToggleExpand={handleToggleExpand}
@@ -1404,7 +1426,12 @@ export const ChatRowContent = ({
 			case "readBackgroundOutput":
 			case "stopBackgroundCommand":
 				return (
-					<ExtraToolBlock tool={tool} isAsk={message.type === "ask"} isPartial={Boolean(message.partial)} />
+					<ExtraToolBlock
+						tool={tool}
+						isAsk={message.type === "ask"}
+						isPartial={Boolean(message.partial)}
+						isOutsideWorkspace={isNoProject}
+					/>
 				)
 			default:
 				if (EXTRA_TOOL_KINDS.has(tool.tool)) {
@@ -1664,7 +1691,7 @@ export const ChatRowContent = ({
 										title={t("common:confirmation.revertToMessage")}
 										onClick={(e) => {
 											e.stopPropagation()
-											vscode.postMessage({ type: "revertToMessage", value: message.ts })
+											setConfirmRevertOpen(true)
 										}}>
 										<Undo2
 											className="w-3.5 h-3.5 shrink-0"
@@ -1673,6 +1700,15 @@ export const ChatRowContent = ({
 									</div>
 								</div>
 							)}
+							<MessageModificationConfirmationDialog
+								open={confirmRevertOpen}
+								onOpenChange={setConfirmRevertOpen}
+								type="revert"
+								onConfirm={() => {
+									setConfirmRevertOpen(false)
+									vscode.postMessage({ type: "revertToMessage", value: message.ts })
+								}}
+							/>
 						</div>
 					)
 				case "user_feedback_diff":

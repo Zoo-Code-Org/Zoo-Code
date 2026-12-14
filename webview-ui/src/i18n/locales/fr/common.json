@@ -58,7 +58,10 @@
 		"deleteOnly": "Non, supprimer le message seulement",
 		"restoreToCheckpoint": "Oui, restaurer le point de contrôle",
 		"proceed": "Continuer",
-		"revertToMessage": "Annuler jusqu'à ce message (restaurer le texte dans la zone de saisie)"
+		"revertToMessage": "Annuler les actions de l’agent et revenir à ce message",
+		"revertMessage": "Revenir à ce message ?",
+		"revertWarning": "Cela annulera les modifications de fichiers après ce message, supprimera les actions et réponses de l’agent et replacera votre texte dans la zone de saisie. Cette action est irréversible.",
+		"revertConfirm": "Annuler et revenir"
 	},
 	"time_ago": {
 		"just_now": "à l'instant",

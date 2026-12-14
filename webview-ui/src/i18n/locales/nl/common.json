@@ -58,7 +58,10 @@
 		"deleteOnly": "Nee, alleen bericht verwijderen",
 		"restoreToCheckpoint": "Ja, checkpoint herstellen",
 		"proceed": "Doorgaan",
-		"revertToMessage": "Ongedaan maken tot dit bericht (tekst herstellen in invoerveld)"
+		"revertToMessage": "Acties van agent ongedaan maken en teruggaan naar dit bericht",
+		"revertMessage": "Terugzetten naar dit bericht?",
+		"revertWarning": "Hiermee worden bestandswijzigingen, acties en antwoorden van de agent na dit bericht ongedaan gemaakt en verwijderd, en komt je tekst terug in het invoerveld. Dit kan niet ongedaan worden gemaakt.",
+		"revertConfirm": "Terugzetten"
 	},
 	"time_ago": {
 		"just_now": "zojuist",

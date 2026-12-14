@@ -58,7 +58,10 @@
 		"deleteOnly": "いいえ、メッセージのみ削除",
 		"restoreToCheckpoint": "はい、チェックポイントを復元",
 		"proceed": "続行",
-		"revertToMessage": "このメッセージまで元に戻す（入力欄にテキストを復元）"
+		"revertToMessage": "エージェントの操作を取り消してこのメッセージに戻る",
+		"revertMessage": "このメッセージまで戻しますか？",
+		"revertWarning": "このメッセージ以降のファイル変更、エージェントの操作・返信をすべて取り消して削除し、入力欄にテキストを戻します。この操作は元に戻せません。",
+		"revertConfirm": "戻す"
 	},
 	"time_ago": {
 		"just_now": "たった今",

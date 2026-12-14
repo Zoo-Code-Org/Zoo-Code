@@ -1,7 +1,8 @@
 import React from "react"
-import { renderWithExtensionState, screen } from "@/utils/test-utils"
+import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 
+import { vscode } from "@src/utils/vscode"
 import { ChatRowContent } from "../ChatRow"
 
 vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
@@ -69,5 +70,25 @@ describe("ChatRow - user message images", () => {
 		expect(container.querySelector('[title="common:confirmation.editMessage"]')).toBeNull()
 		expect(container.querySelector('[title="common:confirmation.deleteMessage"]')).toBeNull()
 		expect(container.querySelector('[title="common:confirmation.revertToMessage"]')).not.toBeNull()
+	})
+
+	it("asks for confirmation before reverting agent actions and restoring text", () => {
+		const ts = 123456
+		const { container } = renderRow({
+			ts,
+			type: "say",
+			say: "user_feedback",
+			text: "Rollback test",
+		})
+
+		const revertTrigger = container.querySelector('[title="common:confirmation.revertToMessage"]') as HTMLElement
+		fireEvent.click(revertTrigger)
+
+		expect(vscode.postMessage).not.toHaveBeenCalledWith({ type: "revertToMessage", value: ts })
+		expect(screen.getByText("common:confirmation.revertMessage")).toBeInTheDocument()
+		expect(screen.getByText("common:confirmation.revertWarning")).toBeInTheDocument()
+
+		fireEvent.click(screen.getByText("common:confirmation.revertConfirm"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "revertToMessage", value: ts })
 	})
 })

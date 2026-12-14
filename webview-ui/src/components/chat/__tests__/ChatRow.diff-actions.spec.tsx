@@ -189,17 +189,20 @@ describe("ChatRow - inline diff stats and actions", () => {
 		})
 		renderChatRow(outsideWorkspaceMessage)
 		expect(screen.getByText("Roo wants to edit outside workspace")).toBeInTheDocument()
+		expect(screen.getByText("chat:fileOperations.outsideWorkspaceBadge")).toBeInTheDocument()
 
 		const protectedMessage = createToolAskMessage({
 			tool: "appliedDiff",
 			path: "src/protected.ts",
 			diff: "-a\n+b\n",
 			isProtected: true,
+			isOutsideWorkspace: true,
 			diffStats: { added: 1, removed: 1 },
 		})
 		const { container } = renderChatRow(protectedMessage)
 		expect(screen.getByText("Roo wants to edit a protected file")).toBeInTheDocument()
 		expect(container.querySelector(".codicon-lock")).toBeInTheDocument()
+		expect(screen.getAllByText("chat:fileOperations.outsideWorkspaceBadge")).toHaveLength(1)
 	})
 
 	it("keeps batch diff handling for unified edit tools", () => {

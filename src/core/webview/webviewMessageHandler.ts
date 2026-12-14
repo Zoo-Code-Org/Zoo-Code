@@ -539,16 +539,41 @@ export const webviewMessageHandler = async (
 			return
 		}
 
+		const taskId = currentCline.taskId
 		const targetMessage = currentCline.clineMessages[messageIndex]
 		const targetText = targetMessage?.text ?? ""
 		const targetImages = targetMessage?.images ?? []
 		const hasCheckpoint = currentCline.clineMessages.some(
-			(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+			(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs && Boolean(msg.text),
 		)
 
-		await handleDeleteMessageConfirm(messageTs, hasCheckpoint)
 		if (hasCheckpoint) {
-			PendingChangesManager.getInstance().acceptAll()
+			await handleDeleteMessageConfirm(messageTs, true)
+			const updatedTask = provider.getCurrentTask()
+			if (updatedTask?.clineMessages.some((msg) => msg.ts === messageTs)) {
+				return
+			}
+			PendingChangesManager.getInstance().acceptAll(taskId)
+		} else {
+			if (!currentCline.abort && typeof currentCline.abortTask === "function") {
+				await currentCline.abortTask()
+			}
+			await PendingChangesManager.getInstance().rejectAll(taskId)
+			await handleDeleteMessageConfirm(messageTs, false)
+
+			if (
+				typeof provider.getTaskWithId === "function" &&
+				typeof provider.createTaskWithHistoryItem === "function"
+			) {
+				try {
+					const { historyItem } = await provider.getTaskWithId(taskId)
+					if (historyItem) {
+						await provider.createTaskWithHistoryItem(historyItem)
+					}
+				} catch (error) {
+					console.error("[handleRevertToMessage] Failed to rehydrate task after revert:", error)
+				}
+			}
 		}
 
 		await provider.postMessageToWebview({

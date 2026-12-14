@@ -58,7 +58,10 @@
 		"deleteOnly": "Não, apenas excluir a mensagem",
 		"restoreToCheckpoint": "Sim, restaurar o checkpoint",
 		"proceed": "Prosseguir",
-		"revertToMessage": "Desfazer até esta mensagem (restaurar texto na entrada)"
+		"revertToMessage": "Desfazer ações do agente e voltar para esta mensagem",
+		"revertMessage": "Reverter para esta mensagem?",
+		"revertWarning": "Isso desfará as alterações de arquivos após esta mensagem, removerá todas as ações e respostas do agente e devolverá o texto para o campo de entrada. Isso não pode ser desfeito.",
+		"revertConfirm": "Reverter"
 	},
 	"time_ago": {
 		"just_now": "agora mesmo",

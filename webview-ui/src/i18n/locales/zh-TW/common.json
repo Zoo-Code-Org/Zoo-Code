@@ -58,7 +58,10 @@
 		"deleteOnly": "否，僅刪除訊息",
 		"restoreToCheckpoint": "是，還原檢查點",
 		"proceed": "繼續",
-		"revertToMessage": "還原至此訊息（將文字還原至輸入框）"
+		"revertToMessage": "復原代理操作並還原至此訊息",
+		"revertMessage": "確定還原至此訊息嗎？",
+		"revertWarning": "這將復原此訊息之後的檔案變更，刪除後續所有代理操作與回覆，並將原訊息退回輸入框。此操作無法復原。",
+		"revertConfirm": "還原"
 	},
 	"time_ago": {
 		"just_now": "剛剛",

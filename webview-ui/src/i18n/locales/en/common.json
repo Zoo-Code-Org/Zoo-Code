@@ -49,7 +49,7 @@
 	},
 	"confirmation": {
 		"deleteMessage": "Delete Message",
-		"revertToMessage": "Undo to this message (restore text to input)",
+		"revertToMessage": "Undo agent actions & revert to this message",
 		"deleteWarning": "Deleting this message will delete all subsequent messages in the conversation. Do you want to proceed?",
 		"editMessage": "Edit Message",
 		"editWarning": "Editing this message will delete all subsequent messages in the conversation. Do you want to proceed?",
@@ -58,7 +58,10 @@
 		"editOnly": "No, edit message only",
 		"deleteOnly": "No, delete message only",
 		"restoreToCheckpoint": "Yes, restore the checkpoint",
-		"proceed": "Proceed"
+		"proceed": "Proceed",
+		"revertMessage": "Revert to this message?",
+		"revertWarning": "This will undo agent file changes after this message, remove all subsequent agent actions and replies, and return the prompt to the input box. This cannot be undone.",
+		"revertConfirm": "Revert"
 	},
 	"time_ago": {
 		"just_now": "just now",
