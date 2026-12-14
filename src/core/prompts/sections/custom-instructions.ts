@@ -1,5 +1,4 @@
 import fs from "fs/promises"
-import { realpathSync } from "fs"
 import path from "path"
 import { Dirent } from "fs"
 
@@ -41,9 +40,9 @@ function collectInstructionFailure(
 
 // Resolve a path for the home-directory compare. A symlinked or redirected
 // home must still match the workspace that is the home directory.
-function resolveForCompare(dirPath: string): string {
+async function resolveForCompare(dirPath: string): Promise<string> {
 	try {
-		return realpathSync.native(dirPath)
+		return await fs.realpath(dirPath)
 	} catch {
 		return path.resolve(dirPath)
 	}
@@ -416,7 +415,8 @@ async function loadAllAgentRulesFiles(
 ): Promise<string> {
 	const agentRules: string[] = []
 	const homeDirectory = getGlobalHomeDirectory()
-	const isHomeProject = arePathsEqual(resolveForCompare(cwd), resolveForCompare(homeDirectory))
+	const resolvedHome = await resolveForCompare(homeDirectory)
+	const isHomeProject = arePathsEqual(await resolveForCompare(cwd), resolvedHome)
 
 	// Load the global agent rules from the home directory first. Skip the
 	// second load when the workspace is the home directory itself.
@@ -441,7 +441,7 @@ async function loadAllAgentRulesFiles(
 
 	for (const directory of directories) {
 		// The home directory loads once at the top. Skip it here.
-		if (!isHomeProject && arePathsEqual(resolveForCompare(directory), resolveForCompare(homeDirectory))) {
+		if (!isHomeProject && arePathsEqual(await resolveForCompare(directory), resolvedHome)) {
 			continue
 		}
 		// Show path for all directories except the root

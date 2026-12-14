@@ -1,9 +1,10 @@
 import * as path from "path"
 
-const { mockStat, mockLstat, mockReadFile } = vi.hoisted(() => ({
+const { mockStat, mockLstat, mockReadFile, mockRealpath } = vi.hoisted(() => ({
 	mockStat: vi.fn(),
 	mockLstat: vi.fn(),
 	mockReadFile: vi.fn(),
+	mockRealpath: vi.fn(),
 }))
 
 vi.mock("fs/promises", () => ({
@@ -11,6 +12,7 @@ vi.mock("fs/promises", () => ({
 		stat: mockStat,
 		lstat: mockLstat,
 		readFile: mockReadFile,
+		realpath: mockRealpath,
 		readdir: vi.fn().mockResolvedValue([]),
 		readlink: vi.fn(),
 	},
@@ -39,6 +41,7 @@ beforeEach(() => {
 	vi.mocked(mockStat).mockRejectedValue(missing)
 	vi.mocked(mockLstat).mockRejectedValue(missing)
 	vi.mocked(mockReadFile).mockRejectedValue(missing)
+	vi.mocked(mockRealpath).mockRejectedValue(missing)
 })
 
 afterEach(() => {
@@ -119,7 +122,6 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 
 	it("loads the home files before subfolder files when subfolder rules are on", async () => {
 		vi.mocked(mockLstat).mockResolvedValue(fileStats as never)
-		readByPath({})
 		vi.mocked(mockReadFile).mockImplementation(async (filePath: string) => {
 			const key = String(filePath)
 			if (key.includes("AGENTS.local.md")) {
@@ -197,5 +199,27 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 		expect(failures).toContainEqual({ sourcePath: denied, code: "EPERM" })
 		expect(result).toContain("project agent rules")
 		expect(result).not.toContain("# Agent Rules Standard (AGENTS.md) from")
+	})
+
+	it("loads once when the workspace reaches the home directory through a symlink", async () => {
+		const alias = "/mock/home-alias"
+		vi.mocked(mockRealpath).mockImplementation(async (dirPath: string) => {
+			if (String(dirPath) === alias) {
+				return homeDir
+			}
+			throw missing
+		})
+		vi.mocked(mockLstat).mockResolvedValue(fileStats as never)
+		readByPath({
+			[path.join(alias, "AGENTS.md")]: "home workspace rules",
+		})
+
+		const result = await addCustomInstructions("", "", alias, "code", {
+			settings: { todoListEnabled: true, useAgentRules: true, newTaskRequireTodos: false },
+		})
+
+		expect(mockRealpath).toHaveBeenCalledWith(alias)
+		expect(result).toContain("home workspace rules")
+		expect(result.split("home workspace rules")).toHaveLength(2)
 	})
 })
