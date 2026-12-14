@@ -77,6 +77,14 @@ export async function getDeepSeekModels(
 	// Use null-prototype object to prevent prototype pollution
 	const models: ModelRecord = Object.create(null)
 
+	// The settings picker reads the static deepSeekModels map, while
+	// validation reads this fetched catalog. Seed the static map first so
+	// every picker-visible model stays selectable when /models omits it
+	// (issue 1876). Fetched entries below override the seeded specs.
+	for (const [modelId, modelInfo] of Object.entries(deepSeekModels)) {
+		models[modelId] = { ...modelInfo }
+	}
+
 	for (const model of data.data) {
 		const modelId = typeof model.id === "string" && model.id ? model.id : null
 		if (!modelId) continue

@@ -8,6 +8,7 @@ import {
 	parseOpenAiExtraBody,
 	providerIdentifiers,
 	githubCopilotLanguageModel,
+	deepSeekModels,
 } from "@roo-code/types"
 
 type OpenAiExtraBodyParseResult = ReturnType<typeof parseOpenAiExtraBody>
@@ -306,6 +307,16 @@ function validateDynamicProviderModelId(
 	}
 
 	const models = routerModels?.[provider]
+
+	// DeepSeek's picker reads the static deepSeekModels map while this
+	// check reads the fetched catalog. Accept any static picker model so
+	// the fetched catalog cannot reject a picker-visible model (issue
+	// 1876). Retiring a DeepSeek model means removing it from the static
+	// map. The fetcher merges the static map in as well, so a loaded
+	// catalog carries every static ID.
+	if (provider === providerIdentifiers.deepseek && Object.prototype.hasOwnProperty.call(deepSeekModels, modelId)) {
+		return undefined
+	}
 
 	if (models && Object.keys(models).length > 1 && !Object.keys(models).includes(modelId)) {
 		return t("settings:validation.modelAvailability", { modelId })

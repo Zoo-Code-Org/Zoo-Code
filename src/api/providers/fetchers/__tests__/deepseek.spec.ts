@@ -47,6 +47,28 @@ describe("getDeepSeekModels", () => {
 		expect(models["deepseek-flash"].supportsImages).toBe(true)
 	})
 
+	it("keeps every static picker model when /models omits it (issue 1876)", async () => {
+		globalThis.fetch = vi.fn().mockResolvedValue({
+			ok: true,
+			json: vi.fn().mockResolvedValue({
+				data: [{ id: "deepseek-v4-flash" }, { id: "deepseek-v4-pro" }],
+			}),
+		}) as unknown as typeof fetch
+
+		const models = await getDeepSeekModels(undefined, "test-key")
+
+		// The picker shows the static map. The router catalog feeds
+		// validation, so it must carry every static ID or validation
+		// rejects a picker-visible model (issue 1876). IDs the mock
+		// returns keep their fetched specs; omitted IDs keep the seeded
+		// static specs, so assert exact equality only for those.
+		for (const modelId of Object.keys(deepSeekModels)) {
+			expect(models[modelId]).toBeDefined()
+		}
+		expect(models["deepseek-flash"]).toEqual(deepSeekModels["deepseek-flash"])
+		expect(models["deepseek-v4-flash-vision-exp"]).toEqual(deepSeekModels["deepseek-v4-flash-vision-exp"])
+	})
+
 	it("throws for 404 responses when fallback flag is not enabled", async () => {
 		delete process.env.E2E_MOCK_MODEL_LIST_FALLBACK
 

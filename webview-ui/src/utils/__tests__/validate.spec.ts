@@ -554,6 +554,42 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
+	describe("DeepSeek validation", () => {
+		// Issue #1876: every model the static picker shows must pass validation
+		// even when the fetched /models catalog omits it. The fetcher merges the
+		// static map in, so the router catalog always carries the picker IDs.
+		it.each(["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-vision-exp"])(
+			"accepts picker model %s when the fetched catalog omits it",
+			(modelId) => {
+				const config: ProviderSettings = {
+					apiProvider: providerIdentifiers.deepseek,
+					apiModelId: modelId,
+				}
+				const routerModels = {
+					...mockRouterModels,
+					deepseek: { "deepseek-v4-flash": {}, "deepseek-v4-pro": {} },
+				} as unknown as RouterModels
+
+				const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
+				expect(result).toBeUndefined()
+			},
+		)
+
+		it("still rejects a model ID that is in neither catalog", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.deepseek,
+				apiModelId: "deepseek-typo",
+			}
+			const routerModels = {
+				...mockRouterModels,
+				deepseek: { "deepseek-v4-flash": {}, "deepseek-v4-pro": {} },
+			} as unknown as RouterModels
+
+			const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
+			expect(result).toContain("settings:validation.modelAvailability")
+		})
+	})
+
 	describe("Zoo Gateway validation", () => {
 		describe("validateApiConfiguration (welcome-view entry point)", () => {
 			it("returns a sign-in error when neither profile token nor Zoo auth is present", () => {
