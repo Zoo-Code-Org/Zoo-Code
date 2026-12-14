@@ -1,4 +1,5 @@
 import path from "path"
+import * as vscode from "vscode"
 import ignore, { Ignore } from "ignore"
 
 export const SHIELD_SYMBOL = "\u{1F6E1}"
@@ -39,18 +40,20 @@ export class RooProtectedController {
 	 */
 	isWriteProtected(filePath: string): boolean {
 		try {
-			// Normalize path to be relative to cwd and use forward slashes
 			const absolutePath = path.resolve(this.cwd, filePath)
-			const relativePath = path.relative(this.cwd, absolutePath).toPosix()
-
-			// Paths outside the cwd start with ".." and can't match any protected pattern.
-			// The ignore library throws RangeError for such paths, so skip them early.
-			if (relativePath.startsWith("..")) {
-				return false
-			}
-
-			// Use ignore library to check if file matches any protected pattern
-			return this.ignoreInstance.ignores(relativePath)
+			const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
+			return [this.cwd, ...workspaceRoots].some((root) => {
+				const relative = path.relative(root, absolutePath)
+				if (
+					!relative ||
+					relative === ".." ||
+					relative.startsWith(`..${path.sep}`) ||
+					path.isAbsolute(relative)
+				) {
+					return false
+				}
+				return this.ignoreInstance.ignores(relative.toPosix())
+			})
 		} catch (error) {
 			// If there's an error processing the path, err on the side of caution
 			console.error(`Error checking protection for ${filePath}:`, error)

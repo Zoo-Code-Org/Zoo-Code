@@ -1,5 +1,8 @@
 import path from "path"
+import * as vscode from "vscode"
 import { RooProtectedController } from "../RooProtectedController"
+
+vi.mock("vscode", () => ({ workspace: {} }))
 
 describe("RooProtectedController", () => {
 	const TEST_CWD = "/test/workspace"
@@ -10,6 +13,22 @@ describe("RooProtectedController", () => {
 	})
 
 	describe("isWriteProtected", () => {
+		it("applies the protected patterns at the root of each open workspace folder", () => {
+			const root = path.resolve("/test/secondary")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			try {
+				expect(controller.isWriteProtected(path.join(root, ".vscode", "settings.json"))).toBe(true)
+				expect(controller.isWriteProtected(path.join(root, "AGENTS.md"))).toBe(true)
+				expect(controller.isWriteProtected(path.join(root, "ordinary.txt"))).toBe(false)
+				expect(controller.isWriteProtected(path.join(root + "-copy", "AGENTS.md"))).toBe(false)
+			} finally {
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
 		it("should protect .rooignore file", () => {
 			expect(controller.isWriteProtected(".rooignore")).toBe(true)
 		})

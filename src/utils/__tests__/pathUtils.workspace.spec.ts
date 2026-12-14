@@ -22,6 +22,7 @@ describe("isPathOutsideWorkspace with multiple roots", () => {
 		expect(isPathOutsideWorkspace(path.join(first, "src", "one.ts"))).toBe(false)
 		expect(isPathOutsideWorkspace(path.join(second, "src", "two.ts"))).toBe(false)
 		expect(isPathOutsideWorkspace(second)).toBe(false)
+		expect(isPathOutsideWorkspace(parent)).toBe(true)
 		expect(isPathOutsideWorkspace(path.join(parent, "second-copy", "two.ts"))).toBe(true)
 	})
 

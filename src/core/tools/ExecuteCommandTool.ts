@@ -126,8 +126,12 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			}
 
 			const canonicalCommand = unescapeHtmlEntities(command)
-
-			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(canonicalCommand)
+			const workingDirectory =
+				customCwd && !path.isAbsolute(customCwd) ? path.resolve(task.cwd, customCwd) : customCwd || task.cwd
+			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(
+				canonicalCommand,
+				workingDirectory,
+			)
 
 			if (ignoredFileAttemptedToAccess) {
 				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
@@ -158,11 +162,6 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			const provider = await task.providerRef.deref()
 			let dcgDecision: DcgDecision | undefined
 			if (provider?.contextProxy.getValue("destructiveCommandGuardEnabled") === true) {
-				const workingDirectory = customCwd
-					? path.isAbsolute(customCwd)
-						? customCwd
-						: path.resolve(task.cwd, customCwd)
-					: task.cwd
 				const workingDirectoryError = await commandWorkingDirectoryError(workingDirectory)
 				if (workingDirectoryError) {
 					task.didToolFailInCurrentTurn = true

@@ -178,6 +178,12 @@ export class RooIgnoreController {
 			// The target is canonical. Compare canonical roots too, or a workspace
 			// opened through a symlink would bypass its own ignore rules.
 			for (const root of this.roots.keys()) {
+				const pending = this.pendingRoots.has(root)
+				const rule =
+					root === this.cwd
+						? this.rooIgnoreContent !== undefined && this.ignoreInstance
+						: this.otherRootIgnores.get(root)?.instance
+				if (!pending && !rule) continue
 				let canonical = root
 				try {
 					canonical = fsSync.realpathSync(root)
@@ -186,7 +192,7 @@ export class RooIgnoreController {
 				}
 				const relative = path.relative(canonical, realPath)
 				if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
-				if (this.pendingRoots.has(root)) {
+				if (pending) {
 					const retryAfter = this.failedRoots.get(root)
 					if (retryAfter !== undefined && Date.now() >= retryAfter) {
 						this.failedRoots.set(root, Infinity)
@@ -194,10 +200,6 @@ export class RooIgnoreController {
 					}
 					return false
 				}
-				const rule =
-					root === this.cwd
-						? this.rooIgnoreContent !== undefined && this.ignoreInstance
-						: this.otherRootIgnores.get(root)?.instance
 				if (relative && rule && rule.ignores(relative.toPosix())) return false
 			}
 			return true
@@ -210,9 +212,10 @@ export class RooIgnoreController {
 	/**
 	 * Check if a terminal command should be allowed to execute based on file access patterns
 	 * @param command - Terminal command to validate
+	 * @param workingDirectory - Directory where the command will run
 	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
-	validateCommand(command: string): string | undefined {
+	validateCommand(command: string, workingDirectory = this.cwd): string | undefined {
 		if (this.disposed) return command
 		// Always allow if no .rooignore exists
 		if (this.rooIgnoreContent === undefined && this.otherRootIgnores.size === 0 && this.pendingRoots.size === 0) {
@@ -251,7 +254,7 @@ export class RooIgnoreController {
 					continue
 				}
 				// Validate file access
-				if (!this.validateAccess(arg)) {
+				if (!this.validateAccess(path.resolve(workingDirectory, arg))) {
 					return arg
 				}
 			}

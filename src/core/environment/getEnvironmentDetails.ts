@@ -222,7 +222,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 
 	if (includeFileDetails) {
 		const roots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
-		const workspaceRoots = roots.length > 0 ? roots : [cline.cwd]
+		const hasTaskRoot = roots.some((root) => arePathsEqual(root, cline.cwd))
+		const workspaceRoots = hasTaskRoot ? roots : [...roots, cline.cwd]
 		const maxFiles = maxWorkspaceFiles ?? 200
 		const { showRooIgnoredFiles = false } = state ?? {}
 		const desktop = path.join(os.homedir(), "Desktop")
@@ -230,10 +231,13 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const listedRootCount = rootsToList.filter(Boolean).length
 		let listedIndex = 0
 		for (const [index, root] of workspaceRoots.entries()) {
-			details +=
-				workspaceRoots.length === 1
-					? `\n\n# Current Workspace Directory (${root.toPosix()}) Files\n`
-					: `\n\n# Workspace Root ${index + 1} (${root.toPosix()}) Files\n`
+			const heading =
+				roots.length > 0 && index === roots.length
+					? "Task Working Directory"
+					: workspaceRoots.length === 1
+						? "Current Workspace Directory"
+						: `Workspace Root ${index + 1}`
+			details += `\n\n# ${heading} (${root.toPosix()}) Files\n`
 			if (!rootsToList[index]) {
 				// Don't access Desktop automatically; it can trigger a permission popup.
 				details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
@@ -245,6 +249,9 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 				details +=
 					"(Workspace files context disabled or omitted by the shared file budget. Use list_files to explore if needed.)"
 				continue
+			}
+			if (!arePathsEqual(root, cline.cwd)) {
+				details += "Paths below are relative to this root. Use absolute paths when passing them to tools.\n"
 			}
 			try {
 				const [files, didHitLimit] = await listFiles(root, true, quota)

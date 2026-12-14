@@ -180,6 +180,28 @@ describe("RooIgnoreController", () => {
 			}
 		})
 
+		it("resolves only the target and roots with active or pending ignore rules", async () => {
+			const root = path.resolve("/workspace/secondary")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			mockFileExists.mockImplementation(async (file) => file === path.join(root, ".rooignore"))
+			mockReadFile.mockResolvedValue("private/")
+			const multiRoot = new RooIgnoreController(TEST_CWD)
+			try {
+				await multiRoot.initialize()
+				const realpath = vi.mocked(fsSync.realpathSync)
+				realpath.mockClear()
+				const target = path.join(root, "private", "notes.txt")
+				expect(multiRoot.validateAccess(target)).toBe(false)
+				expect(realpath.mock.calls.map(([file]) => file)).toEqual([target, root])
+			} finally {
+				multiRoot.dispose()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
+
 		it("checks a secondary root for absolute terminal paths while pending and after rules load", async () => {
 			const root = path.resolve("/workspace/secondary")
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
@@ -196,6 +218,10 @@ describe("RooIgnoreController", () => {
 				await multiRoot.initialize()
 				expect(multiRoot.validateCommand(`cat ${privateFile}`)).toBe(privateFile)
 				expect(multiRoot.validateCommand(`cat ${publicFile}`)).toBeUndefined()
+				const relative = path.join("private", "notes.txt")
+				expect(multiRoot.validateCommand(`cat ${relative}`)).toBeUndefined()
+				expect(multiRoot.validateCommand(`cat ${relative}`, root)).toBe(relative)
+				expect(multiRoot.validateCommand("cat public.txt", root)).toBeUndefined()
 			} finally {
 				multiRoot.dispose()
 				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")

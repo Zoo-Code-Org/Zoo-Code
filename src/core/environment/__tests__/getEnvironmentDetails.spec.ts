@@ -135,7 +135,7 @@ describe("getEnvironmentDetails", () => {
 		;(isToolAllowedForMode as Mock).mockReturnValue(true)
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
-		;(arePathsEqual as Mock).mockReturnValue(false)
+		vi.mocked(arePathsEqual).mockImplementation((left, right) => left === right)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -199,9 +199,25 @@ describe("getEnvironmentDetails", () => {
 		})
 		const result = await getEnvironmentDetails(mockCline as Task, true)
 		expect(result).toContain(mockCwd)
-		expect(result).toContain("/test/other")
+		expect(result).toContain(
+			"# Workspace Root 2 (/test/other) Files\nPaths below are relative to this root. Use absolute paths when passing them to tools.",
+		)
 		expect(listFiles).toHaveBeenCalledWith(mockCwd, true, 25)
 		expect(listFiles).toHaveBeenCalledWith("/test/other", true, 25)
+	})
+
+	it("includes the working directory of a task reopened outside the current workspace roots", async () => {
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ name: "other", uri: { fsPath: "/test/other" } }],
+		})
+		const result = await getEnvironmentDetails(mockCline as Task, true)
+		expect(result).toContain("# Workspace Root 1 (/test/other) Files")
+		expect(result).toContain(`# Task Working Directory (${mockCwd}) Files`)
+		expect(vi.mocked(listFiles).mock.calls).toEqual([
+			["/test/other", true, 25],
+			[mockCwd, true, 25],
+		])
 	})
 
 	it.each([
