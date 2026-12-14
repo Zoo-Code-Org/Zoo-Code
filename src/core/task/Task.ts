@@ -4884,6 +4884,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						} else if ((currentItem.retryAttempt ?? 0) >= MAX_AUTOMATIC_STREAM_RETRIES) {
 							// Automatic retry cap (#764). Let the user decide once, as the
 							// output-limit branch above does. A yes resets the counter.
+							// Attempt 1 keeps the saved user turn single (#764).
 							const { response } = await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {
@@ -4894,7 +4895,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							stack.push({
 								userContent: currentUserContent,
 								includeFileDetails: false,
-								retryAttempt: 0,
+								retryAttempt: 1,
 							})
 							continue
 						} else {
@@ -5331,9 +5332,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					}
 
 					const state = await this.providerRef.deref()?.getState()
+					let userConfirmedRetry = false
 					// Keep the saved user turn in place for retry, decline, or cancellation.
 					// Wait for the automatic retry or ask the user for a retry decision.
-					if (state?.autoApprovalEnabled) {
+					// At the automatic retry cap (#764), ask even with auto-approval on.
+					// A user yes resets the counter.
+					if (state?.autoApprovalEnabled && (currentItem.retryAttempt ?? 0) < MAX_AUTOMATIC_STREAM_RETRIES) {
 						// Auto-retry with backoff - don't persist failure message when retrying
 						await this.backoffAndAnnounce(
 							currentItem.retryAttempt ?? 0,
@@ -5357,6 +5361,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						)
 
 						if (response === "yesButtonClicked") {
+							userConfirmedRetry = true
 							await this.say("api_req_retried")
 						} else {
 							await this.say(
@@ -5377,10 +5382,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					}
 
 					// Retry the request without adding the saved user turn again.
+					// The ask branch accepts the user yes. It resets the counter.
+					// The saved turn must not be re-added on that retry (#764).
+					const nextRetryAttempt = userConfirmedRetry ? 1 : (currentItem.retryAttempt ?? 0) + 1
 					stack.push({
 						userContent: currentUserContent,
 						includeFileDetails: false,
-						retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
+						retryAttempt: nextRetryAttempt,
 					})
 					continue
 				}

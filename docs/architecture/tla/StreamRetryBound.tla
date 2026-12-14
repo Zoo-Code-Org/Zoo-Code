@@ -1,13 +1,16 @@
 ---- MODULE StreamRetryBound ----
-\* Source: Task.attemptApiRequest (first-chunk failure, auto-approval branch) and
-\* Task.recursivelyMakeClineRequests (mid-stream failure branch).
+\* Source: Task.attemptApiRequest (first-chunk failure, auto-approval branch),
+\* Task.recursivelyMakeClineRequests (mid-stream failure branch), and the
+\* empty-response branch in the same loop.
 \* Sink: clineMessages and apiConversationHistory. Each attempt adds records.
 \* Failure: a persistently failing provider retries forever. Retained history
 \* grows without bound and memory exhausts (issue #764, 20GB).
 \* Invariants: AttemptsBounded and RetainedBounded. Both must hold.
 \* Expected before the run: the Unguarded variant violates AttemptsBounded.
 \* The Guarded variant holds.
-\* Results: base passes 8 states. Unguarded fails AttemptsBounded in 8 states.
+\* Results: base passes 8 states. Unguarded fails AttemptsBounded and
+\* RetainedBounded together in 8 states. The two counters move in lockstep,
+\* so the search reports both at once.
 \* Replay: both RED tests fail pre-fix on the real code. The first-chunk test
 \* stopped only at the external abort after 12 calls. The mid-stream test
 \* never asked the user. Post-fix both tests pass.
