@@ -830,6 +830,32 @@ describe("OpenRouter API", () => {
 
 			expect(result.maxTokens).toBe(64000)
 			expect(result.contextWindow).toBe(128000)
+			expect(result.preserveReasoning).toBeUndefined()
+		})
+
+		it("sets preserveReasoning for poolside/laguna-s-2.1 (#1107)", () => {
+			const mockModel = {
+				name: "Laguna S 2.1",
+				description: "Test model",
+				context_length: 1048576,
+				max_completion_tokens: 64000,
+				pricing: {
+					prompt: "0.000003",
+					completion: "0.000015",
+				},
+			}
+
+			const result = parseOpenRouterModel({
+				id: "poolside/laguna-s-2.1",
+				model: mockModel,
+				inputModality: ["text"],
+				outputModality: ["text"],
+				maxTokens: 64000,
+				supportedParameters: ["reasoning"],
+			})
+
+			expect(result.preserveReasoning).toBe(true)
+			expect(result.contextWindow).toBe(1048576)
 		})
 
 		it("filters out image generation models", () => {

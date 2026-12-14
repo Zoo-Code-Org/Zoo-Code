@@ -251,6 +251,27 @@ export const applyOpenRouterMoonshotK3Profile = (modelId: string, modelInfo: Mod
 }
 
 /**
+ * Apply the Laguna S 2.1 preservation profile to an OpenRouter model record.
+ *
+ * Laguna S 2.1 interleaves thinking between tool calls.
+ * It works best with preserved thinking.
+ * Keep reasoning_content from prior assistant messages in the history (#1107).
+ * The generic OpenRouter path stores prior reasoning as reasoning_details.
+ * This profile sets preserveReasoning so Task keeps the plain text channel.
+ *
+ * Exported so OpenRouterHandler can re-apply the profile at consumption time.
+ * Parsed records persist in the model cache.
+ * Records cached before this profile existed carry no flag.
+ * The re-apply sets the flag without a refetch.
+ */
+export const applyOpenRouterLagunaProfile = (modelId: string, modelInfo: ModelInfo): ModelInfo => {
+	if (modelId !== "poolside/laguna-s-2.1") {
+		return modelInfo
+	}
+	return { ...modelInfo, preserveReasoning: true }
+}
+
+/**
  * parseOpenRouterModel
  */
 
@@ -408,5 +429,5 @@ export const parseOpenRouterModel = ({
 
 	// Profile Moonshot K3 ids so fetched (and later cached) records carry the
 	// correct max tokens, reasoning effort ladder, and temperature handling.
-	return applyOpenRouterMoonshotK3Profile(id, modelInfo)
+	return applyOpenRouterLagunaProfile(id, applyOpenRouterMoonshotK3Profile(id, modelInfo))
 }

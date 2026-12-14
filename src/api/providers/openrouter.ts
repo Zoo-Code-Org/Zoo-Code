@@ -32,7 +32,11 @@ import { getModelParams } from "../transform/model-params"
 
 import { getModels } from "./fetchers/modelCache"
 import { getModelEndpoints } from "./fetchers/modelEndpointCache"
-import { applyOpenRouterMoonshotK3Profile, getOpenRouterModels } from "./fetchers/openrouter"
+import {
+	applyOpenRouterLagunaProfile,
+	applyOpenRouterMoonshotK3Profile,
+	getOpenRouterModels,
+} from "./fetchers/openrouter"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
@@ -420,6 +424,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// When reasoning_details has displayable content (reasoning.text or reasoning.summary),
 		// we skip yielding the top-level reasoning field to avoid duplicate display.
 		let hasYieldedReasoningFromDetails = false
+		// Plain reasoning text (delta.reasoning) accumulates here for capture when the
+		// stream never sent reasoning_details. See the capture step after the loop (#1107).
+		let plainReasoningText = ""
 		const activeToolCallIds = new Set<string>()
 
 		for await (const chunk of stream) {
@@ -500,9 +507,12 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					}
 				}
 
-				// Handle top-level reasoning field for UI display.
-				// Skip if we've already yielded from reasoning_details to avoid duplicate display.
+				// Handle top-level reasoning field for UI display and capture.
+				// Skip display if we've already yielded from reasoning_details to avoid duplicate display.
+				// Capture plain text anyway: the post-loop step synthesizes a reasoning.text
+				// detail only when the stream sent no reasoning_details at all (#1107).
 				if ("reasoning" in delta && delta.reasoning && typeof delta.reasoning === "string") {
+					plainReasoningText += delta.reasoning
 					if (!hasYieldedReasoningFromDetails) {
 						yield { type: "reasoning", text: delta.reasoning }
 					}
@@ -548,6 +558,13 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		if (reasoningDetailsAccumulator.size > 0) {
 			const rawDetails = Array.from(reasoningDetailsAccumulator.values())
 			this.currentReasoningDetails = consolidateReasoningDetails(rawDetails)
+		} else if (plainReasoningText) {
+			// Plain-only streams (e.g. poolside/laguna-s-2.1) send reasoning as a top-level
+			// string, never as reasoning_details. Synthesize one reasoning.text detail so
+			// prepareAssistantMessage stores it and the next request sends it back (#1107).
+			this.currentReasoningDetails = consolidateReasoningDetails([
+				{ type: "reasoning.text", text: plainReasoningText, index: 0 },
+			])
 		}
 
 		if (lastUsage) {
@@ -598,6 +615,10 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// still carry the fabricated max_tokens value and a boolean
 		// supportsReasoningEffort with no default effort.
 		info = applyOpenRouterMoonshotK3Profile(id, info)
+
+		// Re-apply the Laguna profile at consumption time for the same cache reason.
+		// A record cached before the profile existed carries no preserveReasoning flag.
+		info = applyOpenRouterLagunaProfile(id, info)
 
 		// Apply tool preferences for models accessed through routers (OpenAI, Gemini)
 		info = applyRouterToolPreferences(id, info)

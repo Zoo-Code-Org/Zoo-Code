@@ -21,7 +21,7 @@ import { OPENROUTER_DEFAULT_PROVIDER_NAME, openRouterDefaultModelInfo, providerI
 import type { ModelInfo } from "@roo-code/types"
 import { ApiProviderError, extractApiProviderErrorProperties, getErrorMessage } from "@roo-code/types"
 
-import { applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
+import { applyOpenRouterLagunaProfile, applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
 
 import { OpenRouterHandler } from "../openrouter"
 import { checkContextWindowExceededError } from "../../../core/context/context-management/context-error-handling"
@@ -385,6 +385,39 @@ describe("OpenRouterHandler", () => {
 			expect(applyOpenRouterMoonshotK3Profile("moonshotai/kimi-k2-thinking", record)).toBe(record)
 		})
 	})
+
+	describe("applyOpenRouterLagunaProfile", () => {
+		it("sets preserveReasoning on a stale cached Laguna record (#1107)", () => {
+			const stale: ModelInfo = {
+				maxTokens: 8192,
+				contextWindow: 1_048_576,
+				supportsImages: false,
+				supportsPromptCache: false,
+				inputPrice: 0,
+				outputPrice: 0,
+			}
+
+			const result = applyOpenRouterLagunaProfile("poolside/laguna-s-2.1", stale)
+
+			expect(result.preserveReasoning).toBe(true)
+			expect(result.contextWindow).toBe(1_048_576)
+			// The original record (e.g. a shared cache entry) must not be mutated.
+			expect(stale.preserveReasoning).toBeUndefined()
+		})
+
+		it("leaves non-Laguna model records untouched", () => {
+			const record: ModelInfo = { maxTokens: 8192, contextWindow: 200_000, supportsPromptCache: false }
+
+			expect(applyOpenRouterLagunaProfile("anthropic/claude-sonnet-4", record)).toBe(record)
+		})
+	})
+	// `openai` is mocked for this file, so the prototype is a plain object here.
+	// Reaching it once keeps the casts out of each test body.
+	const stubChatCreate = (mockCreate: ReturnType<typeof vitest.fn>) => {
+		const proto = OpenAI.prototype as unknown as { chat: { completions: { create: unknown } } }
+		proto.chat = { completions: { create: mockCreate } }
+	}
+
 	describe("createMessage", () => {
 		it("generates correct stream chunks", async () => {
 			const handler = new OpenRouterHandler(mockOptions)
@@ -495,13 +528,6 @@ describe("OpenRouterHandler", () => {
 
 			const requestBody = (mockCreate: ReturnType<typeof vitest.fn>) =>
 				mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[0]
-
-			// `openai` is mocked for this file, so the prototype is a plain object here.
-			// Reaching it once keeps the casts out of each test body.
-			const stubChatCreate = (mockCreate: ReturnType<typeof vitest.fn>) => {
-				const proto = OpenAI.prototype as unknown as { chat: { completions: { create: unknown } } }
-				proto.chat = { completions: { create: mockCreate } }
-			}
 
 			const cacheControlsIn = (body: unknown) => {
 				const found: Array<Record<string, unknown>> = []
@@ -879,6 +905,117 @@ describe("OpenRouterHandler", () => {
 				expect((thrown as Error).message.startsWith("openrouter"), name).toBe(true)
 				expect((thrown as Error).message, name).not.toContain("OpenRouter")
 			}
+		})
+
+		it("captures plain reasoning text for the next request (#1107)", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+
+			const mockStream = asyncStreamFrom([
+				{ id: "test-id", choices: [{ delta: { reasoning: "I should read the file first. " } }] },
+				{ id: "test-id", choices: [{ delta: { reasoning: "Then I will edit it." } }] },
+				{ id: "test-id", choices: [{ delta: { content: "Reading now." } }] },
+			])
+
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			stubChatCreate(mockCreate)
+
+			const chunks = await collectStream(handler.createMessage("test system prompt", []))
+
+			expect(chunks).toEqual([
+				{ type: "reasoning", text: "I should read the file first. " },
+				{ type: "reasoning", text: "Then I will edit it." },
+				{ type: "text", text: "Reading now." },
+			])
+			expect(handler.getReasoningDetails()).toEqual([
+				expect.objectContaining({
+					type: "reasoning.text",
+					text: "I should read the file first. Then I will edit it.",
+					index: 0,
+				}),
+			])
+		})
+
+		it("keeps reasoning_details and drops plain text when both arrive (#1107)", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+
+			const mockStream = asyncStreamFrom([
+				{
+					id: "test-id",
+					choices: [
+						{
+							delta: {
+								reasoning: "plain copy that must not be stored twice",
+								reasoning_details: [{ type: "reasoning.text", text: "detailed thought", index: 0 }],
+							},
+						},
+					],
+				},
+				{ id: "test-id", choices: [{ delta: { content: "Answer." } }] },
+			])
+
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			stubChatCreate(mockCreate)
+
+			await collectStream(handler.createMessage("test system prompt", []))
+
+			expect(handler.getReasoningDetails()).toEqual([
+				expect.objectContaining({ type: "reasoning.text", text: "detailed thought", index: 0 }),
+			])
+		})
+
+		it("sends captured plain reasoning back on the next request (#1107)", async () => {
+			const { prepareApiConversationMessage } = await import("../../../core/task/apiConversationHistory")
+			const { convertToOpenAiMessages } = await import("../../transform/openai-format")
+
+			const handler = new OpenRouterHandler(mockOptions)
+
+			const mockStream = asyncStreamFrom([
+				{ id: "test-id", choices: [{ delta: { reasoning: "I should read the file first. " } }] },
+				{ id: "test-id", choices: [{ delta: { reasoning: "Then I will edit it." } }] },
+				{ id: "test-id", choices: [{ delta: { content: "Reading now." } }] },
+			])
+
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			stubChatCreate(mockCreate)
+
+			await collectStream(handler.createMessage("test system prompt", []))
+
+			// Storage step: the captured detail lands on the stored assistant message.
+			const stored = prepareApiConversationMessage({
+				message: { role: "assistant", content: [{ type: "text", text: "Reading now." }] },
+				reasoning: "I should read the file first. Then I will edit it.",
+				api: handler,
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "poolside/laguna-s-2.1",
+				},
+				apiConversationHistory: [],
+			}) as unknown as { reasoning_details?: Array<{ type: string; text?: string }> }
+
+			expect(stored.reasoning_details).toEqual([
+				expect.objectContaining({
+					type: "reasoning.text",
+					text: "I should read the file first. Then I will edit it.",
+				}),
+			])
+
+			// Send-back step: the OpenAI conversion carries the detail on the wire message.
+			const outgoing = convertToOpenAiMessages([
+				{
+					role: "assistant",
+					content: "Reading now.",
+					...(stored.reasoning_details ? { reasoning_details: stored.reasoning_details } : {}),
+				} as Anthropic.Messages.MessageParam,
+			]) as Array<{ role: string; reasoning_details?: Array<{ type: string; text?: string }> }>
+
+			expect(outgoing).toHaveLength(1)
+			expect(outgoing[0].role).toBe("assistant")
+			expect(outgoing[0].reasoning_details).toEqual([
+				expect.objectContaining({
+					type: "reasoning.text",
+					text: "I should read the file first. Then I will edit it.",
+				}),
+			])
 		})
 
 		it("yields tool_call_end events when finish_reason is tool_calls", async () => {
