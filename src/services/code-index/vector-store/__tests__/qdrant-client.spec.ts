@@ -24,10 +24,11 @@ vitest.mock("../../../../i18n", () => ({
 	},
 }))
 vitest.mock("path", async () => {
-	const actual = await vitest.importActual("path")
+	const actual = await vitest.importActual<typeof import("path")>("path")
 	return {
 		...actual,
 		sep: "/",
+		normalize: actual.posix.normalize,
 		posix: actual.posix,
 	}
 })
@@ -1024,6 +1025,37 @@ describe("QdrantVectorStore", () => {
 		)
 		;(console.warn as any).mockRestore()
 	})
+	describe("deletePointsByMultipleFilePaths", () => {
+		it("skips the deletion only when the collection is confirmed absent", async () => {
+			mockQdrantClientInstance.getCollection.mockRejectedValueOnce({ response: { status: 404 } })
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).resolves.toBeUndefined()
+			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+		})
+
+		it("rejects when collection availability cannot be verified", async () => {
+			const unavailable = new Error("Collection connection failed")
+			mockQdrantClientInstance.getCollection.mockRejectedValueOnce(unavailable)
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).rejects.toBe(unavailable)
+			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+		})
+
+		it("rejects failed point deletion so callers can retain the corresponding cache entries", async () => {
+			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
+			const failure = new Error("Point deletion failed")
+			mockQdrantClientInstance.delete.mockRejectedValueOnce(failure)
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).rejects.toBe(failure)
+			expect(mockQdrantClientInstance.delete).toHaveBeenCalledExactlyOnceWith(expectedCollectionName, {
+				filter: {
+					must: [
+						{ key: "pathSegments.0", match: { value: "src" } },
+						{ key: "pathSegments.1", match: { value: "example.ts" } },
+					],
+				},
+				wait: true,
+			})
+		})
+	})
+
 	describe("deleteCollection", () => {
 		it("should delete collection when it exists", async () => {
 			// Mock collectionExists to return true

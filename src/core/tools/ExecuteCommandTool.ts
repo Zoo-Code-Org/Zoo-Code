@@ -126,19 +126,6 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			}
 
 			const canonicalCommand = unescapeHtmlEntities(command)
-			const workingDirectory =
-				customCwd && !path.isAbsolute(customCwd) ? path.resolve(task.cwd, customCwd) : customCwd || task.cwd
-			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(
-				canonicalCommand,
-				workingDirectory,
-			)
-
-			if (ignoredFileAttemptedToAccess) {
-				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
-				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
-				return
-			}
-
 			task.consecutiveMistakeCount = 0
 
 			// Detect shell syntax errors (unterminated quotes, unclosed heredocs) before
@@ -186,6 +173,17 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				pushToolResult(formatResponse.toolError(resolutionError))
 				return
 			}
+			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(
+				canonicalCommand,
+				workingDirectory,
+			)
+
+			if (ignoredFileAttemptedToAccess) {
+				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
+				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
+				return
+			}
+
 			let dcgDecision: DcgDecision | undefined
 			if (provider?.contextProxy.getValue("destructiveCommandGuardEnabled") === true) {
 				const workingDirectoryError = await commandWorkingDirectoryError(workingDirectory)

@@ -210,6 +210,19 @@ describe("FileWatcher", () => {
 		expect(ignoreController.dispose).not.toHaveBeenCalled()
 	})
 
+	it("keeps the cache and avoids upserting when vector deletion fails", async () => {
+		const uri = vscode.Uri.file("/mock/workspace/src/existing.ts")
+		const cachedHash = "previous-hash"
+		mockCacheManager.getHash.mockReturnValue(cachedHash)
+		mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValueOnce(new Error("deletion unavailable"))
+		await fileWatcher["processBatch"](new Map([[uri.fsPath, { uri, type: "change" }]]))
+
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([uri.fsPath])
+		expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+	})
+
 	it.each(["delete", "change"] as const)(
 		"invalidates hashes for a cancelled batch after %s removes its points",
 		async (eventType) => {
@@ -245,6 +258,54 @@ describe("FileWatcher", () => {
 			const restored = await fileWatcher.processFile(removed.fsPath)
 			expect(restored.status).toBe("processed_for_batching")
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledOnce()
+		},
+	)
+
+	it.each([true, false])(
+		"never writes a second segment or retries after disposal (first write succeeds=%s)",
+		async (succeeds) => {
+			fileWatcher.dispose()
+			fileWatcher = new FileWatcher(
+				"/mock/workspace",
+				mockContext,
+				mockCacheManager,
+				mockEmbedder,
+				mockVectorStore,
+				mockIgnoreInstance,
+				undefined,
+				1,
+			)
+			let finishWrite!: () => void
+			let failWrite!: (error: Error) => void
+			let startWrite!: () => void
+			const started = new Promise<void>((resolve) => {
+				startWrite = resolve
+			})
+			const pending = new Promise<void>((resolve, reject) => {
+				finishWrite = resolve
+				failWrite = reject
+			})
+			mockVectorStore.upsertPoints.mockImplementationOnce(() => {
+				startWrite()
+				return pending
+			})
+			const files = ["first.ts", "second.ts"].map((file) => {
+				const uri = vscode.Uri.file(`/mock/workspace/src/${file}`)
+				return [uri.fsPath, { uri, type: "create" }] as const
+			})
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.1], [0.2]] })
+			const processing = fileWatcher["processBatch"](new Map(files))
+			await started
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			fileWatcher.dispose()
+			if (succeeds) finishWrite()
+			else failWrite(new Error("upsert failed"))
+			await processing
+			await vi.runOnlyPendingTimersAsync()
+
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 		},
 	)
 
