@@ -178,6 +178,10 @@ export function clearSubagentSessionsForTask(parentTaskId: string): void {
 	}
 }
 
+export function hasSubagentSessionsForTask(parentTaskId: string): boolean {
+	return (subagentSessionsByParent.get(parentTaskId)?.size ?? 0) > 0
+}
+
 export function getSubagentSessionState(parentTaskId: string, subagentId: string): SubagentItemState | undefined {
 	return subagentSessionsByParent.get(parentTaskId)?.get(subagentId)?.stateEntry
 }

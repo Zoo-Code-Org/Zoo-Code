@@ -151,6 +151,8 @@ export interface EffectiveToolPolicyInput {
 	experiments?: Record<string, boolean>
 	todoListEnabled?: boolean
 	browserToolEnabled?: boolean
+	hasActiveSubagents?: boolean
+	hasBackgroundCommands?: boolean
 	codeIndexManager?: CodeIndexManager
 	/**
 	 * Optional explicit per-mode MCP server allowlist. When provided it takes
@@ -252,6 +254,8 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		experiments,
 		todoListEnabled,
 		browserToolEnabled,
+		hasActiveSubagents,
+		hasBackgroundCommands,
 		codeIndexManager,
 		allowedMcpServers,
 	} = input
@@ -322,6 +326,18 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 	// 6b. Drop browser_action when browser automation is disabled.
 	if (browserToolEnabled === false) {
 		allowedToolNames.delete("browser_action")
+	}
+
+	// 6c. Omit subagent follow-up/worktree tools until a subagent session exists in this task.
+	if (hasActiveSubagents === false) {
+		allowedToolNames.delete("message_subagent")
+		allowedToolNames.delete("manage_subagent_worktree")
+	}
+
+	// 6d. Omit background output/stop tools until a background command has started in this task.
+	if (hasBackgroundCommands === false) {
+		allowedToolNames.delete("read_background_output")
+		allowedToolNames.delete("stop_background_command")
 	}
 
 	// 7. Drop generate_image unless the image-generation experiment is enabled.

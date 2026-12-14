@@ -801,4 +801,28 @@ describe("resolveEffectiveToolPolicy - protocol tool honoring (fresh module)", (
 			vi.resetModules()
 		}
 	})
+
+	it("omits inactive subagent/background follow-up tools when runtime flags are false and unlocks them when active", () => {
+		const idle = resolveEffectiveToolPolicy({
+			mode: "auto",
+			hasActiveSubagents: false,
+			hasBackgroundCommands: false,
+		})
+		expect(idle.tools.has("run_subagents")).toBe(true)
+		expect(idle.tools.has("start_background_command")).toBe(true)
+		expect(idle.tools.has("message_subagent")).toBe(false)
+		expect(idle.tools.has("manage_subagent_worktree")).toBe(false)
+		expect(idle.tools.has("read_background_output")).toBe(false)
+		expect(idle.tools.has("stop_background_command")).toBe(false)
+
+		const active = resolveEffectiveToolPolicy({
+			mode: "auto",
+			hasActiveSubagents: true,
+			hasBackgroundCommands: true,
+		})
+		expect(active.tools.has("message_subagent")).toBe(true)
+		expect(active.tools.has("manage_subagent_worktree")).toBe(true)
+		expect(active.tools.has("read_background_output")).toBe(true)
+		expect(active.tools.has("stop_background_command")).toBe(true)
+	})
 })

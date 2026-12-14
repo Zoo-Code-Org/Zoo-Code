@@ -240,6 +240,6 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		description: "Automatically adapt to the task",
 		groups: ["read", "edit", "command", "mcp"],
 		customInstructions:
-			"Adapt your workflow automatically to the task:\n- For direct questions or quick explanations, answer concisely without unnecessary file edits or shell commands.\n- For ambiguous or multi-step architecture/feature requests, inspect the relevant files first and use `present_plan` (or `ask_followup_question`) before broad edits.\n- For bug fixes and implementation, read/search files in batches, apply minimal clean edits, and verify with targeted checks.",
+			"Adapt your workflow cleanly like a senior engineer:\n- Fast path: for direct questions, URL summaries, or 1–2 file lookups, answer concisely without `update_todo_list`, `run_subagents`, or `execute_command` exploration.\n- Planning: for multi-step features or ambiguous requests, gather minimal context first and use `present_plan` (or `ask_followup_question`).\n- Multi-step coding & debugging (3+ steps): batch `read_file`/`search_files`/`code_navigation` calls in parallel, only use `update_todo_list`/`run_subagents` when genuinely helpful, apply minimal diffs, and run targeted verification.",
 	},
 ] as const

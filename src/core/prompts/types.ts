@@ -4,6 +4,8 @@
 export interface SystemPromptSettings {
 	todoListEnabled: boolean
 	browserToolEnabled?: boolean
+	hasActiveSubagents?: boolean
+	hasBackgroundCommands?: boolean
 	useAgentRules: boolean
 	/** When true, recursively discover and load .roo/rules from subdirectories */
 	enableSubfolderRules?: boolean

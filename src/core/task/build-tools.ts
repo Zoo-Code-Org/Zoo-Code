@@ -32,6 +32,8 @@ interface BuildToolsOptions {
 	disabledTools?: string[]
 	modelInfo?: ModelInfo
 	browserToolEnabled?: boolean
+	hasActiveSubagents?: boolean
+	hasBackgroundCommands?: boolean
 	/**
 	 * If true, returns all tools without mode filtering, but also includes
 	 * the list of allowed tool names for use with allowedFunctionNames.
@@ -120,6 +122,8 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	const filterSettings = {
 		todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
 		browserToolEnabled,
+		hasActiveSubagents: options.hasActiveSubagents,
+		hasBackgroundCommands: options.hasBackgroundCommands,
 		disabledTools,
 		modelInfo,
 	}

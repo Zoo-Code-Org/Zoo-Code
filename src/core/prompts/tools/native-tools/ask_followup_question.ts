@@ -2,19 +2,7 @@ import type OpenAI from "openai"
 
 export const MAX_FOLLOW_UP_SUGGESTIONS = 4
 
-const ASK_FOLLOWUP_QUESTION_DESCRIPTION = `Ask the user one or a short multi-step sequence of clarifying questions to gather additional information needed to complete the task.
-
-Parameters:
-- question: (required) Primary question text (or first question when asking multiple steps)
-- follow_up: (required) List of 2-4 suggested answers for the primary question. Suggestions must be complete, actionable answers without placeholders. Optionally include mode to switch modes (code/architect/etc.)
-- multi_select: (optional, null if omitted) Set to true when the user can pick multiple options at once for the primary question
-- questions: (optional, null if asking a single question) Provide an array of 2+ steps [{ question, multi_select, follow_up }] when you need to ask multiple related clarifying questions in one interactive wizard instead of back-to-back tool calls
-
-Example: Asking for file path
-{ "question": "What is the path to the frontend-config.json file?", "follow_up": [{ "text": "./src/frontend-config.json", "mode": null }, { "text": "./config/frontend-config.json", "mode": null }, { "text": "./frontend-config.json", "mode": null }], "multi_select": null, "questions": null }
-
-Example: Asking a 2-step wizard with single + multi-select
-{ "question": "Which style direction do you prefer?", "follow_up": [{ "text": "Minimal monochrome", "mode": null }, { "text": "Warm editorial", "mode": null }], "multi_select": false, "questions": [{ "question": "Which style direction do you prefer?", "multi_select": false, "follow_up": [{ "text": "Minimal monochrome", "mode": null }, { "text": "Warm editorial", "mode": null }] }, { "question": "Which sections should be included?", "multi_select": true, "follow_up": [{ "text": "Pricing", "mode": null }, { "text": "Testimonials", "mode": null }, { "text": "FAQ", "mode": null }] }] }`
+const ASK_FOLLOWUP_QUESTION_DESCRIPTION = `Ask the user one question or a multi-step wizard (via \`questions\`) when missing details block progress. Provide 2-4 actionable suggestions in \`follow_up\` without placeholders.`
 
 const QUESTION_PARAMETER_DESCRIPTION = `Clear, specific question that captures the missing information you need`
 
