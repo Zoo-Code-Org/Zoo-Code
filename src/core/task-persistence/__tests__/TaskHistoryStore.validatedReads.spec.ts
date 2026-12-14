@@ -118,4 +118,56 @@ describe("TaskHistoryStore ordinary history reads (LIFE-GAP-018)", () => {
 		expect(store.get("task-keeper")?.id).toBe("task-keeper")
 		expect(store.get("task-broken")).toBeUndefined()
 	})
+
+	it("preserves an unknown field across a read and a save", async () => {
+		await writeRawHistoryFile(storagePath, "task-forward", {
+			...makeValidItem("task-forward"),
+			futureField: "keep-me",
+		})
+		const store = new TaskHistoryStore(storagePath)
+		await store.initialize()
+		const loaded = store.get("task-forward")
+		expect(loaded).toBeDefined()
+		expect((loaded as unknown as Record<string, unknown>)["futureField"]).toBe("keep-me")
+
+		await store.upsert({ ...loaded!, title: "Renamed" })
+		const persisted = JSON.parse(
+			await fs.readFile(path.join(storagePath, "tasks", "task-forward", GlobalFileNames.historyItem), "utf8"),
+		) as Record<string, unknown>
+		expect(persisted["futureField"]).toBe("keep-me")
+		expect(persisted["title"]).toBe("Renamed")
+	})
+
+	it("does not apply an auto title to a schema-invalid record", async () => {
+		await writeRawHistoryFile(storagePath, "task-autotitle-bad", {
+			...makeValidItem("task-autotitle-bad"),
+			status: "bogus",
+		})
+		const store = new TaskHistoryStore(storagePath)
+		await store.initialize()
+		const result = await store.setAutoTitleIfAbsent("task-autotitle-bad", "Generated title")
+		expect(result.applied).toBe(false)
+		const persisted = JSON.parse(
+			await fs.readFile(
+				path.join(storagePath, "tasks", "task-autotitle-bad", GlobalFileNames.historyItem),
+				"utf8",
+			),
+		) as Record<string, unknown>
+		expect(persisted["autoTitle"]).toBeUndefined()
+	})
+
+	it("finds a legacy record without a status on the auto-title read", async () => {
+		await writeRawHistoryFile(storagePath, "task-autotitle-legacy", makeValidItem("task-autotitle-legacy"))
+		const store = new TaskHistoryStore(storagePath)
+		await store.initialize()
+		// The mocked safeWriteJson ignores merge callbacks. The real one applies
+		// them under the file lock. Exercise the read gate only here: a legacy
+		// record reads as found, so the title path engages instead of skipping.
+		const read = await store["readTaskFileForAutoTitle"]("task-autotitle-legacy")
+		expect(read.kind).toBe("found")
+		if (read.kind === "found") {
+			expect(read.item.id).toBe("task-autotitle-legacy")
+			expect(read.item.status).toBeUndefined()
+		}
+	})
 })

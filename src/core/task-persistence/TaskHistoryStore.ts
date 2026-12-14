@@ -925,8 +925,22 @@ export class TaskHistoryStore {
 
 		try {
 			const raw = await readFileWithMissingRetry(filePath)
-			const parsed = historyItemSchema.safeParse(JSON.parse(raw))
-			if (!parsed.success || parsed.data.id !== taskId) {
+			let value: unknown
+			try {
+				value = JSON.parse(raw)
+			} catch {
+				console.warn(`[TaskHistoryStore] Rejecting malformed task history for ${taskId}: invalid JSON`)
+				return null
+			}
+			const parsed = historyItemSchema.safeParse(value)
+			if (!parsed.success) {
+				console.warn(`[TaskHistoryStore] Rejecting invalid task history for ${taskId}:`, parsed.error.issues)
+				return null
+			}
+			if (parsed.data.id !== taskId) {
+				console.warn(
+					`[TaskHistoryStore] Rejecting mismatched task history for ${taskId}: record id ${parsed.data.id}`,
+				)
 				return null
 			}
 			return parsed.data
@@ -1128,8 +1142,11 @@ export class TaskHistoryStore {
 		try {
 			const value: unknown = JSON.parse(raw)
 			const parsed = historyItemSchema.safeParse(value)
-			if (!parsed.success || parsed.data.id !== taskId) {
-				return this.unreadableForAutoTitle(taskId, `task file failed schema validation`)
+			if (!parsed.success) {
+				return this.unreadableForAutoTitle(taskId, parsed.error.issues)
+			}
+			if (parsed.data.id !== taskId) {
+				return this.unreadableForAutoTitle(taskId, `task file has id ${JSON.stringify(parsed.data.id)}`)
 			}
 			return { kind: "found", item: parsed.data }
 		} catch (error) {
