@@ -894,6 +894,14 @@
 		"execaShellPath": {
 			"label": "Shell für das Inline-Terminal",
 			"description": "Absoluter Pfad zur Shell-Datei, in der das Inline-Terminal Befehle ausführt, zum Beispiel /bin/bash oder C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leer lassen, um die Standard-Shell der Plattform zu verwenden, nicht die Standard-Shell von VS Code. Die Standard-Shell der Plattform ist /bin/sh unter Linux und macOS und cmd.exe unter Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

@@ -67,6 +67,8 @@ import {
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 	DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
+	DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
@@ -170,6 +172,7 @@ import {
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
+import { ScheduleService } from "../../services/schedule/ScheduleService"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
@@ -442,6 +445,7 @@ export class ClineProvider
 	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
+	private readonly scheduleService: ScheduleService
 
 	/**
 	 * Mode -> profile id choices made by this window. The persisted mode map in
@@ -549,6 +553,24 @@ export class ClineProvider
 		})
 
 		this.marketplaceManager = new MarketplaceManager(this.context, this.customModesManager)
+
+		this.scheduleService = new ScheduleService(this.context?.globalState, async (job) => {
+			if (this._disposed) {
+				return
+			}
+			try {
+				const activeTask = this.getCurrentTask()
+				if (job.kind === "timer" && job.taskId && activeTask && activeTask.taskId === job.taskId) {
+					await activeTask.submitUserMessage(job.prompt)
+				} else {
+					await this.createTask(job.prompt)
+				}
+			} catch (error) {
+				this.log(
+					`[ScheduleService] Failed to execute scheduled job '${job.id}': ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+		})
 
 		// Forward <most> task events to the provider.
 		// We do something fairly similar for the IPC-based API.
@@ -1086,6 +1108,7 @@ export class ClineProvider
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
 		this.taskTitleService.dispose()
+		this.scheduleService.dispose()
 		this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
@@ -1095,6 +1118,10 @@ export class ClineProvider
 		this.removeAllListeners()
 
 		McpServerManager.unregisterProvider(this)
+	}
+
+	public getScheduleService(): ScheduleService {
+		return this.scheduleService
 	}
 
 	public get isViewVisible(): boolean {
@@ -3278,6 +3305,8 @@ export class ClineProvider
 			terminalZdotdir,
 			terminalProfile,
 			execaShellPath,
+			terminalSandboxEnabled,
+			terminalSandboxAllowNetwork,
 			mcpEnabled,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3480,6 +3509,8 @@ export class ClineProvider
 			terminalZdotdir: terminalZdotdir ?? false,
 			terminalProfile,
 			execaShellPath,
+			terminalSandboxEnabled: terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+			terminalSandboxAllowNetwork: terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
 			mcpEnabled: mcpEnabled ?? true,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3805,6 +3836,9 @@ export class ClineProvider
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
 			execaShellPath: stateValues.execaShellPath ?? "",
+			terminalSandboxEnabled: stateValues.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+			terminalSandboxAllowNetwork:
+				stateValues.terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,

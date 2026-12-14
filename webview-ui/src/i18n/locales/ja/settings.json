@@ -893,6 +893,14 @@
 		"execaShellPath": {
 			"label": "インラインターミナルのシェル",
 			"description": "インラインターミナルがコマンドを実行するシェルの絶対パス。例: /bin/bash または C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。VS Code の既定のシェルではなく、プラットフォームの既定のシェルを使用するには空のままにしてください。プラットフォームの既定は、Linux と macOS では /bin/sh、Windows では cmd.exe です。"
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

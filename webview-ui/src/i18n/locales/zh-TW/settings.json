@@ -920,6 +920,14 @@
 		"execaShellPath": {
 			"label": "內嵌終端機 shell",
 			"description": "內嵌終端機執行命令所使用的 shell 可執行檔的絕對路徑，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空則使用平台的預設 shell，而不是 VS Code 的預設 shell。平台的預設 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

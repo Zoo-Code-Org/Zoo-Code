@@ -7,6 +7,7 @@ import { formatResponse } from "../prompts/responses"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
 import type { DcgDecision } from "../../services/destructive-command-guard"
 import { BackgroundCommandManager } from "../../services/command/BackgroundCommandManager"
+import { prepareSandboxedCommand } from "../../services/command/TerminalSandbox"
 import { t } from "../../i18n"
 import type { ToolUse } from "../../shared/tools"
 
@@ -87,7 +88,14 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 
 			const providerState = await provider?.getState()
 			const blanketAutoDeny = isBlanketDenyEngaged(providerState)
-			const isProtectedAsk = dcgDecision !== undefined && dcgDecision.decision === "deny" && !blanketAutoDeny
+			const sandboxPreview = prepareSandboxedCommand(normalizedCommand, {
+				enabled: providerState?.terminalSandboxEnabled ?? true,
+				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
+				cwd: workingDirectory,
+			})
+			const isProtectedAsk =
+				(dcgDecision !== undefined && dcgDecision.decision === "deny" && !blanketAutoDeny) ||
+				(sandboxPreview.requiresConfirmation && !blanketAutoDeny)
 
 			let didApprove: boolean
 			if (dcgDecision === undefined) {
@@ -109,9 +117,17 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 				return
 			}
 
+			const freshState = await provider?.getState()
+			const freshSandbox = prepareSandboxedCommand(normalizedCommand, {
+				enabled: freshState?.terminalSandboxEnabled ?? true,
+				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
+				cwd: workingDirectory,
+			})
+
 			const started = BackgroundCommandManager.getInstance().start({
 				taskId: task.taskId,
-				command: normalizedCommand,
+				command: freshSandbox.wrappedCommand,
+				displayCommand: normalizedCommand,
 				cwd: workingDirectory,
 			})
 

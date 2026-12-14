@@ -88,7 +88,7 @@ export class BackgroundCommandManager {
 		}
 	}
 
-	start(options: { taskId: string; command: string; cwd: string }): {
+	start(options: { taskId: string; command: string; displayCommand?: string; cwd: string }): {
 		id: string
 		command: string
 		cwd: string
@@ -113,7 +113,7 @@ export class BackgroundCommandManager {
 		const managed: ManagedBackgroundProcess = {
 			id,
 			taskId: options.taskId,
-			command: options.command,
+			command: options.displayCommand ?? options.command,
 			cwd: options.cwd,
 			pid: child.pid,
 			status: "running",
@@ -211,6 +211,10 @@ export class BackgroundCommandManager {
 			}
 		}
 		return { id: proc.id, status: proc.status }
+	}
+
+	hasProcessesForTask(taskId: string): boolean {
+		return (this.tasks.get(taskId)?.size ?? 0) > 0
 	}
 
 	stopAllForTask(taskId: string): void {

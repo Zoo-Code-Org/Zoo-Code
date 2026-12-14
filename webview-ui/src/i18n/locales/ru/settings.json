@@ -920,6 +920,14 @@
 		"execaShellPath": {
 			"label": "Shell встроенного терминала",
 			"description": "Абсолютный путь к исполняемому файлу shell, в котором встроенный терминал выполняет команды, например /bin/bash или C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Оставьте пустым, чтобы использовать стандартный shell платформы, а не стандартный shell VS Code. Стандартный shell платформы — /bin/sh в Linux и macOS и cmd.exe в Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Песочница терминала (ОС-изоляция)",
+			"description": "Ограничивает запись команд рабочей папкой проекта и скрывает чувствительные каталоги в $HOME на Linux (bwrap) и macOS (sandbox-exec); на Windows усиливает запрос подтверждения для опасных путей."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Разрешить сеть внутри песочницы терминала",
+			"description": "Оставляет сеть доступной для git, пакетных менеджеров и тестов. Отключите для строгой офлайн-изоляции."
 		}
 	},
 	"advancedSettings": {

@@ -60,6 +60,7 @@ export const toolNames = [
 	"skill",
 	"generate_image",
 	"browser_action",
+	"schedule",
 	"custom_tool",
 	"invalid_tool_call",
 ] as const

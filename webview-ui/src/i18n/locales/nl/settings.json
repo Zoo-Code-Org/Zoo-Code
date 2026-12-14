@@ -894,6 +894,14 @@
 		"execaShellPath": {
 			"label": "Shell voor Inline Terminal",
 			"description": "Absoluut pad naar de shell-toepassing waarin de Inline Terminal commando's uitvoert, bijvoorbeeld /bin/bash of C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Laat leeg om de standaardshell van het platform te gebruiken, niet de standaardshell van VS Code. De standaardshell van het platform is /bin/sh op Linux en macOS, en cmd.exe op Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

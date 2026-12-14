@@ -23,6 +23,7 @@ import readBackgroundOutput from "./read_background_output"
 import readCommandOutput from "./read_command_output"
 import renderWidget from "./render_widget"
 import runSubagents from "./run_subagents"
+import schedule from "./schedule"
 import { createReadFileTool, type ReadFileToolOptions } from "./read_file"
 import runSlashCommand from "./run_slash_command"
 import skill from "./skill"
@@ -86,6 +87,7 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		renderWidget,
 		runSubagents,
 		readCommandOutput,
+		schedule,
 		createReadFileTool(readFileOptions),
 		runSlashCommand,
 		skill,

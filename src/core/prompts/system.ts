@@ -88,6 +88,8 @@ async function generatePrompt(
 		experiments,
 		todoListEnabled: settings?.todoListEnabled,
 		browserToolEnabled: settings?.browserToolEnabled,
+		hasActiveSubagents: settings?.hasActiveSubagents,
+		hasBackgroundCommands: settings?.hasBackgroundCommands,
 		codeIndexManager,
 	})
 

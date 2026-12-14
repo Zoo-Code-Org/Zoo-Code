@@ -48,6 +48,7 @@ import { memorySaveTool } from "../tools/MemorySaveTool"
 import { startBackgroundCommandTool } from "../tools/StartBackgroundCommandTool"
 import { readBackgroundOutputTool } from "../tools/ReadBackgroundOutputTool"
 import { stopBackgroundCommandTool } from "../tools/StopBackgroundCommandTool"
+import { scheduleTool } from "../tools/ScheduleTool"
 import { runLifecycleHooks } from "../../services/hooks/HooksManager"
 import { ProjectMemoryService } from "../../services/memory/ProjectMemoryService"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
@@ -596,6 +597,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					case "read_background_output":
 					case "stop_background_command":
 						return `[${block.name} '${block.params.process_id}']`
+					case "schedule":
+						return `[${block.name} (${block.params.action ?? "create"})]`
 					case "run_slash_command":
 						return `[${block.name} for '${block.params.command}'${block.params.args ? ` with args: ${block.params.args}` : ""}]`
 					case "skill":
@@ -1228,6 +1231,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "stop_background_command":
 					await stopBackgroundCommandTool.handle(cline, block as ToolUse<"stop_background_command">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "schedule":
+					await scheduleTool.handle(cline, block as ToolUse<"schedule">, {
 						askApproval,
 						handleError,
 						pushToolResult,

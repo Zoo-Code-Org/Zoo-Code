@@ -893,6 +893,14 @@
 		"execaShellPath": {
 			"label": "인라인 터미널 셸",
 			"description": "인라인 터미널이 명령을 실행하는 셸 실행 파일의 절대 경로입니다. 예: /bin/bash 또는 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code의 기본 셸이 아니라 플랫폼 기본 셸을 사용하려면 비워 두십시오. 플랫폼 기본 셸은 Linux와 macOS에서는 /bin/sh이고, Windows에서는 cmd.exe입니다."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

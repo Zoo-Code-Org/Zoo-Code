@@ -893,6 +893,14 @@
 		"execaShellPath": {
 			"label": "Shell Terminal Inline",
 			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell default platform, bukan shell default VS Code. Shell default platform adalah /bin/sh di Linux dan macOS, dan cmd.exe di Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

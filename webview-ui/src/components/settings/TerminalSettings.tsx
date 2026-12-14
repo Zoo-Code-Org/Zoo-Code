@@ -34,6 +34,8 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	terminalZdotdir?: boolean
 	terminalProfile?: string
 	execaShellPath?: string
+	terminalSandboxEnabled?: boolean
+	terminalSandboxAllowNetwork?: boolean
 	onTerminalProfilePickerOpened?: () => void
 	setCachedStateField: SetCachedStateField<
 		| "terminalOutputPreviewSize"
@@ -48,6 +50,8 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "terminalZdotdir"
 		| "terminalProfile"
 		| "execaShellPath"
+		| "terminalSandboxEnabled"
+		| "terminalSandboxAllowNetwork"
 	>
 }
 
@@ -68,6 +72,8 @@ export const TerminalSettings = ({
 	terminalZdotdir,
 	terminalProfile,
 	execaShellPath,
+	terminalSandboxEnabled,
+	terminalSandboxAllowNetwork,
 	onTerminalProfilePickerOpened,
 	setCachedStateField,
 	className,
@@ -180,6 +186,45 @@ export const TerminalSettings = ({
 						{t("settings:terminal.collapseCommandOutput.description")}
 					</div>
 				</SearchableSetting>
+
+				<SearchableSetting
+					settingId="terminal-sandbox-enabled"
+					section="terminal"
+					label={t("settings:terminal.sandboxEnabled.label")}>
+					<VSCodeCheckbox
+						checked={terminalSandboxEnabled ?? true}
+						onChange={(event) =>
+							setCachedStateField("terminalSandboxEnabled", (event.target as HTMLInputElement).checked)
+						}
+						data-testid="terminal-sandbox-enabled-checkbox">
+						<span className="font-medium">{t("settings:terminal.sandboxEnabled.label")}</span>
+					</VSCodeCheckbox>
+					<div className="text-vscode-descriptionForeground text-sm mt-1">
+						{t("settings:terminal.sandboxEnabled.description")}
+					</div>
+				</SearchableSetting>
+
+				{(terminalSandboxEnabled ?? true) && (
+					<SearchableSetting
+						settingId="terminal-sandbox-allow-network"
+						section="terminal"
+						label={t("settings:terminal.sandboxAllowNetwork.label")}>
+						<VSCodeCheckbox
+							checked={terminalSandboxAllowNetwork ?? true}
+							onChange={(event) =>
+								setCachedStateField(
+									"terminalSandboxAllowNetwork",
+									(event.target as HTMLInputElement).checked,
+								)
+							}
+							data-testid="terminal-sandbox-allow-network-checkbox">
+							<span className="font-medium">{t("settings:terminal.sandboxAllowNetwork.label")}</span>
+						</VSCodeCheckbox>
+						<div className="text-vscode-descriptionForeground text-sm mt-1">
+							{t("settings:terminal.sandboxAllowNetwork.description")}
+						</div>
+					</SearchableSetting>
+				)}
 
 				{/* Advanced Settings */}
 				<div className="flex flex-col gap-3">

@@ -896,6 +896,14 @@
 		"execaShellPath": {
 			"label": "Powłoka terminala wbudowanego",
 			"description": "Bezwzględna ścieżka do pliku wykonywalnego powłoki, w którym terminal wbudowany uruchamia polecenia, na przykład /bin/bash lub C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Pozostaw puste, aby użyć domyślnej powłoki platformy, a nie domyślnej powłoki VS Code. Domyślną powłoką platformy jest /bin/sh w systemach Linux i macOS oraz cmd.exe w systemie Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

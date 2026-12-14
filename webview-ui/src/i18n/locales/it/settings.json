@@ -895,6 +895,14 @@
 		"execaShellPath": {
 			"label": "Shell del terminale in linea",
 			"description": "Percorso assoluto dell'eseguibile shell in cui il terminale in linea esegue i comandi, ad esempio /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Lascia vuoto per usare la shell predefinita della piattaforma, non la shell predefinita di VS Code. La shell predefinita della piattaforma è /bin/sh su Linux e macOS, e cmd.exe su Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

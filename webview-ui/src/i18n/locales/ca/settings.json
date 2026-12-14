@@ -895,6 +895,14 @@
 		"execaShellPath": {
 			"label": "Shell del terminal en línia",
 			"description": "Camí absolut de l'executable de shell en què el terminal en línia executa les comandes, per exemple /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixa-ho buit per utilitzar el shell predeterminat de la plataforma, no el shell predeterminat de VS Code. El shell predeterminat de la plataforma és /bin/sh a Linux i macOS, i cmd.exe a Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
 		}
 	},
 	"advancedSettings": {

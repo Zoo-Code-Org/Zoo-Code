@@ -869,6 +869,19 @@ export class NativeToolCallParser {
 				}
 				break
 
+			case "schedule":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						prompt: partialArgs.prompt,
+						delay_seconds: partialArgs.delay_seconds,
+						cron_expression: partialArgs.cron_expression,
+						max_iterations: partialArgs.max_iterations,
+						schedule_id: partialArgs.schedule_id,
+					}
+				}
+				break
+
 			default:
 				break
 		}
@@ -1371,6 +1384,19 @@ export class NativeToolCallParser {
 					if (args.process_id !== undefined) {
 						nativeArgs = {
 							process_id: args.process_id,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "schedule":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							prompt: args.prompt ?? null,
+							delay_seconds: args.delay_seconds ?? null,
+							cron_expression: args.cron_expression ?? null,
+							max_iterations: args.max_iterations ?? null,
+							schedule_id: args.schedule_id ?? null,
 						} as NativeArgsFor<TName>
 					}
 					break

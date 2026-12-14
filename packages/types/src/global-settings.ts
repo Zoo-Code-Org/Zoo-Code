@@ -70,6 +70,9 @@ export const DEFAULT_DIFF_FUZZY_THRESHOLD = 1.0
 // Preserve the existing terminal-dependent output display until users opt in.
 export const DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT = false
 
+export const DEFAULT_TERMINAL_SANDBOX_ENABLED = true
+export const DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK = true
+
 export const DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED = false
 
 /** Whether new root tasks get a short generated title in the background. */
@@ -222,6 +225,8 @@ export const globalSettingsSchema = z.object({
 	workspaceCommandListsEnabled: z.boolean().optional(),
 	commandExecutionTimeout: z.number().optional(),
 	commandTimeoutAllowlist: z.array(z.string()).optional(),
+	terminalSandboxEnabled: z.boolean().optional(),
+	terminalSandboxAllowNetwork: z.boolean().optional(),
 	preventCompletionWithOpenTodos: z.boolean().optional(),
 	allowedMaxRequests: z.number().nullish(),
 	allowedMaxCost: z.number().nullish(),

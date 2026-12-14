@@ -29,6 +29,11 @@ import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
 import { Package } from "../../shared/package"
+import {
+	formatSandboxFailureHint,
+	prepareSandboxedCommand,
+	type SandboxBackend,
+} from "../../services/command/TerminalSandbox"
 import { t } from "../../i18n"
 import { getTaskDirectoryPath } from "../../utils/storage"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
@@ -220,25 +225,33 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			// stays.
 			const providerState = await provider?.getState()
 			const blanketAutoDeny = isBlanketDenyEngaged(providerState)
+			const sandboxPreview = prepareSandboxedCommand(canonicalCommand, {
+				enabled: providerState?.terminalSandboxEnabled ?? true,
+				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
+				cwd: workingDirectory,
+			})
 
-			// Outside blanket mode a DCG block is presented as the protected
+			// Outside blanket mode a DCG block or sensitive sandbox guard match is presented as the protected
 			// prompt. This flag governs prompt presentation only: protection is a
 			// property of the policy that produced the prompt, so the execute-time
 			// re-check re-derives it from the fresh state rather than reusing this
 			// value (below).
-			const isProtectedAsk = dcgDecision !== undefined && dcgDecision.decision === "deny" && !blanketAutoDeny
+			const isProtectedAsk =
+				((dcgDecision !== undefined && dcgDecision.decision === "deny") ||
+					sandboxPreview.requiresConfirmation) &&
+				!blanketAutoDeny
 
 			// DCG-approved commands are auto-approved by checkAutoApproval (from the
-			// passed verdict). A DCG block is either auto-denied with the guard's
-			// reason delivered to the model (blanket mode), or presented as Zoo's
-			// normal command prompt, with isProtected forcing the user to explicitly
-			// choose whether to execute it.
+			// passed verdict). A DCG block or sandbox confirmation guard is either
+			// auto-denied with the guard's reason delivered to the model (blanket mode),
+			// or presented as Zoo's normal command prompt, with isProtected forcing the
+			// user to explicitly choose whether to execute it.
 			let didApprove: boolean
-			if (dcgDecision === undefined) {
+			if (dcgDecision === undefined && !isProtectedAsk) {
 				didApprove = await askApproval("command", canonicalCommand, undefined, false, {
 					commandCwd: workingDirectory,
 				})
-			} else if (dcgDecision.decision === "allow") {
+			} else if (dcgDecision?.decision === "allow" && !isProtectedAsk) {
 				didApprove = await askApproval("command", canonicalCommand, undefined, false, {
 					dcgDecision,
 					commandCwd: workingDirectory,
@@ -357,9 +370,17 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			// Convert agent-specified timeout from seconds to milliseconds
 			const agentTimeout = resolveAgentTimeoutMs(timeoutSeconds)
 
+			const freshSandbox = prepareSandboxedCommand(canonicalCommand, {
+				enabled: freshState?.terminalSandboxEnabled ?? true,
+				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
+				cwd: workingDirectory,
+			})
+
 			const options: ExecuteCommandOptions = {
 				executionId,
 				command: canonicalCommand,
+				commandToRun: freshSandbox.wrappedCommand,
+				sandboxBackend: freshSandbox.backend,
 				customCwd,
 				workingDirectory,
 				terminalShellIntegrationDisabled,
@@ -425,6 +446,9 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 export type ExecuteCommandOptions = {
 	executionId: string
 	command: string
+	/** Optional sandbox-wrapped command to actually spawn while keeping `command` readable in UI/logs. */
+	commandToRun?: string
+	sandboxBackend?: SandboxBackend | "disabled"
 	customCwd?: string
 	/**
 	 * The directory that the approval was judged against, resolved once by the
@@ -444,6 +468,8 @@ export async function executeCommandInTerminal(
 	{
 		executionId,
 		command,
+		commandToRun,
+		sandboxBackend = "disabled",
 		customCwd,
 		workingDirectory,
 		terminalShellIntegrationDisabled = true,
@@ -650,7 +676,7 @@ export async function executeCommandInTerminal(
 		workingDir = terminal.getCurrentWorkingDirectory()
 	}
 
-	const process = terminal.runCommand(command, callbacks)
+	const process = terminal.runCommand(commandToRun ?? command, callbacks)
 	task.terminalProcesses.set(toolCallId, process)
 
 	// Dual-timeout logic:
@@ -748,10 +774,12 @@ export async function executeCommandInTerminal(
 		}
 
 		const exitStatus = formatExitStatus(exitDetails)
+		const sandboxHint =
+			exitDetails?.exitCode && exitDetails.exitCode !== 0 ? formatSandboxFailureHint(result, sandboxBackend) : ""
 
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}${sandboxHint}`,
 		]
 	} else {
 		return [

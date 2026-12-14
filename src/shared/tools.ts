@@ -139,6 +139,11 @@ export const toolParamNames = [
 	"tasks",
 	"html",
 	"height",
+	"action",
+	"delay_seconds",
+	"cron_expression",
+	"max_iterations",
+	"schedule_id",
 ] as const
 
 export type ToolParamName = (typeof toolParamNames)[number]
@@ -256,6 +261,14 @@ export type NativeToolArgs = {
 	stop_background_command: {
 		process_id: string
 	}
+	schedule: {
+		action: "create" | "list" | "cancel"
+		prompt?: string | null
+		delay_seconds?: number | null
+		cron_expression?: string | null
+		max_iterations?: number | null
+		schedule_id?: string | null
+	}
 	search_files: { path: string; regex: string; file_pattern?: string | null }
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
@@ -357,6 +370,7 @@ export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 			"message_subagent",
 			"manage_subagent_worktree",
 			"present_plan",
+			"schedule",
 		],
 		alwaysAvailable: true,
 	},
@@ -382,6 +396,7 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"run_slash_command",
 	"skill",
 	"browser_action",
+	"schedule",
 ] as const
 
 /**
