@@ -280,7 +280,8 @@
 		"wantsToGenerateImage": "Zoo vol generar una imatge",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo vol generar una imatge fora de l'espai de treball",
 		"wantsToGenerateImageProtected": "Zoo vol generar una imatge en una ubicació protegida",
-		"didGenerateImage": "Zoo ha generat una imatge"
+		"didGenerateImage": "Zoo ha generat una imatge",
+		"outsideWorkspaceBadge": "Fora del projecte"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo vol veure els fitxers de nivell superior en aquest directori",
@@ -374,7 +375,13 @@
 		"executeScopeDcg": "Ordres: protecció DCG",
 		"executeScopeAll": "Ordres: totes (*)",
 		"executeScopeList": "Ordres: llista permesa ({{count}})",
-		"allowAllCommands": "Totes (*)"
+		"allowAllCommands": "Totes (*)",
+		"outsideScopeAsk": "Fora del projecte: pregunta",
+		"outsideScopeNoProject": "Sense projecte: es pregunta fora",
+		"outsideScopeRisky": "Fora del projecte: arriscat",
+		"outsideWorkspaceAllow": "Permetre",
+		"outsideWorkspaceAllowed": "Activat",
+		"outsideWorkspaceTooltip": "Precaució: permet que els permisos actius actuïn en fitxers, ordres i navegador fora del projecte sense preguntar."
 	},
 	"reasoning": {
 		"thinking": "Pensant",

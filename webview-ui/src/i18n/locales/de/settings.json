@@ -278,7 +278,8 @@
 			"description": "Wenn aktiviert, wird Zoo automatisch Verzeichnisinhalte anzeigen und Dateien lesen, ohne dass du auf die Genehmigen-Schaltfläche klicken musst.",
 			"outsideWorkspace": {
 				"label": "Dateien außerhalb des Arbeitsbereichs einbeziehen",
-				"description": "Zoo erlauben, Dateien außerhalb des aktuellen Arbeitsbereichs ohne Genehmigung zu lesen."
+				"description": "Zoo erlauben, Dateien außerhalb des aktuellen Arbeitsbereichs ohne Genehmigung zu lesen.",
+				"warning": "Vorsicht: gewährt ohne Rückfrage Lesezugriff auf beliebige Dateien außerhalb des Arbeitsbereichs (einschließlich sensibler Dateien)."
 			}
 		},
 		"write": {
@@ -286,7 +287,8 @@
 			"description": "Dateien automatisch erstellen und bearbeiten ohne Genehmigung",
 			"outsideWorkspace": {
 				"label": "Dateien außerhalb des Arbeitsbereichs einbeziehen",
-				"description": "Zoo erlauben, Dateien außerhalb des aktuellen Arbeitsbereichs ohne Genehmigung zu erstellen und zu bearbeiten."
+				"description": "Zoo erlauben, Dateien außerhalb des aktuellen Arbeitsbereichs ohne Genehmigung zu erstellen und zu bearbeiten.",
+				"warning": "Gefahr: lässt Zoo ohne Nachfrage Dateien überall auf dem System außerhalb des Arbeitsbereichs erstellen oder ändern."
 			},
 			"protected": {
 				"label": "Geschützte Dateien einbeziehen",
@@ -341,7 +343,12 @@
 			"deniedCommandsDescription": "Befehlspräfixe, die automatisch verweigert werden, ohne nach Genehmigung zu fragen. Bei Konflikten mit erlaubten Befehlen hat die längste Präfix-Übereinstimmung Vorrang. Fügen Sie * hinzu, um alle Befehle zu verweigern.",
 			"commandPlaceholder": "Befehlspräfix eingeben (z.B. 'git ')",
 			"deniedCommandPlaceholder": "Befehlspräfix zum Verweigern eingeben (z.B. 'rm -rf')",
-			"addButton": "Hinzufügen"
+			"addButton": "Hinzufügen",
+			"outsideWorkspace": {
+				"label": "Befehle außerhalb des Arbeitsbereichs einschließen",
+				"description": "Erlaubt Zoo, Terminalbefehle automatisch zu genehmigen, wenn kein Projekt geöffnet ist oder der Pfad außerhalb liegt.",
+				"warning": "Gefahr: erlaubt die Ausführung von Terminalbefehlen außerhalb des Projekts ohne Nachfrage."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maximale Anfragen",
@@ -356,7 +363,11 @@
 		},
 		"browser": {
 			"label": "Browser",
-			"description": "Browser automatisch starten, klicken, tippen, scrollen und schließen ohne Nachfrage (nur auf vertrauenswürdigen Seiten aktivieren; unsichere Seiten können Prompt-Injection versuchen)"
+			"outsideWorkspace": {
+				"label": "Browseraktionen außerhalb des Arbeitsbereichs einschließen",
+				"description": "Erlaubt Zoo, Browser- und Webaktionen auch ohne geöffneten Projektordner automatisch zu genehmigen.",
+				"warning": "Vorsicht: erlaubt automatisierte Browser- und Webzugriffe ohne aktive Projektgrenze."
+			}
 		}
 	},
 	"providers": {

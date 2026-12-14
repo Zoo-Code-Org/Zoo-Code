@@ -355,7 +355,8 @@
 		"wantsToGenerateImageProtected": "Zoo wants to generate an image in a protected location",
 		"didGenerateImage": "Zoo generated an image",
 		"wantsToInsertWithLineNumber": "Zoo wants to insert content into this file at line {{lineNumber}}",
-		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file"
+		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file",
+		"outsideWorkspaceBadge": "Outside project"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo wants to view the top level files in this directory",
@@ -499,7 +500,13 @@
 		"executeScopeDcg": "Commands: DCG guard",
 		"executeScopeAll": "Commands: all (*)",
 		"executeScopeList": "Commands: allowlist ({{count}})",
-		"allowAllCommands": "All (*)"
+		"allowAllCommands": "All (*)",
+		"outsideScopeAsk": "Outside project: ask",
+		"outsideScopeNoProject": "No project: asks outside",
+		"outsideScopeRisky": "Outside project: risky",
+		"outsideWorkspaceAllow": "Allow",
+		"outsideWorkspaceAllowed": "Allowed",
+		"outsideWorkspaceTooltip": "Caution: lets enabled auto-approve permissions run on files, commands, and browser outside your project without asking."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Released",

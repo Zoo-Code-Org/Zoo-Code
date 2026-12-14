@@ -83,10 +83,12 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setAlwaysAllowWrite: (value: boolean) => void
 	setAlwaysAllowWriteOutsideWorkspace: (value: boolean) => void
 	setAlwaysAllowExecute: (value: boolean) => void
+	setAlwaysAllowExecuteOutsideWorkspace: (value: boolean) => void
 	setAlwaysAllowMcp: (value: boolean) => void
 	setAlwaysAllowModeSwitch: (value: boolean) => void
 	setAlwaysAllowSubtasks: (value: boolean) => void
 	setAlwaysAllowBrowser: (value: boolean) => void
+	setAlwaysAllowBrowserOutsideWorkspace: (value: boolean) => void
 	setBrowserToolEnabled: (value: boolean) => void
 	setBrowserHeadless: (value: boolean) => void
 	setBrowserUseSystemChrome: (value: boolean) => void
@@ -288,7 +290,9 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	enhancementApiConfigId: "",
 	hasOpenedModeSelector: false, // Default to false (not opened yet)
 	autoApprovalEnabled: false,
+	alwaysAllowExecuteOutsideWorkspace: false,
 	alwaysAllowBrowser: DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+	alwaysAllowBrowserOutsideWorkspace: false,
 	browserToolEnabled: DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 	browserHeadless: DEFAULT_BROWSER_SETTINGS.browserHeadless,
 	browserUseSystemChrome: DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
@@ -697,6 +701,8 @@ export const ExtensionStateContextProvider: React.FC<{
 				setState((prevState) => ({ ...prevState, alwaysAllowWriteOutsideWorkspace: value })),
 			setAlwaysAllowExecute: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, alwaysAllowExecute: value })),
+			setAlwaysAllowExecuteOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowExecuteOutsideWorkspace: value })),
 			setAlwaysAllowMcp: (value: boolean) => setState((prevState) => ({ ...prevState, alwaysAllowMcp: value })),
 			setAlwaysAllowModeSwitch: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, alwaysAllowModeSwitch: value })),
@@ -704,6 +710,8 @@ export const ExtensionStateContextProvider: React.FC<{
 				setState((prevState) => ({ ...prevState, alwaysAllowSubtasks: value })),
 			setAlwaysAllowBrowser: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, alwaysAllowBrowser: value })),
+			setAlwaysAllowBrowserOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowBrowserOutsideWorkspace: value })),
 			setBrowserToolEnabled: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, browserToolEnabled: value })),
 			setBrowserHeadless: (value: boolean) => setState((prevState) => ({ ...prevState, browserHeadless: value })),
@@ -894,6 +902,7 @@ export const ExtensionStateContextProvider: React.FC<{
 			apiConfiguration: state.apiConfiguration,
 			currentTaskItem: state.currentTaskItem,
 			enableCheckpoints: state.enableCheckpoints,
+			cwd: state.cwd,
 			timeFormat: state.timeFormat ?? "auto",
 			dateFormat: state.dateFormat ?? "auto",
 		}),
@@ -904,6 +913,7 @@ export const ExtensionStateContextProvider: React.FC<{
 			state.apiConfiguration,
 			state.currentTaskItem,
 			state.enableCheckpoints,
+			state.cwd,
 			state.timeFormat,
 			state.dateFormat,
 		],

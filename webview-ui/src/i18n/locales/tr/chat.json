@@ -279,7 +279,8 @@
 		"wantsToGenerateImage": "Zoo bir görsel oluşturmak istiyor",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo çalışma alanının dışında bir görsel oluşturmak istiyor",
 		"wantsToGenerateImageProtected": "Zoo korumalı bir konumda görsel oluşturmak istiyor",
-		"didGenerateImage": "Zoo bir görsel oluşturdu"
+		"didGenerateImage": "Zoo bir görsel oluşturdu",
+		"outsideWorkspaceBadge": "Proje dışı"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo bu dizindeki üst düzey dosyaları görüntülemek istiyor",
@@ -373,7 +374,13 @@
 		"executeScopeDcg": "Komutlar: DCG koruması",
 		"executeScopeAll": "Komutlar: tümü (*)",
 		"executeScopeList": "Komutlar: izin listesi ({{count}})",
-		"allowAllCommands": "Tümü (*)"
+		"allowAllCommands": "Tümü (*)",
+		"outsideScopeAsk": "Proje dışı: sor",
+		"outsideScopeNoProject": "Proje yok: dışında sorar",
+		"outsideScopeRisky": "Proje dışı: riskli",
+		"outsideWorkspaceAllow": "İzin ver",
+		"outsideWorkspaceAllowed": "Açık",
+		"outsideWorkspaceTooltip": "Dikkat: etkin izinlerin proje dışındaki dosya, komut ve tarayıcı işlemlerinde sormadan çalışmasına izin verir."
 	},
 	"reasoning": {
 		"thinking": "Düşünüyor",

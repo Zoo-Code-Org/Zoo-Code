@@ -278,7 +278,8 @@
 			"description": "Etkinleştirildiğinde, Zoo otomatik olarak dizin içeriğini görüntüleyecek ve Onayla düğmesine tıklamanıza gerek kalmadan dosyaları okuyacaktır.",
 			"outsideWorkspace": {
 				"label": "Çalışma alanı dışındaki dosyaları dahil et",
-				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışındaki dosyaları okumasına izin ver."
+				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışındaki dosyaları okumasına izin ver.",
+				"warning": "Dikkat: onay olmadan çalışma alanı dışındaki herhangi bir dosyaya okuma erişimi verir."
 			}
 		},
 		"write": {
@@ -286,7 +287,8 @@
 			"description": "Onay gerektirmeden otomatik olarak dosya oluştur ve düzenle",
 			"outsideWorkspace": {
 				"label": "Çalışma alanı dışındaki dosyaları dahil et",
-				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışında dosya oluşturmasına ve düzenlemesine izin ver."
+				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışında dosya oluşturmasına ve düzenlemesine izin ver.",
+				"warning": "Tehlike: Zoo nun sormadan çalışma alanı dışındaki dosyaları oluşturmasına veya değiştirmesine izin verir."
 			},
 			"protected": {
 				"label": "Korumalı dosyaları dahil et",
@@ -341,7 +343,12 @@
 			"deniedCommandsDescription": "Onay istenmeden otomatik olarak reddedilecek komut önekleri. İzin verilen komutlarla çakışma durumunda, en uzun önek eşleşmesi öncelik alır. Tüm komutları reddetmek için * ekleyin.",
 			"commandPlaceholder": "Komut öneki girin (örn. 'git ')",
 			"deniedCommandPlaceholder": "Reddetmek için komut öneki girin (örn. 'rm -rf')",
-			"addButton": "Ekle"
+			"addButton": "Ekle",
+			"outsideWorkspace": {
+				"label": "Çalışma alanı dışındaki komutları dahil et",
+				"description": "Açık proje yokken veya çalışma alanı dışındaki dizinlerde terminal komutlarının otomatik onaylanmasına izin ver.",
+				"warning": "Tehlike: proje kökü dışında terminal komutlarının onay olmadan çalışmasına izin verir."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maksimum İstek",
@@ -356,7 +363,11 @@
 		},
 		"browser": {
 			"label": "Tarayıcı",
-			"description": "Onay istemeden tarayıcıyı otomatik olarak başlatır, tıklar, yazar, kaydırır ve kapatır (yalnızca güvenilir sayfalarda etkinleştirin; güvenilmeyen siteler istem enjeksiyonu deneyebilir)"
+			"outsideWorkspace": {
+				"label": "Çalışma alanı dışındaki tarayıcı işlemlerini dahil et",
+				"description": "Proje klasörü açık olmasa bile tarayıcı ve web işlemlerinin otomatik onaylanmasına izin ver.",
+				"warning": "Dikkat: etkin proje sınırı olmadan otomatik tarayıcı ve web isteklerine izin verir."
+			}
 		}
 	},
 	"providers": {

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 
 import { getFileDisplayInfo } from "../common/CodeAccordion"
 import { PathTooltip } from "../ui/PathTooltip"
+import { OutsideWorkspaceBadge } from "./OutsideWorkspaceBadge"
 
 interface FilePermissionItem {
 	path: string
@@ -63,6 +64,7 @@ export const BatchFilePermission = memo(({ files = [], onPermissionResponse, ts 
 									)}
 								</div>
 							</PathTooltip>
+							{file.isOutsideWorkspace && <OutsideWorkspaceBadge compact />}
 							<span className="codicon codicon-link-external shrink-0 text-[13px] text-vscode-descriptionForeground opacity-50 transition-opacity group-hover:opacity-100" />
 						</div>
 					)

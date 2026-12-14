@@ -278,7 +278,8 @@
 		"wantsToGenerateImage": "需要生成图片",
 		"wantsToGenerateImageOutsideWorkspace": "需要在工作区外生成图片",
 		"wantsToGenerateImageProtected": "需要在受保护位置生成图片",
-		"didGenerateImage": "已生成图片"
+		"didGenerateImage": "已生成图片",
+		"outsideWorkspaceBadge": "项目外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "需要查看目录文件列表",
@@ -371,7 +372,13 @@
 		"executeScopeDcg": "命令：DCG 保护",
 		"executeScopeAll": "命令：全部 (*)",
 		"executeScopeList": "命令：允许列表 ({{count}})",
-		"allowAllCommands": "全部 (*)"
+		"allowAllCommands": "全部 (*)",
+		"outsideScopeAsk": "项目外: 询问",
+		"outsideScopeNoProject": "未打开项目: 项目外会询问",
+		"outsideScopeRisky": "项目外: 有风险",
+		"outsideWorkspaceAllow": "允许",
+		"outsideWorkspaceAllowed": "已开启",
+		"outsideWorkspaceTooltip": "注意: 允许已启用的自动批准规则在项目外无需确认执行文件、命令和浏览器操作。"
 	},
 	"reasoning": {
 		"thinking": "思考中",

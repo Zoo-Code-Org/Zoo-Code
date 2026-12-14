@@ -279,7 +279,8 @@
 			"description": "Lorsque cette option est activée, Zoo affichera automatiquement le contenu des répertoires et lira les fichiers sans que vous ayez à cliquer sur le bouton Approuver.",
 			"outsideWorkspace": {
 				"label": "Inclure les fichiers en dehors de l'espace de travail",
-				"description": "Permettre à Zoo de lire des fichiers en dehors de l'espace de travail actuel sans nécessiter d'approbation."
+				"description": "Permettre à Zoo de lire des fichiers en dehors de l'espace de travail actuel sans nécessiter d'approbation.",
+				"warning": "Attention : autorise la lecture de fichiers n’importe où sur la machine hors de l’espace de travail sans confirmation."
 			}
 		},
 		"write": {
@@ -287,7 +288,8 @@
 			"description": "Créer et modifier automatiquement des fichiers sans nécessiter d'approbation",
 			"outsideWorkspace": {
 				"label": "Inclure les fichiers en dehors de l'espace de travail",
-				"description": "Permettre à Zoo de créer et modifier des fichiers en dehors de l'espace de travail actuel sans nécessiter d'approbation."
+				"description": "Permettre à Zoo de créer et modifier des fichiers en dehors de l'espace de travail actuel sans nécessiter d'approbation.",
+				"warning": "Danger : permet à Zoo de créer ou modifier des fichiers n’importe où hors de l’espace de travail sans demander."
 			},
 			"protected": {
 				"label": "Inclure les fichiers protégés",
@@ -342,7 +344,12 @@
 			"deniedCommandsDescription": "Préfixes de commandes qui seront automatiquement refusés sans demander d'approbation. En cas de conflit avec les commandes autorisées, la correspondance de préfixe la plus longue prend la priorité. Ajoutez * pour refuser toutes les commandes.",
 			"commandPlaceholder": "Entrez le préfixe de commande (ex. 'git ')",
 			"deniedCommandPlaceholder": "Entrez le préfixe de commande à refuser (ex. 'rm -rf')",
-			"addButton": "Ajouter"
+			"addButton": "Ajouter",
+			"outsideWorkspace": {
+				"label": "Inclure les commandes hors de l’espace de travail",
+				"description": "Autoriser Zoo à approuver automatiquement les commandes de terminal sans projet ouvert ou hors de l’espace de travail.",
+				"warning": "Danger : autorise l’exécution de commandes terminal hors du projet sans confirmation."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Requêtes maximales",
@@ -357,7 +364,11 @@
 		},
 		"browser": {
 			"label": "Navigateur",
-			"description": "Lance, clique, saisit, fait défiler et ferme le navigateur automatiquement sans demander d'approbation (activer uniquement sur des pages de confiance ; les sites non fiables peuvent tenter une injection de prompt)"
+			"outsideWorkspace": {
+				"label": "Inclure les actions navigateur hors de l’espace de travail",
+				"description": "Autoriser Zoo à approuver automatiquement les actions navigateur et web même sans dossier de projet ouvert.",
+				"warning": "Attention : autorise la navigation et les requêtes web automatisées sans périmètre de projet."
+			}
 		}
 	},
 	"providers": {

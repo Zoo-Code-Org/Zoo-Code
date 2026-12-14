@@ -8,6 +8,7 @@ import {
 	isNonBlockingAsk,
 } from "@roo-code/types"
 
+import * as vscode from "vscode"
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
@@ -59,6 +60,8 @@ export type AutoApprovalStateOptions =
 	| "followupAutoApproveTimeoutMs" // For `alwaysAllowFollowupQuestions`.
 	| "mcpServers" // For `alwaysAllowMcp`.
 	| "allowedCommands" // For `alwaysAllowExecute`.
+	| "alwaysAllowExecuteOutsideWorkspace" // For `alwaysAllowExecute` when no workspace is open or cwd is outside.
+	| "alwaysAllowBrowserOutsideWorkspace" // For `alwaysAllowBrowser` when no workspace is open.
 	| "deniedCommands"
 	| "globalAllowedCommands" // Raw global layer feeding the per-folder command-list composition.
 	| "globalDeniedCommands"
@@ -294,6 +297,21 @@ export type CheckAutoApprovalResult =
 			fn: () => { askResponse: ClineAskResponse; text?: string; images?: string[] }
 	  }
 
+function getWorkspaceFoldersSafe(): readonly vscode.WorkspaceFolder[] {
+	try {
+		return vscode.workspace.workspaceFolders ?? []
+	} catch {
+		return []
+	}
+}
+
+function isCommandOutsideWorkspace(cwd: string | undefined): boolean {
+	if (cwd) {
+		return commandListFolderForResource(cwd) === undefined
+	}
+	return getWorkspaceFoldersSafe().length === 0
+}
+
 export async function checkAutoApproval({
 	state,
 	cwd,
@@ -406,6 +424,11 @@ export async function checkAutoApproval({
 
 		if (state.alwaysAllowExecute === true) {
 			const blanketDeny = state.alwaysDenyUnapprovedCommands === true
+			// Require explicit confirmation outside the workspace when the provider
+			// sets `alwaysAllowExecuteOutsideWorkspace: false` (default in VS Code).
+			// Tests/callers that omit the field preserve legacy allowlist/DCG behavior.
+			const allowCommandOutside =
+				state.alwaysAllowExecuteOutsideWorkspace !== false || !isCommandOutsideWorkspace(cwd)
 
 			// Execute commands immediately when DCG allows them. ExecuteCommandTool
 			// passes the guard's verdict through so this single decision point can
@@ -445,8 +468,8 @@ export async function checkAutoApproval({
 				}
 
 				// The guard returned an explicit allow verdict: DCG is the
-				// authoritative policy — approve.
-				return { decision: "approve" }
+				// authoritative policy — approve unless running outside workspace without permission.
+				return allowCommandOutside ? { decision: "approve" } : { decision: "ask" }
 			}
 
 			// The pair on `state` follows the window's first folder, so enforcement
@@ -487,7 +510,7 @@ export async function checkAutoApproval({
 					: getCommandDecisionDetailed(text, effectiveLists.allowed, effectiveLists.denied)
 
 			if (decision === "auto_approve") {
-				return { decision: "approve" }
+				return allowCommandOutside ? { decision: "approve" } : { decision: "ask" }
 			} else if (decision === "auto_deny") {
 				// Denylist denials are automatic denials and carry their structured
 				// detail even when the blanket setting is off: they were never user
@@ -558,7 +581,9 @@ export async function checkAutoApproval({
 		}
 
 		if (tool?.tool === "browserAction" || tool?.tool === "fetchUrl" || tool?.tool === "webSearch") {
-			return state.alwaysAllowBrowser === true ? { decision: "approve" } : { decision: "ask" }
+			const isOutside = !!tool.isOutsideWorkspace || getWorkspaceFoldersSafe().length === 0
+			const blockOutside = isOutside && state.alwaysAllowBrowserOutsideWorkspace === false
+			return state.alwaysAllowBrowser === true && !blockOutside ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (tool?.tool === "presentPlan") {

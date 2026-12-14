@@ -278,7 +278,8 @@
 		"wantsToGenerateImage": "Zooは画像を生成したい",
 		"wantsToGenerateImageOutsideWorkspace": "Zooはワークスペース外で画像を生成したい",
 		"wantsToGenerateImageProtected": "Zooは保護された場所で画像を生成したい",
-		"didGenerateImage": "Zooは画像を生成しました"
+		"didGenerateImage": "Zooは画像を生成しました",
+		"outsideWorkspaceBadge": "プロジェクト外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zooはこのディレクトリのトップレベルファイルを表示したい",
@@ -370,7 +371,13 @@
 		"executeScopeDcg": "コマンド: DCG ガード",
 		"executeScopeAll": "コマンド: すべて (*)",
 		"executeScopeList": "コマンド: 許可リスト ({{count}})",
-		"allowAllCommands": "すべて (*)"
+		"allowAllCommands": "すべて (*)",
+		"outsideScopeAsk": "プロジェクト外: 確認する",
+		"outsideScopeNoProject": "プロジェクト未選択: 外は確認",
+		"outsideScopeRisky": "プロジェクト外: 危険",
+		"outsideWorkspaceAllow": "許可",
+		"outsideWorkspaceAllowed": "有効",
+		"outsideWorkspaceTooltip": "注意: 有効な自動承認ルールでプロジェクト外のファイル・コマンド・ブラウザを確認なしで実行できます。"
 	},
 	"reasoning": {
 		"thinking": "考え中",

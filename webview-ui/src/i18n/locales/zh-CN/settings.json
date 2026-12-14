@@ -277,7 +277,8 @@
 			"description": "启用后，Zoo 将自动浏览目录和读取文件内容，无需人工确认。",
 			"outsideWorkspace": {
 				"label": "包含工作区外的文件",
-				"description": "允许 Zoo 读取当前工作区外的文件，无需批准。"
+				"description": "允许 Zoo 读取当前工作区外的文件，无需批准。",
+				"warning": "注意: 无需确认即可读取工作区外磁盘上的任意文件（包括敏感配置文件）。"
 			}
 		},
 		"write": {
@@ -285,7 +286,8 @@
 			"description": "自动创建和编辑文件，无需二次确认",
 			"outsideWorkspace": {
 				"label": "包含工作区外的文件",
-				"description": "允许 Zoo 创建和编辑当前工作区外的文件，无需批准。"
+				"description": "允许 Zoo 创建和编辑当前工作区外的文件，无需批准。",
+				"warning": "危险: 允许 Zoo 在无需询问的情况下创建或修改工作区外的任意文件。"
 			},
 			"protected": {
 				"label": "包含受保护的文件",
@@ -340,7 +342,12 @@
 			"deniedCommandsDescription": "将自动拒绝的命令前缀，无需用户批准。与允许命令冲突时，最长前缀匹配优先。添加 * 拒绝所有命令。",
 			"commandPlaceholder": "输入命令前缀（例如 'git '）",
 			"deniedCommandPlaceholder": "输入要拒绝的命令前缀（例如 'rm -rf'）",
-			"addButton": "添加"
+			"addButton": "添加",
+			"outsideWorkspace": {
+				"label": "包含工作区外的命令",
+				"description": "当未打开项目或在工作区外目录运行时，允许 Zoo 自动批准终端命令。",
+				"warning": "危险: 允许在项目根目录外无需确认执行终端命令。"
+			}
 		},
 		"apiRequestLimit": {
 			"title": "最大请求数",
@@ -355,7 +362,11 @@
 		},
 		"browser": {
 			"label": "浏览器",
-			"description": "无需询问批准即可自动启动、点击、输入、滚动和关闭浏览器（仅在受信任页面上启用；不受信任的站点可能会尝试提示词注入）"
+			"outsideWorkspace": {
+				"label": "包含工作区外的浏览器操作",
+				"description": "即使未打开项目文件夹，也允许 Zoo 自动批准浏览器和网页操作。",
+				"warning": "注意: 允许在没有活动项目边界的情况下执行自动化浏览器和网页请求。"
+			}
 		}
 	},
 	"providers": {

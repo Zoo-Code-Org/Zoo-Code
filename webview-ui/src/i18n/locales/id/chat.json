@@ -325,7 +325,8 @@
 		"wantsToSearchReplace": "Zoo ingin mencari dan mengganti di file ini",
 		"didSearchReplace": "Zoo melakukan pencarian dan penggantian pada file ini",
 		"wantsToInsertWithLineNumber": "Zoo ingin menyisipkan konten ke file ini di baris {{lineNumber}}",
-		"wantsToInsertAtEnd": "Zoo ingin menambahkan konten ke akhir file ini"
+		"wantsToInsertAtEnd": "Zoo ingin menambahkan konten ke akhir file ini",
+		"outsideWorkspaceBadge": "Di luar proyek"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo ingin melihat file tingkat atas di direktori ini",
@@ -429,7 +430,13 @@
 		"executeScopeDcg": "Perintah: penjaga DCG",
 		"executeScopeAll": "Perintah: semua (*)",
 		"executeScopeList": "Perintah: daftar izin ({{count}})",
-		"allowAllCommands": "Semua (*)"
+		"allowAllCommands": "Semua (*)",
+		"outsideScopeAsk": "Di luar proyek: tanya",
+		"outsideScopeNoProject": "Tanpa proyek: tetap meminta izin",
+		"outsideScopeRisky": "Di luar proyek: berisiko",
+		"outsideWorkspaceAllow": "Izinkan",
+		"outsideWorkspaceAllowed": "Aktif",
+		"outsideWorkspaceTooltip": "Hati-hati: mengizinkan izin aktif bekerja pada file, perintah, dan browser di luar proyek tanpa bertanya."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Dirilis",

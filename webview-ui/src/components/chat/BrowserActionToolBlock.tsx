@@ -5,10 +5,12 @@ import type { ClineSayTool } from "@roo-code/types"
 
 import { ToolUseBlock, ToolUseBlockHeader } from "../common/ToolUseBlock"
 import Thumbnails from "../common/Thumbnails"
+import { OutsideWorkspaceBadge } from "./OutsideWorkspaceBadge"
 
 export interface BrowserActionToolBlockProps {
 	tool: ClineSayTool
 	isAsk: boolean
+	isOutsideWorkspace?: boolean
 	images?: string[]
 	isExpanded: boolean
 	onToggleExpand: () => void
@@ -19,6 +21,7 @@ export interface BrowserActionToolBlockProps {
 export function BrowserActionToolBlock({
 	tool,
 	isAsk,
+	isOutsideWorkspace = false,
 	images,
 	isExpanded,
 	onToggleExpand,
@@ -38,6 +41,7 @@ export function BrowserActionToolBlock({
 						? t("chat:browser.wantsTo", { action: actionLabel })
 						: t("chat:browser.did", { action: actionLabel })}
 				</span>
+				{isAsk && (isOutsideWorkspace || tool.isOutsideWorkspace) && <OutsideWorkspaceBadge />}
 			</div>
 			{(detail || tool.logs || (images && images.length > 0)) && (
 				<div className="pl-6">

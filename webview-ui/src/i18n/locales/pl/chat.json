@@ -281,7 +281,8 @@
 		"wantsToGenerateImage": "Zoo chce wygenerować obraz",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo chce wygenerować obraz poza obszarem roboczym",
 		"wantsToGenerateImageProtected": "Zoo chce wygenerować obraz w chronionym miejscu",
-		"didGenerateImage": "Zoo wygenerował obraz"
+		"didGenerateImage": "Zoo wygenerował obraz",
+		"outsideWorkspaceBadge": "Poza projektem"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo chce zobaczyć pliki najwyższego poziomu w tym katalogu",
@@ -376,7 +377,13 @@
 		"executeScopeDcg": "Polecenia: ochrona DCG",
 		"executeScopeAll": "Polecenia: wszystkie (*)",
 		"executeScopeList": "Polecenia: lista dozwolonych ({{count}})",
-		"allowAllCommands": "Wszystkie (*)"
+		"allowAllCommands": "Wszystkie (*)",
+		"outsideScopeAsk": "Poza projektem: pytaj",
+		"outsideScopeNoProject": "Brak projektu: pyta poza",
+		"outsideScopeRisky": "Poza projektem: ryzykowne",
+		"outsideWorkspaceAllow": "Zezwól",
+		"outsideWorkspaceAllowed": "Wł.",
+		"outsideWorkspaceTooltip": "Uwaga: pozwala aktywnym regułom działać na plikach, poleceniach i przeglądarce poza projektem bez pytania."
 	},
 	"reasoning": {
 		"thinking": "Myślenie",

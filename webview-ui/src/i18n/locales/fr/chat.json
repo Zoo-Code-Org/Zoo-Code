@@ -277,7 +277,8 @@
 		"wantsToGenerateImage": "Zoo veut générer une image",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo veut générer une image en dehors de l'espace de travail",
 		"wantsToGenerateImageProtected": "Zoo veut générer une image dans un emplacement protégé",
-		"didGenerateImage": "Zoo a généré une image"
+		"didGenerateImage": "Zoo a généré une image",
+		"outsideWorkspaceBadge": "Hors du projet"
 	},
 	"instructions": {
 		"wantsToFetch": "Zoo veut récupérer des instructions détaillées pour aider à la tâche actuelle"
@@ -374,7 +375,13 @@
 		"executeScopeDcg": "Commandes : protection DCG",
 		"executeScopeAll": "Commandes : toutes (*)",
 		"executeScopeList": "Commandes : liste autorisée ({{count}})",
-		"allowAllCommands": "Toutes (*)"
+		"allowAllCommands": "Toutes (*)",
+		"outsideScopeAsk": "Hors du projet : demander",
+		"outsideScopeNoProject": "Aucun projet : demande hors projet",
+		"outsideScopeRisky": "Hors du projet : risqué",
+		"outsideWorkspaceAllow": "Autoriser",
+		"outsideWorkspaceAllowed": "Actif",
+		"outsideWorkspaceTooltip": "Attention : permet aux règles actives d’agir sur les fichiers, commandes et navigateur hors du projet sans demander."
 	},
 	"reasoning": {
 		"thinking": "Réflexion",

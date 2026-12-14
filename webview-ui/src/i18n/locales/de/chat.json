@@ -279,7 +279,8 @@
 		"wantsToGenerateImage": "Zoo möchte ein Bild generieren",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo möchte ein Bild außerhalb des Arbeitsbereichs generieren",
 		"wantsToGenerateImageProtected": "Zoo möchte ein Bild an einem geschützten Ort generieren",
-		"didGenerateImage": "Zoo hat ein Bild generiert"
+		"didGenerateImage": "Zoo hat ein Bild generiert",
+		"outsideWorkspaceBadge": "Außerhalb des Projekts"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo möchte die Dateien auf oberster Ebene in diesem Verzeichnis anzeigen",
@@ -372,7 +373,13 @@
 		"executeScopeDcg": "Befehle: DCG-Schutz",
 		"executeScopeAll": "Befehle: alle (*)",
 		"executeScopeList": "Befehle: Positivliste ({{count}})",
-		"allowAllCommands": "Alle (*)"
+		"allowAllCommands": "Alle (*)",
+		"outsideScopeAsk": "Außerhalb des Projekts: fragen",
+		"outsideScopeNoProject": "Kein Projekt: fragt außerhalb",
+		"outsideScopeRisky": "Außerhalb des Projekts: riskant",
+		"outsideWorkspaceAllow": "Erlauben",
+		"outsideWorkspaceAllowed": "Aktiv",
+		"outsideWorkspaceTooltip": "Vorsicht: erlaubt aktiven Auto-Approve-Regeln, Dateien, Befehle und Browser außerhalb des Projekts ohne Rückfrage zu nutzen."
 	},
 	"reasoning": {
 		"thinking": "Denke nach",

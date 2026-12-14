@@ -277,7 +277,8 @@
 			"description": "Khi được bật, Zoo sẽ tự động xem nội dung thư mục và đọc tệp mà không yêu cầu bạn nhấp vào nút Phê duyệt.",
 			"outsideWorkspace": {
 				"label": "Bao gồm các tệp ngoài không gian làm việc",
-				"description": "Cho phép Zoo đọc các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt."
+				"description": "Cho phép Zoo đọc các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt.",
+				"warning": "Thận trọng: cấp quyền đọc mọi tệp ngoài workspace trên máy mà không cần xác nhận."
 			}
 		},
 		"write": {
@@ -285,7 +286,8 @@
 			"description": "Tự động tạo và chỉnh sửa tệp mà không cần phê duyệt",
 			"outsideWorkspace": {
 				"label": "Bao gồm các tệp ngoài không gian làm việc",
-				"description": "Cho phép Zoo tạo và chỉnh sửa các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt."
+				"description": "Cho phép Zoo tạo và chỉnh sửa các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt.",
+				"warning": "Nguy hiểm: cho phép Zoo tạo hoặc sửa mọi tệp ngoài workspace mà không cần hỏi."
 			},
 			"protected": {
 				"label": "Bao gồm các tệp được bảo vệ",
@@ -340,7 +342,12 @@
 			"deniedCommandsDescription": "Tiền tố lệnh sẽ được tự động từ chối mà không yêu cầu phê duyệt. Trong trường hợp xung đột với lệnh được phép, khớp tiền tố dài nhất sẽ được ưu tiên. Thêm * để từ chối tất cả lệnh.",
 			"commandPlaceholder": "Nhập tiền tố lệnh (ví dụ: 'git ')",
 			"deniedCommandPlaceholder": "Nhập tiền tố lệnh để từ chối (ví dụ: 'rm -rf')",
-			"addButton": "Thêm"
+			"addButton": "Thêm",
+			"outsideWorkspace": {
+				"label": "Bao gồm lệnh ngoài workspace",
+				"description": "Cho phép Zoo tự động phê duyệt lệnh terminal khi chưa mở dự án hoặc chạy ngoài workspace.",
+				"warning": "Nguy hiểm: cho phép chạy lệnh terminal ngoài thư mục dự án mà không cần xác nhận."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Số lượng yêu cầu tối đa",
@@ -355,7 +362,11 @@
 		},
 		"browser": {
 			"label": "Trình duyệt",
-			"description": "Tự động mở, nhấp, nhập, cuộn và đóng trình duyệt mà không cần hỏi xác nhận (chỉ bật trên các trang đáng tin cậy; các trang không đáng tin cậy có thể thử chèn prompt)"
+			"outsideWorkspace": {
+				"label": "Bao gồm thao tác trình duyệt ngoài workspace",
+				"description": "Cho phép Zoo tự động phê duyệt thao tác trình duyệt và web ngay cả khi chưa mở thư mục dự án.",
+				"warning": "Thận trọng: cho phép tự động duyệt web và truy xuất mạng mà không có ranh giới dự án."
+			}
 		}
 	},
 	"providers": {

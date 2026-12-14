@@ -279,7 +279,8 @@
 		"wantsToGenerateImage": "Zoo एक छवि बनाना चाहता है",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo कार्यक्षेत्र के बाहर एक छवि बनाना चाहता है",
 		"wantsToGenerateImageProtected": "Zoo एक संरक्षित स्थान पर छवि बनाना चाहता है",
-		"didGenerateImage": "Zoo ने एक छवि बनाई"
+		"didGenerateImage": "Zoo ने एक छवि बनाई",
+		"outsideWorkspaceBadge": "प्रोजेक्ट से बाहर"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo इस निर्देशिका में शीर्ष स्तर की फ़ाइलें देखना चाहता है",
@@ -372,7 +373,13 @@
 		"executeScopeDcg": "कमांड: DCG सुरक्षा",
 		"executeScopeAll": "कमांड: सभी (*)",
 		"executeScopeList": "कमांड: अनुमति सूची ({{count}})",
-		"allowAllCommands": "सभी (*)"
+		"allowAllCommands": "सभी (*)",
+		"outsideScopeAsk": "प्रोजेक्ट से बाहर: पूछें",
+		"outsideScopeNoProject": "कोई प्रोजेक्ट नहीं: बाहर पूछेगा",
+		"outsideScopeRisky": "प्रोजेक्ट से बाहर: जोखिम भरा",
+		"outsideWorkspaceAllow": "अनुमति दें",
+		"outsideWorkspaceAllowed": "चालू",
+		"outsideWorkspaceTooltip": "सावधानी: सक्रिय ऑटो-अप्रूव नियमों को प्रोजेक्ट के बाहर फ़ाइलों, कमांड और ब्राउज़र पर बिना पूछे चलने देता है।"
 	},
 	"reasoning": {
 		"thinking": "विचार कर रहा है",

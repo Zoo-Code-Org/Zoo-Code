@@ -1,5 +1,5 @@
 import { FormEvent, HTMLAttributes, useState } from "react"
-import { X } from "lucide-react"
+import { AlertTriangle, X } from "lucide-react"
 import { Trans } from "react-i18next"
 import { Package } from "@roo/package"
 
@@ -19,6 +19,20 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAutoApprovalState } from "@/hooks/useAutoApprovalState"
 import { useAutoApprovalToggles } from "@/hooks/useAutoApprovalToggles"
 
+function OutsideWorkspaceWarning({ active, text }: { active?: boolean; text: string }) {
+	return (
+		<div
+			className={
+				active
+					? "mt-1.5 flex items-start gap-1.5 rounded border border-vscode-editorWarning-foreground/40 bg-vscode-editorWarning-foreground/10 px-2 py-1.5 text-xs text-vscode-editorWarning-foreground"
+					: "mt-1 flex items-start gap-1.5 text-xs text-vscode-editorWarning-foreground"
+			}>
+			<AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+			<span>{text}</span>
+		</div>
+	)
+}
+
 type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowReadOnly?: boolean
 	alwaysAllowReadOnlyOutsideWorkspace?: boolean
@@ -31,10 +45,12 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowModeSwitch?: boolean
 	alwaysAllowSubtasks?: boolean
 	alwaysAllowExecute?: boolean
+	alwaysAllowExecuteOutsideWorkspace?: boolean
 	destructiveCommandGuardEnabled?: boolean
 	alwaysDenyUnapprovedCommands?: boolean
 	alwaysAllowFollowupQuestions?: boolean
 	alwaysAllowBrowser?: boolean
+	alwaysAllowBrowserOutsideWorkspace?: boolean
 	followupAutoApproveTimeoutMs?: number
 	allowedCommands?: string[]
 	allowedMaxRequests?: number | undefined
@@ -52,10 +68,12 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "alwaysAllowModeSwitch"
 		| "alwaysAllowSubtasks"
 		| "alwaysAllowExecute"
+		| "alwaysAllowExecuteOutsideWorkspace"
 		| "destructiveCommandGuardEnabled"
 		| "alwaysDenyUnapprovedCommands"
 		| "alwaysAllowFollowupQuestions"
 		| "alwaysAllowBrowser"
+		| "alwaysAllowBrowserOutsideWorkspace"
 		| "followupAutoApproveTimeoutMs"
 		| "allowedCommands"
 		| "allowedMaxRequests"
@@ -83,10 +101,12 @@ export const AutoApproveSettings = ({
 	alwaysAllowModeSwitch,
 	alwaysAllowSubtasks,
 	alwaysAllowExecute,
+	alwaysAllowExecuteOutsideWorkspace,
 	destructiveCommandGuardEnabled,
 	alwaysDenyUnapprovedCommands,
 	alwaysAllowFollowupQuestions,
 	alwaysAllowBrowser,
+	alwaysAllowBrowserOutsideWorkspace,
 	followupAutoApproveTimeoutMs = 60000,
 	allowedCommands,
 	allowedMaxRequests,
@@ -216,6 +236,10 @@ export const AutoApproveSettings = ({
 							<div className="text-vscode-descriptionForeground text-sm mt-1">
 								{t("settings:autoApprove.readOnly.outsideWorkspace.description")}
 							</div>
+							<OutsideWorkspaceWarning
+								active={alwaysAllowReadOnlyOutsideWorkspace}
+								text={t("settings:autoApprove.readOnly.outsideWorkspace.warning")}
+							/>
 						</SearchableSetting>
 					</div>
 				)}
@@ -243,6 +267,10 @@ export const AutoApproveSettings = ({
 							<div className="text-vscode-descriptionForeground text-sm mt-1">
 								{t("settings:autoApprove.write.outsideWorkspace.description")}
 							</div>
+							<OutsideWorkspaceWarning
+								active={alwaysAllowWriteOutsideWorkspace}
+								text={t("settings:autoApprove.write.outsideWorkspace.warning")}
+							/>
 						</SearchableSetting>
 
 						<SearchableSetting
@@ -329,12 +357,68 @@ export const AutoApproveSettings = ({
 					</div>
 				)}
 
+				{alwaysAllowBrowser && (
+					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
+						<div className="flex items-center gap-4 font-bold">
+							<span className="codicon codicon-globe" />
+							<div>{t("settings:autoApprove.browser.label")}</div>
+						</div>
+						<SearchableSetting
+							settingId="auto-approve-browser-outside-workspace"
+							section="autoApprove"
+							label={t("settings:autoApprove.browser.outsideWorkspace.label")}>
+							<VSCodeCheckbox
+								checked={alwaysAllowBrowserOutsideWorkspace}
+								onChange={(e: any) =>
+									setCachedStateField("alwaysAllowBrowserOutsideWorkspace", e.target.checked)
+								}
+								data-testid="always-allow-browser-outside-workspace-checkbox">
+								<span className="font-medium">
+									{t("settings:autoApprove.browser.outsideWorkspace.label")}
+								</span>
+							</VSCodeCheckbox>
+							<div className="text-vscode-descriptionForeground text-sm mt-1">
+								{t("settings:autoApprove.browser.outsideWorkspace.description")}
+							</div>
+							<OutsideWorkspaceWarning
+								active={alwaysAllowBrowserOutsideWorkspace}
+								text={t("settings:autoApprove.browser.outsideWorkspace.warning")}
+							/>
+						</SearchableSetting>
+					</div>
+				)}
+
 				{alwaysAllowExecute && (
 					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
 						<div className="flex items-center gap-4 font-bold">
 							<span className="codicon codicon-terminal" />
 							<div>{t("settings:autoApprove.execute.label")}</div>
 						</div>
+
+						{alwaysAllowExecuteOutsideWorkspace !== undefined && (
+							<SearchableSetting
+								settingId="auto-approve-execute-outside-workspace"
+								section="autoApprove"
+								label={t("settings:autoApprove.execute.outsideWorkspace.label")}>
+								<VSCodeCheckbox
+									checked={alwaysAllowExecuteOutsideWorkspace}
+									onChange={(e: any) =>
+										setCachedStateField("alwaysAllowExecuteOutsideWorkspace", e.target.checked)
+									}
+									data-testid="always-allow-execute-outside-workspace-checkbox">
+									<span className="font-medium">
+										{t("settings:autoApprove.execute.outsideWorkspace.label")}
+									</span>
+								</VSCodeCheckbox>
+								<div className="text-vscode-descriptionForeground text-sm mt-1">
+									{t("settings:autoApprove.execute.outsideWorkspace.description")}
+								</div>
+								<OutsideWorkspaceWarning
+									active={alwaysAllowExecuteOutsideWorkspace}
+									text={t("settings:autoApprove.execute.outsideWorkspace.warning")}
+								/>
+							</SearchableSetting>
+						)}
 
 						<SearchableSetting
 							settingId="auto-approve-destructive-command-guard"

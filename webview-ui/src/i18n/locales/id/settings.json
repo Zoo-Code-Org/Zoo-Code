@@ -277,7 +277,8 @@
 			"description": "Ketika diaktifkan, Zoo akan secara otomatis melihat konten direktori dan membaca file tanpa memerlukan kamu mengklik tombol Setujui.",
 			"outsideWorkspace": {
 				"label": "Sertakan file di luar workspace",
-				"description": "Izinkan Zoo membaca file di luar workspace saat ini tanpa memerlukan persetujuan."
+				"description": "Izinkan Zoo membaca file di luar workspace saat ini tanpa memerlukan persetujuan.",
+				"warning": "Hati-hati: memberi akses baca ke file mana pun di luar workspace tanpa konfirmasi."
 			}
 		},
 		"write": {
@@ -285,7 +286,8 @@
 			"description": "Secara otomatis membuat dan mengedit file tanpa memerlukan persetujuan",
 			"outsideWorkspace": {
 				"label": "Sertakan file di luar workspace",
-				"description": "Izinkan Zoo membuat dan mengedit file di luar workspace saat ini tanpa memerlukan persetujuan."
+				"description": "Izinkan Zoo membuat dan mengedit file di luar workspace saat ini tanpa memerlukan persetujuan.",
+				"warning": "Bahaya: mengizinkan Zoo membuat atau mengubah file di mana pun di luar workspace tanpa bertanya."
 			},
 			"protected": {
 				"label": "Sertakan file yang dilindungi",
@@ -340,7 +342,12 @@
 			"deniedCommandsDescription": "Prefix perintah yang akan ditolak secara otomatis tanpa memerlukan persetujuan. Dalam kasus konflik dengan perintah yang diizinkan, pencocokan prefix terpanjang diprioritaskan. Tambahkan * untuk menolak semua perintah.",
 			"commandPlaceholder": "Masukkan prefix perintah (misalnya, 'git ')",
 			"deniedCommandPlaceholder": "Masukkan prefix perintah untuk ditolak (misalnya, 'rm -rf')",
-			"addButton": "Tambah"
+			"addButton": "Tambah",
+			"outsideWorkspace": {
+				"label": "Sertakan perintah di luar workspace",
+				"description": "Izinkan Zoo menyetujui otomatis perintah terminal saat tidak ada proyek terbuka atau dijalankan di luar workspace.",
+				"warning": "Bahaya: mengizinkan perintah terminal dijalankan di luar root proyek tanpa konfirmasi."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Permintaan Maks",
@@ -354,8 +361,12 @@
 			"description": "Secara otomatis membuat permintaan hingga batas ini sebelum meminta persetujuan untuk melanjutkan."
 		},
 		"browser": {
-			"label": "Peramban",
-			"description": "Jalankan, klik, ketik, gulir, dan tutup peramban secara otomatis tanpa meminta persetujuan (aktifkan hanya di halaman tepercaya; situs tidak tepercaya dapat mencoba injeksi prompt)"
+			"label": "Browser",
+			"outsideWorkspace": {
+				"label": "Sertakan aksi browser di luar workspace",
+				"description": "Izinkan Zoo menyetujui otomatis aksi browser dan web meskipun tidak ada folder proyek terbuka.",
+				"warning": "Hati-hati: mengizinkan akses browser dan web otomatis tanpa batas proyek aktif."
+			}
 		}
 	},
 	"providers": {

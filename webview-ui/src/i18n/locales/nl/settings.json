@@ -278,7 +278,8 @@
 			"description": "Indien ingeschakeld, bekijkt Zoo automatisch de inhoud van mappen en leest bestanden zonder dat je op de Goedkeuren-knop hoeft te klikken.",
 			"outsideWorkspace": {
 				"label": "Inclusief bestanden buiten werkruimte",
-				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte te lezen zonder goedkeuring."
+				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte te lezen zonder goedkeuring.",
+				"warning": "Let op: geeft zonder bevestiging leestoegang tot bestanden overal buiten de werkruimte."
 			}
 		},
 		"write": {
@@ -286,7 +287,8 @@
 			"description": "Automatisch bestanden aanmaken en bewerken zonder goedkeuring",
 			"outsideWorkspace": {
 				"label": "Inclusief bestanden buiten werkruimte",
-				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte aan te maken en te bewerken zonder goedkeuring."
+				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte aan te maken en te bewerken zonder goedkeuring.",
+				"warning": "Gevaar: laat Zoo zonder te vragen bestanden overal buiten de werkruimte aanmaken of wijzigen."
 			},
 			"protected": {
 				"label": "Inclusief beschermde bestanden",
@@ -341,7 +343,12 @@
 			"deniedCommandsDescription": "Commando-prefixen die automatisch worden geweigerd zonder om goedkeuring te vragen. Bij conflicten met toegestane commando's heeft de langste prefixovereenkomst voorrang. Voeg * toe om alle commando's te weigeren.",
 			"commandPlaceholder": "Voer commando-prefix in (bijv. 'git ')",
 			"deniedCommandPlaceholder": "Voer te weigeren commando-prefix in (bijv. 'rm -rf')",
-			"addButton": "Toevoegen"
+			"addButton": "Toevoegen",
+			"outsideWorkspace": {
+				"label": "Opdrachten buiten werkruimte opnemen",
+				"description": "Sta Zoo toe terminalopdrachten automatisch goed te keuren als er geen project open is of buiten de werkruimte.",
+				"warning": "Gevaar: staat terminalopdrachten buiten de projectmap zonder bevestiging toe."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maximale verzoeken",
@@ -356,7 +363,11 @@
 		},
 		"browser": {
 			"label": "Browser",
-			"description": "Start, klik, typ, scrol en sluit de browser automatisch zonder goedkeuring te vragen (schakel alleen in op vertrouwde pagina's; onbetrouwbare sites kunnen prompt-injectie proberen)"
+			"outsideWorkspace": {
+				"label": "Browseracties buiten werkruimte opnemen",
+				"description": "Sta Zoo toe browser- en webacties automatisch goed te keuren zelfs zonder geopende projectmap.",
+				"warning": "Let op: staat geautomatiseerde browser- en webverzoeken toe zonder actieve projectgrens."
+			}
 		}
 	},
 	"providers": {

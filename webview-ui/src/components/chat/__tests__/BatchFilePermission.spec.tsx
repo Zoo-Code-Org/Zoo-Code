@@ -173,4 +173,18 @@ describe("BatchFilePermission", () => {
 		})
 		expect(externalLinkIcons).toHaveLength(mockFiles.length)
 	})
+
+	it("marks outside-workspace files with warning badge only when isOutsideWorkspace is true", () => {
+		render(
+			<TranslationProvider>
+				<BatchFilePermission
+					files={mockFiles}
+					onPermissionResponse={mockOnPermissionResponse}
+					ts={Date.now()}
+				/>
+			</TranslationProvider>,
+		)
+
+		expect(screen.getAllByText("chat:fileOperations.outsideWorkspaceBadge")).toHaveLength(1)
+	})
 })

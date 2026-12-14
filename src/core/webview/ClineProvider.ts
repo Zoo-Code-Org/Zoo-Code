@@ -3267,7 +3267,9 @@ export class ClineProvider
 			alwaysAllowWriteProtected,
 			allowedWriteFiles,
 			alwaysAllowExecute,
+			alwaysAllowExecuteOutsideWorkspace,
 			alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace,
 			browserToolEnabled,
 			browserHeadless,
 			browserUseSystemChrome,
@@ -3455,7 +3457,9 @@ export class ClineProvider
 			alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? false,
 			allowedWriteFiles: allowedWriteFiles ?? [],
 			alwaysAllowExecute: alwaysAllowExecute ?? false,
+			alwaysAllowExecuteOutsideWorkspace: alwaysAllowExecuteOutsideWorkspace ?? false,
 			alwaysAllowBrowser: alwaysAllowBrowser ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace: alwaysAllowBrowserOutsideWorkspace ?? false,
 			browserToolEnabled: browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 			browserHeadless: browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
 			browserUseSystemChrome: browserUseSystemChrome ?? DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
@@ -3726,8 +3730,12 @@ export class ClineProvider
 		// synchronous, so nothing can suspend between these reads.
 		const approvalPolicy = {
 			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			alwaysAllowExecuteOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowExecuteOutsideWorkspace") ?? false,
 			alwaysAllowBrowser:
 				this.contextProxy.getValue("alwaysAllowBrowser") ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowBrowserOutsideWorkspace") ?? false,
 			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
 			destructiveCommandGuardEnabled:
 				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
@@ -3780,7 +3788,9 @@ export class ClineProvider
 			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
 			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
 			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			alwaysAllowExecuteOutsideWorkspace: approvalPolicy.alwaysAllowExecuteOutsideWorkspace,
 			alwaysAllowBrowser: approvalPolicy.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace: approvalPolicy.alwaysAllowBrowserOutsideWorkspace,
 			browserToolEnabled: stateValues.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 			browserHeadless: stateValues.browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
 			browserUseSystemChrome:

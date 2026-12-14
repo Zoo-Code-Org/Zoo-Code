@@ -279,7 +279,8 @@
 			"description": "Quando ativado, o Zoo visualizará automaticamente o conteúdo do diretório e lerá arquivos sem que você precise clicar no botão Aprovar.",
 			"outsideWorkspace": {
 				"label": "Incluir arquivos fora do espaço de trabalho",
-				"description": "Permitir que o Zoo leia arquivos fora do espaço de trabalho atual sem exigir aprovação."
+				"description": "Permitir que o Zoo leia arquivos fora do espaço de trabalho atual sem exigir aprovação.",
+				"warning": "Cuidado: concede acesso de leitura a arquivos fora do workspace sem confirmação."
 			}
 		},
 		"write": {
@@ -287,7 +288,8 @@
 			"description": "Criar e editar arquivos automaticamente sem exigir aprovação",
 			"outsideWorkspace": {
 				"label": "Incluir arquivos fora do espaço de trabalho",
-				"description": "Permitir que o Zoo crie e edite arquivos fora do espaço de trabalho atual sem exigir aprovação."
+				"description": "Permitir que o Zoo crie e edite arquivos fora do espaço de trabalho atual sem exigir aprovação.",
+				"warning": "Perigo: permite que o Zoo crie ou edite arquivos fora do workspace sem perguntar."
 			},
 			"protected": {
 				"label": "Incluir arquivos protegidos",
@@ -342,7 +344,12 @@
 			"deniedCommandsDescription": "Prefixos de comandos que serão automaticamente negados sem pedir aprovação. Em caso de conflitos com comandos permitidos, a correspondência de prefixo mais longa tem precedência. Adicione * para negar todos os comandos.",
 			"commandPlaceholder": "Digite o prefixo do comando (ex. 'git ')",
 			"deniedCommandPlaceholder": "Digite o prefixo do comando para negar (ex. 'rm -rf')",
-			"addButton": "Adicionar"
+			"addButton": "Adicionar",
+			"outsideWorkspace": {
+				"label": "Incluir comandos fora do workspace",
+				"description": "Permitir que o Zoo aprove comandos de terminal automaticamente quando nenhum projeto estiver aberto ou fora do workspace.",
+				"warning": "Perigo: permite executar comandos de terminal fora da raiz do projeto sem confirmação."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Máximo de Solicitações",
@@ -357,7 +364,11 @@
 		},
 		"browser": {
 			"label": "Navegador",
-			"description": "Inicia, clica, digita, rola e fecha o navegador automaticamente sem pedir aprovação (ative apenas em páginas confiáveis; sites não confiáveis podem tentar injeção de prompt)"
+			"outsideWorkspace": {
+				"label": "Incluir ações de navegador fora do workspace",
+				"description": "Permitir que o Zoo aprove ações de navegador e web automaticamente mesmo sem pasta de projeto aberta.",
+				"warning": "Cuidado: permite acesso automatizado a navegador e web sem limite de projeto ativo."
+			}
 		}
 	},
 	"providers": {

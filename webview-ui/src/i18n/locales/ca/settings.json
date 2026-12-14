@@ -279,7 +279,8 @@
 			"description": "Quan està activat, Zoo veurà automàticament el contingut del directori i llegirà fitxers sense que calgui fer clic al botó Aprovar.",
 			"outsideWorkspace": {
 				"label": "Incloure fitxers fora de l'espai de treball",
-				"description": "Permetre a Zoo llegir fitxers fora de l'espai de treball actual sense requerir aprovació."
+				"description": "Permetre a Zoo llegir fitxers fora de l'espai de treball actual sense requerir aprovació.",
+				"warning": "Precaució: permet llegir fitxers de qualsevol lloc de l’equip fora de l’espai de treball sense confirmació."
 			}
 		},
 		"write": {
@@ -287,7 +288,8 @@
 			"description": "Crear i editar fitxers automàticament sense requerir aprovació",
 			"outsideWorkspace": {
 				"label": "Incloure fitxers fora de l'espai de treball",
-				"description": "Permetre a Zoo crear i editar fitxers fora de l'espai de treball actual sense requerir aprovació."
+				"description": "Permetre a Zoo crear i editar fitxers fora de l'espai de treball actual sense requerir aprovació.",
+				"warning": "Perill: permet a Zoo crear, sobreescriure o suprimir fitxers fora de l’espai de treball sense preguntar."
 			},
 			"protected": {
 				"label": "Incloure fitxers protegits",
@@ -342,7 +344,12 @@
 			"deniedCommandsDescription": "Prefixos de comandes que es rebutjaran automàticament sense requerir aprovació. En cas de conflicte amb comandes permeses, la coincidència de prefix més llarga té prioritat. Afegeix * per denegar totes les comandes.",
 			"commandPlaceholder": "Introduïu prefix de comanda (ex. 'git ')",
 			"deniedCommandPlaceholder": "Introduïu prefix de comanda a denegar (ex. 'rm -rf')",
-			"addButton": "Afegir"
+			"addButton": "Afegir",
+			"outsideWorkspace": {
+				"label": "Inclou ordres fora de l’espai de treball",
+				"description": "Permet a Zoo aprovar automàticament ordres de terminal quan no hi ha cap projecte obert o fora del workspace.",
+				"warning": "Perill: permet executar ordres de terminal fora de l’arrel del projecte sense confirmació."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Màximes Sol·licituds",
@@ -357,7 +364,11 @@
 		},
 		"browser": {
 			"label": "Navegador",
-			"description": "Obre, fa clic, escriu, desplaça i tanca el navegador automàticament sense demanar confirmació (activa-ho només en pàgines de confiança; els llocs no fiables poden intentar injecció de prompts)"
+			"outsideWorkspace": {
+				"label": "Inclou accions del navegador fora de l’espai de treball",
+				"description": "Permet a Zoo aprovar automàticament accions web fins i tot sense carpeta de projecte oberta.",
+				"warning": "Precaució: permet peticions web i navegador automatitzats sense límits de projecte."
+			}
 		}
 	},
 	"providers": {

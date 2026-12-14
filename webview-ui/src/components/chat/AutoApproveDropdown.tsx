@@ -1,5 +1,5 @@
 import React from "react"
-import { ListChecks, LayoutList, Settings, CheckCheck, Hand, X } from "lucide-react"
+import { AlertTriangle, ListChecks, LayoutList, Settings, CheckCheck, Hand, X } from "lucide-react"
 
 import { vscode } from "@/utils/vscode"
 
@@ -41,6 +41,15 @@ export const AutoApproveDropdown = ({
 	const {
 		autoApprovalEnabled,
 		setAutoApprovalEnabled,
+		cwd,
+		alwaysAllowReadOnlyOutsideWorkspace,
+		setAlwaysAllowReadOnlyOutsideWorkspace,
+		alwaysAllowWriteOutsideWorkspace,
+		setAlwaysAllowWriteOutsideWorkspace,
+		alwaysAllowExecuteOutsideWorkspace,
+		setAlwaysAllowExecuteOutsideWorkspace,
+		alwaysAllowBrowserOutsideWorkspace,
+		setAlwaysAllowBrowserOutsideWorkspace,
 		setAlwaysAllowReadOnly,
 		setAlwaysAllowWrite,
 		setAlwaysAllowExecute,
@@ -152,6 +161,41 @@ export const AutoApproveDropdown = ({
 		setAllowedCommands(nextAllowed)
 		vscode.postMessage({ type: "updateSettings", updatedSettings: { allowedCommands: nextAllowed } })
 	}, [allowedCommands, setAllowedCommands])
+
+	const toggleOutsideWorkspace = React.useCallback(
+		(next: boolean) => {
+			setAlwaysAllowReadOnlyOutsideWorkspace?.(next)
+			setAlwaysAllowWriteOutsideWorkspace?.(next)
+			setAlwaysAllowExecuteOutsideWorkspace?.(next)
+			setAlwaysAllowBrowserOutsideWorkspace?.(next)
+			vscode.postMessage({
+				type: "updateSettings",
+				updatedSettings: {
+					alwaysAllowReadOnlyOutsideWorkspace: next,
+					alwaysAllowWriteOutsideWorkspace: next,
+					alwaysAllowExecuteOutsideWorkspace: next,
+					alwaysAllowBrowserOutsideWorkspace: next,
+				},
+			})
+		},
+		[
+			setAlwaysAllowReadOnlyOutsideWorkspace,
+			setAlwaysAllowWriteOutsideWorkspace,
+			setAlwaysAllowExecuteOutsideWorkspace,
+			setAlwaysAllowBrowserOutsideWorkspace,
+		],
+	)
+
+	const hasAnyOutsideEnabled =
+		(toggles.alwaysAllowReadOnly && Boolean(alwaysAllowReadOnlyOutsideWorkspace)) ||
+		(toggles.alwaysAllowWrite && Boolean(alwaysAllowWriteOutsideWorkspace)) ||
+		(toggles.alwaysAllowExecute && Boolean(alwaysAllowExecuteOutsideWorkspace)) ||
+		(toggles.alwaysAllowBrowser && Boolean(alwaysAllowBrowserOutsideWorkspace))
+	const hasOutsideSensitiveToggles =
+		toggles.alwaysAllowReadOnly ||
+		toggles.alwaysAllowWrite ||
+		toggles.alwaysAllowExecute ||
+		toggles.alwaysAllowBrowser
 
 	const handleOpenSettings = React.useCallback(
 		() =>
@@ -310,6 +354,42 @@ export const AutoApproveDropdown = ({
 							)
 						})}
 					</div>
+
+					{effectiveAutoApprovalEnabled && hasOutsideSensitiveToggles && (
+						<div className="flex items-center justify-between gap-2 border-t border-vscode-dropdown-border/60 px-3 py-1.5 text-[11px] text-vscode-descriptionForeground">
+							<span
+								className={cn(
+									"flex min-w-0 items-center gap-1 truncate",
+									(hasAnyOutsideEnabled || !cwd) && "text-vscode-editorWarning-foreground",
+								)}>
+								{(hasAnyOutsideEnabled || !cwd) && <AlertTriangle className="size-3 shrink-0" />}
+								<span className="min-w-0 truncate">
+									{hasAnyOutsideEnabled
+										? t("chat:autoApprove.outsideScopeRisky")
+										: !cwd
+											? t("chat:autoApprove.outsideScopeNoProject")
+											: t("chat:autoApprove.outsideScopeAsk")}
+								</span>
+							</span>
+							<StandardTooltip content={t("chat:autoApprove.outsideWorkspaceTooltip")}>
+								<button
+									type="button"
+									onClick={() => toggleOutsideWorkspace(!hasAnyOutsideEnabled)}
+									aria-pressed={hasAnyOutsideEnabled}
+									data-testid="auto-approve-outside-workspace"
+									className={cn(
+										"shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors border cursor-pointer",
+										hasAnyOutsideEnabled
+											? "border-vscode-editorWarning-foreground/70 bg-vscode-editorWarning-foreground/15 text-vscode-editorWarning-foreground"
+											: "border-vscode-dropdown-border bg-transparent text-vscode-foreground hover:bg-vscode-list-hoverBackground",
+									)}>
+									{hasAnyOutsideEnabled
+										? t("chat:autoApprove.outsideWorkspaceAllowed")
+										: t("chat:autoApprove.outsideWorkspaceAllow")}
+								</button>
+							</StandardTooltip>
+						</div>
+					)}
 
 					{effectiveAutoApprovalEnabled && toggles.alwaysAllowExecute && (
 						<div className="flex items-center justify-between gap-2 border-t border-vscode-dropdown-border/60 px-3 py-1.5 text-[11px] text-vscode-descriptionForeground">

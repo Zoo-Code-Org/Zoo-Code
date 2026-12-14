@@ -280,7 +280,8 @@
 			"description": "Gdy włączone, Zoo automatycznie będzie wyświetlać zawartość katalogów i czytać pliki bez konieczności klikania przycisku Zatwierdź.",
 			"outsideWorkspace": {
 				"label": "Uwzględnij pliki poza obszarem roboczym",
-				"description": "Pozwól Zoo na odczyt plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania."
+				"description": "Pozwól Zoo na odczyt plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania.",
+				"warning": "Uwaga: daje dostęp do odczytu dowolnych plików poza obszarem roboczym bez potwierdzenia."
 			}
 		},
 		"write": {
@@ -288,7 +289,8 @@
 			"description": "Automatycznie twórz i edytuj pliki bez konieczności zatwierdzania",
 			"outsideWorkspace": {
 				"label": "Uwzględnij pliki poza obszarem roboczym",
-				"description": "Pozwól Zoo na tworzenie i edycję plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania."
+				"description": "Pozwól Zoo na tworzenie i edycję plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania.",
+				"warning": "Niebezpieczeństwo: pozwala Zoo tworzyć i modyfikować pliki poza obszarem roboczym bez pytania."
 			},
 			"protected": {
 				"label": "Uwzględnij pliki chronione",
@@ -343,7 +345,12 @@
 			"deniedCommandsDescription": "Prefiksy poleceń, które będą automatycznie odrzucane bez pytania o zatwierdzenie. W przypadku konfliktów z dozwolonymi poleceniami, najdłuższe dopasowanie prefiksu ma pierwszeństwo. Dodaj * aby odrzucić wszystkie polecenia.",
 			"commandPlaceholder": "Wprowadź prefiks polecenia (np. 'git ')",
 			"deniedCommandPlaceholder": "Wprowadź prefiks polecenia do odrzucenia (np. 'rm -rf')",
-			"addButton": "Dodaj"
+			"addButton": "Dodaj",
+			"outsideWorkspace": {
+				"label": "Uwzględnij polecenia poza obszarem roboczym",
+				"description": "Pozwól Zoo automatycznie zatwierdzać polecenia terminala bez otwartego projektu lub poza obszarem roboczym.",
+				"warning": "Niebezpieczeństwo: pozwala uruchamiać polecenia terminala poza projektem bez potwierdzenia."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maksymalna liczba żądań",
@@ -358,7 +365,11 @@
 		},
 		"browser": {
 			"label": "Przeglądarka",
-			"description": "Automatycznie uruchamiaj, klikaj, wpisuj tekst, przewijaj i zamykaj przeglądarkę bez pytania o zgodę (włączaj tylko na zaufanych stronach; niezaufane witryny mogą próbować wstrzykiwania promptów)"
+			"outsideWorkspace": {
+				"label": "Uwzględnij działania przeglądarki poza obszarem roboczym",
+				"description": "Pozwól Zoo automatycznie zatwierdzać działania przeglądarki i sieci nawet bez otwartego folderu projektu.",
+				"warning": "Uwaga: pozwala na automatyczne żądania sieciowe i obsługę przeglądarki bez granic projektu."
+			}
 		}
 	},
 	"providers": {

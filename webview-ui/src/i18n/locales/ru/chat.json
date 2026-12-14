@@ -312,7 +312,8 @@
 		"wantsToGenerateImage": "Zoo хочет сгенерировать изображение",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo хочет сгенерировать изображение вне рабочего пространства",
 		"wantsToGenerateImageProtected": "Zoo хочет сгенерировать изображение в защищённом месте",
-		"didGenerateImage": "Zoo сгенерировал изображение"
+		"didGenerateImage": "Zoo сгенерировал изображение",
+		"outsideWorkspaceBadge": "Вне проекта"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo хочет просмотреть файлы верхнего уровня в этой директории",
@@ -453,7 +454,13 @@
 		"executeScopeDcg": "Команды: защита DCG",
 		"executeScopeAll": "Команды: все (*)",
 		"executeScopeList": "Команды: список ({{count}})",
-		"allowAllCommands": "Все (*)"
+		"allowAllCommands": "Все (*)",
+		"outsideScopeAsk": "Вне проекта: спрашивать",
+		"outsideScopeNoProject": "Нет проекта: всё спрашивает",
+		"outsideScopeRisky": "Вне проекта: опасно",
+		"outsideWorkspaceAllow": "Разрешить",
+		"outsideWorkspaceAllowed": "Вкл",
+		"outsideWorkspaceTooltip": "Осторожно: разрешает включённым правилам автоодобрения работать с файлами, командами и браузером вне проекта без подтверждения."
 	},
 	"announcement": {
 		"title": "Выпущен Zoo Code {{version}}",

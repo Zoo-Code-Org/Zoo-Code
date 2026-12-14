@@ -278,7 +278,8 @@
 		"wantsToGenerateImage": "Zoo가 이미지를 생성하고 싶어합니다",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo가 워크스페이스 외부에서 이미지를 생성하고 싶어합니다",
 		"wantsToGenerateImageProtected": "Zoo가 보호된 위치에서 이미지를 생성하고 싶어합니다",
-		"didGenerateImage": "Zoo가 이미지를 생성했습니다"
+		"didGenerateImage": "Zoo가 이미지를 생성했습니다",
+		"outsideWorkspaceBadge": "프로젝트 외부"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo가 이 디렉토리의 최상위 파일을 보고 싶어합니다",
@@ -370,7 +371,13 @@
 		"executeScopeDcg": "명령: DCG 가드",
 		"executeScopeAll": "명령: 모두 (*)",
 		"executeScopeList": "명령: 허용 목록 ({{count}})",
-		"allowAllCommands": "모두 (*)"
+		"allowAllCommands": "모두 (*)",
+		"outsideScopeAsk": "프로젝트 외부: 묻기",
+		"outsideScopeNoProject": "프로젝트 없음: 외부 확인",
+		"outsideScopeRisky": "프로젝트 외부: 위험",
+		"outsideWorkspaceAllow": "허용",
+		"outsideWorkspaceAllowed": "켜짐",
+		"outsideWorkspaceTooltip": "주의: 활성화된 자동 승인이 프로젝트 외부의 파일, 명령, 브라우저에서 확인 없이 실행됩니다."
 	},
 	"reasoning": {
 		"thinking": "생각 중",

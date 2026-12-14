@@ -9,7 +9,16 @@ vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 const extensionStateMock = vi.hoisted(() => ({
 	state: {
 		autoApprovalEnabled: false,
+		cwd: "/workspace/demo",
+		alwaysAllowReadOnlyOutsideWorkspace: false,
+		alwaysAllowWriteOutsideWorkspace: false,
+		alwaysAllowExecuteOutsideWorkspace: false,
+		alwaysAllowBrowserOutsideWorkspace: false,
 		setAutoApprovalEnabled: vi.fn(),
+		setAlwaysAllowReadOnlyOutsideWorkspace: vi.fn(),
+		setAlwaysAllowWriteOutsideWorkspace: vi.fn(),
+		setAlwaysAllowExecuteOutsideWorkspace: vi.fn(),
+		setAlwaysAllowBrowserOutsideWorkspace: vi.fn(),
 		setAlwaysAllowReadOnly: vi.fn(),
 		setAlwaysAllowWrite: vi.fn(),
 		setAlwaysAllowExecute: vi.fn(),
@@ -61,9 +70,17 @@ describe("AutoApproveDropdown", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		extensionStateMock.state.autoApprovalEnabled = false
+		extensionStateMock.state.cwd = "/workspace/demo"
+		extensionStateMock.state.alwaysAllowReadOnlyOutsideWorkspace = false
+		extensionStateMock.state.alwaysAllowWriteOutsideWorkspace = false
+		extensionStateMock.state.alwaysAllowExecuteOutsideWorkspace = false
+		extensionStateMock.state.alwaysAllowBrowserOutsideWorkspace = false
 		extensionStateMock.state.allowedCommands = ["git log", "git diff"]
 		extensionStateMock.state.destructiveCommandGuardEnabled = false
+		extensionStateMock.toggles.alwaysAllowReadOnly = false
+		extensionStateMock.toggles.alwaysAllowWrite = false
 		extensionStateMock.toggles.alwaysAllowExecute = false
+		extensionStateMock.toggles.alwaysAllowBrowser = false
 		extensionStateMock.effectiveAutoApprovalEnabled = false
 	})
 
@@ -107,6 +124,56 @@ describe("AutoApproveDropdown", () => {
 			type: "updateSettings",
 			updatedSettings: { allowedCommands: ["git log", "git diff", "*"] },
 		})
+	})
+
+	test("shows no-project warning and toggles all outside-workspace permissions with one button", () => {
+		extensionStateMock.state.autoApprovalEnabled = true
+		extensionStateMock.state.cwd = ""
+		extensionStateMock.toggles.alwaysAllowReadOnly = true
+		extensionStateMock.toggles.alwaysAllowWrite = true
+		extensionStateMock.toggles.alwaysAllowExecute = true
+		extensionStateMock.toggles.alwaysAllowBrowser = true
+		extensionStateMock.effectiveAutoApprovalEnabled = true
+
+		render(<AutoApproveDropdown />)
+		fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+
+		expect(screen.getByText("chat:autoApprove.outsideScopeNoProject")).toBeInTheDocument()
+
+		const outsideBtn = screen.getByTestId("auto-approve-outside-workspace")
+		expect(outsideBtn).toHaveAttribute("aria-pressed", "false")
+		expect(outsideBtn).toHaveTextContent("chat:autoApprove.outsideWorkspaceAllow")
+
+		fireEvent.click(outsideBtn)
+
+		expect(extensionStateMock.state.setAlwaysAllowReadOnlyOutsideWorkspace).toHaveBeenCalledWith(true)
+		expect(extensionStateMock.state.setAlwaysAllowWriteOutsideWorkspace).toHaveBeenCalledWith(true)
+		expect(extensionStateMock.state.setAlwaysAllowExecuteOutsideWorkspace).toHaveBeenCalledWith(true)
+		expect(extensionStateMock.state.setAlwaysAllowBrowserOutsideWorkspace).toHaveBeenCalledWith(true)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: {
+				alwaysAllowReadOnlyOutsideWorkspace: true,
+				alwaysAllowWriteOutsideWorkspace: true,
+				alwaysAllowExecuteOutsideWorkspace: true,
+				alwaysAllowBrowserOutsideWorkspace: true,
+			},
+		})
+	})
+
+	test("shows risky label when outside-workspace access is enabled", () => {
+		extensionStateMock.state.autoApprovalEnabled = true
+		extensionStateMock.state.alwaysAllowExecuteOutsideWorkspace = true
+		extensionStateMock.toggles.alwaysAllowExecute = true
+		extensionStateMock.effectiveAutoApprovalEnabled = true
+
+		render(<AutoApproveDropdown />)
+		fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+
+		expect(screen.getByText("chat:autoApprove.outsideScopeRisky")).toBeInTheDocument()
+		const outsideBtn = screen.getByTestId("auto-approve-outside-workspace")
+		expect(outsideBtn).toHaveAttribute("aria-pressed", "true")
+		expect(outsideBtn).toHaveTextContent("chat:autoApprove.outsideWorkspaceAllowed")
 	})
 
 	test("batches Select All into a single updateSettings message", () => {

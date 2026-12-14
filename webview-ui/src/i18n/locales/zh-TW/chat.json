@@ -320,7 +320,8 @@
 		"wantsToGenerateImageProtected": "Zoo 想要在受保護位置產生圖片",
 		"didGenerateImage": "Zoo 已產生圖片",
 		"wantsToInsertWithLineNumber": "Zoo 想要在此檔案第 {{lineNumber}} 行插入內容",
-		"wantsToInsertAtEnd": "Zoo 想要在此檔案尾端新增內容"
+		"wantsToInsertAtEnd": "Zoo 想要在此檔案尾端新增內容",
+		"outsideWorkspaceBadge": "專案外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo 想要檢視此目錄中最上層的檔案",
@@ -422,7 +423,13 @@
 		"executeScopeDcg": "命令：DCG 防護",
 		"executeScopeAll": "命令：全部 (*)",
 		"executeScopeList": "命令：允許清單 ({{count}})",
-		"allowAllCommands": "全部 (*)"
+		"allowAllCommands": "全部 (*)",
+		"outsideScopeAsk": "專案外: 詢問",
+		"outsideScopeNoProject": "未開啟專案: 專案外會詢問",
+		"outsideScopeRisky": "專案外: 有風險",
+		"outsideWorkspaceAllow": "允許",
+		"outsideWorkspaceAllowed": "已開啟",
+		"outsideWorkspaceTooltip": "注意: 允許已啟用的自動核准規則在專案外無需確認執行檔案、命令與瀏覽器操作。"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} 已發布",

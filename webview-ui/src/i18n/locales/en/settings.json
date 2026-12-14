@@ -350,7 +350,8 @@
 			"description": "When enabled, Zoo will automatically view directory contents and read files without requiring you to click the Approve button.",
 			"outsideWorkspace": {
 				"label": "Include files outside workspace",
-				"description": "Allow Zoo to read files outside the current workspace without requiring approval."
+				"description": "Allow Zoo to read files outside the current workspace without requiring approval.",
+				"warning": "Caution: grants read access to files anywhere on your machine (including sensitive files outside the workspace) without confirmation."
 			}
 		},
 		"write": {
@@ -358,7 +359,8 @@
 			"description": "Automatically create and edit files without requiring approval",
 			"outsideWorkspace": {
 				"label": "Include files outside workspace",
-				"description": "Allow Zoo to create and edit files outside the current workspace without requiring approval."
+				"description": "Allow Zoo to create and edit files outside the current workspace without requiring approval.",
+				"warning": "Danger: lets Zoo create, overwrite, or delete files anywhere on your machine outside the workspace without asking."
 			},
 			"protected": {
 				"label": "Include protected files",
@@ -398,7 +400,11 @@
 		},
 		"browser": {
 			"label": "Browser",
-			"description": "Automatically launch, click, type, scroll, and close the browser without asking for approval (enable only on trusted pages; untrusted sites may attempt prompt injection)"
+			"outsideWorkspace": {
+				"label": "Include browser actions outside workspace",
+				"description": "Allow Zoo to auto-approve browser and web actions even when no project folder is open.",
+				"warning": "Caution: allows automated browser and web fetches without an active project boundary."
+			}
 		},
 		"execute": {
 			"label": "Execute",
@@ -417,7 +423,12 @@
 			"deniedCommandsDescription": "Command prefixes that will be automatically denied without asking for approval. In case of conflicts with allowed commands, the longest prefix match takes precedence. Add * to deny all commands.",
 			"commandPlaceholder": "Enter command prefix (e.g., 'git ')",
 			"deniedCommandPlaceholder": "Enter command prefix to deny (e.g., 'rm -rf')",
-			"addButton": "Add"
+			"addButton": "Add",
+			"outsideWorkspace": {
+				"label": "Include commands outside workspace",
+				"description": "Allow Zoo to auto-approve terminal commands when no project is open or when running in a directory outside the workspace.",
+				"warning": "Danger: allows terminal commands to execute outside your project root without confirmation."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Max Count",

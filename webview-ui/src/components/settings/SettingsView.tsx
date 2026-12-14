@@ -349,12 +349,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		allowedMaxCost,
 		language,
 		alwaysAllowExecute,
+		alwaysAllowExecuteOutsideWorkspace,
 		destructiveCommandGuardEnabled,
 		alwaysDenyUnapprovedCommands,
 		alwaysAllowMcp,
 		alwaysAllowModeSwitch,
 		alwaysAllowSubtasks,
 		alwaysAllowBrowser,
+		alwaysAllowBrowserOutsideWorkspace,
 		alwaysAllowWrite,
 		alwaysAllowWriteOutsideWorkspace,
 		alwaysAllowWriteProtected,
@@ -744,6 +746,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? undefined,
 					allowedWriteFiles: allowedWriteFiles ?? [],
 					alwaysAllowExecute: alwaysAllowExecute ?? undefined,
+					alwaysAllowExecuteOutsideWorkspace: alwaysAllowExecuteOutsideWorkspace ?? undefined,
 					destructiveCommandGuardEnabled: destructiveCommandGuardEnabled ?? false,
 					alwaysDenyUnapprovedCommands: alwaysDenyUnapprovedCommands ?? false,
 					alwaysAllowMcp,
@@ -795,6 +798,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					maxDiagnosticMessages: maxDiagnosticMessages ?? 50,
 					alwaysAllowSubtasks,
 					alwaysAllowBrowser: alwaysAllowBrowser ?? false,
+					alwaysAllowBrowserOutsideWorkspace: alwaysAllowBrowserOutsideWorkspace ?? undefined,
 					alwaysAllowFollowupQuestions: alwaysAllowFollowupQuestions ?? false,
 					followupAutoApproveTimeoutMs,
 					browserToolEnabled: browserToolEnabled ?? true,
@@ -1343,10 +1347,12 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								alwaysAllowModeSwitch={alwaysAllowModeSwitch}
 								alwaysAllowSubtasks={alwaysAllowSubtasks}
 								alwaysAllowExecute={alwaysAllowExecute}
+								alwaysAllowExecuteOutsideWorkspace={alwaysAllowExecuteOutsideWorkspace}
 								destructiveCommandGuardEnabled={destructiveCommandGuardEnabled}
 								alwaysDenyUnapprovedCommands={alwaysDenyUnapprovedCommands}
 								alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
 								alwaysAllowBrowser={alwaysAllowBrowser}
+								alwaysAllowBrowserOutsideWorkspace={alwaysAllowBrowserOutsideWorkspace}
 								followupAutoApproveTimeoutMs={followupAutoApproveTimeoutMs}
 								allowedCommands={allowedCommands}
 								allowedMaxRequests={allowedMaxRequests ?? undefined}

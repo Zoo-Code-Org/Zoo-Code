@@ -274,7 +274,8 @@
 		"wantsToGenerateImage": "Zoo wil een afbeelding genereren",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo wil een afbeelding genereren buiten de werkruimte",
 		"wantsToGenerateImageProtected": "Zoo wil een afbeelding genereren op een beschermde locatie",
-		"didGenerateImage": "Zoo heeft een afbeelding gegenereerd"
+		"didGenerateImage": "Zoo heeft een afbeelding gegenereerd",
+		"outsideWorkspaceBadge": "Buiten project"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo wil de bovenliggende bestanden in deze map bekijken",
@@ -372,7 +373,13 @@
 		"executeScopeDcg": "Opdrachten: DCG-beveiliging",
 		"executeScopeAll": "Opdrachten: alle (*)",
 		"executeScopeList": "Opdrachten: toestemmingslijst ({{count}})",
-		"allowAllCommands": "Alle (*)"
+		"allowAllCommands": "Alle (*)",
+		"outsideScopeAsk": "Buiten project: vragen",
+		"outsideScopeNoProject": "Geen project: vraagt buiten",
+		"outsideScopeRisky": "Buiten project: risicovol",
+		"outsideWorkspaceAllow": "Toestaan",
+		"outsideWorkspaceAllowed": "Aan",
+		"outsideWorkspaceTooltip": "Let op: laat actieve auto-approve-regels bestanden, commando’s en browser buiten het project zonder bevestiging gebruiken."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} uitgebracht",

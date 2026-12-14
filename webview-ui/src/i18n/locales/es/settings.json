@@ -279,7 +279,8 @@
 			"description": "Cuando está habilitado, Zoo verá automáticamente el contenido del directorio y leerá archivos sin que necesite hacer clic en el botón Aprobar.",
 			"outsideWorkspace": {
 				"label": "Incluir archivos fuera del espacio de trabajo",
-				"description": "Permitir a Zoo leer archivos fuera del espacio de trabajo actual sin requerir aprobación."
+				"description": "Permitir a Zoo leer archivos fuera del espacio de trabajo actual sin requerir aprobación.",
+				"warning": "Precaución: otorga acceso de lectura a archivos fuera del espacio de trabajo en todo el equipo sin confirmación."
 			}
 		},
 		"write": {
@@ -287,7 +288,8 @@
 			"description": "Crear y editar archivos automáticamente sin requerir aprobación",
 			"outsideWorkspace": {
 				"label": "Incluir archivos fuera del espacio de trabajo",
-				"description": "Permitir a Zoo crear y editar archivos fuera del espacio de trabajo actual sin requerir aprobación."
+				"description": "Permitir a Zoo crear y editar archivos fuera del espacio de trabajo actual sin requerir aprobación.",
+				"warning": "Peligro: permite que Zoo cree, sobrescriba o modifique archivos fuera del espacio de trabajo sin preguntar."
 			},
 			"protected": {
 				"label": "Incluir archivos protegidos",
@@ -342,7 +344,12 @@
 			"deniedCommandsDescription": "Prefijos de comandos que serán automáticamente denegados sin pedir aprobación. En caso de conflictos con comandos permitidos, la coincidencia de prefijo más larga tiene prioridad. Añade * para denegar todos los comandos.",
 			"commandPlaceholder": "Ingrese prefijo de comando (ej. 'git ')",
 			"deniedCommandPlaceholder": "Ingrese prefijo de comando a denegar (ej. 'rm -rf')",
-			"addButton": "Añadir"
+			"addButton": "Añadir",
+			"outsideWorkspace": {
+				"label": "Incluir comandos fuera del espacio de trabajo",
+				"description": "Permitir a Zoo aprobar automáticamente comandos de terminal cuando no haya proyecto abierto o fuera del espacio de trabajo.",
+				"warning": "Peligro: permite ejecutar comandos de terminal fuera de la raíz del proyecto sin confirmación."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Solicitudes máximas",
@@ -357,7 +364,11 @@
 		},
 		"browser": {
 			"label": "Navegador",
-			"description": "Inicia, hace clic, escribe, desplaza y cierra el navegador automáticamente sin pedir aprobación (actívalo solo en páginas de confianza; los sitios no confiables pueden intentar inyección de prompts)"
+			"outsideWorkspace": {
+				"label": "Incluir acciones de navegador fuera del espacio de trabajo",
+				"description": "Permitir a Zoo aprobar automáticamente acciones web y de navegador incluso sin carpeta de proyecto abierta.",
+				"warning": "Precaución: permite navegación y solicitudes web automatizadas sin límite de proyecto."
+			}
 		}
 	},
 	"providers": {

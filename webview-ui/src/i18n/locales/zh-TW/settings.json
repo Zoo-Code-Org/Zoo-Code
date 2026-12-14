@@ -303,7 +303,8 @@
 			"description": "啟用後，Zoo 將自動檢視目錄內容並讀取檔案，無需等待您的核准。",
 			"outsideWorkspace": {
 				"label": "包含工作區外的檔案",
-				"description": "允許 Zoo 讀取目前工作區外的檔案且無需核准。"
+				"description": "允許 Zoo 讀取目前工作區外的檔案且無需核准。",
+				"warning": "注意: 無需確認即可讀取工作區外磁碟上的任意檔案（包括敏感設定檔）。"
 			}
 		},
 		"write": {
@@ -311,7 +312,8 @@
 			"description": "無需核准即可自動建立與編輯檔案",
 			"outsideWorkspace": {
 				"label": "包含工作區外的檔案",
-				"description": "允許 Zoo 在目前工作區外建立與編輯檔案且無需核准。"
+				"description": "允許 Zoo 在目前工作區外建立與編輯檔案且無需核准。",
+				"warning": "危險: 允許 Zoo 在無需詢問的情況下建立或修改工作區外的任意檔案。"
 			},
 			"protected": {
 				"label": "包含受保護的檔案",
@@ -366,7 +368,12 @@
 			"deniedCommandsDescription": "將自動拒絕且不詢問核准的命令前綴。若與允許的命令衝突，將以最長前綴比對優先。新增 * 可拒絕所有命令。",
 			"commandPlaceholder": "輸入命令前綴（例如 'git '）",
 			"deniedCommandPlaceholder": "輸入要拒絕的命令前綴（例如 'rm -rf'）",
-			"addButton": "新增"
+			"addButton": "新增",
+			"outsideWorkspace": {
+				"label": "包含工作區外的命令",
+				"description": "當未開啟專案或在工作區外目錄執行時，允許 Zoo 自動核准終端機命令。",
+				"warning": "危險: 允許在專案根目錄外無需確認執行終端機命令。"
+			}
 		},
 		"apiRequestLimit": {
 			"title": "請求次數上限",
@@ -382,7 +389,11 @@
 		"toggleAriaLabel": "切換自動核准狀態",
 		"browser": {
 			"label": "瀏覽器",
-			"description": "無需詢問核准即可自動啟動、點擊、輸入、捲動與關閉瀏覽器（僅在受信任的頁面上啟用；不受信任的網站可能會嘗試提示詞注入）"
+			"outsideWorkspace": {
+				"label": "包含工作區外的瀏覽器操作",
+				"description": "即使未開啟專案資料夾，也允許 Zoo 自動核准瀏覽器與網頁操作。",
+				"warning": "注意: 允許在沒有作用中專案邊界的情況下執行自動化瀏覽器與網頁請求。"
+			}
 		}
 	},
 	"providers": {
