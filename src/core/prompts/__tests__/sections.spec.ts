@@ -544,6 +544,35 @@ describe("getRulesSection shell-aware command chaining", () => {
 		vi.restoreAllMocks()
 	})
 
+	it.each(
+		["/work/project", "/work/project with spaces", "C:/Users/dev/project"].flatMap((basePath) =>
+			["/bin/bash", "powershell.exe", "cmd.exe"].flatMap((shell) =>
+				[false, true].map((command) => ({ basePath, shell, command })),
+			),
+		),
+	)(
+		"states the base path once and keeps directory guidance: $basePath $shell $command",
+		({ basePath, shell, command }) => {
+			vi.spyOn(shellUtils, "getShell").mockReturnValue(shell)
+			const groups: GroupEntry[] = command ? ["read", "command"] : ["read"]
+			const result = getRulesSection(basePath, settings, policyFor(groups))
+			const rules = result.split("\n").filter((line) => line.startsWith("- "))
+
+			expect(rules[0]).toBe(`- The project base directory is: ${basePath}`)
+			expect(rules.slice(1).join("\n")).not.toContain(basePath)
+			expect(result).toContain("All file paths must be relative to this directory.")
+			expect(result).toContain("'path' parameter")
+			expect(result).toContain("Use the project base directory for tool paths.")
+			if (command) {
+				expect(result).toContain("working directory specified by the response to execute_command")
+				expect(result).toContain("SYSTEM INFORMATION")
+				expect(result).toContain(`cd (path to project) ${shell === "powershell.exe" ? ";" : "&&"} (command`)
+			} else {
+				expect(result).not.toContain("Before using the execute_command tool")
+			}
+		},
+	)
+
 	it("uses && for Unix shells in command chaining example", () => {
 		vi.spyOn(shellUtils, "getShell").mockReturnValue("/bin/bash")
 		const result = getRulesSection(cwd, settings, codePolicy)

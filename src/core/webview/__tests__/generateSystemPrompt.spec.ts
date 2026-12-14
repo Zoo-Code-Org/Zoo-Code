@@ -745,11 +745,10 @@ describe("getCapabilitiesSection / getRulesSection fragment gating", () => {
 			expect(result).toContain(
 				"All file paths must be relative to this directory. However, commands may change directories in terminals, so respect working directory specified by the response to execute_command.",
 			)
-			expect(result).toContain("You are stuck operating from '/test/path'")
+			expect(result).toContain("Use the project base directory for tool paths.")
+			expect(result.split(cwd)).toHaveLength(2)
 			expect(result).toContain("Do not use the ~ character or $HOME to refer to the home directory.")
-			expect(result).toContain(
-				"Before using the execute_command tool, you must first think about the SYSTEM INFORMATION context",
-			)
+			expect(result).toContain("Before using the execute_command tool, check SYSTEM INFORMATION")
 			expect(result).toContain("Some modes have restrictions on which files they can edit")
 			expect(result).toContain("Be sure to consider the type of project")
 			expect(result).toContain("When making changes to code, always consider the context")
