@@ -105,6 +105,7 @@ import { RateLimitSecondsControl } from "./RateLimitSecondsControl"
 import { ConsecutiveMistakeLimitControl } from "./ConsecutiveMistakeLimitControl"
 import { ToolRepetitionLimitControl } from "./ToolRepetitionLimitControl"
 import { BedrockCustomArn } from "./providers/BedrockCustomArn"
+import { BedrockRequestModel } from "./providers/Bedrock"
 import { buildDocLink } from "@src/utils/docLinks"
 import { BookOpenText } from "lucide-react"
 
@@ -810,7 +811,11 @@ const ApiOptions = ({
 								<BedrockCustomArn
 									apiConfiguration={apiConfiguration}
 									setApiConfigurationField={setApiConfigurationField}
+									organizationAllowList={organizationAllowList}
 								/>
+							)}
+							{selectedProvider === providerIdentifiers.bedrock && (
+								<BedrockRequestModel apiConfiguration={apiConfiguration} />
 							)}
 						</>
 					)}

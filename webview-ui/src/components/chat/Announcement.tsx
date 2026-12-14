@@ -65,7 +65,6 @@ const Announcement = ({ hideAnnouncement }: AnnouncementProps) => {
 							</li>
 							<li>{t("chat:announcement.release.highlight1")}</li>
 							<li>{t("chat:announcement.release.highlight2")}</li>
-							<li>{t("chat:announcement.release.highlight3")}</li>
 						</ul>
 					</div>
 
