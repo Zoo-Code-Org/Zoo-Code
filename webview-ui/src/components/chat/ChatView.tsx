@@ -1744,11 +1744,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	const computeMessageKey = useCallback((index: number, item: ChatDisplayItem) => {
-		// The todo checklist is replaced in place when the agent updates its todos, and its
-		// index shifts as steps are appended before it. Keying it by the turn keeps the row
-		// mounted, so an expanded checklist does not collapse on every update.
+		// Rows are re-keyed whenever everything after them shifts, which happens constantly
+		// while the agent works: a todo update inserts a checklist above later rows, and
+		// grouping splits or merges step runs. Including the index in the key remounted those
+		// rows and discarded expanded state, so group and checklist rows carry an identity
+		// that does not depend on their position.
 		if (isTodoChecklistItem(item)) {
 			return item.key
+		}
+		if (isStepGroupItem(item)) {
+			return `step-group-${item.ts}`
 		}
 		return `${item.ts}-${index}`
 	}, [])
