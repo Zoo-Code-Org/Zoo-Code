@@ -2,7 +2,7 @@ import React from "react"
 
 import { render } from "@/utils/test-utils"
 
-import { ReasoningBlock } from "../ReasoningBlock"
+import { REASONING_RENDER_INTERVAL_MS, ReasoningBlock } from "../ReasoningBlock"
 
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
@@ -80,5 +80,20 @@ describe("ReasoningBlock streaming render throttle", () => {
 
 		expect(mdSpy.renders).toBe(before)
 		expect(getByTestId("md").textContent).toContain("chunk-1")
+	})
+
+	it("pins the webview throttle window to the host post interval", () => {
+		// Host side (StreamingRenderInterval.spec.ts) pins PARTIAL_MESSAGE_UPDATE_INTERVAL_MS to 120.
+		expect(REASONING_RENDER_INTERVAL_MS).toBe(120)
+	})
+
+	it("does no parse work after unmount with an open window", () => {
+		const { unmount } = renderBlock("chunk-1", true)
+		const before = mdSpy.renders
+
+		unmount()
+		vi.advanceTimersByTime(120)
+
+		expect(mdSpy.renders).toBe(before)
 	})
 })

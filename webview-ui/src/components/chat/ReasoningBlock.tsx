@@ -16,8 +16,9 @@ interface ReasoningBlockProps {
 
 // Streamed reasoning posts arrive far faster than a full Markdown parse can usefully run.
 // Parse at most once per window while streaming. Completed text always parses at once.
-// The window equals the host PARTIAL_MESSAGE_UPDATE_INTERVAL_MS (Task.ts). A host-side
-// test (StreamingRenderInterval.spec.ts) pins the pair. See StreamingRenderThrottle.tla.
+// The window equals the host PARTIAL_MESSAGE_UPDATE_INTERVAL_MS (Task.ts). Each side
+// pins its own constant to 120 (host: StreamingRenderInterval.spec.ts; here:
+// ReasoningBlock.throttle.spec.tsx). See StreamingRenderThrottle.tla.
 export const REASONING_RENDER_INTERVAL_MS = 120
 
 // The child memoizes on the shown string, not on the latest string. A held update
