@@ -5,7 +5,7 @@
  * Used to copy untracked files (like node_modules) when creating worktrees.
  */
 
-import { execFile, spawn } from "child_process"
+import { execFile } from "child_process"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { promisify } from "util"
@@ -178,20 +178,29 @@ export class WorktreeIncludeService {
 
 			try {
 				const stats = await fs.stat(sourcePath)
+				if (!stats.isDirectory()) {
+					onProgress?.({ bytesCopied, itemName: item })
+				}
+
+				// Each selected item is an immediate child of the worktree root.
+				await this.checkCopyDestination(path.dirname(targetPath))
+				const targetStats = await this.checkCopyDestination(targetPath)
 
 				if (stats.isDirectory()) {
+					// Keep the placement used by cp -r when the destination is already a directory.
+					const directoryTarget =
+						process.platform !== "win32" && targetStats?.isDirectory()
+							? path.join(targetPath, path.basename(sourcePath))
+							: targetPath
 					// Copy directory with progress tracking
 					bytesCopied = await this.copyDirectoryWithProgress(
 						sourcePath,
-						targetPath,
+						directoryTarget,
 						item,
 						bytesCopied,
 						onProgress,
 					)
 				} else {
-					// Report progress before copying
-					onProgress?.({ bytesCopied, itemName: item })
-
 					// Ensure parent directory exists
 					await fs.mkdir(path.dirname(targetPath), { recursive: true })
 					await fs.copyFile(sourcePath, targetPath)
@@ -213,6 +222,17 @@ export class WorktreeIncludeService {
 		return copiedItems
 	}
 
+	private async checkCopyDestination(destination: string) {
+		const stats = await fs.lstat(destination).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error
+			return undefined
+		})
+		if (stats?.isSymbolicLink()) {
+			throw new Error(`Copy destination is a symbolic link: ${destination}`)
+		}
+		return stats
+	}
+
 	/**
 	 * Get the size on disk of a file (accounts for filesystem block allocation).
 	 * Uses blksize to calculate actual disk usage including block overhead.
@@ -232,7 +252,7 @@ export class WorktreeIncludeService {
 	 */
 	private async getPathSize(targetPath: string): Promise<number> {
 		try {
-			const stats = await fs.stat(targetPath)
+			const stats = await fs.lstat(targetPath)
 
 			if (stats.isFile()) {
 				return this.getSizeOnDisk(stats)
@@ -278,20 +298,7 @@ export class WorktreeIncludeService {
 	}
 
 	/**
-	 * Get the current size of a directory (for progress tracking).
-	 */
-	private async getCurrentDirectorySize(dirPath: string): Promise<number> {
-		try {
-			await fs.access(dirPath)
-			return await this.getDirectorySizeRecursive(dirPath)
-		} catch {
-			return 0
-		}
-	}
-
-	/**
-	 * Copy directory with progress polling using native cp command.
-	 * Starts native copy and polls target directory size to report progress.
+	 * Copy directory with progress polling.
 	 * Returns the updated bytesCopied count.
 	 */
 	private async copyDirectoryWithProgress(
@@ -301,41 +308,15 @@ export class WorktreeIncludeService {
 		bytesCopiedBefore: number,
 		onProgress?: CopyProgressCallback,
 	): Promise<number> {
-		// Ensure parent directory exists
-		await fs.mkdir(path.dirname(target), { recursive: true })
-
-		const isWindows = process.platform === "win32"
-
-		// Start the copy process
-		const copyPromise = new Promise<void>((resolve, reject) => {
-			let proc: ReturnType<typeof spawn>
-
-			if (isWindows) {
-				proc = spawn("robocopy", [source, target, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS", "/NP"], {
-					windowsHide: true,
-				})
-			} else {
-				proc = spawn("cp", ["-r", "--", source, target])
-			}
-
-			proc.on("close", (code) => {
-				if (isWindows) {
-					// robocopy returns non-zero for success (values < 8)
-					if (code !== null && code < 8) {
-						resolve()
-					} else {
-						reject(new Error(`robocopy failed with code ${code}`))
-					}
-				} else {
-					if (code === 0) {
-						resolve()
-					} else {
-						reject(new Error(`cp failed with code ${code}`))
-					}
-				}
-			})
-
-			proc.on("error", reject)
+		// Check each destination before fs.cp writes it or descends into it.
+		// The worktree root and any intermediate directory were checked by the caller.
+		const copyPromise = fs.cp(source, target, {
+			recursive: true,
+			verbatimSymlinks: true,
+			filter: async (_source, destination) => {
+				await this.checkCopyDestination(destination)
+				return true
+			},
 		})
 
 		// Poll progress while copying
@@ -344,7 +325,7 @@ export class WorktreeIncludeService {
 
 		const pollProgress = async () => {
 			while (polling) {
-				const currentSize = await this.getCurrentDirectorySize(target)
+				const currentSize = await this.getPathSize(target)
 				const totalCopied = bytesCopiedBefore + currentSize
 
 				onProgress?.({

@@ -81,6 +81,44 @@ describe.sequential("WorktreeIncludeService integration", () => {
 			expect(copiedContent).toBe('{"name": "test"}')
 		})
 
+		it.skipIf(process.platform === "win32").each(["file", "directory", "nested directory"] as const)(
+			"should refuse a destination link for a %s",
+			async (kind) => {
+				const item = "included"
+				await fs.writeFile(path.join(sourceDir, ".worktreeinclude"), item)
+				await fs.writeFile(path.join(sourceDir, ".gitignore"), item)
+				const source = path.join(sourceDir, item)
+				const target = path.join(targetDir, item)
+				const untouchedDir = path.join(targetDir, "untouched")
+				const untouchedFile = path.join(untouchedDir, "data")
+				await fs.mkdir(untouchedDir)
+				await fs.writeFile(untouchedFile, "original")
+
+				let link = target
+				if (kind === "file") {
+					await fs.writeFile(source, "new data")
+					await fs.symlink(untouchedFile, link)
+				} else {
+					const sourceParent = kind === "directory" ? source : path.join(source, "child")
+					await fs.mkdir(sourceParent, { recursive: true })
+					await fs.writeFile(path.join(sourceParent, "data"), "new data")
+					if (kind === "nested directory") {
+						// On POSIX an existing destination directory receives a child with the source name.
+						const destinationParent = path.join(target, item)
+						await fs.mkdir(destinationParent, { recursive: true })
+						link = path.join(destinationParent, "child")
+					}
+					await fs.symlink(untouchedDir, link, "dir")
+				}
+
+				const result = await service.copyWorktreeIncludeFiles(sourceDir, targetDir)
+
+				expect(result).not.toContain(item)
+				expect((await fs.lstat(link)).isSymbolicLink()).toBe(true)
+				expect(await fs.readFile(untouchedFile, "utf-8")).toBe("original")
+			},
+		)
+
 		it("should only copy intersection of patterns", async () => {
 			await fs.writeFile(path.join(sourceDir, ".worktreeinclude"), "node_modules\ndist")
 			await fs.writeFile(path.join(sourceDir, ".gitignore"), "node_modules\n.env")
