@@ -114,28 +114,37 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
-	it("preserves approve-with-feedback behavior for ordinary tool asks", async () => {
-		const task = await createTask()
-		task.messageQueueService.addMessage("Use this context")
-
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
-
-		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Use this context" })
-		expect(task.messageQueueService.isEmpty()).toBe(true)
-	})
-
 	it.each([
 		["command", "npm test"],
-		["use_mcp_server", "{}"],
+		["use_mcp_server", JSON.stringify({ type: "use_mcp_tool", serverName: "test", toolName: "read" })],
+		["tool", JSON.stringify({ tool: "readFile" })],
 		["tool", "not-json"],
-	] as const)("preserves approve-with-feedback behavior for %s asks", async (type, text) => {
-		const task = await createTask()
-		task.messageQueueService.addMessage("Approval context")
+	] as const)("treats queued text as feedback for %s (%s)", async (type, text) => {
+		for (const arrival of ["before", "during"]) {
+			const task = await createTask()
+			const queue = task.messageQueueService
+			if (arrival === "before") {
+				queue.addMessage("Please revise this first")
+			}
+			const ask = task.ask(type, text, false)
+			if (arrival === "during") {
+				await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
+				queue.addMessage("Please revise this first")
+			}
 
-		const result = await task.ask(type, text, false)
+			expect(await ask).toMatchObject({ response: "messageResponse", text: "Please revise this first" })
+			expect(queue.isEmpty()).toBe(true)
+		}
+	})
 
-		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Approval context" })
-		expect(task.messageQueueService.isEmpty()).toBe(true)
+	it("leaves feedback queued when MCP policy approves an operation", async () => {
+		const task = await createTask({ getState: async () => ({ autoApprovalEnabled: true, alwaysAllowMcp: true }) })
+		task.messageQueueService.addMessage("For a later turn")
+
+		const result = await task.ask("use_mcp_server", JSON.stringify({ type: "access_mcp_resource" }), false)
+
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For a later turn")
 	})
 
 	it("does not auto-approve a protected command ask from a queued message", async () => {

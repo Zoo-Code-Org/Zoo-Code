@@ -691,8 +691,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					// Automatic (policy) denial: scoped to this tool call, so no
 					// `didRejectTool` (remaining tool calls in the turn proceed)
 					// and no `user_feedback` say (the reason is system-generated).
-					// Automatic denials never carry queued feedback — a queued
-					// message forces a real ask.
+					// Automatic denials leave queued feedback for a later turn.
 					if (autoDenyDetail) {
 						// `guard_unavailable` marks a guard-state inconsistency, not a
 						// policy denial: the command never ran and a re-issue re-reads
