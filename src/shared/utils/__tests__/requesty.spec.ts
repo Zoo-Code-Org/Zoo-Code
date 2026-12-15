@@ -67,15 +67,13 @@ describe("toRequestyServiceUrl", () => {
 			expect(result).toBe("https://api.requesty.ai/")
 		})
 
-		it("should handle custom baseUrl with app service", () => {
-			const result = toRequestyServiceUrl("https://router.custom.ai/v1", "app")
-			expect(result).toBe("https://app.custom.ai/")
-		})
-
-		it("should handle URLs where router appears multiple times", () => {
-			const result = toRequestyServiceUrl("https://router.router-requesty.ai/v1", "app")
-			// This will replace the first occurrence only
-			expect(result).toBe("https://app.router-requesty.ai/")
+		it.each([
+			["https://router.custom.example/v1", "app", "https://router.custom.example/"],
+			["https://router.router-custom.example/v1", "api", "https://router.router-custom.example/"],
+			["https://router.requesty.ai:8443/v1", "api", "https://router.requesty.ai:8443/"],
+			["http://router.requesty.ai/v1", "app", "http://router.requesty.ai/"],
+		] as const)("preserves the custom origin of %s for the %s service", (baseUrl, service, expected) => {
+			expect(toRequestyServiceUrl(baseUrl, service)).toBe(expected)
 		})
 	})
 
