@@ -257,14 +257,12 @@ export const webviewMessageHandler = async (
 	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
 		const text = payload.text ?? ""
 		const images = payload.images
-		const currentTask = provider.getCurrentTask()
 		const state = await provider.getState()
 		// Scan only user segments, so generated mentions attach no images.
 		const resolved = await resolveImageMentions({
 			text: userText(payload.segments),
 			images,
 			cwd: getCurrentCwd(),
-			rooIgnoreController: currentTask?.rooIgnoreController,
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
