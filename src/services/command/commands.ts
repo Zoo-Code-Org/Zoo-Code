@@ -1,6 +1,5 @@
 import fs from "fs/promises"
 import * as path from "path"
-import { Dirent } from "fs"
 import { parseFrontmatter } from "../../utils/safeFrontmatter"
 import { getGlobalRooDirectory, getProjectRooDirectoryForCwd } from "../roo-config"
 import { getBuiltInCommands, getBuiltInCommand } from "./built-in-commands"
@@ -9,6 +8,7 @@ import { getBuiltInCommands, getBuiltInCommand } from "./built-in-commands"
  * Maximum depth for resolving symlinks to prevent cyclic symlink loops
  */
 const MAX_DEPTH = 5
+const MAX_SCAN_ENTRIES = 4096
 
 export interface Command {
 	name: string
@@ -31,69 +31,65 @@ interface CommandFileInfo {
 }
 
 /**
- * Recursively resolve a symbolic link and collect command file info
+ * Discover command files with bounded work and one open directory at a time.
  */
-async function resolveCommandSymLink(symlinkPath: string, fileInfo: CommandFileInfo[], depth: number): Promise<void> {
-	// Avoid cyclic symlinks
-	if (depth > MAX_DEPTH) {
-		return
-	}
-	try {
-		// Get the symlink target
-		const linkTarget = await fs.readlink(symlinkPath)
-		// Resolve the target path (relative to the symlink location)
-		const resolvedTarget = path.resolve(path.dirname(symlinkPath), linkTarget)
+async function collectCommandFiles(dirPath: string): Promise<CommandFileInfo[]> {
+	const files: CommandFileInfo[] = []
+	const visitedDirectories = new Set<string>()
+	const pending: { path: string; depth: number; kind: "directory" | "symlink" }[] = [
+		{ path: dirPath, depth: 0, kind: "directory" },
+	]
+	let remainingEntries = MAX_SCAN_ENTRIES
 
-		// Check if the target is a file (use lstat to detect nested symlinks)
-		const stats = await fs.lstat(resolvedTarget)
-		if (stats.isFile()) {
-			// Only include markdown files
-			if (isMarkdownFile(resolvedTarget)) {
-				// For symlinks to files, store the symlink path as original and target as resolved
-				fileInfo.push({ originalPath: symlinkPath, resolvedPath: resolvedTarget })
+	// Visit shallower paths first so an alias reached near the depth limit
+	// cannot prevent discovery through a shorter path to the same directory.
+	for (const item of pending) {
+		try {
+			if (item.kind === "directory") {
+				if (remainingEntries === 0) {
+					continue
+				}
+
+				const identity = await fs.realpath(item.path)
+				if (visitedDirectories.has(identity)) {
+					continue
+				}
+
+				const directory = await fs.opendir(item.path)
+				visitedDirectories.add(identity)
+				for await (const entry of directory) {
+					const fullPath = path.resolve(item.path, entry.name)
+					if (entry.isFile() && isMarkdownFile(entry.name)) {
+						files.push({ originalPath: fullPath, resolvedPath: fullPath })
+					} else if (item.depth < MAX_DEPTH && entry.isSymbolicLink()) {
+						pending.push({ path: fullPath, depth: item.depth + 1, kind: "symlink" })
+					}
+
+					// Count every entry, including non-command files and broken links.
+					if (--remainingEntries === 0) {
+						break
+					}
+				}
+			} else {
+				const target = await fs.readlink(item.path)
+				const resolvedTarget = path.resolve(path.dirname(item.path), target)
+				const stats = await fs.lstat(resolvedTarget)
+				if (stats.isFile() && isMarkdownFile(resolvedTarget)) {
+					files.push({ originalPath: item.path, resolvedPath: resolvedTarget })
+				} else if (item.depth < MAX_DEPTH) {
+					if (stats.isDirectory()) {
+						pending.push({ path: resolvedTarget, depth: item.depth + 1, kind: "directory" })
+					} else if (stats.isSymbolicLink()) {
+						pending.push({ path: resolvedTarget, depth: item.depth + 1, kind: "symlink" })
+					}
+				}
 			}
-		} else if (stats.isDirectory()) {
-			// Read the target directory and process its entries
-			const entries = await fs.readdir(resolvedTarget, { withFileTypes: true })
-			const directoryPromises: Promise<void>[] = []
-			for (const entry of entries) {
-				directoryPromises.push(resolveCommandDirectoryEntry(entry, resolvedTarget, fileInfo, depth + 1))
-			}
-			await Promise.all(directoryPromises)
-		} else if (stats.isSymbolicLink()) {
-			// Handle nested symlinks
-			await resolveCommandSymLink(resolvedTarget, fileInfo, depth + 1)
+		} catch {
+			// Skip unreadable directories and invalid symlinks.
 		}
-	} catch {
-		// Skip invalid symlinks
-	}
-}
-
-/**
- * Recursively resolve directory entries and collect command file paths
- */
-async function resolveCommandDirectoryEntry(
-	entry: Dirent,
-	dirPath: string,
-	fileInfo: CommandFileInfo[],
-	depth: number,
-): Promise<void> {
-	// Avoid cyclic symlinks
-	if (depth > MAX_DEPTH) {
-		return
 	}
 
-	const fullPath = path.resolve(entry.parentPath || dirPath, entry.name)
-	if (entry.isFile()) {
-		// Only include markdown files
-		if (isMarkdownFile(entry.name)) {
-			// Regular file - both original and resolved paths are the same
-			fileInfo.push({ originalPath: fullPath, resolvedPath: fullPath })
-		}
-	} else if (entry.isSymbolicLink()) {
-		// Await the resolution of the symbolic link
-		await resolveCommandSymLink(fullPath, fileInfo, depth + 1)
-	}
+	return files
 }
 
 /**
@@ -272,23 +268,7 @@ async function scanCommandDirectory(
 	commands: Map<string, Command>,
 ): Promise<void> {
 	try {
-		const stats = await fs.stat(dirPath)
-		if (!stats.isDirectory()) {
-			return
-		}
-
-		const entries = await fs.readdir(dirPath, { withFileTypes: true })
-
-		// Collect all command files, including those from symlinks
-		const fileInfo: CommandFileInfo[] = []
-		const initialPromises: Promise<void>[] = []
-
-		for (const entry of entries) {
-			initialPromises.push(resolveCommandDirectoryEntry(entry, dirPath, fileInfo, 0))
-		}
-
-		// Wait for all files to be resolved
-		await Promise.all(initialPromises)
+		const fileInfo = await collectCommandFiles(dirPath)
 
 		// Process each collected file
 		for (const { originalPath, resolvedPath } of fileInfo) {

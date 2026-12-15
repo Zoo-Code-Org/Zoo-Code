@@ -17,6 +17,20 @@ vi.mock("../built-in-commands", () => ({
 
 const mockFs = vi.mocked(fs)
 
+// Adapt the existing directory fixtures to the streaming discovery API.
+beforeEach(() => {
+	mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) => dirPath)
+	mockFs.opendir = vi.fn().mockImplementation(async (dirPath: string) => {
+		if (!(await mockFs.stat(dirPath)).isDirectory()) {
+			throw new Error("Not a directory")
+		}
+		const entries = await mockFs.readdir(dirPath, { withFileTypes: true })
+		return (async function* () {
+			yield* entries
+		})()
+	})
+})
+
 describe("Command loading with frontmatter", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()

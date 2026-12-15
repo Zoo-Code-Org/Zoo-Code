@@ -4,7 +4,7 @@ import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
-vi.mock("../roo-config", () => ({
+vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
 	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),
 }))
@@ -15,6 +15,20 @@ vi.mock("../built-in-commands", () => ({
 }))
 
 const mockFs = vi.mocked(fs)
+
+// Adapt the existing directory fixtures to the streaming discovery API.
+beforeEach(() => {
+	mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) => dirPath)
+	mockFs.opendir = vi.fn().mockImplementation(async (dirPath: string) => {
+		if (!(await mockFs.stat(dirPath)).isDirectory()) {
+			throw new Error("Not a directory")
+		}
+		const entries = await mockFs.readdir(dirPath, { withFileTypes: true })
+		return (async function* () {
+			yield* entries
+		})()
+	})
+})
 
 describe("Symlink command support", () => {
 	beforeEach(() => {
@@ -80,6 +94,71 @@ description: Symlinked command
 	})
 
 	describe("getCommands with symlinks", () => {
+		it("enumerates a shared directory once even when its parent has aliases", async () => {
+			const link = (name: string) => ({ name, isFile: () => false, isSymbolicLink: () => true })
+			mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) =>
+				dirPath
+					.replace(/\\/g, "/")
+					.replace(/^.*\/mock\//, "/mock/")
+					.replace("/alias/", "/shared/"),
+			)
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				if (dirPath.includes("project")) {
+					yield link("first")
+					yield link("second")
+				} else if (!dirPath.includes("global")) {
+					yield { name: "shared.md", isFile: () => true, isSymbolicLink: () => false }
+				}
+			})
+			mockFs.readlink = vi
+				.fn()
+				.mockImplementation(async (linkPath: string) =>
+					linkPath.endsWith("first") ? "/mock/shared/commands" : "/mock/alias/commands",
+				)
+			mockFs.lstat = vi.fn().mockResolvedValue({ isFile: () => false, isDirectory: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue("# Shared command")
+
+			expect(await getCommands("/test/cwd")).toEqual([expect.objectContaining({ name: "shared" })])
+			expect(mockFs.opendir).toHaveBeenCalledTimes(3) // Global, project, and one shared directory.
+			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
+		})
+
+		it("stops streaming entries once the shared source budget runs out", async () => {
+			let visited = 0
+			let openDirectories = 0
+			let peakOpenDirectories = 0
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				peakOpenDirectories = Math.max(peakOpenDirectories, ++openDirectories)
+				try {
+					if (dirPath.includes("project")) {
+						yield { name: "direct.md", isFile: () => true, isSymbolicLink: () => false }
+						for (const name of ["first", "second"]) {
+							yield { name, isFile: () => false, isSymbolicLink: () => true }
+						}
+					} else if (!dirPath.includes("global")) {
+						for (let i = 0; i < 3000; i++) {
+							visited++
+							yield { name: `ignored-${i}.txt`, isFile: () => true, isSymbolicLink: () => false }
+						}
+					}
+				} finally {
+					openDirectories--
+				}
+			})
+			mockFs.readlink = vi
+				.fn()
+				.mockImplementation(async (linkPath: string) =>
+					linkPath.endsWith("first") ? "/mock/first-dir" : "/mock/second-dir",
+				)
+			mockFs.lstat = vi.fn().mockResolvedValue({ isFile: () => false, isDirectory: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue("# Direct command")
+
+			expect(await getCommands("/test/cwd")).toEqual([expect.objectContaining({ name: "direct" })])
+			expect(visited).toBe(4096 - 3)
+			expect(peakOpenDirectories).toBe(1)
+			expect(openDirectories).toBe(0)
+		})
+
 		it("should discover commands from symlinked files", async () => {
 			const regularContent = `# Regular Command`
 			const symlinkedContent = `# Symlinked Command`
