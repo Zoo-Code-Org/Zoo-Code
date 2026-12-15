@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs"
+import { realpath } from "fs/promises"
 
 /**
  * Checks if a file path is outside all workspace folders
@@ -22,6 +23,22 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 		// Path is inside a workspace if it equals the workspace path or is a subfolder
 		return absolutePath === folderPath || absolutePath.startsWith(folderPath + path.sep)
 	})
+}
+
+/**
+ * Checks an already resolved read target against the actual workspace roots.
+ * An unavailable workspace root grants no access.
+ */
+export async function isCanonicalPathOutsideWorkspace(canonicalPath: string): Promise<boolean> {
+	for (const folder of vscode.workspace.workspaceFolders ?? []) {
+		const root = await realpath(path.resolve(folder.uri.fsPath)).catch(() => undefined)
+		if (!root) continue
+		const relative = path.relative(root, canonicalPath)
+		if (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)) {
+			return false
+		}
+	}
+	return true
 }
 
 /**
