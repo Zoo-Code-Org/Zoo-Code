@@ -73,6 +73,7 @@ import { findLast, findLastIndex } from "../../shared/array"
 import { combineApiRequests } from "../../shared/combineApiRequests"
 import { combineCommandSequences } from "../../shared/combineCommandSequences"
 import { t } from "../../i18n"
+import { assertProviderProfileAllowed } from "../config/organizationProviderPolicy"
 import { getApiMetrics, hasTokenUsageChanged, hasToolUsageChanged } from "../../shared/getApiMetrics"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
@@ -141,7 +142,12 @@ import {
 } from "../checkpoints"
 import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
-import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
+import {
+	getMessagesSinceLastSummary,
+	summarizeConversation,
+	getEffectiveApiHistory,
+	type SummarizeConversationOptions,
+} from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
 import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../auto-approval"
 import { MessageManager } from "../message-manager"
@@ -2609,9 +2615,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// VS Code LM / GitHub Copilot own host listeners, so the old one is
 		// released — immediately when idle, or when the last request, retry,
 		// background drain, or condense that leased it settles.
+		assertProviderProfileAllowed(newApiConfiguration)
 		const previousApi = this.api
+		const nextApi = buildApiHandler(newApiConfiguration)
 		this.apiConfiguration = newApiConfiguration
-		this.api = buildApiHandler(this.apiConfiguration)
+		this.api = nextApi
 		this.retireApi(previousApi)
 
 		// Refresh only the soft tool-repetition limit from the new profile so an
@@ -2734,6 +2742,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	// Context management retains this handler across awaits. Check the profile
+	// paired with that handler against the latest policy at each outbound call.
+	private getContextManagementApi(): SummarizeConversationOptions["apiHandler"] {
+		const { api, apiConfiguration } = this
+		return {
+			createMessage: (...args) => {
+				assertProviderProfileAllowed(apiConfiguration)
+				return api.createMessage(...args)
+			},
+			countTokens: (...args) => {
+				assertProviderProfileAllowed(apiConfiguration)
+				return api.countTokens(...args)
+			},
+			getModel: () => api.getModel(),
+			measureInputOverageChars: api.measureInputOverageChars?.bind(api),
+		}
+	}
+
 	public async condenseContext(): Promise<void> {
 		const endApiWork = this.beginApiWork()
 		try {
@@ -2836,7 +2862,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			condenseId,
 		} = await summarizeConversation({
 			messages: this.apiConversationHistory,
-			apiHandler: this.api,
+			apiHandler: this.getContextManagementApi(),
 			systemPrompt,
 			taskId: this.taskId,
 			isAutomaticTrigger: false,
@@ -5723,7 +5749,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				totalTokens: contextTokens || 0,
 				maxTokens,
 				contextWindow,
-				apiHandler: this.api,
+				apiHandler: this.getContextManagementApi(),
 				autoCondenseContext: true,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
 				systemPrompt,
@@ -5909,6 +5935,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const lastMessageContent = lastMessage?.content
 			let lastMessageTokens = 0
 			if (lastMessageContent) {
+				assertProviderProfileAllowed(this.apiConfiguration)
 				lastMessageTokens = Array.isArray(lastMessageContent)
 					? await this.api.countTokens(lastMessageContent)
 					: await this.api.countTokens([{ type: "text", text: lastMessageContent as string }])
@@ -6000,7 +6027,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					totalTokens: contextTokens,
 					maxTokens,
 					contextWindow,
-					apiHandler: this.api,
+					apiHandler: this.getContextManagementApi(),
 					autoCondenseContext,
 					autoCondenseContextPercent,
 					systemPrompt,
@@ -6168,6 +6195,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
+		assertProviderProfileAllowed(this.apiConfiguration)
 		// The provider accepts reasoning items alongside standard messages; cast to the expected parameter type.
 		const stream = this.api.createMessage(
 			systemPrompt,

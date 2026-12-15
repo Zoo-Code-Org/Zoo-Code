@@ -74,7 +74,6 @@ import {
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
-	getModelId,
 	isRetiredProvider,
 	modelIdKeys,
 	providerIdentifiers,
@@ -126,6 +125,7 @@ import {
 import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
+import { assertProviderProfileAllowed } from "../config/organizationProviderPolicy"
 import { OrganizationAllowListViolationError } from "../../utils/errors"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
@@ -1667,6 +1667,7 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		assertProviderProfileAllowed(apiConfiguration)
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -2252,43 +2253,16 @@ export class ClineProvider
 		this.localModeConfigIds.set(mode, id)
 	}
 
-	/**
-	 * Updates the current task's API handler.
-	 * Rebuilds when:
-	 * - provider or model changes, OR
-	 * - explicitly forced (e.g., user-initiated profile switch/save to apply changed settings like headers/baseUrl/tier).
-	 * Always synchronizes task.apiConfiguration with latest provider settings.
-	 * @param providerSettings The new provider settings to apply
-	 * @param options.forceRebuild Force rebuilding the API handler regardless of provider/model equality
-	 */
-	private updateTaskApiHandlerIfNeeded(
+	/** Switch the current task to the selected profile if navigation has not superseded it. */
+	private updateTaskApiHandler(
 		providerSettings: ProviderSettings,
-		options: { forceRebuild?: boolean; skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
+		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
 	): void {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
 		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) return
 
-		const { forceRebuild = false } = options
-
-		// Determine if we need to rebuild using the previous configuration snapshot
-		const prevConfig = task.apiConfiguration
-		const prevProvider = prevConfig?.apiProvider
-		const prevModelId = prevConfig ? getModelId(prevConfig) : undefined
-		const newProvider = providerSettings.apiProvider
-		const newModelId = getModelId(providerSettings)
-
-		const needsRebuild = forceRebuild || prevProvider !== newProvider || prevModelId !== newModelId
-
-		if (needsRebuild) {
-			// Use updateApiConfiguration which handles both API handler rebuild and parser sync.
-			// Note: updateApiConfiguration is declared async but has no actual async operations,
-			// so we can safely call it without awaiting.
-			task.updateApiConfiguration(providerSettings)
-		} else {
-			// No rebuild needed, just sync apiConfiguration
-			;(task as any).apiConfiguration = providerSettings
-		}
+		task.updateApiConfiguration(providerSettings)
 	}
 
 	getProviderProfileEntries(): ProviderSettingsEntry[] {
@@ -2318,7 +2292,11 @@ export class ClineProvider
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 			)
 
-			vscode.window.showErrorMessage(t("common:errors.create_api_config"))
+			vscode.window.showErrorMessage(
+				error instanceof OrganizationAllowListViolationError
+					? error.message
+					: t("common:errors.create_api_config"),
+			)
 			return undefined
 		}
 	}
@@ -2383,11 +2361,7 @@ export class ClineProvider
 
 					const { organizationAllowList } = await this.getState()
 
-					if (!ProfileValidator.isProfileAllowed(merged as ProviderSettings, organizationAllowList)) {
-						throw new OrganizationAllowListViolationError(
-							t("common:errors.violated_organization_allowlist"),
-						)
-					}
+					assertProviderProfileAllowed(merged as ProviderSettings, organizationAllowList)
 
 					if (signal.aborted) return
 
@@ -2434,6 +2408,7 @@ export class ClineProvider
 		// we rely on the `ContextProxy`'s data store and in other cases
 		// we rely on the `ProviderSettingsManager`'s data store. It might
 		// be simpler to unify these two.
+		if (activate) assertProviderProfileAllowed(providerSettings)
 		const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
 
 		if (signal.aborted) return id
@@ -2442,6 +2417,7 @@ export class ClineProvider
 			const { mode } = await this.getState()
 
 			if (signal.aborted) return id
+			assertProviderProfileAllowed(providerSettings)
 
 			// These promises do the following:
 			// 1. Adds or updates the list of provider profiles.
@@ -2470,7 +2446,7 @@ export class ClineProvider
 
 			// Change the provider for the current task.
 			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+			this.updateTaskApiHandler(providerSettings)
 
 			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
 			await this.persistStickyProviderProfileToCurrentTask(name)
@@ -2562,9 +2538,13 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args, (profile) =>
+			assertProviderProfileAllowed(profile),
+		)
 
 		if (signal?.aborted) return
+
+		assertProviderProfileAllowed(providerSettings)
 
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
@@ -2587,8 +2567,7 @@ export class ClineProvider
 
 		// Change the provider for the current task.
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId
-		this.updateTaskApiHandlerIfNeeded(providerSettings, {
-			forceRebuild: true,
+		this.updateTaskApiHandler(providerSettings, {
 			skipCurrentTaskRebuild,
 			expectedCurrentTaskId,
 		})
@@ -4516,9 +4495,7 @@ export class ClineProvider
 			})
 		}
 
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
+		assertProviderProfileAllowed(effectiveApiConfiguration, organizationAllowList)
 
 		const task = new Task({
 			provider: this,

@@ -490,8 +490,10 @@ export class ProviderSettingsManager {
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		validate?: (settings: ProviderSettingsWithId) => void,
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		const { name, ...providerSettings } = await this.getProfile(params)
+		validate?.(providerSettings)
 
 		try {
 			return await this.lock(async () => {

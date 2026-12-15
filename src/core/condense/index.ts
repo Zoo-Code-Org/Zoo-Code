@@ -301,7 +301,7 @@ export type SummarizeResponse = {
 
 export type SummarizeConversationOptions = {
 	messages: ApiMessage[]
-	apiHandler: ApiHandler
+	apiHandler: Pick<ApiHandler, "createMessage" | "countTokens" | "getModel" | "measureInputOverageChars">
 	systemPrompt: string
 	taskId: string
 	isAutomaticTrigger?: boolean
