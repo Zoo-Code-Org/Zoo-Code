@@ -6,6 +6,8 @@
 \* The fetcher reader is parseOpenRouterModel. It sets preserveReasoning.
 \* The handler reader is getModel. It re-applies the Laguna profile.
 \* The plain-block reader is buildCleanConversationHistory. It checks the flag.
+\* Expectation before the run (round 4): a stale A overwrite of nonempty
+\* B reasoning must fail CurrentTurnOnly. Held values use opaque identity.
 \* Expectation before the run: a model that sends only plain reasoning text
 \* loses that text. A model that sends reasoning_details keeps that data.
 \* Result after the run: Fixed passes. Each variant fails one invariant.
@@ -13,6 +15,8 @@
 \* NoFlag fails FlagKeepsSend only. The dry-run review added the flag input.
 \* NoGuard fails CurrentTurnOnly only. The generation guard is not in Raw.
 \* StaleClear fails CurrentTurnOnly only. It clears the current value.
+\* StaleOverwrite fails CurrentTurnOnly only. It wrote A over B reasoning.
+\* The Boolean model passed that write. Opaque identity rejects it now.
 \* A late finish of turn A must not clear fresh reasoning of turn B.
 \*
 \* Failure 1: a turn sends only plain reasoning text. The next request sends
@@ -27,6 +31,10 @@
 \* Failure 5: turn B stores fresh reasoning and completes.
 \* Turn A ends late and clears the shared handler field.
 \* The next request loses the fresh reasoning of turn B.
+\* Failure 6: turn A and turn B capture different reasoning text.
+\* Both captures pass a Boolean check. A stale write of A then
+\* satisfies the check after B completes. The sent value is A text.
+\* The newer-turn reasoning test in openrouter.spec.ts distinguishes texts.
 \*
 \* Invariant PlainPreserved: the opposite of Failure 1.
 \* A plain-only flagged single turn sends a reasoning entry.
@@ -54,6 +62,8 @@
 \* Each variant cfg checks its named invariant only.
 \* NoGuard keeps capture. It removes the generation guard only.
 \* CurrentTurnOnly must fail here. The other invariants are not listed.
+\* StaleOverwrite keeps the guard. A late finish writes heldA over B.
+\* CurrentTurnOnly must fail here. The other invariants are not listed.
 \* StaleClear keeps the guard. It clears the current value on a late finish.
 \* CurrentTurnOnly must fail here. The other invariants are not listed.
 \* The completion of each turn is a separate flag. Turn B completion
@@ -76,7 +86,7 @@
 \* The newer-turn test pins this order of events.
 \* Cost: each TLC run takes less than 1 second. Fixed finds 432 distinct states.
 \* Gate: run check.sh on the fix commit. Fixed passes. Raw, NoDetails,
-\* NoFlag, NoGuard and StaleClear fail their named invariants.
+\* NoFlag, NoGuard, StaleClear and StaleOverwrite fail named invariants.
 \* The property test must pass.
 \* Property test: openrouter.spec.ts pins capture. Storage tests pin storage.
 \* The round-trip test pins capture, storage and send-back together.
@@ -85,7 +95,7 @@
 \* Not modeled: the reasoning text, the tool calls and the catalogue fetch.
 \* They do not change which reasoning channel the turn uses.
 \* Scope: other providers are outside this model. The issue is OpenRouter.
-\* Review ratchet: 1 covered, 3 added, 1 gap.
+\* Review ratchet: 1 covered, 4 added, 1 gap.
 \* The details-path flag finding is covered. The flag only gates plain blocks.
 \* The MC module exists. The runner selects it for every config.
 \* Variant selection stays in this module. The MC module only extends it.
@@ -95,6 +105,9 @@
 \* doneA and doneB track completion per turn. heldB captures turn B
 \* reasoning. CurrentTurnOnly checks the value after B completes and
 \* after a late finish of A. StaleClear pins the clear mutation.
+\* The opaque identity finding is added (PR 2984 round 4).
+\* heldA, heldB, heldCurrent and sentReasoning carry "A", "B" or "none".
+\* Boolean channel inputs stay for availability. StaleOverwrite pins it.
 
 EXTENDS TLC
 CONSTANT Variant
@@ -110,7 +123,7 @@ CaptureDetailsA == IF Variant = "NoDetails" THEN FALSE ELSE detailsA
 CapturePlainB == IF Variant = "Raw" THEN FALSE ELSE plainB
 CaptureDetailsB == IF Variant = "NoDetails" THEN FALSE ELSE detailsB
 \* The generation guard. NoGuard and Raw write without the guard.
-Guarded == Variant \in {"Fixed", "NoDetails", "NoFlag", "StaleClear"}
+Guarded == Variant \in {"Fixed", "NoDetails", "NoFlag", "StaleClear", "StaleOverwrite"}
 
 \* The send step. Two channels carry reasoning to the wire.
 \* DetailSent is the stored-detail path. The handler stores captured plain
@@ -124,6 +137,11 @@ DetailSent == CaptureDetailsA \/ CapturePlainA
 BlockSent == CapturePlainA /\ flagIn /\ RecordFlag
 \* The single send-back reads the detail path. BlockSent is separate.
 SendBack == DetailSent
+\* Held values keep turn identity. "none" means no captured reasoning.
+\* "A" and "B" are opaque values for the reasoning that turn captured.
+CapturedA == IF HasReasoningA THEN "A" ELSE "none"
+CapturedB == IF HasReasoningB THEN "B" ELSE "none"
+SentValue == IF SendBack THEN "A" ELSE "none"
 
 Init ==
     /\ plainA \in BOOLEAN
@@ -131,14 +149,14 @@ Init ==
     /\ plainB \in BOOLEAN
     /\ detailsB \in BOOLEAN
     /\ flagIn \in BOOLEAN
-    /\ heldA = FALSE
-    /\ heldB = FALSE
-    /\ heldCurrent = FALSE
+    /\ heldA = "none"
+    /\ heldB = "none"
+    /\ heldCurrent = "none"
     /\ gen = 0
     /\ curGen = 0
     /\ doneA = FALSE
     /\ doneB = FALSE
-    /\ sentReasoning = FALSE
+    /\ sentReasoning = "none"
     /\ sentDone = FALSE
 
 \* One streamed turn stores one channel. Each finish step sends it back.
@@ -150,7 +168,7 @@ StartA ==
     /\ gen = 0
     /\ ~doneA
     /\ gen' = 1
-    /\ heldA' = HasReasoningA
+    /\ heldA' = CapturedA
     /\ UNCHANGED <<plainA, detailsA, plainB, detailsB, flagIn, heldB, heldCurrent, curGen, doneA, doneB, sentReasoning, sentDone>>
 
 \* Turn B starts after turn A. It sets curGen to 2 and clears heldCurrent.
@@ -161,8 +179,8 @@ StartB ==
     /\ ~doneB
     /\ curGen' = 2
     /\ gen' = gen
-    /\ heldCurrent' = FALSE
-    /\ heldB' = HasReasoningB
+    /\ heldCurrent' = "none"
+    /\ heldB' = CapturedB
     /\ UNCHANGED <<plainA, detailsA, plainB, detailsB, flagIn, heldA, doneA, doneB, sentReasoning, sentDone>>
 
 \* Turn A ends. A guarded write lands only if curGen still equals gen.
@@ -172,7 +190,7 @@ FinishA ==
     /\ gen = 1
     /\ curGen = 2
     /\ ~doneA
-    /\ heldCurrent' = IF Variant = "StaleClear" THEN FALSE ELSE (IF Guarded THEN (IF curGen = gen THEN heldA ELSE heldCurrent) ELSE heldA)
+    /\ heldCurrent' = IF Variant = "StaleOverwrite" /\ heldB = "B" /\ heldA = "A" THEN heldA ELSE (IF Variant = "StaleClear" THEN "none" ELSE (IF Guarded THEN (IF curGen = gen THEN heldA ELSE heldCurrent) ELSE heldA))
     /\ doneA' = TRUE
     /\ UNCHANGED <<plainA, detailsA, plainB, detailsB, flagIn, heldA, heldB, gen, curGen, doneB, sentReasoning, sentDone>>
 
@@ -191,7 +209,7 @@ FinishB ==
 SendB ==
     /\ doneB
     /\ ~sentDone
-    /\ sentReasoning' = IF curGen = 2 THEN heldCurrent ELSE SendBack
+    /\ sentReasoning' = IF curGen = 2 THEN heldCurrent ELSE SentValue
     /\ sentDone' = TRUE
     /\ UNCHANGED <<plainA, detailsA, plainB, detailsB, flagIn, heldA, heldB, heldCurrent, gen, curGen, doneA, doneB>>
 
@@ -200,20 +218,20 @@ Spec == Init /\ [][StartA \/ StartB \/ FinishA \/ FinishB \/ SendB]_<<plainA, de
 TypeOK == plainA \in BOOLEAN /\ detailsA \in BOOLEAN
           /\ plainB \in BOOLEAN /\ detailsB \in BOOLEAN
           /\ flagIn \in BOOLEAN
-          /\ heldA \in BOOLEAN
-          /\ heldB \in BOOLEAN
-          /\ heldCurrent \in BOOLEAN
+          /\ heldA \in {"A", "B", "none"}
+          /\ heldB \in {"A", "B", "none"}
+          /\ heldCurrent \in {"A", "B", "none"}
           /\ gen \in {0, 1}
           /\ curGen \in {0, 2}
           /\ doneA \in BOOLEAN
           /\ doneB \in BOOLEAN
-          /\ sentReasoning \in BOOLEAN
+          /\ sentReasoning \in {"A", "B", "none"}
           /\ sentDone \in BOOLEAN
 
 PlainPreserved == doneB /\ sentDone /\ curGen = 0 /\ plainA /\ ~detailsA /\ flagIn
-                  => sentReasoning = TRUE
+                  => sentReasoning = "A"
 DetailsPreserved == doneB /\ sentDone /\ curGen = 0 /\ detailsA
-                    => sentReasoning = TRUE
+                    => sentReasoning = "A"
 FlagKeepsSend == doneB /\ sentDone /\ curGen = 0 /\ flagIn /\ plainA
                  => BlockSent = TRUE
 CurrentTurnOnly == doneA /\ doneB /\ sentDone /\ curGen = 2
