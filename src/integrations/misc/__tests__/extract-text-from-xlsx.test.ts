@@ -8,11 +8,11 @@ describe("XLSX buffer decoding", () => {
 		const worksheet = workbook.addWorksheet("Sparse")
 		worksheet.getCell("A1").value = null
 		worksheet.getCell("B1").value = "middle"
-		worksheet.getCell("C1").value = undefined
 		worksheet.getCell("D1").value = "end"
 
 		const expected = "--- Sheet: Sparse ---\n\tmiddle\t\tend"
 		expect(formatWorkbook(workbook)).toBe(expected)
+		expect(worksheet.getRow(1).findCell(3)).toBeUndefined()
 		const source = Buffer.from(await workbook.xlsx.writeBuffer())
 		expect(await extractTextFromXLSX(source)).toBe(expected)
 	})
@@ -254,6 +254,45 @@ describe("formatWorkbook", () => {
 			// Should not contain any data rows since empty strings don't count as content
 			const lines = result.split("\n").filter((line) => line.trim() && !line.startsWith("---"))
 			expect(lines).toHaveLength(0)
+		})
+	})
+
+	describe("workbook formatting limits", () => {
+		it("counts cells across sheets even in rows that emit no text", () => {
+			const workbook = new ExcelJS.Workbook()
+			const blankRow = Array<string>(500).fill("")
+			for (const name of ["First", "Second"]) {
+				const sheet = workbook.addWorksheet(name)
+				sheet.addRows(Array.from({ length: 250 }, () => blankRow))
+			}
+			workbook.getWorksheet("First")!.getCell("A1").value = "kept"
+			workbook.getWorksheet("Second")!.getCell("A251").value = "omitted"
+			workbook.addWorksheet("Later")
+
+			expect(formatWorkbook(workbook)).toBe(
+				`--- Sheet: First ---\nkept${"\t".repeat(499)}\n\n--- Sheet: Second ---\n[... workbook text truncated ...]`,
+			)
+		})
+
+		it("caps total text across sheets and keeps complete rows", () => {
+			const workbook = new ExcelJS.Workbook()
+			const value = "a".repeat(32_000)
+			for (const name of ["First", "Second"]) {
+				const sheet = workbook.addWorksheet(name)
+				sheet.addRows(Array.from({ length: 17 }, () => [value]))
+			}
+			workbook.addWorksheet("Later")
+
+			const result = formatWorkbook(workbook)
+			expect(result.length).toBeLessThanOrEqual(1024 * 1024)
+			expect(result.split("\n")).toEqual([
+				"--- Sheet: First ---",
+				...Array<string>(17).fill(value),
+				"",
+				"--- Sheet: Second ---",
+				...Array<string>(15).fill(value),
+				"[... workbook text truncated ...]",
+			])
 		})
 	})
 
