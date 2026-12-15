@@ -180,17 +180,17 @@ describe("auto-imported command lists survive a later save", () => {
 		// what the next read reports.
 		const config = makeWorkspaceConfiguration({
 			workspaceCommandListsEnabled: true,
-			autoImportSettingsPath: "/mock/auto-import.json",
 		})
 		update = vi.fn(async (key: string, value: unknown) => {
 			settingsFile[key as keyof CommandLists] = value as string[]
 		})
 		const inspect = vi.fn((key: string) => ({
 			key,
-			globalValue: settingsFile[key as keyof CommandLists],
+			globalValue:
+				key === "autoImportSettingsPath" ? "/mock/auto-import.json" : settingsFile[key as keyof CommandLists],
 		}))
 		config.update = update
-		// The double answers for every key with the stored list. The real member's
+		// The double answers with the user path or the stored list. The real member's
 		// generic return type cannot be expressed by a mock, so the cast stays here
 		// and names the member this double provides.
 		config.inspect = inspect as unknown as typeof config.inspect
