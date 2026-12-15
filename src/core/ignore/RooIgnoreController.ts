@@ -84,9 +84,10 @@ export class RooIgnoreController {
 	 * Check if a file should be accessible to the LLM
 	 * Automatically resolves symlinks
 	 * @param filePath - Path to check (relative to cwd)
+	 * @param canonicalCwd - Real cwd, only when filePath is already an absolute real path
 	 * @returns true if file is accessible, false if ignored
 	 */
-	validateAccess(filePath: string): boolean {
+	validateAccess(filePath: string, canonicalCwd?: string): boolean {
 		// Always allow access if .rooignore does not exist
 		if (!this.rooIgnoreContent) {
 			return true
@@ -94,18 +95,18 @@ export class RooIgnoreController {
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
 
-			// Follow symlinks to get the real path
-			let realPath: string
-			try {
-				realPath = fsSync.realpathSync(absolutePath)
-			} catch {
-				// If realpath fails (file doesn't exist, broken symlink, etc.),
-				// use the original path
-				realPath = absolutePath
+			// A caller supplying a canonical cwd has already resolved the file as well.
+			let realPath = absolutePath
+			if (!canonicalCwd) {
+				try {
+					realPath = fsSync.realpathSync(absolutePath)
+				} catch {
+					// Keep the original path for missing files or broken links.
+				}
 			}
 
 			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
+			const relativePath = path.relative(canonicalCwd ?? this.cwd, realPath).toPosix()
 
 			// Check if the real path is ignored
 			return !this.ignoreInstance.ignores(relativePath)

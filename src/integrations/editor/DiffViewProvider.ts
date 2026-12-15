@@ -326,12 +326,13 @@ export class DiffViewProvider {
 	async saveChanges(
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		closeDraft = false,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
 		finalContent: string | undefined
 	}> {
-		if (!this.relPath || !this.newContent || !this.activeDiffEditor) {
+		if (!this.relPath || this.newContent === undefined || !this.activeDiffEditor) {
 			return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
 		}
 
@@ -355,13 +356,18 @@ export class DiffViewProvider {
 		const saveTask = this.taskRef.deref()
 		const saveState = await saveTask?.providerRef.deref()?.getState()
 
-		await this.keepOrCloseEditedFile(
-			absolutePath,
-			this.userTouchedDiffEditor,
-			saveState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
-			saveState?.autoCloseZooOpenedFilesAfterUserEdited ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
-			saveState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
-		)
+		if (closeDraft) {
+			await this.closeFileTab(absolutePath)
+		} else {
+			await this.keepOrCloseEditedFile(
+				absolutePath,
+				this.userTouchedDiffEditor,
+				saveState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
+				saveState?.autoCloseZooOpenedFilesAfterUserEdited ??
+					DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
+				saveState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
+			)
+		}
 
 		// Restore any preview tabs the diff evicted, reconstructing the user's
 		// prior not-yet-edited tab state.
@@ -513,7 +519,7 @@ export class DiffViewProvider {
 		return JSON.stringify(result)
 	}
 
-	async revertChanges(): Promise<void> {
+	async revertChanges(closeDraft = false): Promise<void> {
 		if (!this.relPath || !this.activeDiffEditor) {
 			return
 		}
@@ -566,14 +572,18 @@ export class DiffViewProvider {
 			const revertTask = this.taskRef.deref()
 			const revertState = await revertTask?.providerRef.deref()?.getState()
 
-			await this.keepOrCloseEditedFile(
-				absolutePath,
-				false,
-				revertState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
-				revertState?.autoCloseZooOpenedFilesAfterUserEdited ??
-					DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
-				revertState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
-			)
+			if (closeDraft) {
+				await this.closeFileTab(absolutePath)
+			} else {
+				await this.keepOrCloseEditedFile(
+					absolutePath,
+					false,
+					revertState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
+					revertState?.autoCloseZooOpenedFilesAfterUserEdited ??
+						DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
+					revertState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
+				)
+			}
 		}
 
 		// Restore any preview tabs the diff evicted, reconstructing the user's
@@ -1145,6 +1155,7 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		writeBoundFile?: () => Promise<void>,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1156,8 +1167,12 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
-		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		if (writeBoundFile) {
+			await writeBoundFile()
+		} else {
+			await createDirectoriesForFile(absolutePath)
+			await fs.writeFile(absolutePath, content, "utf-8")
+		}
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1172,7 +1187,7 @@ export class DiffViewProvider {
 			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			if (doc.isDirty) {
+			if (doc.isDirty && !writeBoundFile) {
 				await doc.save()
 			}
 
