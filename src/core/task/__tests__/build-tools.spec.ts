@@ -7,7 +7,7 @@
 // `disabledTools` entry naming a protocol tool, which the resolver ignores, so
 // the completion tool stays callable.
 
-import { customToolRegistry } from "@roo-code/core"
+import { customToolRegistry, formatLoadFailures } from "@roo-code/core"
 
 import type OpenAI from "openai"
 import type * as vscode from "vscode"
@@ -33,8 +33,9 @@ vi.mock("@roo-code/core", () => ({
 	customToolRegistry: {
 		loadFromDirectoriesIfStale: vi.fn(),
 		has: () => false,
-		getAllSerialized: () => [],
+		getAllSerialized: vi.fn(() => []),
 	},
+	formatLoadFailures: (failed: unknown[]) => (failed.length > 0 ? JSON.stringify(failed) : undefined),
 	formatNative: vi.fn(),
 }))
 
@@ -302,34 +303,31 @@ describe("buildNativeToolsArrayWithRestrictions — Gemini includeAllToolsWithRe
 	})
 })
 
-// A failed source must remain visible when other tools load.
+// The settings view keeps the last report, so a recovery must post too.
 describe("custom tool load reports", () => {
+	const broken = [{ file: "safe.ts", error: "Cannot read .env" }]
+	const tools = [{ name: "available", description: "Available tool" }]
+
 	it.each([
-		{ failed: [] },
-		{ failed: [{ file: "safe.ts", error: "Cannot read .env" }] },
-		{
-			failed: [
-				{ file: "safe.ts", error: "Cannot read .env" },
-				{ file: "other.ts", error: "Invalid tool" },
-			],
-		},
-	])("reports failed rows: %j", async ({ failed }) => {
+		{ name: "posts nothing while loads succeed", loads: [[], []], posts: [] },
+		{ name: "posts an unchanged failure once", loads: [broken, broken], posts: [broken] },
+		{ name: "clears the error after recovery", loads: [broken, []], posts: [broken, []] },
+	])("$name", async ({ loads, posts }) => {
 		const provider = makeProvider()
-		vi.mocked(customToolRegistry.loadFromDirectoriesIfStale).mockResolvedValueOnce({ loaded: [], failed })
-		await buildNativeToolsArrayWithRestrictions({
-			provider,
-			cwd: "/test/path",
-			mode: "code",
-			customModes: undefined,
-			experiments: { customTools: true },
-			apiConfiguration: undefined,
-		})
-		if (failed.length === 0) expect(provider.postMessageToWebview).not.toHaveBeenCalled()
-		else
-			expect(provider.postMessageToWebview).toHaveBeenCalledWith({
-				type: "customToolsResult",
-				tools: [],
-				error: failed.map(({ file, error }) => `${file}: ${error}`).join("\n"),
+		vi.mocked(customToolRegistry.getAllSerialized).mockReturnValue(tools)
+		for (const failed of loads) {
+			vi.mocked(customToolRegistry.loadFromDirectoriesIfStale).mockResolvedValueOnce({ loaded: [], failed })
+			await buildNativeToolsArrayWithRestrictions({
+				provider,
+				cwd: "/test/path",
+				mode: "code",
+				customModes: undefined,
+				experiments: { customTools: true },
+				apiConfiguration: undefined,
 			})
+		}
+		expect(vi.mocked(provider.postMessageToWebview).mock.calls).toEqual(
+			posts.map((failed) => [{ type: "customToolsResult", tools, error: formatLoadFailures(failed) }]),
+		)
 	})
 })

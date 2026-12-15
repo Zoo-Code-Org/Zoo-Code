@@ -4,9 +4,10 @@ import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
 import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
-import { customToolRegistry, formatNative } from "@roo-code/core"
+import { customToolRegistry, formatLoadFailures, formatNative } from "@roo-code/core"
 
 import type { ClineProvider } from "../webview/ClineProvider"
+import { postCustomToolsResult } from "../webview/customToolsReport"
 import type { Task } from "./Task"
 import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
@@ -187,13 +188,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		const toolDirs = getRooDirectoriesForCwd(cwd).map((dir) => path.join(dir, "tools"))
 		const { failed } = await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
 		const customTools = customToolRegistry.getAllSerialized()
-		if (failed.length > 0) {
-			await provider.postMessageToWebview({
-				type: "customToolsResult",
-				tools: customTools,
-				error: failed.map(({ file, error }) => `${file}: ${error}`).join("\n"),
-			})
-		}
+		await postCustomToolsResult(provider, customTools, formatLoadFailures(failed), { onlyIfChanged: true })
 
 		if (customTools.length > 0) {
 			nativeCustomTools = customTools.map(formatNative)

@@ -1,33 +1,27 @@
 ---------------------- MODULE CustomToolCacheRecovery ----------------------
-(* Sources: CustomToolRegistry.import, copyEnvFiles, loadFromDirectoryIfStale, and clearCache.
-Sinks: bundle.mjs, copied env files, lastLoaded, and the next cleanup entry. *)
+(* Sources: CustomToolRegistry.import, copyEnvFiles, loadFromDirectoryIfStale, clearCache, and runEsbuild diagnostics.
+Sinks: bundle.mjs, copied env files, lastLoaded, sourceFailures, the next cleanup entry, and compiler calls. *)
 (* Failures: An incomplete or unsafe bundle is reused. A failed load or deleted entry cannot rebuild.
 Cleanup stops after an entry error. clearCache leaves a stale freshness mark. *)
-(* Invariants below check disk contents and completed requests. Compiler and filesystem results are oracles.
+(* Source failures: An unchanged source syntax failure reruns the compiler. A source edit cannot trigger a new build.
+The source-retry actions share no variable with disk recovery. They interleave in one spec. *)
+(* Invariants check disk contents, completed requests, and compiler calls. Compiler and filesystem results are oracles.
 One initial build, one deletion, and one subsequent request bound each trace. No fairness claim is made. *)
-(* PR #2485 history: Round 7 added six recovery checks. Round 8 added unchanged-source memoization.
-CustomToolSourceRetry now owns memoization and the round 9 changed-source check. *)
-(* Round 9: PRRT_kwDOSK-bwM67Mmrq added the completed-request check. PRRT_kwDOSK-bwM67Mmru was covered.
-Replay caught blocked rebuilds and path aliases. Round 9 cost was about five minutes, with one agent. *)
-(* Supplied review at 0c14b2cf13: Added 3 (1, 3, 4), covered 5 (5, 6, 7, 8, 9), gap 2 (2, 10).
-CustomToolLoadReport covers UI delivery (2). PR structure (10) has no runtime transition. *)
-(* Earlier results: 120 states before round 10, then 720 states. All eleven sabotage configs failed as expected.
-Replays caught partial deletion, loose-directory retry, and removal of lastLoaded.clear. No new runtime defect was found. *)
-(* Earlier validation: 94 host integration, 56 unit, and 175 extension tests passed. Types and lint passed.
-Rounds 7, 8, and 10 cost about 15, 10, and 10 minutes. Each used one agent and no delegates. *)
-(* Simplification expectation: Reuse and retry failures must follow changes to the same disk and freshness state.
-Remove reviewState and the independent cleanup state. Check source-error requests in a separate model. *)
-(* Basis: https://lamport.azurewebsites.net/tla/book-02-02-27.pdf, sections 3.1 and 3.4.
-Choose state and step granularity for the contract. Define values that follow from existing state. *)
-(* Findings: The model passes 15 states. All nine recovery sabotage configs fail. Source retry passes five states.
-Both retry sabotage configs fail. The shared state replaces expected-result labels. No new runtime defect was found. *)
-(* Validation: 94 host integration, 56 unit, and 175 extension tests pass. Extension types and lint pass.
-The prior regression tests provide runtime correspondence. Suppression counts do not increase. *)
-(* Cost: About five minutes, one agent, no delegates. The rewrite changes abstraction, without a refinement-equivalence claim.
+(* Review ratchet, PR #2485: Round 7 added 6. Round 8 added 1 (unchanged-source memoization) and covered 1.
+Round 9 added 1 (PRRT_kwDOSK-bwM67Mmrq, completed request after an edit) and covered 1 (PRRT_kwDOSK-bwM67Mmru). *)
+(* Round 10, supplied review at 0c14b2cf13: added 3 (1, 3, 4) here. CustomToolCache holds the totals for all specs.
+Round 11 folded CustomToolSourceRetry into this module. The two retry sabotage configs moved with it. *)
+(* Findings: Replays caught partial deletion, loose-directory retry, removal of lastLoaded.clear, repeated builds,
+and blocked rebuilds after an edit. No new runtime defect was found in round 11. *)
+(* TLC, round 11: CustomToolCacheRecovery.cfg passes all ten invariants (75 states). All eleven sabotage configs fail.
+KeepFailureAfterEdit fails ChangedSourceCanRetry. RepeatedSourceBuild fails UnchangedSourceDoesNotRebuild. *)
+(* Cost: About 5 to 15 minutes per round, one agent, no delegates. Round 11 fold took about 10 minutes.
 Gap: Concurrent builders, pending temporary files, and power-loss durability remain outside this model. *)
+(* Basis: https://lamport.azurewebsites.net/tla/book-02-02-27.pdf, sections 3.1 and 3.4. *)
 EXTENDS Naturals
 CONSTANTS ClearFreshness, BundleFirst, RepairLoose, CommitSuccessOnly, EnvBeforeBundle,
-          UseMemoryMirror, RecheckDirectory, ContinueCleanup, CurrentFormatOnly
+          UseMemoryMirror, RecheckDirectory, ContinueCleanup, CurrentFormatOnly,
+          RememberSourceFailure, RebuildAfterEdit
 VARIABLES stage, bundle, env, safeDirectory, marked
 recoveryVars == <<stage, bundle, env, safeDirectory, marked>>
 RecoveryInit == /\ stage = "idle" /\ bundle = "absent" /\ env = FALSE
@@ -80,7 +74,20 @@ OldDiskHit == /\ stage = "idle" /\ ~CurrentFormatOnly
               /\ UNCHANGED <<env, safeDirectory>>
 RecoveryNext == Begin \/ CopyEnv \/ ClearDuringBuild \/ Commit \/ LoadFails \/ Retry
                 \/ DeleteEntry \/ Reload \/ ClearCache \/ PartialDelete \/ StaleReload \/ CleanupFails \/ OldDiskHit
-RecoverySpec == RecoveryInit /\ [][RecoveryNext]_recoveryVars
+VARIABLES request, remembered, compilerCalls
+retryVars == <<request, remembered, compilerCalls>>
+RetryInit == /\ request = "untried" /\ remembered = FALSE /\ compilerCalls = 0
+SourceBuildFails == /\ request = "untried" /\ request' = "failed"
+                    /\ remembered' = RememberSourceFailure /\ compilerCalls' = 1
+Request == /\ request \in {"failed", "edited"}
+           /\ request' = IF request = "failed" THEN "requested" ELSE "retried"
+           /\ compilerCalls' = IF remembered THEN compilerCalls ELSE compilerCalls + 1
+           /\ UNCHANGED remembered
+EditSource == /\ request = "requested" /\ request' = "edited" /\ compilerCalls' = 0
+              /\ remembered' = IF RebuildAfterEdit THEN FALSE ELSE remembered
+RetryNext == SourceBuildFails \/ Request \/ EditSource
+RecoverySpec == /\ RecoveryInit /\ RetryInit
+                /\ [][(RecoveryNext /\ UNCHANGED retryVars) \/ (RetryNext /\ UNCHANGED recoveryVars)]_<<recoveryVars, retryVars>>
 FailedLoadIsRetryable == stage = "failed" => ~marked
 PublishedEntryIsComplete == bundle = "ready" => env
 PublishedDirectoryIsSafe == bundle = "ready" => safeDirectory
@@ -89,4 +96,6 @@ CleanupDoesNotStop == stage # "stopped"
 PartialCleanupInvalidatesEntry == stage = "cleared" => bundle = "absent"
 LooseEntryCanRetry == stage = "retried" => bundle = "ready"
 ClearedEntryReloads == stage = "staleReloaded" => bundle = "ready"
+UnchangedSourceDoesNotRebuild == compilerCalls <= 1
+ChangedSourceCanRetry == request = "retried" => compilerCalls = 1
 =============================================================================

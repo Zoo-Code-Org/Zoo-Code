@@ -526,26 +526,49 @@ describe.sequential("CustomToolRegistry integration", () => {
 			expect(build).toHaveBeenCalledTimes(2)
 		})
 
-		it("retries an unclassified compiler failure without a source change", async () => {
+		it("keeps an unclassified compiler failure until a refresh", async () => {
 			const build = vi
 				.spyOn(esbuildRunner, "runEsbuild")
 				.mockRejectedValueOnce(new Error("Synthetic compiler I/O failure"))
-			expect((await registry.loadFromDirectoryIfStale(toolDir)).failed[0]?.error).toBe(
-				"Synthetic compiler I/O failure",
-			)
+			const failed = [{ file: "safe.ts", error: "Synthetic compiler I/O failure" }]
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: [], failed })
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: [], failed })
+			expect(build).toHaveBeenCalledTimes(1)
+			expect(await registry.loadFromDirectory(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
 			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
 			expect(build).toHaveBeenCalledTimes(2)
 		})
 
-		it("retries a failed stale load without a directory change", async () => {
+		it("keeps an unsafe cache root failure until a refresh", async () => {
 			fs.mkdirSync(cacheDir, { mode: 0o755 })
-			const modified = fs.statSync(toolDir).mtimeMs
 			expect((await registry.loadFromDirectoriesIfStale([toolDir])).failed[0]?.error).toContain(
 				"Unsafe custom tool cache",
 			)
 			fs.chmodSync(cacheDir, 0o700)
-			expect(fs.statSync(toolDir).mtimeMs).toBe(modified)
+			expect((await registry.loadFromDirectoriesIfStale([toolDir])).failed[0]?.error).toContain(
+				"Unsafe custom tool cache",
+			)
+			expect(await registry.loadFromDirectories([toolDir])).toEqual({ loaded: ["safe"], failed: [] })
 			expect(await registry.loadFromDirectoriesIfStale([toolDir])).toEqual({ loaded: ["safe"], failed: [] })
+		})
+
+		it("rebuilds a failed helper import only after a tool or env file changes", async () => {
+			const helper = path.join(toolDir, "lib", "helper.ts")
+			fs.mkdirSync(path.dirname(helper))
+			fs.writeFileSync(helper, "export default {")
+			fs.writeFileSync(
+				path.join(toolDir, "safe.ts"),
+				'import value from "./lib/helper"; export default { name: "safe", description: String(value), execute: async () => "ok" }',
+			)
+			const build = vi.spyOn(esbuildRunner, "runEsbuild")
+			const first = await registry.loadFromDirectoryIfStale(toolDir)
+			expect(first.failed).toHaveLength(1)
+			fs.writeFileSync(helper, 'export default "fixed"')
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual(first)
+			expect(build).toHaveBeenCalledTimes(1)
+			fs.chmodSync(path.join(toolDir, ".env"), 0o600)
+			expect(await registry.loadFromDirectoryIfStale(toolDir)).toEqual({ loaded: ["safe"], failed: [] })
+			expect(build).toHaveBeenCalledTimes(2)
 		})
 
 		it.each(["copy", "chmod", "rename"])("does not commit a bundle after an env %s failure", async (operation) => {

@@ -6,7 +6,21 @@ import path from "path"
 
 import { type CustomToolDefinition, parametersSchema as z } from "@roo-code/types"
 
-import { CustomToolRegistry } from "../custom-tool-registry.js"
+import { CustomToolRegistry, formatLoadFailures } from "../custom-tool-registry.js"
+
+it.each([
+	{ failed: [], expected: undefined },
+	{ failed: [{ file: "a.ts", error: "x" }], expected: "a.ts: x" },
+	{
+		failed: [
+			{ file: "a.ts", error: "x" },
+			{ file: "b.ts", error: "y" },
+		],
+		expected: "a.ts: x\nb.ts: y",
+	},
+])("formatLoadFailures($failed)", ({ failed, expected }) => {
+	expect(formatLoadFailures(failed)).toBe(expected)
+})
 
 describe("CustomToolRegistry", () => {
 	let registry: CustomToolRegistry

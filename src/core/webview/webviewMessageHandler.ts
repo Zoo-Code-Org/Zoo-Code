@@ -36,7 +36,8 @@ import {
 	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
-import { customToolRegistry } from "@roo-code/core"
+import { postCustomToolsResult } from "./customToolsReport"
+import { customToolRegistry, formatLoadFailures } from "@roo-code/core"
 import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -2804,18 +2805,9 @@ export const webviewMessageHandler = async (
 				const toolDirs = getRooDirectoriesForCwd(getCurrentCwd()).map((dir) => path.join(dir, "tools"))
 				const { failed } = await customToolRegistry.loadFromDirectories(toolDirs)
 
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: customToolRegistry.getAllSerialized(),
-					error:
-						failed.length > 0 ? failed.map(({ file, error }) => `${file}: ${error}`).join("\n") : undefined,
-				})
+				await postCustomToolsResult(provider, customToolRegistry.getAllSerialized(), formatLoadFailures(failed))
 			} catch (error) {
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: [],
-					error: error instanceof Error ? error.message : String(error),
-				})
+				await postCustomToolsResult(provider, [], error instanceof Error ? error.message : String(error))
 			}
 
 			break

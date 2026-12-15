@@ -32,15 +32,22 @@ These rules cover process interruption. They do not guarantee durability after p
 The review concern G3 about Windows rename failures remains unverified. No Windows reproduction was supplied.
 This change adds no Windows-specific rename retry or replacement fallback. Rename errors fail the load.
 
-A failed directory load does not update its successful-load timestamp. A later stale-load call checks it again.
+Each directory load records a fingerprint and its failed rows.
+The fingerprint holds the ctime of the directory and of each tool and `.env*` file in it.
+A stale-load call with an unchanged fingerprint returns the recorded result and does not start the compiler.
+A ctime changes on an edit and on `chmod`, so fixing an unreadable `.env` file starts a reload.
+A change outside the tools directory does not start a reload.
+Examples are a fixed helper in a subdirectory, an installed dependency, or a repaired cache root.
+For these, the user runs Refresh, which always loads the directory again.
 A recognized syntax diagnostic in the entry source is recorded against that file's mtime.
-An unchanged source returns the same failure without another compiler call. A source mtime change allows another build.
+An unchanged source returns the same failure without another compiler call, also through Refresh.
 The registry checks cache paths before it uses a recorded source failure.
-Dependency-resolution errors, diagnostics in other source files, and unknown compiler errors remain retryable.
-The compiler classification uses uncolored CLI diagnostics. An unrecognized diagnostic stays retryable.
-`clearCache()` clears these timestamps and recorded source failures. It continues after an entry fails to delete.
+The compiler classification uses uncolored CLI diagnostics. An unrecognized diagnostic is not recorded.
+`clearCache()` clears the fingerprints and recorded source failures. It continues after an entry fails to delete.
 A concurrent clear can still fail an active build. Publication checks the directory again and fails closed.
 A later load can retry after the root is safe. The registry does not repair unsafe permissions automatically.
+Refresh always posts a load report to the settings view. Both paths record the last error they posted.
+The task path posts only when its error text differs from that record, including a change to no error.
 
 The older `<os.tmpdir()>/dynamic-tools-cache` root is not used or removed automatically.
 It can contain old environment file copies. After all older extension versions stop, the user can remove that root.
@@ -53,12 +60,13 @@ The design follows these references:
 - [SQLite atomic commit](https://sqlite.org/atomiccommit.html): a final commit point separates preparation from committed state.
 
 The SQLite reference guides the commit-marker design. This cache does not implement SQLite's durability or locking protocol.
-`CustomToolCache.tla` checks publication and path rules. `CustomToolCacheRecovery.tla` checks disk recovery and cleanup.
-`CustomToolSourceRetry.tla` checks source-error memoization. `CustomToolLoadReport.tla` checks load-error reporting.
-These models check abstractions. The filesystem and message-handler tests check their correspondence with the runtime.
+`CustomToolCache.tla` checks publication. `CustomToolCacheRecovery.tla` checks disk recovery, cleanup, and source-error memoization.
+Runtime tests check the cache path rules. The message-handler and build-tools tests check load-error reporting.
+These models check abstractions. The filesystem tests check their correspondence with the runtime.
 
 The recovery model changes the bundle, environment, and freshness state before it evaluates a later request.
-It has no separate state that records the expected review result. Source-error requests use an independent model.
+It has no separate state that records the expected review result.
+Source-error requests run in the same spec but share no variable with disk recovery.
 The publication model keeps pending files separate from writer phases so a failed cleanup can violate its invariant.
 
 This model structure follows [Specifying Systems](https://lamport.azurewebsites.net/tla/book-02-02-27.pdf), sections 3.1 and 3.4.

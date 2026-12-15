@@ -20,6 +20,13 @@ import type { StoredCustomTool, LoadResult } from "./types.js"
 import { serializeCustomTool } from "./serialize.js"
 import { runEsbuild, EsbuildSourceError, NODE_BUILTIN_MODULES, COMMONJS_REQUIRE_BANNER } from "./esbuild-runner.js"
 
+const isToolFile = (name: string) => name.endsWith(".ts") || name.endsWith(".js")
+const isEnvFile = (name: string) => name === ".env" || name.startsWith(".env.")
+
+export function formatLoadFailures(failed: LoadResult["failed"]): string | undefined {
+	return failed.length > 0 ? failed.map(({ file, error }) => `${file}: ${error}`).join("\n") : undefined
+}
+
 export interface RegistryOptions {
 	/** Directory for caching compiled TypeScript files. Explicit paths are not supported on Windows. */
 	cacheDir?: string
@@ -34,7 +41,7 @@ export class CustomToolRegistry {
 	private cacheDir: string
 	private nodePaths: string[]
 	private extensionPath?: string
-	private lastLoaded: Map<string, number> = new Map()
+	private lastLoaded = new Map<string, { fingerprint: string | undefined; failed: LoadResult["failed"] }>()
 	private sourceFailures = new Map<string, { mtimeMs: number; error: EsbuildSourceError }>()
 
 	constructor(options?: RegistryOptions) {
@@ -64,13 +71,15 @@ export class CustomToolRegistry {
 	 */
 	async loadFromDirectory(toolDir: string): Promise<LoadResult> {
 		const result: LoadResult = { loaded: [], failed: [] }
+		const fingerprint = this.fingerprint(toolDir)
 
 		try {
 			if (!fs.existsSync(toolDir)) {
+				this.lastLoaded.delete(toolDir)
 				return result
 			}
 
-			const files = fs.readdirSync(toolDir).filter((f) => f.endsWith(".ts") || f.endsWith(".js"))
+			const files = fs.readdirSync(toolDir).filter(isToolFile)
 
 			for (const file of files) {
 				const filePath = path.join(toolDir, file)
@@ -102,29 +111,30 @@ export class CustomToolRegistry {
 			result.failed.push({ file: toolDir, error: message })
 		}
 
+		this.lastLoaded.set(toolDir, { fingerprint, failed: result.failed })
 		return result
 	}
 
+	/** Reload only after a tool or env file changes, so a broken tool does not start esbuild on every request. */
 	async loadFromDirectoryIfStale(toolDir: string): Promise<LoadResult> {
-		if (!fs.existsSync(toolDir)) {
-			return { loaded: [], failed: [] }
+		const last = this.lastLoaded.get(toolDir)
+		const fingerprint = this.fingerprint(toolDir)
+		if (last && fingerprint !== undefined && last.fingerprint === fingerprint) {
+			return { loaded: this.list(), failed: last.failed }
 		}
+		return this.loadFromDirectory(toolDir)
+	}
 
-		const lastLoaded = this.lastLoaded.get(toolDir)
-		const stat = fs.statSync(toolDir)
-		const isStale = lastLoaded === undefined || stat.mtimeMs > lastLoaded
-
-		if (isStale) {
-			const result = await this.loadFromDirectory(toolDir)
-			if (result.failed.length === 0) {
-				this.lastLoaded.set(toolDir, stat.mtimeMs)
-			} else {
-				this.lastLoaded.delete(toolDir)
-			}
-			return result
+	/** ctime also changes on chmod, so fixing an unreadable env file counts as a change. */
+	private fingerprint(toolDir: string): string | undefined {
+		try {
+			const names = fs.readdirSync(toolDir).filter((name) => isToolFile(name) || isEnvFile(name))
+			return [".", ...names.sort()]
+				.map((name) => `${name}:${fs.statSync(path.join(toolDir, name), { throwIfNoEntry: false })?.ctimeMs}`)
+				.join("\n")
+		} catch {
+			return undefined
 		}
-
-		return { loaded: this.list(), failed: [] }
 	}
 
 	/**
@@ -439,7 +449,7 @@ export class CustomToolRegistry {
 	 * @param destDir - The tool-specific cache directory to copy .env files to
 	 */
 	private copyEnvFiles(toolDir: string, destDir: string): void {
-		const envFiles = fs.readdirSync(toolDir).filter((file) => file === ".env" || file.startsWith(".env."))
+		const envFiles = fs.readdirSync(toolDir).filter(isEnvFile)
 		for (const envFile of envFiles) {
 			const source = path.join(toolDir, envFile)
 			if (!fs.statSync(source).isFile()) continue
