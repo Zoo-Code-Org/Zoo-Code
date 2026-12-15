@@ -1,16 +1,6 @@
 import React from "react"
 import { Fzf } from "fzf"
-import {
-	Bug,
-	Check,
-	Code2,
-	DraftingCompass,
-	MessageCircleQuestion,
-	Sparkles,
-	Workflow,
-	X,
-	type LucideIcon,
-} from "lucide-react"
+import { Check, Sparkles, X } from "lucide-react"
 
 import { type ModeConfig, type CustomModePrompts, TelemetryEventName } from "@roo-code/types"
 
@@ -22,6 +12,7 @@ import { cn } from "@/lib/utils"
 import { enabledSelectorTriggerClassName, selectorTriggerClassName } from "@/components/ui/selectorTriggerStyles"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAppTranslation } from "@/i18n/TranslationContext"
+import { BUILT_IN_MODE_ICONS, stripLeadingModeEmoji } from "@/utils/modeIcons"
 import { useRooPortal } from "@/components/ui/hooks/useRooPortal"
 import { Popover, PopoverContent, PopoverTrigger, StandardTooltip } from "@/components/ui"
 
@@ -29,22 +20,6 @@ import { IconButton } from "./IconButton"
 import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipClassName } from "./chatControlStyles"
 
 const SEARCH_THRESHOLD = 6
-
-// Built-in modes ship emoji in their stored names. Use real icons instead and
-// localize their labels; anything unknown (a user's own mode) keeps its name.
-const BUILT_IN_MODE_ICONS: Record<string, LucideIcon> = {
-	auto: Sparkles,
-	architect: DraftingCompass,
-	code: Code2,
-	ask: MessageCircleQuestion,
-	debug: Bug,
-	orchestrator: Workflow,
-}
-
-// eslint-disable-next-line no-misleading-character-class
-const EMOJI_PREFIX = /^\p{Extended_Pictographic}[\uFE0F\u200D\u20E3]*\s*/u
-
-const stripLeadingEmoji = (value: string) => value.replace(EMOJI_PREFIX, "")
 
 interface ModeSelectorProps {
 	value: Mode
@@ -259,7 +234,7 @@ export const ModeSelector = ({
 			return {
 				// Custom modes get a neutral icon so every row is visually anchored.
 				icon: BUILT_IN_MODE_ICONS[mode.slug] ?? Sparkles,
-				name: builtIn ? localize("name", stripLeadingEmoji(mode.name)) : stripLeadingEmoji(mode.name),
+				name: builtIn ? localize("name", stripLeadingModeEmoji(mode.name)) : stripLeadingModeEmoji(mode.name),
 				description: mode.description
 					? builtIn
 						? localize("description", mode.description)

@@ -116,18 +116,12 @@ describe("ChatTextArea", () => {
 		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
 		const actions = within(screen.getByTestId("composer-actions-menu")).getAllByRole("button")
 
-		expect(actions).toHaveLength(6)
+		expect(actions).toHaveLength(5)
 		expect(actions[0]).toHaveAccessibleName("chat:composerMenu.files")
 		expect(actions[1]).toHaveAccessibleName("chat:composerMenu.folder")
 		expect(actions[2]).toHaveAccessibleName("chat:composerMenu.mentions")
 		expect(actions[3]).toHaveAccessibleName("chat:composerMenu.actions")
 		expect(actions[4]).toHaveTextContent("chat:composerMenu.browser")
-		expect(actions[5]).toHaveAccessibleName("chat:indexingStatus.ready")
-		expect(
-			within(screen.getByTestId("composer-actions-menu")).getByRole("link", {
-				name: "chat:zooCodeAuth.signIn",
-			}),
-		).toBeInTheDocument()
 
 		fireEvent.click(actions[4])
 		expect(setBrowserToolEnabled).toHaveBeenCalledWith(false)
@@ -135,30 +129,6 @@ describe("ChatTextArea", () => {
 			type: "updateSettings",
 			updatedSettings: { browserToolEnabled: false },
 		})
-	})
-
-	it("offers dashboard and sign out in the plus menu when authenticated", () => {
-		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-			filePaths: [],
-			openedTabs: [],
-			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
-			taskHistory: [],
-			cwd: "/test/workspace",
-			browserToolEnabled: true,
-			setBrowserToolEnabled: vi.fn(),
-			zooCodeIsAuthenticated: true,
-			zooCodeBaseUrl: "https://app.example.test",
-			uriScheme: "vscode",
-			deviceName: "test-device",
-		})
-
-		render(<ChatTextArea {...defaultProps} inputValue="Draft" />)
-		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
-		const menu = within(screen.getByTestId("composer-actions-menu"))
-
-		expect(menu.getByRole("link", { name: "chat:zooCodeAuth.goToDashboard" })).toBeInTheDocument()
-		fireEvent.click(menu.getByRole("button", { name: "chat:zooCodeAuth.signOut" }))
-		expect(mockPostMessage).toHaveBeenCalledWith({ type: "zooCodeSignOut" })
 	})
 
 	describe("enhanced prompt response", () => {

@@ -897,17 +897,25 @@ export const ChatRowContent = ({
 
 				if (isBatchRequest) {
 					if (message.isAnswered === true) {
+						const batchFiles = tool.batchFiles || []
 						return (
 							<div className="flex flex-col gap-0.5">
-								{(tool.batchFiles || []).map((file, index) => (
-									<CompactReadFileRow
-										key={`${file.path}-${index}-${message.ts}`}
-										path={file.path}
-										content={file.content}
-										reason={file.lineSnippet}
-										verb={t("chat:fileOperations.didRead")}
-									/>
-								))}
+								<div className="flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground">
+									<Eye className="w-4 shrink-0" />
+									<span>{t("chat:fileOperations.wantsToReadMultiple")}</span>
+									{outsideWorkspaceBadge(batchFiles.some((file) => file.isOutsideWorkspace))}
+								</div>
+								<div className="ml-4 flex flex-col gap-0.5 border-l border-vscode-panel-border/60 pl-1.5">
+									{batchFiles.map((file, index) => (
+										<CompactReadFileRow
+											key={`${file.path}-${index}-${message.ts}`}
+											path={file.path}
+											content={file.content}
+											reason={file.lineSnippet}
+											verb={t("chat:fileOperations.didRead")}
+										/>
+									))}
+								</div>
 							</div>
 						)
 					}

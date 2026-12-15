@@ -14,14 +14,10 @@ import {
 	ListEnd,
 	Square,
 	ArrowRight,
-	LogIn,
-	LogOut,
-	SquareArrowOutUpRight,
 } from "lucide-react"
 
 import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
 import { generatedSegments } from "@roo/mentionSegments"
-import { getZooCodeAuthUrl } from "@src/oauth/urls"
 
 import { mentionRegex, mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "@roo/context-mentions"
 import { WebviewMessage } from "@roo/WebviewMessage"
@@ -58,6 +54,7 @@ import { AutoApproveDropdown } from "./AutoApproveDropdown"
 import { MAX_IMAGES_PER_MESSAGE } from "./constants"
 import ContextMenu from "./ContextMenu"
 import { IndexingStatusBadge } from "./IndexingStatusBadge"
+import { ZooCodeAuthBadge } from "./ZooCodeAuthBadge"
 import { usePromptHistory } from "./hooks/usePromptHistory"
 
 const COMPOSER_TEXT = "px-3 pb-2 font-vscode-font-family text-base leading-vscode-editor-line-height"
@@ -292,13 +289,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			lockApiConfigAcrossModes,
 			browserToolEnabled,
 			setBrowserToolEnabled,
-			zooCodeIsAuthenticated,
-			zooCodeBaseUrl,
-			uriScheme,
-			deviceName,
 		} = useExtensionState()
-
-		const zooCodeAuthUrl = getZooCodeAuthUrl(uriScheme, zooCodeBaseUrl, deviceName)
 
 		// Find the ID and display text for the currently selected API configuration.
 		const { currentConfigId, displayName } = useMemo(() => {
@@ -1489,45 +1480,6 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 										</button>
 									</div>
 								)}
-								<div className="mt-1 border-t border-zoo-composer-menu-border pt-1">
-									{!isEditMode && (
-										<div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
-											<span className="text-[13px] text-vscode-foreground">
-												{t("chat:indexingStatus.status")}
-											</span>
-											<IndexingStatusBadge />
-										</div>
-									)}
-									{!zooCodeIsAuthenticated ? (
-										<a
-											href={zooCodeAuthUrl}
-											onClick={() => setComposerMenuOpen(false)}
-											className={COMPOSER_MENU_BUTTON}>
-											<LogIn className={COMPOSER_MENU_ICON} />
-											{t("chat:zooCodeAuth.signIn")}
-										</a>
-									) : (
-										<>
-											<a
-												href={`${zooCodeBaseUrl || "https://www.zoocode.dev"}/dashboard`}
-												onClick={() => setComposerMenuOpen(false)}
-												className={COMPOSER_MENU_BUTTON}>
-												<SquareArrowOutUpRight className={COMPOSER_MENU_ICON} />
-												{t("chat:zooCodeAuth.goToDashboard")}
-											</a>
-											<button
-												type="button"
-												onClick={() => {
-													vscode.postMessage({ type: "zooCodeSignOut" })
-													setComposerMenuOpen(false)
-												}}
-												className={cn(COMPOSER_MENU_BUTTON, "text-vscode-errorForeground")}>
-												<LogOut className={COMPOSER_MENU_ICON} />
-												{t("chat:zooCodeAuth.signOut")}
-											</button>
-										</>
-									)}
-								</div>
 							</PopoverContent>
 						</Popover>
 						{hasOverflowControls && (
@@ -1661,6 +1613,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								</button>
 							</StandardTooltip>
 						)}
+						{!isEditMode && <IndexingStatusBadge />}
+						{!isEditMode && <ZooCodeAuthBadge className="ml-0" />}
 						{showStop && hasInputContent && onEnqueueMessage && (
 							<StandardTooltip content={t("chat:enqueueMessage")} className={chatTriggerTooltipClassName}>
 								<button
