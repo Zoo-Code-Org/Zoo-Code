@@ -5,6 +5,7 @@ import { customToolRegistry } from "@roo-code/core"
 import { type Mode, FileRestrictionError, getModeBySlug, getGroupName } from "../../shared/modes"
 import { EXPERIMENT_IDS } from "../../shared/experiments"
 import { TOOL_GROUPS, ALWAYS_AVAILABLE_TOOLS, TOOL_ALIASES } from "../../shared/tools"
+import { parsePatch } from "./apply-patch/parser"
 
 /**
  * Checks if a tool name is a valid, known tool.
@@ -74,34 +75,6 @@ const EDIT_OPERATION_PARAMS = [
 	"old_string", // Used by search_replace and edit_file
 	"new_string", // Used by search_replace and edit_file
 ] as const
-
-// Markers used in apply_patch format to identify file operations
-const PATCH_FILE_MARKERS = ["*** Add File: ", "*** Delete File: ", "*** Update File: "] as const
-
-/**
- * Extract file paths from apply_patch content.
- * The patch format uses markers like "*** Add File: path", "*** Delete File: path", "*** Update File: path"
- * @param patchContent The patch content string
- * @returns Array of file paths found in the patch
- */
-function extractFilePathsFromPatch(patchContent: string): string[] {
-	const filePaths: string[] = []
-	const lines = patchContent.split("\n")
-
-	for (const line of lines) {
-		for (const marker of PATCH_FILE_MARKERS) {
-			if (line.startsWith(marker)) {
-				const path = line.substring(marker.length).trim()
-				if (path) {
-					filePaths.push(path)
-				}
-				break
-			}
-		}
-	}
-
-	return filePaths
-}
 
 function getGroupOptions(group: GroupEntry): GroupOptions | undefined {
 	return Array.isArray(group) ? group[1] : undefined
@@ -213,18 +186,21 @@ export function isToolAllowedForMode(
 				throw new FileRestrictionError(mode.name, options.fileRegex, options.description, filePath, tool)
 			}
 
-			// Handle apply_patch: extract file paths from patch content and validate each
-			if (tool === "apply_patch" && typeof toolParams?.patch === "string") {
-				const patchFilePaths = extractFilePathsFromPatch(toolParams.patch)
-				for (const patchFilePath of patchFilePaths) {
-					if (!doesFileMatchRegex(patchFilePath, options.fileRegex)) {
-						throw new FileRestrictionError(
-							mode.name,
-							options.fileRegex,
-							options.description,
-							patchFilePath,
-							tool,
-						)
+			// Use the execution parser so the policy covers every file operation it accepts.
+			if (resolvedTool === "apply_patch" && typeof toolParams?.patch === "string" && toolParams.patch) {
+				const { hunks } = parsePatch(toolParams.patch)
+				for (const hunk of hunks) {
+					const paths = hunk.type === "UpdateFile" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path]
+					for (const patchFilePath of paths) {
+						if (!doesFileMatchRegex(patchFilePath, options.fileRegex)) {
+							throw new FileRestrictionError(
+								mode.name,
+								options.fileRegex,
+								options.description,
+								patchFilePath,
+								tool,
+							)
+						}
 					}
 				}
 			}

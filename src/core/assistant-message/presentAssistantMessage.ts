@@ -799,7 +799,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						taskMode,
 						customModes ?? [],
 						toolRequirements,
-						block.params,
+						block.name === "apply_patch" ? block.nativeArgs : block.params,
 						stateExperiments,
 						includedTools,
 					)
