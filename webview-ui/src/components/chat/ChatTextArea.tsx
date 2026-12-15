@@ -19,9 +19,10 @@ import {
 	SquareArrowOutUpRight,
 	Sparkles,
 	Loader2,
+	Shield,
 } from "lucide-react"
 
-import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
+import { DEFAULT_TERMINAL_SANDBOX_ENABLED, type ExtensionMessage, type MentionSegment } from "@roo-code/types"
 import { generatedSegments } from "@roo/mentionSegments"
 import { getZooCodeAuthUrl } from "@src/oauth/urls"
 
@@ -294,6 +295,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			lockApiConfigAcrossModes,
 			browserToolEnabled,
 			setBrowserToolEnabled,
+			terminalSandboxEnabled,
+			setTerminalSandboxEnabled,
 			zooCodeIsAuthenticated,
 			zooCodeBaseUrl,
 			uriScheme,
@@ -1508,6 +1511,36 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 										{(browserToolEnabled ?? true)
 											? t("chat:composerMenu.browserOn")
 											: t("chat:composerMenu.browserOff")}
+									</span>
+								</button>
+								<button
+									type="button"
+									onClick={() => {
+										const nextEnabled = !(
+											terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED
+										)
+										setTerminalSandboxEnabled?.(nextEnabled)
+										vscode.postMessage({
+											type: "updateSettings",
+											updatedSettings: { terminalSandboxEnabled: nextEnabled },
+										})
+										setComposerMenuOpen(false)
+									}}
+									className={cn(COMPOSER_MENU_BUTTON, "justify-between")}>
+									<span className="flex items-center gap-2.5">
+										<Shield className={COMPOSER_MENU_ICON} />
+										{t("chat:composerMenu.sandbox")}
+									</span>
+									<span
+										className={cn(
+											"text-[11px] font-medium px-1.5 py-0.5 rounded",
+											(terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED)
+												? "text-vscode-charts-green bg-vscode-charts-green/15"
+												: "text-vscode-descriptionForeground bg-vscode-badge-background/50",
+										)}>
+										{(terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED)
+											? t("chat:composerMenu.sandboxOn")
+											: t("chat:composerMenu.sandboxOff")}
 									</span>
 								</button>
 								{isTtsPlaying && (

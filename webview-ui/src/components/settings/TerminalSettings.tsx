@@ -11,6 +11,7 @@ import {
 	type ExtensionMessage,
 	type TerminalOutputPreviewSize,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 } from "@roo-code/types"
 
 import { cn } from "@/lib/utils"
@@ -198,7 +199,7 @@ export const TerminalSettings = ({
 					section="terminal"
 					label={t("settings:terminal.sandboxEnabled.label")}>
 					<VSCodeCheckbox
-						checked={terminalSandboxEnabled ?? true}
+						checked={terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED}
 						onChange={(event) =>
 							setCachedStateField("terminalSandboxEnabled", (event.target as HTMLInputElement).checked)
 						}
@@ -210,7 +211,7 @@ export const TerminalSettings = ({
 					</div>
 				</SearchableSetting>
 
-				{(terminalSandboxEnabled ?? true) && (
+				{(terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED) && (
 					<>
 						<SearchableSetting
 							settingId="terminal-sandbox-allow-network"

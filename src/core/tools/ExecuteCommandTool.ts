@@ -7,7 +7,12 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
+import {
+	CommandExecutionStatus,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
+	PersistedCommandOutput,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { buildAutoDenyReason, checkAutoApproval } from "../auto-approval"
@@ -227,7 +232,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			const providerState = await provider?.getState()
 			const blanketAutoDeny = isBlanketDenyEngaged(providerState)
 			const sandboxPreview = prepareSandboxedCommand(canonicalCommand, {
-				enabled: providerState?.terminalSandboxEnabled ?? true,
+				enabled: providerState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
 				writablePaths: providerState?.terminalSandboxWritablePaths,
 				allowedHosts: providerState?.terminalSandboxAllowedHosts,
@@ -374,7 +379,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			const agentTimeout = resolveAgentTimeoutMs(timeoutSeconds)
 
 			const freshSandbox = prepareSandboxedCommand(canonicalCommand, {
-				enabled: freshState?.terminalSandboxEnabled ?? true,
+				enabled: freshState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
 				writablePaths: freshState?.terminalSandboxWritablePaths,
 				allowedHosts: freshState?.terminalSandboxAllowedHosts,

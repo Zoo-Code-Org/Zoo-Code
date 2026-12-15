@@ -70,7 +70,7 @@ export const DEFAULT_DIFF_FUZZY_THRESHOLD = 1.0
 // Preserve the existing terminal-dependent output display until users opt in.
 export const DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT = false
 
-export const DEFAULT_TERMINAL_SANDBOX_ENABLED = true
+export const DEFAULT_TERMINAL_SANDBOX_ENABLED = false
 export const DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK = true
 export const DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS: string[] = []
 export const DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS: string[] = []

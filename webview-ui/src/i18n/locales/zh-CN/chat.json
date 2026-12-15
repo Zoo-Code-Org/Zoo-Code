@@ -619,7 +619,10 @@
 		"actions": "操作",
 		"browser": "浏览器",
 		"browserOn": "开启",
-		"browserOff": "关闭"
+		"browserOff": "关闭",
+		"sandbox": "沙盒",
+		"sandboxOn": "开启",
+		"sandboxOff": "关闭"
 	},
 	"browser": {
 		"wantsTo": "Zoo 想要执行浏览器操作（{{action}}）",

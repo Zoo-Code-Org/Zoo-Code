@@ -630,7 +630,10 @@
 		"actions": "Acciones",
 		"browser": "Navegador",
 		"browserOn": "Activado",
-		"browserOff": "Desactivado"
+		"browserOff": "Desactivado",
+		"sandbox": "Sandbox",
+		"sandboxOn": "Activado",
+		"sandboxOff": "Desactivado"
 	},
 	"browser": {
 		"wantsTo": "Zoo quiere ejecutar una acción del navegador ({{action}})",

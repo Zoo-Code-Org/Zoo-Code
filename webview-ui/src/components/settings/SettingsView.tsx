@@ -41,6 +41,7 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 	ImageGenerationProvider,
 } from "@roo-code/types"
 
@@ -781,7 +782,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					terminalZdotdir,
 					terminalProfile: terminalProfile ?? "", // "" clears a saved profile; undefined is dropped by JSON.stringify
 					execaShellPath: execaShellPath ?? "", // "" clears the saved Inline Terminal shell override
-					terminalSandboxEnabled: terminalSandboxEnabled ?? true,
+					terminalSandboxEnabled: terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 					terminalSandboxAllowNetwork: terminalSandboxAllowNetwork ?? true,
 					terminalSandboxWritablePaths: terminalSandboxWritablePaths ?? [],
 					terminalSandboxAllowedHosts: terminalSandboxAllowedHosts ?? [],

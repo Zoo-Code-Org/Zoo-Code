@@ -28,6 +28,7 @@ import {
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
 	DEFAULT_BROWSER_SETTINGS,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 } from "@roo-code/types"
 
 import { findLastIndex } from "@roo/array"
@@ -90,6 +91,8 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setAlwaysAllowBrowser: (value: boolean) => void
 	setAlwaysAllowBrowserOutsideWorkspace: (value: boolean) => void
 	setBrowserToolEnabled: (value: boolean) => void
+	terminalSandboxEnabled?: boolean
+	setTerminalSandboxEnabled: (value: boolean) => void
 	setBrowserHeadless: (value: boolean) => void
 	setBrowserUseSystemChrome: (value: boolean) => void
 	setBrowserViewportSize: (value: BrowserViewportSize) => void
@@ -294,6 +297,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	alwaysAllowBrowser: DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
 	alwaysAllowBrowserOutsideWorkspace: false,
 	browserToolEnabled: DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+	terminalSandboxEnabled: DEFAULT_TERMINAL_SANDBOX_ENABLED,
 	browserHeadless: DEFAULT_BROWSER_SETTINGS.browserHeadless,
 	browserUseSystemChrome: DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
 	browserViewportSize: DEFAULT_BROWSER_SETTINGS.browserViewportSize,
@@ -714,6 +718,8 @@ export const ExtensionStateContextProvider: React.FC<{
 				setState((prevState) => ({ ...prevState, alwaysAllowBrowserOutsideWorkspace: value })),
 			setBrowserToolEnabled: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, browserToolEnabled: value })),
+			setTerminalSandboxEnabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, terminalSandboxEnabled: value })),
 			setBrowserHeadless: (value: boolean) => setState((prevState) => ({ ...prevState, browserHeadless: value })),
 			setBrowserUseSystemChrome: (value: boolean) =>
 				setState((prevState) => ({ ...prevState, browserUseSystemChrome: value })),

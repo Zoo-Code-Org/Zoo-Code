@@ -625,7 +625,10 @@
 		"actions": "Eylemler",
 		"browser": "Tarayıcı",
 		"browserOn": "Açık",
-		"browserOff": "Kapalı"
+		"browserOff": "Kapalı",
+		"sandbox": "Kum Havuzu",
+		"sandboxOn": "Açık",
+		"sandboxOff": "Kapalı"
 	},
 	"browser": {
 		"wantsTo": "Zoo bir tarayıcı eylemi çalıştırmak istiyor ({{action}})",

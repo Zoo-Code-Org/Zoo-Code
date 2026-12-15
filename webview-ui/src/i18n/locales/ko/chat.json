@@ -618,7 +618,10 @@
 		"actions": "작업",
 		"browser": "브라우저",
 		"browserOn": "켜짐",
-		"browserOff": "꺼짐"
+		"browserOff": "꺼짐",
+		"sandbox": "샌드박스",
+		"sandboxOn": "켜짐",
+		"sandboxOff": "꺼짐"
 	},
 	"browser": {
 		"wantsTo": "Zoo가 브라우저 작업({{action}})을 실행하려고 합니다",

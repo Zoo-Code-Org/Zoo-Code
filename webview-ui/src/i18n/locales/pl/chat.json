@@ -636,7 +636,10 @@
 		"actions": "Akcje",
 		"browser": "Przeglądarka",
 		"browserOn": "Wł.",
-		"browserOff": "Wył."
+		"browserOff": "Wył.",
+		"sandbox": "Piaskownica",
+		"sandboxOn": "Wł.",
+		"sandboxOff": "Wył."
 	},
 	"browser": {
 		"wantsTo": "Zoo chce wykonać akcję przeglądarki ({{action}})",

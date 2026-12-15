@@ -624,7 +624,10 @@
 		"actions": "Tindakan",
 		"browser": "Peramban",
 		"browserOn": "Aktif",
-		"browserOff": "Nonaktif"
+		"browserOff": "Nonaktif",
+		"sandbox": "Sandbox",
+		"sandboxOn": "Aktif",
+		"sandboxOff": "Nonaktif"
 	},
 	"browser": {
 		"wantsTo": "Zoo ingin menjalankan tindakan peramban ({{action}})",

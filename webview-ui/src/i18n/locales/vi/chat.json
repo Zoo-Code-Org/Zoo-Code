@@ -619,7 +619,10 @@
 		"actions": "Thao tác",
 		"browser": "Trình duyệt",
 		"browserOn": "Bật",
-		"browserOff": "Tắt"
+		"browserOff": "Tắt",
+		"sandbox": "Hộp cát",
+		"sandboxOn": "Bật",
+		"sandboxOff": "Tắt"
 	},
 	"browser": {
 		"wantsTo": "Zoo muốn chạy một thao tác trình duyệt ({{action}})",

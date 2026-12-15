@@ -116,14 +116,15 @@ describe("ChatTextArea", () => {
 		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
 		const actions = within(screen.getByTestId("composer-actions-menu")).getAllByRole("button")
 
-		expect(actions).toHaveLength(7)
+		expect(actions).toHaveLength(8)
 		expect(actions[0]).toHaveAccessibleName("chat:composerMenu.files")
 		expect(actions[1]).toHaveAccessibleName("chat:composerMenu.folder")
 		expect(actions[2]).toHaveAccessibleName("chat:composerMenu.mentions")
 		expect(actions[3]).toHaveAccessibleName("chat:composerMenu.actions")
 		expect(actions[4]).toHaveTextContent("chat:enhancePrompt")
 		expect(actions[5]).toHaveTextContent("chat:composerMenu.browser")
-		expect(actions[6]).toHaveAccessibleName("chat:indexingStatus.ready")
+		expect(actions[6]).toHaveTextContent("chat:composerMenu.sandbox")
+		expect(actions[7]).toHaveAccessibleName("chat:indexingStatus.ready")
 		expect(
 			within(screen.getByTestId("composer-actions-menu")).getByRole("link", {
 				name: "chat:zooCodeAuth.signIn",

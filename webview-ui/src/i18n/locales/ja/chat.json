@@ -618,7 +618,10 @@
 		"actions": "アクション",
 		"browser": "ブラウザー",
 		"browserOn": "オン",
-		"browserOff": "オフ"
+		"browserOff": "オフ",
+		"sandbox": "サンドボックス",
+		"sandboxOn": "オン",
+		"sandboxOff": "オフ"
 	},
 	"browser": {
 		"wantsTo": "Zoo はブラウザー操作（{{action}}）を実行しようとしています",

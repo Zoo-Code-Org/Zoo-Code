@@ -2,6 +2,8 @@ import * as fs from "fs/promises"
 import * as path from "path"
 import * as vscode from "vscode"
 
+import { DEFAULT_TERMINAL_SANDBOX_ENABLED } from "@roo-code/types"
+
 import { isBlanketDenyEngaged, Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
@@ -89,7 +91,7 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 			const providerState = await provider?.getState()
 			const blanketAutoDeny = isBlanketDenyEngaged(providerState)
 			const sandboxPreview = prepareSandboxedCommand(normalizedCommand, {
-				enabled: providerState?.terminalSandboxEnabled ?? true,
+				enabled: providerState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
 				writablePaths: providerState?.terminalSandboxWritablePaths,
 				allowedHosts: providerState?.terminalSandboxAllowedHosts,
@@ -121,7 +123,7 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 
 			const freshState = await provider?.getState()
 			const freshSandbox = prepareSandboxedCommand(normalizedCommand, {
-				enabled: freshState?.terminalSandboxEnabled ?? true,
+				enabled: freshState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
 				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
 				writablePaths: freshState?.terminalSandboxWritablePaths,
 				allowedHosts: freshState?.terminalSandboxAllowedHosts,

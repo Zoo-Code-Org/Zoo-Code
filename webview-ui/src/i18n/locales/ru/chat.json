@@ -222,7 +222,10 @@
 		"actions": "Действия",
 		"browser": "Браузер",
 		"browserOn": "Вкл",
-		"browserOff": "Выкл"
+		"browserOff": "Выкл",
+		"sandbox": "Песочница",
+		"sandboxOn": "Вкл",
+		"sandboxOff": "Выкл"
 	},
 	"browser": {
 		"wantsTo": "Zoo хочет выполнить действие в браузере ({{action}})",

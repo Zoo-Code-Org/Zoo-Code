@@ -609,7 +609,10 @@
 		"actions": "操作",
 		"browser": "瀏覽器",
 		"browserOn": "開啟",
-		"browserOff": "關閉"
+		"browserOff": "關閉",
+		"sandbox": "沙盒",
+		"sandboxOn": "開啟",
+		"sandboxOff": "關閉"
 	},
 	"browser": {
 		"wantsTo": "Zoo 想要執行瀏覽器操作（{{action}}）",

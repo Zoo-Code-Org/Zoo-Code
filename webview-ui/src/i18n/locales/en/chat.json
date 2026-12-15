@@ -247,7 +247,10 @@
 		"actions": "Actions",
 		"browser": "Browser",
 		"browserOn": "On",
-		"browserOff": "Off"
+		"browserOff": "Off",
+		"sandbox": "Sandbox",
+		"sandboxOn": "On",
+		"sandboxOff": "Off"
 	},
 	"browser": {
 		"wantsTo": "Zoo wants to run a browser action ({{action}})",

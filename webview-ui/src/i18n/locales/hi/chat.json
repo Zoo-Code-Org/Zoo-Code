@@ -624,7 +624,10 @@
 		"actions": "क्रियाएं",
 		"browser": "ब्राउज़र",
 		"browserOn": "चालू",
-		"browserOff": "बंद"
+		"browserOff": "बंद",
+		"sandbox": "सैंडबॉक्स",
+		"sandboxOn": "चालू",
+		"sandboxOff": "बंद"
 	},
 	"browser": {
 		"wantsTo": "Zoo एक ब्राउज़र क्रिया चलाना चाहता है ({{action}})",
