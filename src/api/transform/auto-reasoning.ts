@@ -105,8 +105,9 @@ function clampAdaptiveLevel(
 
 /**
  * Resolves an automatic `reasoning_effort` (`"low"` vs `"high"`) when the user
- * left reasoning on `Auto` (default). Explicit user overrides return `undefined`
- * so provider/profile settings always take precedence.
+ * left reasoning on `Auto` — no explicit effort stored and reasoning not turned off.
+ * Explicit user overrides return `undefined` so provider/profile settings always
+ * take precedence.
  */
 export function resolveAdaptiveReasoningEffort({
 	apiConfiguration,
@@ -114,7 +115,7 @@ export function resolveAdaptiveReasoningEffort({
 	mode,
 	messages,
 }: AutoReasoningInput): ReasoningEffortExtended | undefined {
-	if (apiConfiguration?.enableReasoningEffort !== undefined || apiConfiguration?.reasoningEffort) {
+	if (apiConfiguration?.reasoningEffort || apiConfiguration?.enableReasoningEffort === false) {
 		return undefined
 	}
 	if (!modelInfo?.supportsReasoningEffort) {

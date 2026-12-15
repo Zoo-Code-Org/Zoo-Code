@@ -704,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "モデル推論の労力",
+			"auto": "自動",
 			"none": "なし",
 			"minimal": "最小 (最速)",
 			"high": "高",

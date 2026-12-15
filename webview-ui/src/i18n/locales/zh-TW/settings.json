@@ -731,6 +731,7 @@
 		},
 		"reasoningEffort": {
 			"label": "模型推理強度",
+			"auto": "自動",
 			"none": "無",
 			"minimal": "最小（最快）",
 			"low": "低",

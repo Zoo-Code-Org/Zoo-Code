@@ -704,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "모델 추론 노력",
+			"auto": "자동",
 			"none": "없음",
 			"minimal": "최소 (가장 빠름)",
 			"high": "높음",

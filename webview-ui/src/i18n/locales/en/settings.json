@@ -787,6 +787,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Model Reasoning Effort",
+			"auto": "Auto",
 			"none": "None",
 			"minimal": "Minimal (Fastest)",
 			"low": "Low",

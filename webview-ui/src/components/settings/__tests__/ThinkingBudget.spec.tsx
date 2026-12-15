@@ -301,9 +301,8 @@ describe("ThinkingBudget", () => {
 			expect(screen.getByTestId("select-item-high")).toBeInTheDocument()
 		})
 
-		it("should fall back to first available option when stored value is not in the explicit array", () => {
+		it("should keep unset settings on Auto without materializing a model default", () => {
 			const setApiConfigurationField = vi.fn()
-			// Covers the clamp branch: defaultReasoningEffort="disable" but array omits "disable"
 			render(
 				<ThinkingBudget
 					{...defaultProps}
@@ -316,13 +315,13 @@ describe("ThinkingBudget", () => {
 				/>,
 			)
 
-			// The select value should be "low" (first item), not "disable"
-			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "low")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "low")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("enableReasoningEffort", true, false)
+			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "auto")
+			expect(screen.getByTestId("select-item-auto")).toBeInTheDocument()
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", expect.anything())
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("enableReasoningEffort", expect.anything())
 		})
 
-		it("should use and persist an optional model's advertised reasoning default", () => {
+		it("should show Auto for an unset profile even when the model advertises a reasoning default", () => {
 			const setApiConfigurationField = vi.fn()
 			render(
 				<ThinkingBudget
@@ -337,9 +336,26 @@ describe("ThinkingBudget", () => {
 				/>,
 			)
 
-			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "high")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "high")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("enableReasoningEffort", true, false)
+			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "auto")
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", expect.anything())
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("enableReasoningEffort", expect.anything())
+		})
+
+		it("should clear stored reasoning settings when Auto is selected", () => {
+			const setApiConfigurationField = vi.fn()
+			render(
+				<ThinkingBudget
+					{...defaultProps}
+					apiConfiguration={{ reasoningEffort: "high", enableReasoningEffort: true }}
+					setApiConfigurationField={setApiConfigurationField}
+					modelInfo={reasoningEffortModelInfo}
+				/>,
+			)
+
+			fireEvent.click(screen.getByTestId("select-item-auto"))
+
+			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", undefined)
+			expect(setApiConfigurationField).toHaveBeenCalledWith("enableReasoningEffort", undefined)
 		})
 
 		it("should preserve an explicit disable selection for optional reasoning", () => {
@@ -381,7 +397,7 @@ describe("ThinkingBudget", () => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "max")
 		})
 
-		it("should use the first supported effort when required reasoning has no advertised default", () => {
+		it("should keep required reasoning unset on Auto instead of persisting the first option", () => {
 			const setApiConfigurationField = vi.fn()
 			render(
 				<ThinkingBudget
@@ -396,9 +412,9 @@ describe("ThinkingBudget", () => {
 				/>,
 			)
 
-			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "low")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "low")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("enableReasoningEffort", true, false)
+			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "auto")
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", expect.anything())
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("enableReasoningEffort", expect.anything())
 		})
 
 		it("should normalize stale disable to the first supported effort after switching to a required model", () => {
@@ -433,7 +449,7 @@ describe("ThinkingBudget", () => {
 			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", "disable")
 		})
 
-		it("should use medium when boolean reasoning support is required without an advertised default", () => {
+		it("should not persist a default when boolean reasoning support is required without an advertised default", () => {
 			const setApiConfigurationField = vi.fn()
 			render(
 				<ThinkingBudget
@@ -447,11 +463,11 @@ describe("ThinkingBudget", () => {
 				/>,
 			)
 
-			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "medium")
-			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "medium")
+			expect(screen.getByTestId("select")).toHaveAttribute("data-value", "auto")
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", expect.anything())
 		})
 
-		it("should synchronize a default when model reasoning metadata changes", () => {
+		it("should stay unset when model reasoning metadata changes to advertise a default", () => {
 			const setApiConfigurationField = vi.fn()
 			const { rerender } = render(
 				<ThinkingBudget
@@ -476,7 +492,8 @@ describe("ThinkingBudget", () => {
 				/>,
 			)
 
-			expect(setApiConfigurationField).toHaveBeenCalledWith("reasoningEffort", "high")
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("reasoningEffort", expect.anything())
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith("enableReasoningEffort", expect.anything())
 		})
 
 		it.each<{
@@ -509,10 +526,10 @@ describe("ThinkingBudget", () => {
 				expectedWrite: "high",
 			},
 			{
-				name: "defaults optional boolean reasoning support to disabled",
+				name: "defaults optional boolean reasoning support to Auto",
 				apiConfiguration: {},
 				modelInfo: reasoningEffortModelInfo,
-				expected: "disable",
+				expected: "auto",
 				expectedWrite: undefined,
 			},
 		])("$name", ({ apiConfiguration, modelInfo, expected, expectedWrite }) => {

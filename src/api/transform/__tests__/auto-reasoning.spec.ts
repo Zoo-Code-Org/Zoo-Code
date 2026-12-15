@@ -38,6 +38,17 @@ describe("resolveAdaptiveReasoningEffort", () => {
 		).toBeUndefined()
 	})
 
+	it("keeps adaptive reasoning active when reasoning is enabled but no explicit effort is stored", () => {
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: { enableReasoningEffort: true },
+				modelInfo: modelWithLevels,
+				mode: "auto",
+				messages: [{ role: "user", content: "What does this file export?" }],
+			}),
+		).toBe("low")
+	})
+
 	it("picks low for simple short questions in auto/code/ask modes", () => {
 		const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "What does this file export?" }]
 
