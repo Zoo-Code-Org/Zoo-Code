@@ -21,7 +21,6 @@
 	},
 	"dependencies": {
 		"@roo-code/types": "workspace:^",
-		"esbuild": "^0.28.1",
 		"execa": "9.6.1",
 		"ignore": "^7.0.3",
 		"openai": "^5.12.2",

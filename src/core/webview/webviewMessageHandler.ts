@@ -2,7 +2,6 @@ import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
-import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -36,8 +35,6 @@ import {
 	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
-import { postCustomToolsResult } from "./customToolsReport"
-import { customToolRegistry, formatLoadFailures } from "@roo-code/core"
 import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -2798,18 +2795,6 @@ export const webviewMessageHandler = async (
 			if (Array.isArray(todos)) {
 				await setPendingTodoList(todos)
 			}
-			break
-		}
-		case "refreshCustomTools": {
-			try {
-				const toolDirs = getRooDirectoriesForCwd(getCurrentCwd()).map((dir) => path.join(dir, "tools"))
-				const { failed } = await customToolRegistry.loadFromDirectories(toolDirs)
-
-				await postCustomToolsResult(provider, customToolRegistry.getAllSerialized(), formatLoadFailures(failed))
-			} catch (error) {
-				await postCustomToolsResult(provider, [], error instanceof Error ? error.message : String(error))
-			}
-
 			break
 		}
 		case "saveApiConfiguration":

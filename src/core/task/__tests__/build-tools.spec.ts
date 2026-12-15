@@ -7,8 +7,6 @@
 // `disabledTools` entry naming a protocol tool, which the resolver ignores, so
 // the completion tool stays callable.
 
-import { customToolRegistry, formatLoadFailures } from "@roo-code/core"
-
 import type OpenAI from "openai"
 import type * as vscode from "vscode"
 
@@ -27,18 +25,6 @@ vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 	},
 }))
 
-// Keeps the test independent of the bundled @roo-code/core package; the
-// Custom tool cases use explicit load results below.
-vi.mock("@roo-code/core", () => ({
-	customToolRegistry: {
-		loadFromDirectoriesIfStale: vi.fn(),
-		has: () => false,
-		getAllSerialized: vi.fn(() => []),
-	},
-	formatLoadFailures: (failed: unknown[]) => (failed.length > 0 ? JSON.stringify(failed) : undefined),
-	formatNative: vi.fn(),
-}))
-
 import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
 
 /**
@@ -51,14 +37,12 @@ import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
 type ProviderDouble = {
 	context: Pick<vscode.ExtensionContext, "extensionPath" | "globalStoragePath" | "storagePath" | "logPath">
 	getMcpHub: () => Pick<McpHub, "getServers"> | undefined
-	postMessageToWebview: ClineProvider["postMessageToWebview"]
 }
 
 function makeProvider(servers: McpServer[] = []): ClineProvider {
 	const provider: ProviderDouble = {
 		context: { extensionPath: "/mock", globalStoragePath: "/mock", storagePath: "/mock", logPath: "/mock" },
 		getMcpHub: () => ({ getServers: () => servers }),
-		postMessageToWebview: vi.fn(),
 	}
 	return provider as ClineProvider
 }
@@ -300,34 +284,5 @@ describe("buildNativeToolsArrayWithRestrictions — Gemini includeAllToolsWithRe
 		})
 
 		expect(toolNames(result.tools)).toContain("mcp--test-server--test_tool")
-	})
-})
-
-// The settings view keeps the last report, so a recovery must post too.
-describe("custom tool load reports", () => {
-	const broken = [{ file: "safe.ts", error: "Cannot read .env" }]
-	const tools = [{ name: "available", description: "Available tool" }]
-
-	it.each([
-		{ name: "posts nothing while loads succeed", loads: [[], []], posts: [] },
-		{ name: "posts an unchanged failure once", loads: [broken, broken], posts: [broken] },
-		{ name: "clears the error after recovery", loads: [broken, []], posts: [broken, []] },
-	])("$name", async ({ loads, posts }) => {
-		const provider = makeProvider()
-		vi.mocked(customToolRegistry.getAllSerialized).mockReturnValue(tools)
-		for (const failed of loads) {
-			vi.mocked(customToolRegistry.loadFromDirectoriesIfStale).mockResolvedValueOnce({ loaded: [], failed })
-			await buildNativeToolsArrayWithRestrictions({
-				provider,
-				cwd: "/test/path",
-				mode: "code",
-				customModes: undefined,
-				experiments: { customTools: true },
-				apiConfiguration: undefined,
-			})
-		}
-		expect(vi.mocked(provider.postMessageToWebview).mock.calls).toEqual(
-			posts.map((failed) => [{ type: "customToolsResult", tools, error: formatLoadFailures(failed) }]),
-		)
 	})
 })
