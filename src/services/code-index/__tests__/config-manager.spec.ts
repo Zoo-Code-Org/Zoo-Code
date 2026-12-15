@@ -53,6 +53,42 @@ describe("CodeIndexConfigManager", () => {
 		})
 	}
 
+	const boundQdrantKey = (apiKey: string) =>
+		JSON.stringify({ url: mockContextProxy.getGlobalState("codebaseIndexConfig").codebaseIndexQdrantUrl, apiKey })
+
+	it("does not use a saved key after the Qdrant URL changes", async () => {
+		const settings = {
+			codebaseIndexEnabled: true,
+			codebaseIndexQdrantUrl: "https://qdrant.example",
+			codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+		}
+		mockContextProxy.getGlobalState.mockReturnValue(settings)
+		setupSecretMocks({
+			codeIndexOpenAiKey: "embedder-key",
+			codeIndexQdrantCredential: boundQdrantKey("qdrant-key"),
+		})
+		await configManager.loadConfiguration()
+		expect(configManager.getConfig()).toMatchObject({ qdrantApiKey: "qdrant-key", isConfigured: true })
+
+		mockContextProxy.getGlobalState.mockReturnValue({
+			...settings,
+			codebaseIndexQdrantUrl: "https://qdrant.example:9443",
+		})
+		await configManager.loadConfiguration()
+		expect(configManager.getConfig()).toMatchObject({ qdrantUrl: undefined, qdrantApiKey: "", isConfigured: false })
+	})
+
+	it("does not send a legacy key to the currently configured URL", async () => {
+		mockContextProxy.getGlobalState.mockReturnValue({
+			codebaseIndexEnabled: true,
+			codebaseIndexQdrantUrl: "https://qdrant.example",
+			codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+		})
+		setupSecretMocks({ codeIndexOpenAiKey: "embedder-key", codeIndexQdrantApiKey: "legacy-key" })
+		await configManager.loadConfiguration()
+		expect(configManager.getConfig()).toMatchObject({ qdrantUrl: undefined, qdrantApiKey: "", isConfigured: false })
+	})
+
 	describe("constructor", () => {
 		it("should initialize with ContextProxy", () => {
 			expect(configManager).toBeDefined()
@@ -242,7 +278,7 @@ describe("CodeIndexConfigManager", () => {
 			// Mock both sync and async secret access
 			setupSecretMocks({
 				codeIndexOpenAiKey: "test-openai-key",
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 			})
 
 			const result = await configManager.loadConfiguration()
@@ -274,7 +310,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 
 			setupSecretMocks({
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 				codebaseIndexOpenAiCompatibleApiKey: "test-openai-compatible-key",
 			})
 
@@ -311,7 +347,7 @@ describe("CodeIndexConfigManager", () => {
 				return undefined
 			})
 			setupSecretMocks({
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 				codebaseIndexOpenAiCompatibleApiKey: "test-openai-compatible-key",
 			})
 
@@ -349,7 +385,7 @@ describe("CodeIndexConfigManager", () => {
 				return undefined
 			})
 			setupSecretMocks({
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 				codebaseIndexOpenAiCompatibleApiKey: "test-openai-compatible-key",
 			})
 
@@ -387,7 +423,7 @@ describe("CodeIndexConfigManager", () => {
 				return undefined
 			})
 			setupSecretMocks({
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 				codebaseIndexOpenAiCompatibleApiKey: "test-openai-compatible-key",
 			})
 
@@ -448,7 +484,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 			setupSecretMocks({
 				codeIndexOpenAiKey: "test-key",
-				codeIndexQdrantApiKey: "test-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-key"),
 			})
 
 			await configManager.loadConfiguration()
@@ -516,7 +552,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 			setupSecretMocks({
 				codeIndexOpenAiKey: "test-key",
-				codeIndexQdrantApiKey: "test-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-key"),
 			})
 
 			const result = await configManager.loadConfiguration()
@@ -534,7 +570,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codeIndexOpenAiKey: "old-key",
-					codeIndexQdrantApiKey: "old-key",
+					codeIndexQdrantCredential: boundQdrantKey("old-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -542,7 +578,7 @@ describe("CodeIndexConfigManager", () => {
 				// Change API key
 				setupSecretMocks({
 					codeIndexOpenAiKey: "new-key",
-					codeIndexQdrantApiKey: "old-key",
+					codeIndexQdrantCredential: boundQdrantKey("old-key"),
 				})
 
 				const result = await configManager.loadConfiguration()
@@ -559,7 +595,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codeIndexOpenAiKey: "test-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -586,7 +622,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codeIndexOpenAiKey: "test-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -644,7 +680,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "old-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -683,7 +719,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "old-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -691,7 +727,7 @@ describe("CodeIndexConfigManager", () => {
 				// Change OpenAI Compatible API key
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "new-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				const result = await configManager.loadConfiguration()
@@ -715,7 +751,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "test-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -756,7 +792,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "test-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -798,7 +834,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "test-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -839,7 +875,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codebaseIndexOpenAiCompatibleApiKey: "test-api-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -1178,7 +1214,6 @@ describe("CodeIndexConfigManager", () => {
 				// Change to empty string API keys (simulating what happens when secrets return "")
 				setupSecretMocks({
 					codeIndexOpenAiKey: "",
-					codeIndexQdrantApiKey: "",
 				})
 
 				const result = await configManager.loadConfiguration()
@@ -1195,7 +1230,6 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codeIndexOpenAiKey: "",
-					codeIndexQdrantApiKey: "",
 				})
 
 				await configManager.loadConfiguration()
@@ -1203,7 +1237,6 @@ describe("CodeIndexConfigManager", () => {
 				// Add actual API key
 				setupSecretMocks({
 					codeIndexOpenAiKey: "actual-api-key",
-					codeIndexQdrantApiKey: "",
 				})
 
 				const result = await configManager.loadConfiguration()
@@ -1223,7 +1256,7 @@ describe("CodeIndexConfigManager", () => {
 				})
 				setupSecretMocks({
 					codeIndexOpenAiKey: "test-key",
-					codeIndexQdrantApiKey: "test-key",
+					codeIndexQdrantCredential: boundQdrantKey("test-key"),
 				})
 
 				await configManager.loadConfiguration()
@@ -1335,7 +1368,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 			setupSecretMocks({
 				codeIndexOpenAiKey: "test-key",
-				codeIndexQdrantApiKey: "test-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-key"),
 			})
 
 			await configManager.loadConfiguration()
@@ -1368,7 +1401,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 			setupSecretMocks({
 				codebaseIndexOpenAiCompatibleApiKey: "test-api-key",
-				codeIndexQdrantApiKey: "test-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-key"),
 			})
 
 			await configManager.loadConfiguration()
@@ -1476,7 +1509,7 @@ describe("CodeIndexConfigManager", () => {
 			})
 			setupSecretMocks({
 				codeIndexOpenAiKey: "test-openai-key",
-				codeIndexQdrantApiKey: "test-qdrant-key",
+				codeIndexQdrantCredential: boundQdrantKey("test-qdrant-key"),
 			})
 
 			await configManager.loadConfiguration()
@@ -1813,7 +1846,7 @@ describe("CodeIndexConfigManager", () => {
 			mockContextProxy.getGlobalState.mockReturnValue(mockConfigValues)
 			mockContextProxy.getSecret.mockImplementation((key: string) => {
 				if (key === "codeIndexOpenAiKey") return "test-key"
-				if (key === "codeIndexQdrantApiKey") return "qdrant-key"
+				if (key === "codeIndexQdrantCredential") return boundQdrantKey("qdrant-key")
 				return undefined
 			})
 
@@ -2167,7 +2200,7 @@ describe("CodeIndexConfigManager", () => {
 					})
 					mockContextProxy.getSecret.mockImplementation((key: string) => {
 						if (key === "codebaseIndexOpenRouterApiKey") return "test-openrouter-key"
-						if (key === "codeIndexQdrantApiKey") return "test-qdrant-key"
+						if (key === "codeIndexQdrantCredential") return boundQdrantKey("test-qdrant-key")
 						return undefined
 					})
 
@@ -2206,7 +2239,7 @@ describe("CodeIndexConfigManager", () => {
 					})
 					mockContextProxy.getSecret.mockImplementation((key: string) => {
 						if (key === "codebaseIndexOpenRouterApiKey") return "test-key"
-						if (key === "codeIndexQdrantApiKey") return "test-key"
+						if (key === "codeIndexQdrantCredential") return boundQdrantKey("test-key")
 						return undefined
 					})
 
@@ -2244,7 +2277,7 @@ describe("CodeIndexConfigManager", () => {
 					})
 					mockContextProxy.getSecret.mockImplementation((key: string) => {
 						if (key === "codebaseIndexOpenRouterApiKey") return "test-key"
-						if (key === "codeIndexQdrantApiKey") return "test-key"
+						if (key === "codeIndexQdrantCredential") return boundQdrantKey("test-key")
 						return undefined
 					})
 

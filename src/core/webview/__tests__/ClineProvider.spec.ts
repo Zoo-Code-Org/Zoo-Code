@@ -7245,6 +7245,46 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		}
 	})
 
+	it("only reports a Qdrant key for the URL saved with it", async () => {
+		const secretStorage = new Map<string, string>()
+		const storeSecret = vi.fn(async (key: string, value?: string) => {
+			if (value === undefined) {
+				secretStorage.delete(key)
+			} else {
+				secretStorage.set(key, value)
+			}
+		})
+		const url = "https://qdrant.example"
+		const getValue = vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: url })
+		const provider = createProvider({
+			context: { secrets: { get: vi.fn(async (key: string) => secretStorage.get(key)) } },
+			contextProxy: { getValue, setValue: vi.fn().mockResolvedValue(undefined), storeSecret },
+		})
+
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: url,
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+				codeIndexQdrantApiKey: "new-key",
+			},
+		})
+		expect(storeSecret).toHaveBeenCalledWith("codeIndexQdrantApiKey", undefined)
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: true }),
+		})
+
+		getValue.mockReturnValue({ codebaseIndexQdrantUrl: "https://other.example" })
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: false }),
+		})
+	})
 	it("does not update auto-enable defaults without a workspace scope", async () => {
 		const provider = createProvider()
 		await webviewMessageHandler(provider, { type: "setAutoEnableDefault", bool: true })

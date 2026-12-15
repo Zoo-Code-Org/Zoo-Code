@@ -187,7 +187,8 @@ describe("auto-imported command lists survive a later save", () => {
 		})
 		const inspect = vi.fn((key: string) => ({
 			key,
-			globalValue: settingsFile[key as keyof CommandLists],
+			globalValue:
+				key === "autoImportSettingsPath" ? "/mock/auto-import.json" : settingsFile[key as keyof CommandLists],
 		}))
 		config.update = update
 		// The double answers for every key with the stored list. The real member's
