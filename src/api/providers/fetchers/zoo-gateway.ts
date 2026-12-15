@@ -14,6 +14,22 @@ import {
 // Bound model discovery so a network stall can't hang provider initialization paths.
 const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
+// Zoo sessions are issued by the configured sign-in server. A profile may
+// select a path on that server but cannot redirect its credentials to another origin.
+export function resolveZooGatewayBaseUrl(profileUrl?: string): string {
+	const authBaseUrl = getZooCodeBaseUrl()
+	if (profileUrl && URL.canParse(profileUrl) && URL.canParse(authBaseUrl)) {
+		const endpoint = new URL(profileUrl)
+		if (
+			(endpoint.protocol === "https:" || endpoint.protocol === "http:") &&
+			endpoint.origin === new URL(authBaseUrl).origin
+		) {
+			return endpoint.href
+		}
+	}
+	return `${authBaseUrl}/api/gateway/v1`
+}
+
 /**
  * getZooGatewayModels
  *
@@ -22,7 +38,7 @@ const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
 export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<Record<string, ModelInfo>> {
 	const models: Record<string, ModelInfo> = {}
-	const baseURL = options?.zooGatewayBaseUrl ?? `${getZooCodeBaseUrl()}/api/gateway/v1`
+	const baseURL = resolveZooGatewayBaseUrl(options?.zooGatewayBaseUrl)
 
 	const sessionToken = resolveZooGatewaySessionToken(options?.zooSessionToken)
 	if (!sessionToken) {
@@ -37,6 +53,7 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 		const response = await axios.get(`${baseURL}/models`, {
 			headers,
 			timeout: MODEL_DISCOVERY_TIMEOUT_MS,
+			sensitiveHeaders: ["Authorization"],
 		})
 		const result = vercelAiGatewayModelsResponseSchema.safeParse(response.data)
 

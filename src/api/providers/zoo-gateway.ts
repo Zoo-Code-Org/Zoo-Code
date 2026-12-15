@@ -29,7 +29,7 @@ import type {
 } from "../index"
 import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
-import { getZooGatewayModels } from "./fetchers/zoo-gateway"
+import { getZooGatewayModels, resolveZooGatewayBaseUrl } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
@@ -164,7 +164,7 @@ const ZOO_GATEWAY_AUTH_ERROR = "Zoo Gateway requires authentication. Please sign
 
 export class ZooGatewayHandler extends RouterProvider implements SingleCompletionHandler {
 	constructor(options: ApiHandlerOptions) {
-		const baseURL = options.zooGatewayBaseUrl ?? `${getZooCodeBaseUrl()}/api/gateway/v1`
+		const baseURL = resolveZooGatewayBaseUrl(options.zooGatewayBaseUrl)
 
 		const sessionToken = resolveZooGatewaySessionToken(options.zooSessionToken)
 

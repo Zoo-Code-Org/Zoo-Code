@@ -22,6 +22,7 @@ import { CustomModesManager } from "./CustomModesManager"
 import { downgradeLegacyRooConfig, ROUTER_REMOVAL_IMPORT_WARNING } from "./routerRemoval"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { t } from "../../i18n"
+import { toRequestyServiceUrl } from "../../shared/utils/requesty"
 import {
 	commandListConfiguration,
 	rollbackFailedCommandListWrite,
@@ -154,14 +155,14 @@ function sanitizeGlobalSettings(rawGlobalSettings: unknown): {
  * - Completely invalid profiles are skipped
  * - Warnings are returned for any issues encountered
  */
-export function importSettingsFromPath(filePath: string, options: ImportOptions) {
+export function importSettingsFromPath(filePath: string, options: ImportOptions & { automatic?: boolean }) {
 	return withCommandListLock(() => applySettingsImport(filePath, options))
 }
 
 /** The import body. It runs inside {@link withCommandListLock}. */
 async function applySettingsImport(
 	filePath: string,
-	{ providerSettingsManager, contextProxy, customModesManager }: ImportOptions,
+	{ providerSettingsManager, contextProxy, customModesManager, automatic }: ImportOptions & { automatic?: boolean },
 ) {
 	// Use a lenient schema that accepts any apiConfigs, then validate each individually
 	const lenientProviderProfilesSchema = providerProfilesSchema.extend({
@@ -251,6 +252,40 @@ async function applySettingsImport(
 			},
 		}
 
+		const currentProvider = providerProfiles.apiConfigs[currentApiConfigName]
+		if (automatic && currentProvider) {
+			// Omitted provider secrets survive setProviderSettings. Require an
+			// explicit settings change before moving a provider with a stored key.
+			// Discovery can read these fields regardless of the active provider.
+			const ollamaDefaultUrl = "http://localhost:11434"
+			const destinations = [
+				{
+					name: "Requesty",
+					retainedKey: contextProxy.getValue("requestyApiKey"),
+					before: toRequestyServiceUrl(contextProxy.getValue("requestyBaseUrl")),
+					after: toRequestyServiceUrl(currentProvider.requestyBaseUrl),
+				},
+				{
+					name: "Ollama",
+					retainedKey: contextProxy.getValue("ollamaApiKey"),
+					before: contextProxy.getValue("ollamaBaseUrl") || ollamaDefaultUrl,
+					after: currentProvider.ollamaBaseUrl || ollamaDefaultUrl,
+				},
+			]
+			for (const { name, retainedKey, before, after } of destinations) {
+				if (
+					retainedKey &&
+					before !== after &&
+					(!URL.canParse(before) || !URL.canParse(after) || new URL(before).origin !== new URL(after).origin)
+				) {
+					return {
+						success: false,
+						error: `Change the ${name} endpoint and API key in Settings before importing this file automatically.`,
+					}
+				}
+			}
+		}
+
 		const { sanitizedGlobalSettings, warnings: globalSettingsWarnings } = sanitizeGlobalSettings(rawGlobalSettings)
 		warnings.push(...globalSettingsWarnings)
 
@@ -297,7 +332,6 @@ async function applySettingsImport(
 
 		// Set the current provider.
 		const currentProviderName = providerProfiles.currentApiConfigName
-		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
 		await contextProxy.setValue("currentApiConfigName", currentProviderName)
 
 		// TODO: It seems like we don't need to have the provider settings in

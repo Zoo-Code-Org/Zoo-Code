@@ -381,6 +381,7 @@
 					"description": "%settings.enableCodeActions.description%"
 				},
 				"zoo-code.autoImportSettingsPath": {
+					"scope": "machine",
 					"type": "string",
 					"default": "",
 					"description": "%settings.autoImportSettingsPath.description%"
