@@ -16,6 +16,14 @@ const { mockReadFileHandle, mockSearchFilesHandle, mockWriteToFileHandle, mockRu
 }))
 
 vi.mock("../../task/Task")
+vi.mock("../../../integrations/editor/DiffViewProvider", () => ({
+	DiffViewProvider: class {
+		constructor(
+			public cwd: string,
+			public task: unknown,
+		) {}
+	},
+}))
 vi.mock("../../tools/validateToolUse", () => ({
 	validateToolUse: vi.fn(),
 	isValidToolName: vi.fn(() => true),
@@ -55,6 +63,8 @@ const snapshot: RequestPolicySnapshot = { disabledTools: [], customModes: [] }
 type MockTaskShape = {
 	taskId: string
 	instanceId: string
+	cwd?: string
+	globalStoragePath?: string
 	abort: boolean
 	dispatchState: DispatchState
 	pendingWork: null
@@ -67,10 +77,12 @@ type MockTaskShape = {
 	didCompleteReadingStream: boolean
 	didRejectTool: boolean
 	didAlreadyUseTool: boolean
+	didToolFailInCurrentTurn?: boolean
 	userMessageContentReady: boolean
 	activeToolContexts: Map<string, unknown>
 	consecutiveMistakeCount: number
 	clineMessages: unknown[]
+	providerRef?: { deref: () => { getState: () => Promise<Record<string, unknown>> } | undefined }
 	getTaskMode: () => Promise<string>
 	api: { getModel: () => { id: string; info: Record<string, unknown> } }
 	recordToolUsage: ReturnType<typeof vi.fn>
@@ -248,5 +260,137 @@ describe("presentAssistantMessage parallel read-only batching", () => {
 
 		expect(mockTask.checkpointSave).toHaveBeenCalledTimes(1)
 		expect(mockTask.currentStreamingDidCheckpoint).toBe(true)
+	})
+
+	it("runs disjoint parallel writes concurrently with isolated DiffViewProviders and a single pre-batch checkpoint", async () => {
+		let releaseFirst!: () => void
+		const firstWritePending = new Promise<void>((resolve) => {
+			releaseFirst = resolve
+		})
+		const events: string[] = []
+		const seenProviders: unknown[] = []
+		let secondStartedBeforeFirstFinished = false
+
+		mockTask.cwd = "/repo"
+		mockTask.providerRef = {
+			deref: () => ({
+				getState: vi.fn().mockResolvedValue({
+					autoApprovalEnabled: true,
+					alwaysAllowWrite: true,
+				}),
+			}),
+		}
+
+		mockTask.checkpointSave.mockImplementation(async () => {
+			events.push("checkpoint")
+		})
+
+		mockWriteToFileHandle.mockImplementation(
+			async (slotTask, block: ToolUse<"write_to_file">, callbacks: ToolCallbacks) => {
+				seenProviders.push((slotTask as { diffViewProvider?: unknown }).diffViewProvider)
+				const filePath = block.nativeArgs?.path
+				events.push(`start:${filePath}`)
+				if (filePath === "a.ts") {
+					await firstWritePending
+				} else {
+					secondStartedBeforeFirstFinished = events.includes("start:a.ts") && !events.includes("end:a.ts")
+				}
+				events.push(`end:${filePath}`)
+				callbacks.pushToolResult(`wrote ${filePath}`)
+			},
+		)
+
+		mockTask.assistantMessageContent = [
+			{
+				type: "tool_use",
+				id: "call_w1",
+				name: "write_to_file",
+				params: { path: "a.ts", content: "1" },
+				nativeArgs: { path: "a.ts", content: "1" },
+				partial: false,
+			},
+			{
+				type: "tool_use",
+				id: "call_w2",
+				name: "write_to_file",
+				params: { path: "b.ts", content: "2" },
+				nativeArgs: { path: "b.ts", content: "2" },
+				partial: false,
+			},
+		]
+
+		const runPromise = presentAssistantMessage(mockTask as unknown as Task, snapshot)
+		await vi.waitFor(() => expect(events).toContain("end:b.ts"))
+		releaseFirst()
+		await runPromise
+
+		expect(secondStartedBeforeFirstFinished).toBe(true)
+		expect(mockTask.checkpointSave).toHaveBeenCalledTimes(1)
+		expect(events[0]).toBe("checkpoint")
+		expect(seenProviders).toHaveLength(2)
+		expect(seenProviders[0]).toBeDefined()
+		expect(seenProviders[1]).toBeDefined()
+		expect(seenProviders[0]).not.toBe(seenProviders[1])
+		expect(mockTask.userMessageContent).toEqual([
+			{ type: "tool_result", tool_use_id: "call_w1", content: "wrote a.ts" },
+			{ type: "tool_result", tool_use_id: "call_w2", content: "wrote b.ts" },
+		])
+	})
+
+	it("serializes writes targeting the same file path", async () => {
+		let releaseFirst!: () => void
+		const firstWritePending = new Promise<void>((resolve) => {
+			releaseFirst = resolve
+		})
+		const events: string[] = []
+
+		mockTask.cwd = "/repo"
+		mockTask.providerRef = {
+			deref: () => ({
+				getState: vi.fn().mockResolvedValue({
+					autoApprovalEnabled: true,
+					alwaysAllowWrite: true,
+				}),
+			}),
+		}
+
+		let callCount = 0
+		mockWriteToFileHandle.mockImplementation(
+			async (_slotTask, block: ToolUse<"write_to_file">, callbacks: ToolCallbacks) => {
+				const idx = ++callCount
+				events.push(`start:${idx}:${block.nativeArgs?.path}`)
+				if (idx === 1) {
+					await firstWritePending
+				}
+				events.push(`end:${idx}:${block.nativeArgs?.path}`)
+				callbacks.pushToolResult(`wrote ${idx}`)
+			},
+		)
+
+		mockTask.assistantMessageContent = [
+			{
+				type: "tool_use",
+				id: "call_same1",
+				name: "write_to_file",
+				params: { path: "same.ts", content: "1" },
+				nativeArgs: { path: "same.ts", content: "1" },
+				partial: false,
+			},
+			{
+				type: "tool_use",
+				id: "call_same2",
+				name: "write_to_file",
+				params: { path: "same.ts", content: "2" },
+				nativeArgs: { path: "same.ts", content: "2" },
+				partial: false,
+			},
+		]
+
+		const runPromise = presentAssistantMessage(mockTask as unknown as Task, snapshot)
+		await vi.waitFor(() => expect(events).toEqual(["start:1:same.ts"]))
+		releaseFirst()
+		await runPromise
+
+		expect(events).toEqual(["start:1:same.ts", "end:1:same.ts", "start:2:same.ts", "end:2:same.ts"])
 	})
 })

@@ -1,3 +1,4 @@
+import * as path from "path"
 import { getMcpToolCatalog, resolveMcpToolFromCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { markToolRejected } from "../task/toolExecutionContext"
 import { DispatchState, transitionDispatch } from "../task/dispatchState"
@@ -19,6 +20,7 @@ import { buildAutoDenyReason } from "../auto-approval"
 
 import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
+import { DiffViewProvider } from "../../integrations/editor/DiffViewProvider"
 
 import { listFilesTool } from "../tools/ListFilesTool"
 import { readFileTool } from "../tools/ReadFileTool"
@@ -56,6 +58,7 @@ import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
 import { mcpLoadTool } from "../tools/McpLoadTool"
+import { loadToolsTool } from "../tools/LoadToolsTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
 import { browserActionTool } from "../tools/BrowserActionTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
@@ -80,7 +83,7 @@ export function toTelemetryToolName(
 		return "custom_tool"
 	}
 
-	if (toolName === "mcp_load") {
+	if (toolName === "mcp_load" || toolName === "load_tools") {
 		return toolName
 	}
 
@@ -123,6 +126,8 @@ const PARALLEL_READ_ONLY_TOOLS = new Set<string>([
 	"web_search",
 ])
 
+const PARALLEL_WRITE_TOOLS = new Set<string>(["write_to_file", "apply_diff", "edit", "search_and_replace", "edit_file"])
+
 async function ensureCheckpointForBlock(task: Task, partial: boolean | undefined): Promise<void> {
 	if (partial) {
 		void prewarmCheckpoint(task)
@@ -145,6 +150,85 @@ function isParallelReadOnlyBlock(cline: Task, block: AssistantMessageContent | u
 		Boolean(block.nativeArgs) &&
 		PARALLEL_READ_ONLY_TOOLS.has(String(block.name))
 	)
+}
+
+function getWriteTargetKey(cline: Task, block: AssistantMessageContent | undefined): string | undefined {
+	if (
+		cline.didRejectTool ||
+		cline.didAlreadyUseTool ||
+		block?.type !== "tool_use" ||
+		block.partial ||
+		!block.id ||
+		!block.nativeArgs ||
+		!PARALLEL_WRITE_TOOLS.has(String(block.name))
+	) {
+		return undefined
+	}
+	const args = block.nativeArgs as Record<string, unknown>
+	const params = (block.params ?? {}) as Record<string, unknown>
+	const rawPath =
+		block.name === "write_to_file" || block.name === "apply_diff"
+			? (args.path ?? params.path)
+			: (args.file_path ?? params.file_path)
+	if (typeof rawPath !== "string" || !rawPath.trim()) {
+		return undefined
+	}
+	const resolved = path.resolve(cline.cwd || ".", rawPath.trim())
+	return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
+}
+
+function createWriteSlotTask(cline: Task, forceDirectSave: boolean): Task {
+	const slotDiffViewProvider = new DiffViewProvider(cline.cwd || ".", cline)
+	const wrappedProviderRef =
+		forceDirectSave && cline.providerRef
+			? ({
+					deref: () => {
+						const provider = cline.providerRef.deref()
+						if (!provider) {
+							return undefined
+						}
+						return new Proxy(provider, {
+							get(target, prop) {
+								if (prop === "getState") {
+									return async () => {
+										const state = await target.getState()
+										return state
+											? {
+													...state,
+													experiments: {
+														...state.experiments,
+														preventFocusDisruption: true,
+													},
+												}
+											: state
+									}
+								}
+								const value = Reflect.get(target, prop, target)
+								return typeof value === "function" ? value.bind(target) : value
+							},
+						})
+					},
+				} as WeakRef<NonNullable<ReturnType<Task["providerRef"]["deref"]>>>)
+			: cline.providerRef
+
+	return new Proxy(cline, {
+		get(target, prop) {
+			if (prop === "diffViewProvider") {
+				return slotDiffViewProvider
+			}
+			if (prop === "providerRef") {
+				return wrappedProviderRef
+			}
+			const value = Reflect.get(target, prop, target)
+			return typeof value === "function" ? value.bind(target) : value
+		},
+		set(target, prop, value) {
+			if (prop === "diffViewProvider" || prop === "providerRef") {
+				return true
+			}
+			return Reflect.set(target, prop, value)
+		},
+	})
 }
 
 async function executeReadOnlyToolBlock(
@@ -193,11 +277,50 @@ async function executeReadOnlyToolBlock(
 	}
 }
 
-async function tryPresentParallelReadOnlyBatch(
+async function executeWriteToolBlock(
+	slotTask: Task,
+	block: ToolUse,
+	callbacks: {
+		askApproval: (
+			type: ClineAsk,
+			partialMessage?: string,
+			progressStatus?: ToolProgressStatus,
+			isProtected?: boolean,
+			autoApprovalContext?: AutoApprovalContext,
+		) => Promise<boolean>
+		handleError: (action: string, error: Error) => Promise<void>
+		pushToolResult: (content: ToolResponse) => void
+		toolCallId: string
+	},
+): Promise<boolean> {
+	switch (block.name) {
+		case "write_to_file":
+			await writeToFileTool.handle(slotTask, block as ToolUse<"write_to_file">, callbacks)
+			return true
+		case "apply_diff":
+			await applyDiffToolClass.handle(slotTask, block as ToolUse<"apply_diff">, callbacks)
+			return true
+		case "edit":
+		case "search_and_replace":
+			await editTool.handle(slotTask, block as ToolUse<"edit">, callbacks)
+			return true
+		case "search_replace":
+			await searchReplaceTool.handle(slotTask, block as ToolUse<"search_replace">, callbacks)
+			return true
+		case "edit_file":
+			await editFileTool.handle(slotTask, block as ToolUse<"edit_file">, callbacks)
+			return true
+		default:
+			return false
+	}
+}
+
+async function tryPresentParallelBatch(
 	cline: Task,
 	policySnapshot: RequestPolicySnapshot,
 	startIndex: number,
 ): Promise<boolean> {
+	let batchMode: "read_only" | "write" = "read_only"
 	let batchEnd = startIndex
 	while (
 		batchEnd < cline.assistantMessageContent.length &&
@@ -206,12 +329,37 @@ async function tryPresentParallelReadOnlyBatch(
 		batchEnd++
 	}
 
-	const batchSize = batchEnd - startIndex
-	if (batchSize < 2) {
-		return false
+	let forceDirectSave = false
+	if (batchEnd - startIndex < 2) {
+		const seenWritePaths = new Set<string>()
+		batchEnd = startIndex
+		while (batchEnd < cline.assistantMessageContent.length) {
+			const targetKey = getWriteTargetKey(cline, cline.assistantMessageContent[batchEnd])
+			if (!targetKey || seenWritePaths.has(targetKey)) {
+				break
+			}
+			seenWritePaths.add(targetKey)
+			batchEnd++
+		}
+		if (batchEnd - startIndex < 2) {
+			return false
+		}
+		const state = await cline.providerRef?.deref()?.getState()
+		const preventFocusDisruption = policySnapshot.experiments?.preventFocusDisruption === true
+		const autoWriteEnabled = state?.autoApprovalEnabled === true && state?.alwaysAllowWrite === true
+		if (!preventFocusDisruption && !autoWriteEnabled) {
+			return false
+		}
+		forceDirectSave = !preventFocusDisruption
+		batchMode = "write"
 	}
 
+	const batchSize = batchEnd - startIndex
 	const batch = cline.assistantMessageContent.slice(startIndex, batchEnd).map((item) => ({ ...(item as ToolUse) }))
+
+	if (batchMode === "write") {
+		await checkpointSaveAndMark(cline)
+	}
 
 	type SlotOutcome = {
 		toolUseId: string
@@ -427,17 +575,33 @@ async function tryPresentParallelReadOnlyBatch(
 			continue
 		}
 
-		workerPromises.push(
-			executeReadOnlyToolBlock(cline, slotBlock, {
-				askApproval: slotAskApproval,
-				handleError: slotHandleError,
-				pushToolResult: slotPushToolResult,
-				toolCallId,
-			}).then(() => {}),
-		)
+		const slotCallbacks = {
+			askApproval: slotAskApproval,
+			handleError: slotHandleError,
+			pushToolResult: slotPushToolResult,
+			toolCallId,
+		}
+		if (batchMode === "write") {
+			const slotTask = createWriteSlotTask(cline, forceDirectSave)
+			workerPromises.push(executeWriteToolBlock(slotTask, slotBlock, slotCallbacks).then(() => {}))
+		} else {
+			workerPromises.push(executeReadOnlyToolBlock(cline, slotBlock, slotCallbacks).then(() => {}))
+		}
 	}
 
 	await Promise.all(workerPromises)
+
+	if (batchMode === "write" && !cline.didRejectTool && outcomes.some((o) => o && !o.isError)) {
+		const hookProvider = cline.providerRef?.deref()
+		void hookProvider?.getState().then((hookState) =>
+			runLifecycleHooks({
+				event: "afterFileEdit",
+				cwd: cline.cwd,
+				globalStoragePath: cline.globalStoragePath,
+				state: hookState,
+			}),
+		)
+	}
 
 	for (const outcome of outcomes) {
 		if (!outcome) {
@@ -522,7 +686,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 		return
 	}
 
-	if (await tryPresentParallelReadOnlyBatch(cline, policySnapshot, cline.currentStreamingContentIndex)) {
+	if (await tryPresentParallelBatch(cline, policySnapshot, cline.currentStreamingContentIndex)) {
 		return
 	}
 
@@ -910,6 +1074,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return `[${block.name} for '${block.params.server_name}']`
 					case "mcp_load":
 						return `[${block.name} for '${block.params.query}']`
+					case "load_tools":
+						return `[${block.name}]`
 					case "ask_followup_question":
 						return `[${block.name} for '${block.params.question}']`
 					case "attempt_completion":
@@ -1459,6 +1625,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "mcp_load":
 					await mcpLoadTool.handle(cline, block as ToolUse<"mcp_load">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
+				case "load_tools":
+					await loadToolsTool.handle(cline, block as ToolUse<"load_tools">, {
 						askApproval,
 						handleError,
 						pushToolResult,

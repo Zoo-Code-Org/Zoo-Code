@@ -1231,6 +1231,17 @@ export class DiffViewProvider {
 		this.relPath = relPath
 		this.newContent = content
 
+		if (this.editType !== undefined) {
+			PendingChangesManager.getInstance().recordChange({
+				absolutePath,
+				relPath,
+				baselineContent: this.originalContent ?? "",
+				currentContent: content,
+				isNewFile: this.editType === "create",
+				taskId: this.taskRef.deref()?.taskId,
+			})
+		}
+
 		return {
 			newProblemsMessage,
 			userEdits: undefined,
