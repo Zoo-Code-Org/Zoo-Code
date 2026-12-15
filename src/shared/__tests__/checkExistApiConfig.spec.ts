@@ -162,4 +162,123 @@ describe("checkExistKey", () => {
 		}
 		expect(checkExistKey(config, true)).toBe(false)
 	})
+
+	it("should return true for a xiaomi mimo profile with its API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+			mimoApiKey: "mimo-ext-test-key",
+		}
+		expect(checkExistKey(config)).toBe(true)
+	})
+
+	it("should return false for a xiaomi mimo profile without its API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return false for a xiaomi mimo profile with an undefined API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.mimo,
+			mimoApiKey: undefined,
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return true for an openai-compatible profile with a base URL and model but no API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "http://localhost:11434/v1",
+			openAiModelId: "llama3.1",
+		}
+		expect(checkExistKey(config)).toBe(true)
+	})
+
+	it("should return true for an openai-compatible profile with an empty API key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "http://localhost:11434/v1",
+			openAiApiKey: "",
+			openAiModelId: "llama3.1",
+		}
+		expect(checkExistKey(config)).toBe(true)
+	})
+
+	it("should return false for an openai-compatible profile with a whitespace-only API key and no base URL or model", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiApiKey: "   ",
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return false for an openai-compatible profile with neither key nor base URL nor model", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return false for an openai-compatible profile with a base URL but no model and no key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "http://localhost:11434/v1",
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	it("should return false for a blank openai base URL with no key and no model", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "",
+			openAiApiKey: "",
+			openAiModelId: "",
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
+	// Property sweep over every provider whose settings UI binds a dedicated
+	// API key field: the gate must count a profile with only that key as
+	// configured, and the key must be a secret-state key. Mirrors the
+	// ProviderSecretGate.tla invariants ConfiguredKeyPassesGate and
+	// BoundKeyIsSecret (docs/architecture/tla/ProviderSecretGate.tla).
+	const keyBoundProviders: [ProviderSettings["apiProvider"], keyof ProviderSettings][] = [
+		[providerIdentifiers.anthropic, "apiKey"],
+		[providerIdentifiers.openrouter, "openRouterApiKey"],
+		[providerIdentifiers.openai, "openAiApiKey"],
+		[providerIdentifiers.requesty, "requestyApiKey"],
+		[providerIdentifiers.unbound, "unboundApiKey"],
+		[providerIdentifiers.litellm, "litellmApiKey"],
+		[providerIdentifiers.gemini, "geminiApiKey"],
+		[providerIdentifiers.openaiNative, "openAiNativeApiKey"],
+		[providerIdentifiers.mistral, "mistralApiKey"],
+		[providerIdentifiers.deepseek, "deepSeekApiKey"],
+		[providerIdentifiers.moonshot, "moonshotApiKey"],
+		[providerIdentifiers.xai, "xaiApiKey"],
+		[providerIdentifiers.sambanova, "sambaNovaApiKey"],
+		[providerIdentifiers.zai, "zaiApiKey"],
+		[providerIdentifiers.fireworks, "fireworksApiKey"],
+		[providerIdentifiers.friendli, "friendliApiKey"],
+		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayApiKey"],
+		[providerIdentifiers.opencodeGo, "opencodeGoApiKey"],
+		[providerIdentifiers.kenari, "kenariApiKey"],
+		[providerIdentifiers.nanogpt, "nanoGptApiKey"],
+		[providerIdentifiers.baseten, "basetenApiKey"],
+		[providerIdentifiers.minimax, "minimaxApiKey"],
+		[providerIdentifiers.kimiCode, "kimiCodeApiKey"],
+		[providerIdentifiers.mimo, "mimoApiKey"],
+	]
+
+	it.each(keyBoundProviders)(
+		"counts a %s profile with only its bound key %s as configured",
+		(identifier, fieldName) => {
+			const config: ProviderSettings = { apiProvider: identifier }
+			// The table names the bound field, so the key is assigned without a cast.
+			Object.assign(config, { [fieldName]: "test-key" })
+
+			expect(checkExistKey(config)).toBe(true)
+			expect(isSecretStateKey(fieldName)).toBe(true)
+		},
+	)
 })

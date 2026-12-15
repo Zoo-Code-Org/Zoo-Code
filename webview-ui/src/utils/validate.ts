@@ -143,7 +143,8 @@ function validateModelsAndKeysProvided(
 			}
 			break
 		case providerIdentifiers.openai:
-			if (!apiConfiguration.openAiBaseUrl || !apiConfiguration.openAiApiKey || !apiConfiguration.openAiModelId) {
+			// An OpenAI-compatible endpoint may need no key, or the user may auth with custom headers.
+			if (!apiConfiguration.openAiBaseUrl?.trim() || !apiConfiguration.openAiModelId?.trim()) {
 				return t("settings:validation.openAi")
 			}
 			break
