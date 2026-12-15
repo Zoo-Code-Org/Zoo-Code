@@ -30,12 +30,15 @@ type RooCodeSettingsKey = keyof RooCodeSettings
 
 const PASS_THROUGH_STATE_KEYS = ["taskHistory"]
 
+// Preserve the profile replacement behavior these keys had when stored in global state.
+const PROFILE_SCOPED_SECRET_KEYS = ["vertexJsonCredentials", "poeApiKey", "zooSessionToken"] as const
+
 /**
  * Keys that older releases stored in plaintext global state and now store as
  * secrets. `initialize` moves a legacy value into secret storage, and
  * `resetAllState` clears any leftover plaintext copy.
  */
-const LEGACY_PLAINTEXT_SECRET_KEYS = ["mimoApiKey"] as const
+const LEGACY_PLAINTEXT_SECRET_KEYS = ["mimoApiKey", ...PROFILE_SCOPED_SECRET_KEYS] as const
 
 /** `ContextProxy.setValues` could not store every key: which ones it stored, which it did not, and the first failure. */
 export class SettingsWriteError extends Error {
@@ -183,11 +186,11 @@ export class ContextProxy {
 			try {
 				const plaintextValue = this.originalContext.globalState.get<string>(key)
 
-				if (!plaintextValue) {
+				if (typeof plaintextValue !== "string") {
 					continue
 				}
 
-				if (!this.secretCache[key]) {
+				if (this.secretCache[key] === undefined) {
 					await this.originalContext.secrets.store(key, plaintextValue)
 					this.secretCache[key] = plaintextValue
 				}
@@ -695,6 +698,12 @@ export class ContextProxy {
 			...PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
 				.filter((key) => !!this.stateCache[key])
 				.reduce((acc, key) => ({ ...acc, [key]: undefined }), {} as ProviderSettings),
+			...Object.fromEntries(
+				PROFILE_SCOPED_SECRET_KEYS.filter((key) => this.secretCache[key] !== undefined).map((key) => [
+					key,
+					undefined,
+				]),
+			),
 			...values,
 		})
 	}

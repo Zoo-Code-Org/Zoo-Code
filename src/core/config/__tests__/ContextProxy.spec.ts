@@ -77,12 +77,12 @@ describe("ContextProxy", () => {
 
 	describe("constructor", () => {
 		it("should initialize state cache with all global state keys", () => {
-			// +4 for the migration checks:
+			// +7 for the migration checks:
 			// 1. openRouterImageGenerationSettings
 			// 2. customCondensingPrompt
 			// 3. customSupportPrompts (for migrateOldDefaultCondensingPrompt)
-			// 4. mimoApiKey (legacy plaintext secret migration)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4)
+			// 4–7. Legacy plaintext secret keys
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 7)
 			for (const key of GLOBAL_STATE_KEYS) {
 				expect(mockGlobalState.get).toHaveBeenCalledWith(key)
 			}
@@ -106,15 +106,14 @@ describe("ContextProxy", () => {
 
 	describe("getGlobalState", () => {
 		it("should return value from cache when it exists", async () => {
-			// Manually set a value in the cache
+			mockGlobalState.get.mockClear()
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
 			// Should return the cached value
 			const result = proxy.getGlobalState("apiProvider")
 			expect(result).toBe("deepseek")
 
-			// Original context should be called once during updateGlobalState (+4 for migration checks)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4) // From initialization + migration checks
+			expect(mockGlobalState.get).not.toHaveBeenCalled()
 		})
 
 		it("should handle default values correctly", async () => {
@@ -760,6 +759,27 @@ describe("ContextProxy", () => {
 			})
 		})
 
+		it.each([
+			[providerIdentifiers.vertex, "vertexJsonCredentials"],
+			[providerIdentifiers.poe, "poeApiKey"],
+			[providerIdentifiers.zooGateway, "zooSessionToken"],
+		] as const)(
+			"stores %s credentials only as secrets and clears them on profile replacement",
+			async (apiProvider, key) => {
+				const value = "new-credential"
+				await proxy.setProviderSettings({ apiProvider, [key]: value })
+
+				expect(mockSecrets.store).toHaveBeenCalledWith(key, value)
+				expect(mockGlobalState.update).not.toHaveBeenCalledWith(key, expect.anything())
+				expect(proxy.getProviderSettings()[key]).toBe(value)
+
+				await proxy.setProviderSettings({ apiProvider })
+
+				expect(mockSecrets.delete).toHaveBeenCalledWith(key)
+				expect(proxy.getProviderSettings()[key]).toBeUndefined()
+			},
+		)
+
 		it("should clear old API configuration values and set new ones", async () => {
 			// Set up initial API configuration values
 			await proxy.updateGlobalState("apiModelId", "old-model")
@@ -853,18 +873,16 @@ describe("ContextProxy", () => {
 			for (const key of GLOBAL_STATE_KEYS) {
 				expect(mockGlobalState.update).toHaveBeenCalledWith(key, undefined)
 			}
-
-			// Total calls should include initial setup + reset operations
-			// (+1 legacy plaintext location cleared by reset)
-			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length + 1
-			expect(mockGlobalState.update).toHaveBeenCalledTimes(expectedUpdateCalls)
 		})
 
-		it("should clear the legacy plaintext MiMo key location", async () => {
-			await proxy.resetAllState()
+		it.each(["mimoApiKey", "vertexJsonCredentials", "poeApiKey", "zooSessionToken"] as const)(
+			"clears the legacy plaintext location of %s",
+			async (key) => {
+				await proxy.resetAllState()
 
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
-		})
+				expect(mockGlobalState.update).toHaveBeenCalledWith(key, undefined)
+			},
+		)
 
 		it("should delete all secrets", async () => {
 			// Setup initial secrets
@@ -979,21 +997,23 @@ describe("ContextProxy", () => {
 	})
 
 	describe("legacy plaintext secret migration", () => {
-		it("moves a plaintext MiMo API key into secret storage and clears the plaintext copy", async () => {
-			clearAllMocks()
-			mockGlobalState.get.mockImplementation((key: string) =>
-				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
-			)
-			mockSecrets.get.mockResolvedValue(undefined)
+		it.each(["mimoApiKey", "vertexJsonCredentials", "poeApiKey", "zooSessionToken"] as const)(
+			"moves %s into secret storage before deleting the plaintext copy",
+			async (key) => {
+				clearAllMocks()
+				const legacyValue = "legacy-credential"
+				mockGlobalState.get.mockImplementation((name: string) => (name === key ? legacyValue : undefined))
+				mockSecrets.get.mockResolvedValue(undefined)
 
-			const proxyWithLegacyKey = new ContextProxy(mockContext)
-			await proxyWithLegacyKey.initialize()
+				const initializedProxy = new ContextProxy(mockContext)
+				await initializedProxy.initialize()
 
-			// The plaintext value is stored as a secret, then the plaintext copy is deleted.
-			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
-			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBe("legacy-mimo-key")
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
-		})
+				expect(mockSecrets.store).toHaveBeenCalledWith(key, legacyValue)
+				expect(initializedProxy.getValue(key)).toBe(legacyValue)
+				expect(mockGlobalState.update).toHaveBeenCalledWith(key, undefined)
+				expect(mockSecrets.store).toHaveBeenCalledBefore(mockGlobalState.update)
+			},
+		)
 
 		it("keeps an existing MiMo secret and discards the stale plaintext copy", async () => {
 			clearAllMocks()

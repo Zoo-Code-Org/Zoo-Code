@@ -10,6 +10,14 @@ import {
 import { checkExistKey } from "../checkExistApiConfig"
 
 describe("checkExistKey", () => {
+	it("does not count Zoo Gateway tokens for other providers", () => {
+		expect(checkExistKey({ apiProvider: providerIdentifiers.anthropic, zooSessionToken: "token" })).toBe(false)
+	})
+
+	it("requires a Vertex project even when JSON credentials are supplied", () => {
+		expect(checkExistKey({ apiProvider: providerIdentifiers.vertex, vertexJsonCredentials: "{}" })).toBe(false)
+	})
+
 	it("should return false for undefined config", () => {
 		expect(checkExistKey(undefined)).toBe(false)
 	})
@@ -221,6 +229,7 @@ describe("checkExistKey", () => {
 		[providerIdentifiers.minimax, "minimaxApiKey"],
 		[providerIdentifiers.kimiCode, "kimiCodeApiKey"],
 		[providerIdentifiers.mimo, "mimoApiKey"],
+		[providerIdentifiers.poe, "poeApiKey"],
 	]
 
 	it.each(keyBoundProviders)(

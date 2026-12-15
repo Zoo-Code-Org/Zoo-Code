@@ -1,6 +1,5 @@
 import * as fs from "fs"
-import * as path from "path"
-import { ensureDirectoryExists } from "../utils/paths.js"
+import { writePrivateJson } from "./writePrivateJson.js"
 import type { Memento } from "../types.js"
 
 /**
@@ -53,20 +52,6 @@ export class FileMemento implements Memento {
 	}
 
 	/**
-	 * Save data to the JSON file
-	 */
-	private saveToFile(): void {
-		try {
-			// Ensure directory exists
-			const dir = path.dirname(this.filePath)
-			ensureDirectoryExists(dir)
-			fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2))
-		} catch (error) {
-			console.warn(`Failed to save state to ${this.filePath}:`, error)
-		}
-	}
-
-	/**
 	 * Get a value from storage
 	 *
 	 * @param key - The key to retrieve
@@ -88,12 +73,14 @@ export class FileMemento implements Memento {
 	 * @returns A promise that resolves when the update is complete
 	 */
 	async update(key: string, value: unknown): Promise<void> {
+		const data = { ...this.data }
 		if (value === undefined) {
-			delete this.data[key]
+			delete data[key]
 		} else {
-			this.data[key] = value
+			data[key] = value
 		}
-		this.saveToFile()
+		writePrivateJson(this.filePath, data)
+		this.data = data
 	}
 
 	/**
@@ -109,7 +96,7 @@ export class FileMemento implements Memento {
 	 * Clear all data from storage
 	 */
 	clear(): void {
+		writePrivateJson(this.filePath, {})
 		this.data = {}
-		this.saveToFile()
 	}
 }
