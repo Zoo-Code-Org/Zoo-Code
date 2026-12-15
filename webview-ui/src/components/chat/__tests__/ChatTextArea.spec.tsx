@@ -116,24 +116,41 @@ describe("ChatTextArea", () => {
 		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
 		const actions = within(screen.getByTestId("composer-actions-menu")).getAllByRole("button")
 
-		expect(actions).toHaveLength(6)
+		expect(actions).toHaveLength(7)
 		expect(actions[0]).toHaveAccessibleName("chat:composerMenu.files")
 		expect(actions[1]).toHaveAccessibleName("chat:composerMenu.folder")
 		expect(actions[2]).toHaveAccessibleName("chat:composerMenu.mentions")
 		expect(actions[3]).toHaveAccessibleName("chat:composerMenu.actions")
-		expect(actions[4]).toHaveTextContent("chat:composerMenu.browser")
-		expect(actions[5]).toHaveAccessibleName("chat:indexingStatus.ready")
+		expect(actions[4]).toHaveTextContent("chat:enhancePrompt")
+		expect(actions[5]).toHaveTextContent("chat:composerMenu.browser")
+		expect(actions[6]).toHaveAccessibleName("chat:indexingStatus.ready")
 		expect(
 			within(screen.getByTestId("composer-actions-menu")).getByRole("link", {
 				name: "chat:zooCodeAuth.signIn",
 			}),
 		).toBeInTheDocument()
 
-		fireEvent.click(actions[4])
+		fireEvent.click(actions[5])
 		expect(setBrowserToolEnabled).toHaveBeenCalledWith(false)
 		expect(mockPostMessage).toHaveBeenCalledWith({
 			type: "updateSettings",
 			updatedSettings: { browserToolEnabled: false },
+		})
+	})
+
+	it("sends the typed text to enhancePrompt from the plus menu", () => {
+		render(<ChatTextArea {...defaultProps} inputValue="Help me refactor this" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+
+		fireEvent.click(
+			within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+				name: "chat:enhancePrompt",
+			}),
+		)
+
+		expect(mockPostMessage).toHaveBeenCalledWith({
+			type: "enhancePrompt",
+			text: "Help me refactor this",
 		})
 	})
 

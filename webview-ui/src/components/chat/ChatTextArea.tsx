@@ -17,6 +17,7 @@ import {
 	LogIn,
 	LogOut,
 	SquareArrowOutUpRight,
+	WandSparkles,
 } from "lucide-react"
 
 import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
@@ -329,6 +330,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		// Generated text routes through this setter so it is never marked as user text.
 		const setInputValueProgrammatic = setInputValueGenerated ?? setInputValue
+		const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false)
 
 		const programmaticInsertRef = useRef(false)
 
@@ -452,6 +454,17 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				vscode.postMessage(message)
 			}
 		}, [selectedType, searchQuery])
+
+		const handleEnhancePrompt = useCallback(() => {
+			setComposerMenuOpen(false)
+			const trimmedInput = normalizedInputValue.trim()
+			if (trimmedInput) {
+				setIsEnhancingPrompt(true)
+				vscode.postMessage({ type: "enhancePrompt" as const, text: trimmedInput })
+			} else {
+				setInputValueProgrammatic(t("chat:enhancePromptDescription"))
+			}
+		}, [normalizedInputValue, setInputValueProgrammatic, t])
 
 		const allModes = useMemo(() => getAllModes(customModes), [customModes])
 
@@ -1449,6 +1462,16 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								<button type="button" onClick={openActionsMenu} className={COMPOSER_MENU_BUTTON}>
 									<SquarePen className={COMPOSER_MENU_ICON} />
 									{t("chat:composerMenu.actions")}
+								</button>
+								<button
+									type="button"
+									onClick={handleEnhancePrompt}
+									disabled={isEnhancingPrompt}
+									className={cn(COMPOSER_MENU_BUTTON, isEnhancingPrompt && "cursor-wait opacity-60")}>
+									<WandSparkles
+										className={cn(COMPOSER_MENU_ICON, isEnhancingPrompt && "animate-spin")}
+									/>
+									{t("chat:enhancePrompt")}
 								</button>
 								<button
 									type="button"
