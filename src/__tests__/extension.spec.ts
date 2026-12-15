@@ -6,6 +6,9 @@ import type { WebviewMessage } from "@roo-code/types"
 import { makeCompositeDisposable, makeEventEmitter, makeExtensionContext } from "../test-utils/vscode"
 
 vi.mock("vscode", () => ({
+	EventEmitter: vi.fn(function () {
+		return makeEventEmitter()
+	}),
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
 	window: {
 		createOutputChannel: vi.fn().mockReturnValue({
@@ -20,6 +23,7 @@ vi.mock("vscode", () => ({
 	},
 	workspace: {
 		registerTextDocumentContentProvider: vi.fn(),
+		registerFileSystemProvider: vi.fn(() => ({ dispose: vi.fn() })),
 		getConfiguration: vi.fn().mockReturnValue({
 			get: vi.fn().mockReturnValue([]),
 			inspect: vi.fn(),

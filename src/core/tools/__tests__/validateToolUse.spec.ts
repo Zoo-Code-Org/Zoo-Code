@@ -210,6 +210,31 @@ describe("mode-validator", () => {
 			)
 		})
 
+		it.each([
+			["docs/target.md", true],
+			["src/target.ts", false],
+		])("checks restricted modes against the patch move destination %s", (destination, allowed) => {
+			const modes: ModeConfig[] = [
+				{
+					slug: "docs-only",
+					name: "Docs",
+					roleDefinition: "Edit docs",
+					groups: [["edit", { fileRegex: "\\.md$" }]],
+				},
+			]
+			const patch = `*** Begin Patch
+*** Update File: docs/source.md
+*** Move to: ${destination}
+@@
+-old
++new
+*** End Patch`
+			const validate = () =>
+				validateToolUse("apply_patch", "docs-only", modes, undefined, { patch }, undefined, ["apply_patch"])
+			if (allowed) expect(validate).not.toThrow()
+			else expect(validate).toThrow(destination)
+		})
+
 		it("blocks mode-disallowed tools even if a provider declared them", () => {
 			// Gemini may receive all tool declarations for history compatibility, so
 			// execution-time validation must remain the final mode restriction guard.
