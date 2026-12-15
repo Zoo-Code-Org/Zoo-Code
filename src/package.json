@@ -422,18 +422,21 @@
 					"description": "%settings.debug.description%"
 				},
 				"zoo-code.debugProxy.enabled": {
+					"scope": "machine",
 					"type": "boolean",
 					"default": false,
 					"description": "%settings.debugProxy.enabled.description%",
 					"markdownDescription": "%settings.debugProxy.enabled.description%"
 				},
 				"zoo-code.debugProxy.serverUrl": {
+					"scope": "machine",
 					"type": "string",
 					"default": "http://127.0.0.1:8888",
 					"description": "%settings.debugProxy.serverUrl.description%",
 					"markdownDescription": "%settings.debugProxy.serverUrl.description%"
 				},
 				"zoo-code.debugProxy.tlsInsecure": {
+					"scope": "machine",
 					"type": "boolean",
 					"default": false,
 					"description": "%settings.debugProxy.tlsInsecure.description%",

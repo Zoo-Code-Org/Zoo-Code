@@ -201,10 +201,11 @@ export function getProxyConfig(): ProxyConfig {
 	}
 
 	const config = vscode.workspace.getConfiguration(Package.name)
-	const enabled = Boolean(config.get<unknown>("debugProxy.enabled"))
-	const rawServerUrl = config.get<unknown>("debugProxy.serverUrl")
+	// Transport policy must come from User Settings, even if VS Code exposes workspace values.
+	const enabled = config.inspect("debugProxy.enabled")?.globalValue === true
+	const rawServerUrl = config.inspect("debugProxy.serverUrl")?.globalValue
 	const serverUrl = typeof rawServerUrl === "string" && rawServerUrl.trim() ? rawServerUrl.trim() : defaultServerUrl
-	const tlsInsecure = Boolean(config.get<unknown>("debugProxy.tlsInsecure"))
+	const tlsInsecure = config.inspect("debugProxy.tlsInsecure")?.globalValue === true
 
 	// Debug mode only.
 	const isDebugMode = extensionContext.extensionMode === vscode.ExtensionMode.Development
