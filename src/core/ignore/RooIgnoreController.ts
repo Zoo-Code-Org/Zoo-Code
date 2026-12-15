@@ -7,6 +7,40 @@ import * as vscode from "vscode"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
+function workspaceRelativePath(root: string, target: string): string | undefined {
+	const relative = path.relative(root, target)
+	if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+		return undefined
+	}
+	return relative
+}
+
+function resolveTargetPath(target: string): string {
+	let current = target
+	for (;;) {
+		try {
+			return path.resolve(fsSync.realpathSync(current), path.relative(current, target))
+		} catch (error) {
+			const parent = path.dirname(current)
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) {
+				throw error
+			}
+			// Writes may name a new file. Walk to an existing parent only when the
+			// entry is absent; a dangling symlink cannot be evaluated safely.
+			try {
+				fsSync.lstatSync(current)
+			} catch (statError) {
+				if ((statError as NodeJS.ErrnoException).code !== "ENOENT") {
+					throw statError
+				}
+				current = parent
+				continue
+			}
+			throw error
+		}
+	}
+}
+
 /**
  * Controls LLM access to files by enforcing ignore patterns.
  * Designed to be instantiated once in Cline.ts and passed to file manipulation services.
@@ -92,26 +126,20 @@ export class RooIgnoreController {
 			return true
 		}
 		try {
-			const absolutePath = path.resolve(this.cwd, filePath)
-
-			// Follow symlinks to get the real path
-			let realPath: string
-			try {
-				realPath = fsSync.realpathSync(absolutePath)
-			} catch {
-				// If realpath fails (file doesn't exist, broken symlink, etc.),
-				// use the original path
-				realPath = absolutePath
+			const root = path.resolve(this.cwd)
+			const target = path.resolve(root, filePath)
+			const requestedName = workspaceRelativePath(root, target)
+			if (requestedName && this.ignoreInstance.ignores(requestedName.toPosix())) {
+				return false
 			}
 
-			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
-
-			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
+			const realRoot = fsSync.realpathSync(root)
+			const realName = workspaceRelativePath(realRoot, resolveTargetPath(target))
+			// Outside targets have no workspace-relative name. The root itself has
+			// an empty name, which the ignore library does not accept.
+			return !realName || !this.ignoreInstance.ignores(realName.toPosix())
 		} catch {
-			// Allow access to files outside cwd or on errors (backward compatibility)
-			return true
+			return false
 		}
 	}
 
