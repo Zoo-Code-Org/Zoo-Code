@@ -145,6 +145,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 	protected models: ModelRecord = {}
 	protected endpoints: ModelRecord = {}
 	private currentReasoningDetails: any[] = []
+	private reasoningGeneration = 0
 
 	constructor(options: ApiHandlerOptions) {
 		super()
@@ -237,7 +238,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		let { id: modelId, maxTokens, temperature, topP, reasoning } = model
 
-		// Reset reasoning_details accumulator for this request
+		// Reset reasoning_details accumulator for this request. The generation marks
+		// this call so a late drain of an older call cannot overwrite it (#2984).
+		const reasoningGeneration = ++this.reasoningGeneration
 		this.currentReasoningDetails = []
 
 		// OpenRouter sends reasoning tokens by default for Gemini 2.5 Pro models
@@ -557,14 +560,18 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// This filters out corrupted encrypted blocks (missing `data`) and consolidates by index.
 		if (reasoningDetailsAccumulator.size > 0) {
 			const rawDetails = Array.from(reasoningDetailsAccumulator.values())
-			this.currentReasoningDetails = consolidateReasoningDetails(rawDetails)
+			if (reasoningGeneration === this.reasoningGeneration) {
+				this.currentReasoningDetails = consolidateReasoningDetails(rawDetails)
+			}
 		} else if (plainReasoningText) {
 			// Plain-only streams (e.g. poolside/laguna-s-2.1) send reasoning as a top-level
 			// string, never as reasoning_details. Synthesize one reasoning.text detail so
 			// prepareAssistantMessage stores it and the next request sends it back (#1107).
-			this.currentReasoningDetails = consolidateReasoningDetails([
-				{ type: "reasoning.text", text: plainReasoningText, index: 0 },
-			])
+			if (reasoningGeneration === this.reasoningGeneration) {
+				this.currentReasoningDetails = consolidateReasoningDetails([
+					{ type: "reasoning.text", text: plainReasoningText, index: 0 },
+				])
+			}
 		}
 
 		if (lastUsage) {

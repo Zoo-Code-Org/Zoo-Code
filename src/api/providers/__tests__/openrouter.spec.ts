@@ -990,7 +990,7 @@ describe("OpenRouterHandler", () => {
 					openRouterModelId: "poolside/laguna-s-2.1",
 				},
 				apiConversationHistory: [],
-			}) as unknown as { reasoning_details?: Array<{ type: string; text?: string }> }
+			})
 
 			expect(stored.reasoning_details).toEqual([
 				expect.objectContaining({
@@ -1005,7 +1005,7 @@ describe("OpenRouterHandler", () => {
 					role: "assistant",
 					content: "Reading now.",
 					...(stored.reasoning_details ? { reasoning_details: stored.reasoning_details } : {}),
-				} as Anthropic.Messages.MessageParam,
+				} satisfies Anthropic.Messages.MessageParam,
 			]) as Array<{ role: string; reasoning_details?: Array<{ type: string; text?: string }> }>
 
 			expect(outgoing).toHaveLength(1)
@@ -1015,6 +1015,122 @@ describe("OpenRouterHandler", () => {
 					type: "reasoning.text",
 					text: "I should read the file first. Then I will edit it.",
 				}),
+			])
+		})
+
+		it.each([
+			{
+				name: "plain reasoning",
+				streamA: [
+					{ id: "test-id", choices: [{ delta: { reasoning: "stale plain thought" } }] },
+					{ id: "test-id", choices: [{ delta: { content: "A" } }] },
+				],
+			},
+			{
+				name: "reasoning_details",
+				streamA: [
+					{
+						id: "test-id",
+						choices: [
+							{
+								delta: {
+									reasoning_details: [
+										{ type: "reasoning.text", text: "stale detail thought", index: 0 },
+									],
+								},
+							},
+						],
+					},
+					{ id: "test-id", choices: [{ delta: { content: "A" } }] },
+				],
+			},
+		])(
+			"does not store late $name reasoning from an older turn after a newer turn starts (#2984)",
+			async ({ streamA }) => {
+				const handler = new OpenRouterHandler(mockOptions)
+
+				let releaseA: () => void = () => {}
+				const gateA = new Promise<void>((resolve) => {
+					releaseA = resolve
+				})
+				async function* gatedStreamA() {
+					yield streamA[0]
+					await gateA
+					yield streamA[1]
+				}
+				const mockCreateA = vitest.fn().mockResolvedValue(gatedStreamA())
+				stubChatCreate(mockCreateA)
+
+				const genA = handler.createMessage("test system prompt", [])
+				const firstA = await genA.next()
+				expect(firstA.value).toMatchObject({ type: "reasoning" })
+
+				// Turn B starts while turn A still drains. Turn B sends no reasoning.
+				const mockCreateB = vitest
+					.fn()
+					.mockResolvedValue(asyncStreamFrom([{ id: "test-id", choices: [{ delta: { content: "B" } }] }]))
+				stubChatCreate(mockCreateB)
+				await collectStream(handler.createMessage("test system prompt", []))
+				expect(handler.getReasoningDetails()).toBeUndefined()
+
+				// Turn A finishes late. Its post-loop write must not land on turn B.
+				releaseA()
+				await collectStream(genA)
+				expect(handler.getReasoningDetails()).toBeUndefined()
+			},
+		)
+
+		it("keeps the newer turn reasoning when an older turn finishes late (#2984)", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+
+			let releaseA: () => void = () => {}
+			const gateA = new Promise<void>((resolve) => {
+				releaseA = resolve
+			})
+			async function* gatedStreamA() {
+				yield { id: "test-id", choices: [{ delta: { reasoning: "stale plain thought" } }] }
+				await gateA
+				yield { id: "test-id", choices: [{ delta: { content: "A" } }] }
+			}
+			const mockCreateA = vitest.fn().mockResolvedValue(gatedStreamA())
+			stubChatCreate(mockCreateA)
+
+			const genA = handler.createMessage("test system prompt", [])
+			const firstA = await genA.next()
+			expect(firstA.value).toMatchObject({ type: "reasoning" })
+
+			// Turn B produces its own reasoning_details while turn A drains.
+			const mockCreateB = vitest.fn().mockResolvedValue(
+				asyncStreamFrom([
+					{
+						id: "test-id",
+						choices: [
+							{
+								delta: {
+									reasoning_details: [
+										{ type: "reasoning.text", text: "fresh detail thought", index: 0 },
+									],
+								},
+							},
+						],
+					},
+					{ id: "test-id", choices: [{ delta: { content: "B" } }] },
+				]),
+			)
+			stubChatCreate(mockCreateB)
+			await collectStream(handler.createMessage("test system prompt", []))
+			expect(handler.getReasoningDetails()).toEqual([
+				expect.objectContaining({ type: "reasoning.text", text: "fresh detail thought", index: 0 }),
+			])
+
+			// Turn A finishes late. Its write must not replace turn B reasoning.
+			releaseA()
+			await collectStream(genA)
+			expect(handler.getReasoningDetails()).toEqual([
+				expect.objectContaining({ type: "reasoning.text", text: "fresh detail thought", index: 0 }),
+			])
+			expect(handler.getReasoningDetails()).not.toEqual([
+				expect.objectContaining({ text: "stale plain thought" }),
 			])
 		})
 
