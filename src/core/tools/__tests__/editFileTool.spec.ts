@@ -4,13 +4,18 @@ import fs from "fs/promises"
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
-import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
+import {
+	isCanonicalPathOutsideWorkspace,
+	isPathOutsideWorkspace,
+	resolveUntrustedFilePath,
+} from "../../../utils/pathUtils"
 import { getReadablePath } from "../../../utils/path"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { editFileTool } from "../EditFileTool"
 
 vi.mock("fs/promises", () => ({
 	default: {
+		realpath: vi.fn(async (target: string) => target),
 		readFile: vi.fn().mockResolvedValue(""),
 	},
 }))
@@ -48,6 +53,8 @@ vi.mock("../../prompts/responses", () => ({
 
 vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
+	isCanonicalPathOutsideWorkspace: vi.fn().mockResolvedValue(false),
+	resolveUntrustedFilePath: vi.fn(async (target: string) => target),
 }))
 
 vi.mock("../../../utils/path", () => ({
@@ -100,6 +107,9 @@ describe("editFileTool", () => {
 
 		mockedPathResolve.mockReturnValue(absoluteFilePath)
 		mockedPathIsAbsolute.mockReturnValue(false)
+		vi.mocked(path.relative).mockImplementation((_from, to) => (to === absoluteFilePath ? testFilePath : to))
+		vi.mocked(resolveUntrustedFilePath).mockImplementation(async (target) => target)
+		vi.mocked(isCanonicalPathOutsideWorkspace).mockResolvedValue(false)
 		mockedFileExistsAtPath.mockResolvedValue(true)
 		mockedFsReadFile.mockResolvedValue(testFileContent)
 		mockedIsPathOutsideWorkspace.mockReturnValue(false)
@@ -121,6 +131,7 @@ describe("editFileTool", () => {
 		}
 		mockTask.rooIgnoreController = {
 			validateAccess: vi.fn().mockReturnValue(true),
+			validateResolvedAccess: vi.fn().mockReturnValue(true),
 		}
 		mockTask.rooProtectedController = {
 			isWriteProtected: vi.fn().mockReturnValue(false),
@@ -575,6 +586,85 @@ describe("editFileTool", () => {
 			expect(mockTask.diffViewProvider.revertChanges).toHaveBeenCalled()
 			expect(mockTask.diffViewProvider.saveChanges).not.toHaveBeenCalled()
 			expect(result).toContain("rejected")
+		})
+	})
+
+	describe("resolved edit targets", () => {
+		const target = process.platform === "win32" ? "C:\\destination\\notes.md" : "/destination/notes.md"
+		const resolveToTarget = (resolvedPath = target) => {
+			vi.mocked(resolveUntrustedFilePath).mockImplementation(async (filePath) =>
+				filePath === absoluteFilePath ? resolvedPath : filePath,
+			)
+		}
+
+		it("checks the canonical target for protected-file approval", async () => {
+			const protectedTarget = target.replace("notes.md", "AGENTS.md")
+			resolveToTarget(protectedTarget)
+			mockTask.rooProtectedController.isWriteProtected.mockImplementation((filePath: string) =>
+				filePath.endsWith("AGENTS.md"),
+			)
+			mockAskApproval.mockResolvedValue(false)
+
+			await executeEditFileTool()
+
+			expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, true, {
+				fileTargets: [{ absolutePath: protectedTarget, isOutsideWorkspace: false }],
+			})
+			expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		})
+
+		it("uses the same outside target for approval and direct save", async () => {
+			resolveToTarget()
+			vi.mocked(isCanonicalPathOutsideWorkspace).mockResolvedValue(true)
+			mockTask.providerRef.deref().getState.mockResolvedValue({
+				experiments: { preventFocusDisruption: true },
+			})
+
+			await executeEditFileTool()
+
+			expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, false, {
+				fileTargets: [{ absolutePath: target, isOutsideWorkspace: true }],
+			})
+			expect(mockTask.diffViewProvider.saveDirectly).toHaveBeenCalledWith(
+				target,
+				expect.stringContaining(testNewString),
+				false,
+				true,
+				expect.any(Number),
+				{ isNewFile: false, verify: expect.any(Function) },
+			)
+		})
+
+		it("blocks an ignored creation target before reading or requesting approval", async () => {
+			resolveToTarget()
+			mockTask.rooIgnoreController.validateResolvedAccess.mockReturnValue(false)
+
+			await executeEditFileTool({ old_string: "" }, { fileExists: false })
+
+			expect(mockedFsReadFile).not.toHaveBeenCalled()
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("stops when target resolution changes during approval (direct: %s)", async (direct) => {
+			mockTask.providerRef.deref().getState.mockResolvedValue({
+				experiments: { preventFocusDisruption: direct },
+			})
+			mockAskApproval.mockImplementation(async () => {
+				resolveToTarget()
+				return true
+			})
+
+			await executeEditFileTool()
+
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"edit_file",
+				expect.objectContaining({
+					message: expect.stringContaining("Edit target changed"),
+				}),
+			)
+			expect(mockTask.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+			expect(mockTask.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
 		})
 	})
 

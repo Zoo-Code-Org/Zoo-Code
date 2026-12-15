@@ -108,11 +108,25 @@ export class RooIgnoreController {
 			const relativePath = path.relative(this.cwd, realPath).toPosix()
 
 			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
+			return this.validateResolvedAccess(relativePath)
 		} catch {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
 		}
+	}
+
+	/** Apply ignore rules to a target relative to the resolved workspace root. */
+	validateResolvedAccess(relativePath: string): boolean {
+		if (
+			!this.rooIgnoreContent ||
+			!relativePath ||
+			path.isAbsolute(relativePath) ||
+			relativePath === ".." ||
+			relativePath.startsWith(".." + path.sep)
+		) {
+			return true
+		}
+		return !this.ignoreInstance.ignores(relativePath.toPosix())
 	}
 
 	/**
