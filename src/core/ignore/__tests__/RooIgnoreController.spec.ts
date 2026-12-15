@@ -273,6 +273,14 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateCommand("less README.md")).toBeUndefined()
 		})
 
+		it("checks relative operands from the command directory against the task's ignore rules", () => {
+			expect(controller.validateCommand("cat package.json", path.resolve(TEST_CWD, "node_modules"))).toBe(
+				"package.json",
+			)
+			expect(controller.validateCommand("cat secrets/notes.txt", path.resolve(TEST_CWD, "src"))).toBeUndefined()
+			expect(controller.validateCommand("cat package.json")).toBeUndefined()
+		})
+
 		/**
 		 * Tests commands with various arguments and flags
 		 */
