@@ -278,6 +278,7 @@ The measurement baseline records the approved model, settings, fixtures, grader,
 Changed pinned inputs, a changed repetition count, or different price tables on two priced sides produce an incompatible report.
 They do not produce a normal comparison table.
 Review and explicitly select a new measurement baseline when those inputs change.
+Product-only promotion uses the same compatibility check during proposal preparation and application.
 The summary shows correctness, input and output tokens, cache counts, tool calls, estimated cost,
 and cost per correct task. Missing or partial accounting stays unavailable.
 `release-report.json` includes the registry commit, the candidate, and the selected baseline records for offline review.

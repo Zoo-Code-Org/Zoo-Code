@@ -255,6 +255,20 @@ function totals(result: SideResultFile): string[] {
 	]
 }
 
+// Reporting and product promotion use the same measurement compatibility rule.
+export function compareEvidence(baseline: EvaluationEvidence, candidate: EvaluationEvidence) {
+	const compatibility = comparePins(baseline.result.pins, candidate.result.pins)
+	if (baseline.repetitions !== candidate.repetitions) {
+		compatibility.compatible = false
+		compatibility.differences.push("repetitions")
+	}
+	if (priceTablesDiffer(baseline.result, candidate.result)) {
+		compatibility.compatible = false
+		compatibility.differences.push("priceTables")
+	}
+	return compatibility
+}
+
 // EvalBaselines.ComparisonsCompatible: incompatible inputs never produce a normal comparison table.
 export function renderReleaseComparison(candidate: EvaluationEvidence, baseline?: LoadedBaseline): string {
 	validateEvidence(candidate)
@@ -272,15 +286,7 @@ export function renderReleaseComparison(candidate: EvaluationEvidence, baseline?
 			`Baseline release: ${cell(baseline.record.approved.releaseTag)}`,
 			"",
 		)
-		const compatibility = comparePins(baseline.record.evidence.result.pins, candidate.result.pins)
-		if (baseline.record.evidence.repetitions !== candidate.repetitions) {
-			compatibility.compatible = false
-			compatibility.differences.push("repetitions")
-		}
-		if (priceTablesDiffer(baseline.record.evidence.result, candidate.result)) {
-			compatibility.compatible = false
-			compatibility.differences.push("priceTables")
-		}
+		const compatibility = compareEvidence(baseline.record.evidence, candidate)
 		if (!compatibility.compatible)
 			return [
 				...lines,

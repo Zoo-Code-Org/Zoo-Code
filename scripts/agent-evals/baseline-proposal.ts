@@ -1,14 +1,15 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { digestValue, sha256Hex } from "./coding-digest.ts"
-import { comparePins, type SidePins } from "./coding-pins.ts"
 import {
 	loadBaseline,
+	compareEvidence,
 	validateBaselineRecord,
 	validateIndex,
 	writeBaselineProposal,
 	type BaselineIndex,
 	type LoadedBaseline,
+	type EvaluationEvidence,
 } from "./release-baselines.ts"
 
 export interface BaselineProposal {
@@ -76,10 +77,14 @@ export function validateHandoffSource(value: unknown, repository: string): strin
 }
 
 // EvalBaselines.ProductMeasured: only an explicit measurement promotion may change the measurement inputs.
-export async function requireCompatibleMeasurement(root: string, index: BaselineIndex, pins: SidePins): Promise<void> {
+export async function requireCompatibleMeasurement(
+	root: string,
+	index: BaselineIndex,
+	evidence: EvaluationEvidence,
+): Promise<void> {
 	if (!index.measurement) throw new Error("Establish a measurement baseline first")
 	const measurement = await loadBaseline(root, index.measurement)
-	if (!comparePins(measurement.record.evidence.result.pins, pins).compatible)
+	if (!compareEvidence(measurement.record.evidence, evidence).compatible)
 		throw new Error("A new measurement baseline needs explicit approval")
 }
 
@@ -89,7 +94,7 @@ export async function applyBaselineProposal(root: string, proposal: BaselineProp
 	if (digestValue(current) !== digestValue(proposal.beforeIndex))
 		throw new Error("Baseline index changed; request a new proposal")
 	if (proposal.kind === "product")
-		await requireCompatibleMeasurement(root, current, proposal.baseline.record.evidence.result.pins)
+		await requireCompatibleMeasurement(root, current, proposal.baseline.record.evidence)
 	await writeBaselineProposal(
 		root,
 		proposal.baseline,

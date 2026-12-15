@@ -11,6 +11,7 @@ import {
 	applyBaselineProposal,
 	parseBaselineProposal,
 	validateHandoffSource,
+	requireCompatibleMeasurement,
 	type BaselineProposal,
 } from "./baseline-proposal.ts"
 import { baselineHandoffPayload, postBaselineHandoff } from "./baseline-handoff.ts"
@@ -149,6 +150,73 @@ describe("baseline kind pointers", () => {
 				await fs.rm(root, { recursive: true, force: true })
 			}
 		})
+	// EvalBaselines.ProductMeasured: both entry points use the full comparison input domain.
+	for (const change of ["none", "repetitions", "priceTableId", "priceTableDate"] as const)
+		for (const entry of ["prepare", "apply"] as const)
+			it(`checks ${change} compatibility before ${entry}`, async () => {
+				const root = await fs.mkdtemp(path.join(os.tmpdir(), "baseline-compatible-"))
+				try {
+					const measured = evidence()
+					for (const { metrics } of measured.result.runs)
+						metrics.cost.estimated = {
+							available: true,
+							usd: 0.01,
+							priceTableId: "p1",
+							priceTableDate: "2026-12-02",
+							cachePricing: "separate",
+						}
+					const candidate = structuredClone(measured)
+					if (change === "repetitions") {
+						candidate.repetitions = 2
+						candidate.result.runs = candidate.result.runs.filter(({ repIndex }) => repIndex < 2)
+					}
+					for (const { metrics } of candidate.result.runs) {
+						if (!metrics.cost.estimated.available) throw new Error("Expected priced metrics")
+						if (change === "priceTableId") metrics.cost.estimated.priceTableId = "p2"
+						if (change === "priceTableDate") metrics.cost.estimated.priceTableDate = "2026-12-03"
+					}
+					const approved = proposal().baseline.record.approved
+					const baseline = prepareBaselinePromotion(measured, {
+						...approved,
+						actor: approved.requestedBy,
+						approved: true,
+						provenance: true,
+						releaseCommit: measured.result.pins.commit,
+					})
+					await writeBaselineProposal(root, baseline, { version: 1 }, ["measurement"])
+					candidate.runId = "124"
+					const value = proposal()
+					value.kind = "product"
+					value.beforeIndex = { version: 1, measurement: baseline.id }
+					value.baseline = prepareBaselinePromotion(candidate, {
+						...approved,
+						actor: approved.requestedBy,
+						approved: true,
+						provenance: true,
+						releaseCommit: candidate.result.pins.commit,
+					})
+					const before = await fs.readFile(path.join(root, "index.json"), "utf8")
+					const run = () =>
+						entry === "prepare"
+							? requireCompatibleMeasurement(root, value.beforeIndex, candidate)
+							: applyBaselineProposal(root, value)
+					if (change === "none") {
+						await run()
+						if (entry === "apply")
+							assert.equal(
+								JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")).product,
+								value.baseline.id,
+							)
+					} else {
+						await assert.rejects(run(), /needs explicit approval/)
+						assert.equal(await fs.readFile(path.join(root, "index.json"), "utf8"), before)
+						assert.ok(!(await fs.readdir(root)).includes(`${value.baseline.id}.json`))
+					}
+				} finally {
+					await fs.rm(root, { recursive: true, force: true })
+				}
+			})
+
 	it("moves only the measurement pointer for a measurement proposal", async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "baseline-kind-"))
 		try {

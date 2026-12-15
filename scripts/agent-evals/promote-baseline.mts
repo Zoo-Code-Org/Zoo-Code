@@ -74,7 +74,7 @@ try {
 	if (!isObject(pkg) || pkg.version !== evidence.extensionVersion) throw new Error("Extension version differs")
 	const root = path.resolve(BASELINE_ROOT)
 	const index = validateIndex(JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")))
-	if (kind === "product") await requireCompatibleMeasurement(root, index, evidence.result.pins)
+	if (kind === "product") await requireCompatibleMeasurement(root, index, evidence)
 	const baseline = prepareBaselinePromotion(evidence, {
 		approved: true,
 		provenance: true,

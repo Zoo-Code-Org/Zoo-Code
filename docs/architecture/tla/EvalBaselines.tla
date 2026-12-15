@@ -61,12 +61,24 @@
 \* Review ratchet totals: 1 covered, 3 added, 4 gap, 1 spec finding.
 \* Review ratchet, PR 2809 CodeRabbit Persistence Integrity: gap. Git publishes records and pointers together.
 \* A partial index.json write in the apply workspace is outside this model. The code now writes it atomically.
+\* Review ratchet: PR 2809 discussion_r4922372290, added full ProductMeasured compatibility.
+\* Failure: product promotion accepts changed repetitions or price identity without measurement approval.
+\* Expect: NoMeasurementInputs fails ProductMeasured. Pins alone cannot enforce full compatibility.
+\* Source: requireCompatibleMeasurement in promotion preparation and application. Sink: product pointer.
+\* Input oracle measurementInputsMatch covers repetitions and priced-table identity, as in reporting.
+\* Result: base passes in 21125 states. All eleven removed-guard variants fail their invariants.
+\* Replay: changed repetitions, price-table ID, and price-table date passed both code entry points before the fix.
+\* The six rejection properties failed before the fix. Matching evidence remains accepted at both entry points.
+\* Null result: TLC found no extra defect beyond the review finding. It checks the model, not implementation correctness.
+\* Round counts: 0 covered, 1 added, 0 gap. Cost: one oracle, one guard, twelve TLC runs, and eight code cases.
+\* Gate: 553 evaluation tests and 65 workflow tests pass. Type, lint, formatting, and both Knip checks pass.
+\* Simplify: one oracle groups repetitions and price identity. Both readers use the same comparison function.
 EXTENDS Naturals, EvalBaselineRecord
-CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement, CheckCleanup
+CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement, CheckMeasurementInputs, CheckCleanup
 VARIABLES input, stage, record
 vars == <<input, stage, record>>
 \* measurementCompatible: a measurement pointer exists and its pins match the candidate.
-MeasurementAccepted == ~CheckMeasurement \/ input.kind # "product" \/ input.measurementCompatible
+MeasurementAccepted == ~CheckMeasurement \/ input.kind # "product" \/ (input.measurementCompatible /\ (~CheckMeasurementInputs \/ input.measurementInputsMatch))
 Init == /\ input \in Inputs
         /\ stage = "read"
         /\ record = "none"
@@ -113,5 +125,5 @@ ProposalBound == stage = "proposed" => (input.digestMatches /\ input.pointerMatc
 HandoffAuthorized == stage = "proposed" => input.handoffAuthorized
 \* A record left by a failed application makes the retry fail with EEXIST.
 FailedApplyClean == stage = "applyFailed" => record = "none"
-ProductMeasured == (input.kind = "product" /\ Prepared) => input.measurementCompatible
+ProductMeasured == (input.kind = "product" /\ Prepared) => (input.measurementCompatible /\ input.measurementInputsMatch)
 ====
