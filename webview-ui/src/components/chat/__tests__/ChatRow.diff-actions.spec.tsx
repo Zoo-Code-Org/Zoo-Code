@@ -222,6 +222,35 @@ describe("ChatRow - inline diff stats and actions", () => {
 		renderChatRow(message)
 
 		expect(screen.getByText("Roo wants to apply batch changes")).toBeInTheDocument()
-		expect(screen.getByText((text) => text.includes("src/a.ts"))).toBeInTheDocument()
+		expect(screen.getByText("a.ts")).toBeInTheDocument()
+		expect(screen.getByText("src")).toBeInTheDocument()
+	})
+
+	it("merges batched edits to the same file into one row with summed stats", () => {
+		const message = createToolAskMessage({
+			tool: "searchAndReplace",
+			batchDiffs: [
+				{
+					path: "src/a.ts",
+					changeCount: 1,
+					key: "a",
+					content: "@@ -1,1 +1,1 @@\n-a\n+b\n",
+					diffStats: { added: 5, removed: 1 },
+				},
+				{
+					path: "src/a.ts",
+					changeCount: 1,
+					key: "a",
+					content: "@@ -2,1 +2,1 @@\n-c\n+d\n",
+					diffStats: { added: 39, removed: 12 },
+				},
+			],
+		})
+
+		renderChatRow(message)
+
+		expect(screen.getAllByText("a.ts")).toHaveLength(1)
+		expect(screen.getByText("+44")).toBeInTheDocument()
+		expect(screen.getByText("-13")).toBeInTheDocument()
 	})
 })
