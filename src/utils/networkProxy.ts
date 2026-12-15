@@ -32,7 +32,13 @@ export interface ProxyConfig {
 
 let extensionContext: vscode.ExtensionContext | null = null
 let proxyInitialized = false
-let undiciProxyInitialized = false
+let undici: typeof import("undici") | undefined
+let undiciProxy: {
+	agent: import("undici").ProxyAgent
+	previousDispatcher: import("undici").Dispatcher
+	serverUrl: string
+	tlsInsecure: boolean
+} | undefined
 let fetchPatched = false
 let originalFetch: typeof fetch | undefined
 let outputChannel: vscode.OutputChannel | null = null
@@ -153,11 +159,11 @@ export async function initializeNetworkProxy(
 
 					if (newConfig.enabled) {
 						applyTlsVerificationOverride(newConfig)
-						configureGlobalProxy(newConfig)
-						configureUndiciProxy(newConfig)
+						void configureGlobalProxy(newConfig)
+						void configureUndiciProxy()
 					} else {
-						// Proxy disabled - but we can't easily un-bootstrap global-agent or reset undici dispatcher safely.
-						// We *can* restore any global fetch patch immediately.
+						// global-agent still requires a restart to fully disable proxy routing.
+						restoreUndiciProxy()
 						restoreGlobalFetchPatch()
 						restoreTlsVerificationOverride()
 						log("Debug proxy disabled. Restart VS Code to fully disable proxy routing.")
@@ -170,6 +176,8 @@ export async function initializeNetworkProxy(
 	// Ensure we restore any overrides when the extension unloads.
 	context.subscriptions.push({
 		dispose: () => {
+			extensionContext = null
+			restoreUndiciProxy()
 			restoreGlobalFetchPatch()
 			restoreTlsVerificationOverride()
 		},
@@ -178,7 +186,7 @@ export async function initializeNetworkProxy(
 	if (config.enabled) {
 		applyTlsVerificationOverride(config)
 		await configureGlobalProxy(config)
-		await configureUndiciProxy(config)
+		await configureUndiciProxy()
 	} else {
 		log(`Debug proxy not enabled.`)
 	}
@@ -258,65 +266,78 @@ async function configureGlobalProxy(config: ProxyConfig): Promise<void> {
 	log(`Network proxy configured: ${redactProxyUrl(config.serverUrl)}`)
 }
 
+function retireUndiciProxy(agent: import("undici").ProxyAgent, abort: boolean): void {
+	// Do not let queued requests reuse an insecure connection after the opt-in ends.
+	void (abort ? agent.destroy() : agent.close()).catch(() => log("Failed to retire the previous Undici proxy agent"))
+}
+
+function restoreUndiciProxy(): void {
+	if (!undici || !undiciProxy) {
+		return
+	}
+
+	const { agent, previousDispatcher, tlsInsecure } = undiciProxy
+	if (undici.getGlobalDispatcher() === agent) {
+		undici.setGlobalDispatcher(previousDispatcher)
+	}
+	undiciProxy = undefined
+	retireUndiciProxy(agent, tlsInsecure)
+}
+
 /**
- * Configure undici's global dispatcher so Node's built-in `fetch()` and any undici-based
- * clients route through the proxy.
+ * Configure Undici's global dispatcher for the debug proxy.
  */
-async function configureUndiciProxy(config: ProxyConfig): Promise<void> {
-	if (!config.enabled || !config.serverUrl) {
-		return
-	}
-
-	if (undiciProxyInitialized) {
-		log(`undici global dispatcher already configured; restart VS Code to change proxy safely`)
-		return
-	}
-
+async function configureUndiciProxy(): Promise<void> {
 	try {
-		const {
-			ProxyAgent,
-			setGlobalDispatcher,
-			fetch: undiciFetch,
-		} = (await import("undici")) as typeof import("undici")
+		// Once loaded, a settings change swaps the dispatcher before yielding.
+		undici ??= await import("undici")
+		const config = getProxyConfig()
+		if (!config.isDebugMode || !config.enabled) {
+			return
+		}
 
-		const proxyAgent = new ProxyAgent({
-			uri: config.serverUrl,
-			// If the user enabled TLS insecure mode (debug only), apply it to undici.
-			requestTls: config.tlsInsecure
-				? ({ rejectUnauthorized: false } satisfies import("tls").ConnectionOptions) // lgtm[js/disabling-certificate-validation]
-				: undefined,
-			proxyTls: config.tlsInsecure
-				? ({ rejectUnauthorized: false } satisfies import("tls").ConnectionOptions) // lgtm[js/disabling-certificate-validation]
-				: undefined,
+		const previous = undiciProxy
+		// Keep the established proxy URL until restart. A pending URL edit must not
+		// prevent a TLS policy change (for example, if the new URL is invalid).
+		const serverUrl = previous?.serverUrl ?? config.serverUrl
+		if (serverUrl !== config.serverUrl) {
+			log("Restart VS Code to change the Undici proxy URL")
+		}
+		if (previous?.tlsInsecure === config.tlsInsecure) {
+			return
+		}
+
+		const tlsOptions = { rejectUnauthorized: !config.tlsInsecure }
+		const agent = new undici.ProxyAgent({
+			uri: serverUrl,
+			requestTls: tlsOptions,
+			proxyTls: tlsOptions,
 		})
-		setGlobalDispatcher(proxyAgent)
-		undiciProxyInitialized = true
-		log(`undici global dispatcher configured for proxy: ${redactProxyUrl(config.serverUrl)}`)
+		const current = undici.getGlobalDispatcher()
+		const previousDispatcher = previous && current === previous.agent ? previous.previousDispatcher : current
+		undici.setGlobalDispatcher(agent)
+		undiciProxy = { agent, previousDispatcher, serverUrl, tlsInsecure: config.tlsInsecure }
+		if (previous) {
+			retireUndiciProxy(previous.agent, previous.tlsInsecure)
+		}
+		log(`undici global dispatcher configured for proxy: ${redactProxyUrl(serverUrl)}`)
 
-		// Node's built-in `fetch()` (Node 18+) is powered by an internal undici copy.
-		// Setting a dispatcher on our `undici` dependency does NOT affect that internal fetch.
-		// To ensure Roo Code's `fetch()` calls are proxied, patch global fetch in debug mode.
-		// This patch is scoped to the extension lifecycle (restored on deactivate) and can be restored
-		// immediately if the proxy is disabled.
+		// Use the bundled Undici fetch in debug mode so it always uses our dispatcher.
 		if (!fetchPatched) {
-			if (typeof globalThis.fetch === "function") {
-				originalFetch = globalThis.fetch
-			}
-
-			globalThis.fetch = undiciFetch as unknown as typeof fetch
+			originalFetch = globalThis.fetch
+			globalThis.fetch = undici.fetch as unknown as typeof fetch
 			fetchPatched = true
-			log(`globalThis.fetch patched to undici.fetch (debug proxy mode)`)
-
-			if (extensionContext) {
-				extensionContext.subscriptions.push({
-					dispose: () => restoreGlobalFetchPatch(),
-				})
-			}
+			log("globalThis.fetch patched to undici.fetch (debug proxy mode)")
 		}
 	} catch (error) {
+		if (undiciProxy?.tlsInsecure && !getProxyConfig().tlsInsecure) {
+			// Fail closed if the strict replacement cannot be installed.
+			retireUndiciProxy(undiciProxy.agent, true)
+		}
 		log(`Failed to configure undici proxy dispatcher: ${error instanceof Error ? error.message : String(error)}`)
 	}
 }
+
 /**
  * Update environment variables for proxy configuration.
  * global-agent reads from GLOBAL_AGENT_* environment variables.

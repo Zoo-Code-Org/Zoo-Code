@@ -1,3 +1,4 @@
+import * as undici from "undici"
 import * as vscode from "vscode"
 import { NodeHttpHandler } from "@smithy/node-http-handler"
 import { HttpProxyAgent } from "http-proxy-agent"
@@ -10,6 +11,8 @@ import {
 	getSystemProxyUrl,
 	createProxyRoutingRequestHandler,
 } from "../networkProxy"
+
+vi.mock("undici", { spy: true })
 
 // Mock global-agent
 vi.mock("global-agent", () => ({
@@ -46,10 +49,11 @@ vi.mock("vscode", () => ({
 describe("networkProxy", () => {
 	let mockOutputChannel: vscode.OutputChannel
 	let mockConfig: { get: ReturnType<typeof vi.fn> }
+	let contexts: vscode.ExtensionContext[]
 
 	// Helper to create mock context with configurable extensionMode
 	function createMockContext(mode: vscode.ExtensionMode = vscode.ExtensionMode.Production): vscode.ExtensionContext {
-		return {
+		const context = {
 			extensionMode: mode,
 			subscriptions: [],
 			extensionPath: "/test/path",
@@ -82,9 +86,12 @@ describe("networkProxy", () => {
 			extension: {} as vscode.Extension<unknown>,
 			languageModelAccessInformation: {} as vscode.LanguageModelAccessInformation,
 		} as unknown as vscode.ExtensionContext
+		contexts.push(context)
+		return context
 	}
 
 	beforeEach(() => {
+		contexts = []
 		vi.clearAllMocks()
 
 		// Reset environment variables
@@ -113,6 +120,14 @@ describe("networkProxy", () => {
 		} as unknown as vscode.OutputChannel
 	})
 
+	afterEach(() => {
+		for (const context of contexts) {
+			for (const subscription of context.subscriptions) {
+				subscription.dispose()
+			}
+		}
+	})
+
 	describe("initializeNetworkProxy", () => {
 		it("should initialize without proxy when debugProxy.enabled is false", () => {
 			mockConfig.get.mockImplementation((key: string) => {
@@ -128,7 +143,7 @@ describe("networkProxy", () => {
 			expect(process.env.GLOBAL_AGENT_HTTPS_PROXY).toBeUndefined()
 		})
 
-		it("should configure proxy environment variables when debugProxy.enabled is true", () => {
+		it("should configure proxy environment variables when debugProxy.enabled is true", async () => {
 			mockConfig.get.mockImplementation((key: string) => {
 				if (key === "debugProxy.enabled") return true
 				if (key === "debugProxy.serverUrl") return "http://localhost:8080"
@@ -137,13 +152,13 @@ describe("networkProxy", () => {
 			// Proxy is only applied in debug mode.
 			const context = createMockContext(vscode.ExtensionMode.Development)
 
-			void initializeNetworkProxy(context, mockOutputChannel)
+			await initializeNetworkProxy(context, mockOutputChannel)
 
 			expect(process.env.GLOBAL_AGENT_HTTP_PROXY).toBe("http://localhost:8080")
 			expect(process.env.GLOBAL_AGENT_HTTPS_PROXY).toBe("http://localhost:8080")
 		})
 
-		it("should not modify TLS settings in debug mode by default", () => {
+		it("should not modify TLS settings in debug mode by default", async () => {
 			mockConfig.get.mockImplementation((key: string) => {
 				if (key === "debugProxy.enabled") return true
 				if (key === "debugProxy.serverUrl") return "http://localhost:8080"
@@ -152,12 +167,12 @@ describe("networkProxy", () => {
 			})
 			const context = createMockContext(vscode.ExtensionMode.Development)
 
-			void initializeNetworkProxy(context, mockOutputChannel)
+			await initializeNetworkProxy(context, mockOutputChannel)
 
 			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
 		})
 
-		it("should disable TLS verification when tlsInsecure is enabled (debug mode only)", () => {
+		it("should disable TLS verification when tlsInsecure is enabled (debug mode only)", async () => {
 			mockConfig.get.mockImplementation((key: string) => {
 				if (key === "debugProxy.enabled") return true
 				if (key === "debugProxy.serverUrl") return "http://localhost:8080"
@@ -166,7 +181,7 @@ describe("networkProxy", () => {
 			})
 			const context = createMockContext(vscode.ExtensionMode.Development)
 
-			void initializeNetworkProxy(context, mockOutputChannel)
+			await initializeNetworkProxy(context, mockOutputChannel)
 
 			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBe("0")
 		})
@@ -273,7 +288,7 @@ describe("networkProxy", () => {
 			expect(isProxyEnabled()).toBe(false)
 		})
 
-		it("should return true when proxy is enabled in debug mode", () => {
+		it("should return true when proxy is enabled in debug mode", async () => {
 			mockConfig.get.mockImplementation((key: string) => {
 				if (key === "debugProxy.enabled") return true
 				if (key === "debugProxy.serverUrl") return "http://localhost:8080"
@@ -282,7 +297,7 @@ describe("networkProxy", () => {
 			// Proxy is only applied in debug mode.
 			const context = createMockContext(vscode.ExtensionMode.Development)
 
-			void initializeNetworkProxy(context, mockOutputChannel)
+			await initializeNetworkProxy(context, mockOutputChannel)
 
 			expect(isProxyEnabled()).toBe(true)
 		})
@@ -315,7 +330,47 @@ describe("networkProxy", () => {
 	})
 
 	describe("security", () => {
-		it("should not disable TLS verification unless tlsInsecure is enabled", () => {
+		it("should replace the insecure dispatcher immediately when certificate verification is enabled", async () => {
+			let tlsInsecure = true
+			let enabled = true
+			mockConfig.get.mockImplementation((key: string) => {
+				if (key === "debugProxy.enabled") return enabled
+				if (key === "debugProxy.serverUrl") return "https://proxy.example.com:3128"
+				if (key === "debugProxy.tlsInsecure") return tlsInsecure
+				return undefined
+			})
+			const previousDispatcher = undici.getGlobalDispatcher()
+			const previousFetch = globalThis.fetch
+			await initializeNetworkProxy(createMockContext(vscode.ExtensionMode.Development), mockOutputChannel)
+			const changeConfig = vi.mocked(vscode.workspace.onDidChangeConfiguration).mock.calls[0][0]
+			const insecureDispatcher = undici.getGlobalDispatcher()
+			expect(globalThis.fetch).toBe(undici.fetch)
+			expect(undici.ProxyAgent).toHaveBeenLastCalledWith({
+				uri: "https://proxy.example.com:3128",
+				proxyTls: { rejectUnauthorized: false },
+				requestTls: { rejectUnauthorized: false },
+			})
+
+			tlsInsecure = false
+			changeConfig({ affectsConfiguration: (key) => key.endsWith(".tlsInsecure") })
+
+			const strictDispatcher = undici.getGlobalDispatcher()
+			expect(strictDispatcher).not.toBe(insecureDispatcher)
+			expect(insecureDispatcher).toHaveProperty("destroyed", true)
+			expect(undici.ProxyAgent).toHaveBeenLastCalledWith({
+				uri: "https://proxy.example.com:3128",
+				proxyTls: { rejectUnauthorized: true },
+				requestTls: { rejectUnauthorized: true },
+			})
+			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
+
+			enabled = false
+			changeConfig({ affectsConfiguration: (key) => key.endsWith(".enabled") })
+			expect(undici.getGlobalDispatcher()).toBe(previousDispatcher)
+			expect(globalThis.fetch).toBe(previousFetch)
+		})
+
+		it("should not disable TLS verification unless tlsInsecure is enabled", async () => {
 			mockConfig.get.mockImplementation((key: string) => {
 				if (key === "debugProxy.enabled") return true
 				if (key === "debugProxy.serverUrl") return "http://localhost:8080"
@@ -324,7 +379,7 @@ describe("networkProxy", () => {
 			})
 			const context = createMockContext(vscode.ExtensionMode.Development)
 
-			void initializeNetworkProxy(context, mockOutputChannel)
+			await initializeNetworkProxy(context, mockOutputChannel)
 
 			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
 		})
