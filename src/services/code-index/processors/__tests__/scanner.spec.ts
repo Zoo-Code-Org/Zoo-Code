@@ -1,7 +1,7 @@
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
 import { DirectoryScanner } from "../scanner"
-import { stat } from "fs/promises"
+import { readIndexableFile } from "../read-indexable-file"
 
 // Mock TelemetryService
 vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
@@ -12,17 +12,7 @@ vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
 	},
 }))
 
-vi.mock("fs/promises", () => ({
-	default: {
-		readFile: vi.fn(),
-		writeFile: vi.fn(),
-		mkdir: vi.fn(),
-		access: vi.fn(),
-		rename: vi.fn(),
-		constants: {},
-	},
-	stat: vi.fn(),
-}))
+vi.mock("../read-indexable-file")
 
 // Create a simple mock for vscode since we can't access the real one
 vi.mock("vscode", () => ({
@@ -39,9 +29,6 @@ vi.mock("vscode", () => ({
 				fsPath: "/mock/workspace",
 			},
 		}),
-		fs: {
-			readFile: vi.fn().mockResolvedValue(Buffer.from("test content")),
-		},
 	},
 	Uri: {
 		file: vi.fn().mockImplementation((path) => {
@@ -74,7 +61,6 @@ describe("DirectoryScanner", () => {
 	let mockCodeParser: any
 	let mockCacheManager: any
 	let mockIgnoreInstance: any
-	let mockStats: any
 
 	beforeEach(async () => {
 		mockEmbedder = {
@@ -114,39 +100,7 @@ describe("DirectoryScanner", () => {
 			mockIgnoreInstance,
 		)
 
-		// Mock default implementations - create proper Stats object
-		mockStats = {
-			size: 1024,
-			isFile: () => true,
-			isDirectory: () => false,
-			isBlockDevice: () => false,
-			isCharacterDevice: () => false,
-			isSymbolicLink: () => false,
-			isFIFO: () => false,
-			isSocket: () => false,
-			dev: 0,
-			ino: 0,
-			mode: 0,
-			nlink: 0,
-			uid: 0,
-			gid: 0,
-			rdev: 0,
-			blksize: 0,
-			blocks: 0,
-			atimeMs: 0,
-			mtimeMs: 0,
-			ctimeMs: 0,
-			birthtimeMs: 0,
-			atime: new Date(),
-			mtime: new Date(),
-			ctime: new Date(),
-			birthtime: new Date(),
-			atimeNs: BigInt(0),
-			mtimeNs: BigInt(0),
-			ctimeNs: BigInt(0),
-			birthtimeNs: BigInt(0),
-		}
-		vi.mocked(stat).mockResolvedValue(mockStats)
+		vi.mocked(readIndexableFile).mockResolvedValue({ content: Buffer.from("test content") })
 
 		// Get and mock the listFiles function
 		const { listFiles } = await import("../../../glob/list-files")
@@ -154,20 +108,18 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
-		it("should skip files larger than MAX_FILE_SIZE_BYTES", async () => {
+		it("skips files rejected by the shared reader before parsing or indexing", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
 
-			// Create large file mock stats
-			const largeFileStats = {
-				...mockStats,
-				size: 2 * 1024 * 1024, // 2MB > 1MB limit
-			}
-			vi.mocked(stat).mockResolvedValueOnce(largeFileStats)
+			vi.mocked(readIndexableFile).mockResolvedValueOnce({ reason: "File is too large" })
 
 			const result = await scanner.scanDirectory("/test")
 			expect(result.stats.skipped).toBe(1)
 			expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
+			expect(readIndexableFile).toHaveBeenCalledWith("/test", "test/file1.js")
+			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 		})
 
 		it("should parse changed files and return empty codeBlocks array", async () => {

@@ -1106,7 +1106,7 @@
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 26
+			"count": 25
 		}
 	},
 	"services/code-index/processors/file-watcher.ts": {

@@ -1,7 +1,6 @@
 import { listFiles } from "../../glob/list-files"
 import { Ignore } from "ignore"
 import { RooIgnoreController } from "../../../core/ignore/RooIgnoreController"
-import { stat } from "fs/promises"
 import * as path from "path"
 import { generateNormalizedAbsolutePath, generateRelativeFilePath } from "../shared/get-relative-path"
 import { getWorkspacePathForContext } from "../../../utils/path"
@@ -16,7 +15,6 @@ import { CacheManager } from "../cache-manager"
 import { t } from "../../../i18n"
 import {
 	QDRANT_CODE_BLOCK_NAMESPACE,
-	MAX_FILE_SIZE_BYTES,
 	MAX_LIST_FILES_LIMIT_CODE_INDEX,
 	BATCH_SEGMENT_THRESHOLD,
 	MAX_BATCH_RETRIES,
@@ -30,6 +28,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 import { sanitizeErrorMessage } from "../shared/validation-helpers"
 import { Package } from "../../../shared/package"
+import { readIndexableFile } from "./read-indexable-file"
 
 export class DirectoryScanner implements IDirectoryScanner {
 	private readonly batchSegmentThreshold: number
@@ -132,17 +131,12 @@ export class DirectoryScanner implements IDirectoryScanner {
 				if (signal?.aborted) return
 
 				try {
-					// Check file size
-					const stats = await stat(filePath)
-					if (stats.size > MAX_FILE_SIZE_BYTES) {
-						skippedCount++ // Skip large files
+					const read = await readIndexableFile(directoryPath, filePath)
+					if ("reason" in read) {
+						skippedCount++
 						return
 					}
-
-					// Read file content
-					const content = await vscode.workspace.fs
-						.readFile(vscode.Uri.file(filePath))
-						.then((buffer) => Buffer.from(buffer).toString("utf-8"))
+					const content = Buffer.from(read.content).toString("utf-8")
 
 					// Calculate current hash
 					const currentFileHash = createHash("sha256").update(content).digest("hex")
