@@ -72,8 +72,11 @@ export interface ImageProcessingResult {
 /**
  * Reads an image file and returns both the data URL and buffer
  */
-export async function readImageAsDataUrlWithBuffer(filePath: string): Promise<{ dataUrl: string; buffer: Buffer }> {
-	const fileBuffer = await fs.readFile(filePath)
+export async function readImageAsDataUrlWithBuffer(
+	filePath: string,
+	handle?: fs.FileHandle,
+): Promise<{ dataUrl: string; buffer: Buffer }> {
+	const fileBuffer = handle ? await handle.readFile() : await fs.readFile(filePath)
 	const base64 = fileBuffer.toString("base64")
 	const ext = path.extname(filePath).toLowerCase()
 
@@ -94,7 +97,7 @@ export function isSupportedImageFormat(extension: string): boolean {
  * Validates if an image can be processed based on size limits and model support
  */
 export async function validateImageForProcessing(
-	fullPath: string,
+	fullPath: string | fs.FileHandle,
 	supportsImages: boolean,
 	maxImageFileSize: number,
 	maxTotalImageSize: number,
@@ -109,7 +112,7 @@ export async function validateImageForProcessing(
 		}
 	}
 
-	const imageStats = await fs.stat(fullPath)
+	const imageStats = typeof fullPath === "string" ? await fs.stat(fullPath) : await fullPath.stat()
 	const imageSizeInMB = imageStats.size / (1024 * 1024)
 
 	// Check individual file size limit
@@ -147,9 +150,9 @@ export async function validateImageForProcessing(
 /**
  * Processes an image file and returns the result
  */
-export async function processImageFile(fullPath: string): Promise<ImageProcessingResult> {
-	const imageStats = await fs.stat(fullPath)
-	const { dataUrl, buffer } = await readImageAsDataUrlWithBuffer(fullPath)
+export async function processImageFile(fullPath: string, handle?: fs.FileHandle): Promise<ImageProcessingResult> {
+	const imageStats = handle ? await handle.stat() : await fs.stat(fullPath)
+	const { dataUrl, buffer } = await readImageAsDataUrlWithBuffer(fullPath, handle)
 	const imageSizeInKB = Math.round(imageStats.size / 1024)
 	const imageSizeInMB = imageStats.size / (1024 * 1024)
 	const noticeText = t("tools:readFile.imageWithSize", { size: imageSizeInKB })

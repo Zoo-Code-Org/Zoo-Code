@@ -12,6 +12,7 @@
  * - Output structure formatting
  */
 
+import type { FileHandle } from "fs/promises"
 import os from "os"
 import path from "path"
 import * as vscode from "vscode"
@@ -24,7 +25,7 @@ import { isBinaryFile } from "isbinaryfile"
 import { readFileTool } from "../ReadFileTool"
 import { formatResponse } from "../../prompts/responses"
 import { validateImageForProcessing, processImageFile, isSupportedImageFormat } from "../helpers/imageHelpers"
-import { extractTextFromFile, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
+import { extractTextFromBuffer, getSupportedBinaryFormats } from "../../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../../integrations/misc/indentation-reader"
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -41,14 +42,15 @@ vi.mock("path", async () => {
 })
 
 vi.mock("fs/promises", () => ({
-	readFile: vi.fn(),
-	stat: vi.fn(),
+	realpath: vi.fn(),
+	lstat: vi.fn(),
+	open: vi.fn(),
 }))
 
 vi.mock("isbinaryfile")
 
 vi.mock("../../../integrations/misc/extract-text", () => ({
-	extractTextFromFile: vi.fn(),
+	extractTextFromBuffer: vi.fn(),
 	addLineNumbers: vi.fn().mockImplementation((text: string, startLine = 1) => {
 		if (!text) return ""
 		const lines = text.split("\n")
@@ -118,11 +120,25 @@ vi.mock("../../prompts/responses", () => ({
 
 // Mock fs/promises
 const fsPromises = await import("fs/promises")
-const mockedFsReadFile = vi.mocked(fsPromises.readFile)
-const mockedFsStat = vi.mocked(fsPromises.stat)
+const mockedFsReadFile = vi.fn<() => Promise<Buffer | string>>()
+const mockedFsStat = vi.mocked(fsPromises.lstat)
+const mockedFsOpen = vi.mocked(fsPromises.open)
+const mockedFsRealpath = vi.mocked(fsPromises.realpath)
+const mockedHandle = {
+	readFile: mockedFsReadFile,
+	stat: vi.fn(),
+	read: vi.fn(),
+	close: vi.fn(),
+}
+const regularFile = {
+	isDirectory: () => false,
+	isFile: () => true,
+	dev: 1n,
+	ino: 1n,
+} satisfies Partial<import("fs").BigIntStats>
 
 const mockedIsBinaryFile = vi.mocked(isBinaryFile)
-const mockedExtractTextFromFile = vi.mocked(extractTextFromFile)
+const mockedExtractTextFromBuffer = vi.mocked(extractTextFromBuffer)
 const mockedReadWithSlice = vi.mocked(readWithSlice)
 const mockedReadWithIndentation = vi.mocked(readWithIndentation)
 const mockedIsSupportedImageFormat = vi.mocked(isSupportedImageFormat)
@@ -204,7 +220,12 @@ describe("ReadFileTool", () => {
 		vi.clearAllMocks()
 
 		// Default mock implementations
-		mockedFsStat.mockResolvedValue({ isDirectory: () => false } as any)
+		mockedFsRealpath.mockImplementation(async (filePath) => String(filePath))
+		mockedFsStat.mockResolvedValue(regularFile as Awaited<ReturnType<typeof fsPromises.lstat>>)
+		mockedFsOpen.mockResolvedValue(mockedHandle as unknown as FileHandle)
+		mockedHandle.stat.mockResolvedValue(regularFile)
+		mockedHandle.read.mockResolvedValue({ bytesRead: 0 })
+		mockedHandle.close.mockResolvedValue(undefined)
 		mockedIsBinaryFile.mockResolvedValue(false)
 		mockedFsReadFile.mockResolvedValue(Buffer.from("test content"))
 		mockedReadWithSlice.mockReturnValue({
@@ -310,6 +331,61 @@ describe("ReadFileTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "secret.env")
 			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith("secret.env")
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("blocked by the .rooignore"))
+		})
+	})
+
+	describe.each([
+		["native", (file: string) => ({ path: file })],
+		["legacy", (file: string) => ({ files: [{ path: file }], _legacyFormat: true as const })],
+	] as const)("%s read target handling", (_format, params) => {
+		it("asks about the resolved outside target and does not read bytes on denial", async () => {
+			useTaskCwdAsWorkspace()
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			const target = path.resolve("/test/shared/document.txt")
+			mockedFsRealpath.mockResolvedValueOnce(target)
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked" })
+
+			await readFileTool.execute(params("document.txt"), mockTask as unknown as Task, callbacks)
+
+			expect(mockTask.ask.mock.calls[0][5]).toEqual({
+				fileTargets: [{ absolutePath: target, isOutsideWorkspace: true }],
+			})
+			expect(mockTask.ask.mock.calls[0][1]).toContain(JSON.stringify(target))
+			expect(mockedHandle.read).not.toHaveBeenCalled()
+			expect(mockedFsReadFile).not.toHaveBeenCalled()
+			expect(mockedHandle.close).toHaveBeenCalledOnce()
+		})
+
+		it("reads from the already opened file after approval", async () => {
+			useTaskCwdAsWorkspace()
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			const target = path.resolve(mockTask.cwd, "document.txt")
+			mockTask.ask.mockImplementation(async () => {
+				expect(mockedFsOpen).toHaveBeenCalledExactlyOnceWith(target, expect.any(Number))
+				expect(mockedFsReadFile).not.toHaveBeenCalled()
+				return { response: "yesButtonClicked" }
+			})
+
+			await readFileTool.execute(params("document.txt"), mockTask as unknown as Task, callbacks)
+
+			expect(mockedFsOpen).toHaveBeenCalledTimes(1)
+			expect(mockedFsReadFile).toHaveBeenCalledOnce()
+			expect(mockedHandle.close).toHaveBeenCalledOnce()
+		})
+
+		it("rejects a mismatch between the target and opened file identity", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			mockedHandle.stat.mockResolvedValueOnce({ ...regularFile, ino: 2n })
+
+			await readFileTool.execute(params("document.txt"), mockTask as unknown as Task, callbacks)
+
+			expect(mockTask.ask).not.toHaveBeenCalled()
+			expect(mockedHandle.read).not.toHaveBeenCalled()
+			expect(mockedHandle.close).toHaveBeenCalledOnce()
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File target changed"))
 		})
 	})
 
@@ -440,11 +516,11 @@ describe("ReadFileTool", () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
 
-			mockedExtractTextFromFile.mockResolvedValue("PDF content here")
+			mockedExtractTextFromBuffer.mockResolvedValue("PDF content here")
 
 			await readFileTool.execute({ path: "document.pdf" }, mockTask as any, callbacks)
 
-			expect(mockedExtractTextFromFile).toHaveBeenCalled()
+			expect(mockedExtractTextFromBuffer).toHaveBeenCalled()
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("PDF content here"))
 		})
 
@@ -452,11 +528,11 @@ describe("ReadFileTool", () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
 
-			mockedExtractTextFromFile.mockResolvedValue("DOCX content here")
+			mockedExtractTextFromBuffer.mockResolvedValue("DOCX content here")
 
 			await readFileTool.execute({ path: "document.docx" }, mockTask as any, callbacks)
 
-			expect(mockedExtractTextFromFile).toHaveBeenCalled()
+			expect(mockedExtractTextFromBuffer).toHaveBeenCalled()
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("DOCX content here"))
 		})
 
@@ -476,7 +552,7 @@ describe("ReadFileTool", () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
 
-			mockedExtractTextFromFile.mockRejectedValue(new Error("Extraction failed"))
+			mockedExtractTextFromBuffer.mockRejectedValue(new Error("Extraction failed"))
 
 			await readFileTool.execute({ path: "corrupt.pdf" }, mockTask as any, callbacks)
 
@@ -901,7 +977,7 @@ describe("ReadFileTool", () => {
 					{ fileTargets: [target] },
 				]),
 			)
-			expect(mockedFsReadFile.mock.calls.map(([target]) => target)).toEqual(
+			expect(mockedFsOpen.mock.calls.map(([target]) => target)).toEqual(
 				targets.map(({ absolutePath }) => absolutePath),
 			)
 		})
@@ -925,10 +1001,15 @@ describe("ReadFileTool", () => {
 					return { response: answer.response, text: JSON.stringify(permissions) }
 				})
 				const updateFileResult = vi.fn()
+				const pathResolveForBatch = (file: string) => path.resolve(mockTask.cwd, file)
 				const filesToApprove = (answer.files ?? ["file1.ts", "file2.ts"]).map((path) => ({
 					path,
 					status: "pending" as const,
 					entry: { path },
+					target: {
+						absolutePath: pathResolveForBatch(path),
+						isOutsideWorkspace: path.startsWith("../"),
+					},
 				}))
 
 				await readFileTool["requestApproval"](mockTask as never, "batch-call", filesToApprove, updateFileResult)
@@ -1037,7 +1118,7 @@ describe("ReadFileTool", () => {
 
 			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
 			// fs.readFile with "utf8" encoding returns a string, not a Buffer
-			mockedFsReadFile.mockResolvedValue("line1\nline2\nline3\nline4\nline5" as any)
+			mockedFsReadFile.mockResolvedValue("line1\nline2\nline3\nline4\nline5")
 
 			await readFileTool.execute(
 				{ files: [{ path: "test.ts", lineRanges: [{ start: 2, end: 4 }] }] } as any,
@@ -1208,7 +1289,7 @@ describe("ReadFileTool", () => {
 				)
 				expect(mockedFsReadFile).not.toHaveBeenCalled()
 				expect(mockedFsStat).not.toHaveBeenCalled()
-				expect(mockedExtractTextFromFile).not.toHaveBeenCalled()
+				expect(mockedExtractTextFromBuffer).not.toHaveBeenCalled()
 			},
 		)
 
@@ -1233,7 +1314,7 @@ describe("ReadFileTool", () => {
 			)
 			expect(mockedFsReadFile).not.toHaveBeenCalled()
 			expect(mockedFsStat).not.toHaveBeenCalled()
-			expect(mockedExtractTextFromFile).not.toHaveBeenCalled()
+			expect(mockedExtractTextFromBuffer).not.toHaveBeenCalled()
 		})
 
 		it.each(["src/app.ts", "src/файл.ts", "src/e\u0301-📚.ts"])(
