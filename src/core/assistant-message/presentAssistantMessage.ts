@@ -909,6 +909,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 			switch (block.name) {
 				case "write_to_file":
+					if (block.partial) {
+						break
+					}
 					await checkpointSaveAndMark(cline)
 					await writeToFileTool.handle(cline, block as ToolUse<"write_to_file">, {
 						askApproval,
