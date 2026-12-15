@@ -131,7 +131,7 @@ export class DiffViewProvider {
 
 		// Make sure the file exists before we open it.
 		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
+			await fs.writeFile(absolutePath, "", { flag: "wx" })
 		}
 
 		// If the file was already open, close it (must happen after showing the
@@ -1137,6 +1137,7 @@ export class DiffViewProvider {
 	 * @param relPath - Relative path to the file
 	 * @param content - Content to write to the file
 	 * @param openFile - Whether to show the file in editor (false = open in memory only for diagnostics)
+	 * @param approvedEditType - The final write classification. Creates must not overwrite a path that now exists.
 	 * @returns Result of the save operation including any new problems detected
 	 */
 	async saveDirectly(
@@ -1145,6 +1146,7 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		approvedEditType?: "create" | "modify",
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1152,12 +1154,25 @@ export class DiffViewProvider {
 	}> {
 		const absolutePath = path.resolve(this.cwd, relPath)
 
+		if (
+			approvedEditType &&
+			vscode.workspace.textDocuments.some(
+				(doc) => doc.isDirty && doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
+			)
+		) {
+			throw new Error(`Save or discard unsaved changes before writing to ${relPath}.`)
+		}
+
 		// Get diagnostics before editing the file
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
 		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		await fs.writeFile(
+			absolutePath,
+			content,
+			approvedEditType === "create" ? { encoding: "utf-8", flag: "wx" } : "utf-8",
+		)
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1172,7 +1187,7 @@ export class DiffViewProvider {
 			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			if (doc.isDirty) {
+			if (!approvedEditType && doc.isDirty) {
 				await doc.save()
 			}
 
