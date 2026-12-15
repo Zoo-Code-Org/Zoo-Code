@@ -5,6 +5,37 @@ vi.mock("../../../services/destructive-command-guard", () => ({
 	runDcg: vi.fn().mockResolvedValue({ decision: "allow" }),
 }))
 
+vi.mock("../../ignore/RooIgnoreController", () => ({
+	RooIgnoreController: class {
+		async initialize() {}
+		validateAccess() {
+			return true
+		}
+		dispose() {}
+	},
+}))
+
+vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
+	CodeIndexManagerRegistry: {
+		getOrCreate: vi.fn().mockReturnValue(undefined),
+	},
+}))
+
+const { mockBuildApiHandler } = vi.hoisted(() => ({
+	mockBuildApiHandler: vi.fn(),
+}))
+
+vi.mock("../../../api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../../api")>()
+	return {
+		...actual,
+		buildApiHandler: (...args: Parameters<typeof actual.buildApiHandler>) =>
+			mockBuildApiHandler.getMockImplementation()
+				? mockBuildApiHandler(...args)
+				: actual.buildApiHandler(...args),
+	}
+})
+
 import {
 	continueSubagentSession,
 	discardSubagentWorktree,
@@ -15,8 +46,11 @@ import {
 	runParallelSubagents,
 } from "../SubagentManager"
 import { checkAutoApproval } from "../../auto-approval"
+import { providerIdentifiers } from "@roo-code/types"
 import { RunSubagentsTool } from "../../tools/RunSubagentsTool"
 import { ManageSubagentWorktreeTool } from "../../tools/ManageSubagentWorktreeTool"
+import { readFileTool } from "../../tools/ReadFileTool"
+import { listFilesTool } from "../../tools/ListFilesTool"
 import type { Task } from "../../task/Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import type { ToolCallbacks } from "../../tools/BaseTool"
@@ -186,5 +220,151 @@ describe("SubagentManager safety, isolation, and parallel runner", () => {
 		await wtTool.execute({ subagent_id: "sa-1", action: "bad" as "merge" }, mockTask, mockCallbacks)
 		expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Invalid action"))
+	})
+
+	it("forwards adaptive reasoning effort and runs consecutive read-only tools concurrently", async () => {
+		const callOrder: string[] = []
+		let resolveRead!: () => void
+		let resolveList!: () => void
+		const readGate = new Promise<void>((resolve) => {
+			resolveRead = resolve
+		})
+		const listGate = new Promise<void>((resolve) => {
+			resolveList = resolve
+		})
+
+		const readSpy = vi
+			.spyOn(readFileTool as unknown as { handle: (...args: unknown[]) => Promise<void> }, "handle")
+			.mockImplementation(async (_task, _block, callbacks) => {
+				callOrder.push("read:start")
+				await readGate
+				callOrder.push("read:end")
+				;(callbacks as ToolCallbacks).pushToolResult("file contents")
+			})
+		const listSpy = vi
+			.spyOn(listFilesTool as unknown as { handle: (...args: unknown[]) => Promise<void> }, "handle")
+			.mockImplementation(async (_task, _block, callbacks) => {
+				callOrder.push("list:start")
+				await listGate
+				callOrder.push("list:end")
+				;(callbacks as ToolCallbacks).pushToolResult("dir listing")
+			})
+
+		let secondTurnContents: Array<unknown> = []
+		const createMessageMock = vi.fn().mockImplementation(async function* (
+			_systemPrompt: string,
+			messages: Array<{ role: string; content: unknown }>,
+			_metadata?: { reasoningEffort?: string },
+		) {
+			if (createMessageMock.mock.calls.length === 1) {
+				yield {
+					type: "tool_call",
+					id: "read-1",
+					name: "read_file",
+					arguments: JSON.stringify({ path: "README.md" }),
+				}
+				yield {
+					type: "tool_call",
+					id: "list-1",
+					name: "list_files",
+					arguments: JSON.stringify({ path: "." }),
+				}
+				return
+			}
+			// Second turn receives ordered tool_results and completes
+			const lastMsg = messages[messages.length - 1]
+			const blocks = Array.isArray(lastMsg?.content)
+				? (lastMsg.content as Array<{ type: string; content?: unknown }>)
+				: []
+			secondTurnContents = blocks.map((b) => b.content)
+			yield {
+				type: "tool_call",
+				id: "done-1",
+				name: "attempt_completion",
+				arguments: JSON.stringify({ result: "Inspected README and directory." }),
+			}
+		})
+
+		mockBuildApiHandler.mockReturnValue({
+			getModel: () => ({
+				id: "mock-model",
+				info: {
+					contextWindow: 128000,
+					supportsNativeTools: true,
+					supportsReasoningEffort: ["low", "medium", "high"],
+				},
+			}),
+			createMessage: createMessageMock,
+		})
+
+		try {
+			const mockProvider = {
+				getState: vi.fn().mockResolvedValue({
+					apiConfiguration: { apiProvider: providerIdentifiers.openaiNative },
+				}),
+				getMcpHub: vi.fn().mockReturnValue(undefined),
+				context: { globalStorageUri: { fsPath: "/tmp/zoo-global" } },
+			} as unknown as ClineProvider
+
+			const mockTask = {
+				taskId: "parent-1",
+				cwd: "/tmp/zoo-subagent-test",
+				abort: false,
+				abandoned: false,
+				apiConfiguration: { apiProvider: providerIdentifiers.openaiNative },
+				providerRef: new WeakRef(mockProvider),
+				registerSubagentAbortController: vi.fn(),
+				unregisterSubagentAbortController: vi.fn(),
+				userInputContent: vi.fn(),
+			} as unknown as Task
+
+			const runPromise = runParallelSubagents({
+				briefs: [{ role: "Reader", prompt: "Inspect README.md", access: "read_only" }],
+				parentTask: mockTask,
+			})
+
+			// Wait for both read_file and list_files to start concurrently before resolving either
+			const earlyFinish = runPromise.then((s) => ({ kind: "finished" as const, states: s }))
+			const waitResult = await Promise.race([
+				earlyFinish,
+				vi
+					.waitFor(() => {
+						expect(readSpy).toHaveBeenCalledTimes(1)
+						expect(listSpy).toHaveBeenCalledTimes(1)
+					})
+					.then(() => ({ kind: "started" as const })),
+			])
+			if (waitResult.kind === "finished") {
+				throw new Error(`Subagent finished before calling tools: ${JSON.stringify(waitResult.states)}`)
+			}
+			expect(callOrder.slice(0, 2)).toEqual(["read:start", "list:start"])
+
+			// Resolve list first to ensure tool_results are still ordered as [read-1, list-1]
+			resolveList()
+			await Promise.resolve()
+			resolveRead()
+
+			const states = await runPromise
+			expect(states).toHaveLength(1)
+			expect({ status: states[0].status, error: states[0].error }).toEqual({
+				status: "completed",
+				error: undefined,
+			})
+			expect(createMessageMock).toHaveBeenCalledTimes(2)
+			expect(callOrder).toEqual(["read:start", "list:start", "list:end", "read:end"])
+			expect(secondTurnContents).toEqual(["file contents", "dir listing"])
+			expect(createMessageMock.mock.calls[0][2]).toEqual(
+				expect.objectContaining({
+					taskId: expect.stringContaining("parent-1:"),
+					reasoningEffort: "low",
+				}),
+			)
+		} finally {
+			resolveList()
+			resolveRead()
+			readSpy.mockRestore()
+			listSpy.mockRestore()
+			mockBuildApiHandler.mockReset()
+		}
 	})
 })

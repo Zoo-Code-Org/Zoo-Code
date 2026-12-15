@@ -10,11 +10,13 @@ import type { Anthropic } from "@anthropic-ai/sdk"
 import type {
 	ModelInfo,
 	ProviderSettings,
+	ReasoningEffortExtended,
 	SubagentAccessMode,
 	SubagentItemState,
 	SubagentWorkspaceMode,
 	ToolName,
 } from "@roo-code/types"
+import { resolveAdaptiveReasoningEffort } from "../../api/transform/auto-reasoning"
 import { worktreeService } from "@roo-code/core"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 
@@ -93,6 +95,9 @@ const FORBIDDEN_SUBAGENT_TOOLS = new Set<string>([
 	"switch_mode",
 	"ask_followup_question",
 	"present_plan",
+	"render_widget",
+	"memory_save",
+	"schedule",
 	"browser_action",
 	"update_todo_list",
 ])
@@ -840,6 +845,7 @@ async function consumeModelTurn(
 	taskId: string,
 	mode: string,
 	abortSignal: AbortSignal,
+	reasoningEffort?: ReasoningEffortExtended,
 ): Promise<{ assistantText: string; toolCalls: ToolUse[] }> {
 	const stream = api.createMessage(systemPrompt, messages, {
 		taskId,
@@ -847,6 +853,7 @@ async function consumeModelTurn(
 		tools,
 		parallelToolCalls: true,
 		abortSignal,
+		...(reasoningEffort ? { reasoningEffort } : {}),
 	})
 
 	const parserScope = NativeToolCallParser.createScope()
@@ -1011,6 +1018,13 @@ async function runSubagentLoop(params: {
 			onProgress()
 			trimSubagentConversation(conversation)
 
+			const turnReasoningEffort = resolveAdaptiveReasoningEffort({
+				apiConfiguration: apiConfig,
+				modelInfo,
+				mode: effectiveMode,
+				messages: conversation,
+			})
+
 			const { assistantText, toolCalls } = await consumeModelTurn(
 				api,
 				systemPrompt,
@@ -1019,6 +1033,7 @@ async function runSubagentLoop(params: {
 				`${parentTask.taskId}:${stateEntry.id}`,
 				effectiveMode,
 				subagentAbort.signal,
+				turnReasoningEffort,
 			)
 
 			if (subagentAbort.signal.aborted || parentTask.abort || parentTask.abandoned) {
@@ -1053,7 +1068,98 @@ async function runSubagentLoop(params: {
 			const toolResults: Anthropic.ToolResultBlockParam[] = []
 			let completedByTool = false
 
-			for (const call of toolCalls) {
+			const executeSingleHeadlessCall = async (call: ToolUse): Promise<Anthropic.ToolResultBlockParam> => {
+				const toolId = sanitizeToolUseId(call.id ?? crypto.randomUUID())
+				const toolName = call.name
+
+				if (!isToolAllowedInSubagent(toolName, access)) {
+					return {
+						type: "tool_result",
+						tool_use_id: toolId,
+						content: formatResponse.toolError(
+							`Tool '${toolName}' is not permitted in a ${access} subagent.`,
+						) as string,
+						is_error: true,
+					}
+				}
+
+				const toolInstance = HEADLESS_TOOLS_MAP[toolName]
+				if (!toolInstance) {
+					return {
+						type: "tool_result",
+						tool_use_id: toolId,
+						content: formatResponse.toolError(`Unsupported subagent tool '${toolName}'.`) as string,
+						is_error: true,
+					}
+				}
+
+				let capturedResult: ToolResponse = ""
+				let toolFailed = false
+				let localDeniedNote: string | undefined
+				const callbacks: ToolCallbacks = {
+					toolCallId: toolId,
+					askApproval: async (type, partialMessage) => {
+						deniedNote = undefined
+						const res = await proxyTask.ask(type, partialMessage, false)
+						localDeniedNote = deniedNote
+						return res.response === "yesButtonClicked"
+					},
+					handleError: async (action, err) => {
+						toolFailed = true
+						capturedResult = formatResponse.toolError(
+							`Error ${action}: ${err instanceof Error ? err.message : String(err)}`,
+						)
+					},
+					pushToolResult: (content) => {
+						capturedResult = content
+					},
+				}
+
+				try {
+					await toolInstance.handle(proxyTask, call as ToolUse<ToolName>, callbacks)
+				} catch (err) {
+					toolFailed = true
+					capturedResult = formatResponse.toolError(
+						`Tool execution failed: ${err instanceof Error ? err.message : String(err)}`,
+					)
+				}
+
+				if (!capturedResult && localDeniedNote) {
+					toolFailed = true
+					capturedResult = formatResponse.toolError(localDeniedNote)
+				}
+
+				return {
+					type: "tool_result",
+					tool_use_id: toolId,
+					content: formatToolResultForApi(capturedResult || "(no output)"),
+					...(toolFailed ? { is_error: true } : {}),
+				}
+			}
+
+			for (let callIdx = 0; callIdx < toolCalls.length; callIdx++) {
+				// Run consecutive read-only tool calls concurrently when 2+ appear together.
+				if (READ_ONLY_SUBAGENT_TOOLS.has(toolCalls[callIdx].name)) {
+					let batchEnd = callIdx + 1
+					while (batchEnd < toolCalls.length && READ_ONLY_SUBAGENT_TOOLS.has(toolCalls[batchEnd].name)) {
+						batchEnd++
+					}
+					if (batchEnd - callIdx >= 2) {
+						stateEntry.currentTool = toolCalls
+							.slice(callIdx, batchEnd)
+							.map((c) => c.name)
+							.join(", ")
+						onProgress()
+						const batchResults = await Promise.all(
+							toolCalls.slice(callIdx, batchEnd).map((c) => executeSingleHeadlessCall(c)),
+						)
+						toolResults.push(...batchResults)
+						callIdx = batchEnd - 1
+						continue
+					}
+				}
+
+				const call = toolCalls[callIdx]
 				const toolId = sanitizeToolUseId(call.id ?? crypto.randomUUID())
 				const toolName = call.name
 				stateEntry.currentTool = toolName
@@ -1159,57 +1265,7 @@ async function runSubagentLoop(params: {
 					continue
 				}
 
-				const toolInstance = HEADLESS_TOOLS_MAP[toolName]
-				if (!toolInstance) {
-					toolResults.push({
-						type: "tool_result",
-						tool_use_id: toolId,
-						content: formatResponse.toolError(`Unsupported subagent tool '${toolName}'.`) as string,
-						is_error: true,
-					})
-					continue
-				}
-
-				let capturedResult: ToolResponse = ""
-				let toolFailed = false
-				deniedNote = undefined
-				const callbacks: ToolCallbacks = {
-					toolCallId: toolId,
-					askApproval: async (type, partialMessage) => {
-						const res = await proxyTask.ask(type, partialMessage, false)
-						return res.response === "yesButtonClicked"
-					},
-					handleError: async (action, err) => {
-						toolFailed = true
-						capturedResult = formatResponse.toolError(
-							`Error ${action}: ${err instanceof Error ? err.message : String(err)}`,
-						)
-					},
-					pushToolResult: (content) => {
-						capturedResult = content
-					},
-				}
-
-				try {
-					await toolInstance.handle(proxyTask, call as ToolUse<ToolName>, callbacks)
-				} catch (err) {
-					toolFailed = true
-					capturedResult = formatResponse.toolError(
-						`Tool execution failed: ${err instanceof Error ? err.message : String(err)}`,
-					)
-				}
-
-				if (!capturedResult && deniedNote) {
-					toolFailed = true
-					capturedResult = formatResponse.toolError(deniedNote)
-				}
-
-				toolResults.push({
-					type: "tool_result",
-					tool_use_id: toolId,
-					content: formatToolResultForApi(capturedResult || "(no output)"),
-					...(toolFailed ? { is_error: true } : {}),
-				})
+				toolResults.push(await executeSingleHeadlessCall(call))
 			}
 
 			stateEntry.currentTool = undefined
