@@ -180,14 +180,14 @@ describe("auto-imported command lists survive a later save", () => {
 		// what the next read reports.
 		const config = makeWorkspaceConfiguration({
 			workspaceCommandListsEnabled: true,
-			autoImportSettingsPath: "/mock/auto-import.json",
 		})
 		update = vi.fn(async (key: string, value: unknown) => {
 			settingsFile[key as keyof CommandLists] = value as string[]
 		})
 		const inspect = vi.fn((key: string) => ({
 			key,
-			globalValue: settingsFile[key as keyof CommandLists],
+			globalValue:
+				key === "autoImportSettingsPath" ? "/mock/auto-import.json" : settingsFile[key as keyof CommandLists],
 		}))
 		config.update = update
 		// The double answers for every key with the stored list. The real member's

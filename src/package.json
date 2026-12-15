@@ -383,6 +383,7 @@
 				"zoo-code.autoImportSettingsPath": {
 					"type": "string",
 					"default": "",
+					"scope": "machine",
 					"description": "%settings.autoImportSettingsPath.description%"
 				},
 				"zoo-code.maximumIndexedFilesForFileSearch": {
