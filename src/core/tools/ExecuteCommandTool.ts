@@ -127,14 +127,6 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 
 			const canonicalCommand = unescapeHtmlEntities(command)
 
-			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(canonicalCommand)
-
-			if (ignoredFileAttemptedToAccess) {
-				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
-				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
-				return
-			}
-
 			task.consecutiveMistakeCount = 0
 
 			// Detect shell syntax errors (unterminated quotes, unclosed heredocs) before
@@ -182,6 +174,17 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				pushToolResult(formatResponse.toolError(resolutionError))
 				return
 			}
+			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(
+				canonicalCommand,
+				workingDirectory,
+			)
+
+			if (ignoredFileAttemptedToAccess) {
+				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
+				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
+				return
+			}
+
 			let dcgDecision: DcgDecision | undefined
 			if (provider?.contextProxy.getValue("destructiveCommandGuardEnabled") === true) {
 				const workingDirectoryError = await commandWorkingDirectoryError(workingDirectory)
@@ -641,13 +644,18 @@ export async function executeCommandInTerminal(
 
 	const terminal = await TerminalRegistry.getOrCreateTerminal(workingDir, task.taskId, terminalProvider)
 
+	// A reused VS Code terminal reports its current directory through shell integration.
+	if (terminal instanceof Terminal) {
+		workingDir = terminal.getCurrentWorkingDirectory()
+	}
+	const ignoredOperand = task.rooIgnoreController?.validateCommand(command, workingDir)
+	if (ignoredOperand) {
+		await task.say("rooignore_error", ignoredOperand)
+		return [false, formatResponse.rooIgnoreError(ignoredOperand)]
+	}
+
 	if (terminal instanceof Terminal) {
 		terminal.terminal.show(true)
-
-		// Update the working directory in case the terminal we asked for has
-		// a different working directory so that the model will know where the
-		// command actually executed.
-		workingDir = terminal.getCurrentWorkingDirectory()
 	}
 
 	const process = terminal.runCommand(command, callbacks)
