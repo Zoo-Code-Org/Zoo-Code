@@ -297,7 +297,7 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		}
 
 		// Resolve reasoning effort
-		const reasoningEffort = this.getReasoningEffort(model)
+		const reasoningEffort = this.getReasoningEffort(model, metadata)
 
 		// Format conversation
 		const formattedInput = this.formatFullConversation(systemPrompt, messages)
@@ -1349,9 +1349,14 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		}
 	}
 
-	private getReasoningEffort(model: OpenAiCodexModel): ReasoningEffortExtended | undefined {
+	private getReasoningEffort(
+		model: OpenAiCodexModel,
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): ReasoningEffortExtended | undefined {
 		const supported = model.info.supportsReasoningEffort
-		const configured = this.options.reasoningEffort
+		const configured =
+			this.options.reasoningEffort ??
+			(this.options.enableReasoningEffort !== false ? metadata?.reasoningEffort : undefined)
 		const fallback = model.info.reasoningEffort
 		const reasoningDisabled =
 			configured === "disable" || configured === "none" || this.options.enableReasoningEffort === false

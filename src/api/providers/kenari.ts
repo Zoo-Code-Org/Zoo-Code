@@ -24,6 +24,7 @@ import type {
 import { RouterProvider } from "./router-provider"
 import { getKenariModels } from "./fetchers/kenari"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 /**
  * API handler for Kenari, an Indonesian OpenAI-compatible AI gateway billed
@@ -127,7 +128,7 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 					type: "usage",
 					inputTokens: chunk.usage.prompt_tokens || 0,
 					outputTokens: chunk.usage.completion_tokens || 0,
-					cacheReadTokens: chunk.usage.prompt_tokens_details?.cached_tokens || undefined,
+					cacheReadTokens: extractCacheReadTokens(chunk.usage),
 				}
 			}
 		}

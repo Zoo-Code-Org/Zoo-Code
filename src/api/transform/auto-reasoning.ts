@@ -4,7 +4,7 @@ import type { ModelInfo, ProviderSettings, ReasoningEffortExtended } from "@roo-
 
 export interface AutoReasoningInput {
 	apiConfiguration?: Pick<ProviderSettings, "enableReasoningEffort" | "reasoningEffort">
-	modelInfo?: Pick<ModelInfo, "supportsReasoningEffort" | "requiredReasoningEffort">
+	modelInfo?: Pick<ModelInfo, "supportsReasoningEffort" | "requiredReasoningEffort" | "reasoningEffort">
 	mode?: string
 	messages: Anthropic.Messages.MessageParam[]
 }
@@ -15,21 +15,35 @@ const COMPLEX_TASK_RE =
 	/(?:^|[^\p{L}\p{N}_])(plan|architect\w*|design|debug\w*|diagnos\w*|investigat\w*|refactor\w*|optimi[sz]\w*|migrat\w*|security|subagent\w*|race\s+condition|memory\s+leak|stack\s*trace|why\s+(?:does|is|are|did)|почин\w*|баг\w*|ошибк\w*|план\w*|архитектур\w*|спроект\w*|дебаг\w*|отлад\w*|разобра\w*|разбер\w*|почему|оптимиз\w*|рефактор\w*|миграц\w*|падает|зависа\w*|утечк\w*)(?=$|[^\p{L}\p{N}_])/iu
 
 const TOOL_ERROR_RE =
-	/\b(error|exception|failed|failure|exit\s+code\s+[1-9]\d*|traceback|ts\d{4}|referenceerror|typeerror|syntaxerror|assertionerror)\b/i
+	/(?:"status"\s*:\s*"error"|The tool execution failed|HTTP Status:\s*[45]\d\d|exit\s+code\s*:?\s*[1-9]\d*|Command failed|Traceback \(most recent call last\):|^Error\s+executing\b)/im
+
+const RETRY_ERROR_PROMPT_RE = /^\[ERROR\]\s+(?:You did not use a tool\b|Please retry\b)/im
 
 const LOW_PRIORITY_LEVELS: readonly ReasoningEffortExtended[] = ["low", "minimal", "medium", "high"]
+const MEDIUM_PRIORITY_LEVELS: readonly ReasoningEffortExtended[] = ["medium", "low", "high", "minimal"]
+const HIGH_FLOOR_PRIORITY_LEVELS: readonly ReasoningEffortExtended[] = ["medium", "high", "low", "minimal"]
 const HIGH_PRIORITY_LEVELS: readonly ReasoningEffortExtended[] = ["high", "medium", "xhigh", "max", "low"]
 
 function stripWrapperTags(text: string): string {
 	return text
 		.replace(/<environment_details>[\s\S]*?<\/environment_details>/gi, " ")
 		.replace(/<reminders>[\s\S]*?<\/reminders>/gi, " ")
+		.replace(/<workspace_diagnostics>[\s\S]*?<\/workspace_diagnostics>/gi, " ")
+		.replace(/<git_working_state>[\s\S]*?<\/git_working_state>/gi, " ")
+		.replace(/<git_commit\b[^>]*>[\s\S]*?<\/git_commit>/gi, " ")
+		.replace(/<terminal_output>[\s\S]*?<\/terminal_output>/gi, " ")
+		.replace(/<command\b[^>]*>[\s\S]*?<\/command>/gi, " ")
 		.trim()
+}
+
+function isMentionAttachmentBlock(text: string): boolean {
+	return text.startsWith("[read_file for ")
 }
 
 function extractMessageText(content: Anthropic.Messages.MessageParam["content"]): string {
 	if (typeof content === "string") {
-		return stripWrapperTags(content)
+		const cleaned = stripWrapperTags(content)
+		return isMentionAttachmentBlock(cleaned) ? "" : cleaned
 	}
 	if (!Array.isArray(content)) {
 		return ""
@@ -38,7 +52,7 @@ function extractMessageText(content: Anthropic.Messages.MessageParam["content"])
 	for (const block of content) {
 		if (block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block) {
 			const cleaned = stripWrapperTags(String(block.text ?? ""))
-			if (cleaned) {
+			if (cleaned && !isMentionAttachmentBlock(cleaned)) {
 				parts.push(cleaned)
 			}
 		}
@@ -80,21 +94,28 @@ function hasToolResultError(content: Anthropic.Messages.MessageParam["content"])
 }
 
 function clampAdaptiveLevel(
-	target: "low" | "high",
+	target: "low" | "medium" | "high" | "high_floor",
 	supportsReasoningEffort: ModelInfo["supportsReasoningEffort"],
 ): ReasoningEffortExtended | undefined {
 	if (!supportsReasoningEffort) {
 		return undefined
 	}
 	if (!Array.isArray(supportsReasoningEffort)) {
-		return target
+		return target === "high_floor" ? "medium" : target
 	}
 	const allowed = supportsReasoningEffort.filter((level) => level !== "disable" && level !== "none")
 	if (allowed.length === 0) {
 		return undefined
 	}
 	const allowedSet = new Set<string>(allowed)
-	const candidates = target === "low" ? LOW_PRIORITY_LEVELS : HIGH_PRIORITY_LEVELS
+	const candidates =
+		target === "low"
+			? LOW_PRIORITY_LEVELS
+			: target === "medium"
+				? MEDIUM_PRIORITY_LEVELS
+				: target === "high_floor"
+					? HIGH_FLOOR_PRIORITY_LEVELS
+					: HIGH_PRIORITY_LEVELS
 	for (const candidate of candidates) {
 		if (allowedSet.has(candidate)) {
 			return candidate
@@ -154,13 +175,43 @@ export function resolveAdaptiveReasoningEffort({
 
 	const nonEmptyLines = promptText ? promptText.split(/\r?\n/).filter((line) => line.trim().length > 0).length : 0
 	const hasCodeFence = promptText.includes("```")
-	const needsDeepReasoning =
-		sawToolError ||
-		toolTurnsInCurrentTurn >= 4 ||
-		promptText.length >= 260 ||
-		nonEmptyLines >= 4 ||
-		hasCodeFence ||
-		COMPLEX_TASK_RE.test(promptText)
+	const isRetryPrompt = RETRY_ERROR_PROMPT_RE.test(promptText)
+	const hasHighDefaultFloor = modelInfo.reasoningEffort === "high" || modelInfo.reasoningEffort === "max"
 
-	return clampAdaptiveLevel(needsDeepReasoning ? "high" : "low", modelInfo.supportsReasoningEffort)
+	let target: "low" | "medium" | "high" | "high_floor" = hasHighDefaultFloor ? "high_floor" : "low"
+	if (
+		sawToolError ||
+		isRetryPrompt ||
+		COMPLEX_TASK_RE.test(promptText) ||
+		toolTurnsInCurrentTurn >= 10 ||
+		promptText.length >= 600 ||
+		nonEmptyLines >= 8
+	) {
+		target = "high"
+	} else if (
+		!hasHighDefaultFloor &&
+		(toolTurnsInCurrentTurn >= 5 || promptText.length >= 260 || nonEmptyLines >= 4 || hasCodeFence)
+	) {
+		target = "medium"
+	}
+
+	return clampAdaptiveLevel(target, modelInfo.supportsReasoningEffort)
+}
+
+/**
+ * Merges adaptive `Auto` reasoning metadata into provider settings only when
+ * the caller has neither selected an explicit effort nor disabled reasoning.
+ */
+export function applyAdaptiveReasoningMetadata(
+	settings: ProviderSettings,
+	metadata?: { reasoningEffort?: ReasoningEffortExtended },
+): ProviderSettings {
+	if (
+		metadata?.reasoningEffort &&
+		settings.reasoningEffort === undefined &&
+		settings.enableReasoningEffort !== false
+	) {
+		return { ...settings, reasoningEffort: metadata.reasoningEffort }
+	}
+	return settings
 }

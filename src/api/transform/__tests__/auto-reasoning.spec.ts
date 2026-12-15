@@ -1,6 +1,6 @@
 import { Anthropic } from "@anthropic-ai/sdk"
 
-import { resolveAdaptiveReasoningEffort } from "../auto-reasoning"
+import { applyAdaptiveReasoningMetadata, resolveAdaptiveReasoningEffort } from "../auto-reasoning"
 
 describe("resolveAdaptiveReasoningEffort", () => {
 	const modelWithLevels = {
@@ -114,5 +114,121 @@ describe("resolveAdaptiveReasoningEffort", () => {
 				messages: [{ role: "user", content: "Quick check" }],
 			}),
 		).toBe("minimal")
+	})
+
+	it("uses medium for moderate routine turns instead of jumping straight to high", () => {
+		const moderateMessages: Anthropic.Messages.MessageParam[] = [
+			{ role: "user", content: "Line 1\nLine 2\nLine 3\nLine 4" },
+		]
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: { supportsReasoningEffort: ["low", "medium", "high"] },
+				mode: "code",
+				messages: moderateMessages,
+			}),
+		).toBe("medium")
+	})
+
+	it("does not escalate to high when a successful fetch_url or read_file mentions words like error or failure", () => {
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: { supportsReasoningEffort: ["low", "medium", "high"] },
+				mode: "code",
+				messages: [
+					{ role: "user", content: "Check PR comments" },
+					{ role: "assistant", content: [{ type: "tool_use", id: "1", name: "fetch_url", input: {} }] },
+					{
+						role: "user",
+						content: [
+							{
+								type: "tool_result",
+								tool_use_id: "1",
+								content: '{"conclusion":"failure","body":"fixed an error in test"}',
+							},
+						],
+					},
+				],
+			}),
+		).toBe("low")
+	})
+
+	it("ignores attached @file and @git-changes blocks when gauging user prompt complexity", () => {
+		const bigFile = "[read_file for 'src/App.tsx']\n" + "const debugErrorRefactor = true\n".repeat(40)
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: { supportsReasoningEffort: ["low", "medium", "high"] },
+				mode: "code",
+				messages: [
+					{
+						role: "user",
+						content: [
+							{
+								type: "text",
+								text: "Check padding in 'src/App.tsx'\n\n<git_working_state>\nerror refactor\n</git_working_state>",
+							},
+							{ type: "text", text: bigFile },
+						],
+					},
+				],
+			}),
+		).toBe("low")
+	})
+
+	it("escalates to high on internal noToolsUsed recovery retries", () => {
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: { supportsReasoningEffort: ["low", "medium", "high"] },
+				mode: "auto",
+				messages: [
+					{ role: "user", content: "What does this file export?" },
+					{ role: "assistant", content: "It exports foo." },
+					{
+						role: "user",
+						content:
+							"[ERROR] You did not use a tool in your previous response! Please retry with a tool use.",
+					},
+				],
+			}),
+		).toBe("high")
+	})
+
+	it("keeps at least medium (or high when medium is absent) for models whose default effort is high or max", () => {
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: {
+					supportsReasoningEffort: ["disable", "low", "high", "max"],
+					reasoningEffort: "high",
+				},
+				mode: "auto",
+				messages: [{ role: "user", content: "hi" }],
+			}),
+		).toBe("high")
+
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: {
+					supportsReasoningEffort: ["low", "medium", "high"],
+					reasoningEffort: "max",
+				},
+				mode: "code",
+				messages: [{ role: "user", content: "hi" }],
+			}),
+		).toBe("medium")
+	})
+
+	it("applies adaptive metadata only when reasoning effort is Auto", () => {
+		expect(applyAdaptiveReasoningMetadata({}, { reasoningEffort: "low" })).toEqual({ reasoningEffort: "low" })
+		expect(applyAdaptiveReasoningMetadata({ reasoningEffort: "high" }, { reasoningEffort: "low" })).toEqual({
+			reasoningEffort: "high",
+		})
+		expect(applyAdaptiveReasoningMetadata({ enableReasoningEffort: false }, { reasoningEffort: "low" })).toEqual({
+			enableReasoningEffort: false,
+		})
 	})
 })

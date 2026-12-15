@@ -87,7 +87,7 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		metadata?: ApiHandlerCreateMessageMetadata,
 	) {
 		const { id: model, info } = this.getModel()
-		const { reasoningEffort, useReasoning } = this.getReasoningSettings(info)
+		const { reasoningEffort, useReasoning } = this.getReasoningSettings(info, metadata)
 
 		const max_tokens =
 			this.options.modelMaxTokens ||
@@ -130,13 +130,13 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		}
 	}
 
-	private getReasoningSettings(info: ModelInfo) {
+	private getReasoningSettings(info: ModelInfo, metadata?: ApiHandlerCreateMessageMetadata) {
 		// Fall back to the model default when the resolved effort isn't supported by the model.
 		const supported = info.supportsReasoningEffort
 		const raw =
 			this.options.enableReasoningEffort === false
 				? undefined
-				: (this.options.reasoningEffort ?? info.reasoningEffort)
+				: (this.options.reasoningEffort ?? metadata?.reasoningEffort ?? info.reasoningEffort)
 		const requiresReasoning = info.requiredReasoningEffort === true
 		const effort =
 			requiresReasoning && (!raw || raw === "disable")

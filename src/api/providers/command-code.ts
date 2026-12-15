@@ -24,6 +24,7 @@ import type {
 import { RouterProvider } from "./router-provider"
 import { getCommandCodeModels } from "./fetchers/command-code"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 import { hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 
@@ -215,7 +216,7 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 					type: "usage",
 					inputTokens: chunk.usage.prompt_tokens || 0,
 					outputTokens: chunk.usage.completion_tokens || 0,
-					cacheReadTokens: chunk.usage.prompt_tokens_details?.cached_tokens || undefined,
+					cacheReadTokens: extractCacheReadTokens(chunk.usage),
 				}
 			}
 		}

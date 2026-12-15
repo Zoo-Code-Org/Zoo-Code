@@ -251,7 +251,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		const { verbosity } = this.getModel()
 
 		// Resolve reasoning effort for models that support it
-		const reasoningEffort = this.getReasoningEffort(model)
+		const reasoningEffort = this.getReasoningEffort(model, metadata)
 
 		// Format full conversation (messages already include reasoning items from API history)
 		const formattedInput = this.formatFullConversation(systemPrompt, messages)
@@ -1666,9 +1666,14 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		}
 	}
 
-	private getReasoningEffort(model: OpenAiNativeModel): ReasoningEffortExtended | undefined {
+	private getReasoningEffort(
+		model: OpenAiNativeModel,
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): ReasoningEffortExtended | undefined {
 		const supported = model.info.supportsReasoningEffort
-		const configured = this.options.reasoningEffort
+		const configured =
+			this.options.reasoningEffort ??
+			(this.options.enableReasoningEffort !== false ? metadata?.reasoningEffort : undefined)
 		const fallback = model.info.reasoningEffort
 
 		if (configured === "disable" && !model.info.requiredReasoningEffort) return undefined

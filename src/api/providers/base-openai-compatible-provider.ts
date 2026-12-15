@@ -14,6 +14,7 @@ import { BaseProvider } from "./base-provider"
 import { handleOpenAIError } from "./utils/error-handler"
 import { calculateApiCostOpenAI } from "../../shared/cost"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 import { hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 
@@ -211,7 +212,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const inputTokens = usage?.prompt_tokens || 0
 		const outputTokens = usage?.completion_tokens || 0
 		const cacheWriteTokens = usage?.prompt_tokens_details?.cache_write_tokens || 0
-		const cacheReadTokens = usage?.prompt_tokens_details?.cached_tokens || 0
+		const cacheReadTokens = extractCacheReadTokens(usage) ?? 0
 
 		const { totalCost } = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)

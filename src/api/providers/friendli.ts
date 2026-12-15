@@ -15,6 +15,7 @@ import { shouldUseReasoningEffort, getModelMaxOutputTokens } from "../../shared/
 
 import { convertToOpenAiMessages } from "../transform/openai-format"
 import { getModelParams } from "../transform/model-params"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
 
 import { BaseOpenAiCompatibleProvider } from "./base-openai-compatible-provider"
 import { handleOpenAIError } from "./utils/error-handler"
@@ -169,12 +170,14 @@ export class FriendliHandler extends BaseOpenAiCompatibleProvider<FriendliModelI
 	 * - Toggle-only models (`supportsReasoningBinary`, e.g. GLM-5.1, Gemma): send
 	 *   `enable_thinking` from the on/off setting and never a reasoning_effort.
 	 */
-	private buildFriendliReasoningParams(): Partial<FriendliReasoningParams> {
-		const { info: modelInfo, reasoningEffort } = this.getModel()
+	private buildFriendliReasoningParams(metadata?: ApiHandlerCreateMessageMetadata): Partial<FriendliReasoningParams> {
+		const settings = applyAdaptiveReasoningMetadata(this.options, metadata)
+		const { info: modelInfo, reasoningEffort: baseEffort } = this.getModel()
+		const reasoningEffort = settings.reasoningEffort ?? baseEffort
 		const extra: Partial<FriendliReasoningParams> = {}
 
 		if (modelInfo.supportsReasoningBinary && !modelInfo.supportsReasoningEffort) {
-			if (!this.options.enableReasoningEffort) {
+			if (!settings.enableReasoningEffort) {
 				// The chat template defaults thinking on, so "off" must be explicit.
 				extra.chat_template_kwargs = { enable_thinking: false }
 				return extra
@@ -188,7 +191,7 @@ export class FriendliHandler extends BaseOpenAiCompatibleProvider<FriendliModelI
 		const isControllableReasoning = Array.isArray(modelInfo.supportsReasoningEffort)
 
 		const useReasoningEffort = modelInfo.supportsReasoningEffort
-			? shouldUseReasoningEffort({ model: modelInfo, settings: this.options })
+			? shouldUseReasoningEffort({ model: modelInfo, settings })
 			: false
 
 		// User disabled reasoning on a controllable model — explicitly turn thinking off.
@@ -227,7 +230,7 @@ export class FriendliHandler extends BaseOpenAiCompatibleProvider<FriendliModelI
 		metadata?: ApiHandlerCreateMessageMetadata,
 		requestOptions?: OpenAI.RequestOptions,
 	) {
-		const friendliExtra = this.buildFriendliReasoningParams()
+		const friendliExtra = this.buildFriendliReasoningParams(metadata)
 
 		const { id: model, info } = this.getModel()
 

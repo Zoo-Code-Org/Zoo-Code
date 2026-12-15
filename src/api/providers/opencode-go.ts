@@ -25,6 +25,7 @@ import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
 import { getModelParams } from "../transform/model-params"
 import { convertToResponsesApiInput } from "../transform/responses-api-input"
 import { processResponsesApiStream } from "../transform/responses-api-stream"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 import type {
 	SingleCompletionHandler,
@@ -229,7 +230,21 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { id: modelId, info, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
+		const {
+			id: modelId,
+			info,
+			format,
+			temperature,
+			reasoningEffort: baseEffort,
+			maxTokens,
+		} = await this.resolveModel()
+		const reasoningEffort =
+			info.supportsReasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false &&
+			metadata?.reasoningEffort
+				? metadata.reasoningEffort
+				: baseEffort
 
 		if (format === "anthropic") {
 			yield* this.streamAnthropicMessage(modelId, info, temperature, maxTokens, systemPrompt, messages, metadata)
@@ -312,7 +327,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 					type: "usage",
 					inputTokens: chunk.usage.prompt_tokens || 0,
 					outputTokens: chunk.usage.completion_tokens || 0,
-					cacheReadTokens: chunk.usage.prompt_tokens_details?.cached_tokens || undefined,
+					cacheReadTokens: extractCacheReadTokens(chunk.usage),
 				}
 			}
 		}

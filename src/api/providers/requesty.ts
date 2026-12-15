@@ -200,9 +200,17 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			...convertToOpenAiMessages(messages),
 		]
 
+		const effectiveEffort =
+			info.supportsReasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false &&
+			metadata?.reasoningEffort
+				? metadata.reasoningEffort
+				: reasoning_effort
+
 		// Map extended efforts to OpenAI Chat Completions-accepted values (omit unsupported)
-		const allowedEffort = (["low", "medium", "high"] as const).includes(reasoning_effort as any)
-			? (reasoning_effort as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming["reasoning_effort"])
+		const allowedEffort = (["low", "medium", "high"] as const).includes(effectiveEffort as any)
+			? (effectiveEffort as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming["reasoning_effort"])
 			: undefined
 
 		const completionParams: RequestyChatCompletionParamsStreaming = {

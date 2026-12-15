@@ -20,6 +20,9 @@ import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
 import { addCacheBreakpoints } from "../transform/caching/vercel-ai-gateway"
 import { resolveCacheTtl } from "../transform/caching/ttl"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
+import { getOpenAiReasoning } from "../transform/reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 import type {
 	SingleCompletionHandler,
@@ -233,6 +236,17 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			requestHeaders["X-Zoo-Mode"] = metadata.mode
 		}
 
+		const reasoningSettings = applyAdaptiveReasoningMetadata(this.options, metadata)
+		const reasoningParams =
+			info.supportsReasoningEffort && !info.supportsReasoningBinary
+				? getOpenAiReasoning({
+						model: info,
+						reasoningBudget: undefined,
+						reasoningEffort: reasoningSettings.reasoningEffort ?? info.reasoningEffort,
+						settings: reasoningSettings,
+					})
+				: undefined
+
 		const body: OpenAI.Chat.ChatCompletionCreateParams = {
 			model: modelId,
 			messages: openAiMessages,
@@ -245,6 +259,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			tools: this.convertToolsForOpenAI(metadata?.tools),
 			tool_choice: metadata?.tool_choice,
 			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+			...(reasoningParams?.reasoning_effort ? { reasoning_effort: reasoningParams.reasoning_effort } : {}),
 		}
 
 		try {
@@ -288,7 +303,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 						inputTokens: usage.prompt_tokens || 0,
 						outputTokens: usage.completion_tokens || 0,
 						cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
-						cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+						cacheReadTokens: extractCacheReadTokens(usage),
 						totalCost: usage.cost ?? 0,
 					}
 				}
