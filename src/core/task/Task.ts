@@ -256,6 +256,13 @@ export interface ToolExecutionContext {
 	didReject: boolean
 }
 
+interface HistoryResumeEdit {
+	messageTs: number
+	editedContent: string
+	images?: string[]
+	segments?: MentionSegment[]
+}
+
 export interface TaskOptions extends CreateTaskOptions {
 	provider: ClineProvider
 	apiConfiguration: ProviderSettings
@@ -267,6 +274,7 @@ export interface TaskOptions extends CreateTaskOptions {
 	segments?: MentionSegment[]
 	images?: string[]
 	historyItem?: HistoryItem
+	resumeEdit?: HistoryResumeEdit
 	experiments?: Record<string, boolean>
 	startTask?: boolean
 	rootTask?: Task
@@ -738,9 +746,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private _messageManager?: MessageManager
 
 	private readonly segments?: MentionSegment[]
+	private resumeEdit?: HistoryResumeEdit
 
 	constructor({
 		segments,
+		resumeEdit,
 		provider,
 		apiConfiguration,
 		enableCheckpoints = true,
@@ -766,6 +776,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}: TaskOptions) {
 		super()
 		this.segments = segments
+		this.resumeEdit = resumeEdit
 
 		this.resetAssistantMessagePersistence()
 
@@ -1788,20 +1799,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Replaces the entire Cline message history, restores todo state, and persists.
 	 * Also resets cloud sync tracking to avoid re-syncing previously synced messages.
 	 */
-	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
-		const previousMessages = this.clineMessages
-		this.hydrateClineMessages(newMessages)
-		if (!persist) return undefined
+	private clineReplacementPending?: Promise<void>
 
-		const replacement = this.clineMessages
-		const replacementLength = replacement.length
-		const saved = await this.saveClineMessages(false)
-		if (!saved && this.clineMessages === replacement) {
-			// Restore the previous transcript without overwriting another replacement
-			// or losing messages that arrived while persistence was pending.
-			this.hydrateClineMessages([...previousMessages, ...replacement.slice(replacementLength)])
-		}
-		return saved
+	public overwriteClineMessages(newMessages: ClineMessage[], persist = true): Promise<boolean | undefined> {
+		const run = (this.clineReplacementPending ?? Promise.resolve()).then(() => {
+			if (persist) return this.saveClineMessages(false, false, ensureMessageIdentifiers(newMessages))
+			this.hydrateClineMessages(newMessages)
+			return undefined
+		})
+		// A failed replacement must still release later replacements and ordinary saves.
+		const pending = run.then(
+			() => {},
+			() => {},
+		)
+		this.clineReplacementPending = pending
+		void pending.then(() => {
+			if (this.clineReplacementPending === pending) this.clineReplacementPending = undefined
+		})
+		return run
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -1901,10 +1916,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * MCP initialization uses strict mode to detect metadata failures, retain the
 	 * in-memory selection, and let later normal saves retry persistence.
 	 */
-	private async saveClineMessages(merge = true, requireMetadataPersistence = false): Promise<boolean> {
+	private async saveClineMessages(
+		merge = true,
+		requireMetadataPersistence = false,
+		replacement?: ClineMessage[],
+	): Promise<boolean> {
+		if (replacement === undefined) {
+			// Capture the live transcript after a pending rewrite. A pre-rewrite
+			// snapshot merged later would put the removed messages back on disk.
+			while (this.clineReplacementPending) await this.clineReplacementPending
+		}
+		const original = this.clineMessages
+		const originalLength = original.length
 		try {
 			await saveTaskMessages({
-				messages: snapshotHistory(this.clineMessages),
+				messages: snapshotHistory(replacement ?? original),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
@@ -1913,6 +1939,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			console.error("Failed to save Roo messages:", error)
 			this.reportHistorySaveFailure("chat", error)
 			return false
+		}
+		if (replacement !== undefined && this.clineMessages === original) {
+			// New messages can appear while the write is pending. Their ordinary
+			// saves wait above and will persist the appended part of the new history.
+			this.hydrateClineMessages([...replacement, ...original.slice(originalLength)])
 		}
 		this.unsavedHistory.delete("chat")
 
@@ -3419,9 +3450,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				askType = "resume_task"
 			}
 
+			const edit = this.resumeEdit
+			this.resumeEdit = undefined
+			if (edit) {
+				await this.messageManager.rewindToTimestamp(edit.messageTs)
+				if (this.abort || this.abandoned) return
+			}
+
 			this.markInitialized()
 
-			const { response, text, images, segments } = await this.ask(askType) // Calls `postStateToWebview`.
+			const { response, text, images, segments } = edit
+				? {
+						response: "messageResponse",
+						text: edit.editedContent,
+						images: edit.images,
+						segments: edit.segments,
+					}
+				: await this.ask(askType)
 
 			let responseText: string | undefined
 			let responseImages: string[] | undefined
@@ -3536,6 +3581,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					throw new Error("Unexpected: Last message is not a user or assistant message")
 				}
+			} else if (edit) {
+				modifiedApiConversationHistory = []
+				modifiedOldUserContent = []
 			} else {
 				throw new Error("Unexpected: No existing API conversation history")
 			}
@@ -3551,7 +3599,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Replace history before the loop appends the combined user content.
 				// Without new text, the loop restores the same trailing input at the same index.
 				const rankedMessage = this.mcpToolSelection.lastRankedMessage
-				await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
+				const saved = await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
+				if (edit && (!saved || this.abort || this.abandoned)) {
+					throw new Error("Could not save edited task history")
+				}
 				if (!responseText) this.mcpToolSelection.lastRankedMessage = rankedMessage
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
 

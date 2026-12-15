@@ -447,10 +447,28 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				vitest.spyOn(git, "raw").mockRejectedValueOnce(gitError)
 				const cleanSpy = vitest.spyOn(git, "clean")
 
-				await expect(service.restoreCheckpoint(commit!.commit)).rejects.toBe(gitError)
+				const onMutation = vitest.fn()
+				await expect(service.restoreCheckpoint(commit!.commit, onMutation)).rejects.toBe(gitError)
+				expect(onMutation).not.toHaveBeenCalled()
 				expect(cleanSpy).not.toHaveBeenCalled()
 				expect(await fs.readFile(untrackedFile, "utf-8")).toBe("Unsaved user work")
 				vitest.restoreAllMocks()
+			})
+
+			it("signals possible workspace changes before the first Git mutation", async () => {
+				await fs.writeFile(testFile, "Committed content")
+				const saved = await service.saveCheckpoint("Checkpoint")
+				const git = service["git"]!
+				const mutationStarted = vitest.fn()
+				const failure = new Error("Could not clean the workspace")
+				const clean = vitest.spyOn(git, "clean").mockRejectedValueOnce(failure)
+				try {
+					await expect(service.restoreCheckpoint(saved!.commit, mutationStarted)).rejects.toBe(failure)
+					expect(mutationStarted).toHaveBeenCalledOnce()
+					expect(mutationStarted).toHaveBeenCalledBefore(clean)
+				} finally {
+					clean.mockRestore()
+				}
 			})
 
 			it("does not create a checkpoint for ignored files", async () => {

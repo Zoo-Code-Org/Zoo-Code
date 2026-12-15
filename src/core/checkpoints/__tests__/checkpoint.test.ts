@@ -233,7 +233,7 @@ describe("Checkpoint functionality", () => {
 				operation: "delete",
 			})
 
-			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH)
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH, expect.any(Function))
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledWith([
 				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
 			])
@@ -241,15 +241,31 @@ describe("Checkpoint functionality", () => {
 			expect(mockProvider.cancelTask).toHaveBeenCalled()
 		})
 
-		it("should restore checkpoint for edit operation", async () => {
-			await checkpointRestore(mockTask, {
+		it("waits for the task to stop before restoring a checkpoint for edit", async () => {
+			let finishAbort!: () => void
+			let startAbort!: () => void
+			const abortPending = new Promise<void>((resolve) => {
+				finishAbort = resolve
+			})
+			const abortStarted = new Promise<void>((resolve) => {
+				startAbort = resolve
+			})
+			mockTask.abortTask.mockImplementationOnce(() => {
+				startAbort()
+				return abortPending
+			})
+			const restoring = checkpointRestore(mockTask, {
 				ts: 2,
 				commitHash: RESTORE_HASH,
 				mode: "restore",
 				operation: "edit",
 			})
+			await abortStarted
+			expect(mockCheckpointService.restoreCheckpoint).not.toHaveBeenCalled()
+			finishAbort()
+			await expect(restoring).resolves.toBe(true)
 
-			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH)
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH, expect.any(Function))
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledWith([
 				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
 			])
@@ -271,7 +287,7 @@ describe("Checkpoint functionality", () => {
 				mode: "preview",
 			})
 
-			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH)
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH, expect.any(Function))
 			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
 			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
 			expect(mockTask.abortTask).not.toHaveBeenCalled()
@@ -318,13 +334,38 @@ describe("Checkpoint functionality", () => {
 			},
 		)
 
+		it("reports an indeterminate workspace restore without reopening or rewinding history", async () => {
+			const resetError = new Error("Git could not reset after cleaning")
+			mockCheckpointService.restoreCheckpoint.mockImplementationOnce(
+				async (_hash: string, onMutation: () => void) => {
+					onMutation()
+					throw resetError
+				},
+			)
+			await expect(
+				checkpointRestore(mockTask, {
+					ts: 2,
+					commitHash: RESTORE_HASH,
+					mode: "restore",
+					operation: "edit",
+				}),
+			).rejects.toMatchObject({
+				name: "PartialCheckpointRestoreError",
+				message: "The checkpoint restore failed after changes to the workspace may have begun.",
+				cause: resetError,
+			})
+			expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
 		it("accepts a recorded SHA-256 checkpoint hash", async () => {
 			const sha256Hash = "c".repeat(64)
 			mockTask.clineMessages.push({ ts: 5, say: "checkpoint_saved", text: sha256Hash })
 
 			await checkpointRestore(mockTask, { ts: 2, commitHash: sha256Hash, mode: "preview" })
 
-			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(sha256Hash)
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(sha256Hash, expect.any(Function))
 		})
 
 		it.each([

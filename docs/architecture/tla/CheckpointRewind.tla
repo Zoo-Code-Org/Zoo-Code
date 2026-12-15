@@ -2,7 +2,8 @@
 \* Expect a failed edit rewind to leave the prior request unable to proceed.
 \* Expect a failed chat write to leave the original chat in memory.
 \* TLC found seven states. Both fault configs violated their invariants.
-\* Review ratchet, PR #2742: 2 added (stop and rollback); 1 gap (mention replay).
+\* Preparation cost not measured. TLC checked each config in under one second.
+\* Review ratchet, PR #2742: covered 1 (stop), added 1 (rollback), gap 1 (mentions).
 \* Task.persistence.spec.ts covers the pending ask, chat retry, and mentions.
 ---- MODULE CheckpointRewind ----
 

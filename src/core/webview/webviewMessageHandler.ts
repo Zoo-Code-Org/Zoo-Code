@@ -41,7 +41,6 @@ import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
-import { saveTaskMessages } from "../task-persistence"
 import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
@@ -296,17 +295,6 @@ export const webviewMessageHandler = async (
 	}
 
 	/**
-	 * Fallback: find first API history index at or after a timestamp.
-	 * Used when the exact user message isn't present in apiConversationHistory (e.g., after condense).
-	 */
-	const findFirstApiIndexAtOrAfter = (ts: number, currentCline: any) => {
-		if (typeof ts !== "number") return -1
-		return currentCline.apiConversationHistory.findIndex(
-			(msg: ApiMessage) => typeof msg?.ts === "number" && (msg.ts as number) >= ts,
-		)
-	}
-
-	/**
 	 * Handles message deletion operations with user confirmation
 	 */
 	const handleDeleteOperation = async (messageTs: number): Promise<void> => {
@@ -347,13 +335,7 @@ export const webviewMessageHandler = async (
 			return
 		}
 
-		const { messageIndex, apiConversationHistoryIndex } = findMessageIndices(messageTs, currentCline)
-		// Determine API truncation index with timestamp fallback if exact match not found
-		let apiIndexToUse = apiConversationHistoryIndex
-		const tsThreshold = currentCline.clineMessages[messageIndex]?.ts
-		if (apiIndexToUse === -1 && typeof tsThreshold === "number") {
-			apiIndexToUse = findFirstApiIndexAtOrAfter(tsThreshold, currentCline)
-		}
+		const { messageIndex } = findMessageIndices(messageTs, currentCline)
 
 		if (messageIndex === -1) {
 			await vscode.window.showErrorMessage(t("common:errors.message.message_not_found", { messageTs }))
@@ -387,36 +369,9 @@ export const webviewMessageHandler = async (
 					vscode.window.showWarningMessage("No checkpoint found before this message")
 				}
 			} else {
-				// For non-checkpoint deletes, preserve checkpoint associations for remaining messages
-				// Store checkpoints from messages that will be preserved
-				const preservedCheckpoints = new Map<number, any>()
-				for (let i = 0; i < messageIndex; i++) {
-					const msg = currentCline.clineMessages[i]
-					if (msg?.checkpoint && msg.ts) {
-						preservedCheckpoints.set(msg.ts, msg.checkpoint)
-					}
-				}
-
-				// Delete this message and all subsequent messages using MessageManager
-				await currentCline.messageManager.rewindToTimestamp(targetMessage.ts!, { includeTargetMessage: false })
-
-				// Restore checkpoint associations for preserved messages
-				for (const [ts, checkpoint] of preservedCheckpoints) {
-					const msgIndex = currentCline.clineMessages.findIndex((msg) => msg.ts === ts)
-					if (msgIndex !== -1) {
-						currentCline.clineMessages[msgIndex].checkpoint = checkpoint
-					}
-				}
-
-				// Save the updated messages with restored checkpoints
-				await saveTaskMessages({
-					messages: currentCline.clineMessages,
-					taskId: currentCline.taskId,
-					globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
-				})
-
-				// Update the UI to reflect the deletion
-				await provider.postStateToWebview()
+				// The retained records already carry their checkpoint associations.
+				await currentCline.messageManager.rewindToTimestamp(targetMessage.ts)
+				if (provider.getCurrentTask() === currentCline) await provider.postStateToWebview()
 			}
 		} catch (error) {
 			console.error("Error in delete message:", error)
@@ -510,6 +465,7 @@ export const webviewMessageHandler = async (
 						editData: {
 							editedContent,
 							images,
+							segments,
 							apiConversationHistoryIndex,
 						},
 					})
@@ -524,71 +480,20 @@ export const webviewMessageHandler = async (
 				}
 			}
 
-			// For non-checkpoint edits, remove the ORIGINAL user message being edited and all subsequent messages
-			// Determine the correct starting index to delete from (prefer the last preceding user_feedback message)
+			// Replace the original user prompt, including its subsequent replies.
 			let deleteFromMessageIndex = messageIndex
-			let deleteFromApiIndex = apiConversationHistoryIndex
-
-			// Find the nearest preceding user message to ensure we replace the original, not just the assistant reply
 			for (let i = messageIndex; i >= 0; i--) {
-				const m = currentCline.clineMessages[i]
-				if (m?.say === "user_feedback") {
+				if (currentCline.clineMessages[i]?.say === "user_feedback") {
 					deleteFromMessageIndex = i
-					// Align API history truncation to the same user message timestamp if present
-					const userTs = m.ts
-					if (typeof userTs === "number") {
-						const apiIdx = currentCline.apiConversationHistory.findIndex(
-							(am: ApiMessage) => am.ts === userTs,
-						)
-						if (apiIdx !== -1) {
-							deleteFromApiIndex = apiIdx
-						}
-					}
 					break
 				}
 			}
-
-			// Timestamp fallback for API history when exact user message isn't present
-			if (deleteFromApiIndex === -1) {
-				const tsThresholdForEdit = currentCline.clineMessages[deleteFromMessageIndex]?.ts
-				if (typeof tsThresholdForEdit === "number") {
-					deleteFromApiIndex = findFirstApiIndexAtOrAfter(tsThresholdForEdit, currentCline)
-				}
-			}
-
-			// Store checkpoints from messages that will be preserved
-			const preservedCheckpoints = new Map<number, any>()
-			for (let i = 0; i < deleteFromMessageIndex; i++) {
-				const msg = currentCline.clineMessages[i]
-				if (msg?.checkpoint && msg.ts) {
-					preservedCheckpoints.set(msg.ts, msg.checkpoint)
-				}
-			}
-
-			// Delete the original (user) message and all subsequent messages using MessageManager
 			const rewindTs = currentCline.clineMessages[deleteFromMessageIndex]?.ts
-			if (rewindTs) {
-				await currentCline.messageManager.rewindToTimestamp(rewindTs, { includeTargetMessage: false })
-			}
-
-			// Restore checkpoint associations for preserved messages
-			for (const [ts, checkpoint] of preservedCheckpoints) {
-				const msgIndex = currentCline.clineMessages.findIndex((msg) => msg.ts === ts)
-				if (msgIndex !== -1) {
-					currentCline.clineMessages[msgIndex].checkpoint = checkpoint
-				}
-			}
-
-			// Save the updated messages with restored checkpoints
-			await saveTaskMessages({
-				messages: currentCline.clineMessages,
-				taskId: currentCline.taskId,
-				globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
-			})
-
-			// Update the UI to reflect the deletion
+			if (rewindTs === undefined) throw new Error("The message to edit is no longer available.")
+			await currentCline.messageManager.rewindToTimestamp(rewindTs)
+			if (provider.getCurrentTask() !== currentCline) return
 			await provider.postStateToWebview()
-
+			if (provider.getCurrentTask() !== currentCline) return
 			await currentCline.submitUserMessage(editedContent, images, undefined, undefined, segments)
 		} catch (error) {
 			console.error("Error in edit message:", error)

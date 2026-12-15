@@ -1,11 +1,12 @@
+import type { MentionSegment } from "@roo-code/types"
 import { Task } from "../task/Task"
 import { ClineProvider } from "./ClineProvider"
 import { PartialCheckpointRestoreError } from "../checkpoints/PartialCheckpointRestoreError"
-import { saveTaskMessages } from "../task-persistence"
 import * as vscode from "vscode"
-import pWaitFor from "p-wait-for"
 
 import { t } from "../../i18n"
+
+const restoringTasks = new WeakSet<Task>()
 
 export interface CheckpointRestoreConfig {
 	provider: ClineProvider
@@ -17,6 +18,7 @@ export interface CheckpointRestoreConfig {
 	editData?: {
 		editedContent: string
 		images?: string[]
+		segments?: MentionSegment[]
 		apiConversationHistoryIndex: number
 	}
 }
@@ -27,68 +29,31 @@ export interface CheckpointRestoreConfig {
  */
 export async function handleCheckpointRestoreOperation(config: CheckpointRestoreConfig): Promise<void> {
 	const { provider, currentCline, messageTs, checkpoint, operation, editData } = config
+	if (restoringTasks.has(currentCline)) throw new Error("A checkpoint restore is already in progress for this task.")
+	restoringTasks.add(currentCline)
 
 	let checkpointRestored = false
-	let pendingEditOwner: object | undefined
+	const wasAborted = currentCline.abort
 
 	try {
-		// For delete operations, ensure the task is properly aborted to handle any pending ask operations
-		// This prevents "Current ask promise was ignored" errors
-		// For edit operations, we don't abort because the checkpoint restore will handle it
-		if (operation === "delete" && currentCline && !currentCline.abort) {
-			await currentCline.abortTask()
-			// Wait a bit for the abort to complete
-			await pWaitFor(() => currentCline.abort === true, {
-				timeout: 1000,
-				interval: 50,
-			}).catch(() => {
-				// Continue even if timeout - the abort flag should be set
-			})
-		}
-
-		// For edit operations, set up pending edit data before restoration
-		if (operation === "edit" && editData) {
-			const operationId = `task-${currentCline.taskId}`
-			pendingEditOwner = provider.setPendingEditOperation(operationId, {
-				messageTs,
-				editedContent: editData.editedContent,
-				images: editData.images,
-				messageIndex: config.messageIndex,
-				apiConversationHistoryIndex: editData.apiConversationHistoryIndex,
-			})
-		}
-
-		// Perform the checkpoint restoration
-		await currentCline.checkpointRestore({
+		checkpointRestored = await currentCline.checkpointRestore({
 			ts: messageTs,
 			commitHash: checkpoint.hash,
 			mode: "restore",
 			operation,
+			restart: false,
 		})
+		if (!checkpointRestored) throw new Error("The requested checkpoint is no longer available.")
 
-		checkpointRestored = true
-
-		// For delete operations, we need to save messages and reinitialize
-		// For edit operations, the reinitialization happens automatically
-		// and processes the pending edit
-		if (operation === "delete") {
-			// Save the updated messages to disk after checkpoint restoration
-			await saveTaskMessages({
-				messages: currentCline.clineMessages,
-				taskId: currentCline.taskId,
-				globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
-			})
-
-			// Get the updated history item and reinitialize
-			const { historyItem } = await provider.getTaskWithId(currentCline.taskId)
-			await provider.createTaskWithHistoryItem(historyItem)
-		}
-		// For edit operations, the task cancellation in checkpointRestore
-		// will trigger reinitialization, which will process pendingEditAfterRestore
+		// Reopen only the owning task, once, after both histories were written.
+		await provider.restartTaskIfCurrent(currentCline, undefined, {
+			requireExisting: true,
+			pendingEdit:
+				operation === "edit" && editData
+					? { ...editData, messageTs, messageIndex: config.messageIndex }
+					: undefined,
+		})
 	} catch (error) {
-		if (operation === "edit" && !checkpointRestored && pendingEditOwner) {
-			provider.clearPendingEditOperation(`task-${currentCline.taskId}`, pendingEditOwner)
-		}
 		console.error(`Error in checkpoint restore (${operation}):`, error)
 		void vscode.window.showErrorMessage(
 			t("common:errors.checkpoint_restore_failed", {
@@ -96,9 +61,10 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 			}),
 		)
 		if (
-			operation === "delete" &&
 			!checkpointRestored &&
+			(!wasAborted || operation === "delete") &&
 			currentCline.abort &&
+			provider.getCurrentTask() === currentCline &&
 			!(error instanceof PartialCheckpointRestoreError)
 		) {
 			try {
@@ -115,5 +81,7 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 			}
 		}
 		throw error
+	} finally {
+		restoringTasks.delete(currentCline)
 	}
 }

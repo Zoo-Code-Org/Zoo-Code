@@ -393,7 +393,7 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 		}
 	}
 
-	public async restoreCheckpoint(commitHash: string) {
+	public async restoreCheckpoint(commitHash: string, onWorkspaceMutation?: () => void) {
 		try {
 			this.log(`[${this.constructor.name}#restoreCheckpoint] starting checkpoint restore`)
 
@@ -406,6 +406,7 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 			}
 
 			const start = Date.now()
+			onWorkspaceMutation?.()
 			await this.git.clean("f", ["-d", "-f"])
 			await this.git.reset(["--hard", commitHash])
 

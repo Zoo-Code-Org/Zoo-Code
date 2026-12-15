@@ -66,10 +66,12 @@ function requireLastMetadata(): {
 
 function createDeferred<T>() {
 	let resolve!: (value: T) => void
-	const promise = new Promise<T>((resolvePromise) => {
+	let reject!: (error: Error) => void
+	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
 		resolve = resolvePromise
+		reject = rejectPromise
 	})
-	return { promise, resolve }
+	return { promise, resolve, reject }
 }
 
 // ─── Hoisted mocks ───────────────────────────────────────────────────────────
@@ -1766,6 +1768,7 @@ describe("Task persistence", () => {
 			return
 		}
 		expect(await outcome).toBeUndefined()
+		expect(await restoring).toBe(true)
 		expect(mockProvider.cancelTask).toHaveBeenCalledOnce()
 		if (mode === "restore") {
 			expect(task.clineMessages.map((message) => message.say)).toEqual(["text", "api_req_deleted"])
@@ -1903,6 +1906,75 @@ describe("Task persistence", () => {
 		expect(mockSaveApiMessages).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ merge: false }))
 	})
 
+	it.each([true, false])(
+		"orders overlapping rewinds and preserves the last committed transcript (first saves=%s)",
+		async (firstSaves) => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			task.clineMessages = [1, 2, 3].map((ts) => ({ ts, type: "say", say: "text", text: String(ts) }))
+			const firstWrite = createDeferred<Awaited<ReturnType<typeof mockSaveTaskMessages>>>()
+			const secondWrite = createDeferred<Awaited<ReturnType<typeof mockSaveTaskMessages>>>()
+			const firstStarted = createDeferred<void>()
+			const secondStarted = createDeferred<void>()
+			mockSaveTaskMessages
+				.mockImplementationOnce(() => {
+					firstStarted.resolve()
+					return firstWrite.promise
+				})
+				.mockImplementationOnce(() => {
+					secondStarted.resolve()
+					return secondWrite.promise
+				})
+
+			const first = task.messageManager.rewindToTimestamp(3).catch((error: unknown) => error)
+			await firstStarted.promise
+			const second = task.messageManager.rewindToTimestamp(2).catch((error: unknown) => error)
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			expect(task.clineMessages.map(({ ts }) => ts)).toEqual([1, 2, 3])
+			expect(mockSaveTaskMessages).toHaveBeenCalledTimes(1)
+
+			if (firstSaves) firstWrite.resolve([])
+			else firstWrite.reject(new Error("first write failed"))
+			await secondStarted.promise
+			expect(await first).toEqual(
+				firstSaves ? undefined : expect.objectContaining({ message: "Could not save rewound chat history" }),
+			)
+			expect(task.clineMessages.map(({ ts }) => ts)).toEqual(firstSaves ? [1, 2] : [1, 2, 3])
+			secondWrite.reject(new Error("second write failed"))
+			expect(await second).toMatchObject({ message: "Could not save rewound chat history" })
+			expect(task.clineMessages.map(({ ts }) => ts)).toEqual(firstSaves ? [1, 2] : [1, 2, 3])
+			expect(mockSaveApiMessages).not.toHaveBeenCalled()
+		},
+	)
+
+	it("saves a concurrent append against the new transcript without restoring the removed rows", async () => {
+		const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+		task.clineMessages = [1, 2].map((ts) => ({ ts, type: "say", say: "text", text: String(ts) }))
+		const commit = createDeferred<Awaited<ReturnType<typeof mockSaveTaskMessages>>>()
+		const started = createDeferred<void>()
+		mockSaveTaskMessages.mockImplementationOnce(() => {
+			started.resolve()
+			return commit.promise
+		})
+		const rewinding = task.messageManager.rewindToTimestamp(2)
+		await started.promise
+		const appending = task.say("text", "new message")
+		await new Promise<void>((resolve) => setImmediate(resolve))
+		expect(mockSaveTaskMessages).toHaveBeenCalledTimes(1)
+		expect(task.clineMessages.map(({ text }) => text)).toEqual(["1", "2", "new message"])
+		commit.resolve([])
+		await Promise.all([rewinding, appending])
+		expect(task.clineMessages.map(({ text }) => text)).toEqual(["1", "new message"])
+		expect(
+			mockSaveTaskMessages.mock.calls.map(([params]) => ({
+				merge: params.merge,
+				text: params.messages.map(({ text }: ClineMessage) => text),
+			})),
+		).toEqual([
+			{ merge: false, text: ["1"] },
+			{ merge: true, text: ["1", "new message"] },
+		])
+	})
+
 	it("persists the initial prompt's mention provenance and retains it after reopening", async () => {
 		const segments = [
 			{ text: "Read @/user-file", source: "user" as const },
@@ -1949,6 +2021,66 @@ describe("Task persistence", () => {
 		])
 		expect(vi.mocked(parseMentions).mock.calls.map(([value]) => value)).toEqual([segments[0]!.text])
 	})
+
+	it.each([true, false])(
+		"applies a restored edit only after loading and saving both histories (saves=%s)",
+		async (saves) => {
+			const history = createDeferred<Awaited<ReturnType<typeof mockReadApiMessages>>>()
+			const historyStarted = createDeferred<void>()
+			const text = "Edited @/notes"
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				startTask: false,
+				resumeEdit: { messageTs: 2, editedContent: text, segments: [{ source: "user", text }] },
+			})
+			mockReadTaskMessages.mockResolvedValue([
+				{ ts: 1, type: "say", say: "text", text: "Prior message" },
+				{ ts: 2, type: "say", say: "user_feedback", text: "Original prompt" },
+			])
+			mockReadApiMessages.mockImplementationOnce(() => {
+				historyStarted.resolve()
+				return history.promise
+			})
+			if (saves) {
+				mockSaveApiMessages.mockImplementation(async ({ messages }) => {
+					mockReadApiMessages.mockResolvedValue(messages)
+					return messages
+				})
+			} else {
+				mockSaveTaskMessages.mockRejectedValueOnce(new Error("write failed"))
+			}
+			const ask = vi.spyOn(task, "ask")
+			const initiate = vi
+				.spyOn(getTaskPersistenceAccess(task), "initiateTaskLoop")
+				.mockImplementation(async (content) => {
+					await content
+				})
+			const resume = getTaskPersistenceAccess(task).resumeTaskFromHistory()
+			await historyStarted.promise
+			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
+			expect(initiate).not.toHaveBeenCalled()
+			history.resolve([
+				{ ts: 1, role: "assistant", content: "prior" },
+				{ ts: 2, role: "user", content: "Original prompt" },
+			])
+			if (saves) {
+				await resume
+				expect(initiate).toHaveBeenCalledOnce()
+				expect(await initiate.mock.calls[0]![0]).toEqual(
+					expect.arrayContaining([
+						{ type: "text", text: "<user_message>\nprocessed: Edited @/notes\n</user_message>" },
+					]),
+				)
+				expect(task.clineMessages.map(({ text }) => text)).toEqual(["Prior message", text])
+			} else {
+				await expect(resume).rejects.toThrow("Could not save rewound chat history")
+				expect(initiate).not.toHaveBeenCalled()
+				expect(task.clineMessages.map(({ text }) => text)).toEqual(["Prior message", "Original prompt"])
+			}
+			expect(ask).not.toHaveBeenCalled()
+		},
+	)
 
 	describe("saveClineMessages", () => {
 		it("returns true on success", async () => {

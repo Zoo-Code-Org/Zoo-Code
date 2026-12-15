@@ -1,4 +1,5 @@
 import * as path from "path"
+import { Mutex } from "async-mutex"
 import { Task } from "../task/Task"
 import { cleanupAfterTruncation } from "../condense"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
@@ -33,6 +34,8 @@ interface ContextEventIds {
  * @see Task.messageManager - The getter that provides lazy-initialized access to this manager
  */
 export class MessageManager {
+	private readonly rewinds = new Mutex()
+
 	constructor(private task: Task) {}
 
 	/**
@@ -44,18 +47,14 @@ export class MessageManager {
 	 * @throws Error if timestamp not found in clineMessages
 	 */
 	async rewindToTimestamp(ts: number, options: RewindOptions = {}): Promise<void> {
-		const { includeTargetMessage = false, skipCleanup = false } = options
-
-		// Find the index in clineMessages
-		const clineIndex = this.task.clineMessages.findIndex((m) => m.ts === ts)
-		if (clineIndex === -1) {
-			throw new Error(`Message with timestamp ${ts} not found in clineMessages`)
-		}
-
-		// Calculate the actual cutoff index
-		const cutoffIndex = includeTargetMessage ? clineIndex + 1 : clineIndex
-
-		await this.performRewind(cutoffIndex, ts, { skipCleanup })
+		await this.rewinds.runExclusive(async () => {
+			const clineIndex = this.task.clineMessages.findIndex((message) => message.ts === ts)
+			if (clineIndex === -1) {
+				throw new Error(`Message with timestamp ${ts} not found in clineMessages`)
+			}
+			const cutoffIndex = options.includeTargetMessage ? clineIndex + 1 : clineIndex
+			await this.performRewind(cutoffIndex, ts, options)
+		})
 	}
 
 	/**
@@ -66,8 +65,10 @@ export class MessageManager {
 	 * @param options - Rewind options
 	 */
 	async rewindToIndex(toIndex: number, options: RewindOptions = {}): Promise<void> {
-		const cutoffTs = this.task.clineMessages[toIndex]?.ts ?? Date.now()
-		await this.performRewind(toIndex, cutoffTs, options)
+		await this.rewinds.runExclusive(async () => {
+			const cutoffTs = this.task.clineMessages[toIndex]?.ts ?? Date.now()
+			await this.performRewind(toIndex, cutoffTs, options)
+		})
 	}
 
 	/**

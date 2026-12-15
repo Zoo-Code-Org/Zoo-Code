@@ -1526,7 +1526,7 @@ export class ClineProvider
 	public restartTaskIfCurrent(
 		task: Task,
 		preparedHistory?: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { requireExisting?: boolean; assertCurrent?: () => void },
+		options?: { requireExisting?: boolean; assertCurrent?: () => void; pendingEdit?: PendingEditOperationInput },
 	): Promise<boolean> {
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
@@ -1540,8 +1540,16 @@ export class ClineProvider
 			if (this.getCurrentTask() !== task) {
 				return false
 			}
-			await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options)
-			return true
+			const operationId = `task-${task.taskId}`
+			const editOwner = options?.pendingEdit
+				? this.setPendingEditOperation(operationId, options.pendingEdit)
+				: undefined
+			try {
+				await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options)
+				return true
+			} finally {
+				if (editOwner) this.clearPendingEditOperation(operationId, editOwner)
+			}
 		})
 	}
 
@@ -1686,6 +1694,7 @@ export class ClineProvider
 			await this.getState()
 		options?.assertCurrent?.()
 		if (options?.requireExisting && !this.getTaskHistoryItem(historyItem.id)) throw new Error("Task not found")
+		const pendingEdit = this.getPendingEditOperation(`task-${historyItem.id}`)
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1694,6 +1703,7 @@ export class ClineProvider
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			toolRepetitionSoftLimit: apiConfiguration.toolRepetitionSoftLimit,
 			historyItem,
+			resumeEdit: pendingEdit,
 			experiments,
 			rootTask: historyItem.rootTask,
 			parentTask: historyItem.parentTask,
@@ -1767,49 +1777,6 @@ export class ClineProvider
 					this.cleanupFailedHistoryTask(task, error),
 				)
 			}
-		}
-
-		// Check if there's a pending edit after checkpoint restoration
-		const operationId = `task-${task.taskId}`
-		const pendingEdit = this.getPendingEditOperation(operationId)
-		if (pendingEdit) {
-			this.clearPendingEditOperation(operationId) // Clear the pending edit
-
-			this.log(`[createTaskWithHistoryItem] Processing pending edit after checkpoint restoration`)
-
-			// Process the pending edit after a short delay to ensure the task is fully initialized
-			setTimeout(async () => {
-				try {
-					// Find the message index in the restored state
-					const { messageIndex, apiConversationHistoryIndex } = (() => {
-						const messageIndex = task.clineMessages.findIndex((msg) => msg.ts === pendingEdit.messageTs)
-						const apiConversationHistoryIndex = task.apiConversationHistory.findIndex(
-							(msg) => msg.ts === pendingEdit.messageTs,
-						)
-						return { messageIndex, apiConversationHistoryIndex }
-					})()
-
-					if (messageIndex !== -1) {
-						// Remove the target message and all subsequent messages
-						await task.overwriteClineMessages(task.clineMessages.slice(0, messageIndex))
-
-						if (apiConversationHistoryIndex !== -1) {
-							await task.overwriteApiConversationHistory(
-								task.apiConversationHistory.slice(0, apiConversationHistoryIndex),
-							)
-						}
-
-						// Process the edited message
-						await task.handleWebviewAskResponse(
-							"messageResponse",
-							pendingEdit.editedContent,
-							pendingEdit.images,
-						)
-					}
-				} catch (error) {
-					this.log(`[createTaskWithHistoryItem] Error processing pending edit: ${error}`)
-				}
-			}, 100) // Small delay to ensure task is fully ready
 		}
 
 		return task

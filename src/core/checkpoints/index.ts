@@ -234,25 +234,22 @@ export type CheckpointRestoreOptions = {
 	commitHash: string
 	mode: "preview" | "restore"
 	operation?: "delete" | "edit" // Optional to maintain backward compatibility
+	/** The caller owns rehydration when it must install a pending edit. */
+	restart?: boolean
 }
 
 export async function checkpointRestore(
 	task: Task,
-	{ ts, commitHash, mode, operation = "delete" }: CheckpointRestoreOptions,
+	{ ts, commitHash, mode, operation = "delete", restart = true }: CheckpointRestoreOptions,
 ) {
 	assertRecordedCheckpoint(task, commitHash)
 
 	const service = await getCheckpointService(task)
 
-	if (!service) {
-		return
-	}
+	if (!service) return false
 
 	const index = task.clineMessages.findIndex((m) => m.ts === ts)
-
-	if (index === -1) {
-		return
-	}
+	if (index === -1) return false
 
 	const provider = task.providerRef.deref()
 
@@ -260,16 +257,24 @@ export async function checkpointRestore(
 		if (provider?.getCurrentTask() !== task) {
 			throw new Error("The task changed before the checkpoint could be restored.")
 		}
-		if (mode === "restore" && !task.abort) {
+		if (mode === "restore") {
 			// Close pending requests and revert any open editor preview before
 			// restoring the workspace. The task must stay stopped if a later write fails.
-			task.cancelCurrentRequest()
+			if (!task.abort) task.cancelCurrentRequest()
 			await task.abortTask()
 			if (provider?.getCurrentTask() !== task) {
 				throw new Error("The task changed before the checkpoint could be restored.")
 			}
 		}
-		await service.restoreCheckpoint(commitHash)
+		let workspaceMutationStarted = false
+		try {
+			await service.restoreCheckpoint(commitHash, () => {
+				workspaceMutationStarted = true
+			})
+		} catch (error) {
+			if (workspaceMutationStarted) throw new PartialCheckpointRestoreError(error, "workspace")
+			throw error
+		}
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
 
 		if (mode === "restore") {
@@ -300,7 +305,7 @@ export async function checkpointRestore(
 			})
 		}
 
-		if (provider?.getCurrentTask() !== task) return
+		if (provider?.getCurrentTask() !== task) return true
 		await provider.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		// The task is already cancelled by the provider beforehand, but we
@@ -313,7 +318,8 @@ export async function checkpointRestore(
 		// I'd like to revisit this in the future and try to improve the
 		// task flow and the communication between the webview and the
 		// `Task` instance.
-		if (provider.getCurrentTask() === task) void provider.cancelTask()
+		if (restart && provider.getCurrentTask() === task) await provider.cancelTask()
+		return true
 	} catch (error) {
 		provider?.log("[checkpointRestore] failed to restore checkpoint")
 		throw error
