@@ -2980,85 +2980,89 @@ export class ClineProvider
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
 	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true) {
-		try {
-			await this.getTaskWithId(id)
+		const isSafeTaskId = (taskId: unknown): taskId is string =>
+			typeof taskId === "string" &&
+			taskId.length > 0 &&
+			!/[\\/:]/.test(taskId) &&
+			!taskId.includes("\0") &&
+			taskId !== "." &&
+			taskId !== ".." &&
+			(process.platform !== "win32" || !/[. ]$/.test(taskId))
 
-			// Collect all task IDs to delete (parent + all subtasks)
-			const allIdsToDelete: string[] = [id]
+		if (!isSafeTaskId(id)) {
+			throw new Error("Invalid task ID")
+		}
 
-			if (cascadeSubtasks) {
-				// Recursively collect all child IDs
-				const collectChildIds = async (taskId: string): Promise<void> => {
-					try {
-						const { historyItem: item } = await this.getTaskWithId(taskId)
-						if (item.childIds && item.childIds.length > 0) {
-							for (const childId of item.childIds) {
-								allIdsToDelete.push(childId)
-								await collectChildIds(childId)
-							}
-						}
-					} catch {
-						// Child task may already be deleted or not found, continue
-						console.log(`[deleteTaskWithId] child task ${taskId} not found, skipping`)
+		const rootTask = this.getTaskHistoryItem(id)
+		if (!rootTask || rootTask.id !== id) {
+			await this.deleteTaskFromState(id)
+			return
+		}
+
+		// Follow only reciprocal parent/child links. The map also guards against cycles.
+		const tasksToDelete = new Map([[id, rootTask]])
+		if (cascadeSubtasks) {
+			for (const item of tasksToDelete.values()) {
+				for (const childId of Array.isArray(item.childIds) ? item.childIds : []) {
+					if (!isSafeTaskId(childId) || tasksToDelete.has(childId)) continue
+
+					const child = this.getTaskHistoryItem(childId)
+					if (child?.id === childId && child.parentTaskId === item.id) {
+						tasksToDelete.set(childId, child)
 					}
 				}
-
-				await collectChildIds(id)
 			}
-
-			// Remove from stack if any of the tasks to delete are in the current task stack
-			for (const taskId of allIdsToDelete) {
-				if (taskId === this.getCurrentTask()?.taskId) {
-					// Close the current task instance; delegation flows will be handled via metadata if applicable.
-					await this.removeClineFromStack()
-					break
-				}
-			}
-
-			for (const taskId of allIdsToDelete) {
-				this.taskTitleService.cancel(taskId, "deleted")
-			}
-
-			// Delete all tasks from state in one batch
-			await this.taskHistoryStore.deleteMany(allIdsToDelete)
-			this.recentTasksCache = undefined
-
-			// Delete associated shadow repositories or branches and task directories
-			const globalStorageDir = this.contextProxy.globalStorageUri.fsPath
-			const workspaceDir = this.cwd
-			const { getTaskDirectoryPath } = await import("../../utils/storage")
-			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
-
-			for (const taskId of allIdsToDelete) {
-				try {
-					await ShadowCheckpointService.deleteTask({ taskId, globalStorageDir, workspaceDir })
-				} catch (error) {
-					console.error(
-						`[deleteTaskWithId${taskId}] failed to delete associated shadow repository or branch: ${error instanceof Error ? error.message : String(error)}`,
-					)
-				}
-
-				// Delete the task directory
-				try {
-					const dirPath = await getTaskDirectoryPath(globalStoragePath, taskId)
-					await fs.rm(dirPath, { recursive: true, force: true })
-					console.log(`[deleteTaskWithId${taskId}] removed task directory`)
-				} catch (error) {
-					console.error(
-						`[deleteTaskWithId${taskId}] failed to remove task directory: ${error instanceof Error ? error.message : String(error)}`,
-					)
-				}
-			}
-
-			await this.postStateToWebview()
-		} catch (error) {
-			// If task is not found, just remove it from state
-			if (error instanceof Error && error.message === "Task not found") {
-				await this.deleteTaskFromState(id)
-				return
-			}
-			throw error
 		}
+		const allIdsToDelete = [...tasksToDelete.keys()]
+
+		// Remove from stack if any of the tasks to delete are in the current task stack
+		for (const taskId of allIdsToDelete) {
+			if (taskId === this.getCurrentTask()?.taskId) {
+				// Close the current task instance; delegation flows will be handled via metadata if applicable.
+				await this.removeClineFromStack()
+				break
+			}
+		}
+
+		for (const taskId of allIdsToDelete) {
+			this.taskTitleService.cancel(taskId, "deleted")
+		}
+
+		// Delete all tasks from state in one batch
+		await this.taskHistoryStore.deleteMany(allIdsToDelete)
+		this.recentTasksCache = undefined
+
+		// Delete associated shadow repositories or branches and task directories
+		const globalStorageDir = this.contextProxy.globalStorageUri.fsPath
+		const workspaceDir = this.cwd
+		const { getStorageBasePath } = await import("../../utils/storage")
+		const tasksRoot = path.resolve(await getStorageBasePath(globalStorageDir), "tasks")
+
+		for (const taskId of allIdsToDelete) {
+			try {
+				await ShadowCheckpointService.deleteTask({ taskId, globalStorageDir, workspaceDir })
+			} catch (error) {
+				console.error(
+					`[deleteTaskWithId${taskId}] failed to delete associated shadow repository or branch: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+
+			// Delete the task directory
+			try {
+				const dirPath = path.resolve(tasksRoot, taskId)
+				if (dirPath === tasksRoot || path.dirname(dirPath) !== tasksRoot) {
+					throw new Error("Invalid task directory")
+				}
+				await fs.rm(dirPath, { recursive: true, force: true })
+				console.log(`[deleteTaskWithId${taskId}] removed task directory`)
+			} catch (error) {
+				console.error(
+					`[deleteTaskWithId${taskId}] failed to remove task directory: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+		}
+
+		await this.postStateToWebview()
 	}
 
 	async deleteTaskFromState(id: string) {
