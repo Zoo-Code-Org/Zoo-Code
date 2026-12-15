@@ -1556,21 +1556,30 @@ function sum(a, b) {
 
 		it("reports the fuzzy warning for every inexact block and stays silent for exact blocks", async () => {
 			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
-			// Exact block on alpha. Inexact block on beta with an anchor two lines above the real start.
+			// Exact block on alpha. Two inexact blocks with anchors two lines above the real starts.
 			const content =
-				"function alpha(x: number) {\n	return x + 1;\n}\n" + "function beta(y: number) {\n	return y * 2;\n}\n"
+				"function alpha(x: number) {\n\treturn x + 1;\n}\n" +
+				"function beta(y: number) {\n\treturn y * 2;\n}\n" +
+				"function gamma(z: number) {\n\treturn z - 1;\n}\n"
 			const diff =
 				"<<<<<<< SEARCH\n" +
-				"function alpha(x: number) {\n	return x + 1;\n}\n" +
+				"function alpha(x: number) {\n\treturn x + 1;\n}\n" +
 				"=======\n" +
-				"function alpha(x: number) {\n	return x + 2;\n}\n" +
+				"function alpha(x: number) {\n\treturn x + 2;\n}\n" +
 				">>>>>>> REPLACE\n\n" +
 				"<<<<<<< SEARCH\n" +
 				":start_line:2\n" +
 				"-------\n" +
-				"function beta(y: number) {\n	return y * 2\n}\n" +
+				"function beta(y: number) {\n\treturn y * 2\n}\n" +
 				"=======\n" +
-				"function beta(y: number) {\n	return y * 3;\n}\n" +
+				"function beta(y: number) {\n\treturn y * 3;\n}\n" +
+				">>>>>>> REPLACE\n\n" +
+				"<<<<<<< SEARCH\n" +
+				":start_line:5\n" +
+				"-------\n" +
+				"function gamma(z: number) {\n\treturn z - 1\n}\n" +
+				"=======\n" +
+				"function gamma(z: number) {\n\treturn z - 2;\n}\n" +
 				">>>>>>> REPLACE"
 
 			const result = await strategy.applyDiff(content, diff)
@@ -1580,9 +1589,31 @@ function sum(a, b) {
 					expect.stringMatching(
 						/^Applied at \d+% similarity \(anchor line 2 -> actual line 4\)\. Verify the result with read_file\.$/,
 					),
+					expect.stringMatching(
+						/^Applied at \d+% similarity \(anchor line 5 -> actual line 7\)\. Verify the result with read_file\.$/,
+					),
 				])
-				expect(result.content).toContain("return x + 2;")
-				expect(result.content).toContain("return y * 3;")
+				expect(result.content).toBe(
+					"function alpha(x: number) {\n\treturn x + 2;\n}\n" +
+						"function beta(y: number) {\n\treturn y * 3;\n}\n" +
+						"function gamma(z: number) {\n\treturn z - 2;\n}\n",
+				)
+			}
+		})
+
+		it("keeps the first candidate when two lines score 1", async () => {
+			const strategy = new MultiSearchReplaceDiffStrategy(0.9)
+			// Both candidates normalize to a score of 1. Pre-fix, the exact-string branch
+			// at line 4 overwrote the score-1 tie recorded at line 3. The fix stops at
+			// the first score-1 candidate, so line 3 is replaced.
+			const content = "head\nfiller\n    return true;\nreturn true;\ntail"
+			const diff = "<<<<<<< SEARCH\nreturn true;\n=======\nchanged\n>>>>>>> REPLACE"
+
+			const result = await strategy.applyDiff(content, diff)
+			expect(result.success).toBe(true)
+			if (result.success) {
+				expect(result.content).toBe("head\nfiller\n    changed\nreturn true;\ntail")
+				expect(result.warnings).toStrictEqual([])
 			}
 		})
 

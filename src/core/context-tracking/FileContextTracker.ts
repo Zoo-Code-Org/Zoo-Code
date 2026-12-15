@@ -174,7 +174,8 @@ export class FileContextTracker {
 				// user_edited: The user has edited the file
 				case "user_edited":
 					newEntry.user_edit_date = now
-					this.recentlyModifiedFiles.add(filePath)
+					// The watcher sets the flag before this call. Do not add it again after the await.
+					// A consumer may clear the flag while this work runs. A second add restores it.
 					break
 
 				// roo_edited: Roo has edited the file
@@ -189,6 +190,8 @@ export class FileContextTracker {
 				case "read_tool":
 				case "file_mentioned":
 					newEntry.roo_read_date = now
+					// A completed read shows the current file. Drop any earlier external-edit flag.
+					this.recentlyModifiedFiles.delete(filePath)
 					break
 			}
 

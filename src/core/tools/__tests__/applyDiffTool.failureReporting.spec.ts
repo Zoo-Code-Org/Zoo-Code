@@ -559,6 +559,16 @@ describe("ApplyDiffTool failure reporting", () => {
 			).toBe(1)
 		})
 
+		it("checks the stale flag once on a successful apply and stays silent", async () => {
+			;(mockTask.fileContextTracker!.hasFileChangedExternally as ReturnType<typeof vi.fn>).mockReturnValue(true)
+			const output = await runApplyDiff({ success: true, content: "updated content", failParts: [] }, 1)
+
+			expect(mockTask.fileContextTracker!.hasFileChangedExternally).toHaveBeenCalledTimes(1)
+			expect(mockTask.fileContextTracker!.hasFileChangedExternally).toHaveBeenCalledWith(testFilePath)
+			expect(output).not.toContain("file changed since last read: true")
+			expect(output).toContain("Changes successfully applied.")
+		})
+
 		it("keeps file-changed out of the outcome when the tracker saw no external edit", async () => {
 			;(mockTask.fileContextTracker!.hasFileChangedExternally as ReturnType<typeof vi.fn>).mockReturnValue(false)
 			const output = await runApplyDiff({ success: false, failParts: makeFailureSet(1) }, 1)

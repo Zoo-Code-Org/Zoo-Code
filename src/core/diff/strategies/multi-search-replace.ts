@@ -66,10 +66,13 @@ function fuzzySearch(
 			const originalChunk = lines.slice(leftIndex, leftIndex + searchLen).join("\n")
 			const similarity = getSimilarity(originalChunk, searchChunk)
 			scoredPositions++
-			if (searchLen === 1 && originalChunk === searchChunk) {
-				bestScore = similarity
-				bestMatchIndex = leftIndex
-				bestMatchContent = originalChunk
+			if (searchLen === 1 && similarity === 1) {
+				if (bestScore < 1) {
+					bestScore = similarity
+					bestMatchIndex = leftIndex
+					bestMatchContent = originalChunk
+				}
+				// A tied score of 1 keeps the first candidate. Stop the scan here.
 				break
 			}
 			if (similarity > bestScore) {
@@ -84,10 +87,13 @@ function fuzzySearch(
 			const originalChunk = lines.slice(rightIndex, rightIndex + searchLen).join("\n")
 			const similarity = getSimilarity(originalChunk, searchChunk)
 			scoredPositions++
-			if (searchLen === 1 && originalChunk === searchChunk) {
-				bestScore = similarity
-				bestMatchIndex = rightIndex
-				bestMatchContent = originalChunk
+			if (searchLen === 1 && similarity === 1) {
+				if (bestScore < 1) {
+					bestScore = similarity
+					bestMatchIndex = rightIndex
+					bestMatchContent = originalChunk
+				}
+				// A tied score of 1 keeps the first candidate. Stop the scan here.
 				break
 			}
 			if (similarity > bestScore) {
