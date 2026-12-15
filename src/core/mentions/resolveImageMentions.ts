@@ -1,4 +1,5 @@
 import * as path from "path"
+import { realpath } from "fs/promises"
 
 import { mentionRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 import { getImageMimeType, isSupportedImageMimeType } from "../../utils/imageMime"
@@ -10,6 +11,8 @@ import {
 	DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
 	DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
 } from "../tools/helpers/imageHelpers"
+
+import { isWithinImageRoot, openImageFile, type OpenImageFile } from "../tools/helpers/openImageFile"
 
 const MAX_IMAGES_PER_MESSAGE = 20
 
@@ -98,6 +101,9 @@ export async function resolveImageMentions({
 		return { text, images: existingImages }
 	}
 
+	const root = await realpath(cwd).catch(() => undefined)
+	if (!root) return { text, images: existingImages }
+
 	const imageMemoryTracker = new ImageMemoryTracker()
 	const newImages: string[] = []
 	const seenPaths = new Set<string>()
@@ -122,10 +128,15 @@ export async function resolveImageMentions({
 			continue
 		}
 
-		// Validate image size limits (matches read_file behavior)
+		let image: OpenImageFile | undefined
 		try {
+			image = await openImageFile(absPath)
+			if (!isWithinImageRoot(root, image.path) || rooIgnoreController?.validateAccess(image.path) === false) {
+				continue
+			}
+
 			const validationResult = await validateImageForProcessing(
-				absPath,
+				image.stats.size,
 				supportsImages,
 				maxImageFileSize,
 				maxTotalImageSize,
@@ -137,7 +148,7 @@ export async function resolveImageMentions({
 				continue
 			}
 
-			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath)
+			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath, image.handle)
 			if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) {
 				// Fail-soft: skip formats unsupported by the shared image-block contract.
 				continue
@@ -155,6 +166,8 @@ export async function resolveImageMentions({
 		} catch {
 			// Fail-soft: skip unreadable/missing files.
 			continue
+		} finally {
+			await image?.handle.close()
 		}
 	}
 

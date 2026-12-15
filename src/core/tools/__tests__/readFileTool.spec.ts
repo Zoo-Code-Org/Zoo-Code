@@ -16,9 +16,12 @@ import os from "os"
 import path from "path"
 import * as vscode from "vscode"
 
+import type { ReadFileToolParams } from "@roo-code/types"
+
 import type { ToolUse } from "../../../shared/tools"
 import type { Task, ToolExecutionContext } from "../../task/Task"
 
+import { openImageFile } from "../helpers/openImageFile"
 import { isBinaryFile } from "isbinaryfile"
 
 import { readFileTool } from "../ReadFileTool"
@@ -43,6 +46,7 @@ vi.mock("path", async () => {
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn(),
 	stat: vi.fn(),
+	realpath: vi.fn(async (filePath: string) => filePath),
 }))
 
 vi.mock("isbinaryfile")
@@ -60,6 +64,19 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 vi.mock("../../../integrations/misc/indentation-reader", () => ({
 	readWithIndentation: vi.fn(),
 	readWithSlice: vi.fn(),
+}))
+
+vi.mock("../helpers/openImageFile", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../helpers/openImageFile")>()),
+	openImageFile: vi.fn(async (filePath: string) => ({
+		path: filePath,
+		stats: { isDirectory: () => false },
+		handle: {
+			read: vi.fn().mockResolvedValue({ bytesRead: 0 }),
+			stat: vi.fn().mockResolvedValue({ size: 0 }),
+			close: vi.fn().mockResolvedValue(undefined),
+		},
+	})),
 }))
 
 vi.mock("../helpers/imageHelpers", () => ({
@@ -206,6 +223,7 @@ describe("ReadFileTool", () => {
 		// Default mock implementations
 		mockedFsStat.mockResolvedValue({ isDirectory: () => false } as any)
 		mockedIsBinaryFile.mockResolvedValue(false)
+		mockedIsSupportedImageFormat.mockImplementation((extension) => extension === ".png")
 		mockedFsReadFile.mockResolvedValue(Buffer.from("test content"))
 		mockedReadWithSlice.mockReturnValue({
 			content: "1 | test content",
@@ -330,6 +348,37 @@ describe("ReadFileTool", () => {
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
 	})
+
+	it.each([
+		{ params: { path: "photo.png" } },
+		{ params: { _legacyFormat: true, files: [{ path: "photo.png" }] } },
+	] satisfies { params: ReadFileToolParams }[])(
+		"asks about the resolved outside image before reading it (%j)",
+		async ({ params }) => {
+			useTaskCwdAsWorkspace()
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const outsidePath = path.resolve("/outside/photo.png")
+			const image = await openImageFile(outsidePath)
+			vi.mocked(openImageFile).mockResolvedValueOnce(image)
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: undefined, images: undefined })
+
+			// The double supplies the task's approval, ignore, and result tracking methods.
+			await readFileTool.execute(params, mockTask as unknown as Task, callbacks)
+
+			expect(mockTask.ask).toHaveBeenCalledOnce()
+			expect(JSON.parse(mockTask.ask.mock.calls[0][1])).toMatchObject({
+				content: outsidePath,
+				isOutsideWorkspace: true,
+			})
+			expect(mockTask.ask.mock.calls[0][5]).toEqual({
+				fileTargets: [{ absolutePath: outsidePath, isOutsideWorkspace: true }],
+			})
+			expect(image.handle.read).not.toHaveBeenCalled()
+			expect(mockedProcessImageFile).not.toHaveBeenCalled()
+			expect(image.handle.close).toHaveBeenCalledOnce()
+		},
+	)
 
 	describe("image handling", () => {
 		beforeEach(() => {
