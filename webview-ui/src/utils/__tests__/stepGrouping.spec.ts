@@ -224,4 +224,41 @@ describe("stepGrouping", () => {
 		expect(secondKey).toBe(firstKey)
 		expect(second.find(isTodoChecklistItem)?.ts).toBe(4000)
 	})
+
+	it("suppresses a duplicated assistant text summary immediately before completion_result", () => {
+		const summaryText =
+			"Глянул PR #2974 — он открыт, 46 коммитов, 368 файлов, добавлен провайдер Command Code, общий кэш models.dev и терминальная песочница. Пользователь rrewll сообщил об ошибке Model Response Incomplete для deepseek-v4-pro."
+		const rephrasedCompletion =
+			"PR #2974 открыт, 46 коммитов, 368 файлов: новый провайдер Command Code, кэш models.dev, терминальная песочница. По последнему отзыву rrewll обнаружена ошибка Model Response Incomplete на deepseek-v4-pro."
+
+		const result = groupChatSteps(
+			[
+				msg({ ts: 1000, say: "task", text: "Check PR #2974" }),
+				msg({ ts: 2000, say: "text", text: summaryText }),
+				msg({ ts: 3000, say: "completion_result", text: rephrasedCompletion }),
+			],
+			{ isStreaming: false, hasPendingApproval: false },
+		)
+
+		expect(result).toHaveLength(2)
+		expect((result[0] as ClineMessage).say).toBe("task")
+		expect((result[1] as ClineMessage).say).toBe("completion_result")
+	})
+
+	it("keeps short distinct intro text immediately before completion_result", () => {
+		const result = groupChatSteps(
+			[
+				msg({ ts: 1000, say: "task", text: "Fix bug" }),
+				msg({ ts: 2000, say: "text", text: "Проверил все тесты, ниже итоговый отчёт." }),
+				msg({
+					ts: 3000,
+					say: "completion_result",
+					text: "Исправил регрессию в обработчике запросов, добавил регрессионный тест и проверил сборку проекта без единой ошибки.",
+				}),
+			],
+			{ isStreaming: false, hasPendingApproval: false },
+		)
+
+		expect(result).toHaveLength(3)
+	})
 })

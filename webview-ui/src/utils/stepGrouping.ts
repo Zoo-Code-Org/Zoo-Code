@@ -104,6 +104,48 @@ function isUserTurnStart(msg: ClineMessage): boolean {
 	return msg.type === "say" && (msg.say === "task" || msg.say === "user_feedback" || msg.say === "user_feedback_diff")
 }
 
+function normalizeForCompletionDedup(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}\s]+/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+}
+
+function isDuplicateCompletionText(precedingText: string, completionText: string): boolean {
+	const a = normalizeForCompletionDedup(precedingText)
+	const b = normalizeForCompletionDedup(completionText)
+	if (a.length < 80 || b.length < 80) {
+		return false
+	}
+	if (b.includes(a.slice(0, Math.min(a.length, 160))) || a.includes(b.slice(0, Math.min(b.length, 160)))) {
+		return true
+	}
+	const tokensA = new Set(a.split(" ").filter((t) => t.length >= 2))
+	const tokensB = new Set(b.split(" ").filter((t) => t.length >= 2))
+	const minSize = Math.min(tokensA.size, tokensB.size)
+	if (minSize < 8) {
+		return false
+	}
+	let overlap = 0
+	for (const token of tokensA) {
+		if (tokensB.has(token)) {
+			overlap++
+		}
+	}
+	return overlap / minSize >= 0.55
+}
+
+function isCompletionItem(item: ChatDisplayItem): item is ClineMessage {
+	if (isStepGroupItem(item) || isTodoChecklistItem(item) || item.partial || !item.text) {
+		return false
+	}
+	return (
+		(item.type === "say" && item.say === "completion_result") ||
+		(item.type === "ask" && item.ask === "completion_result")
+	)
+}
+
 function isResolvedTodoUpdate(msg: ClineMessage, options: { isTail: boolean; hasPendingApproval: boolean }): boolean {
 	const payload = getToolPayload(msg)
 	if (payload?.tool !== "updateTodoList") {
@@ -311,5 +353,38 @@ export function groupChatSteps(
 		})
 	}
 
-	return result
+	// Suppress a redundant assistant `say: "text"` bubble directly before `completion_result`
+	// when the model echoed the same final summary both before and inside `attempt_completion`.
+	const duplicateIndices = new Set<number>()
+	for (let i = 0; i < result.length; i++) {
+		const item = result[i]
+		if (!isCompletionItem(item)) {
+			continue
+		}
+		for (let j = i - 1; j >= 0; j--) {
+			const prev = result[j]
+			if (
+				!isStepGroupItem(prev) &&
+				!isTodoChecklistItem(prev) &&
+				prev.type === "say" &&
+				prev.say === "api_req_started"
+			) {
+				continue
+			}
+			if (
+				!isStepGroupItem(prev) &&
+				!isTodoChecklistItem(prev) &&
+				prev.type === "say" &&
+				prev.say === "text" &&
+				!prev.partial &&
+				prev.text &&
+				isDuplicateCompletionText(prev.text, item.text!)
+			) {
+				duplicateIndices.add(j)
+			}
+			break
+		}
+	}
+
+	return duplicateIndices.size > 0 ? result.filter((_, idx) => !duplicateIndices.has(idx)) : result
 }
