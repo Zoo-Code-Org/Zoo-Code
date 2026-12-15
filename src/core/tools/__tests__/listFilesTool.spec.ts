@@ -4,11 +4,17 @@ import * as path from "path"
 import type { Task } from "../../task/Task"
 import type { ToolUse } from "../../../shared/tools"
 import type { ToolCallbacks } from "../BaseTool"
+import { resolveApprovalFileTarget } from "../helpers/approvalFileTarget"
 import { ListFilesTool, listFilesTool } from "../ListFilesTool"
 
 // Mock dependencies
 vi.mock("../../../services/glob/list-files", () => ({
 	listFiles: vi.fn(),
+}))
+
+vi.mock("../helpers/approvalFileTarget", () => ({
+	resolveApprovalFileTarget: vi.fn(),
+	assertApprovalFileTargetUnchanged: vi.fn(),
 }))
 
 vi.mock("../../../utils/pathUtils", () => ({
@@ -78,6 +84,10 @@ describe("ListFilesTool", () => {
 		// Default mock implementations
 		vi.mocked(listFiles).mockResolvedValue([[], false])
 		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+		vi.mocked(resolveApprovalFileTarget).mockImplementation(async (cwd, input) => {
+			const absolutePath = path.resolve(cwd, input)
+			return { absolutePath, isOutsideWorkspace: isPathOutsideWorkspace(absolutePath) }
+		})
 		vi.mocked(getReadablePath).mockReturnValue("src")
 		vi.mocked(formatResponse.formatFilesList).mockReturnValue("formatted file list")
 	})
@@ -137,7 +147,7 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		const expectedPath = path.resolve(mockTask.cwd, "src")
-		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200)
+		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, { followSymlinks: false })
 		expect(formatResponse.formatFilesList).toHaveBeenCalledWith(
 			expectedPath,
 			["file1.ts", "file2.ts"],
@@ -157,7 +167,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), true, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), true, 200, { followSymlinks: false })
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesRecursive"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("formatted recursive list")
 	})
@@ -168,7 +178,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), false, 200, { followSymlinks: false })
 	})
 
 	it("should reset consecutive mistake count on success", async () => {
@@ -280,7 +290,9 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "relative/path"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "relative/path"), false, 200, {
+			followSymlinks: false,
+		})
 	})
 
 	it("should pass rooIgnoreController and rooProtectedController to formatFilesList", async () => {
@@ -332,7 +344,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, "src/utils")
+		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, path.resolve(TEST_WORKSPACE, "src/utils"))
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining('"path":"src/utils"'))
 	})
 
@@ -571,7 +583,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "/"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "/"), false, 200, { followSymlinks: false })
 	})
 
 	it("should handle dot path (current directory)", async () => {
@@ -579,7 +591,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "."), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "."), false, 200, { followSymlinks: false })
 	})
 
 	// ===== Singleton instance test =====
