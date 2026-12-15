@@ -2,6 +2,7 @@
 
 import axios from "axios"
 
+import { resolveZooGatewaySessionToken } from "../../../../services/zoo-code-auth"
 import { getZooGatewayModels, parseZooGatewayModel } from "../zoo-gateway"
 
 vitest.mock("axios")
@@ -16,7 +17,7 @@ vitest.mock("../../../../services/zoo-code-auth", () => ({
 		return profileToken || undefined
 	}),
 }))
-const mockedAxios = axios as any
+const mockedAxios = vitest.mocked(axios)
 
 describe("Zoo Gateway Fetchers", () => {
 	beforeEach(() => {
@@ -65,12 +66,10 @@ describe("Zoo Gateway Fetchers", () => {
 		}
 
 		it("forwards the bearer token and timeout, filters non-language models", async () => {
+			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
 			mockedAxios.get.mockResolvedValueOnce(mockResponse)
 
-			const models = await getZooGatewayModels({
-				zooGatewayBaseUrl: baseUrl,
-				zooSessionToken: token,
-			} as any)
+			const models = await getZooGatewayModels({ zooGatewayBaseUrl: `${baseUrl}/` })
 
 			expect(mockedAxios.get).toHaveBeenCalledWith(
 				`${baseUrl}/models`,
@@ -83,8 +82,25 @@ describe("Zoo Gateway Fetchers", () => {
 			expect(models["anthropic/claude-sonnet-4"]).toBeDefined()
 		})
 
+		it.each([
+			"https://other.example/api/gateway/v1",
+			"https://example.test/other",
+			"https://example.test/api/gateway/v1?extra=1",
+			"http://example.test/api/gateway/v1",
+		])("skips discovery for gateway URL %s", async (zooGatewayBaseUrl) => {
+			const resolver = vitest.mocked(resolveZooGatewaySessionToken)
+			resolver.mockReturnValue(token)
+			try {
+				expect(await getZooGatewayModels({ zooGatewayBaseUrl })).toEqual({})
+				expect(resolver).not.toHaveBeenCalled()
+				expect(mockedAxios.get).not.toHaveBeenCalled()
+			} finally {
+				resolver.mockImplementation((profileToken) => profileToken || undefined)
+			}
+		})
+
 		it("skips the request and returns {} when no token is available", async () => {
-			const models = await getZooGatewayModels({ zooGatewayBaseUrl: baseUrl } as any)
+			const models = await getZooGatewayModels({ zooGatewayBaseUrl: baseUrl })
 
 			expect(mockedAxios.get).not.toHaveBeenCalled()
 			expect(models).toEqual({})
@@ -92,17 +108,18 @@ describe("Zoo Gateway Fetchers", () => {
 
 		it("returns {} and never leaks the error object when the request fails", async () => {
 			const consoleErrorSpy = vitest.spyOn(console, "error").mockImplementation(function () {})
-			const failure: any = new Error("Network error")
 			// Simulate axios attaching the request config (which contains the bearer token).
-			failure.config = { headers: { Authorization: "Bearer should-never-be-logged" } }
-			failure.code = "ECONNRESET"
-			failure.response = { status: 502, statusText: "Bad Gateway" }
+			const failure = Object.assign(new Error("Network error"), {
+				config: { headers: { Authorization: "Bearer should-never-be-logged" } },
+				code: "ECONNRESET",
+				response: { status: 502, statusText: "Bad Gateway" },
+			})
 			mockedAxios.get.mockRejectedValueOnce(failure)
 
 			const models = await getZooGatewayModels({
 				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
-			} as any)
+			})
 
 			expect(models).toEqual({})
 			const logged = consoleErrorSpy.mock.calls.map((args) => String(args[0])).join("\n")
@@ -138,7 +155,7 @@ describe("Zoo Gateway Fetchers", () => {
 			const models = await getZooGatewayModels({
 				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
-			} as any)
+			})
 
 			expect(Object.keys(models)).toEqual(["anthropic/claude-sonnet-4"])
 			expect(models["anthropic/claude-sonnet-4"].description).toBe("Claude Sonnet 4")
@@ -150,7 +167,7 @@ describe("Zoo Gateway Fetchers", () => {
 			const models = await getZooGatewayModels({
 				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
-			} as any)
+			})
 
 			expect(models).toEqual({})
 			expect(consoleErrorSpy).toHaveBeenCalled()
