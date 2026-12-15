@@ -4,7 +4,7 @@ export const MAX_PARALLEL_SUBAGENTS = 5
 export const DEFAULT_SUBAGENT_MAX_TURNS = 12
 export const MAX_SUBAGENT_TURNS = 25
 
-const RUN_SUBAGENTS_DESCRIPTION = `Launch 1 to ${MAX_PARALLEL_SUBAGENTS} focused subagents in parallel and wait for their results. Use this to parallelize independent research/review tasks (default read_only) or isolated write tasks (with git worktree sandboxing when access="write").
+const RUN_SUBAGENTS_DESCRIPTION = `Launch 1 to ${MAX_PARALLEL_SUBAGENTS} focused subagents in parallel and wait for their results. Use only when work splits into >=2 genuinely independent research/review tracks (default read_only) or isolated write tasks (with git worktree sandboxing when access="write"); handle straightforward 1-2 file lookups or edits directly instead of spawning subagents.
 
 Safety and isolation:
 - access="read_only" (default): subagents can only read/search code; edits and commands are blocked.

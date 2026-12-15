@@ -150,7 +150,7 @@ export function getRulesSection(
 
 	if (hasExecuteCommand) {
 		rules.push(
-			`When executing commands, if you don't see the expected output, assume the terminal executed the command successfully and proceed with the task. The user's terminal may be unable to stream the output back properly. If you absolutely need to see the actual terminal output, ${
+			`When executing commands, inspect the returned exit status and output before proceeding rather than assuming success. If terminal output failed to stream or was truncated and you must verify it, ${
 				hasAskFollowupQuestion
 					? "use the ask_followup_question tool to request the user to copy and paste it back to you"
 					: "note what you expected and proceed with the task, stating your assumptions"
@@ -187,7 +187,7 @@ export function getRulesSection(
 	}
 
 	rules.push(
-		"It is critical you wait for the user's response after each tool use, in order to confirm the success of the tool use. For example, if asked to make a todo app, you would create a file, wait for the user's response it was created successfully, then create another file if needed, wait for the user's response it was created successfully, etc.",
+		"When gathering independent context, prefer batching multiple read-only tool calls (read_file, search_files, list_files, code_navigation, get_diagnostics, fetch_url, web_search) in parallel in a single turn; for edits or commands that depend on prior outputs, inspect each tool result before acting on it.",
 	)
 
 	return `====

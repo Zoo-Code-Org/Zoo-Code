@@ -82,7 +82,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		// Wait for terminals to cool down.
 		await pWaitFor(() => busyTerminals.every((t) => !TerminalRegistry.isProcessHot(t.id)), {
 			interval: 100,
-			timeout: 5_000,
+			timeout: 2_000,
 		}).catch(() => {})
 	}
 
@@ -182,7 +182,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const timeZoneOffsetHours = Math.floor(Math.abs(timeZoneOffset))
 		const timeZoneOffsetMinutes = Math.abs(Math.round((Math.abs(timeZoneOffset) - timeZoneOffsetHours) * 60))
 		const timeZoneOffsetStr = `${timeZoneOffset >= 0 ? "+" : "-"}${timeZoneOffsetHours}:${timeZoneOffsetMinutes.toString().padStart(2, "0")}`
-		details += `\n\n# Current Time\nCurrent time in ISO 8601 UTC format: ${now.toISOString()}\nUser time zone: ${timeZone}, UTC${timeZoneOffsetStr}`
+		const currentUtcMinute = `${now.toISOString().slice(0, 16)}Z`
+		details += `\n\n# Current Time\nCurrent time in ISO 8601 UTC format: ${currentUtcMinute}\nUser time zone: ${timeZone}, UTC${timeZoneOffsetStr}`
 	}
 
 	// Add git status information (if enabled with maxGitStatusFiles > 0).

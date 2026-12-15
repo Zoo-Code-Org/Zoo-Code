@@ -1,12 +1,6 @@
 import type OpenAI from "openai"
 
-const CODE_NAVIGATION_DESCRIPTION = `Query VS Code's language server (LSP) for exact symbol intelligence:
-- action="definition": jump to symbol definitions at file + 1-based line + column
-- action="references": find all references to a symbol at file + 1-based line + column
-- action="hover": inspect inferred TypeScript/Python/etc. type signature & docs at file + line + column
-- action="incoming_calls": find all callers invoking the function/method at file + line + column
-- action="outgoing_calls": find all callees invoked by the function/method at file + line + column
-- action="symbols": list outline symbols in a file (with path) OR search workspace symbols (with query)`
+const CODE_NAVIGATION_DESCRIPTION = `Query VS Code LSP: 'definition', 'references', 'hover', 'incoming_calls', 'outgoing_calls' (path + 1-based line/character), or 'symbols' (file outline with path or workspace search with query).`
 
 export default {
 	type: "function",

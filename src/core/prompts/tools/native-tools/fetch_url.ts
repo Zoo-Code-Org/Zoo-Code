@@ -1,10 +1,6 @@
 import type OpenAI from "openai"
 
-const FETCH_URL_DESCRIPTION = `Fetch and extract readable text content from a public HTTP/HTTPS URL (HTML pages are converted to clean readable text; JSON and plain text are returned directly).
-
-Security & limits:
-- Blocks localhost, private/RFC1918 networks, link-local ranges, cloud metadata endpoints, and embedded credentials, including across HTTP redirects.
-- Response body and output size are bounded for safety.`
+const FETCH_URL_DESCRIPTION = `Fetch readable text/JSON from a public http(s) URL (blocks localhost/private/metadata IPs; response size bounded).`
 
 export default {
 	type: "function",

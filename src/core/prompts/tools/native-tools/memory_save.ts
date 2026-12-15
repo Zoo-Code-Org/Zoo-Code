@@ -1,7 +1,6 @@
 import type OpenAI from "openai"
 
-const MEMORY_SAVE_DESCRIPTION = `Persist, list, or delete durable project-level notes in Zoo Code's workspace memory across sessions (build/test commands, architecture facts, conventions, or explicit user preferences).
-Never store secrets, passwords, or API tokens (any detected secrets are automatically redacted).`
+const MEMORY_SAVE_DESCRIPTION = `Save, list, or delete durable workspace notes across sessions (never store secrets or tokens).`
 
 export default {
 	type: "function",

@@ -825,4 +825,20 @@ describe("resolveEffectiveToolPolicy - protocol tool honoring (fresh module)", (
 		expect(active.tools.has("read_background_output")).toBe(true)
 		expect(active.tools.has("stop_background_command")).toBe(true)
 	})
+
+	it("gates read-group extras out of empty-group modes and keeps present_plan in planning modes", () => {
+		const emptyPolicy = policyFor([])
+		expect(emptyPolicy.tools.has("fetch_url")).toBe(false)
+		expect(emptyPolicy.tools.has("web_search")).toBe(false)
+		expect(emptyPolicy.tools.has("get_diagnostics")).toBe(false)
+		expect(emptyPolicy.tools.has("code_navigation")).toBe(false)
+
+		const codePolicy = resolveEffectiveToolPolicy({ mode: "code" })
+		expect(codePolicy.tools.has("fetch_url")).toBe(true)
+		expect(codePolicy.tools.has("code_navigation")).toBe(true)
+		expect(codePolicy.tools.has("present_plan")).toBe(false)
+
+		expect(resolveEffectiveToolPolicy({ mode: "architect" }).tools.has("present_plan")).toBe(true)
+		expect(resolveEffectiveToolPolicy({ mode: "auto" }).tools.has("present_plan")).toBe(true)
+	})
 })

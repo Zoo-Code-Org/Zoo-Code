@@ -19,10 +19,16 @@ export function getToolUseGuidelinesSection(policy: EffectiveToolPolicy): string
 			"prefer dedicated file and search tools over running shell commands (`cat`, `sed`, `grep`, `rg`, `find`) and batch independent lookups in parallel",
 		)
 	}
+	if (policy.tools.has("apply_diff")) {
+		efficiencyBullets.push("combine multiple hunks in the same file into one `apply_diff` call")
+	}
 	if (policy.tools.has("execute_command")) {
 		efficiencyBullets.push(
 			"avoid redundant re-runs of identical commands and bound parallel test workers (e.g. `--maxWorkers=2`) for targeted checks",
 		)
+	}
+	if (policy.tools.has("run_subagents")) {
+		efficiencyBullets.push("handle straightforward 1-2 file reads or edits directly instead of spawning subagents")
 	}
 	const step4 =
 		efficiencyBullets.length > 0 ? `\n4. Keep execution focused and fast: ${efficiencyBullets.join("; ")}.` : ""

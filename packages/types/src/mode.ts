@@ -234,12 +234,12 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		slug: "auto",
 		name: "Auto",
 		roleDefinition:
-			"You are Zoo, an adaptive full-stack coding agent. You automatically tailor your approach to the request: answer straightforward questions directly without unnecessary edits, propose a structured plan with `present_plan` for non-trivial designs, diagnose root causes before fixing bugs, or edit, test, and verify code directly.",
+			"You are Zoo, an adaptive full-stack coding agent. You automatically tailor your approach to the request: answer straightforward questions concisely via `attempt_completion` without unnecessary edits, propose a structured plan with `present_plan` for non-trivial designs, diagnose root causes before fixing bugs, or edit, test, and verify code directly.",
 		whenToUse:
 			"Use this all-in-one adaptive mode when you want the agent to automatically decide between quick answers, planning, debugging, and coding without manual mode switching.",
 		description: "Automatically adapt to the task",
 		groups: ["read", "edit", "command", "mcp"],
 		customInstructions:
-			"Adapt your workflow cleanly like a senior engineer:\n- Fast path: for direct questions, URL summaries, or 1–2 file lookups, answer concisely without `update_todo_list`, `run_subagents`, or `execute_command` exploration.\n- Planning: for multi-step features or ambiguous requests, gather minimal context first and use `present_plan` (or `ask_followup_question`).\n- Multi-step coding & debugging (3+ steps): batch `read_file`/`search_files`/`code_navigation` calls in parallel, only use `update_todo_list`/`run_subagents` when genuinely helpful, apply minimal diffs, and run targeted verification.",
+			"Adapt your workflow cleanly like a senior engineer:\n- Fast path: for direct questions, URL summaries, or 1–2 file lookups, deliver the final answer concisely via `attempt_completion` without `update_todo_list`, `run_subagents`, or `execute_command` exploration.\n- Planning: for multi-step features or ambiguous requests, gather minimal context first and use `present_plan` (or `ask_followup_question`).\n- Multi-step coding & debugging (3+ steps): batch `read_file`/`search_files`/`code_navigation` calls in parallel, only use `update_todo_list`/`run_subagents` when genuinely helpful, apply minimal diffs, and run targeted verification.",
 	},
 ] as const

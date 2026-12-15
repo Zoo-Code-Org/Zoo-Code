@@ -13,6 +13,7 @@ import { t } from "../../i18n"
 
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import type { AutoApprovalContext, ToolResponse, ToolUse, McpToolUse } from "../../shared/tools"
+import type { AssistantMessageContent } from "./types"
 
 import { buildAutoDenyReason } from "../auto-approval"
 
@@ -111,6 +112,359 @@ export function toTelemetryToolName(
  * as it becomes available.
  */
 
+const PARALLEL_READ_ONLY_TOOLS = new Set<string>([
+	"read_file",
+	"list_files",
+	"search_files",
+	"codebase_search",
+	"get_diagnostics",
+	"code_navigation",
+	"fetch_url",
+	"web_search",
+])
+
+async function ensureCheckpointForBlock(task: Task, partial: boolean | undefined): Promise<void> {
+	if (partial) {
+		void prewarmCheckpoint(task)
+		return
+	}
+	await checkpointSaveAndMark(task)
+}
+
+function hasWriteSubagentTask(block: ToolUse<"run_subagents">): boolean {
+	const tasks = block.nativeArgs?.tasks
+	return Array.isArray(tasks) && tasks.some((t) => t?.access === "write")
+}
+function isParallelReadOnlyBlock(cline: Task, block: AssistantMessageContent | undefined): block is ToolUse {
+	return (
+		!cline.didRejectTool &&
+		!cline.didAlreadyUseTool &&
+		block?.type === "tool_use" &&
+		!block.partial &&
+		Boolean(block.id) &&
+		Boolean(block.nativeArgs) &&
+		PARALLEL_READ_ONLY_TOOLS.has(String(block.name))
+	)
+}
+
+async function executeReadOnlyToolBlock(
+	cline: Task,
+	block: ToolUse,
+	callbacks: {
+		askApproval: (
+			type: ClineAsk,
+			partialMessage?: string,
+			progressStatus?: ToolProgressStatus,
+			isProtected?: boolean,
+			autoApprovalContext?: AutoApprovalContext,
+		) => Promise<boolean>
+		handleError: (action: string, error: Error) => Promise<void>
+		pushToolResult: (content: ToolResponse) => void
+		toolCallId: string
+	},
+): Promise<boolean> {
+	switch (block.name) {
+		case "read_file":
+			await readFileTool.handle(cline, block as ToolUse<"read_file">, callbacks)
+			return true
+		case "list_files":
+			await listFilesTool.handle(cline, block as ToolUse<"list_files">, callbacks)
+			return true
+		case "codebase_search":
+			await codebaseSearchTool.handle(cline, block as ToolUse<"codebase_search">, callbacks)
+			return true
+		case "search_files":
+			await searchFilesTool.handle(cline, block as ToolUse<"search_files">, callbacks)
+			return true
+		case "fetch_url":
+			await fetchUrlTool.handle(cline, block as ToolUse<"fetch_url">, callbacks)
+			return true
+		case "web_search":
+			await webSearchTool.handle(cline, block as ToolUse<"web_search">, callbacks)
+			return true
+		case "get_diagnostics":
+			await getDiagnosticsTool.handle(cline, block as ToolUse<"get_diagnostics">, callbacks)
+			return true
+		case "code_navigation":
+			await codeNavigationTool.handle(cline, block as ToolUse<"code_navigation">, callbacks)
+			return true
+		default:
+			return false
+	}
+}
+
+async function tryPresentParallelReadOnlyBatch(
+	cline: Task,
+	policySnapshot: RequestPolicySnapshot,
+	startIndex: number,
+): Promise<boolean> {
+	let batchEnd = startIndex
+	while (
+		batchEnd < cline.assistantMessageContent.length &&
+		isParallelReadOnlyBlock(cline, cline.assistantMessageContent[batchEnd])
+	) {
+		batchEnd++
+	}
+
+	const batchSize = batchEnd - startIndex
+	if (batchSize < 2) {
+		return false
+	}
+
+	const batch = cline.assistantMessageContent.slice(startIndex, batchEnd).map((item) => ({ ...(item as ToolUse) }))
+
+	type SlotOutcome = {
+		toolUseId: string
+		resultContent: string
+		isError?: boolean
+		imageBlocks: Anthropic.ImageBlockParam[]
+	}
+	const outcomes: Array<SlotOutcome | undefined> = new Array(batchSize)
+
+	let approvalGate: Promise<unknown> = Promise.resolve()
+	const runSerializedApproval = <T>(fn: () => Promise<T>): Promise<T> => {
+		const next = approvalGate.then(fn, fn)
+		approvalGate = next.catch(() => {})
+		return next
+	}
+
+	const { customModes, experiments: stateExperiments, disabledTools } = policySnapshot
+	const taskMode = await cline.getTaskMode()
+	const { resolveToolAlias } = await import("../prompts/tools/filter-tools-for-mode")
+	const includedTools = policySnapshot.modelInfo?.includedTools?.map((tool) => resolveToolAlias(tool))
+	const toolRequirements = buildToolRequirements(disabledTools, policySnapshot.modelInfo)
+
+	const workerPromises: Array<Promise<void>> = []
+
+	for (let i = 0; i < batch.length; i++) {
+		const slotBlock = batch[i]
+		const toolCallId = slotBlock.id!
+		const sanitizedId = sanitizeToolUseId(toolCallId)
+
+		if (!cline.activeToolContexts.has(toolCallId)) {
+			cline.activeToolContexts.set(toolCallId, { toolCallId, didReject: false })
+		}
+
+		let hasSlotResult = false
+		let approvalFeedback: { text: string; images?: string[] } | undefined
+
+		const slotPushToolResult = (content: ToolResponse, isError?: boolean) => {
+			if (hasSlotResult) {
+				console.warn(`[presentAssistantMessage] Skipping duplicate tool_result for tool_use_id: ${toolCallId}`)
+				return
+			}
+
+			let resultContent: string
+			let imageBlocks: Anthropic.ImageBlockParam[] = []
+			if (typeof content === "string") {
+				resultContent = content || "(tool did not return anything)"
+			} else {
+				const textBlocks = content.filter((item) => item.type === "text")
+				imageBlocks = content.filter((item) => item.type === "image") as Anthropic.ImageBlockParam[]
+				resultContent =
+					textBlocks.map((item) => (item as Anthropic.TextBlockParam).text).join("\n") ||
+					"(tool did not return anything)"
+			}
+
+			if (approvalFeedback) {
+				const feedbackText = formatResponse.toolApprovedWithFeedback(approvalFeedback.text)
+				resultContent = `${feedbackText}\n\n${resultContent}`
+				if (approvalFeedback.images) {
+					imageBlocks = [...formatResponse.imageBlocks(approvalFeedback.images), ...imageBlocks]
+				}
+			}
+
+			outcomes[i] = {
+				toolUseId: sanitizedId,
+				resultContent,
+				...(isError ? { isError: true } : {}),
+				imageBlocks,
+			}
+			hasSlotResult = true
+		}
+
+		const slotAskApproval = (
+			type: ClineAsk,
+			partialMessage?: string,
+			progressStatus?: ToolProgressStatus,
+			isProtected?: boolean,
+			autoApprovalContext?: AutoApprovalContext,
+		) =>
+			runSerializedApproval(async () => {
+				if (cline.didRejectTool) {
+					slotPushToolResult(formatResponse.toolDenied())
+					return false
+				}
+
+				const { response, text, images, queuedMessageId, autoDenyDetail } = await cline.ask(
+					type,
+					partialMessage,
+					false,
+					progressStatus,
+					isProtected || false,
+					autoApprovalContext,
+				)
+
+				if (response !== "yesButtonClicked") {
+					if (autoDenyDetail) {
+						if (autoDenyDetail.kind === "guard_unavailable") {
+							slotPushToolResult(formatResponse.toolError(buildAutoDenyReason(autoDenyDetail)))
+						} else {
+							slotPushToolResult(
+								formatResponse.toolAutoDenied({
+									reason: buildAutoDenyReason(autoDenyDetail),
+									offendingCommand: autoDenyDetail.command,
+									ruleId: autoDenyDetail.dcgRuleId,
+								}),
+							)
+						}
+						return false
+					}
+
+					if (queuedMessageId) {
+						const persisted = await cline.persistQueuedFeedbackAndAcknowledge(queuedMessageId, text, images)
+						if (!persisted) {
+							throw new Error(`Failed to persist queued approval feedback ${queuedMessageId}`)
+						}
+					} else if (text || images?.length) {
+						await cline.say("user_feedback", text ?? "", images)
+					}
+
+					if (text || images?.length) {
+						slotPushToolResult(
+							formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images),
+						)
+					} else {
+						slotPushToolResult(formatResponse.toolDenied())
+					}
+					markToolRejected(cline, toolCallId)
+					return false
+				}
+
+				if (queuedMessageId) {
+					const persisted = await cline.persistQueuedFeedbackAndAcknowledge(queuedMessageId, text, images)
+					if (!persisted) {
+						throw new Error(`Failed to persist queued approval feedback ${queuedMessageId}`)
+					}
+				} else if (text || images?.length) {
+					await cline.say("user_feedback", text ?? "", images)
+				}
+				if (text || images?.length) {
+					approvalFeedback = { text: text ?? "", images }
+				}
+
+				return true
+			})
+
+		const slotHandleError = async (action: string, error: Error) => {
+			if (error instanceof AskIgnoredError) {
+				return
+			}
+			const errorString = `Error ${action}: ${JSON.stringify(serializeError(error))}`
+			await cline.say(
+				"error",
+				`Error ${action}:\n${error.message ?? JSON.stringify(serializeError(error), null, 2)}`,
+			)
+			slotPushToolResult(formatResponse.toolError(errorString))
+		}
+
+		const isCustomTool = Boolean(stateExperiments?.customTools && customToolRegistry.has(slotBlock.name))
+		try {
+			validateToolUse(
+				slotBlock.name as ToolName,
+				taskMode,
+				customModes ?? [],
+				toolRequirements,
+				slotBlock.params,
+				stateExperiments,
+				includedTools,
+			)
+		} catch (error) {
+			cline.consecutiveMistakeCount++
+			const errorContent = formatResponse.toolError(error.message)
+			slotPushToolResult(typeof errorContent === "string" ? errorContent : "(validation error)", true)
+			cline.recordToolError(toTelemetryToolName(slotBlock.name, isCustomTool, stateExperiments), error.message)
+			continue
+		}
+
+		cline.recordToolUsage(toTelemetryToolName(slotBlock.name, isCustomTool, stateExperiments))
+
+		const repetitionCheck = cline.toolRepetitionDetector.check(slotBlock)
+		if (repetitionCheck.action === "soft_block") {
+			slotPushToolResult(formatResponse.toolError(repetitionCheck.message))
+			continue
+		}
+		if (repetitionCheck.action === "hard_block") {
+			workerPromises.push(
+				runSerializedApproval(async () => {
+					const { response, text, images } = await cline.ask(
+						repetitionCheck.askUser.messageKey as ClineAsk,
+						repetitionCheck.askUser.messageDetail.replace("{toolName}", slotBlock.name),
+					)
+					if (response === "messageResponse") {
+						cline.userMessageContent.push(
+							{
+								type: "text" as const,
+								text: `Tool repetition limit reached. User feedback: ${text}`,
+							},
+							...formatResponse.imageBlocks(images),
+						)
+						await cline.say("user_feedback", text, images)
+					}
+					TelemetryService.instance.captureConsecutiveMistakeError(
+						cline.taskId,
+						"tool_repetition",
+						cline.consecutiveMistakeLimit,
+						cline.consecutiveMistakeLimit,
+					)
+					slotPushToolResult(
+						formatResponse.toolError(
+							`Tool call repetition limit reached for ${slotBlock.name}. Please try a different approach.`,
+						),
+					)
+				}),
+			)
+			continue
+		}
+
+		workerPromises.push(
+			executeReadOnlyToolBlock(cline, slotBlock, {
+				askApproval: slotAskApproval,
+				handleError: slotHandleError,
+				pushToolResult: slotPushToolResult,
+				toolCallId,
+			}).then(() => {}),
+		)
+	}
+
+	await Promise.all(workerPromises)
+
+	for (const outcome of outcomes) {
+		if (!outcome) {
+			continue
+		}
+		cline.pushToolResultToUserContent({
+			type: "tool_result",
+			tool_use_id: outcome.toolUseId,
+			content: outcome.resultContent,
+			...(outcome.isError ? { is_error: true } : {}),
+		})
+		if (outcome.imageBlocks.length > 0) {
+			cline.userMessageContent.push(...outcome.imageBlocks)
+		}
+	}
+
+	cline.currentStreamingContentIndex += batchSize
+
+	if (cline.currentStreamingContentIndex < cline.assistantMessageContent.length) {
+		await presentAssistantMessageBlock(cline, policySnapshot)
+	} else if (cline.didCompleteReadingStream) {
+		cline.userMessageContentReady = true
+	}
+
+	return true
+}
+
 export async function presentAssistantMessage(cline: Task, policySnapshot: RequestPolicySnapshot) {
 	if (cline.abort) {
 		return
@@ -165,6 +519,10 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			cline.userMessageContentReady = true
 		}
 
+		return
+	}
+
+	if (await tryPresentParallelReadOnlyBatch(cline, policySnapshot, cline.currentStreamingContentIndex)) {
 		return
 	}
 
@@ -957,7 +1315,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 			switch (block.name) {
 				case "write_to_file":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await writeToFileTool.handle(cline, block as ToolUse<"write_to_file">, {
 						askApproval,
 						handleError,
@@ -974,7 +1332,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "apply_diff":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await applyDiffToolClass.handle(cline, block as ToolUse<"apply_diff">, {
 						askApproval,
 						handleError,
@@ -984,7 +1342,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "edit":
 				case "search_and_replace":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await editTool.handle(cline, block as ToolUse<"edit">, {
 						askApproval,
 						handleError,
@@ -993,7 +1351,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "search_replace":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await searchReplaceTool.handle(cline, block as ToolUse<"search_replace">, {
 						askApproval,
 						handleError,
@@ -1002,7 +1360,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "edit_file":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await editFileTool.handle(cline, block as ToolUse<"edit_file">, {
 						askApproval,
 						handleError,
@@ -1011,7 +1369,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "apply_patch":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await applyPatchTool.handle(cline, block as ToolUse<"apply_patch">, {
 						askApproval,
 						handleError,
@@ -1124,7 +1482,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "new_task":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await newTaskTool.handle(cline, block as ToolUse<"new_task">, {
 						askApproval,
 						handleError,
@@ -1133,7 +1491,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "run_subagents":
-					await checkpointSaveAndMark(cline)
+					if (hasWriteSubagentTask(block as ToolUse<"run_subagents">)) {
+						await ensureCheckpointForBlock(cline, block.partial)
+					}
 					await runSubagentsTool.handle(cline, block as ToolUse<"run_subagents">, {
 						askApproval,
 						handleError,
@@ -1289,7 +1649,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				case "generate_image":
-					await checkpointSaveAndMark(cline)
+					await ensureCheckpointForBlock(cline, block.partial)
 					await generateImageTool.handle(cline, block as ToolUse<"generate_image">, {
 						askApproval,
 						handleError,
@@ -1437,19 +1797,44 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 	// draining never re-reads live settings either.
 }
 
+const pendingCheckpointByTask = new WeakMap<Task, Promise<void>>()
+
+/**
+ * Starts a shadow-git checkpoint snapshot in the background (deduplicated per task)
+ * so streaming edit/write blocks overlap snapshot latency with LLM output.
+ */
+function prewarmCheckpoint(task: Task): Promise<void> {
+	if (task.currentStreamingDidCheckpoint) {
+		return Promise.resolve()
+	}
+
+	const existing = pendingCheckpointByTask.get(task)
+	if (existing) {
+		return existing
+	}
+
+	const promise: Promise<void> = (async () => {
+		try {
+			await task.checkpointSave(true)
+			task.currentStreamingDidCheckpoint = true
+		} catch (error) {
+			console.error(`[Task#presentAssistantMessage] Error saving checkpoint: ${error.message}`, error)
+		} finally {
+			if (pendingCheckpointByTask.get(task) === promise) {
+				pendingCheckpointByTask.delete(task)
+			}
+		}
+	})()
+
+	pendingCheckpointByTask.set(task, promise)
+	return promise
+}
+
 /**
  * save checkpoint and mark done in the current streaming task.
  * @param task The Task instance to checkpoint save and mark.
  * @returns
  */
 async function checkpointSaveAndMark(task: Task) {
-	if (task.currentStreamingDidCheckpoint) {
-		return
-	}
-	try {
-		await task.checkpointSave(true)
-		task.currentStreamingDidCheckpoint = true
-	} catch (error) {
-		console.error(`[Task#presentAssistantMessage] Error saving checkpoint: ${error.message}`, error)
-	}
+	await prewarmCheckpoint(task)
 }

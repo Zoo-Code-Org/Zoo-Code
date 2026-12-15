@@ -340,6 +340,14 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		allowedToolNames.delete("stop_background_command")
 	}
 
+	// 6e. Only expose present_plan in planning/orchestration modes unless explicitly included.
+	if (modeSlug === "code" || modeSlug === "debug" || modeSlug === "ask") {
+		const explicitlyIncluded = modelInfo?.includedTools?.some((entry) => resolveToolAlias(entry) === "present_plan")
+		if (!explicitlyIncluded) {
+			allowedToolNames.delete("present_plan")
+		}
+	}
+
 	// 7. Drop generate_image unless the image-generation experiment is enabled.
 	if (experiments?.imageGeneration !== true) {
 		allowedToolNames.delete("generate_image")
