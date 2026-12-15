@@ -1,5 +1,6 @@
 import * as vscode from "vscode"
 import { ZodError } from "zod"
+import { Mutex } from "async-mutex"
 
 import {
 	PROVIDER_SETTINGS_KEYS,
@@ -80,6 +81,7 @@ const globalSettingsExportSchema = globalSettingsSchema.omit({
 
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
+	private readonly providerSettingsLock = new Mutex()
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
@@ -676,26 +678,27 @@ export class ContextProxy {
 	}
 
 	public async setProviderSettings(values: ProviderSettings) {
-		// Explicitly clear out any old API configuration values before that
-		// might not be present in the new configuration.
-		// If a value is not present in the new configuration, then it is assumed
-		// that the setting's value should be `undefined` and therefore we
-		// need to remove it from the state cache if it exists.
+		return this.providerSettingsLock.runExclusive(async () => {
+			// Profiles replace the active settings. Clear omitted credentials before
+			// publishing a new endpoint so a failed deletion cannot pair it with an old key.
+			const omittedSecrets = PROVIDER_SETTINGS_KEYS.filter(isSecretStateKey).filter(
+				(key) => values[key] === undefined,
+			)
+			await this.setValues(Object.fromEntries(omittedSecrets.map((key) => [key, undefined])))
 
-		// Ensure openAiHeaders is always an object even when empty
-		// This is critical for proper serialization/deserialization through IPC
-		if (values.openAiHeaders !== undefined) {
-			// Check if it's empty or null
-			if (!values.openAiHeaders || Object.keys(values.openAiHeaders).length === 0) {
-				values.openAiHeaders = {}
-			}
-		}
+			const replacedSettings = PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
+				.filter((key) => this.stateCache[key] !== undefined)
+				.map((key) => [key, undefined])
+			const suppliedSettings = Object.fromEntries(
+				Object.entries(values).filter(([key, value]) => !isSecretStateKey(key) || value !== undefined),
+			)
 
-		await this.setValues({
-			...PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
-				.filter((key) => !!this.stateCache[key])
-				.reduce((acc, key) => ({ ...acc, [key]: undefined }), {} as ProviderSettings),
-			...values,
+			await this.setValues({
+				...Object.fromEntries(replacedSettings),
+				...suppliedSettings,
+				// Keep empty headers as an object for serialization through IPC.
+				...(values.openAiHeaders !== undefined ? { openAiHeaders: values.openAiHeaders || {} } : {}),
+			})
 		})
 	}
 

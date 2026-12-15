@@ -795,6 +795,57 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("modelTemperature")).toBeUndefined()
 		})
 
+		it.each([undefined, "replacement-key"])(
+			"uses the replacement profile credentials when its key is %s",
+			async (replacementKey) => {
+				await proxy.setValues({
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://original.example/v1",
+					openAiApiKey: "original-key",
+					openRouterImageApiKey: "global-image-key",
+				})
+				const replacement = {
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://replacement.example/v1",
+					...(replacementKey === undefined ? {} : { openAiApiKey: replacementKey }),
+				}
+
+				await proxy.setProviderSettings(replacement)
+
+				expect(proxy.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
+				expect(proxy.getProviderSettings().openAiApiKey).toBe(replacementKey)
+				expect(proxy.getValue("openRouterImageApiKey")).toBe("global-image-key")
+				if (replacementKey === undefined) {
+					expect(mockSecrets.delete).toHaveBeenCalledWith("openAiApiKey")
+				} else {
+					expect(mockSecrets.store).toHaveBeenCalledWith("openAiApiKey", replacementKey)
+				}
+			},
+		)
+
+		it("does not publish a replacement endpoint when clearing the old key fails", async () => {
+			const original = {
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://original.example/v1",
+				openAiApiKey: "original-key",
+			}
+			await proxy.setValues(original)
+			mockSecrets.get.mockResolvedValue("original-key")
+			mockSecrets.delete.mockImplementation(async (key: string) => {
+				if (key === "openAiApiKey") throw new Error("Secret storage unavailable")
+			})
+
+			await expect(
+				proxy.setProviderSettings({
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://replacement.example/v1",
+				}),
+			).rejects.toThrow("Could not store openAiApiKey")
+
+			expect(proxy.getProviderSettings()).toMatchObject(original)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("openAiBaseUrl", "https://replacement.example/v1")
+		})
+
 		it("should handle empty API configuration", async () => {
 			// Set up initial API configuration values
 			await proxy.updateGlobalState("apiModelId", "old-model")
