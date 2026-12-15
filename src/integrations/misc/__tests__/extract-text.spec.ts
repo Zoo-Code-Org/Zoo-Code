@@ -58,7 +58,7 @@ describe("document decoders", () => {
 		["first paragraph\n\nsecond paragraph\n", "1 | first paragraph\n2 | \n3 | second paragraph\n"],
 		["", ""],
 	])("formats DOCX parser text %j from the exact supplied bytes", async (value, expected) => {
-		const source = Buffer.from("PK approved document bytes")
+		const source = await fs.readFile(path.join(__dirname, "fixtures", "approved.docx"))
 		const parser = vi.spyOn(mammoth, "extractRawText").mockResolvedValue({ value, messages: [] })
 		const access = vi.spyOn(fs, "access").mockRejectedValue(new Error("Unexpected pathname access"))
 		const readFile = vi.spyOn(fs, "readFile").mockRejectedValue(new Error("Unexpected pathname read"))
@@ -83,7 +83,7 @@ describe("document decoders", () => {
 	})
 
 	it("propagates DOCX parser failures instead of treating document bytes as text", async () => {
-		const source = Buffer.from("PK corrupted document")
+		const source = await fs.readFile(path.join(__dirname, "fixtures", "approved.docx"))
 		const failure = new Error("Invalid DOCX archive")
 		const parser = vi.spyOn(mammoth, "extractRawText").mockRejectedValue(failure)
 		const probe = vi.spyOn(binaryFile, "isBinaryFile")
@@ -91,6 +91,13 @@ describe("document decoders", () => {
 		await expect(extractTextFromBuffer(source, "corrupted.docx")).rejects.toBe(failure)
 		expect(parser).toHaveBeenCalledExactlyOnceWith({ buffer: source })
 		expect(probe).not.toHaveBeenCalled()
+	})
+
+	it("rejects an invalid DOCX archive before calling Mammoth", async () => {
+		const parser = vi.spyOn(mammoth, "extractRawText")
+
+		await expect(extractTextFromBuffer(Buffer.from("not a ZIP archive"), "invalid.docx")).rejects.toThrow()
+		expect(parser).not.toHaveBeenCalled()
 	})
 })
 

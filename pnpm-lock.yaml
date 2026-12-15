@@ -574,6 +574,9 @@ importers:
       json-stream-stringify:
         specifier: ^3.1.7
         version: 3.1.7
+      jszip:
+        specifier: 3.10.2
+        version: 3.10.2
       lodash.debounce:
         specifier: ^4.0.8
         version: 4.0.8
