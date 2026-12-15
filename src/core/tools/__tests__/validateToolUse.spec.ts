@@ -4,7 +4,7 @@ import { toolNamesSchema, type ModeConfig } from "@roo-code/types"
 import type { ModelInfo } from "@roo-code/types"
 
 import { modes } from "../../../shared/modes"
-import { TOOL_GROUPS } from "../../../shared/tools"
+import { subagentTools, TOOL_GROUPS } from "../../../shared/tools"
 
 import { buildToolRequirements } from "../../prompts/tools/effective-tool-policy"
 import { validateToolUse, isToolAllowedForMode } from "../validateToolUse"
@@ -14,6 +14,29 @@ const architectMode = modes.find((m) => m.slug === "architect")?.slug || "archit
 const askMode = modes.find((m) => m.slug === "ask")?.slug || "ask"
 
 describe("mode-validator", () => {
+	it.each(subagentTools)("gates %s at execution", (name) => {
+		const disabled: Record<string, boolean>[] = [
+			{ customTools: true },
+			{},
+			{ subagents: false },
+			{ subagents: false, customTools: true },
+		]
+		expect(isToolAllowedForMode(name, "code", [])).toBe(false)
+		expect(isToolAllowedForMode(name, "ask", [], {}, undefined, { subagents: true })).toBe(true)
+		expect(
+			isToolAllowedForMode(name, "orchestrator", [], {}, undefined, { subagents: true, customTools: true }),
+		).toBe(false)
+		for (const flags of disabled) {
+			expect(isToolAllowedForMode(name, "code", [], {}, undefined, flags)).toBe(false)
+			expect(() => validateToolUse(name, "code", [], {}, undefined, flags)).toThrow()
+		}
+		expect(() =>
+			validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true, customTools: true }),
+		).toThrow()
+		expect(() => validateToolUse(name, "orchestrator", [], {}, undefined, { subagents: true })).toThrow()
+		expect(() => validateToolUse(name, "code", [], {}, undefined, { subagents: true })).not.toThrow()
+		expect(() => validateToolUse(name, "code", [], { [name]: false }, undefined, { subagents: true })).toThrow()
+	})
 	describe("isToolAllowedForMode", () => {
 		describe("code mode", () => {
 			it("allows all code mode tools", () => {

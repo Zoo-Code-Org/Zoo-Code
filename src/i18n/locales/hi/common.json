@@ -237,5 +237,8 @@
 		"fix": "Zoo Code से ठीक करें",
 		"improve": "Zoo Code से सुधारें",
 		"addToContext": "Zoo Code में जोड़ें"
+	},
+	"subagents": {
+		"title": "उप-एजेंट"
 	}
 }

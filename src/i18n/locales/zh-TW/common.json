@@ -235,5 +235,8 @@
 		"fix": "使用 Zoo Code 修復",
 		"improve": "使用 Zoo Code 改進",
 		"addToContext": "新增至 Zoo Code"
+	},
+	"subagents": {
+		"title": "子代理程式"
 	}
 }

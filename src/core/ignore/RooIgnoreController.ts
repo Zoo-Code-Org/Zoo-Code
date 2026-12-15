@@ -86,7 +86,7 @@ export class RooIgnoreController {
 	 * @param filePath - Path to check (relative to cwd)
 	 * @returns true if file is accessible, false if ignored
 	 */
-	validateAccess(filePath: string): boolean {
+	validateAccess(filePath: string, resolvedRoot?: string): boolean {
 		// Always allow access if .rooignore does not exist
 		if (!this.rooIgnoreContent) {
 			return true
@@ -105,11 +105,13 @@ export class RooIgnoreController {
 			}
 
 			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
+			const relativePath = path.relative(resolvedRoot ?? this.cwd, realPath).toPosix()
 
 			// Check if the real path is ignored
 			return !this.ignoreInstance.ignores(relativePath)
 		} catch {
+			// A worker has already checked containment and must fail closed.
+			if (resolvedRoot) return false
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
 		}

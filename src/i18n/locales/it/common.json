@@ -239,5 +239,8 @@
 		"fix": "Correggi con Zoo Code",
 		"improve": "Migliora con Zoo Code",
 		"addToContext": "Aggiungi a Zoo Code"
+	},
+	"subagents": {
+		"title": "Sottoagenti"
 	}
 }

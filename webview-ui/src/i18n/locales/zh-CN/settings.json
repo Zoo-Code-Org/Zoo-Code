@@ -959,6 +959,12 @@
 			"toolParameters": "参数",
 			"required": "必填"
 		},
+		"SUBAGENTS": {
+			"name": "子智能体",
+			"description": "通过独立的模型请求运行只读任务。访问文件需要自动批准读取操作。可能会产生额外费用。",
+			"limit": "最大并发运行数",
+			"show": "显示子智能体"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "动态思考强度",
 			"description": "为后续支持准备 set_thinking_effort 工具：此设置仅保存偏好，按请求的工具行为将在后续工作中提供。（实验性功能）"

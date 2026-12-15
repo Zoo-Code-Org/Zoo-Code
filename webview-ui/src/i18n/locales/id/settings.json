@@ -959,6 +959,12 @@
 			"toolParameters": "Parameter",
 			"required": "wajib"
 		},
+		"SUBAGENTS": {
+			"name": "Subagen",
+			"description": "Jalankan tugas hanya baca dengan permintaan terpisah ke model. Akses berkas memerlukan persetujuan baca otomatis. Biaya tambahan mungkin berlaku.",
+			"limit": "Jumlah maksimum tugas bersamaan",
+			"show": "Tampilkan subagen"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Usaha berpikir dinamis",
 			"description": "Menyiapkan alat set_thinking_effort untuk dukungan berikutnya: pengaturan ini hanya menyimpan preferensi, perilaku per permintaan akan datang pada pekerjaan lanjutan. (eksperimental)"

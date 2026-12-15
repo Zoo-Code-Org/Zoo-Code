@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "자체",
 		"subtasks": "하위작업"
+	},
+	"subagents": {
+		"title": "서브 에이전트",
+		"empty": "실행 기록이 없습니다.",
+		"none": "이 상태의 작업이 없습니다.",
+		"stop": "중지",
+		"list": "작업 목록",
+		"filtersLabel": "실행 필터",
+		"parentTask": "부모 작업 {{id}}",
+		"tokens_other": "{{count, number}} 토큰",
+		"output": "실시간 응답",
+		"answer": "결과",
+		"partial": "마지막 응답",
+		"latest": "최신 응답",
+		"waiting": "실행 순서를 기다리고 있습니다.",
+		"filters": {
+			"all": "전체",
+			"active": "진행 중",
+			"done": "종료"
+		},
+		"states": {
+			"queued": "대기 중",
+			"running": "실행 중",
+			"stopping": "중지 중",
+			"cancelled": "중지됨",
+			"succeeded": "완료",
+			"failed": "실패"
+		},
+		"phases": {
+			"starting": "준비 중",
+			"request": "모델 요청",
+			"reading": "파일 확인 중",
+			"retry": "재시도 대기 중",
+			"summary": "결과 정리 중"
+		},
+		"stopReasons": {
+			"timeout": "실행 시간 10분을 초과했습니다.",
+			"disabled": "실험실에서 서브 에이전트가 꺼졌습니다."
+		}
 	}
 }

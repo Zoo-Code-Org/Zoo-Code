@@ -235,5 +235,8 @@
 		"fix": "Zoo Codeで修正",
 		"improve": "Zoo Codeで改善",
 		"addToContext": "Zoo Codeに追加"
+	},
+	"subagents": {
+		"title": "サブエージェント"
 	}
 }

@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "Riêng",
 		"subtasks": "Nhiệm vụ con"
+	},
+	"subagents": {
+		"title": "Tác nhân phụ",
+		"empty": "Chưa có lượt chạy nào.",
+		"none": "Không có lượt chạy nào trong chế độ xem này.",
+		"stop": "Dừng",
+		"list": "Danh sách lượt chạy",
+		"filtersLabel": "Lọc lượt chạy",
+		"parentTask": "Tác vụ cha {{id}}",
+		"tokens_other": "{{count, number}} token",
+		"output": "Phản hồi trực tiếp",
+		"answer": "Kết quả",
+		"partial": "Phản hồi gần nhất",
+		"latest": "Đi tới mới nhất",
+		"waiting": "Đang chờ vị trí trống.",
+		"filters": {
+			"all": "Tất cả",
+			"active": "Đang chạy",
+			"done": "Đã kết thúc"
+		},
+		"states": {
+			"queued": "Đang chờ",
+			"running": "Đang chạy",
+			"stopping": "Đang dừng",
+			"cancelled": "Đã hủy",
+			"succeeded": "Hoàn thành",
+			"failed": "Thất bại"
+		},
+		"phases": {
+			"starting": "Đang chuẩn bị",
+			"request": "Yêu cầu mô hình",
+			"reading": "Đang đọc tệp",
+			"retry": "Đang chờ thử lại",
+			"summary": "Đang tóm tắt"
+		},
+		"stopReasons": {
+			"timeout": "Lượt chạy đã đạt giới hạn 10 phút.",
+			"disabled": "Tác nhân phụ đã bị tắt trong cài đặt Thử nghiệm."
+		}
 	}
 }

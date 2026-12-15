@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "自身",
 		"subtasks": "サブタスク"
+	},
+	"subagents": {
+		"title": "サブエージェント",
+		"empty": "実行履歴はありません。",
+		"none": "この表示に実行はありません。",
+		"stop": "停止",
+		"list": "実行一覧",
+		"filtersLabel": "実行フィルター",
+		"parentTask": "親タスク {{id}}",
+		"tokens_other": "{{count, number}} トークン",
+		"output": "リアルタイム応答",
+		"answer": "結果",
+		"partial": "最後の応答",
+		"latest": "最新へ移動",
+		"waiting": "空きスロットを待機しています。",
+		"filters": {
+			"all": "すべて",
+			"active": "実行中",
+			"done": "終了"
+		},
+		"states": {
+			"queued": "待機中",
+			"running": "実行中",
+			"stopping": "停止中",
+			"cancelled": "キャンセル",
+			"succeeded": "完了",
+			"failed": "失敗"
+		},
+		"phases": {
+			"starting": "準備中",
+			"request": "モデルリクエスト",
+			"reading": "ファイルを確認中",
+			"retry": "再試行待機中",
+			"summary": "結果を要約中"
+		},
+		"stopReasons": {
+			"timeout": "実行時間が10分の上限に達しました。",
+			"disabled": "実験的機能でサブエージェントが無効になりました。"
+		}
 	}
 }

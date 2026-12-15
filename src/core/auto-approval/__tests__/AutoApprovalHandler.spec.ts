@@ -24,6 +24,20 @@ describe("AutoApprovalHandler", () => {
 		mockGetApiMetrics.mockReturnValue({ totalCost: 0 })
 	})
 
+	it("shares request and cost limits with workers and clears them on reset", async () => {
+		const limits = { allowedMaxRequests: 1, allowedMaxCost: 2 }
+		handler.reserveAgentRequest(limits, [])
+		expect(() => handler.reserveAgentRequest(limits, [])).toThrow()
+		mockAskForApproval.mockResolvedValue({ response: "noButtonClicked" })
+		expect((await handler.checkAutoApprovalLimits(limits, [], mockAskForApproval)).shouldProceed).toBe(false)
+		handler.resetRequestCount()
+		handler.addAgentCost(2.5)
+		expect(() => handler.reserveAgentRequest(limits, [])).toThrow()
+		expect((await handler.checkAutoApprovalLimits(limits, [], mockAskForApproval)).shouldProceed).toBe(false)
+		handler.resetRequestCount()
+		expect(() => handler.reserveAgentRequest(limits, [])).not.toThrow()
+	})
+
 	describe("checkAutoApprovalLimits", () => {
 		it("should proceed when no limits are set", async () => {
 			const messages: ClineMessage[] = []

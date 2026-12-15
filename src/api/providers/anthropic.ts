@@ -274,6 +274,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 		let cacheWrite1hTokens = 0
 		let cacheReadTokens = 0
 
+		let signedBlock: { index: number; thinking: string; signature: string } | undefined
 		for await (const chunk of withFinallyCleanup(stream, removeExternalAbortListener)) {
 			switch (chunk.type) {
 				case "message_start": {
@@ -340,6 +341,11 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 				case "content_block_start":
 					switch (chunk.content_block.type) {
 						case "thinking":
+							signedBlock = {
+								index: chunk.index,
+								thinking: chunk.content_block.thinking,
+								signature: chunk.content_block.signature ?? "",
+							}
 							// We may receive multiple text blocks, in which
 							// case just insert a line break between them.
 							if (chunk.index > 0) {
@@ -372,7 +378,11 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 					break
 				case "content_block_delta":
 					switch (chunk.delta.type) {
+						case "signature_delta":
+							if (signedBlock?.index === chunk.index) signedBlock.signature += chunk.delta.signature
+							break
 						case "thinking_delta":
+							if (signedBlock?.index === chunk.index) signedBlock.thinking += chunk.delta.thinking
 							yield { type: "reasoning", text: chunk.delta.thinking }
 							break
 						case "text_delta":
@@ -393,10 +403,11 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 
 					break
 				case "content_block_stop":
-					// Block complete - no action needed for now.
-					// NativeToolCallParser handles tool call completion
-					// Note: Signature for multi-turn thinking would require using stream.finalMessage()
-					// after iteration completes, which requires restructuring the streaming approach.
+					if (signedBlock?.index === chunk.index) {
+						const { thinking, signature } = signedBlock
+						if (signature) yield { type: "thinking_complete", thinking, signature }
+						signedBlock = undefined
+					}
 					break
 			}
 		}

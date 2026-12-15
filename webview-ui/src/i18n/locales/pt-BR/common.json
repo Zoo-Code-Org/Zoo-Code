@@ -97,5 +97,46 @@
 	"costs": {
 		"own": "Próprio",
 		"subtasks": "Subtarefas"
+	},
+	"subagents": {
+		"title": "Subagentes",
+		"empty": "Nenhuma execução ainda.",
+		"none": "Nenhuma execução nesta visualização.",
+		"stop": "Parar",
+		"list": "Lista de execuções",
+		"filtersLabel": "Filtrar execuções",
+		"parentTask": "Tarefa pai {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_many": "{{count, number}} de tokens",
+		"tokens_other": "{{count, number}} tokens",
+		"output": "Resposta ao vivo",
+		"answer": "Resultado",
+		"partial": "Última resposta",
+		"latest": "Ir para a mais recente",
+		"waiting": "Aguardando uma vaga disponível.",
+		"filters": {
+			"all": "Todas",
+			"active": "Ativas",
+			"done": "Concluídas"
+		},
+		"states": {
+			"queued": "Na fila",
+			"running": "Em execução",
+			"stopping": "Parando",
+			"cancelled": "Cancelada",
+			"succeeded": "Concluída",
+			"failed": "Falhou"
+		},
+		"phases": {
+			"starting": "Iniciando",
+			"request": "Solicitação ao modelo",
+			"reading": "Lendo arquivos",
+			"retry": "Aguardando nova tentativa",
+			"summary": "Resumindo"
+		},
+		"stopReasons": {
+			"timeout": "A execução atingiu o limite de 10 minutos.",
+			"disabled": "Os subagentes foram desativados nas configurações experimentais."
+		}
 	}
 }

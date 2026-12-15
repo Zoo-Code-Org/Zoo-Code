@@ -60,6 +60,18 @@ function modelInfo(partial?: Partial<ModelInfo>): ModelInfo {
 }
 
 describe("resolveEffectiveToolPolicy - groups", () => {
+	it.each(["spawn_agent", "get_agent_status", "wait_agent", "stop_agent"] as const)(
+		"exposes %s only for read access with the experiment enabled",
+		(name) => {
+			const enabled = { experiments: { subagents: true } }
+			expect(policyFor(["read"], enabled).tools.has(name)).toBe(true)
+			expect(policyFor(["read"]).tools.has(name)).toBe(false)
+			expect(policyFor(["read"], { experiments: { subagents: false } }).tools.has(name)).toBe(false)
+			expect(policyFor(["edit"], enabled).tools.has(name)).toBe(false)
+			expect(policyFor(["read"], { ...enabled, disabledTools: [name] }).tools.has(name)).toBe(false)
+		},
+	)
+
 	it("grants read-group tools for a read mode", () => {
 		const policy = policyFor(["read"])
 		expect(policy.tools.has("read_file")).toBe(true)

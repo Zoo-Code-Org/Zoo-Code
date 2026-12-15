@@ -23,6 +23,7 @@ describe("experiments", () => {
 				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
+				subagents: false,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(false)
 		})
@@ -35,6 +36,7 @@ describe("experiments", () => {
 				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
+				subagents: false,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(true)
 		})
@@ -47,6 +49,7 @@ describe("experiments", () => {
 				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
+				subagents: false,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(false)
 		})

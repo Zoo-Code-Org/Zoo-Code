@@ -97,6 +97,19 @@ describe("ChatRow - subtask links", () => {
 		mockPostMessage.mockClear()
 	})
 
+	it("opens the monitor from a spawnAgent approval", () => {
+		renderChatRow({
+			ts: 1000,
+			type: "ask",
+			ask: "tool",
+			text: JSON.stringify({ tool: "spawnAgent", content: "Review the storage code" }),
+		})
+		expect(screen.getByText("Review the storage code")).toBeInTheDocument()
+		fireEvent.click(screen.getByRole("button", { name: "settings:experimental.SUBAGENTS.show" }))
+		expect(mockPostMessage).toHaveBeenCalledTimes(1)
+		expect(mockPostMessage).toHaveBeenCalledWith({ type: "showSubagents" })
+	})
+
 	describe("newTask tool", () => {
 		it.each([0, 1])("maps legacy ask %s to its positional child", (taskIndex) => {
 			const messages = [newTask(1000), ...interveningMessages(), newTask(2000)]

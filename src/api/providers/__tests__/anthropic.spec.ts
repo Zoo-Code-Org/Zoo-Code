@@ -84,6 +84,28 @@ describe("AnthropicHandler", () => {
 	let handler: AnthropicHandler
 	let mockOptions: ApiHandlerOptions
 
+	it.each([
+		{ label: "matching", index: 1 },
+		{ label: "missing", index: undefined },
+		{ label: "unrelated", index: 2 },
+	])("handles a $label signature for a streamed thinking block", async ({ index }) => {
+		mockCreate.mockResolvedValueOnce(
+			asyncStreamFrom([
+				{ type: "content_block_start", index: 1, content_block: { type: "thinking", thinking: "first " } },
+				{ type: "content_block_delta", index: 1, delta: { type: "thinking_delta", thinking: "second" } },
+				...(index === undefined
+					? []
+					: [{ type: "content_block_delta", index, delta: { type: "signature_delta", signature: "sig" } }]),
+				{ type: "content_block_stop", index: 1 },
+			]),
+		)
+		const chunks = await collectStream(handler.createMessage("system", [{ role: "user", content: "test" }]))
+		expect(chunks).toContainEqual({ type: "reasoning", text: "second" })
+		expect(chunks.filter((chunk) => chunk.type === "thinking_complete")).toEqual(
+			index === 1 ? [{ type: "thinking_complete", thinking: "first second", signature: "sig" }] : [],
+		)
+	})
+
 	beforeEach(() => {
 		mockOptions = {
 			apiKey: "test-api-key",

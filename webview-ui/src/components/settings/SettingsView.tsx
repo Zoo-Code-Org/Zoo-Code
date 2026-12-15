@@ -39,6 +39,7 @@ import {
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
+	DEFAULT_SUBAGENT_CONCURRENCY,
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
 	ImageGenerationProvider,
 } from "@roo-code/types"
@@ -679,7 +680,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			// The host reports a rejected list write in the same answer as a failed
 			// display write, so a save carrying either one waits for it. Without an id, a
 			// rejected list edit would look saved.
-			const saveId = displayChanged || commandListsTouched.current ? nextSaveRequestId() : undefined
+			const subagentSettingsChanged =
+				(cachedState.subagentMaxConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY) !==
+					(extensionState.subagentMaxConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY) ||
+				!!cachedState.experiments?.subagents !== !!extensionState.experiments?.subagents
+			const saveId =
+				displayChanged || subagentSettingsChanged || commandListsTouched.current
+					? nextSaveRequestId()
+					: undefined
 			if (saveId) {
 				submittedListSave.current = {
 					baselined: [lastDisplayedAllowed, lastDisplayedDenied],
@@ -805,6 +813,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					openRouterImageApiKey,
 					openRouterImageGenerationSelectedModel,
 					experiments,
+					subagentMaxConcurrency: cachedState.subagentMaxConcurrency,
 					customSupportPrompts,
 				},
 			})
@@ -1485,6 +1494,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 						{/* Experimental Section */}
 						{renderTab === "experimental" && (
 							<ExperimentalSettings
+								subagentMaxConcurrency={cachedState.subagentMaxConcurrency}
+								onConcurrencyChange={(value) => setCachedStateField("subagentMaxConcurrency", value)}
 								setExperimentEnabled={setExperimentEnabled}
 								experiments={experiments}
 								apiConfiguration={apiConfiguration}

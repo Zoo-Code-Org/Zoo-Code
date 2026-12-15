@@ -66,6 +66,27 @@ function toolNames(tools: OpenAI.Chat.ChatCompletionTool[]): string[] {
 describe("buildNativeToolsArrayWithRestrictions — Gemini includeAllToolsWithRestrictions", () => {
 	const provider = makeProvider()
 
+	it.each([
+		[true, true],
+		[true, false],
+		[false, true],
+		[false, false],
+	])("gates subagents when enabled=%s and restricted=%s", async (enabled, restricted) => {
+		const result = await buildNativeToolsArrayWithRestrictions({
+			provider,
+			cwd: "/test",
+			mode: "code",
+			customModes: undefined,
+			experiments: { subagents: enabled },
+			apiConfiguration: undefined,
+			includeAllToolsWithRestrictions: restricted,
+		})
+		for (const name of ["spawn_agent", "wait_agent", "stop_agent", "get_agent_status"]) {
+			expect(toolNames(result.tools).includes(name)).toBe(enabled)
+			if (restricted) expect(result.allowedFunctionNames?.includes(name)).toBe(enabled)
+		}
+	})
+
 	it("sends all declarations but restricts allowedFunctionNames (disabled protocol tool entry is ignored)", async () => {
 		const result = await buildNativeToolsArrayWithRestrictions({
 			provider,

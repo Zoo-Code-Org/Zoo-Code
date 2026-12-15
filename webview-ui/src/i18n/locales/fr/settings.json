@@ -961,6 +961,12 @@
 			"toolParameters": "Paramètres",
 			"required": "requis"
 		},
+		"SUBAGENTS": {
+			"name": "Sous-agents",
+			"description": "Exécute des tâches en lecture seule avec des requêtes distinctes au modèle. L’accès aux fichiers nécessite l’approbation automatique des lectures. Des frais supplémentaires peuvent s’appliquer.",
+			"limit": "Nombre maximal d’exécutions simultanées",
+			"show": "Afficher les sous-agents"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Effort de réflexion dynamique",
 			"description": "Prépare l'outil set_thinking_effort pour une prise en charge ultérieure : ce réglage ne stocke que la préférence, le comportement par requête arrivera dans un travail ultérieur. (expérimental)"

@@ -11,6 +11,7 @@ import {
 	fireEvent,
 } from "@/utils/test-utils"
 
+import { experimentDefault } from "@roo/experiments"
 import { vscode } from "@src/utils/vscode"
 import type { SuggestionItem } from "@roo-code/types"
 
@@ -427,6 +428,20 @@ const defaultProps: ChatViewProps = {
 	showAnnouncement: false,
 	hideAnnouncement: () => {},
 }
+
+it.each([true, false, undefined])("shows the monitor shortcut only when subagents are enabled (%s)", (enabled) => {
+	vi.clearAllMocks()
+	const experiments = { ...experimentDefault, subagents: enabled }
+	renderWithExtensionState(<ChatView {...defaultProps} />, { state: { experiments } })
+	const button = screen.queryByRole("button", { name: "settings:experimental.SUBAGENTS.show" })
+	if (!enabled) {
+		expect(button).toBeNull()
+		return
+	}
+	expect(button).toBeVisible()
+	fireEvent.click(button!)
+	expect(vscode.postMessage).toHaveBeenCalledWith({ type: "showSubagents" })
+})
 
 const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 	return renderWithExtensionState(<ChatView {...defaultProps} {...props} />)

@@ -97,5 +97,46 @@
 	"costs": {
 		"own": "Proprio",
 		"subtasks": "Sottoattività"
+	},
+	"subagents": {
+		"title": "Sottoagenti",
+		"empty": "Nessuna esecuzione al momento.",
+		"none": "Nessuna esecuzione in questa vista.",
+		"stop": "Ferma",
+		"list": "Elenco esecuzioni",
+		"filtersLabel": "Filtra esecuzioni",
+		"parentTask": "Attività principale {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_many": "{{count, number}} di token",
+		"tokens_other": "{{count, number}} token",
+		"output": "Risposta in tempo reale",
+		"answer": "Risultato",
+		"partial": "Ultima risposta",
+		"latest": "Vai all’ultima",
+		"waiting": "In attesa di uno slot disponibile.",
+		"filters": {
+			"all": "Tutte",
+			"active": "Attive",
+			"done": "Terminate"
+		},
+		"states": {
+			"queued": "In coda",
+			"running": "In esecuzione",
+			"stopping": "Arresto in corso",
+			"cancelled": "Annullata",
+			"succeeded": "Completata",
+			"failed": "Non riuscita"
+		},
+		"phases": {
+			"starting": "Avvio",
+			"request": "Richiesta al modello",
+			"reading": "Lettura dei file",
+			"retry": "In attesa di riprovare",
+			"summary": "Riepilogo in corso"
+		},
+		"stopReasons": {
+			"timeout": "L’esecuzione ha raggiunto il limite di 10 minuti.",
+			"disabled": "I sottoagenti sono stati disabilitati nelle impostazioni sperimentali."
+		}
 	}
 }

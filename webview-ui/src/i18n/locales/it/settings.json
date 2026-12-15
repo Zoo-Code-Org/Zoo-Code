@@ -961,6 +961,12 @@
 			"toolParameters": "Parametri",
 			"required": "obbligatorio"
 		},
+		"SUBAGENTS": {
+			"name": "Sottoagenti",
+			"description": "Esegui attività di sola lettura con richieste separate al modello. L’accesso ai file richiede l’approvazione automatica della lettura. Potrebbero essere applicati costi aggiuntivi.",
+			"limit": "Numero massimo di esecuzioni simultanee",
+			"show": "Mostra sottoagenti"
+		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Sforzo di pensiero dinamico",
 			"description": "Prepara lo strumento set_thinking_effort per un supporto successivo: questa impostazione salva solo la preferenza, il comportamento per richiesta arriverà in un lavoro successivo. (sperimentale)"

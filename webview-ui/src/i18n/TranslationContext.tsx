@@ -24,13 +24,13 @@ export const TranslationContext = createContext<TranslationContextValue>({
 	language: FALLBACK_LANGUAGE,
 })
 
-// Translation provider component
-const TranslationProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const LanguageTranslationProvider: React.FC<{ language?: string; children: ReactNode }> = ({
+	language: propLanguage,
+	children,
+}) => {
 	// Initialize with default configuration
 	const { i18n } = useTranslation()
-	// Get the extension state directly - it already contains all state properties
-	const extensionState = useExtensionState()
-	const requestedLanguage = extensionState.language || FALLBACK_LANGUAGE
+	const requestedLanguage = propLanguage || FALLBACK_LANGUAGE
 
 	// Only the fallback locale ships in the entry chunk, so any other language
 	// has to fetch its bundles before i18next can resolve a key. Switching after
@@ -69,6 +69,14 @@ const TranslationProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 	const value = useMemo(() => ({ t: i18n.getFixedT(language), language }), [i18n, language])
 
 	return <TranslationContext.Provider value={value}>{children}</TranslationContext.Provider>
+}
+
+// Translation provider component
+const TranslationProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+	// Get the extension state directly - it already contains all state properties
+	const extensionState = useExtensionState()
+
+	return <LanguageTranslationProvider language={extensionState.language}>{children}</LanguageTranslationProvider>
 }
 
 // Custom hook for easy translations

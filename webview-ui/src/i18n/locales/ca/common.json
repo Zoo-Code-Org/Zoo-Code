@@ -97,5 +97,46 @@
 	"costs": {
 		"own": "Propi",
 		"subtasks": "Subtasques"
+	},
+	"subagents": {
+		"title": "Subagents",
+		"empty": "Encara no hi ha execucions.",
+		"none": "No hi ha execucions en aquesta vista.",
+		"stop": "Atura",
+		"list": "Llista d’execucions",
+		"filtersLabel": "Filtra execucions",
+		"parentTask": "Tasca pare {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_many": "{{count, number}} de tokens",
+		"tokens_other": "{{count, number}} tokens",
+		"output": "Resposta en directe",
+		"answer": "Resultat",
+		"partial": "Última resposta",
+		"latest": "Ves a l’últim",
+		"waiting": "S’està esperant un espai disponible.",
+		"filters": {
+			"all": "Totes",
+			"active": "Actives",
+			"done": "Finalitzades"
+		},
+		"states": {
+			"queued": "En cua",
+			"running": "En execució",
+			"stopping": "S’està aturant",
+			"cancelled": "Cancel·lada",
+			"succeeded": "Completada",
+			"failed": "Ha fallat"
+		},
+		"phases": {
+			"starting": "S’està iniciant",
+			"request": "Sol·licitud al model",
+			"reading": "S’estan llegint fitxers",
+			"retry": "Esperant per reintentar",
+			"summary": "S’està resumint"
+		},
+		"stopReasons": {
+			"timeout": "L’execució ha arribat al límit de 10 minuts.",
+			"disabled": "Els subagents s’han desactivat a la configuració experimental."
+		}
 	}
 }

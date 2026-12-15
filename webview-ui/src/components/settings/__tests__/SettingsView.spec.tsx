@@ -207,8 +207,20 @@ vi.mock("@/components/ui", () => ({
 			data-testid={dataTestId}
 		/>
 	),
-	Button: ({ children, onClick, variant, className, "data-testid": dataTestId }: any) => (
-		<button onClick={onClick} data-variant={variant} className={className} data-testid={dataTestId}>
+	Button: ({
+		children,
+		onClick,
+		variant,
+		className,
+		disabled,
+		"data-testid": dataTestId,
+	}: React.ComponentProps<"button"> & { variant?: string; "data-testid"?: string }) => (
+		<button
+			disabled={disabled}
+			onClick={onClick}
+			data-variant={variant}
+			className={className}
+			data-testid={dataTestId}>
 			{children}
 		</button>
 	),
@@ -1219,6 +1231,54 @@ describe("SettingsView - Duplicate Commands", () => {
 describe("SettingsView - Experimental Settings", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+	})
+
+	it("keeps a rejected concurrency edit available for retry", () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="experimental" />, {
+			state: { experiments: { ...experimentDefault, subagents: true }, subagentMaxConcurrency: 3 },
+		})
+		const select = screen.getByRole("combobox", { name: "settings:experimental.SUBAGENTS.limit" })
+		fireEvent.change(select, { target: { value: "5" } })
+		const save = screen.getByTestId("save-button")
+		fireEvent.click(save)
+		const request = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.find(([message]) => message.type === "updateSettings")?.[0]
+		expect(request?.requestId).toBeTruthy()
+		expect(save).toBeDisabled()
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: { type: "settingsSaveResult", requestId: request?.requestId, success: false },
+			}),
+		)
+		expect(select).toHaveValue("5")
+		expect(save).not.toBeDisabled()
+	})
+
+	it.each([true, false])("buffers subagent edits until save (initial state %s)", (enabled) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="experimental" />, {
+			state: { experiments: { ...experimentDefault, subagents: enabled }, subagentMaxConcurrency: 3 },
+		})
+		const content = within(screen.getByTestId("settings-content"))
+		const label = content.getByText("settings:experimental.SUBAGENTS.name").closest("label")!
+		const checkbox = within(label).getByRole("checkbox")
+		if (!enabled) fireEvent.click(checkbox)
+		const select = content.getByRole("combobox", { name: "settings:experimental.SUBAGENTS.limit" })
+		expect(select).toHaveValue("3")
+		fireEvent.change(select, { target: { value: "5" } })
+		if (enabled) fireEvent.click(checkbox)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.objectContaining({ subagents: !enabled }),
+					subagentMaxConcurrency: 5,
+				}),
+			}),
+		)
 	})
 
 	it("includes the dynamic thinking effort toggle in the updateSettings payload on save", () => {

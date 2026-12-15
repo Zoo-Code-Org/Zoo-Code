@@ -1,5 +1,6 @@
 import { HTMLAttributes } from "react"
 
+import { DEFAULT_SUBAGENT_CONCURRENCY, MAX_SUBAGENT_CONCURRENCY } from "@roo-code/types"
 import type { Experiments, ImageGenerationProvider, ProviderSettings } from "@roo-code/types"
 
 import { EXPERIMENT_IDS, experimentConfigsMap } from "@roo/experiments"
@@ -16,6 +17,8 @@ import { ImageGenerationSettings } from "./ImageGenerationSettings"
 import { CustomToolsSettings } from "./CustomToolsSettings"
 
 type ExperimentalSettingsProps = HTMLAttributes<HTMLDivElement> & {
+	subagentMaxConcurrency?: number
+	onConcurrencyChange?: (value: number) => void
 	experiments: Experiments
 	setExperimentEnabled: SetExperimentEnabled
 	apiConfiguration: ProviderSettings
@@ -29,6 +32,8 @@ type ExperimentalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 }
 
 export const ExperimentalSettings = ({
+	subagentMaxConcurrency = DEFAULT_SUBAGENT_CONCURRENCY,
+	onConcurrencyChange,
 	experiments,
 	setExperimentEnabled,
 	apiConfiguration,
@@ -118,6 +123,21 @@ export const ExperimentalSettings = ({
 										)
 									}
 								/>
+								{experimentKey === "SUBAGENTS" && experiments.subagents && (
+									<label className="flex items-center justify-between gap-2">
+										{t("settings:experimental.SUBAGENTS.limit")}
+										<select
+											className="bg-vscode-dropdown-background text-vscode-dropdown-foreground px-2 py-1"
+											value={subagentMaxConcurrency}
+											onChange={(event) => onConcurrencyChange?.(Number(event.target.value))}>
+											{Array.from({ length: MAX_SUBAGENT_CONCURRENCY }, (_, i) => (
+												<option key={i} value={i + 1}>
+													{i + 1}
+												</option>
+											))}
+										</select>
+									</label>
+								)}
 							</SearchableSetting>
 						)
 					})}

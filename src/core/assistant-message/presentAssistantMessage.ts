@@ -4,13 +4,14 @@ import { DispatchState, transitionDispatch } from "../task/dispatchState"
 import { serializeError } from "serialize-error"
 import { Anthropic } from "@anthropic-ai/sdk"
 
-import type { ToolName, ClineAsk, ToolProgressStatus } from "@roo-code/types"
+import type { ToolName, ClineAsk, ClineMessage, ToolProgressStatus } from "@roo-code/types"
 import { TelemetryEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 import { customToolRegistry } from "@roo-code/core"
 
 import { t } from "../../i18n"
 
+import { findLast } from "../../shared/array"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import type { AutoApprovalContext, ToolResponse, ToolUse, McpToolUse } from "../../shared/tools"
 
@@ -42,6 +43,7 @@ import { mcpLoadTool } from "../tools/McpLoadTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
 import { isValidToolName, validateToolUse } from "../tools/validateToolUse"
+import { dispatchSubagent, startInput } from "../subagents/dispatch"
 import { buildToolRequirements, type RequestPolicySnapshot } from "../prompts/tools/effective-tool-policy"
 import { codebaseSearchTool } from "../tools/CodebaseSearchTool"
 
@@ -849,8 +851,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 			}
 
-			// Check for identical consecutive tool calls.
-			if (!block.partial) {
+			// Identical waits and status queries can observe new progress.
+			if (!block.partial && block.name !== "wait_agent" && block.name !== "get_agent_status") {
 				// Use the detector to check for repetition, passing the ToolUse
 				// block directly.
 				const repetitionCheck = cline.toolRepetitionDetector.check(block)
@@ -1059,6 +1061,41 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						pushToolResult,
 						toolCallId,
 					})
+					break
+				case "spawn_agent":
+				case "get_agent_status":
+				case "wait_agent":
+				case "stop_agent":
+					if (!block.partial) {
+						try {
+							let approval: ClineMessage | undefined
+							if (block.name === "spawn_agent") {
+								const { message } = startInput.parse(block.nativeArgs)
+								const text = JSON.stringify({ tool: "spawnAgent", content: message, toolCallId })
+								if (!(await askApproval("tool", text))) break
+								approval = findLast(
+									cline.clineMessages,
+									(item) => item.ask === "tool" && item.text === text,
+								)
+							}
+							const result = await dispatchSubagent(
+								cline,
+								block.name,
+								block.nativeArgs,
+								toolCallId,
+								policySnapshot,
+								approval,
+							)
+							pushToolResult(JSON.stringify(result))
+						} catch (error) {
+							cline.didToolFailInCurrentTurn = true
+							cline.recordToolError(block.name)
+							await handleError(
+								block.name,
+								error instanceof Error ? error : new Error("Subagent request failed."),
+							)
+						}
+					}
 					break
 				case "new_task":
 					await checkpointSaveAndMark(cline)

@@ -90,5 +90,45 @@
 	"costs": {
 		"own": "Own",
 		"subtasks": "Subtasks"
+	},
+	"subagents": {
+		"title": "Subagents",
+		"empty": "No runs yet.",
+		"none": "No runs in this view.",
+		"stop": "Stop",
+		"list": "Run list",
+		"filtersLabel": "Filter runs",
+		"parentTask": "Parent task {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_other": "{{count, number}} tokens",
+		"output": "Live response",
+		"answer": "Result",
+		"partial": "Last response",
+		"latest": "Jump to latest",
+		"waiting": "Waiting for an available slot.",
+		"filters": {
+			"all": "All",
+			"active": "Active",
+			"done": "Finished"
+		},
+		"states": {
+			"queued": "Queued",
+			"running": "Running",
+			"stopping": "Stopping",
+			"cancelled": "Cancelled",
+			"succeeded": "Completed",
+			"failed": "Failed"
+		},
+		"phases": {
+			"starting": "Starting",
+			"request": "Model request",
+			"reading": "Reading files",
+			"retry": "Waiting to retry",
+			"summary": "Summarizing"
+		},
+		"stopReasons": {
+			"timeout": "The run reached its 10-minute limit.",
+			"disabled": "Subagents were disabled in Experimental settings."
+		}
 	}
 }

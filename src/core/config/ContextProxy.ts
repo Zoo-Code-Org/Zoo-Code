@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { subagents } from "../subagents/manager"
 import { ZodError } from "zod"
 
 import {
@@ -481,7 +482,19 @@ export class ContextProxy {
 		this.stateWriteOwner.set(key, owner)
 		this.stateCache[key] = value
 		const release = () => {
-			if (this.stateWriteOwner.get(key) === owner) this.stateWriteOwner.delete(key)
+			if (this.stateWriteOwner.get(key) !== owner) return
+			this.stateWriteOwner.delete(key)
+			// Apply only settled values, including a rollback after a failed write.
+			if (
+				(key === "experiments" || key === "subagentMaxConcurrency") &&
+				!this.stateWriteOwner.has("experiments") &&
+				!this.stateWriteOwner.has("subagentMaxConcurrency")
+			) {
+				subagents.configure(
+					this.getGlobalState("experiments")?.subagents === true,
+					this.getGlobalState("subagentMaxConcurrency"),
+				)
+			}
 		}
 		return (async () => this.originalContext.globalState.update(key, value))().then(release, (error: unknown) => {
 			try {
@@ -782,6 +795,7 @@ export class ContextProxy {
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
 	public async resetAllState() {
+		subagents.configure(false)
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}

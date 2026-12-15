@@ -95,7 +95,7 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued before output")
 	})
 
-	it.each(["finishTask", "newTask"])("queued feedback overrides auto-approval for %s", async (tool) => {
+	it.each(["finishTask", "newTask", "spawnAgent"])("queued feedback overrides auto-approval for %s", async (tool) => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowSubtasks: true }),
 		})

@@ -235,5 +235,8 @@
 		"fix": "Zoo Code로 수정",
 		"improve": "Zoo Code로 개선",
 		"addToContext": "Zoo Code에 추가"
+	},
+	"subagents": {
+		"title": "서브 에이전트"
 	}
 }

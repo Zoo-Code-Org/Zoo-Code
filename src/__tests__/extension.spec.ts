@@ -1242,6 +1242,40 @@ describe("extension.ts", () => {
 			vi.resetModules()
 		})
 
+		test("waits for a released worker to save its cancellation before shutdown", async () => {
+			const { activate, deactivate } = await import("../extension")
+			const { subagents } = await import("../core/subagents/manager")
+			await activate(mockContext)
+			let complete!: () => void
+			const write = new Promise<void>((resolve) => {
+				complete = resolve
+			})
+			const owner = { taskId: "closing", persistSubagentResult: vi.fn(() => write) }
+			subagents.configure(true, 1)
+			subagents.spawn(owner, "call", "Review", async () => "late", { type: "ask", ask: "tool", ts: 1 })
+			subagents.release(owner)
+			const stopped = vi.fn()
+			const shutdown = deactivate().then(stopped)
+			try {
+				await new Promise((resolve) => setTimeout(resolve, 0))
+				expect(owner.persistSubagentResult).toHaveBeenCalledWith(
+					expect.objectContaining({
+						subagentResult: expect.objectContaining({ state: "cancelled" }),
+					}),
+				)
+				expect(stopped).not.toHaveBeenCalled()
+				// A start approval can arrive after deactivation begins, while the previous result is saving.
+				const late = vi.fn(async () => "late")
+				subagents.configure(true, 1)
+				expect(() => subagents.spawn(owner, "late", "Late approval", late)).toThrow("shutting down")
+				expect(late).not.toHaveBeenCalled()
+			} finally {
+				complete()
+				await shutdown
+			}
+			expect(stopped).toHaveBeenCalledOnce()
+		})
+
 		test("still runs terminal cleanup when telemetry shutdown rejects", async () => {
 			const { TelemetryService } = await import("@roo-code/telemetry")
 			const { Terminal } = await import("../integrations/terminal/Terminal")

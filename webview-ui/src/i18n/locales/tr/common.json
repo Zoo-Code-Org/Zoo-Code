@@ -90,5 +90,45 @@
 	"costs": {
 		"own": "Kendi",
 		"subtasks": "Alt görevler"
+	},
+	"subagents": {
+		"title": "Alt ajanlar",
+		"empty": "Henüz çalıştırma yok.",
+		"none": "Bu görünümde çalıştırma yok.",
+		"stop": "Durdur",
+		"list": "Çalıştırma listesi",
+		"filtersLabel": "Çalıştırmaları filtrele",
+		"parentTask": "Üst görev {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_other": "{{count, number}} token",
+		"output": "Canlı yanıt",
+		"answer": "Sonuç",
+		"partial": "Son yanıt",
+		"latest": "En sona git",
+		"waiting": "Uygun bir sıra bekleniyor.",
+		"filters": {
+			"all": "Tümü",
+			"active": "Etkin",
+			"done": "Tamamlandı"
+		},
+		"states": {
+			"queued": "Sırada",
+			"running": "Çalışıyor",
+			"stopping": "Durduruluyor",
+			"cancelled": "İptal edildi",
+			"succeeded": "Tamamlandı",
+			"failed": "Başarısız"
+		},
+		"phases": {
+			"starting": "Başlatılıyor",
+			"request": "Model isteği",
+			"reading": "Dosyalar okunuyor",
+			"retry": "Yeniden deneme bekleniyor",
+			"summary": "Özetleniyor"
+		},
+		"stopReasons": {
+			"timeout": "Çalıştırma 10 dakikalık sınıra ulaştı.",
+			"disabled": "Alt ajanlar Deneysel ayarlarda devre dışı bırakıldı."
+		}
 	}
 }

@@ -1,3 +1,4 @@
+import { SubagentCard } from "./SubagentChat"
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSize } from "react-use"
 import { Trans } from "react-i18next"
@@ -895,6 +896,8 @@ export const ChatRowContent = ({
 						</div>
 					</>
 				)
+			case "spawnAgent":
+				return <SubagentCard content={tool.content} />
 			case "newTask":
 				const childTaskId = getLinkedChildTaskId(message, clineMessages, currentTaskItem?.childIds ?? [])
 

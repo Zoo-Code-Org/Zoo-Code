@@ -15,6 +15,24 @@ export class AutoApprovalHandler {
 	private consecutiveAutoApprovedRequestsCount: number = 0
 	private consecutiveAutoApprovedCost: number = 0
 
+	private agentRequests = 0
+	private agentCost = 0
+
+	reserveAgentRequest(state: GlobalState, messages: ClineMessage[]) {
+		const recent = messages.slice(this.lastResetMessageIndex)
+		const requests = recent.filter((message) => message.type === "say" && message.say === "api_req_started").length
+		if (
+			(state.allowedMaxRequests && requests + this.agentRequests >= state.allowedMaxRequests) ||
+			(state.allowedMaxCost && getApiMetrics(recent).totalCost + this.agentCost >= state.allowedMaxCost)
+		) {
+			throw new Error("Subagent approval limit reached.")
+		}
+		this.agentRequests++
+	}
+	addAgentCost(cost: number) {
+		this.agentCost += cost
+	}
+
 	/**
 	 * Check if auto-approval limits have been reached and handle user approval if needed
 	 */
@@ -54,7 +72,9 @@ export class AutoApprovalHandler {
 		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
 		// Count API request messages (simplified - you may need to adjust based on your message structure)
 		this.consecutiveAutoApprovedRequestsCount =
-			messagesAfterReset.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length + 1 // +1 for the current request being checked
+			messagesAfterReset.filter((msg) => msg.type === "say" && msg.say === "api_req_started").length +
+			this.agentRequests +
+			1 // +1 for the current request being checked
 
 		if (this.consecutiveAutoApprovedRequestsCount > maxRequests) {
 			const { response } = await askForApproval(
@@ -66,6 +86,8 @@ export class AutoApprovalHandler {
 			if (response === "yesButtonClicked") {
 				// Reset tracking by recording the current message count
 				this.lastResetMessageIndex = messages.length
+				this.agentRequests = 0
+				this.agentCost = 0
 				return {
 					shouldProceed: true,
 					requiresApproval: true,
@@ -100,7 +122,7 @@ export class AutoApprovalHandler {
 
 		// Calculate total cost from messages after the last reset point
 		const messagesAfterReset = messages.slice(this.lastResetMessageIndex)
-		this.consecutiveAutoApprovedCost = getApiMetrics(messagesAfterReset).totalCost
+		this.consecutiveAutoApprovedCost = getApiMetrics(messagesAfterReset).totalCost + this.agentCost
 
 		// Use epsilon for floating-point comparison to avoid precision issues
 		const EPSILON = 0.0001
@@ -115,6 +137,8 @@ export class AutoApprovalHandler {
 				// Reset tracking by recording the current message count
 				// Future calculations will only include messages after this point
 				this.lastResetMessageIndex = messages.length
+				this.agentRequests = 0
+				this.agentCost = 0
 				return {
 					shouldProceed: true,
 					requiresApproval: true,
@@ -139,6 +163,8 @@ export class AutoApprovalHandler {
 	 */
 	resetRequestCount(): void {
 		this.lastResetMessageIndex = 0
+		this.agentRequests = 0
+		this.agentCost = 0
 		this.consecutiveAutoApprovedRequestsCount = 0
 		this.consecutiveAutoApprovedCost = 0
 	}

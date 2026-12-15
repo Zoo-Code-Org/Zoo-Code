@@ -235,5 +235,8 @@
 		"fix": "Perbaiki dengan Zoo Code",
 		"improve": "Tingkatkan dengan Zoo Code",
 		"addToContext": "Tambahkan ke Zoo Code"
+	},
+	"subagents": {
+		"title": "Subagen"
 	}
 }
