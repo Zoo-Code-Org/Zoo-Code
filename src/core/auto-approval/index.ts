@@ -81,7 +81,11 @@ function namedFiles(tool: ClineSayTool): { paths: string[]; hasUnnamedFiles: boo
 	const batched = [...(tool.batchFiles ?? []), ...(tool.batchDiffs ?? []), ...(tool.batchDirs ?? [])]
 
 	return {
-		paths: [...(tool.path === undefined ? [] : [tool.path]), ...batched.map((file) => file.path)],
+		paths: [
+			...(tool.path === undefined ? [] : [tool.path]),
+			...(tool.tool === "generateImage" && tool.inputImage !== undefined ? [tool.inputImage] : []),
+			...batched.map((file) => file.path),
+		],
 		hasUnnamedFiles: !!tool.additionalFileCount,
 	}
 }
@@ -202,6 +206,24 @@ async function isReadAllowedByPatterns(
 		(filePath) =>
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
+	)
+}
+
+async function isReadAllowed(
+	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
+	cwd: string | undefined,
+	state: Pick<
+		ExtensionState,
+		"allowedReadFiles" | "allowedWriteFiles" | "alwaysAllowReadOnly" | "alwaysAllowReadOnlyOutsideWorkspace"
+	>,
+): Promise<boolean> {
+	const isOutsideWorkspace = targets ? targets.some((target) => target.isOutsideWorkspace) : !!tool.isOutsideWorkspace
+
+	return (
+		(state.alwaysAllowReadOnly === true &&
+			(!isOutsideWorkspace || state.alwaysAllowReadOnlyOutsideWorkspace === true)) ||
+		(await isReadAllowedByPatterns(tool, targets, cwd, state))
 	)
 }
 
@@ -559,26 +581,29 @@ export async function checkAutoApproval({
 			return { decision: "ask" }
 		}
 
-		const isOutsideWorkspace = targets
-			? targets.some((target) => target.isOutsideWorkspace)
-			: !!tool.isOutsideWorkspace
-
 		if (isReadOnlyToolAction(tool)) {
-			// A file listed in `allowedReadFiles` may be read without the blanket
-			// `alwaysAllowReadOnly` permission. Such a pattern names its
-			// location, including outside the workspace, so it also stands in for
-			// `alwaysAllowReadOnlyOutsideWorkspace`.
-			const isAllowedReadFile = await isReadAllowedByPatterns(tool, targets, cwd, state)
-
-			const isReadAllowed =
-				isAllowedReadFile ||
-				(state.alwaysAllowReadOnly === true &&
-					(!isOutsideWorkspace || state.alwaysAllowReadOnlyOutsideWorkspace === true))
-
-			return isReadAllowed ? { decision: "approve" } : { decision: "ask" }
+			return { decision: (await isReadAllowed(tool, targets, cwd, state)) ? "approve" : "ask" }
 		}
 
 		if (isWriteToolAction(tool)) {
+			let writeTargets = targets
+			if (tool.tool === "generateImage" && tool.inputImage !== undefined) {
+				// Image generation names the output first, then the image sent to the provider.
+				if (!tool.path || !tool.inputImage || targets?.length !== 2) {
+					return { decision: "ask" }
+				}
+
+				const [output, input] = targets
+				const readTool: ClineSayTool = { tool: "readFile", path: tool.inputImage }
+				if (!(await isReadAllowed(readTool, [input], cwd, state))) {
+					return { decision: "ask" }
+				}
+				writeTargets = [output]
+			}
+
+			const isOutsideWorkspace = writeTargets
+				? writeTargets.some((target) => target.isOutsideWorkspace)
+				: !!tool.isOutsideWorkspace
 			// A file listed in `allowedWriteFiles` may be written without the
 			// blanket `alwaysAllowWrite` permission. Such a pattern names its
 			// location, including outside the workspace, so it also stands in for
@@ -587,7 +612,7 @@ export async function checkAutoApproval({
 			// It deliberately does not stand in for `alwaysAllowWriteProtected`:
 			// a broad pattern such as `*.md` would otherwise silently cover
 			// protected files like `AGENTS.md`.
-			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, targets, cwd, state)
+			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, writeTargets, cwd, state)
 
 			const isWriteAllowed =
 				isAllowedWriteFile ||

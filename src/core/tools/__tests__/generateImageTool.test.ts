@@ -3,6 +3,7 @@ import { generateImageTool } from "../GenerateImageTool"
 import { ToolUse } from "../../../shared/tools"
 import { Task } from "../../task/Task"
 import * as fs from "fs/promises"
+import path from "path"
 import * as pathUtils from "../../../utils/pathUtils"
 import * as fileUtils from "../../../utils/fs"
 import { formatResponse } from "../../prompts/responses"
@@ -11,7 +12,10 @@ import { EXPERIMENT_IDS } from "../../../shared/experiments"
 import { OpenRouterHandler } from "../../../api/providers/openrouter"
 
 // Mock dependencies
-vi.mock("fs/promises")
+vi.mock("fs/promises", () => {
+	const mocks = { mkdir: vi.fn(), readFile: vi.fn(), realpath: vi.fn(), writeFile: vi.fn() }
+	return { ...mocks, default: mocks }
+})
 vi.mock("../../../utils/pathUtils")
 vi.mock("../../../utils/fs")
 vi.mock("../../../utils/safeWriteJson")
@@ -321,6 +325,58 @@ describe("generateImageTool", () => {
 	})
 
 	describe("input image validation", () => {
+		it.each([false, true])("reads and sends only the approved input (approval: %s)", async (approved) => {
+			const input = path.resolve(mockCline.cwd, "../fixtures/reference.png")
+			const output = path.resolve(mockCline.cwd, "result.png")
+			vi.mocked(fs.realpath).mockResolvedValue(input)
+			vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(true)
+			const generateImage = vi.fn<OpenRouterHandler["generateImage"]>().mockResolvedValue({
+				success: true,
+				imageData: "data:image/png;base64,AA==",
+			})
+			vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+				this.generateImage = generateImage
+				return this
+			})
+			mockAskApproval.mockImplementation(async () => {
+				expect(fs.readFile).not.toHaveBeenCalled()
+				expect(generateImage).not.toHaveBeenCalled()
+				return approved
+			})
+
+			await generateImageTool.execute(
+				{ prompt: "Resize", path: "result.png", image: "reference.png" },
+				mockCline as Task,
+				{
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "test-tool-call-id",
+				},
+			)
+
+			expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, false, {
+				fileTargets: [
+					{ absolutePath: output, isOutsideWorkspace: false },
+					{ absolutePath: input, isOutsideWorkspace: true },
+				],
+				disallowQueuedApproval: true,
+			})
+			expect(JSON.parse(mockAskApproval.mock.calls[0][1])).toMatchObject({ inputImage: input })
+			if (approved) {
+				expect(fs.readFile).toHaveBeenCalledWith(input)
+				expect(generateImage).toHaveBeenCalledWith(
+					"Resize",
+					expect.any(String),
+					"test-api-key",
+					`data:image/png;base64,${Buffer.from("fake-image-data").toString("base64")}`,
+				)
+			} else {
+				expect(fs.readFile).not.toHaveBeenCalled()
+				expect(generateImage).not.toHaveBeenCalled()
+			}
+		})
+
 		it("should handle non-existent input image", async () => {
 			vi.mocked(fileUtils.fileExistsAtPath).mockResolvedValue(false)
 

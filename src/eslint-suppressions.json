@@ -749,11 +749,6 @@
 			"count": 1
 		}
 	},
-	"core/tools/GenerateImageTool.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"core/tools/NewTaskTool.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1
