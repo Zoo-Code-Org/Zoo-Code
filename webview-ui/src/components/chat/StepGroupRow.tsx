@@ -37,10 +37,16 @@ export const StepGroupRow: React.FC<StepGroupRowProps> = memo(
 		}, [group.isActive])
 
 		const stepCount = countMeaningfulSteps(group.messages)
-		const elapsedMs = group.isActive ? Math.max(0, now - group.ts) : Math.max(0, group.endTs - group.ts)
+		const lastMessage = group.messages[group.messages.length - 1]
+		const elapsedMs = Math.max(0, group.endTs - group.ts)
 		const elapsedSeconds = Math.floor(elapsedMs / 1000)
+		// While active, the timer measures the current step, not the whole run, so a
+		// multi-minute group does not look like one stalled reasoning request.
+		const currentStepElapsedMs = Math.max(0, now - (lastMessage?.ts ?? group.ts))
+		const currentStepSeconds = Math.floor(currentStepElapsedMs / 1000)
 		const category = inferLatestStepCategory(group.messages)
 		const actionLabel = t(`chat:stepGroup.actions.${category}`)
+		const stepsPart = t("chat:stepGroup.steps", { count: stepCount })
 
 		let summaryText: string
 		if (group.isActive) {
@@ -48,14 +54,18 @@ export const StepGroupRow: React.FC<StepGroupRowProps> = memo(
 				category === "working"
 					? t("chat:stepGroup.working")
 					: t("chat:stepGroup.running", { action: actionLabel })
-			summaryText =
-				elapsedSeconds > 0 ? `${activeTitle} · ${formatDurationSeconds(elapsedSeconds)}` : `${activeTitle}…`
+			if (currentStepSeconds > 0) {
+				summaryText = `${activeTitle} · ${formatDurationSeconds(currentStepSeconds)} · ${stepsPart}`
+			} else if (stepCount > 0) {
+				summaryText = `${activeTitle} · ${stepsPart}…`
+			} else {
+				summaryText = `${activeTitle}…`
+			}
 		} else {
 			const workedPart =
 				elapsedSeconds >= 1
 					? t("chat:stepGroup.workedFor", { duration: formatDurationSeconds(elapsedSeconds) })
 					: undefined
-			const stepsPart = t("chat:stepGroup.steps", { count: stepCount })
 			summaryText = workedPart ? `${workedPart} · ${stepsPart}` : stepsPart
 		}
 

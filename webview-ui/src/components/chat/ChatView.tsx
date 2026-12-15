@@ -259,6 +259,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		{ type: "WAIT_TIMEOUT" | "INIT_TIMEOUT"; timeout: number } | undefined
 	>(undefined)
 	const [isCondensing, setIsCondensing] = useState<boolean>(false)
+	const condenseStartedAtRef = useRef<number | null>(null)
 	const [showAnnouncementModal, setShowAnnouncementModal] = useState(false)
 	const everVisibleMessagesTsRef = useRef<LRUCache<number, boolean>>(
 		new LRUCache({
@@ -1090,12 +1091,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "condenseTaskContextStarted":
 					// Automatic condensation shows progress but never sets the manual wait.
 					if (isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
+						condenseStartedAtRef.current = Date.now()
 						setIsCondensing(true)
 					}
 					break
 				case "condenseTaskContextResponse":
 					if (message.text && isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
 						finishManualCondenseWait(message.text)
+						condenseStartedAtRef.current = null
 						setIsCondensing(false)
 					}
 					break
@@ -1451,7 +1454,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			result.push({
 				type: "say",
 				say: "condense_context",
-				ts: Date.now(),
+				ts: condenseStartedAtRef.current ?? Date.now(),
 				partial: true,
 			} as ClineMessage)
 		}

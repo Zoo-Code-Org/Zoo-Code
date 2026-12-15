@@ -1812,7 +1812,7 @@ export const ChatRowContent = ({
 				case "condense_context":
 					// In-progress state
 					if (message.partial) {
-						return <InProgressRow eventType="condense_context" />
+						return <InProgressRow eventType="condense_context" startedAt={message.ts} />
 					}
 					// Completed state
 					if (message.contextCondense) {
@@ -1826,7 +1826,7 @@ export const ChatRowContent = ({
 				case "sliding_window_truncation":
 					// In-progress state
 					if (message.partial) {
-						return <InProgressRow eventType="sliding_window_truncation" />
+						return <InProgressRow eventType="sliding_window_truncation" startedAt={message.ts} />
 					}
 					// Completed state
 					if (message.contextTruncation) {

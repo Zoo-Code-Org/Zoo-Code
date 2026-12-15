@@ -14,6 +14,7 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 			if (key === "chat:stepGroup.working") return "Working"
 			if (key === "chat:stepGroup.actions.readingFiles") return "file reads"
 			if (key === "chat:stepGroup.actions.runningCommand") return "command"
+			if (key === "chat:stepGroup.actions.thinking") return "reasoning"
 			return key
 		},
 	}),
@@ -96,5 +97,38 @@ describe("StepGroupRow", () => {
 		)
 
 		expect(screen.getByRole("button").textContent).toMatch(/Running command/)
+	})
+
+	it("times only the current step and shows the step count while active", () => {
+		vi.useFakeTimers()
+		try {
+			const now = 1_000_000
+			vi.setSystemTime(now)
+			const group: StepGroupItem = {
+				kind: "step_group",
+				ts: now - 180_000,
+				endTs: now,
+				type: "say",
+				isActive: true,
+				messages: [
+					makeMsg({ ts: now - 180_000, say: "reasoning", text: "Earlier step" }),
+					makeMsg({ ts: now - 3_000, say: "reasoning", text: "Current step" }),
+				],
+			}
+
+			render(
+				<StepGroupRow
+					group={group}
+					isExpanded={false}
+					onToggleExpand={vi.fn()}
+					renderMessage={(m) => <div key={m.ts}>{m.text}</div>}
+				/>,
+			)
+
+			// The group started three minutes ago, but the current step only 3s ago.
+			expect(screen.getByRole("button").textContent).toBe("Running reasoning · 3s · 2 steps")
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
