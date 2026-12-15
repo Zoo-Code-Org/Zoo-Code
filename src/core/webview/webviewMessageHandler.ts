@@ -1938,7 +1938,7 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case OpenAiModelsMessageType.requestOpenAiModels:
-			if (message?.values?.baseUrl && message?.values?.apiKey) {
+			if (message?.values?.baseUrl) {
 				const openAiModels = await getOpenAiModels(
 					message?.values?.baseUrl,
 					message?.values?.apiKey,

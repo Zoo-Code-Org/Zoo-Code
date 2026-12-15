@@ -14,11 +14,21 @@ export function checkExistKey(config: ProviderSettings | undefined, zooCodeIsAut
 	}
 
 	// Special case for fake-ai, openai-codex, and qwen-code providers which don't need any configuration.
+	// OpenAI-compatible is handled next: it needs no key when a base URL and a model ID
+	// are present, because some endpoints need no auth or use header auth.
 	const configurationFreeProviders: ProviderSettings["apiProvider"][] = [
 		providerIdentifiers.fakeAi,
 		providerIdentifiers.openaiCodex,
 		providerIdentifiers.qwenCode,
 	]
+	if (config.apiProvider === providerIdentifiers.openai) {
+		// A saved key counts as configured, as before. Without a key, the
+		// base URL and model ID must both be present instead.
+		return (
+			Boolean(config.openAiApiKey?.trim()) ||
+			(Boolean(config.openAiBaseUrl?.trim()) && Boolean(config.openAiModelId?.trim()))
+		)
+	}
 	if (config.apiProvider && configurationFreeProviders.includes(config.apiProvider)) {
 		return true
 	}

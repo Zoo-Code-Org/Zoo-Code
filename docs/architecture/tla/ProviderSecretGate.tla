@@ -26,6 +26,9 @@
        overwrite a secret that exists (PR #2901 thread r4841734994).
    F6. A failed secret store still deletes the plaintext copy, so the only
        remaining copy is lost (PR #2901 thread r4841734973).
+   F7. An OpenAI-compatible profile with an empty API key cannot save, so an
+       endpoint that needs no key or uses header auth stays unusable
+       (issue 1337).
 
    Model: a decision-function spec plus one ordered step. Init picks one
    key-bound provider, whether its key is set, whether a legacy plaintext copy
@@ -51,6 +54,20 @@
    1889's minimal diff. Poe stays out of the modeled domain until its own
    issue extends this spec; modeling it as fixed here would make the model
    claim a routing the code does not have.
+   Issue 1337 extension: the openai provider (OpenAI Compatible UI) may
+   legitimately have no API key. The endpoint may need no auth, or the
+   user may authenticate with custom headers. Three readers must accept
+   the keyless profile: validateModelsAndKeysProvided in
+   webview-ui/src/utils/validate.ts still requires the base URL and the
+   model ID, checkExistKey in src/shared/checkExistApiConfig.ts counts
+   the profile as configured, and the requestOpenAiModels handler in
+   webviewMessageHandler.ts fetches models for a keyless request.
+   GateFreeProviders models the setup-gate keyless exception: the base
+   cfg admits "openai"; the sabotage cfg admits none. ValidatorCases
+   keeps "openai" because the case still validates the other fields.
+   The fetch is oracle-modeled: ModelFetchProviders names the providers
+   whose model-list request runs without a key. Base admits "openai";
+   sabotage admits none, which is the pre-fix handler guard.
 
    Invariants (each is the opposite of one failure):
    ConfiguredKeyPassesGate -- F1: a profile with its bound key set counts
@@ -64,6 +81,12 @@
    store that did not fail, a legacy key is in secret storage.
    ReadFailureBlocksMigration -- F5: a failed secret read leaves the cache
    empty; migration never writes over an unreadable secret.
+   KeylessOpenAiPassesGate -- F7: an openai profile without its key still
+   counts as configured, so the user can save and use it.
+   KeylessOpenAiNotRequired -- F7: the openai provider is not in
+   RequiredKeyProviders, so the form validator does not demand its key.
+   KeylessOpenAiFetchesModels -- F7: a keyless openai profile can fetch
+   its model list, so the picker works without a key.
 
    Sabotage: each Variant cfg changes one modeled set or the migration mode,
    which reproduces the pre-fix or a plausible-buggy code path.
@@ -76,6 +99,11 @@
    LegacyKeyNotLost only.
    IgnoreFailedRead sets MigrationMode = "ignore-failed-read" and must fail
    ReadFailureBlocksMigration only.
+   OpenAiKeyRequired keeps "openai" in RequiredKeyProviders (pre-fix form
+   validator) and must fail KeylessOpenAiNotRequired only.
+   OpenAiNoKeylessGate empties GateFreeProviders and ModelFetchProviders
+   (pre-fix setup gate and model fetch) and must fail
+   KeylessOpenAiPassesGate and KeylessOpenAiFetchesModels.
 
    Results (2026-12-08, TLC 1.7.4): base cfg passes with 312 distinct
    states. Every variant fails exactly its named invariant. Replay: the
@@ -83,6 +111,16 @@
    Null result: no in-scope sibling provider other than MiMo was found
    missing from the modeled sets. Poe is the one same-class finding outside
    the fix's scope (see the scope note).
+
+   Issue 1337 results (2026-12-15, TLC 1.7.4): base cfg passes with 312
+   distinct states. OpenAiKeyRequired fails KeylessOpenAiNotRequired.
+   OpenAiNoKeylessGate fails KeylessOpenAiPassesGate and
+   KeylessOpenAiFetchesModels. Oracle note: the model-checker sabotage
+   passes because the cfg constants changed. The production RED tests
+   prove the defect: the keyless gate test, the keyless fetch test, and
+   both keyless validator tests fail on the pre-fix code and pass after
+   the fix. Expectation before the run: the keyless path fails at each
+   reader. Finding: it fails at all three readers, as expected.
 
    Ratchet (round 1, PR #2901): 0 covered, 1 added, 3 gap.
    added -- F4 migration (thread r4838574723): LegacyKeyNotLost, the Migrate
@@ -108,6 +146,8 @@ CONSTANTS CheckedSecretKeys
 CONSTANT  SecretRouteKeys
 CONSTANT  ValidatorCases
 CONSTANT  RequiredKeyProviders
+CONSTANT  GateFreeProviders
+CONSTANT  ModelFetchProviders
 CONSTANT  MigrationMode        \* "store-then-clear" | "none" | "clear-on-failure" | "ignore-failed-read"
 
 VARIABLES provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase
@@ -230,6 +270,17 @@ SecretSetWhenStoreSucceeds ==
 
 (* F5 opposite: a failed read leaves the cache empty, so no write can happen. *)
 ReadFailureBlocksMigration == readFailed => ~hasKey
+
+(* F7 opposite: a keyless openai profile counts as configured. *)
+KeylessOpenAiPassesGate ==
+    (provider = "openai" /\ ~hasKey) => (provider \in GateFreeProviders)
+
+(* F7 opposite: the form validator does not demand the openai key. *)
+KeylessOpenAiNotRequired == provider = "openai" => ~(provider \in RequiredKeyProviders)
+
+(* F7 opposite: a keyless openai profile can fetch its model list. *)
+KeylessOpenAiFetchesModels ==
+    (provider = "openai" /\ ~hasKey) => (provider \in ModelFetchProviders)
 
 Spec == Init /\ [][Next]_vars
 ====
