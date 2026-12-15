@@ -366,6 +366,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							setInputValueProgrammatic(message.text)
 						}
 					}
+					setIsEnhancingPrompt(false)
 				} else if (message.type === "insertTextIntoTextarea") {
 					if (message.text && textAreaRef.current) {
 						// Insert the command text at the current cursor position

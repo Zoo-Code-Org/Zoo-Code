@@ -154,6 +154,28 @@ describe("ChatTextArea", () => {
 		})
 	})
 
+	it("clears the enhancing state when an enhancedPrompt response arrives", () => {
+		render(<ChatTextArea {...defaultProps} inputValue="Help me refactor this" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(
+			within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+				name: "chat:enhancePrompt",
+			}),
+		)
+
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		const pendingButton = within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+			name: "chat:enhancePrompt",
+		})
+		expect(pendingButton).toBeDisabled()
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "enhancedPrompt" } }))
+		})
+
+		expect(pendingButton).not.toBeDisabled()
+	})
+
 	it("offers dashboard and sign out in the plus menu when authenticated", () => {
 		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
 			filePaths: [],
