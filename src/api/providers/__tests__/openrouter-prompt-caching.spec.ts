@@ -287,6 +287,36 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		expect(JSON.stringify(messages.find((message) => message.role === "system"))).toContain("cache_control")
 	})
 
+	it("adds cache markers for a hyphen/dot variant of an allowlisted Claude ID when catalog record omits supportsPromptCache", async () => {
+		// The static allowlist contains "anthropic/claude-3.5-sonnet", but the model
+		// id in the request is "anthropic/claude-3-5-sonnet" (dot/hyphen variant).
+		// The fallback lookup must normalize both variants so either spelling hits
+		// the allowlist and cache markers are added.
+		const { body } = await replay("anthropic/claude-3-5-sonnet", {
+			models: {
+				"anthropic/claude-3-5-sonnet": {
+					maxTokens: 8192,
+					contextWindow: 200_000,
+					inputPrice: 1,
+					outputPrice: 2,
+					description: "test model",
+				},
+			},
+		})
+
+		const messages = body.messages as Array<Record<string, unknown>>
+		// Assert the complete outgoing messages array: the system message must
+		// have a cache_control marker, and the user message must also be marked.
+		// The Anthropic breaker normalizes content to parts and adds cache_control.
+		expect(messages).toEqual([
+			{
+				role: "system",
+				content: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
+			},
+			{ role: "user", content: [{ type: "text", text: "hello", cache_control: { type: "ephemeral" } }] },
+		])
+	})
+
 	it("sends a stable session_id derived from the task id", async () => {
 		const { body } = await replay("openai/gpt-4.1-nano", { taskId: "task-123" })
 		expect(body.session_id).toBe("task-123")

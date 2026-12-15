@@ -332,7 +332,17 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// authority, so new and renamed model ids (e.g.
 		// `anthropic/claude-opus-4.8`) are cacheable without a code change
 		// (#2502).
-		if (model.info.supportsPromptCache === true || OPEN_ROUTER_PROMPT_CACHING_MODELS.has(modelId)) {
+		// Normalize dot/hyphen variants of Claude model IDs for static allowlist
+		// fallback lookup (#2502): e.g. `claude-3.5-sonnet` and `claude-3-5-sonnet`.
+		// The normalized ID is checked against the allowlist as well, and the
+		// `~` alias prefix is stripped before matching.
+		const normalizedId = modelId.replace(/^~/, "").replace(/\./g, "-")
+		const allowlistedId = modelId.replace(/^~/, "")
+		if (
+			model.info.supportsPromptCache === true ||
+			OPEN_ROUTER_PROMPT_CACHING_MODELS.has(allowlistedId) ||
+			OPEN_ROUTER_PROMPT_CACHING_MODELS.has(normalizedId)
+		) {
 			// OpenRouter aliases can be prefixed with `~` (e.g.
 			// `~google/gemini-*-latest`), so the provider prefix must be read
 			// after stripping it, or these ids would fall through to the
