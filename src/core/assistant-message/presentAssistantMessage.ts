@@ -1813,20 +1813,22 @@ function prewarmCheckpoint(task: Task): Promise<void> {
 		return existing
 	}
 
-	const promise: Promise<void> = (async () => {
+	const promise = (async () => {
 		try {
 			await task.checkpointSave(true)
 			task.currentStreamingDidCheckpoint = true
 		} catch (error) {
-			console.error(`[Task#presentAssistantMessage] Error saving checkpoint: ${error.message}`, error)
-		} finally {
-			if (pendingCheckpointByTask.get(task) === promise) {
-				pendingCheckpointByTask.delete(task)
-			}
+			const message = error instanceof Error ? error.message : String(error)
+			console.error(`[Task#presentAssistantMessage] Error saving checkpoint: ${message}`, error)
 		}
 	})()
 
 	pendingCheckpointByTask.set(task, promise)
+	void promise.finally(() => {
+		if (pendingCheckpointByTask.get(task) === promise) {
+			pendingCheckpointByTask.delete(task)
+		}
+	})
 	return promise
 }
 
