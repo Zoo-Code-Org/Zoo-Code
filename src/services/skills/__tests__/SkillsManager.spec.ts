@@ -290,7 +290,7 @@ describe("SkillsManager", () => {
 			expect((await skillsManager.getSkillContent("example"))?.instructions).toBe("Instructions")
 			await skillsManager.updateSkillModes("example", "project", ["code"])
 			// Pinned publish (#2203): staged write through the handle, then rename.
-			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx", expect.any(Number))
 			expect(mockRename).toHaveBeenCalledWith(
 				expect.stringContaining(".SKILL.md.tmp-"),
 				expect.stringContaining("SKILL.md"),
@@ -1389,14 +1389,22 @@ Instructions`)
 					// A lost retained root would refuse here with the same key.
 					mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
 					await skillsManager.updateSkillModes("root-skill", "global", ["code"])
-					expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+					expect(mockOpen).toHaveBeenCalledWith(
+						expect.stringContaining(".SKILL.md.tmp-"),
+						"wx",
+						expect.any(Number),
+					)
 					// The root becomes a symlink. The update now refuses.
 					mockOpen.mockClear()
 					rootIsSymlink = true
 					await expect(skillsManager.updateSkillModes("root-skill", "global", ["architect"])).rejects.toThrow(
 						"skills:errors.symlinked_root_read_only",
 					)
-					expect(mockOpen).not.toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+					expect(mockOpen).not.toHaveBeenCalledWith(
+						expect.stringContaining(".SKILL.md.tmp-"),
+						"wx",
+						expect.any(Number),
+					)
 				} finally {
 					consoleErrorSpy.mockRestore()
 				}
@@ -1425,7 +1433,10 @@ description: A mode skill
 Instructions`)
 				await skillsManager.discoverSkills()
 				await skillsManager.updateSkillModes("mode-skill", "global", ["code"])
-				expect(mockHandleChmod).toHaveBeenCalledWith(0o600)
+				// The staged file opens with the target mode. Content never
+				// lands at a wider mode. The chmod path must stay unused.
+				expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx", 0o600)
+				expect(mockHandleChmod).not.toHaveBeenCalled()
 				expect(mockRename).toHaveBeenCalledWith(
 					expect.stringContaining(".SKILL.md.tmp-"),
 					expect.stringContaining("SKILL.md"),
@@ -2332,7 +2343,7 @@ Instructions`)
 			expect(mockMkdir).toHaveBeenCalledWith(p(GLOBAL_ROO_DIR, "skills"), { recursive: true })
 			expect(mockMkdir).toHaveBeenCalledWith(expect.stringContaining("new-skill"), { recursive: true })
 			// Pinned publish: staged write through the handle, then rename.
-			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx", expect.any(Number))
 			expect(mockRename).toHaveBeenCalledWith(
 				expect.stringContaining(".SKILL.md.tmp-"),
 				expect.stringContaining("SKILL.md"),
@@ -2357,7 +2368,7 @@ Instructions`)
 			// Verify frontmatter contains modeSlugs in the staged content.
 			expect(mockWrittenContent.join("\n")).toContain("modeSlugs:")
 			expect(mockWrittenContent.join("\n")).toContain("- code")
-			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx", expect.any(Number))
 			expect(mockRename).toHaveBeenCalledWith(
 				expect.stringContaining(".SKILL.md.tmp-"),
 				expect.stringContaining("SKILL.md"),
@@ -2464,7 +2475,7 @@ Instructions`)
 
 			expect(created).toBe(rooSkillMd)
 			// Pinned publish (#2203): staged write, then rename to SKILL.md.
-			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+			expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx", expect.any(Number))
 			expect(mockRename).toHaveBeenCalledWith(
 				expect.stringContaining(".SKILL.md.tmp-"),
 				expect.stringContaining("SKILL.md"),

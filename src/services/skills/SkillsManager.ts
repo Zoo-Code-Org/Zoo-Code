@@ -71,7 +71,7 @@ function pinFlags(): number {
  * A path that climbs out of the root refuses.
  * Staging and rename go through the pinned parent handle.
  * A path swap after pinning cannot redirect the write.
- * The staged file keeps the mode of an existing target.
+ * The staged file keeps the mode of an existing target from creation.
  * The helper removes the staged sidecar on every failure path.
  * Non-Linux hosts refuse before the helper opens a path.
  * Publication needs descriptor-relative operations.
@@ -121,17 +121,16 @@ async function publishSkillFile(
 		const dirPrefix = (fd: number) => `/proc/self/fd/${fd}`
 		const stagedPath = path.join(dirPrefix(dirHandle.fd), stagedName)
 		const targetPath = path.join(dirPrefix(dirHandle.fd), fileName)
-		const writeHandle = await fs.open(stagedPath, "wx")
+		// Keep the mode of an existing target from creation. The staged
+		// file never holds content at a wider mode. A new file uses 0600.
+		const targetStat = await fs.stat(targetPath).catch((error: unknown) => {
+			if (isNotFoundError(error)) return undefined
+			throw error
+		})
+		const stagedMode = targetStat ? targetStat.mode & 0o777 : 0o600
+		const writeHandle = await fs.open(stagedPath, "wx", stagedMode)
 		try {
 			await writeHandle.writeFile(content, "utf-8")
-			// Keep the mode of an existing target. A new file keeps the default.
-			const targetStat = await fs.stat(targetPath).catch((error: unknown) => {
-				if (isNotFoundError(error)) return undefined
-				throw error
-			})
-			if (targetStat) {
-				await writeHandle.chmod(targetStat.mode & 0o777)
-			}
 			await writeHandle.sync()
 		} finally {
 			await writeHandle.close()
