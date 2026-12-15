@@ -33,6 +33,7 @@ vi.mock("fs/promises", () => ({
 	mkdir: vi.fn(),
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
+	realpath: vi.fn(),
 	stat: vi.fn(),
 	readdir: vi.fn(),
 	rm: vi.fn(),
@@ -66,6 +67,7 @@ describe("CustomModesManager", () => {
 		;(fileExistsAtPath as Mock).mockImplementation(async (path: string) => {
 			return path === mockSettingsPath || path === mockRoomodes
 		})
+		vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
 		;(fs.mkdir as Mock).mockResolvedValue(undefined)
 		;(fs.writeFile as Mock).mockResolvedValue(undefined)
 		;(fs.stat as Mock).mockResolvedValue({ isDirectory: () => true })
@@ -1228,6 +1230,62 @@ describe("CustomModesManager", () => {
 				const newRulePath = Object.keys(writtenFiles).find((p) => p.includes("new-rule.md"))
 				expect(writtenFiles[newRulePath!]).toBe("New rule content")
 			})
+		})
+	})
+
+	describe("project rules containment", () => {
+		const rulesDir = path.join(mockWorkspacePath, ".roo", "rules-test-mode")
+		const canonicalWorkspace = path.join(path.dirname(mockWorkspacePath), "canonical-workspace")
+		const outsideDir = canonicalWorkspace + "-sibling"
+
+		it.each([
+			{
+				scenario: "in-workspace directory",
+				directory: path.join(canonicalWorkspace, "shared-rules"),
+				allowed: true,
+			},
+			{ scenario: "outside directory", directory: outsideDir, allowed: false },
+			{ scenario: "workspace root itself", directory: canonicalWorkspace, allowed: false },
+			{
+				scenario: "outside file",
+				directory: path.join(canonicalWorkspace, "shared-rules"),
+				file: path.join(outsideDir, "rule.md"),
+				allowed: false,
+			},
+		])("checks the canonical path for an $scenario", async ({ directory, file, allowed }) => {
+			const listedFile = path.join(directory, "rule.md")
+			const resolvedFile = file ?? listedFile
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rulesDir) return directory
+				if (target === listedFile) return resolvedFile
+				return String(target)
+			})
+			;(fs.readdir as Mock).mockResolvedValue([{ name: "rule.md", isFile: () => true }])
+			;(fs.readFile as Mock).mockImplementation(async (target: string) => {
+				if (target === mockRoomodes) {
+					return yaml.stringify({
+						customModes: [
+							{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+						],
+					})
+				}
+				if (target === mockSettingsPath) return yaml.stringify({ customModes: [] })
+				return "Example rule content"
+			})
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result.success).toBe(true)
+			expect(result.yaml?.includes("rulesFiles")).toBe(allowed)
+			expect(result.yaml?.includes("Example rule content")).toBe(allowed)
+			expect(await manager.checkRulesDirectoryHasContent("test-mode")).toBe(allowed)
+			if (allowed) {
+				expect(fs.readFile).toHaveBeenCalledWith(resolvedFile, "utf-8")
+			} else {
+				expect(fs.readFile).not.toHaveBeenCalledWith(resolvedFile, "utf-8")
+				expect(fs.readFile).not.toHaveBeenCalledWith(path.join(rulesDir, "rule.md"), "utf-8")
+				if (!file) expect(fs.readdir).not.toHaveBeenCalled()
+			}
 		})
 	})
 
