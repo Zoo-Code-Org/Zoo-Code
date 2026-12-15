@@ -136,7 +136,7 @@ import {
 	checkpointRestore,
 	checkpointDiff,
 } from "../checkpoints"
-import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
+import { isEmptyQueuedMessage, joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
@@ -553,6 +553,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Message Queue Service
 	public readonly messageQueueService: MessageQueueService
 	private messageQueueStateChangedHandler: (() => void) | undefined
+	private messageQueueDrainedHandler: ((queued: QueuedMessage) => void) | undefined
 
 	// Streaming
 	isWaitingForFirstChunk = false
@@ -873,17 +874,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		this.messageQueueService.on("stateChanged", this.messageQueueStateChangedHandler)
-		this.messageQueueService.on("drained", (queued) => {
-			// The queue already removed this message. Send it when the slot admits it.
-			// Otherwise it goes back to the front, ahead of the messages behind it,
-			// so it is not overwritten. A later drain pass sends it once the slot frees.
-			if (this.maySendQueuedMessageToSlot()) {
-				this.submitQueuedMessage(queued)
-			} else {
-				this.messageQueueService.requeueMessage(queued)
-			}
-			this.processQueuedMessages()
-		})
+		this.registerQueueDrainedHandler()
 
 		// Set up diff strategy
 		this.diffStrategy = new MultiSearchReplaceDiffStrategy(diffFuzzyThreshold)
@@ -3821,6 +3812,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.messageQueueService.removeListener("stateChanged", this.messageQueueStateChangedHandler)
 				this.messageQueueStateChangedHandler = undefined
 			}
+			if (this.messageQueueDrainedHandler) {
+				this.messageQueueService.removeListener("drained", this.messageQueueDrainedHandler)
+				this.messageQueueDrainedHandler = undefined
+			}
 
 			this.messageQueueService.dispose()
 		} catch (error) {
@@ -6692,6 +6687,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
+	private registerQueueDrainedHandler(): void {
+		if (this.messageQueueDrainedHandler) {
+			return
+		}
+		this.messageQueueDrainedHandler = (queued) => {
+			// The queue already removed this message. Send it when the slot admits it.
+			// Otherwise it goes back to the front, ahead of the messages behind it,
+			// so it is not overwritten. A later drain pass sends it once the slot frees.
+			if (this.maySendQueuedMessageToSlot()) {
+				this.submitQueuedMessage(queued)
+			} else {
+				this.messageQueueService.requeueMessage(queued)
+			}
+			this.processQueuedMessages()
+		}
+		this.messageQueueService.on("drained", this.messageQueueDrainedHandler)
+	}
+
 	private submitQueuedMessage(queued: QueuedMessage): void {
 		this.scheduledQueuedMessage = queued
 		// The slot write is deferred one tick; a click or a new ask in that tick returns it (see returnUndeliveredQueuedMessage).
@@ -6701,6 +6714,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 			this.scheduledQueuedMessage = undefined
+			// An empty drained message writes no response. Clear nothing and keep
+			// draining: the marker never lands, so the next drain sends the next
+			// message instead of waiting for a response that never comes.
+			if (isEmptyQueuedMessage(queued)) {
+				this.processQueuedMessages()
+				return
+			}
 			// The write into the slot is synchronous inside submitUserMessage.
 			this.undeliveredQueuedMessage = queued
 			this.submitUserMessage(queued.text, queued.images, undefined, undefined, queued.segments).catch((err) =>

@@ -38,14 +38,9 @@ function createTask(provider: StateProvider = { getState: async () => ({}) }): T
 	task["checkpointSave"] = vi.fn(async () => undefined)
 	task["emit"] = vi.fn()
 	Object.defineProperty(task, "messageQueueService", { value: new MessageQueueService() })
-	// The constructor registers this handler on the real queue; the double follows it.
-	task.messageQueueService.on("drained", (queued) => {
-		if (task["maySendQueuedMessageToSlot"]()) {
-			task["submitQueuedMessage"](queued)
-		} else {
-			task.messageQueueService.requeueMessage(queued)
-		}
-	})
+	// The constructor registers the production drained handler. Bind the same
+	// method here, so this fixture runs the production callback, not a copy.
+	task["registerQueueDrainedHandler"]()
 	return task
 }
 
@@ -208,6 +203,46 @@ describe("Task queued message slot (issue 2475)", () => {
 
 		expect(await askOrClick(task)).toMatchObject({ response: "messageResponse", text: "edited" })
 		expect(queue.isEmpty()).toBe(true)
+	})
+
+	// Empty queued text writes no response. It must not hold the slot: the next
+	// queued message still drains behind it.
+	it("lets the next queued message drain behind an empty drained message", async () => {
+		const task = createTask()
+		const first = task.ask("followup", "Q1?", false)
+		await tick()
+		const queue = task.messageQueueService
+		queue.addMessage("first")
+		queue.addMessage("second")
+		// Make the head empty after the queue holds it, as an edit can.
+		const head = queue.messages[0]!
+		head.text = ""
+		// Two drains run: the empty head writes nothing, the second still sends.
+		task.processQueuedMessages()
+		task.processQueuedMessages()
+		await tick()
+
+		expect(await first).toMatchObject({ response: "messageResponse", text: "second" })
+		expect(queue.isEmpty()).toBe(true)
+	})
+
+	// The stale scheduled write: a click returns the scheduled message, and the
+	// armed callback then does nothing. The scheduler-selected shape stays a
+	// spec gap (see QueuedMessageSlot.tla); this test runs it on the real code.
+	it("does not write a scheduled message that a click already returned", async () => {
+		const task = createTask()
+		const first = task.ask("followup", "Q1?", false)
+		await tick()
+		task.messageQueueService.addMessage("first")
+		task.processQueuedMessages()
+		// The click returns the scheduled message before its write runs.
+		task.handleWebviewAskResponse("yesButtonClicked")
+		expect(await first).toMatchObject({ response: "yesButtonClicked" })
+		await tick()
+
+		expect(task["askResponseText"]).toBeUndefined()
+		expect(queuedTexts(task)).toStrictEqual(["first"])
+		expect(await askOrClick(task)).toMatchObject({ response: "messageResponse", text: "first" })
 	})
 
 	// A direct send must not overwrite a drained message still unread in the slot.
