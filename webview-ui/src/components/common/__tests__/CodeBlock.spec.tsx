@@ -242,4 +242,16 @@ describe("CodeBlock", () => {
 			})
 		}
 	})
+
+	it("leaves code padding to the styled block so code aligns with the header", async () => {
+		const { container } = render(<CodeBlock source="echo hello" language="shell" />)
+
+		await waitFor(() => expect(container.textContent).toContain("echo hello"))
+
+		// Inline padding from the plain fallback or Shiki transformer would override
+		// StyledPre's `pre { padding: 8px 12px }` and glue the code to the left edge.
+		const pre = container.querySelector("pre")
+		expect(pre).not.toBeNull()
+		expect(pre!.style.padding).toBe("")
+	})
 })

@@ -221,7 +221,7 @@ const CodeBlock = memo(
 
 		const plainFallback = useMemo(
 			() => (
-				<pre style={{ padding: 0, margin: 0 }}>
+				<pre style={{ margin: 0 }}>
 					<code className={`hljs language-${currentLanguage || "txt"}`}>{source || ""}</code>
 				</pre>
 			),
@@ -248,7 +248,7 @@ const CodeBlock = memo(
 
 			// Create a safe fallback using React elements instead of HTML string
 			const fallback = (
-				<pre style={{ padding: 0, margin: 0 }}>
+				<pre style={{ margin: 0 }}>
 					<code className={`hljs language-${currentLanguage || "txt"}`}>{source || ""}</code>
 				</pre>
 			)
@@ -278,7 +278,7 @@ const CodeBlock = memo(
 					transformers: [
 						{
 							pre(node) {
-								node.properties.style = `padding: 0; margin: 0; background-color: ${CODE_BLOCK_BG_COLOR}; background-image: none;`
+								node.properties.style = `margin: 0; background-color: ${CODE_BLOCK_BG_COLOR}; background-image: none;`
 								return node
 							},
 							code(node) {
