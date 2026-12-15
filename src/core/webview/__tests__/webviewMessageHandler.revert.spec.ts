@@ -123,7 +123,7 @@ describe("webviewMessageHandler - revertToMessage", () => {
 		await webviewMessageHandler(mockProvider, { type: "revertToMessage", value: 1000 })
 
 		expect(mockTask.abortTask).toHaveBeenCalledOnce()
-		expect(mockRejectAll).toHaveBeenCalledExactlyOnceWith("task-revert-1")
+		expect(mockRejectAll).toHaveBeenCalledExactlyOnceWith("task-revert-1", 1000)
 		expect(mockAcceptAll).not.toHaveBeenCalled()
 		expect(mockTask.clineMessages).toEqual([{ ts: 500, type: "say", say: "text", text: "Initial" }])
 		expect(mockTask.apiConversationHistory).toHaveLength(1)

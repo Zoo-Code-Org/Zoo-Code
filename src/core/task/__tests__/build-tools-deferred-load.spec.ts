@@ -54,7 +54,7 @@ function makeTaskDouble(attachedBuiltinToolNames = new Set<string>()) {
 }
 
 describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => {
-	it("defers rare built-in schemas behind load_tools for standard modes and includes them once attached", async () => {
+	it("keeps subagent delegation eager and defers only rare built-in schemas behind load_tools", async () => {
 		const attached = new Set<string>()
 		const task = makeTaskDouble(attached)
 
@@ -70,6 +70,8 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		const initialNames = toolNames(initial.tools)
 		expect(initialNames).toContain("read_file")
 		expect(initialNames).toContain("attempt_completion")
+		expect(initialNames).toContain("run_subagents")
+		expect(initialNames).toContain("new_task")
 		expect(initialNames).toContain("load_tools")
 		for (const deferred of DEFERRED_BUILTIN_TOOLS) {
 			expect(initialNames).not.toContain(deferred)
@@ -93,7 +95,7 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		expect(afterNames).toContain("load_tools")
 	})
 
-	it("keeps new_task eager in orchestrator mode and respects modelInfo.includedTools and disabledTools", async () => {
+	it("keeps eager delegation tools available and respects modelInfo.includedTools and disabledTools", async () => {
 		const task = makeTaskDouble()
 		const modelInfo: ModelInfo = {
 			contextWindow: 128000,
@@ -101,7 +103,7 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 			includedTools: ["render_widget"],
 		}
 
-		const orchestrator = await buildNativeToolsArrayWithRestrictions({
+		const result = await buildNativeToolsArrayWithRestrictions({
 			task,
 			provider: makeProvider(),
 			cwd: "/workspace",
@@ -112,15 +114,16 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 			modelInfo,
 			disabledTools: ["load_tools"],
 		})
-		const names = toolNames(orchestrator.tools)
+		const names = toolNames(result.tools)
 		expect(names).toContain("new_task")
+		expect(names).toContain("run_subagents")
 		expect(names).toContain("render_widget")
 		expect(names).not.toContain("load_tools")
 		expect(names).not.toContain("schedule")
 	})
 
 	it("keeps Gemini allowedFunctionNames aligned when built-in tools are deferred and attached", async () => {
-		const attached = new Set<string>(["run_subagents"])
+		const attached = new Set<string>(["render_widget"])
 		const task = makeTaskDouble(attached)
 
 		const result = await buildNativeToolsArrayWithRestrictions({
@@ -135,10 +138,14 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		})
 		const declaredNames = toolNames(result.tools)
 		expect(declaredNames).toContain("load_tools")
+		expect(declaredNames).toContain("render_widget")
 		expect(declaredNames).toContain("run_subagents")
-		expect(declaredNames).not.toContain("render_widget")
+		expect(declaredNames).toContain("new_task")
+		expect(declaredNames).not.toContain("schedule")
 		expect(result.allowedFunctionNames).toContain("load_tools")
+		expect(result.allowedFunctionNames).toContain("render_widget")
 		expect(result.allowedFunctionNames).toContain("run_subagents")
-		expect(result.allowedFunctionNames).not.toContain("render_widget")
+		expect(result.allowedFunctionNames).toContain("new_task")
+		expect(result.allowedFunctionNames).not.toContain("schedule")
 	})
 })

@@ -181,15 +181,11 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		const explicitlyIncluded = new Set(
 			modelInfo?.includedTools?.map((toolName) => resolveToolAlias(toolName)) ?? [],
 		)
-		const effectiveMode = mode ?? defaultModeSlug
 		let deferredAny = false
 
 		const shouldDeferTool = (tool: OpenAI.Chat.ChatCompletionTool): boolean => {
 			const canonical = resolveToolAlias(getToolName(tool))
 			if (!DEFERRED_BUILTIN_TOOLS.has(canonical)) {
-				return false
-			}
-			if (effectiveMode === "orchestrator" && canonical === "new_task") {
 				return false
 			}
 			if (explicitlyIncluded.has(canonical) || attachedBuiltins.has(canonical)) {

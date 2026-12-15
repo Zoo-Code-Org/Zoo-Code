@@ -180,8 +180,21 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 		}
 
 		let completion
+		const requestOptions: OpenAI.RequestOptions = {}
+		if (metadata?.abortSignal) {
+			requestOptions.signal = metadata.abortSignal
+		}
+		if (hasUsableTimeout(metadata?.timeoutMs)) {
+			requestOptions.timeout = toSdkTimeoutMs(metadata.timeoutMs)
+		}
 		try {
-			completion = await unwrapWithRateLimitHeaders(this.name, this.client.chat.completions.create(body))
+			completion = await unwrapWithRateLimitHeaders(
+				this.name,
+				this.client.chat.completions.create(
+					body,
+					Object.keys(requestOptions).length > 0 ? requestOptions : undefined,
+				),
+			)
 		} catch (error) {
 			throw enrichCommandCodeError(error, modelId)
 		}

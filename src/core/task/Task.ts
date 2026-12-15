@@ -531,6 +531,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * user feedback and triggers a `user_feedback` say row.
 	 */
 	private pendingAutoDenyDetail?: AutoDenyDetail
+	/** Absolute paths of tool edits whose approval was resolved by auto-approval. */
+	private autoApprovedToolPaths = new Set<string>()
+	/** Timestamp of an ask approved later by live auto-approval re-evaluation. */
+	private autoApprovedPendingAskTs?: number
 	/**
 	 * Set while the current turn has blanket-denied a command ask. The queued
 	 * messages such a denial deliberately leaves in place were typed in response
@@ -2567,6 +2571,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new AskIgnoredError("superseded")
 			}
 
+			if (type === "tool") {
+				const wasAutoApproved = autoApprovalDecision === "approve" || this.autoApprovedPendingAskTs === askTs
+				if (this.autoApprovedPendingAskTs === askTs) {
+					this.autoApprovedPendingAskTs = undefined
+				}
+				this.setAutoApprovedToolPath(text, wasAutoApproved)
+			}
+
 			const result = {
 				response: this.askResponse!,
 				text: this.askResponseText,
@@ -2643,6 +2655,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		if (approval.decision === "approve") {
+			if (pending.type === "tool") {
+				this.autoApprovedPendingAskTs = pending.ts
+				this.setAutoApprovedToolPath(pending.text, true)
+			}
 			const msg = this.findMessageByTimestamp(pending.ts)
 			if (msg) {
 				msg.isAnswered = true
@@ -2767,6 +2783,40 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			clearTimeout(this.autoApprovalTimeoutRef)
 			this.autoApprovalTimeoutRef = undefined
 		}
+	}
+
+	private setAutoApprovedToolPath(text: string | undefined, approved: boolean): void {
+		if (!text) {
+			return
+		}
+		try {
+			const tool = JSON.parse(text) as { path?: unknown }
+			if (typeof tool.path === "string" && tool.path.trim()) {
+				const key = path.resolve(this.cwd, tool.path)
+				if (approved) {
+					this.autoApprovedToolPaths.add(key)
+				} else {
+					this.autoApprovedToolPaths.delete(key)
+				}
+			}
+		} catch {
+			// Non-JSON tool payloads have no file path to track.
+		}
+	}
+
+	/** Clears the auto-approval mark when a file edit ends without being saved. */
+	public discardAutoApprovedToolPath(absolutePath: string): void {
+		this.autoApprovedToolPaths.delete(path.resolve(absolutePath))
+	}
+
+	/** Returns true when the given file's latest tool edit was auto-approved, and clears the mark. */
+	public consumeAutoApprovedToolPath(absolutePath: string): boolean {
+		const key = path.resolve(absolutePath)
+		const approved = this.autoApprovedToolPaths.has(key)
+		if (approved) {
+			this.autoApprovedToolPaths.delete(key)
+		}
+		return approved
 	}
 
 	public approveAsk({ text, images }: { text?: string; images?: string[] } = {}) {
@@ -3681,6 +3731,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			let modifiedOldUserContent: Anthropic.Messages.ContentBlockParam[] // either the last message if its user message, or the user message before the last (assistant) message
 			let modifiedApiConversationHistory: ApiMessage[] // need to remove the last user message to replace with new modified user message
+			let rebuildInitialUserMessage = false
 			if (existingApiConversationHistory.length > 0) {
 				const lastMessage = existingApiConversationHistory[existingApiConversationHistory.length - 1]
 
@@ -3772,12 +3823,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error("Unexpected: Last message is not a user or assistant message")
 				}
 			} else {
-				throw new Error("Unexpected: No existing API conversation history")
+				// The first request can fail before its user turn is persisted
+				// (for example, a provider error), leaving an empty history. Resume
+				// must recover by rebuilding the original task prompt instead of
+				// rejecting and stranding the task.
+				modifiedApiConversationHistory = []
+				modifiedOldUserContent = []
+				rebuildInitialUserMessage = true
 			}
 
 			// Only user segments expand.
 			const preparationGeneration = this.cancellationGeneration
-			const expanded = responseText ? this.userInputContent(responseText, segments) : Promise.resolve([])
+			const expanded = (async () => {
+				const initialContent =
+					rebuildInitialUserMessage && this.metadata.task
+						? await this.userInputContent(this.metadata.task)
+						: []
+				const content = responseText ? await this.userInputContent(responseText, segments) : []
+				return [...initialContent, ...content]
+			})()
 			const newUserContent = expanded.then(async (content) => {
 				// A cancelled preparation must not replace history from a newer run.
 				if (this.abort || this.abandoned || this.cancellationGeneration !== preparationGeneration) {

@@ -558,7 +558,7 @@ export const webviewMessageHandler = async (
 			if (!currentCline.abort && typeof currentCline.abortTask === "function") {
 				await currentCline.abortTask()
 			}
-			await PendingChangesManager.getInstance().rejectAll(taskId)
+			await PendingChangesManager.getInstance().rejectAll(taskId, messageTs)
 			await handleDeleteMessageConfirm(messageTs, false)
 
 			if (

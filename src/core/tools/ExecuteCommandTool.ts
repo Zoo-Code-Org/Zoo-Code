@@ -1,4 +1,5 @@
 import { markToolRejected } from "../task/toolExecutionContext"
+import { createHash } from "node:crypto"
 import fs from "fs/promises"
 import { constants as fsConstants } from "fs"
 import * as path from "path"
@@ -467,6 +468,9 @@ export type ExecuteCommandOptions = {
 	toolCallId: string
 }
 
+// Store only the fingerprint of a short diagnostic, never command text or output.
+const commandFailureStreaks = new WeakMap<Task, { fingerprint?: string; count: number }>()
+
 export async function executeCommandInTerminal(
 	task: Task,
 	{
@@ -482,6 +486,10 @@ export async function executeCommandInTerminal(
 		toolCallId,
 	}: ExecuteCommandOptions,
 ): Promise<[boolean, ToolResponse]> {
+	const previous = commandFailureStreaks.get(task)
+	const current = { fingerprint: undefined as string | undefined, count: 0 }
+	// An unknown outcome (timeout, disconnect, etc.) also breaks the streak.
+	commandFailureStreaks.set(task, current)
 	// Convert milliseconds back to seconds for display purposes.
 	const commandExecutionTimeoutSeconds = commandExecutionTimeout / 1000
 	let workingDir: string
@@ -503,6 +511,7 @@ export async function executeCommandInTerminal(
 	let runInBackground = false
 	let completed = false
 	let result: string = ""
+	let shortDiagnostic: string | undefined
 	let persistedResult: PersistedCommandOutput | undefined
 	let exitDetails: ExitCodeDetails | undefined
 	let shellIntegrationError: ShellIntegrationError | undefined
@@ -633,6 +642,7 @@ export async function executeCommandInTerminal(
 			}
 
 			// Continue using compressed output for UI display
+			shortDiagnostic = output && output.length <= 8192 ? output.trim() : undefined
 			result = Terminal.compressTerminalOutput(output ?? "")
 			latestCompressedOutput = result
 			completed = true
@@ -764,6 +774,26 @@ export async function executeCommandInTerminal(
 
 	if (completed || exitDetails) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
+		let retryHint = ""
+		if (
+			completed &&
+			!runInBackground &&
+			!persistedResult?.truncated &&
+			shortDiagnostic &&
+			!exitDetails?.signalName &&
+			exitDetails?.exitCode !== undefined &&
+			exitDetails.exitCode !== 0 &&
+			commandFailureStreaks.get(task) === current
+		) {
+			current.fingerprint = createHash("sha256")
+				.update(JSON.stringify([workingDir, exitDetails.exitCode, shortDiagnostic]))
+				.digest("hex")
+			current.count = previous?.fingerprint === current.fingerprint ? previous.count + 1 : 1
+			if (current.count === 3) {
+				retryHint =
+					"\nThe last three commands returned the same exit code and output. Before another retry, use a small check to test a different cause."
+			}
+		}
 
 		// Use persisted output format when output was truncated and spilled to disk
 		if (persistedResult?.truncated) {
@@ -783,7 +813,7 @@ export async function executeCommandInTerminal(
 
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}${sandboxHint}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}${sandboxHint}${retryHint}`,
 		]
 	} else {
 		return [

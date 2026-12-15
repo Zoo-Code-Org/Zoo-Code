@@ -41,6 +41,8 @@ export interface TrackedPendingFile {
 	isNewFile: boolean
 	/** Task that produced the unreviewed edit; used to scope the task view. */
 	taskId?: string
+	/** When the file first became pending; used to scope reverts to later messages. */
+	recordedAt: number
 }
 
 export interface ComputedPendingHunk {
@@ -67,6 +69,9 @@ export interface RecordPendingChangeInput {
 	currentContent: string
 	isNewFile: boolean
 	taskId?: string
+	recordedAt?: number
+	/** When true, the edit was auto-approved and is accepted immediately instead of staying pending. */
+	autoApproved?: boolean
 }
 
 /** Computes a zero-context patch and line totals between baseline and current content. */
@@ -314,12 +319,19 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 	/** Records a saved AI edit against the original baseline before the first unreviewed edit. */
 	recordChange(input: RecordPendingChangeInput): void {
 		const key = path.resolve(input.absolutePath)
+		if (input.autoApproved) {
+			if (this.trackedFiles.delete(key)) {
+				this.notifyAll()
+			}
+			return
+		}
 		const existing = this.trackedFiles.get(key)
 		const baselineContent = existing ? existing.baselineContent : input.baselineContent
 		const isNewFile = existing ? existing.isNewFile : input.isNewFile
 		// One file has one owner: the task that wrote it last. A rejected edit from an older
 		// task must not resurface under that task once a newer one has touched the file.
 		const taskId = input.taskId ?? existing?.taskId
+		const recordedAt = existing ? existing.recordedAt : (input.recordedAt ?? Date.now())
 
 		const { hunks } = computePendingPatch(baselineContent, input.currentContent)
 		if (hunks.length === 0) {
@@ -337,6 +349,7 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 			lastKnownContent: input.currentContent,
 			isNewFile,
 			taskId,
+			recordedAt,
 		})
 		this.notifyAll()
 	}
@@ -518,9 +531,15 @@ export class PendingChangesManager implements vscode.CodeLensProvider, vscode.Di
 		this.notifyAll()
 	}
 
-	/** Rejects (reverts) every pending change, or only the ones owned by `taskId` when given. */
-	async rejectAll(taskId?: string): Promise<void> {
-		const keys = taskId === undefined ? Array.from(this.trackedFiles.keys()) : this.keysForTask(taskId)
+	/**
+	 * Rejects (reverts) every pending change, or only the ones owned by `taskId` when given.
+	 * When `afterTimestamp` is given, only files that became pending after that time are reverted.
+	 */
+	async rejectAll(taskId?: string, afterTimestamp?: number): Promise<void> {
+		let keys = taskId === undefined ? Array.from(this.trackedFiles.keys()) : this.keysForTask(taskId)
+		if (afterTimestamp !== undefined) {
+			keys = keys.filter((key) => (this.trackedFiles.get(key)?.recordedAt ?? 0) > afterTimestamp)
+		}
 		for (const key of keys) {
 			await this.rejectFile(key)
 		}

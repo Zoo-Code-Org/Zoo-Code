@@ -406,20 +406,11 @@ export interface DeferredBuiltinToolEntry {
 
 /**
  * Specialized built-in tools deferred behind `load_tools` until requested or
- * referenced in task history (except when a mode/model explicitly requires them
- * upfront, e.g. `new_task` in `orchestrator` mode or `modelInfo.includedTools`).
+ * referenced in task history (except when a model explicitly includes them
+ * via `modelInfo.includedTools`). Tools needed for common delegation paths stay
+ * eager to avoid an extra model turn.
  */
 export const DEFERRED_BUILTIN_TOOL_CATALOG: readonly DeferredBuiltinToolEntry[] = [
-	{
-		name: "run_subagents",
-		summary: "Run parallel isolated subagents for independent multi-track research or worktree edits.",
-		keywords: ["subagent", "subagents", "parallel", "delegate", "worker", "worktree", "review"],
-	},
-	{
-		name: "new_task",
-		summary: "Create a child task in a specialized mode.",
-		keywords: ["new_task", "subtask", "delegate", "handoff", "mode"],
-	},
 	{
 		name: "render_widget",
 		summary: "Render an interactive inline HTML/CSS/SVG chart, diagram, or UI widget in chat.",

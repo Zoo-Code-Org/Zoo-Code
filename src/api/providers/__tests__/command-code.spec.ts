@@ -93,6 +93,27 @@ describe("CommandCodeHandler", () => {
 		expect(mockFetch).not.toHaveBeenCalled()
 	})
 
+	it("forwards the abort signal and bounded timeout to streaming agent requests", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "deepseek/deepseek-v4.1-flash",
+		})
+		attachClientMock(handler)
+		const controller = new AbortController()
+
+		await drainStream(
+			handler.createMessage("sys", [{ role: "user", content: "hi" }] as Anthropic.Messages.MessageParam[], {
+				taskId: "t-stream",
+				abortSignal: controller.signal,
+				timeoutMs: 2500.2,
+			}),
+		)
+
+		const [body, requestOptions] = mockCreate.mock.calls[0]
+		expect(body.stream).toBe(true)
+		expect(requestOptions).toEqual({ signal: controller.signal, timeout: 2501 })
+	})
+
 	it("trims the API key and emits valid strict OpenAI tool schemas without null in enums", async () => {
 		const handler = new CommandCodeHandler({
 			commandCodeApiKey: "  cmd_test_key \n",

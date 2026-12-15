@@ -223,6 +223,63 @@ describe("PendingChangesManager", () => {
 			expect(manager.getSummaries()).toHaveLength(0)
 		})
 
+		it("does not keep an auto-approved edit pending and clears a prior pending entry for the file", () => {
+			const filePath = path.join(tempDir, "auto.ts")
+			const manager = PendingChangesManager.getInstance()
+			manager.recordChange({
+				absolutePath: filePath,
+				relPath: "auto.ts",
+				baselineContent: "const a = 1\\n",
+				currentContent: "const a = 2\\n",
+				isNewFile: false,
+				taskId: "task-a",
+			})
+			expect(manager.getSummaries("task-a")).toHaveLength(1)
+
+			manager.recordChange({
+				absolutePath: filePath,
+				relPath: "auto.ts",
+				baselineContent: "const a = 2\\n",
+				currentContent: "const a = 3\\n",
+				isNewFile: false,
+				taskId: "task-a",
+				autoApproved: true,
+			})
+			expect(manager.getSummaries("task-a")).toHaveLength(0)
+		})
+
+		it("rejectAll with a timestamp reverts only edits recorded after it", async () => {
+			const earlyPath = path.join(tempDir, "early.ts")
+			const latePath = path.join(tempDir, "late.ts")
+			await fs.writeFile(earlyPath, "const early = 2\\n", "utf8")
+			await fs.writeFile(latePath, "const late = 2\\n", "utf8")
+			const manager = PendingChangesManager.getInstance()
+			manager.recordChange({
+				absolutePath: earlyPath,
+				relPath: "early.ts",
+				baselineContent: "const early = 1\\n",
+				currentContent: "const early = 2\\n",
+				isNewFile: false,
+				taskId: "task-a",
+				recordedAt: 1000,
+			})
+			manager.recordChange({
+				absolutePath: latePath,
+				relPath: "late.ts",
+				baselineContent: "const late = 1\\n",
+				currentContent: "const late = 2\\n",
+				isNewFile: false,
+				taskId: "task-a",
+				recordedAt: 2000,
+			})
+
+			await manager.rejectAll("task-a", 1500)
+
+			expect(await fs.readFile(earlyPath, "utf8")).toBe("const early = 2\\n")
+			expect(await fs.readFile(latePath, "utf8")).toBe("const late = 1\\n")
+			expect(manager.getSummaries("task-a").map((item) => item.path)).toEqual(["early.ts"])
+		})
+
 		it("reassigns ownership to the task that writes last", () => {
 			const manager = PendingChangesManager.getInstance()
 			const shared = path.join(tempDir, "shared.ts")

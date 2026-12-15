@@ -432,6 +432,7 @@ export class DiffViewProvider {
 		// Just in case the new content has a mix of varying EOL characters.
 		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
 
+		const task = this.taskRef.deref()
 		PendingChangesManager.getInstance().recordChange({
 			absolutePath,
 			relPath: this.relPath,
@@ -440,7 +441,8 @@ export class DiffViewProvider {
 			isNewFile: this.editType === "create",
 			// The task view groups pending files by task; a disposed task still leaves edits on disk,
 			// so the id is read here rather than looked up when the webview asks.
-			taskId: this.taskRef.deref()?.taskId,
+			taskId: task?.taskId,
+			autoApproved: task?.consumeAutoApprovedToolPath?.(absolutePath),
 		})
 
 		if (normalizedEditedContent !== normalizedNewContent) {
@@ -1123,6 +1125,9 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		await this.closeAllDiffViews()
+		if (this.relPath) {
+			this.taskRef.deref()?.discardAutoApprovedToolPath?.(path.resolve(this.cwd, this.relPath))
+		}
 		this.editType = undefined
 		this.isEditing = false
 		this.originalContent = undefined
@@ -1232,13 +1237,15 @@ export class DiffViewProvider {
 		this.newContent = content
 
 		if (this.editType !== undefined) {
+			const task = this.taskRef.deref()
 			PendingChangesManager.getInstance().recordChange({
 				absolutePath,
 				relPath,
 				baselineContent: this.originalContent ?? "",
 				currentContent: content,
 				isNewFile: this.editType === "create",
-				taskId: this.taskRef.deref()?.taskId,
+				taskId: task?.taskId,
+				autoApproved: task?.consumeAutoApprovedToolPath?.(absolutePath),
 			})
 		}
 
