@@ -222,7 +222,9 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		const { id: modelId, info } = await this.fetchModel()
+		// One-shot completions do not need a fresh model catalog; avoid a live
+		// /models fetch (and the models.dev catalog call) on every click.
+		const { id: modelId, info } = this.getModel()
 
 		// One-shot completions (prompt enhancement, task titles) should not spend
 		// hidden reasoning tokens like an agent turn; ask for the lowest supported level.

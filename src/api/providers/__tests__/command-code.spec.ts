@@ -90,6 +90,7 @@ describe("CommandCodeHandler", () => {
 		expect(body.reasoning_effort).toBe("low")
 		expect(body.stream).toBe(false)
 		expect(requestOptions).toEqual({ timeout: 1500 })
+		expect(mockFetch).not.toHaveBeenCalled()
 	})
 
 	it("trims the API key and emits valid strict OpenAI tool schemas without null in enums", async () => {
