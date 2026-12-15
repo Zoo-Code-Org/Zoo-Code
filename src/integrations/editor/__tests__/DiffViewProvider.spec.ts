@@ -769,6 +769,44 @@ describe("DiffViewProvider", () => {
 		})
 	})
 
+	describe("CLI previews", () => {
+		beforeEach(() => vi.stubEnv("ROO_CLI_RUNTIME", "1"))
+		afterEach(() => vi.unstubAllEnvs())
+
+		it.each(["create", "modify"] as const)("only persists a %s preview when saved", async (editType) => {
+			const fs = await import("fs/promises")
+			const { createDirectoriesForFile } = await import("../../../utils/fs")
+			diffViewProvider.editType = editType
+
+			await diffViewProvider.open("nested/file.txt")
+			await diffViewProvider.update("Draft", false)
+			await diffViewProvider.update("Proposed", true)
+			expect(createDirectoriesForFile).not.toHaveBeenCalled()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(vscode.workspace.applyEdit).not.toHaveBeenCalled()
+
+			await diffViewProvider.revertChanges()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			diffViewProvider.editType = editType
+			await diffViewProvider.open("nested/file.txt")
+			await diffViewProvider.update("Approved", true)
+			const result = await diffViewProvider.saveChanges(false)
+			expect(createDirectoriesForFile).toHaveBeenCalledWith(`${mockCwd}/nested/file.txt`)
+			expect(fs.writeFile).toHaveBeenCalledExactlyOnceWith(`${mockCwd}/nested/file.txt`, "Approved", "utf-8")
+			expect(result.finalContent).toBe("Approved")
+		})
+
+		it("leaves no active proposal when opening a file fails", async () => {
+			const fs = await import("fs/promises")
+			vi.mocked(fs.readFile).mockRejectedValueOnce(new Error("Cannot read file"))
+			diffViewProvider.editType = "modify"
+			await expect(diffViewProvider.open("unavailable.txt")).rejects.toThrow("Cannot read file")
+			expect(diffViewProvider.isEditing).toBe(false)
+			await expect(diffViewProvider.update("Proposed", true)).rejects.toThrow("No active CLI preview")
+			expect(fs.writeFile).not.toHaveBeenCalled()
+		})
+	})
+
 	describe("saveDirectly method", () => {
 		beforeEach(() => {
 			// Mock vscode functions

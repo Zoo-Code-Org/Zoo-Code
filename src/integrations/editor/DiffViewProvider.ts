@@ -40,6 +40,7 @@ export class DiffViewProvider {
 	private documentWasPinned = false
 	private relPath?: string
 	private newContent?: string
+	private cliPreview?: { relPath: string; finalContent?: string }
 	private activeDiffEditor?: vscode.TextEditor
 	private fadedOverlayController?: DecorationController
 	private activeLineController?: DecorationController
@@ -91,9 +92,21 @@ export class DiffViewProvider {
 	}
 
 	async open(relPath: string): Promise<void> {
-		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
+
+		if (process.env.ROO_CLI_RUNTIME === "1") {
+			this.cliPreview = undefined
+			this.isEditing = false
+			this.originalContent = undefined
+			this.originalContent = fileExists ? await fs.readFile(absolutePath, "utf-8") : ""
+			this.relPath = relPath
+			this.cliPreview = { relPath }
+			this.isEditing = true
+			return
+		}
+
+		this.relPath = relPath
 		this.isEditing = true
 
 		// Capture the current scroll position before we close the tab so we can
@@ -247,6 +260,14 @@ export class DiffViewProvider {
 	}
 
 	async update(accumulatedContent: string, isFinal: boolean) {
+		if (process.env.ROO_CLI_RUNTIME === "1") {
+			if (!this.cliPreview) {
+				throw new Error("No active CLI preview")
+			}
+			this.cliPreview.finalContent = isFinal ? this.getFinalPreviewContent(accumulatedContent) : undefined
+			return
+		}
+
 		if (!this.relPath || !this.activeLineController || !this.fadedOverlayController) {
 			throw new Error("Required values not set")
 		}
@@ -299,20 +320,13 @@ export class DiffViewProvider {
 				await vscode.workspace.applyEdit(edit)
 			}
 
-			// Preserve empty last line if original content had one.
-			const hasEmptyLastLine = this.originalContent?.endsWith("\n")
-
-			if (hasEmptyLastLine && !accumulatedContent.endsWith("\n")) {
-				accumulatedContent += "\n"
-			}
-
 			// Apply the final content.
 			const finalEdit = new vscode.WorkspaceEdit()
 
 			finalEdit.replace(
 				document.uri,
 				new vscode.Range(0, 0, document.lineCount, 0),
-				this.stripAllBOMs(accumulatedContent),
+				this.getFinalPreviewContent(accumulatedContent),
 			)
 
 			await vscode.workspace.applyEdit(finalEdit)
@@ -323,6 +337,14 @@ export class DiffViewProvider {
 		}
 	}
 
+	private getFinalPreviewContent(content: string): string {
+		// Preserve the trailing newline when the original file had one.
+		if (this.originalContent?.endsWith("\n") && !content.endsWith("\n")) {
+			content += "\n"
+		}
+		return this.stripAllBOMs(content)
+	}
+
 	async saveChanges(
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
@@ -331,6 +353,15 @@ export class DiffViewProvider {
 		userEdits: string | undefined
 		finalContent: string | undefined
 	}> {
+		if (process.env.ROO_CLI_RUNTIME === "1") {
+			if (this.cliPreview?.finalContent === undefined) {
+				throw new Error("No final CLI preview to save")
+			}
+			const { relPath, finalContent } = this.cliPreview
+			this.cliPreview.finalContent = undefined
+			return this.saveDirectly(relPath, finalContent, false, diagnosticsEnabled, writeDelayMs)
+		}
+
 		if (!this.relPath || !this.newContent || !this.activeDiffEditor) {
 			return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
 		}
@@ -514,6 +545,11 @@ export class DiffViewProvider {
 	}
 
 	async revertChanges(): Promise<void> {
+		if (process.env.ROO_CLI_RUNTIME === "1") {
+			await this.reset()
+			return
+		}
+
 		if (!this.relPath || !this.activeDiffEditor) {
 			return
 		}
@@ -1101,6 +1137,7 @@ export class DiffViewProvider {
 	}
 
 	async reset(): Promise<void> {
+		this.cliPreview = undefined
 		// Dispose touch listeners and cancel any pending deferred scroll BEFORE any
 		// async editor manipulation. closeAllDiffViews() awaits tab-close operations,
 		// so leaving listeners/timers live across that await could let a stale handler
