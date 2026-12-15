@@ -1,9 +1,10 @@
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
-import { getCommand, getCommandNames } from "../../services/command/commands"
+import { getCommand, getCommandNames, isCommandName } from "../../services/command/commands"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
+import { isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getModeBySlug } from "../../shared/modes"
 import {
 	buildSkillApprovalMessage,
@@ -51,8 +52,47 @@ export class RunSlashCommandTool extends BaseTool<"run_slash_command"> {
 
 			task.consecutiveMistakeCount = 0
 
-			// Get the command from the commands service
-			const command = await getCommand(task.cwd, commandName)
+			if (!isCommandName(commandName)) {
+				task.recordToolError("run_slash_command")
+				task.didToolFailInCurrentTurn = true
+				pushToolResult(formatResponse.toolError("Expected a slash command name without a file path."))
+				return
+			}
+
+			let denied = false
+			const canRead = async (filePath: string) => {
+				if (task.rooIgnoreController?.validateAccess(filePath) !== false) {
+					return true
+				}
+				denied = true
+				task.recordToolError("run_slash_command")
+				task.didToolFailInCurrentTurn = true
+				await task.say("rooignore_error", filePath)
+				pushToolResult(formatResponse.toolError(formatResponse.rooIgnoreError(filePath)))
+				return false
+			}
+
+			const command = await getCommand(task.cwd, commandName, async ({ filePath, source }) => {
+				if (!(await canRead(filePath))) {
+					return false
+				}
+				const isOutsideWorkspace = await isRealPathOutsideWorkspace(filePath)
+				denied = !(await askApproval(
+					"tool",
+					JSON.stringify({
+						tool: "runSlashCommand",
+						command: commandName,
+						args,
+						source,
+						path: filePath,
+						isOutsideWorkspace,
+					}),
+				))
+				return !denied && (await canRead(filePath))
+			})
+			if (denied) {
+				return
+			}
 
 			if (!command) {
 				const currentMode = await task.getTaskMode()
@@ -83,19 +123,18 @@ export class RunSlashCommandTool extends BaseTool<"run_slash_command"> {
 				return
 			}
 
-			const toolMessage = JSON.stringify({
-				tool: "runSlashCommand",
-				command: commandName,
-				args: args,
-				source: command.source,
-				description: command.description,
-				mode: command.mode,
-			})
-
-			const didApprove = await askApproval("tool", toolMessage)
-
-			if (!didApprove) {
-				return
+			if (command.source === "built-in") {
+				const toolMessage = JSON.stringify({
+					tool: "runSlashCommand",
+					command: commandName,
+					args,
+					source: command.source,
+					description: command.description,
+					mode: command.mode,
+				})
+				if (!(await askApproval("tool", toolMessage))) {
+					return
+				}
 			}
 
 			// Switch mode if specified in the command frontmatter

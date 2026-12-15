@@ -3,7 +3,7 @@ import * as path from "path"
 import { Dirent } from "fs"
 import { parseFrontmatter } from "../../utils/safeFrontmatter"
 import { getGlobalRooDirectory, getProjectRooDirectoryForCwd } from "../roo-config"
-import { getBuiltInCommands, getBuiltInCommand } from "./built-in-commands"
+import { getBuiltInCommands, getBuiltInCommand, getBuiltInCommandNames } from "./built-in-commands"
 
 /**
  * Maximum depth for resolving symlinks to prevent cyclic symlink loops
@@ -97,30 +97,6 @@ async function resolveCommandDirectoryEntry(
 }
 
 /**
- * Try to resolve a symlinked command file
- */
-async function tryResolveSymlinkedCommand(filePath: string): Promise<string | undefined> {
-	try {
-		const lstat = await fs.lstat(filePath)
-		if (lstat.isSymbolicLink()) {
-			// Get the symlink target
-			const linkTarget = await fs.readlink(filePath)
-			// Resolve the target path (relative to the symlink location)
-			const resolvedTarget = path.resolve(path.dirname(filePath), linkTarget)
-
-			// Check if the target is a file
-			const stats = await fs.stat(resolvedTarget)
-			if (stats.isFile()) {
-				return resolvedTarget
-			}
-		}
-	} catch {
-		// Not a symlink or invalid symlink
-	}
-	return undefined
-}
-
-/**
  * Get all available commands from built-in, global, and project directories
  * Priority order: project > global > built-in (later sources override earlier ones)
  */
@@ -147,111 +123,126 @@ export async function getCommands(cwd: string): Promise<Command[]> {
 /**
  * Get a specific command by name (optimized to avoid scanning all commands)
  * Priority order: project > global > built-in
+ * Denial by authorizeFile stops lookup before reading content or trying another source.
  */
-export async function getCommand(cwd: string, name: string): Promise<Command | undefined> {
-	// Try to find the command directly without scanning all commands
-	const projectDir = path.join(getProjectRooDirectoryForCwd(cwd), "commands")
-	const globalDir = path.join(getGlobalRooDirectory(), "commands")
-
-	// Check project directory first (highest priority)
-	const projectCommand = await tryLoadCommand(projectDir, name, "project")
-	if (projectCommand) {
-		return projectCommand
+export async function getCommand(
+	cwd: string,
+	name: string,
+	authorizeFile?: (target: Pick<Command, "filePath" | "source">) => Promise<boolean>,
+): Promise<Command | undefined> {
+	if (!isCommandName(name)) {
+		return undefined
 	}
 
-	// Check global directory if not found in project
-	const globalCommand = await tryLoadCommand(globalDir, name, "global")
-	if (globalCommand) {
-		return globalCommand
+	const directories = [
+		{ source: "project", directory: getProjectRooDirectoryForCwd(cwd) },
+		{ source: "global", directory: getGlobalRooDirectory() },
+	] as const
+
+	for (const { source, directory } of directories) {
+		const candidate = path.join(directory, "commands", `${name}.md`)
+		const filePath = await resolveCommandFile(candidate)
+		if (!filePath) {
+			continue
+		}
+
+		if (authorizeFile) {
+			if (!(await authorizeFile({ filePath, source }))) {
+				return undefined
+			}
+			// The command may have been redirected while the approval was pending.
+			if ((await resolveCommandFile(candidate)) !== filePath) {
+				throw new Error("The slash command file changed during approval.")
+			}
+		}
+
+		const command = await loadCommandFile(filePath, name, source)
+		if (command) {
+			return command
+		}
 	}
 
-	// Check built-in commands if not found in project or global (lowest priority)
-	return await getBuiltInCommand(name)
+	return getBuiltInCommand(name)
 }
 
-/**
- * Try to load a specific command from a directory (supports symlinks)
- */
-async function tryLoadCommand(
-	dirPath: string,
+// Accept one filename stem. Check both separator styles and disallow Windows stream syntax.
+export function isCommandName(name: string): boolean {
+	return (
+		typeof name === "string" &&
+		!!name &&
+		name !== "." &&
+		name !== ".." &&
+		!name.includes("/") &&
+		!name.includes("\\") &&
+		!name.includes(":") &&
+		!name.includes("\0")
+	)
+}
+
+async function resolveCommandFile(candidate: string): Promise<string | undefined> {
+	try {
+		const filePath = await fs.realpath(candidate)
+		return (await fs.stat(filePath)).isFile() ? filePath : undefined
+	} catch {
+		return undefined
+	}
+}
+
+async function loadCommandFile(
+	filePath: string,
 	name: string,
 	source: "global" | "project",
 ): Promise<Command | undefined> {
 	try {
-		const stats = await fs.stat(dirPath)
-		if (!stats.isDirectory()) {
-			return undefined
-		}
-
-		// Try to find the command file directly
-		const commandFileName = `${name}.md`
-		const filePath = path.join(dirPath, commandFileName)
-
-		// Check if this is a regular file first
-		let resolvedPath = filePath
-		let content: string | undefined
-
-		try {
-			content = await fs.readFile(filePath, "utf-8")
-		} catch {
-			// File doesn't exist or can't be read - try resolving as symlink
-			const symlinkedPath = await tryResolveSymlinkedCommand(filePath)
-			if (symlinkedPath) {
-				try {
-					content = await fs.readFile(symlinkedPath, "utf-8")
-					resolvedPath = symlinkedPath
-				} catch {
-					// Symlink target can't be read
-					return undefined
-				}
-			} else {
-				return undefined
-			}
-		}
+		const content = await fs.readFile(filePath, "utf-8")
 
 		if (!content) {
 			return undefined
 		}
 
-		let parsed
-		let description: string | undefined
-		let argumentHint: string | undefined
-		let mode: string | undefined
-		let commandContent: string
-
-		try {
-			// Try to parse frontmatter with gray-matter
-			parsed = parseFrontmatter(content)
-			description =
-				typeof parsed.data.description === "string" && parsed.data.description.trim()
-					? parsed.data.description.trim()
-					: undefined
-			argumentHint =
-				typeof parsed.data["argument-hint"] === "string" && parsed.data["argument-hint"].trim()
-					? parsed.data["argument-hint"].trim()
-					: undefined
-			mode = typeof parsed.data.mode === "string" && parsed.data.mode.trim() ? parsed.data.mode.trim() : undefined
-			commandContent = parsed.content.trim()
-		} catch {
-			// If frontmatter parsing fails, treat the entire content as command content
-			description = undefined
-			argumentHint = undefined
-			mode = undefined
-			commandContent = content.trim()
-		}
-
-		return {
-			name,
-			content: commandContent,
-			source,
-			filePath: resolvedPath,
-			description,
-			argumentHint,
-			mode,
-		}
+		return parseCommandFile(content, filePath, name, source)
 	} catch {
 		// Directory doesn't exist or can't be read
 		return undefined
+	}
+}
+
+function parseCommandFile(content: string, filePath: string, name: string, source: "global" | "project"): Command {
+	let parsed
+	let description: string | undefined
+	let argumentHint: string | undefined
+	let mode: string | undefined
+	let commandContent: string
+
+	try {
+		// Try to parse frontmatter with gray-matter
+		parsed = parseFrontmatter(content)
+		description =
+			typeof parsed.data.description === "string" && parsed.data.description.trim()
+				? parsed.data.description.trim()
+				: undefined
+		argumentHint =
+			typeof parsed.data["argument-hint"] === "string" && parsed.data["argument-hint"].trim()
+				? parsed.data["argument-hint"].trim()
+				: undefined
+		mode = typeof parsed.data.mode === "string" && parsed.data.mode.trim() ? parsed.data.mode.trim() : undefined
+		commandContent = parsed.content.trim()
+	} catch {
+		// If frontmatter parsing fails, treat the entire content as command content
+		description = undefined
+		argumentHint = undefined
+		mode = undefined
+		commandContent = content.trim()
+	}
+
+	return {
+		name,
+		content: commandContent,
+		source,
+		filePath,
+		description,
+		argumentHint,
+		mode,
 	}
 }
 
@@ -259,8 +250,27 @@ async function tryLoadCommand(
  * Get command names for autocomplete
  */
 export async function getCommandNames(cwd: string): Promise<string[]> {
-	const commands = await getCommands(cwd)
-	return commands.map((cmd) => cmd.name)
+	const names = new Set(await getBuiltInCommandNames())
+	for (const config of [getGlobalRooDirectory(), getProjectRooDirectoryForCwd(cwd)]) {
+		for (const { originalPath } of await discoverCommandFiles(path.join(config, "commands"))) {
+			const name = getCommandNameFromFile(path.basename(originalPath))
+			if (isCommandName(name)) {
+				names.add(name)
+			}
+		}
+	}
+	return [...names]
+}
+
+async function discoverCommandFiles(dirPath: string): Promise<CommandFileInfo[]> {
+	try {
+		const entries = await fs.readdir(dirPath, { withFileTypes: true })
+		const fileInfo: CommandFileInfo[] = []
+		await Promise.all(entries.map((entry) => resolveCommandDirectoryEntry(entry, dirPath, fileInfo, 0)))
+		return fileInfo
+	} catch {
+		return []
+	}
 }
 
 /**
@@ -271,81 +281,23 @@ async function scanCommandDirectory(
 	source: "global" | "project",
 	commands: Map<string, Command>,
 ): Promise<void> {
-	try {
-		const stats = await fs.stat(dirPath)
-		if (!stats.isDirectory()) {
-			return
-		}
+	const fileInfo = await discoverCommandFiles(dirPath)
 
-		const entries = await fs.readdir(dirPath, { withFileTypes: true })
+	// Process each collected file
+	for (const { originalPath, resolvedPath } of fileInfo) {
+		// Command name comes from the original path (symlink name if symlinked)
+		const commandName = getCommandNameFromFile(path.basename(originalPath))
 
-		// Collect all command files, including those from symlinks
-		const fileInfo: CommandFileInfo[] = []
-		const initialPromises: Promise<void>[] = []
+		try {
+			const content = await fs.readFile(resolvedPath, "utf-8")
 
-		for (const entry of entries) {
-			initialPromises.push(resolveCommandDirectoryEntry(entry, dirPath, fileInfo, 0))
-		}
-
-		// Wait for all files to be resolved
-		await Promise.all(initialPromises)
-
-		// Process each collected file
-		for (const { originalPath, resolvedPath } of fileInfo) {
-			// Command name comes from the original path (symlink name if symlinked)
-			const commandName = getCommandNameFromFile(path.basename(originalPath))
-
-			try {
-				const content = await fs.readFile(resolvedPath, "utf-8")
-
-				let parsed
-				let description: string | undefined
-				let argumentHint: string | undefined
-				let mode: string | undefined
-				let commandContent: string
-
-				try {
-					// Try to parse frontmatter with gray-matter
-					parsed = parseFrontmatter(content)
-					description =
-						typeof parsed.data.description === "string" && parsed.data.description.trim()
-							? parsed.data.description.trim()
-							: undefined
-					argumentHint =
-						typeof parsed.data["argument-hint"] === "string" && parsed.data["argument-hint"].trim()
-							? parsed.data["argument-hint"].trim()
-							: undefined
-					mode =
-						typeof parsed.data.mode === "string" && parsed.data.mode.trim()
-							? parsed.data.mode.trim()
-							: undefined
-					commandContent = parsed.content.trim()
-				} catch {
-					// If frontmatter parsing fails, treat the entire content as command content
-					description = undefined
-					argumentHint = undefined
-					mode = undefined
-					commandContent = content.trim()
-				}
-
-				// Project commands override global ones
-				if (source === "project" || !commands.has(commandName)) {
-					commands.set(commandName, {
-						name: commandName,
-						content: commandContent,
-						source,
-						filePath: resolvedPath,
-						description,
-						argumentHint,
-						mode,
-					})
-				}
-			} catch (error) {
-				console.warn(`Failed to read command file ${resolvedPath}:`, error)
+			// Project commands override global ones
+			if (source === "project" || !commands.has(commandName)) {
+				commands.set(commandName, parseCommandFile(content, resolvedPath, commandName, source))
 			}
+		} catch (error) {
+			console.warn(`Failed to read command file ${resolvedPath}:`, error)
 		}
-	} catch {
-		// Directory doesn't exist or can't be read - this is fine
 	}
 }
 
