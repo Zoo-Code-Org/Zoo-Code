@@ -99,10 +99,31 @@ export class WorktreeIncludeService {
 	}
 
 	/**
-	 * Create a .worktreeinclude file with the specified content
+	 * Create or replace a regular .worktreeinclude file with the specified content
 	 */
 	async createWorktreeInclude(dir: string, content: string): Promise<void> {
-		await fs.writeFile(path.join(dir, ".worktreeinclude"), content, "utf-8")
+		const includePath = path.join(dir, ".worktreeinclude")
+		const existing = await fs.lstat(includePath).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error
+			return undefined
+		})
+		if (existing && !existing.isFile()) {
+			throw new Error(".worktreeinclude already exists and is not a regular file")
+		}
+
+		// Rename replaces the directory entry without following a link added after lstat.
+		const tempDir = await fs.mkdtemp(path.join(dir, ".worktreeinclude-"))
+		try {
+			const tempPath = path.join(tempDir, "include")
+			await fs.writeFile(tempPath, content, {
+				encoding: "utf-8",
+				flag: "wx",
+				mode: existing ? existing.mode & 0o777 : undefined,
+			})
+			await fs.rename(tempPath, includePath)
+		} finally {
+			await fs.rm(tempDir, { recursive: true, force: true })
+		}
 	}
 
 	/**

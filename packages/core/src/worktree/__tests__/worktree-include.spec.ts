@@ -105,6 +105,17 @@ describe("WorktreeIncludeService", () => {
 			const fileContent = await fs.readFile(path.join(tempDir, ".worktreeinclude"), "utf-8")
 			expect(fileContent).toBe(newContent)
 		})
+
+		// Creating file symlinks can require extra privileges on Windows.
+		it.skipIf(process.platform === "win32")("should reject a dangling .worktreeinclude symlink", async () => {
+			const includePath = path.join(tempDir, ".worktreeinclude")
+			const target = path.join(tempDir, "missing")
+			await fs.symlink(target, includePath, "file")
+
+			await expect(service.createWorktreeInclude(tempDir, "node_modules")).rejects.toThrow("not a regular file")
+			expect(await fs.readlink(includePath)).toBe(target)
+			await expect(fs.lstat(target)).rejects.toMatchObject({ code: "ENOENT" })
+		})
 	})
 
 	describe("copyWorktreeIncludeFiles", () => {
