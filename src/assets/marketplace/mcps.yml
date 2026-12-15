@@ -1055,7 +1055,7 @@ items:
     - id: opendata-best
       name: OpenData Shop
       description:
-          Live public web data for AI agents. Get product, property, job, hotel and local business listings from 114
+          Live public web data for AI agents. Get product, property, job, hotel and local business listings from 240+
           public websites as structured rows. The catalog tools are free. Data jobs cost a fixed price per delivered row
           from a prepaid wallet.
       author: OpenData Shop
@@ -1079,7 +1079,7 @@ items:
                 }
           - name: Remote Server (API Key)
             prerequisites:
-                - OpenData Shop API key (https://shop.opendata.best/pages/ai)
+                - OpenData Shop API key (https://shop.opendata.best/pages/account/ai)
             content: |
                 {
                   "type": "streamable-http",
