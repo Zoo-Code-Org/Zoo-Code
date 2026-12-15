@@ -1,4 +1,6 @@
-import { getModelId, type ProviderSettings, type OrganizationAllowList } from "@roo-code/types"
+import { getModelId, providerIdentifiers, type ProviderSettings, type OrganizationAllowList } from "@roo-code/types"
+
+export const BEDROCK_CUSTOM_ARN_MODEL_ID = "custom-arn"
 
 export class ProfileValidator {
 	public static isProfileAllowed(profile: ProviderSettings, allowList: OrganizationAllowList): boolean {
@@ -14,7 +16,11 @@ export class ProfileValidator {
 			return false
 		}
 
-		const modelId = getModelId(profile)
+		// Bedrock sends the custom ARN in place of the selected registry model.
+		const modelId =
+			profile.apiProvider === providerIdentifiers.bedrock && profile.awsCustomArn?.trim()
+				? BEDROCK_CUSTOM_ARN_MODEL_ID
+				: getModelId(profile)
 
 		if (!modelId) {
 			return allowList.providers[profile.apiProvider]?.allowAll === true

@@ -12,6 +12,22 @@ import { ProfileValidator } from "../ProfileValidator"
 describe("ProfileValidator", () => {
 	describe("isProfileAllowed", () => {
 		it.each([
+			["registry-model", false],
+			["custom-arn", true],
+		])("checks a Bedrock custom route against the %s policy entry", (model, allowed) => {
+			expect(
+				ProfileValidator.isProfileAllowed(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "registry-model",
+						awsCustomArn: "custom-route",
+					},
+					{ allowAll: false, providers: { bedrock: { allowAll: false, models: [model] } } },
+				),
+			).toBe(allowed)
+		})
+
+		it.each([
 			["openai", { openAiModelId: "model" }],
 			["anthropic", { apiModelId: "model" }],
 			["openaiNative", { apiModelId: "model" }],
