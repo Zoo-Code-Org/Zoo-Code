@@ -49,7 +49,7 @@ vi.mock("vscode", () => ({
 // Mock filesystem operations
 vi.mock("fs", () => ({
 	promises: {
-		access: vi.fn().mockRejectedValue(new Error("Not found")),
+		lstat: vi.fn().mockRejectedValue(new Error("Not found")),
 		readFile: vi.fn().mockResolvedValue(""),
 		readdir: vi.fn().mockResolvedValue([]),
 		stat: vi.fn().mockResolvedValue({ isDirectory: () => true }),
@@ -92,8 +92,8 @@ const createMockRipgrepProcess = (chunks: string[] = [], exitCode = 0) => ({
 })
 
 function resetFsPromiseMocks() {
-	vi.mocked(fs.promises.access).mockReset()
-	vi.mocked(fs.promises.access).mockRejectedValue(new Error("Not found"))
+	vi.mocked(fs.promises.lstat).mockReset()
+	vi.mocked(fs.promises.lstat).mockRejectedValue(new Error("Not found"))
 	vi.mocked(fs.promises.readFile).mockReset()
 	vi.mocked(fs.promises.readFile).mockResolvedValue("")
 	vi.mocked(fs.promises.readdir).mockReset()
@@ -110,47 +110,18 @@ describe("list-files symlink support", () => {
 		resetFsPromiseMocks()
 	})
 
-	it("should include --follow flag in ripgrep arguments", async () => {
+	it.each([false, true])("blocks ripgrep link traversal with recursive=%s", async (recursive) => {
 		const mockSpawn = vi.mocked(childProcess.spawn)
 		mockSpawn.mockReturnValue(createMockRipgrepProcess(["test-file.txt\n"]) as any)
 
-		// Use a test directory path
 		const testDir = "/test/dir"
+		await listFiles(testDir, recursive, 100)
 
-		// Call listFiles to trigger ripgrep execution
-		await listFiles(testDir, false, 100)
-
-		// Verify that spawn was called with --follow flag (the critical fix)
 		const [rgPath, args, options] = mockSpawn.mock.calls[0]
 		expect(rgPath).toBe("/mock/path/to/rg")
-		expect(args).toContain("--files")
-		expect(args).toContain("--hidden")
-		expect(args).toContain("--follow") // This is the critical assertion - the fix should add this flag
-
-		const lastArg = args[args.length - 1]
-		expect(lastArg).toBe(".")
-		expect(options).toMatchObject({ cwd: path.resolve(testDir) })
-	})
-
-	it("should include --follow flag for recursive listings too", async () => {
-		const mockSpawn = vi.mocked(childProcess.spawn)
-		mockSpawn.mockReturnValue(createMockRipgrepProcess(["test-file.txt\n"]) as any)
-
-		// Use a test directory path
-		const testDir = "/test/dir"
-
-		// Call listFiles with recursive=true
-		await listFiles(testDir, true, 100)
-
-		// Verify that spawn was called with --follow flag (the critical fix)
-		const [rgPath, args, options] = mockSpawn.mock.calls[0]
-		expect(rgPath).toBe("/mock/path/to/rg")
-		expect(args).toContain("--files")
-		expect(args).toContain("--hidden")
-		expect(args).toContain("--follow") // This should be present in recursive mode too
-
-		const lastArg = args[args.length - 1]
-		expect(lastArg).toBe(".")
+		expect(args).toEqual(expect.arrayContaining(["--files", "--hidden", "--no-config", "--no-follow"]))
+		expect(args).not.toContain("--follow")
+		expect(args.at(-1)).toBe(".")
 		expect(options).toMatchObject({ cwd: path.resolve(testDir) })
 	})
 
@@ -200,8 +171,8 @@ describe("list-files symlink support", () => {
 			].join("\n") + "\n"
 		mockSpawn.mockReturnValue(createMockRipgrepProcess([paths]) as any)
 
-		// Mock fs.promises.access to simulate .gitignore doesn't exist
-		vi.mocked(fs.promises.access).mockRejectedValue(new Error("File not found"))
+		// Mock fs.promises.lstat to simulate .gitignore doesn't exist
+		vi.mocked(fs.promises.lstat).mockRejectedValue(new Error("File not found"))
 
 		// Call listFiles with recursive=true and a small limit
 		const [results, limitReached] = await listFiles("/test/dir", true, 10)
