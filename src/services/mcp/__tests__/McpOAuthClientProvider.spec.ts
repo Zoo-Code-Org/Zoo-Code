@@ -2412,6 +2412,29 @@ describe("McpOAuthClientProvider", () => {
 			await provider.close()
 		})
 
+		it("does not use stored credentials without validated metadata", async () => {
+			const serverUrl = "https://example.com/mcp"
+			const storage = createMockSecretStorage()
+			await storage.saveOAuthData(serverUrl, {
+				tokens: { access_token: "cached-token", refresh_token: "cached-refresh", token_type: "Bearer" },
+				expires_at: 0,
+				client_info: {
+					client_id: "cached-client",
+					client_secret: "cached-secret",
+					redirect_uris: ["http://127.0.0.1:9999/callback"],
+				},
+			})
+			mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/"))
+			const provider = await McpOAuthClientProvider.create(serverUrl, storage)
+			mockFetch.mockClear()
+
+			await provider.registerClientIfNeeded()
+			expect(await provider.clientInformation()).toBeUndefined()
+			expect(await provider.tokens()).toBeUndefined()
+			expect(mockFetch).not.toHaveBeenCalled()
+			expect(storage.deleteOAuthData).not.toHaveBeenCalled()
+		})
+
 		it("should perform DCR when no cached client_id exists", async () => {
 			setupCallbackServerMock()
 			const secretStorage = createMockSecretStorage()
