@@ -17,7 +17,8 @@ import {
 	LogIn,
 	LogOut,
 	SquareArrowOutUpRight,
-	WandSparkles,
+	Sparkles,
+	Loader2,
 } from "lucide-react"
 
 import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
@@ -1411,9 +1412,14 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							<PopoverTrigger
 								data-testid="composer-overflow-trigger"
 								aria-label={t("chat:composerActions")}
-								title={t("chat:composerActions")}
+								aria-busy={isEnhancingPrompt}
+								title={isEnhancingPrompt ? t("chat:enhancePrompt") : t("chat:composerActions")}
 								className={COMPOSER_ICON_BUTTON}>
-								<Plus className="size-4" />
+								{isEnhancingPrompt ? (
+									<Loader2 className="size-4 animate-spin" />
+								) : (
+									<Plus className="size-4" />
+								)}
 							</PopoverTrigger>
 							<PopoverContent
 								data-testid="composer-actions-menu"
@@ -1469,9 +1475,11 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									onClick={handleEnhancePrompt}
 									disabled={isEnhancingPrompt}
 									className={cn(COMPOSER_MENU_BUTTON, isEnhancingPrompt && "cursor-wait opacity-60")}>
-									<WandSparkles
-										className={cn(COMPOSER_MENU_ICON, isEnhancingPrompt && "animate-spin")}
-									/>
+									{isEnhancingPrompt ? (
+										<Loader2 className={cn(COMPOSER_MENU_ICON, "animate-spin")} />
+									) : (
+										<Sparkles className={COMPOSER_MENU_ICON} />
+									)}
 									{t("chat:enhancePrompt")}
 								</button>
 								<button

@@ -163,7 +163,11 @@ describe("ChatTextArea", () => {
 			}),
 		)
 
-		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		const trigger = screen.getByTestId("composer-overflow-trigger")
+		expect(trigger.querySelector(".animate-spin")).not.toBeNull()
+		expect(trigger).toHaveAttribute("aria-busy", "true")
+
+		fireEvent.click(trigger)
 		const pendingButton = within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
 			name: "chat:enhancePrompt",
 		})
@@ -174,6 +178,8 @@ describe("ChatTextArea", () => {
 		})
 
 		expect(pendingButton).not.toBeDisabled()
+		expect(trigger.querySelector(".animate-spin")).toBeNull()
+		expect(trigger).toHaveAttribute("aria-busy", "false")
 	})
 
 	it("offers dashboard and sign out in the plus menu when authenticated", () => {
