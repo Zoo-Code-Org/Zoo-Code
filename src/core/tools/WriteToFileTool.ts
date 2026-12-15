@@ -9,6 +9,7 @@ import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { fileExistsAtPath, createDirectoriesForFile } from "../../utils/fs"
 import { stripLineNumbers, everyLineHasLineNumbers } from "../../integrations/misc/extract-text"
 import { getReadablePath } from "../../utils/path"
+import { assertDirectFilePath } from "../../utils/directFilePath"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
@@ -16,6 +17,7 @@ import { convertNewFileToUnifiedDiff, computeDiffStats, sanitizeUnifiedDiff } fr
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface WriteToFileParams {
 	path: string
@@ -57,7 +59,16 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
 
 		let fileExists: boolean
-		const absolutePath = path.resolve(task.cwd, relPath)
+		const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
+		const { absolutePath, isOutsideWorkspace } = fileTarget
+		try {
+			assertDirectFilePath(absolutePath, task.cwd)
+		} catch (error) {
+			await handleError("writing file", error as Error)
+			await task.diffViewProvider.reset()
+			this.resetPartialState()
+			return
+		}
 
 		if (task.diffViewProvider.editType !== undefined) {
 			fileExists = task.diffViewProvider.editType === "modify"
@@ -84,9 +95,6 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			newContent = unescapeHtmlEntities(newContent)
 		}
 
-		const fullPath = relPath ? path.resolve(task.cwd, relPath) : ""
-		const isOutsideWorkspace = isPathOutsideWorkspace(fullPath)
-
 		const sharedMessageProps: ClineSayTool = {
 			tool: fileExists ? "editedExistingFile" : "newFileCreated",
 			path: getReadablePath(task.cwd, relPath),
@@ -110,7 +118,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			if (isPreventFocusDisruptionEnabled) {
 				task.diffViewProvider.editType = fileExists ? "modify" : "create"
 				if (fileExists) {
-					const absolutePath = path.resolve(task.cwd, relPath)
+					assertDirectFilePath(absolutePath, task.cwd)
 					task.diffViewProvider.originalContent = await fs.readFile(absolutePath, "utf-8")
 				} else {
 					task.diffViewProvider.originalContent = ""
@@ -126,7 +134,9 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 					diffStats: computeDiffStats(unified) || undefined,
 				} satisfies ClineSayTool)
 
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+					fileTargets: [fileTarget],
+				})
 
 				if (!didApprove) {
 					return
@@ -157,7 +167,9 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 					diffStats: computeDiffStats(unified) || undefined,
 				} satisfies ClineSayTool)
 
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+					fileTargets: [fileTarget],
+				})
 
 				if (!didApprove) {
 					await task.diffViewProvider.revertChanges()
@@ -214,6 +226,12 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		// relPath is guaranteed non-null after hasPathStabilized
 		let fileExists: boolean
 		const absolutePath = path.resolve(task.cwd, relPath!)
+		try {
+			assertDirectFilePath(absolutePath, task.cwd)
+		} catch {
+			// The final tool call reports the path error.
+			return
+		}
 
 		if (task.diffViewProvider.editType !== undefined) {
 			fileExists = task.diffViewProvider.editType === "modify"

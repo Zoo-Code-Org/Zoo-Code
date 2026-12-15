@@ -5,7 +5,7 @@ import type { ClineSayTool } from "@roo-code/types"
 import type { ApprovalFileTarget } from "../../../shared/tools"
 import { getReadablePath } from "../../../utils/path"
 import { checkAutoApproval } from "../index"
-import { baseState } from "./fixtures"
+import { baseState, type State } from "./fixtures"
 
 const SETTINGS = ["allowedReadFiles", "allowedWriteFiles"] as const
 const SHAPES = ["single", "batch"] as const
@@ -124,4 +124,57 @@ describe.each(SETTINGS)("read path presentation through %s", (setting) => {
 			})
 		},
 	)
+})
+
+it.each([
+	{ tool: "readFile", state: { allowedReadFiles: ["docs/**"] } },
+	{ tool: "readFile", state: { allowedWriteFiles: ["docs/**"] } },
+	{ tool: "readFile", state: { alwaysAllowReadOnly: true } },
+	{ tool: "editedExistingFile", state: { allowedWriteFiles: ["docs/**"] } },
+	{ tool: "newFileCreated", state: { alwaysAllowWrite: true } },
+] satisfies { tool: ClineSayTool["tool"]; state: Partial<State> }[])(
+	"requires direct paths for $tool with $state",
+	async ({ tool, state }) => {
+		const { cwd, canonicalRoot } = await createWorkspace()
+		const docs = path.join(canonicalRoot, "docs")
+		const otherDirectory = path.join(temp, "other")
+		await fs.mkdir(otherDirectory)
+		await fs.symlink(otherDirectory, path.join(docs, "linked"), "junction")
+		await fs.symlink(docs, path.join(docs, "internal"), "junction")
+
+		const approval = (relative: string) =>
+			checkAutoApproval({
+				cwd,
+				state: { ...baseState, ...state },
+				ask: "tool",
+				text: JSON.stringify({ tool, path: relative }),
+				fileTargets: [{ absolutePath: path.resolve(cwd, relative), isOutsideWorkspace: false }],
+			})
+
+		expect(await approval("docs/notes.md")).toEqual({ decision: "approve" })
+		expect(await approval("docs/new/notes.md")).toEqual({ decision: "approve" })
+		expect(await approval("docs/linked/notes.md")).toEqual({ decision: "ask" })
+		expect(await approval("docs/internal/notes.md")).toEqual({ decision: "ask" })
+	},
+)
+
+it.skipIf(process.platform === "win32")("does not approve file links, including broken links", async () => {
+	const { cwd, canonicalRoot } = await createWorkspace()
+	const target = path.join(canonicalRoot, "AGENTS.md")
+	await fs.writeFile(target, "workspace instructions")
+	await fs.symlink(target, path.join(cwd, "docs", "notes-alias.md"))
+	await fs.symlink(path.join(temp, "missing"), path.join(cwd, "docs", "broken.md"))
+
+	for (const relative of ["docs/notes-alias.md", "docs/broken.md"]) {
+		for (const tool of ["readFile", "editedExistingFile"]) {
+			expect(
+				await checkAutoApproval({
+					cwd,
+					state: { ...baseState, allowedWriteFiles: ["docs/**"] },
+					ask: "tool",
+					text: JSON.stringify({ tool, path: relative }),
+				}),
+			).toEqual({ decision: "ask" })
+		}
+	}
 })

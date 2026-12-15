@@ -16,6 +16,7 @@ import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
 
 import { parseCommand } from "../../shared/parse-command"
+import { assertDirectFilePath } from "../../utils/directFilePath"
 
 import { isWriteToolAction, isReadOnlyToolAction } from "./tools"
 import { isMcpToolAlwaysAllowed } from "./mcp"
@@ -148,6 +149,22 @@ function areAllFilesMatched(
 	}
 
 	return paths.every((filePath) => matchFun(filePath))
+}
+
+function hasOnlyDirectFilePaths(
+	tool: ClineSayTool,
+	targets: readonly ApprovalFileTarget[] | undefined,
+	cwd: string | undefined,
+): boolean {
+	const paths = targets?.map((target) => target.absolutePath) ?? namedFiles(tool).paths
+	try {
+		for (const filePath of paths) {
+			assertDirectFilePath(path.resolve(cwd ?? "", filePath), cwd)
+		}
+		return true
+	} catch {
+		return false
+	}
 }
 
 async function resolveCanonicalWorkspaceRoot(cwd: string | undefined): Promise<string | undefined> {
@@ -556,6 +573,10 @@ export async function checkAutoApproval({
 		const targets = fileTargets === undefined ? undefined : validFileTargets(tool, fileTargets)
 
 		if (fileTargets !== undefined && !targets) {
+			return { decision: "ask" }
+		}
+
+		if ((tool.tool === "readFile" || isWriteToolAction(tool)) && !hasOnlyDirectFilePaths(tool, targets, cwd)) {
 			return { decision: "ask" }
 		}
 
