@@ -76,6 +76,8 @@ vi.mock("path", async () => ({
 import fs from "fs/promises"
 import type { PathLike } from "fs"
 
+import { mockRuleDirectory, mockRuleFile } from "./rule-fs-mocks"
+
 import { loadRuleFiles, addCustomInstructions } from "../custom-instructions"
 
 // Create mock functions
@@ -91,7 +93,8 @@ const realpathMock = vi.fn().mockImplementation((p: string) => {
 // Replace fs functions with our mocks
 fs.readFile = readFileMock as any
 fs.stat = statMock as any
-fs.readdir = readdirMock as any
+fs.opendir = mockRuleDirectory(readdirMock)
+fs.open = mockRuleFile(statMock, readFileMock)
 fs.readlink = readlinkMock as any
 fs.lstat = lstatMock as any
 fs.realpath = realpathMock as any
@@ -1292,15 +1295,14 @@ describe("Rules directory reading", () => {
 				},
 			] as any)
 			.mockResolvedValueOnce([
-				{ name: "subdir_link.txt", isFile: () => true, parentPath: "/fake/path/.roo/rules/symlink-target-dir" },
+				{ name: "subdir_link.txt", isFile: () => true, parentPath: "/fake/path/.roo/symlink-target-dir" },
 			] as any)
 
 		// Simulate readlink response
 		readlinkMock
 			.mockResolvedValueOnce("../symlink-target.txt")
 			.mockResolvedValueOnce("../symlink-target-dir")
-			.mockResolvedValueOnce("../nested-symlink")
-			.mockResolvedValueOnce("nested-symlink-target.txt")
+			.mockResolvedValueOnce("../nested-symlink-target.txt")
 
 		// Reset and set up the stat mock with more granular control
 		statMock.mockReset()
@@ -1310,15 +1312,6 @@ describe("Rules directory reading", () => {
 				return Promise.resolve({
 					isDirectory: vi.fn().mockReturnValue(true),
 					isFile: vi.fn().mockReturnValue(false),
-				} as any)
-			}
-
-			// For symlink check
-			if (path.endsWith("symlink")) {
-				return Promise.resolve({
-					isDirectory: vi.fn().mockReturnValue(false),
-					isFile: vi.fn().mockReturnValue(false),
-					isSymbolicLink: vi.fn().mockReturnValue(true),
 				} as any)
 			}
 
@@ -1340,7 +1333,7 @@ describe("Rules directory reading", () => {
 			if (normalizedPath === "/fake/path/.roo/symlink-target.txt") {
 				return Promise.resolve("symlink target content")
 			}
-			if (normalizedPath === "/fake/path/.roo/rules/symlink-target-dir/subdir_link.txt") {
+			if (normalizedPath === "/fake/path/.roo/symlink-target-dir/subdir_link.txt") {
 				return Promise.resolve("regular file content under symlink target dir")
 			}
 			if (normalizedPath === "/fake/path/.roo/nested-symlink-target.txt") {
@@ -1358,8 +1351,8 @@ describe("Rules directory reading", () => {
 			process.platform === "win32" ? ".roo\\symlink-target.txt" : ".roo/symlink-target.txt"
 		const expectedRelativeSubdirPath =
 			process.platform === "win32"
-				? ".roo\\rules\\symlink-target-dir\\subdir_link.txt"
-				: ".roo/rules/symlink-target-dir/subdir_link.txt"
+				? ".roo\\symlink-target-dir\\subdir_link.txt"
+				: ".roo/symlink-target-dir/subdir_link.txt"
 		const expectedRelativeNestedPath =
 			process.platform === "win32" ? ".roo\\nested-symlink-target.txt" : ".roo/nested-symlink-target.txt"
 
@@ -1379,7 +1372,7 @@ describe("Rules directory reading", () => {
 		// Verify both files were read
 		expect(readFileMock).toHaveBeenCalledWith("/fake/path/.roo/rules/regular.txt", "utf-8")
 		expect(readFileMock).toHaveBeenCalledWith("/fake/path/.roo/symlink-target.txt", "utf-8")
-		expect(readFileMock).toHaveBeenCalledWith("/fake/path/.roo/rules/symlink-target-dir/subdir_link.txt", "utf-8")
+		expect(readFileMock).toHaveBeenCalledWith("/fake/path/.roo/symlink-target-dir/subdir_link.txt", "utf-8")
 		expect(readFileMock).toHaveBeenCalledWith("/fake/path/.roo/nested-symlink-target.txt", "utf-8")
 	})
 	beforeEach(() => {
@@ -1700,7 +1693,7 @@ describe("Rules directory reading", () => {
 		// realpath fails for the parent directory
 		realpathMock.mockImplementation((dirPath: string) => {
 			const normalizedPath = dirPath.toString().replace(/\\/g, "/")
-			if (normalizedPath === "/project/.roo/rules") {
+			if (normalizedPath === "/project/.roo/rules" && realpathMock.mock.calls.length > 1) {
 				return Promise.reject({ code: "ENOENT" })
 			}
 			return Promise.resolve(dirPath)

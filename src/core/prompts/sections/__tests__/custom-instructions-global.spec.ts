@@ -1,4 +1,6 @@
 import * as path from "path"
+import fs from "fs/promises"
+import { mockRuleDirectory, mockRuleFile } from "./rule-fs-mocks"
 
 // Use vi.hoisted to ensure mocks are available during hoisting
 const {
@@ -36,7 +38,7 @@ vi.mock("fs/promises", () => ({
 	default: {
 		stat: mockStat,
 		readFile: mockReadFile,
-		readdir: mockReaddir,
+		realpath: async (filename: string) => filename,
 		lstat: mockLstat,
 	},
 }))
@@ -59,6 +61,8 @@ describe("custom-instructions global .roo support", () => {
 
 	beforeEach(() => {
 		vi.resetAllMocks()
+		fs.opendir = mockRuleDirectory(mockReaddir)
+		fs.open = mockRuleFile(mockStat, mockReadFile)
 		mockHomedir.mockReturnValue(mockHomeDir)
 		mockGetRooDirectoriesForCwd.mockReturnValue([globalRooDir, projectRooDir])
 		// getAllRooDirectoriesForCwd is now async and returns the same directories by default
