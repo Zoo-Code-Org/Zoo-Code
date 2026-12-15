@@ -65,6 +65,33 @@ describe("CommandCodeHandler", () => {
 		}
 	}
 
+	it("sends fast low reasoning and request options for completePrompt", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "deepseek/deepseek-v4.1-flash",
+		})
+		const mockComplete = vi.fn().mockResolvedValue({
+			choices: [{ message: { content: "Enhanced prompt" } }],
+		})
+		;(
+			handler as unknown as { client: { chat: { completions: { create: (...args: unknown[]) => unknown } } } }
+		).client = {
+			chat: {
+				completions: {
+					create: mockComplete,
+				},
+			},
+		}
+
+		const result = await handler.completePrompt("improve this", { timeoutMs: 1500 })
+
+		expect(result).toBe("Enhanced prompt")
+		const [body, requestOptions] = mockComplete.mock.calls[0]
+		expect(body.reasoning_effort).toBe("low")
+		expect(body.stream).toBe(false)
+		expect(requestOptions).toEqual({ timeout: 1500 })
+	})
+
 	it("trims the API key and emits valid strict OpenAI tool schemas without null in enums", async () => {
 		const handler = new CommandCodeHandler({
 			commandCodeApiKey: "  cmd_test_key \n",

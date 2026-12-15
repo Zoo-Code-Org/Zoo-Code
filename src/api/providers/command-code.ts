@@ -25,6 +25,7 @@ import { RouterProvider } from "./router-provider"
 import { getCommandCodeModels } from "./fetchers/command-code"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
+import { hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 
 /**
  * Resolves a valid `reasoning_effort` for the target Command Code model,
@@ -220,19 +221,35 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 		}
 	}
 
-	async completePrompt(prompt: string, _options?: CompletePromptOptions): Promise<string> {
+	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		const { id: modelId, info } = await this.fetchModel()
+
+		// One-shot completions (prompt enhancement, task titles) should not spend
+		// hidden reasoning tokens like an agent turn; ask for the lowest supported level.
+		const effort = resolveSupportedReasoningEffort("low", true, info.supportsReasoningEffort)
 
 		try {
 			const body: OpenAI.Chat.ChatCompletionCreateParams = {
 				model: modelId,
 				messages: [{ role: "user", content: prompt }],
 				...(this.options.modelTemperature !== undefined ? { temperature: this.options.modelTemperature } : {}),
+				...(effort ? { reasoning_effort: effort as never } : {}),
 				max_tokens: info.maxTokens,
 				stream: false,
 			}
 
-			const response = await this.client.chat.completions.create(body)
+			const requestOptions: OpenAI.RequestOptions = {}
+			if (options?.abortSignal) {
+				requestOptions.signal = options.abortSignal
+			}
+			if (hasUsableTimeout(options?.timeoutMs)) {
+				requestOptions.timeout = toSdkTimeoutMs(options.timeoutMs)
+			}
+
+			const response = await this.client.chat.completions.create(
+				body,
+				Object.keys(requestOptions).length > 0 ? requestOptions : undefined,
+			)
 			return response.choices[0]?.message.content || ""
 		} catch (error) {
 			if (error instanceof Error) {
