@@ -661,11 +661,11 @@
 		"openSettings": "Open Settings"
 	},
 	"zooCodeAuth": {
-		"signIn": "Sign in to Zoo Code",
+		"signIn": "Sign in to Zoo Cloud",
 		"goToDashboard": "Go to Dashboard",
 		"signOut": "Sign out",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Connected"
 	},
 	"arguments": "Arguments:",

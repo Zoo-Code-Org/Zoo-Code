@@ -588,11 +588,11 @@
 		"openSettings": "Buka Pengaturan"
 	},
 	"zooCodeAuth": {
-		"signIn": "Masuk ke Zoo Code",
+		"signIn": "Masuk ke Zoo Cloud",
 		"goToDashboard": "Buka Dasbor",
 		"signOut": "Keluar",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Terhubung"
 	},
 	"arguments": "Argumen:",

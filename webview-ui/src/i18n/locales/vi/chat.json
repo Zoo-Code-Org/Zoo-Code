@@ -583,11 +583,11 @@
 		"openSettings": "Mở cài đặt"
 	},
 	"zooCodeAuth": {
-		"signIn": "Đăng nhập Zoo Code",
+		"signIn": "Đăng nhập Zoo Cloud",
 		"goToDashboard": "Đi tới bảng điều khiển",
 		"signOut": "Đăng xuất",
 		"avatarAlt": "Ảnh đại diện",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Đã kết nối"
 	},
 	"arguments": "Đối số:",

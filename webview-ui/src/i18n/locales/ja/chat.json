@@ -582,11 +582,11 @@
 		"openSettings": "設定を開く"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code にサインイン",
+		"signIn": "Zoo Cloud にサインイン",
 		"goToDashboard": "ダッシュボードへ",
 		"signOut": "サインアウト",
 		"avatarAlt": "アバター",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "接続済み"
 	},
 	"arguments": "引数:",

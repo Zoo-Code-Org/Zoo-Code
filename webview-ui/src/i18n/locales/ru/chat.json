@@ -684,11 +684,11 @@
 		"openSettings": "Открыть настройки"
 	},
 	"zooCodeAuth": {
-		"signIn": "Войти в Zoo Code",
+		"signIn": "Войти в Zoo Cloud",
 		"goToDashboard": "Открыть панель управления",
 		"signOut": "Выйти",
 		"avatarAlt": "Аватар",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Подключено"
 	},
 	"arguments": "Аргументы:",

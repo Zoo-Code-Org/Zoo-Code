@@ -583,11 +583,11 @@
 		"openSettings": "打开设置"
 	},
 	"zooCodeAuth": {
-		"signIn": "登录 Zoo Code",
+		"signIn": "登录 Zoo Cloud",
 		"goToDashboard": "前往控制台",
 		"signOut": "退出登录",
 		"avatarAlt": "头像",
-		"accountTitle": "Zoo Code：{{account}}",
+		"accountTitle": "Zoo Cloud：{{account}}",
 		"connected": "已连接"
 	},
 	"arguments": "参数：",

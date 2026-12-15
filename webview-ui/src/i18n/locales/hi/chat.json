@@ -587,11 +587,11 @@
 		"openSettings": "सेटिंग्स खोलें"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code में साइन इन करें",
+		"signIn": "Zoo Cloud में साइन इन करें",
 		"goToDashboard": "डैशबोर्ड पर जाएँ",
 		"signOut": "साइन आउट करें",
 		"avatarAlt": "अवतार",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "कनेक्टेड"
 	},
 	"arguments": "आर्ग्युमेंट्स:",

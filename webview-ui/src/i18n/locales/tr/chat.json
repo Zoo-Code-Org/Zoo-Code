@@ -588,11 +588,11 @@
 		"openSettings": "Ayarları aç"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code'a giriş yap",
+		"signIn": "Zoo Cloud'a giriş yap",
 		"goToDashboard": "Panele git",
 		"signOut": "Çıkış yap",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Bağlı"
 	},
 	"arguments": "Argümanlar:",

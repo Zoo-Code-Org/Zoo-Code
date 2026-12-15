@@ -592,11 +592,11 @@
 		"openSettings": "Abrir configuración"
 	},
 	"zooCodeAuth": {
-		"signIn": "Inicia sesión en Zoo Code",
+		"signIn": "Inicia sesión en Zoo Cloud",
 		"goToDashboard": "Ir al panel",
 		"signOut": "Cerrar sesión",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Conectado"
 	},
 	"arguments": "Argumentos:",

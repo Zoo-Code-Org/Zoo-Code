@@ -582,11 +582,11 @@
 		"openSettings": "설정 열기"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code에 로그인",
+		"signIn": "Zoo Cloud에 로그인",
 		"goToDashboard": "대시보드로 이동",
 		"signOut": "로그아웃",
 		"avatarAlt": "아바타",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "연결됨"
 	},
 	"arguments": "인수:",

@@ -573,11 +573,11 @@
 		"openSettings": "開啟設定"
 	},
 	"zooCodeAuth": {
-		"signIn": "登入 Zoo Code",
+		"signIn": "登入 Zoo Cloud",
 		"goToDashboard": "前往儀表板",
 		"signOut": "登出",
 		"avatarAlt": "大頭貼",
-		"accountTitle": "Zoo Code：{{account}}",
+		"accountTitle": "Zoo Cloud：{{account}}",
 		"connected": "已連線"
 	},
 	"arguments": "參數：",
