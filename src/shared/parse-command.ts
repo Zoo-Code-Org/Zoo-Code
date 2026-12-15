@@ -117,6 +117,8 @@ export type QuoteType =
 export interface ParseResult {
 	commands: string[]
 	parseError: UnterminatedQuote | null
+	/** The command list omits a possible executable substitution inside double quotes. */
+	hasUnparsedSubstitution?: true
 }
 
 /**
@@ -267,6 +269,7 @@ interface ScanOutcome {
 	 */
 	host: string
 	error: UnterminatedQuote | null
+	hasUnparsedSubstitution?: true
 	/** Inner text of each `$()`/backtick/`<()`/`>()` region, in order. */
 	substitutions: string[]
 	/** Raw text of each quoted region, restored verbatim. */
@@ -499,9 +502,9 @@ function isIdentChar(char: string): boolean {
  *
  * - Quoted regions (`'…'`, `"…"`, `$'…'`, `$"…"`) are opaque to extraction.
  *   The scan masks their contents whole and returns them verbatim. An
- *   unbalanced delimiter inside one is never an error. A shell never parses
- *   them there. A shell does expand `"$(cmd)"`. Extraction inside quoted
- *   regions is deliberately out of scope, so such payloads stay masked.
+ *   unbalanced delimiter inside one is never an error. A shell does expand
+ *   command substitutions inside double and locale quotes. These payloads
+ *   stay masked, but the scan flags them so list policy can require approval.
  * - The scan extracts `$(…)`, backticks, `<(`, and `>(`. When one closes, its
  *   raw inner text becomes a payload segment. The host keeps only an opaque
  *   boundary placeholder. The inner commands then match the allow/deny lists
@@ -587,6 +590,26 @@ function scanShellSyntax(text: string): ScanOutcome {
 		arithmeticPayloads: [],
 		// Stryker disable next-line ArrayDeclaration: a placeholder id is the post-push length minus one, so seeding this array cannot change which entry a `g<id>` name resolves to; no input distinguishes the mutant.
 		escapedGlobs: [],
+	}
+	// Called after escape handling, while the scan is in an expanding quote.
+	const noteQuotedSubstitution = (i: number) => {
+		if (outcome.hasUnparsedSubstitution || (text[i] !== "$" && text[i] !== "`")) {
+			return
+		}
+		if (text[i] === "`") {
+			outcome.hasUnparsedSubstitution = true
+			return
+		}
+		const arm = openerContinuationRunEnd(text, i + 1)
+		// Treat arithmetic openers conservatively: the masked expression may
+		// itself execute a substitution. Bash also supports a brace form
+		// starting with whitespace or a pipe.
+		if (
+			text[arm] === "(" ||
+			(text[arm] === "{" && /^[ \t\n|]$/.test(text[openerContinuationRunEnd(text, arm + 1)] ?? ""))
+		) {
+			outcome.hasUnparsedSubstitution = true
+		}
 	}
 	const stack: RegionFrame[] = []
 	// Counts the parameter-expansion frames open on `stack`. While this count
@@ -1670,6 +1693,9 @@ function scanShellSyntax(text: string): ScanOutcome {
 				// escapes. A backtick region is opaque except for its closer.
 				// Backticks do not nest. Only expansion frames descend for
 				// nested constructs.
+				if (top.kind === "double" || top.kind === "locale") {
+					noteQuotedSubstitution(i)
+				}
 				if (QUOTE_FRAME_KINDS.includes(top.kind) || top.kind === "backtick") {
 					i++
 					continue
@@ -1704,6 +1730,9 @@ function scanShellSyntax(text: string): ScanOutcome {
 					dqOpen = !dqOpen
 					i++
 					continue
+				}
+				if (dqOpen) {
+					noteQuotedSubstitution(i)
 				}
 				if (char === "$" && !dqOpen && text[i + 1] === "'") {
 					// An ANSI-C word is opaque to its first unescaped `'`, like
@@ -2204,6 +2233,9 @@ function scanShellSyntax(text: string): ScanOutcome {
 			// escapes. A backtick region is opaque except for its closer.
 			// Backticks do not nest. Only expansion frames descend for nested
 			// constructs.
+			if (top.kind === "double" || top.kind === "locale") {
+				noteQuotedSubstitution(i)
+			}
 			if (QUOTE_FRAME_KINDS.includes(top.kind) || top.kind === "backtick") {
 				i++
 				continue
@@ -3031,7 +3063,9 @@ export function parseCommand(command: string): ParseResult {
 		}
 	}
 
-	return { commands: allCommands, parseError: null }
+	return outcome.hasUnparsedSubstitution
+		? { commands: allCommands, parseError: null, hasUnparsedSubstitution: true }
+		: { commands: allCommands, parseError: null }
 }
 
 /**
@@ -3253,6 +3287,9 @@ function scanPayloadSegments(raw: string, outcome: ScanOutcome, depth: number): 
 			outcome.error = nested.error
 			return []
 		}
+	}
+	if (nested.hasUnparsedSubstitution) {
+		outcome.hasUnparsedSubstitution = true
 	}
 	return parts
 }
