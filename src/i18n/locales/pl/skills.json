@@ -15,6 +15,7 @@
 		"container_skill_read_only": "Umiejętność \"{{name}}\" pochodzi z folderu umiejętności podłączonego dowiązaniem symbolicznym ({{path}}) i nie można jej tutaj przenieść ani usunąć. Zmień ją w folderze źródłowym.",
 		"symlink_escapes_skill": "Nie można przenieść umiejętności: dowiązanie symboliczne {{link}} wskazuje poza folder umiejętności i przestałoby działać w nowej lokalizacji.",
 		"move_restore_failed": "Przeniesienie skilla nie powiodło się ({{error}}), a oryginalnego folderu nie udało się przywrócić do {{path}}. Twój skill jest bezpieczny w {{backupPath}}; przenieś go z powrotem ręcznie.",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "Folder umiejętności {{path}} jest dowiązaniem symbolicznym i nie można tu zapisywać. Użyj prawdziwego folderu lub zmień umiejętność w folderze źródłowym.",
+		"publish_unsupported_platform": "Publikowanie umiejętności jest niedostępne na tej platformie: {{path}}. Tworzenie umiejętności i edycja trybów wymagają Linuksa."
 	}
 }

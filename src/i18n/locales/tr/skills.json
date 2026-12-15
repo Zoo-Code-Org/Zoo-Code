@@ -15,6 +15,7 @@
 		"container_skill_read_only": "\"{{name}}\" becerisi sembolik bağlantılı bir beceri klasöründen ({{path}}) geliyor ve burada taşınamaz veya silinemez. Kaynak klasöründe değiştir.",
 		"symlink_escapes_skill": "Beceri taşınamıyor: {{link}} sembolik bağlantısı beceri klasörünün dışını gösteriyor ve yeni konumda bozulur.",
 		"move_restore_failed": "Skill taşınamadı ({{error}}) ve orijinal klasörü {{path}} konumuna geri yüklenemedi. Skill'in {{backupPath}} içinde güvende; onu elle geri taşı.",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "Beceri klasörü {{path}} bir sembolik bağlantıdır ve buraya yazılamaz. Gerçek bir klasör kullanın veya beceriyi kaynak klasöründe değiştirin.",
+		"publish_unsupported_platform": "Bu platformda beceri yayımı kullanılamıyor: {{path}}. Beceri oluşturma ve kip düzenleme için Linux gerekir."
 	}
 }

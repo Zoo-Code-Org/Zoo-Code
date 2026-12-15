@@ -7,14 +7,39 @@
 \* Invariant: PublishedInsideOnly and NoStagedLeftOnRefuse. See the .cfg files.
 \* Expect: path publication fails after a late swap; descriptor holds. A broken
 \*   cleanup fails NoStagedLeftOnRefuse. The refuse path runs in every config.
-\* Result: gate green after review round 2. Base passes in 22 states. Path
-\*   fails in 14. NoCleanup fails in 21. The spec splits containment
-\*   validation from the parent open. It adds post-staging failure
-\*   transitions. Cost: one variable tuple. This model does not prove
-\*   the code. The unit oracle decides code behavior.
-\* Review ratchet PR #2955: round 1 added 2 (boundary split, post-stage
-\*   failure). Round 2 added 2 (validated swap, stage preservation).
-\*   Covered 1 (late swap). Gap 0.
+\* Result: gate green after review round 2.
+
+\* Gate counts at round 2: base passes in 22 states.
+
+\* Path sabotage fails in 14 states.
+
+\* NoCleanup sabotage fails in 21 states.
+
+\* Cost: one variable tuple.
+
+\* This model does not prove the code.
+
+\* The unit oracle decides code behavior.
+
+\* Review ratchet PR #2955 round 1: added 2 invariants.
+
+\* Round 1 added the boundary split and the post-stage failure.
+
+\* Round 2 added 2 invariants.
+
+\* Round 2 added the validated swap and stage preservation.
+
+\* Rounds 1 and 2 covered 1 finding: the late swap.
+
+\* Round 6 adds 1 behavior: a refused open stages nothing.
+
+\* Round 6 covers 3 findings: root pin, containment, header form.
+
+\* Gap 2: the model assumes the Linux descriptor route.
+
+\* Gap 2 also covers file mode: the model holds no mode value.
+
+\* Gate counts at round 6 stand in the PR round summary.
 \* Unit oracle: SkillsManager.publishSwap.spec.ts (real filesystem race).
 \* Abstraction: the descriptor route never resolves outside the pinned parent.
 \*   The code also refuses when the path identity changed. Both keep containment.
@@ -76,15 +101,22 @@ SwapValidated ==
     /\ swapped' = TRUE
     /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
 
-\* Parent open. It records whether the opened parent matches the validated
-\* directory. A swap between validation and open records a mismatch.
+\* Parent open records the match with the validated directory.
+
+\* A swap before the open refuses the open. (PR #2955 round 6)
 OpenParent ==
     /\ phase = "validated"
     /\ ~refused
-    /\ parentsMatch' = ~swapped
-    /\ stage' = "staged"
-    /\ phase' = "opened"
-    /\ UNCHANGED <<swapped, inside, outside, refused>>
+    /\ IF swapped
+        THEN /\ refused' = TRUE
+             /\ parentsMatch' = FALSE
+             /\ stage' = stage
+             /\ phase' = "validated"
+        ELSE /\ refused' = refused
+             /\ parentsMatch' = TRUE
+             /\ stage' = "staged"
+             /\ phase' = "opened"
+    /\ UNCHANGED <<swapped, inside, outside>>
 
 \* Mid swap: the attacker swaps the parent after the open.
 SwapMid ==
@@ -95,8 +127,8 @@ SwapMid ==
     /\ UNCHANGED <<phase, inside, outside, refused, stage, parentsMatch>>
 
 \* Publication goes outside only on the path route after a swap.
-\* A parent mismatch on the descriptor route refuses (code behavior):
-\* the fallback identity bind fails closed. Modeled as a refusal here.
+
+\* A parent mismatch on the descriptor route refuses here.
 Publish ==
     /\ phase = "opened"
     /\ ~refused

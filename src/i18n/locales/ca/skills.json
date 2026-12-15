@@ -15,6 +15,7 @@
 		"container_skill_read_only": "L'habilitat \"{{name}}\" prové d'una carpeta d'habilitats enllaçada simbòlicament ({{path}}) i no es pot moure ni eliminar aquí. Canvia-la a la seva carpeta d'origen.",
 		"symlink_escapes_skill": "No es pot moure l'habilitat: l'enllaç simbòlic {{link}} apunta fora de la carpeta de l'habilitat i es trencaria a la nova ubicació.",
 		"move_restore_failed": "No s'ha pogut moure l'skill ({{error}}) i la carpeta original no s'ha pogut restaurar a {{path}}. El teu skill està a salvo a {{backupPath}}; torna'l a moure manualment.",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "La carpeta de skills {{path}} és un enllaç simbòlic i no s'hi pot escriure aquí. Fes servir una carpeta real o canvia la skill a la carpeta d'origen.",
+		"publish_unsupported_platform": "La publicació de skills no està disponible en aquesta plataforma: {{path}}. La creació i l'edició de modes requereixen Linux."
 	}
 }

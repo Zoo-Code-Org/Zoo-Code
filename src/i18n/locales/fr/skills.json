@@ -15,6 +15,7 @@
 		"container_skill_read_only": "La compétence \"{{name}}\" provient d'un dossier de compétences lié par un lien symbolique ({{path}}) et ne peut pas être déplacée ni supprimée ici. Modifie-la dans son dossier source.",
 		"symlink_escapes_skill": "Impossible de déplacer la compétence : le lien symbolique {{link}} pointe hors du dossier de la compétence et serait cassé au nouvel emplacement.",
 		"move_restore_failed": "Le déplacement du skill a échoué ({{error}}) et son dossier d'origine n'a pas pu être restauré dans {{path}}. Ton skill est en sécurité dans {{backupPath}} ; remets-le en place manuellement.",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "Le dossier de compétences {{path}} est un lien symbolique et ne peut pas être écrit ici. Utilise un dossier réel ou modifie la compétence dans son dossier source.",
+		"publish_unsupported_platform": "La publication des compétences n'est pas disponible sur cette plateforme : {{path}}. La création et la modification des modes requièrent Linux."
 	}
 }

@@ -15,6 +15,7 @@
 		"container_skill_read_only": "A habilidade \"{{name}}\" vem de uma pasta de habilidades vinculada por link simbólico ({{path}}) e não pode ser movida nem excluída aqui. Altere-a na pasta de origem.",
 		"symlink_escapes_skill": "Não é possível mover a habilidade: o link simbólico {{link}} aponta para fora da pasta da habilidade e quebraria no novo local.",
 		"move_restore_failed": "Falha ao mover a skill ({{error}}) e a pasta original não pôde ser restaurada em {{path}}. Sua skill está segura em {{backupPath}}; mova-a de volta manualmente.",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "A pasta de skills {{path}} é um symlink e não pode ser gravada aqui. Use uma pasta real ou altere a skill em sua pasta de origem.",
+		"publish_unsupported_platform": "A publicação de skills não está disponível nesta plataforma: {{path}}. A criação de skills e a edição de modos exigem Linux."
 	}
 }

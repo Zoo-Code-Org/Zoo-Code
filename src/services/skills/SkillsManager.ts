@@ -54,9 +54,8 @@ function isUnderAny(filePath: string, dirs: Iterable<string>): boolean {
 }
 
 /**
- * Flags for pinning a directory. Windows lacks O_NOFOLLOW and O_DIRECTORY in
- * fs.constants. On win32 the pin degrades to a plain open. Containment there
- * rests on the (dev, ino) re-check and the realpath containment below.
+ * Flags for pinning a directory without following a symlink.
+ * Both sinks refuse non-Linux hosts before they call this function.
  */
 function pinFlags(): number {
 	return fsSync.constants.O_RDONLY | (fsSync.constants.O_DIRECTORY ?? 0) | (fsSync.constants.O_NOFOLLOW ?? 0)
@@ -65,16 +64,18 @@ function pinFlags(): number {
 /**
  * Publish staged content as SKILL.md inside the pinned skill directory (#2203).
  *
- * The selected skills root is resolved with realpath and pinned by identity.
- * The parent directory is pinned by its (dev, ino) identity, and its realpath
- * must stay inside the pinned root before any byte is staged. Publication
- * stages through the pinned handle on Linux (/proc/self/fd/<dirfd>), so a
- * path swap after pinning cannot redirect the write. On other platforms the
- * helper stages beside the target, re-checks the parent identity before the
- * staged open and again before rename, fsyncs the parent directory, and
- * fails closed on mismatch. The staged sidecar is removed on every failure
- * path through the pinned handle. A symlinked skill directory or skills
- * root is refused: the write needs a real directory inside the root.
+ * The helper opens the skills root directly with the pin flags.
+ * A symlinked root refuses at the open.
+ * The root path comes from the pinned handle on Linux.
+ * The parent path must stay inside that root.
+ * A path that climbs out of the root refuses.
+ * Staging and rename go through the pinned parent handle.
+ * A path swap after pinning cannot redirect the write.
+ * The staged file keeps the mode of an existing target.
+ * The helper removes the staged sidecar on every failure path.
+ * Non-Linux hosts refuse before the helper opens a path.
+ * Publication needs descriptor-relative operations.
+ * Node core has no such operations on other hosts.
  */
 async function publishSkillFile(
 	parentDir: string,
@@ -83,107 +84,86 @@ async function publishSkillFile(
 	expectedRoot: string,
 	testBarrier?: () => Promise<void>,
 ): Promise<void> {
+	// Refuse non-Linux hosts before the helper touches a path.
+	// Callers check the platform first. This guard keeps the sink safe.
+	if (process.platform !== "linux") {
+		throw new Error(t("skills:errors.publish_unsupported_platform", { path: parentDir }))
+	}
 	const stagedName = `.${fileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-	const useDescriptor = process.platform === "linux"
 	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	let committed = false
 	try {
-		// Pin the root first. Containment is checked against its realpath.
-		const realRoot = await fs.realpath(expectedRoot)
-		rootHandle = await fs.open(realRoot, pinFlags())
+		// Pin the root by opening the configured path directly.
+		// The pin flags refuse a symlinked root. No resolve step runs first.
+		rootHandle = await fs.open(expectedRoot, pinFlags())
 		const rootStat = await rootHandle.stat()
 		if (!rootStat.isDirectory()) {
 			throw new Error(`Skills root is not a directory: ${expectedRoot}`)
 		}
+		// The pinned handle names the real root. Containment uses that name.
+		const realRoot = await fs.readlink(`/proc/self/fd/${rootHandle.fd}`)
 		const parentReal = await fs.realpath(parentDir)
-		// Normalize separators. Win32 paths use backslash on every host.
-		const normRoot = realRoot.replaceAll("\\", "/")
-		const normParent = parentReal.replaceAll("\\", "/")
-		if (!(normParent === normRoot || normParent.startsWith(normRoot + "/"))) {
+		const relativeParent = path.relative(realRoot, parentReal)
+		if (relativeParent === ".." || relativeParent.startsWith(`..${path.sep}`) || path.isAbsolute(relativeParent)) {
 			throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
 		}
-		// Resolve the parent relative to the pinned root handle on Linux.
+		// Open the parent relative to the pinned root handle.
 		// A root-entry swap after containment cannot redirect the open.
-		const relativeParent = path.relative(realRoot, parentReal)
-		if (useDescriptor && rootHandle) {
-			const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
-			dirHandle = await fs.open(parentRelPath, pinFlags())
-		} else {
-			// Non-Linux has no openat in Node core. A path open cannot bind
-			// the parent to the pinned root: a double root-entry swap defeats
-			// every path identity check (PR #2955 round 5 probe). Fail closed
-			// instead of publishing through an unbindable path. Descriptor-
-			// relative publication on Linux remains the supported route.
-			throw new Error(`Descriptor-relative publication is unavailable on this platform: ${parentDir}`)
-		}
+		const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
+		dirHandle = await fs.open(parentRelPath, pinFlags())
 		const parentStat = await dirHandle.stat()
 		if (!parentStat.isDirectory()) {
 			throw new Error(`Skill parent is not a directory: ${parentDir}`)
 		}
-		const parentId = `${parentStat.dev}:${parentStat.ino}`
-		// Test barrier (PR #2955 round 2). Production never passes a hook.
-		if (testBarrier) {
-			await testBarrier()
-		}
-		// A zero identity cannot pin. Fail closed instead of comparing 0:0.
-		if (parentStat.dev === 0 && parentStat.ino === 0) {
-			throw new Error(`Cannot pin the skill directory identity: ${parentDir}`)
-		}
+		const parentStatBeforeBarrier = await dirHandle.stat()
+		const parentIdBeforeBarrier = `${parentStatBeforeBarrier.dev}:${parentStatBeforeBarrier.ino}`
 		const dirPrefix = (fd: number) => `/proc/self/fd/${fd}`
-		const stagedPath = useDescriptor
-			? path.join(dirPrefix(dirHandle.fd), stagedName)
-			: path.join(parentDir, stagedName)
-		const targetPath = useDescriptor ? path.join(dirPrefix(dirHandle.fd), fileName) : path.join(parentDir, fileName)
-		if (!useDescriptor) {
-			// Re-check identity before the staged open. A late swap refuses
-			// before any byte is staged outside the pinned directory.
-			const current = await fs.stat(parentDir)
-			if (`${current.dev}:${current.ino}` !== parentId) {
-				throw new Error(`Skill directory changed during publication: ${parentDir}`)
-			}
-		}
+		const stagedPath = path.join(dirPrefix(dirHandle.fd), stagedName)
+		const targetPath = path.join(dirPrefix(dirHandle.fd), fileName)
 		const writeHandle = await fs.open(stagedPath, "wx")
 		try {
 			await writeHandle.writeFile(content, "utf-8")
+			// Keep the mode of an existing target. A new file keeps the default.
+			const targetStat = await fs.stat(targetPath).catch((error: unknown) => {
+				if (isNotFoundError(error)) return undefined
+				throw error
+			})
+			if (targetStat) {
+				await writeHandle.chmod(targetStat.mode & 0o777)
+			}
 			await writeHandle.sync()
 		} finally {
 			await writeHandle.close()
 		}
-		if (!useDescriptor) {
-			// Fail closed if the parent path no longer names the pinned directory.
-			const current = await fs.stat(parentDir)
-			if (`${current.dev}:${current.ino}` !== parentId) {
-				throw new Error(`Skill directory changed during publication: ${parentDir}`)
-			}
+		// Test barrier (PR #2955 round 2). Production never passes a hook.
+		// The hook runs after staging. A swap here must not commit.
+		if (testBarrier) {
+			await testBarrier()
+		}
+		// The pinned parent must still be the directory at the parent path.
+		// A path swap moves the path. The handle keeps the old directory.
+		// Compare the handle identity to the path identity. Refuse on mismatch.
+		// The pinned directory keeps its staged file until cleanup removes it.
+		const currentParentStat = await fs.stat(parentDir)
+		if (`${currentParentStat.dev}:${currentParentStat.ino}` !== parentIdBeforeBarrier) {
+			throw new Error(`Skill directory changed during publication: ${parentDir}`)
 		}
 		await fs.rename(stagedPath, targetPath)
 		committed = true
-		// Sync the parent directory entry after rename. Windows needs write
-		// access for FlushFileBuffers, so skip the sync there. The rename is
-		// already committed, so a sync failure must not report failure.
+		// Sync the parent directory entry after the rename.
+		// The rename is already committed. A sync failure adds no error.
 		try {
-			if (useDescriptor && dirHandle) {
-				await dirHandle.sync()
-			} else if (process.platform !== "win32") {
-				const dirSync = await fs.open(parentReal, pinFlags())
-				try {
-					await dirSync.sync()
-				} finally {
-					await dirSync.close()
-				}
-			}
+			await dirHandle.sync()
 		} catch (syncError) {
 			console.error(`Failed to sync skill directory after publication: ${parentDir}:`, syncError)
 		}
 	} catch (error) {
 		if (!committed) {
-			// Remove the staged sidecar. On Linux the unlink goes through the
-			// pinned handle, so a swapped path cannot redirect it. On other
-			// platforms unlink by lexical path only when the parent still
-			// names the pinned directory.
+			// Remove the staged sidecar through the pinned handle.
+			// A swapped path cannot redirect the unlink.
 			try {
-				if (dirHandle && useDescriptor) {
+				if (dirHandle) {
 					await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
 				}
 			} catch {
@@ -199,19 +179,22 @@ async function publishSkillFile(
 
 /**
  * Create entryName inside ancestor through a pinned handle (#2203).
- * On Linux the creation goes through /proc/self/fd/<dirfd>, so a symlink
- * swap of ancestor after pinning cannot redirect the mkdir. Returns the
- * lexical path. Callers publish inside it with publishSkillFile, which
- * re-pins the new directory before any write.
+ * The creation goes through /proc/self/fd/<dirfd>. A symlink swap of the
+ * ancestor after pinning cannot redirect the mkdir.
+ * Callers refuse non-Linux hosts before they call this helper.
+ * Callers publish inside the new directory with publishSkillFile.
+ * That helper re-pins the new directory before any write.
+ * Returns the lexical path of the new directory.
  */
 async function ensurePinnedChildDir(ancestor: string, entryName: string): Promise<string> {
-	const useDescriptor = process.platform === "linux"
+	// Refuse non-Linux hosts before the helper touches a path.
+	if (process.platform !== "linux") {
+		throw new Error(t("skills:errors.publish_unsupported_platform", { path: path.join(ancestor, entryName) }))
+	}
 	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 	try {
 		dirHandle = await fs.open(ancestor, pinFlags())
-		const mkdirPath = useDescriptor
-			? path.join(`/proc/self/fd/${dirHandle.fd}`, entryName)
-			: path.join(ancestor, entryName)
+		const mkdirPath = path.join(`/proc/self/fd/${dirHandle.fd}`, entryName)
 		await fs.mkdir(mkdirPath, { recursive: true })
 		return path.join(ancestor, entryName)
 	} finally {
@@ -786,6 +769,12 @@ export class SkillsManager {
 			throw new Error(t("skills:errors.already_exists", { name, path: skillMdPath }))
 		}
 
+		// Refuse non-Linux hosts before the helper creates a directory.
+		// Publication needs descriptor-relative operations.
+		if (process.platform !== "linux") {
+			throw new Error(t("skills:errors.publish_unsupported_platform", { path: skillDir }))
+		}
+
 		// Refuse a symlinked skills root before any write (#2203).
 		// Discovery may read through it. Publication writes only a real root.
 		await fs.mkdir(skillsDir, { recursive: true })
@@ -1145,6 +1134,12 @@ Add your skill instructions here.
 		const rootLink = await fs.lstat(retainedRoot)
 		if (rootLink.isSymbolicLink()) {
 			throw new Error(t("skills:errors.symlinked_root_read_only", { path: retainedRoot }))
+		}
+
+		// Refuse non-Linux hosts before the helper stages a file.
+		// Publication needs descriptor-relative operations.
+		if (process.platform !== "linux") {
+			throw new Error(t("skills:errors.publish_unsupported_platform", { path: path.dirname(skill.path) }))
 		}
 
 		// Read the current SKILL.md file

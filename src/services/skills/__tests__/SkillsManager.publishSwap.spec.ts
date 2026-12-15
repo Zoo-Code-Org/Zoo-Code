@@ -5,12 +5,12 @@
 // Invariant: a publication lands only inside the pinned skills root.
 // A refusal leaves no staged sidecar file behind.
 //
-// On directory-handle platforms (Linux), the fixed code publishes through
-// /proc/self/fd/<dirfd> relative to the pinned parent. A path swap after
-// pinning cannot redirect the write: publication is refused, or it lands
-// in the pinned directory only. The outside file never changes.
-// On other platforms, the fixed code pins (dev, ino) and re-checks before
-// rename. A late swap refuses publication and removes the staged file.
+// On Linux, the fixed code publishes through /proc/self/fd/<dirfd>.
+// A path swap after pinning cannot redirect the write.
+// Publication is refused, or it lands in the pinned directory only.
+// The outside file never changes.
+// On other platforms, publication refuses before staging.
+// The refusal leaves no staged sidecar file behind.
 //
 // RED proof: run this file against the pre-fix SkillsManager. The path
 // write follows the swapped symlink and overwrites the outside file.
@@ -63,6 +63,8 @@ vi.mock("../../../i18n", () => ({
 		const text: Record<string, string> = {
 			"skills:errors.already_exists": `Skill "${params?.name}" already exists at ${params?.path}`,
 			"skills:errors.not_found": `Skill "${params?.name}" not found`,
+			"skills:errors.symlinked_root_read_only": `The skills folder ${params?.path} is a symlink`,
+			"skills:errors.publish_unsupported_platform": `Skill publication is unavailable on this platform: ${params?.path}`,
 		}
 		return text[key] ?? key
 	},
@@ -102,12 +104,13 @@ async function assertNoStagedLeftovers(dir: string) {
 	}
 }
 
-// Entire suite is POSIX-only. On Windows the real-symlink fixtures need
-// privileges the CI runner lacks, and the suite is skipped at collection
-// time so no worker touches symlink APIs. The mocked suite covers win32
-// through the fallback path.
-describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)", () => {
-	it.skipIf(process.platform === "win32")(
+// Descriptor tests run on Linux only. The publish helper refuses other
+// platforms before it invokes the barrier. The real-symlink fixtures also
+// need privileges the Windows CI runner lacks. The suite is skipped at
+// collection time on win32 so no worker touches symlink APIs.
+// The mocked suite covers the refusal on every platform.
+describe.skipIf(process.platform !== "linux")("SKILL.md publication race (#2203)", () => {
+	it.skipIf(process.platform !== "linux")(
 		"updateSkillModes never writes outside the root after a parent swap",
 		async () => {
 			const { skillDir, outside, manager } = await makeLayout()
@@ -138,7 +141,7 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 
 	// Pending-swap test (PR #2955 round 1): the swap lands while the
 	// update call is pending, after pinning. The pinned handle decides.
-	it.skipIf(process.platform === "win32")(
+	it.skipIf(process.platform !== "linux")(
 		"updateSkillModes never writes outside after a swap while pending",
 		async () => {
 			const { skillDir, outside, manager } = await makeLayout()
@@ -146,43 +149,38 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 			// the test can inspect the pinned directory after refusal.
 			const retainedDir = skillDir + "-retained"
 			try {
-				// Deterministic barrier (PR #2955 rounds 2-3). The hook runs
-				// after pinning, before staging. The swap lands while the
-				// call is pending. Swap errors propagate to the update call.
+				// Deterministic barrier (PR #2955 rounds 2-3, round 6). The hook
+				// runs after staging, before the rename. The swap lands while
+				// the call is pending. Swap errors propagate to the update call.
+				// The barrier sets the mode too. The retained directory must
+				// exist before the test reads it. The test reads it after the
+				// call, never before. Publication refuses on the mismatch.
+				let modeBefore = 0o600
 				const barrier = async () => {
 					await fs.rename(skillDir, retainedDir)
 					await fs.symlink(outside, skillDir, "dir")
+					await fs.chmod(path.join(retainedDir, "SKILL.md"), 0o600)
+					modeBefore = (await fs.stat(path.join(retainedDir, "SKILL.md"))).mode & 0o777
 				}
 				// Bracket access for the private test hook (typed-test rule).
 				;(manager as unknown as { testPublishBarrier?: () => Promise<void> }).testPublishBarrier = barrier
-				let refused = false
-				let failure: unknown
-				try {
-					await manager.updateSkillModes("swap-skill", "global", ["code"])
-				} catch (error) {
-					refused = true
-					failure = error
-				}
-				// The barrier must have run. A barrier failure refuses too,
-				// but only through the call. Verify the swap landed.
+				// The barrier ran and the swap landed. Publication refuses.
+				await expect(manager.updateSkillModes("swap-skill", "global", ["code"])).rejects.toThrow()
 				const linkTarget = await fs.readlink(skillDir)
 				expect(linkTarget).toBe(outside)
 				expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
-				if (refused) {
-					// Retained pinned directory: no staged leftovers.
-					const retainedEntries = await fs.readdir(retainedDir)
-					for (const entry of retainedEntries) {
-						expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
-					}
-					void failure
+				const retainedEntries = await fs.readdir(retainedDir)
+				for (const entry of retainedEntries) {
+					expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
 				}
+				expect((await fs.stat(path.join(retainedDir, "SKILL.md"))).mode & 0o777).toBe(modeBefore)
 			} finally {
 				await manager.dispose()
 			}
 		},
 	)
 
-	it.skipIf(process.platform === "win32")("createSkill never writes outside after a swap while pending", async () => {
+	it.skipIf(process.platform !== "linux")("createSkill never writes outside after a swap while pending", async () => {
 		const { skillsRoot, outside, manager } = await makeLayout()
 		const retainedRoot = skillsRoot + "-retained"
 		try {
@@ -191,28 +189,21 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 				await fs.symlink(outside, skillsRoot, "dir")
 			}
 			;(manager as unknown as { testPublishBarrier?: () => Promise<void> }).testPublishBarrier = barrier
-			let refused = false
-			try {
-				await manager.createSkill("pending-skill", "global", "A pending skill")
-			} catch {
-				refused = true
-			}
+			await expect(manager.createSkill("pending-skill", "global", "A pending skill")).rejects.toThrow()
 			const linkTarget = await fs.readlink(skillsRoot)
 			expect(linkTarget).toBe(outside)
 			expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
 			expect(await fs.readdir(outside)).not.toContain("pending-skill")
-			if (refused) {
-				const retainedEntries = await fs.readdir(path.join(retainedRoot, "pending-skill"))
-				for (const entry of retainedEntries) {
-					expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
-				}
+			const retainedEntries = await fs.readdir(path.join(retainedRoot, "pending-skill"))
+			for (const entry of retainedEntries) {
+				expect(entry.startsWith(".SKILL.md.tmp-")).toBe(false)
 			}
 		} finally {
 			await manager.dispose()
 		}
 	})
 
-	it.skipIf(process.platform === "win32")(
+	it.skipIf(process.platform !== "linux")(
 		"updateSkillModes publishes inside the root when no swap occurs",
 		async () => {
 			const { skillDir, manager } = await makeLayout()
@@ -228,7 +219,7 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 		},
 	)
 
-	it.skipIf(process.platform === "win32")(
+	it.skipIf(process.platform !== "linux")(
 		"createSkill never writes outside the root after a parent swap",
 		async () => {
 			const { base, skillsRoot, outside, manager } = await makeLayout()
@@ -264,4 +255,36 @@ describe.skipIf(process.platform === "win32")("SKILL.md publication race (#2203)
 			}
 		},
 	)
+	// Root pin test (PR #2955 round 6). The swap lands before the pin.
+	// The pin opens the configured root directly. A symlink root refuses.
+	it.skipIf(process.platform !== "linux")(
+		"createSkill refuses a root that became a symlink before the pin",
+		async () => {
+			const { skillsRoot, outside, manager } = await makeLayout()
+			try {
+				await fs.rm(skillsRoot, { recursive: true })
+				await fs.symlink(outside, skillsRoot, "dir")
+				await expect(manager.createSkill("root-swap-skill", "global", "A root skill")).rejects.toThrow(
+					"symlink",
+				)
+				expect(await fs.readFile(path.join(outside, "SKILL.md"), "utf8")).toBe("OUTSIDE-ORIGINAL")
+				expect(await fs.readdir(outside)).not.toContain("root-swap-skill")
+			} finally {
+				await manager.dispose()
+			}
+		},
+	)
+
+	// Mode preservation test (PR #2955 round 6). A 0600 file stays 0600.
+	it.skipIf(process.platform !== "linux")("updateSkillModes keeps the mode of a 0600 SKILL.md", async () => {
+		const { skillDir, manager } = await makeLayout()
+		try {
+			await fs.chmod(path.join(skillDir, "SKILL.md"), 0o600)
+			await manager.updateSkillModes("swap-skill", "global", ["code"])
+			expect((await fs.stat(path.join(skillDir, "SKILL.md"))).mode & 0o777).toBe(0o600)
+			await assertNoStagedLeftovers(skillDir)
+		} finally {
+			await manager.dispose()
+		}
+	})
 })

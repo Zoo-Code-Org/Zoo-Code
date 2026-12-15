@@ -15,6 +15,7 @@
 		"container_skill_read_only": "स्किल \"{{name}}\" एक सिमलिंक किए गए स्किल फ़ोल्डर ({{path}}) से आता है और इसे यहाँ से न तो हटाया जा सकता है और न ही स्थानांतरित किया जा सकता है। इसे इसके मूल फ़ोल्डर में बदलें।",
 		"symlink_escapes_skill": "स्किल स्थानांतरित नहीं किया जा सकता: सिमलिंक {{link}} स्किल फ़ोल्डर के बाहर इंगित करता है और नए स्थान पर टूट जाएगा।",
 		"move_restore_failed": "स्किल को मूव करना विफल रहा ({{error}}) और उसका मूल फ़ोल्डर {{path}} पर वापस नहीं लाया जा सका। तुम्हारी स्किल {{backupPath}} में सुरक्षित है; उसे मैन्युअल रूप से वापस ले जाओ।",
-		"symlinked_root_read_only": "The skills folder {{path}} is a symlink and can't be written here. Use a real folder or change the skill in its source folder."
+		"symlinked_root_read_only": "स्किल फ़ोल्डर {{path}} एक प्रतीकात्मक लिंक है और यहाँ लिखा नहीं जा सकता। असली फ़ोल्डर इस्तेमाल करो या स्किल को उसके स्रोत फ़ोल्डर में बदलो।",
+		"publish_unsupported_platform": "इस प्लेटफ़ॉर्म पर स्किल प्रकाशन उपलब्ध नहीं है: {{path}}। स्किल निर्माण और मोड संपादन के लिए Linux चाहिए।"
 	}
 }

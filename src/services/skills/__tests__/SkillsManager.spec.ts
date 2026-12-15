@@ -44,7 +44,19 @@ const {
 // Staged contents captured by the default mock handle writeFile (#2203).
 const mockWrittenContent: string[] = []
 
-import { enoent, GLOBAL_AGENTS_DIR, GLOBAL_ROO_DIR, HOME_DIR, p, PROJECT_DIR, SHARED_DIR } from "./skillsTestHarness"
+// Permission bits the publish helper asks the staged handle to set (#2203).
+const mockHandleChmod = vi.fn(async (_mode: number) => {})
+
+import {
+	enoent,
+	GLOBAL_AGENTS_DIR,
+	GLOBAL_ROO_DIR,
+	HOME_DIR,
+	p,
+	PROJECT_DIR,
+	SHARED_DIR,
+	stubPlatform,
+} from "./skillsTestHarness"
 // Make fs.lstat report the given paths as symlinks
 const mockSymlinks = (...paths: string[]) =>
 	mockLstat.mockImplementation(async (pathArg: string) => ({ isSymbolicLink: () => paths.includes(pathArg) }))
@@ -149,7 +161,12 @@ describe("SkillsManager", () => {
 	const projectAgentsDir = p(PROJECT_DIR, ".agents")
 	const projectAgentsSkillsDir = p(projectAgentsDir, "skills")
 
+	// Publication needs Linux. The mocked suite stubs the platform to linux.
+	// The refusal tests override the stub per test. Restore runs after each test.
+	let restorePlatform: (() => void) | undefined
+
 	beforeEach(() => {
+		restorePlatform = stubPlatform("linux")
 		vi.clearAllMocks()
 		mockLstat.mockReset()
 		// Default: no symlinks. Symlink cases override with mockSymlinks.
@@ -158,15 +175,40 @@ describe("SkillsManager", () => {
 		// Default handle for the pinned publish helper (#2203). The writeFile
 		// capture lets tests assert the staged frontmatter content.
 		mockWrittenContent.length = 0
+		mockHandleChmod.mockClear()
+		// The publish helper reads the real root from the pinned handle (Linux).
+		// The double maps the fd path back to the path the test opened last.
+		// Tests mock realpath as the identity here, so the open path is the root.
+		mockReadlink.mockImplementation(async (linkPath: string) => {
+			if (!String(linkPath).startsWith("/proc/self/fd/")) {
+				throw enoent()
+			}
+			const opened = [...mockOpen.mock.calls]
+				.reverse()
+				.find((call) => !String(call[0] ?? "").startsWith("/proc/self/fd/"))
+			return String(opened?.[0] ?? "")
+		})
 		mockOpen.mockImplementation(async () => ({
 			fd: 7,
 			stat: async () => ({ isDirectory: () => true, dev: 1, ino: 2 }),
 			writeFile: async (data: string) => {
 				mockWrittenContent.push(String(data))
 			},
+			chmod: mockHandleChmod,
 			sync: async () => {},
 			close: async () => {},
 		}))
+		// The publish helper probes the target through /proc/self/fd on Linux.
+		// The double reports a missing target for fd paths and SKILL.md targets.
+		// Tests that need a real target override this mock with a mode shape.
+		mockStat.mockImplementation(async (pathArg: string) => {
+			// The target probe goes through /proc/self/fd. Report it missing.
+			// The parent probe uses the lexical path. Report the handle identity.
+			if (String(pathArg).startsWith("/proc/self/fd/")) {
+				throw enoent()
+			}
+			return { isDirectory: () => true, mode: 0o40755, dev: 1, ino: 2 }
+		})
 
 		// Create mock provider
 		mockProvider = {
@@ -180,6 +222,7 @@ describe("SkillsManager", () => {
 	})
 
 	afterEach(async () => {
+		restorePlatform?.()
 		await skillsManager.dispose()
 	})
 
@@ -1306,14 +1349,18 @@ Instructions`)
 				consoleErrorSpy.mockRestore()
 			})
 
-			it("refuses an update after a transient scan error kept the skill (round 4)", async () => {
+			it("distinguishes retained-root refusal from missing-root refusal (round 4, round 6)", async () => {
 				const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 				mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
 				mockRealpath.mockImplementation(async (value: string) => value)
 				mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["root-skill"] : []))
 				const skillDir = p(globalSkillsDir, "root-skill")
 				mockStat.mockImplementation(async (pathArg: string) => {
-					if (pathArg === skillDir) return { isDirectory: () => true, dev: 1, ino: 2 }
+					// The publish helper probes the target through /proc/self/fd.
+					if (String(pathArg).startsWith("/proc/self/fd/")) {
+						return { isDirectory: () => false, mode: 0o100600 }
+					}
+					if (pathArg === skillDir) return { isDirectory: () => true, mode: 0o100600, dev: 1, ino: 2 }
 					throw enoent()
 				})
 				mockFileExists.mockImplementation(async (file: string) => file === p(skillDir, "SKILL.md"))
@@ -1322,10 +1369,10 @@ name: root-skill
 description: A root skill
 ---
 Instructions`)
-				// Root resolves as a real directory first, then as a symlink
-				// target identity. Discovery retains globalSkillsDir.
+				// Root starts as a real directory. Discovery retains it.
+				let rootIsSymlink = false
 				mockLstat.mockImplementation(async (pathArg: string) => ({
-					isSymbolicLink: () => pathArg === globalSkillsDir,
+					isSymbolicLink: () => pathArg === globalSkillsDir && rootIsSymlink,
 					isDirectory: () => true,
 				}))
 				try {
@@ -1338,9 +1385,15 @@ Instructions`)
 					})
 					await skillsManager.discoverSkills()
 					expect(skillsManager.getSkill("root-skill", "global")).toBeDefined()
-					// Error clears; the update must still refuse the symlinked root.
+					// The root is still a real directory. The update succeeds.
+					// A lost retained root would refuse here with the same key.
 					mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
-					await expect(skillsManager.updateSkillModes("root-skill", "global", ["code"])).rejects.toThrow(
+					await skillsManager.updateSkillModes("root-skill", "global", ["code"])
+					expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
+					// The root becomes a symlink. The update now refuses.
+					mockOpen.mockClear()
+					rootIsSymlink = true
+					await expect(skillsManager.updateSkillModes("root-skill", "global", ["architect"])).rejects.toThrow(
 						"skills:errors.symlinked_root_read_only",
 					)
 					expect(mockOpen).not.toHaveBeenCalledWith(expect.stringContaining(".SKILL.md.tmp-"), "wx")
@@ -1348,6 +1401,92 @@ Instructions`)
 					consoleErrorSpy.mockRestore()
 				}
 			})
+
+			it("preserves the mode of an existing SKILL.md on update (round 6)", async () => {
+				mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+				mockRealpath.mockImplementation(async (value: string) => value)
+				mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["mode-skill"] : []))
+				const skillDir = p(globalSkillsDir, "mode-skill")
+				const skillMd = p(skillDir, "SKILL.md")
+				mockStat.mockImplementation(async (pathArg: string) => {
+					// The publish helper probes the target through /proc/self/fd.
+					if (String(pathArg).startsWith("/proc/self/fd/")) {
+						return { isDirectory: () => false, mode: 0o100600 }
+					}
+					if (pathArg === skillDir) return { isDirectory: () => true, mode: 0o100600, dev: 1, ino: 2 }
+					if (pathArg === skillMd) return { isDirectory: () => false, mode: 0o100600 }
+					throw enoent()
+				})
+				mockFileExists.mockImplementation(async (file: string) => file === skillMd)
+				mockReadFile.mockResolvedValue(`---
+name: mode-skill
+description: A mode skill
+---
+Instructions`)
+				await skillsManager.discoverSkills()
+				await skillsManager.updateSkillModes("mode-skill", "global", ["code"])
+				expect(mockHandleChmod).toHaveBeenCalledWith(0o600)
+				expect(mockRename).toHaveBeenCalledWith(
+					expect.stringContaining(".SKILL.md.tmp-"),
+					expect.stringContaining("SKILL.md"),
+				)
+			})
+
+			it.each(["darwin", "win32"])(
+				"refuses create and update without staging on non-Linux %s (round 6)",
+				async (platform) => {
+					const restore = stubPlatform(platform)
+					try {
+						mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+						mockRealpath.mockImplementation(async (value: string) => value)
+						mockReaddir.mockImplementation(async (dir: string) =>
+							dir === globalSkillsDir ? ["mode-skill"] : [],
+						)
+						const skillDir = p(globalSkillsDir, "mode-skill")
+						mockStat.mockImplementation(async (pathArg: string) => {
+							if (pathArg === skillDir) return { isDirectory: () => true, mode: 0o100644, dev: 1, ino: 2 }
+							throw enoent()
+						})
+						mockFileExists.mockImplementation(async (file: string) => file === p(skillDir, "SKILL.md"))
+						mockReadFile.mockResolvedValue(`---
+name: mode-skill
+description: A mode skill
+---
+Instructions`)
+						mockLstat.mockImplementation(async () => ({
+							isSymbolicLink: () => false,
+							isDirectory: () => true,
+						}))
+						await skillsManager.discoverSkills()
+						mockOpen.mockClear()
+						mockRename.mockClear()
+						mockMkdir.mockClear()
+						await expect(skillsManager.updateSkillModes("mode-skill", "global", ["code"])).rejects.toThrow(
+							"skills:errors.publish_unsupported_platform",
+						)
+						expect(
+							mockOpen.mock.calls.some((call) => String(call[0] ?? "").includes(".SKILL.md.tmp-")),
+						).toBe(false)
+						expect(mockRename).not.toHaveBeenCalled()
+						// Create refuses before the child directory exists.
+						mockFileExists.mockResolvedValue(false)
+						mockOpen.mockClear()
+						mockMkdir.mockClear()
+						await expect(
+							skillsManager.createSkill("fresh-skill", "global", "A fresh skill"),
+						).rejects.toThrow("skills:errors.publish_unsupported_platform")
+						const childMkdir = mockMkdir.mock.calls.filter((call) =>
+							String(call[0] ?? "").includes("fresh-skill"),
+						)
+						expect(childMkdir).toStrictEqual([])
+						expect(
+							mockOpen.mock.calls.some((call) => String(call[0] ?? "").includes(".SKILL.md.tmp-")),
+						).toBe(false)
+					} finally {
+						restore()
+					}
+				},
+			)
 
 			it("should keep the skills of a symlinked root that fails to resolve, until it resolves again", async () => {
 				const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -2299,7 +2438,14 @@ Instructions`)
 			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
 			mockReaddir.mockImplementation(async (dir: string) => (dir === globalAgentsSkillsDir ? ["my-skill"] : []))
 			mockStat.mockImplementation(async (pathArg: string) => {
+				// The publish helper probes the target through /proc/self/fd, then
+				// re-stats the parent path. Both need the handle identity.
+				if (String(pathArg).startsWith("/proc/self/fd/")) {
+					throw enoent()
+				}
 				if (pathArg === agentsSkillDir) return { isDirectory: () => true }
+				if (String(pathArg).endsWith("my-skill"))
+					return { isDirectory: () => true, mode: 0o40755, dev: 1, ino: 2 }
 				throw enoent()
 			})
 			mockFileExists.mockImplementation(async (file: string) => file === agentsSkillMd)
