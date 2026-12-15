@@ -7,6 +7,7 @@ import {
 	RouterModelsMessageType,
 } from "@roo-code/types"
 
+import { buildApiHandler } from "../../../api"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 
@@ -449,7 +450,15 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 		})
 	})
 
-	it("flushes and fetches Poe models with explicit unsaved credentials", async () => {
+	it.each([
+		[undefined, "https://edited.example/v1", "https://edited.example/v1"],
+		["saved-key", "https://edited.example/v1", "https://edited.example/v1"],
+		["saved-key", "", undefined],
+		["saved-key", undefined, undefined],
+	])("uses one Poe form snapshot (saved key: %s, form URL: %s)", async (savedKey, formUrl, expectedUrl) => {
+		mockProvider.getState.mockResolvedValue({
+			apiConfiguration: { poeApiKey: savedKey, poeBaseUrl: "https://saved.example/v1" },
+		})
 		const poeModels = { "claude-sonnet": { contextWindow: 200_000, supportsPromptCache: false } }
 		getModelsMock.mockImplementation(async (options: { provider?: string }) =>
 			options.provider === providerIdentifiers.poe ? poeModels : {},
@@ -458,16 +467,23 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 		await webviewMessageHandler(mockProvider, {
 			type: RouterModelsMessageType.requestRouterModels,
 			values: {
+				provider: providerIdentifiers.poe,
 				poeApiKey: "new-poe-key",
-				poeBaseUrl: "https://poe.example.com/v1",
+				poeBaseUrl: formUrl,
 			},
 		})
 
 		const poeOptions = {
 			provider: providerIdentifiers.poe,
 			apiKey: "new-poe-key",
-			baseUrl: "https://poe.example.com/v1",
+			baseUrl: expectedUrl,
 		}
+		expect(
+			vi.mocked(buildApiHandler).mock.calls.filter(([config]) => config.apiProvider === providerIdentifiers.poe),
+		).toEqual([
+			[{ apiProvider: providerIdentifiers.poe, poeApiKey: "new-poe-key", poeBaseUrl: expectedUrl }],
+			[{ apiProvider: providerIdentifiers.poe, poeApiKey: "new-poe-key", poeBaseUrl: expectedUrl }],
+		])
 		expect(flushModelsMock).toHaveBeenCalledWith(poeOptions, handlerForProvider(providerIdentifiers.poe), true)
 		expect(getModelsMock).toHaveBeenCalledWith(poeOptions, handlerForProvider(providerIdentifiers.poe))
 
@@ -477,6 +493,38 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 		expect(response).toBeDefined()
 		if (!response) throw new Error("Expected routerModels response")
 		expect(response[0].routerModels.poe).toEqual(poeModels)
+	})
+
+	it.each(["", undefined])("does not reuse a saved Poe key when the form key is %s", async (poeApiKey) => {
+		mockProvider.getState.mockResolvedValue({
+			apiConfiguration: { poeApiKey: "saved-key", poeBaseUrl: "https://saved.example/v1" },
+		})
+
+		await webviewMessageHandler(mockProvider, {
+			type: RouterModelsMessageType.requestRouterModels,
+			values: { provider: providerIdentifiers.poe, poeApiKey, poeBaseUrl: "https://edited.example/v1" },
+		})
+
+		expect(buildApiHandler).not.toHaveBeenCalled()
+		expect(flushModelsMock).not.toHaveBeenCalled()
+		expect(getModelsMock).not.toHaveBeenCalled()
+	})
+
+	it("uses the saved Poe pair for discovery without form fields", async () => {
+		const saved = { poeApiKey: "saved-key", poeBaseUrl: "https://saved.example/v1" }
+		mockProvider.getState.mockResolvedValue({ apiConfiguration: saved })
+
+		await webviewMessageHandler(mockProvider, {
+			type: RouterModelsMessageType.requestRouterModels,
+			values: { provider: providerIdentifiers.poe },
+		})
+
+		expect(buildApiHandler).toHaveBeenCalledWith({ ...saved, apiProvider: providerIdentifiers.poe })
+		expect(flushModelsMock).not.toHaveBeenCalled()
+		expect(getModelsMock).toHaveBeenCalledWith(
+			{ provider: providerIdentifiers.poe, apiKey: saved.poeApiKey, baseUrl: saved.poeBaseUrl },
+			handlerForProvider(providerIdentifiers.poe),
+		)
 	})
 
 	it("flushes DeepSeek models when an unsaved base URL is paired with the stored API key", async () => {

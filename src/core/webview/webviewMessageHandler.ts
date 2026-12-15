@@ -1656,15 +1656,23 @@ export const webviewMessageHandler = async (
 				})
 			}
 
-			// Poe is conditional on apiKey
-			const poeApiKey = apiConfiguration.poeApiKey || message?.values?.poeApiKey
-			const poeBaseUrl = apiConfiguration.poeBaseUrl || message?.values?.poeBaseUrl
+			// Explicit Poe discovery uses one form snapshot. A missing or cleared
+			// field must not be filled from the saved profile.
+			const hasPoeOverrides = message.values?.poeApiKey !== undefined || message.values?.poeBaseUrl !== undefined
+			const poeApiKey = hasPoeOverrides ? message.values?.poeApiKey : apiConfiguration.poeApiKey
+			const poeBaseUrl = (hasPoeOverrides ? message.values?.poeBaseUrl : apiConfiguration.poeBaseUrl) || undefined
+			// The Poe SDK also fetches models when the handler is constructed.
+			const catalogHandlerFor = (key: RouterName) =>
+				handlerFor(
+					key === providerIdentifiers.poe ? { ...apiConfiguration, poeApiKey, poeBaseUrl } : apiConfiguration,
+					key,
+				)
 
 			if (poeApiKey) {
-				if (message?.values?.poeApiKey || message?.values?.poeBaseUrl) {
+				if (hasPoeOverrides) {
 					await flushModels(
 						{ provider: providerIdentifiers.poe, apiKey: poeApiKey, baseUrl: poeBaseUrl },
-						handlerFor(apiConfiguration, providerIdentifiers.poe),
+						catalogHandlerFor(providerIdentifiers.poe),
 						true,
 					)
 				}
@@ -1807,12 +1815,12 @@ export const webviewMessageHandler = async (
 			// If refresh flag is set and we have a specific provider, flush its cache first
 			if (shouldRefresh && providerFilter && modelFetchPromises.length > 0) {
 				const targetCandidate = modelFetchPromises[0]
-				await flushModels(targetCandidate.options, handlerFor(apiConfiguration, targetCandidate.key), true)
+				await flushModels(targetCandidate.options, catalogHandlerFor(targetCandidate.key), true)
 			}
 
 			const results = await Promise.allSettled(
 				modelFetchPromises.map(async ({ key, options }) => {
-					const models = await safeGetModels(options, handlerFor(apiConfiguration, key))
+					const models = await safeGetModels(options, catalogHandlerFor(key))
 					return { key, models } // The key is `ProviderName` here.
 				}),
 			)
