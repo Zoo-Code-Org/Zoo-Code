@@ -1,5 +1,8 @@
 import * as path from "path"
+import { constants, type BigIntStats } from "fs"
+import * as fs from "fs/promises"
 
+import type { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { mentionRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 import { getImageMimeType, isSupportedImageMimeType } from "../../utils/imageMime"
 import {
@@ -17,7 +20,7 @@ export interface ResolveImageMentionsOptions {
 	text: string
 	images?: string[]
 	cwd: string
-	rooIgnoreController?: { validateAccess: (filePath: string) => boolean }
+	rooIgnoreController?: Pick<RooIgnoreController, "validateAccess">
 	/** Whether the current model supports images. Defaults to true. */
 	supportsImages?: boolean
 	/** Maximum size per image file in MB. Defaults to 5MB. */
@@ -34,6 +37,51 @@ export interface ResolveImageMentionsResult {
 function isPathWithinCwd(absPath: string, cwd: string): boolean {
 	const rel = path.relative(cwd, absPath)
 	return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)
+}
+
+function sameEntry(before: BigIntStats, after: BigIntStats): boolean {
+	return (
+		before.dev === after.dev &&
+		before.ino === after.ino &&
+		before.ctimeNs === after.ctimeNs &&
+		before.mtimeNs === after.mtimeNs
+	)
+}
+
+/**
+ * Open the canonical target and verify the file and its parent directories before reading any bytes.
+ * Opening with O_NOFOLLOW protects the leaf where supported; directory checks also detect changes
+ * to intermediate components, which O_NOFOLLOW alone does not cover.
+ */
+async function openWorkspaceImage(root: string, relativeTarget: string): Promise<fs.FileHandle | undefined> {
+	const target = path.join(root, relativeTarget)
+	const parts = relativeTarget.split(path.sep).slice(0, -1)
+	const parents: { name: string; stats: BigIntStats }[] = []
+	let parent = root
+	for (const part of ["", ...parts]) {
+		parent = path.join(parent, part)
+		const stats = await fs.lstat(parent, { bigint: true })
+		if (!stats.isDirectory()) return
+		parents.push({ name: parent, stats })
+	}
+
+	const expected = await fs.lstat(target, { bigint: true })
+	if (!expected.isFile()) return
+
+	const file = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+	let verified = false
+	try {
+		const opened = await file.stat({ bigint: true })
+		if (!opened.isFile() || !sameEntry(expected, opened)) return
+		if (!sameEntry(opened, await fs.lstat(target, { bigint: true }))) return
+		for (const { name, stats } of parents.reverse()) {
+			if (!sameEntry(stats, await fs.lstat(name, { bigint: true }))) return
+		}
+		verified = true
+		return file
+	} finally {
+		if (!verified) await file.close()
+	}
 }
 
 function dedupePreserveOrder(values: string[]): string[] {
@@ -102,6 +150,7 @@ export async function resolveImageMentions({
 	const newImages: string[] = []
 	const seenPaths = new Set<string>()
 
+	let canonicalCwd: string | undefined
 	for (const mention of imageMentions) {
 		if (existingImages.length + newImages.length >= MAX_IMAGES_PER_MESSAGE) {
 			break
@@ -122,35 +171,44 @@ export async function resolveImageMentions({
 			continue
 		}
 
-		// Validate image size limits (matches read_file behavior)
 		try {
-			const validationResult = await validateImageForProcessing(
-				absPath,
-				supportsImages,
-				maxImageFileSize,
-				maxTotalImageSize,
-				imageMemoryTracker.getTotalMemoryUsed(),
-			)
+			canonicalCwd ??= await fs.realpath(cwd)
+			const target = await fs.realpath(absPath)
+			if (!isPathWithinCwd(target, canonicalCwd)) continue
 
-			if (!validationResult.isValid) {
-				// Skip this image due to size/memory limits, but continue processing others
+			const relativeTarget = path.relative(canonicalCwd, target)
+			if (
+				rooIgnoreController &&
+				!rooIgnoreController.validateAccess(relativeTarget, { canonicalWorkspaceRelative: true })
+			) {
 				continue
 			}
 
-			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath)
-			if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) {
-				// Fail-soft: skip formats unsupported by the shared image-block contract.
-				continue
-			}
-			// An image that is already attached takes no slot, so a kept mention cannot crowd out a new one.
-			if (existingImages.includes(dataUrl) || newImages.includes(dataUrl)) {
-				continue
-			}
-			newImages.push(dataUrl)
+			const file = await openWorkspaceImage(canonicalCwd, relativeTarget)
+			if (!file) continue
+			try {
+				const validationResult = await validateImageForProcessing(
+					file,
+					supportsImages,
+					maxImageFileSize,
+					maxTotalImageSize,
+					imageMemoryTracker.getTotalMemoryUsed(),
+				)
+				if (!validationResult.isValid) continue
 
-			// Track memory usage
-			if (validationResult.sizeInMB) {
-				imageMemoryTracker.addMemoryUsage(validationResult.sizeInMB)
+				// Preserve MIME selection from the mention, even if an in-workspace link has a different extension.
+				const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath, file)
+				if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) continue
+
+				// An image that is already attached takes no slot, so a kept mention cannot crowd out a new one.
+				if (existingImages.includes(dataUrl) || newImages.includes(dataUrl)) continue
+				newImages.push(dataUrl)
+
+				if (validationResult.sizeInMB) {
+					imageMemoryTracker.addMemoryUsage(validationResult.sizeInMB)
+				}
+			} finally {
+				await file.close()
 			}
 		} catch {
 			// Fail-soft: skip unreadable/missing files.
