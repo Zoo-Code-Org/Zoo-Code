@@ -675,6 +675,15 @@ export class NativeToolCallParser {
 				}
 				break
 
+			case "load_tools":
+				if (partialArgs.names !== undefined || partialArgs.query !== undefined) {
+					nativeArgs = {
+						names: partialArgs.names,
+						query: partialArgs.query,
+					}
+				}
+				break
+
 			case "apply_patch":
 				if (partialArgs.patch !== undefined) {
 					nativeArgs = {
@@ -1198,6 +1207,15 @@ export class NativeToolCallParser {
 				case "mcp_load":
 					if (args.query !== undefined) {
 						nativeArgs = { query: args.query } as NativeArgsFor<TName>
+					}
+					break
+
+				case "load_tools":
+					if (args.names !== undefined || args.query !== undefined) {
+						nativeArgs = {
+							names: args.names ?? null,
+							query: args.query ?? null,
+						} as NativeArgsFor<TName>
 					}
 					break
 

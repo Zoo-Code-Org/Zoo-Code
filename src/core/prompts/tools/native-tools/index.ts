@@ -13,6 +13,7 @@ import fetchUrl from "./fetch_url"
 import generateImage from "./generate_image"
 import getDiagnostics from "./get_diagnostics"
 import listFiles from "./list_files"
+import loadToolsTool from "./load_tools"
 import manageSubagentWorktree from "./manage_subagent_worktree"
 import mcpLoadTool from "./mcp_load"
 import memorySave from "./memory_save"
@@ -49,6 +50,8 @@ export interface NativeToolsOptions {
 	supportsImages?: boolean
 	/** Whether dynamic MCP tool loading limits the attached MCP tools (default: false) */
 	mcpLoad?: boolean
+	/** Whether deferred built-in tools are gated behind load_tools (default: false) */
+	loadTools?: boolean
 }
 
 /**
@@ -58,7 +61,7 @@ export interface NativeToolsOptions {
  * @returns Array of native tool definitions
  */
 export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.ChatCompletionTool[] {
-	const { supportsImages = false, mcpLoad = false } = options
+	const { supportsImages = false, mcpLoad = false, loadTools = false } = options
 
 	const readFileOptions: ReadFileToolOptions = {
 		supportsImages,
@@ -101,6 +104,7 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		updateTodoList,
 		webSearch,
 		writeToFile,
+		...(loadTools ? [loadToolsTool] : []),
 		...(mcpLoad ? [mcpLoadTool] : []),
 	] satisfies OpenAI.Chat.ChatCompletionTool[]
 }

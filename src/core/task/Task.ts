@@ -78,7 +78,15 @@ import { t } from "../../i18n"
 import { getApiMetrics, hasTokenUsageChanged, hasToolUsageChanged } from "../../shared/getApiMetrics"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
-import { DiffStrategy, type AutoApprovalContext, type ToolUse } from "../../shared/tools"
+import {
+	DEFERRED_BUILTIN_TOOL_CATALOG,
+	DEFERRED_BUILTIN_TOOLS,
+	DiffStrategy,
+	type AutoApprovalContext,
+	type ToolUse,
+} from "../../shared/tools"
+import { resolveEffectiveToolPolicy, resolveToolAlias } from "../prompts/tools/effective-tool-policy"
+import type { BuiltinToolMatch } from "../tools/LoadToolsTool"
 import { getModelMaxOutputTokens } from "../../shared/api"
 
 // services
@@ -322,6 +330,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	get attachedMcpToolNames(): Set<string> {
 		return this.mcpToolSelection.names
 	}
+
+	readonly attachedBuiltinToolNames = new Set<string>()
 
 	// The observed on-disk version of each file this task has read. Declared here so the
 	// read tools can record it; a write guard later compares a token against this registry.
@@ -3322,6 +3332,116 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.metadata.task ?? "",
 			this.apiConversationHistory,
 		)
+	}
+
+	public syncAttachedBuiltinToolsFromHistory(): void {
+		for (const message of this.apiConversationHistory) {
+			if (!Array.isArray(message.content)) {
+				continue
+			}
+			for (const block of message.content) {
+				if (!block || typeof block !== "object") {
+					continue
+				}
+				if (message.role === "assistant" && block.type === "tool_use") {
+					const canonical = resolveToolAlias(block.name)
+					if (DEFERRED_BUILTIN_TOOLS.has(canonical)) {
+						this.attachedBuiltinToolNames.add(canonical)
+					} else if (block.name === "load_tools" && block.input && typeof block.input === "object") {
+						const input = block.input as { names?: unknown }
+						if (Array.isArray(input.names)) {
+							for (const item of input.names) {
+								if (typeof item === "string") {
+									const target = resolveToolAlias(item.trim())
+									if (DEFERRED_BUILTIN_TOOLS.has(target)) {
+										this.attachedBuiltinToolNames.add(target)
+									}
+								}
+							}
+						}
+					}
+				} else if (
+					message.role === "user" &&
+					block.type === "tool_result" &&
+					typeof block.content === "string" &&
+					block.content.startsWith("Built-in tools attached")
+				) {
+					for (const match of block.content.matchAll(/^- ([a-z_]+)(?: \(already attached\))?:/gm)) {
+						if (DEFERRED_BUILTIN_TOOLS.has(match[1])) {
+							this.attachedBuiltinToolNames.add(match[1])
+						}
+					}
+				}
+			}
+		}
+	}
+
+	public async loadBuiltinTools(params: { names?: string[]; query?: string }): Promise<BuiltinToolMatch[]> {
+		const provider = this.providerRef.deref()
+		const state = await provider?.getState()
+		const mode = await this.getTaskMode()
+		const modelInfo = this.api.getModel().info
+		const codeIndexManager = provider
+			? (
+					await import("../../services/code-index/code-index-manager-registry")
+				).CodeIndexManagerRegistry.getOrCreate(provider.context, this.cwd)
+			: undefined
+
+		const policy = resolveEffectiveToolPolicy({
+			mode,
+			customModes: state?.customModes,
+			mcpHub: provider?.getMcpHub(),
+			disabledTools: state?.disabledTools,
+			modelInfo,
+			experiments: state?.experiments,
+			todoListEnabled: state?.apiConfiguration?.todoListEnabled ?? true,
+			browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			...this.getRuntimeToolFlags(),
+			codeIndexManager,
+		})
+
+		const allowedEntries = DEFERRED_BUILTIN_TOOL_CATALOG.filter((entry) => policy.tools.has(entry.name))
+		const matches: BuiltinToolMatch[] = []
+		const seen = new Set<string>()
+
+		const attachEntry = (entry: (typeof DEFERRED_BUILTIN_TOOL_CATALOG)[number]) => {
+			if (seen.has(entry.name)) {
+				return
+			}
+			seen.add(entry.name)
+			const added = !this.attachedBuiltinToolNames.has(entry.name)
+			this.attachedBuiltinToolNames.add(entry.name)
+			matches.push({ name: entry.name, description: entry.summary, added })
+		}
+
+		for (const rawName of params.names ?? []) {
+			const canonical = resolveToolAlias(rawName)
+			const exact = allowedEntries.find((entry) => entry.name === canonical)
+			if (exact) {
+				attachEntry(exact)
+			}
+		}
+
+		const queryTokens = (params.query ?? "")
+			.toLowerCase()
+			.split(/[^a-z0-9_]+/)
+			.filter((token) => token.length >= 2)
+		if (queryTokens.length > 0) {
+			const scored = allowedEntries
+				.map((entry) => {
+					const haystack = `${entry.name} ${entry.summary} ${entry.keywords.join(" ")}`.toLowerCase()
+					const score = queryTokens.reduce((acc, token) => acc + (haystack.includes(token) ? 1 : 0), 0)
+					return { entry, score }
+				})
+				.filter(({ score }) => score > 0)
+				.sort((a, b) => b.score - a.score)
+
+			for (const { entry } of scored) {
+				attachEntry(entry)
+			}
+		}
+
+		return matches
 	}
 
 	/** Spec: McpLoadScope LoadNotCancelled. Take the generation before the first await. */

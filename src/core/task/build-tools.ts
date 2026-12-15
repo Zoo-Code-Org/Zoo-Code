@@ -10,9 +10,11 @@ import type { ClineProvider } from "../webview/ClineProvider"
 import type { Task } from "./Task"
 import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
+import { DEFERRED_BUILTIN_TOOLS } from "../../shared/tools"
 import { getModeBySlug, defaultModeSlug } from "../../shared/modes"
 
 import { getNativeTools, getMcpServerTools } from "../prompts/tools/native-tools"
+import loadToolsTool from "../prompts/tools/native-tools/load_tools"
 import {
 	filterNativeToolsForMode,
 	filterMcpToolsForMode,
@@ -20,7 +22,10 @@ import {
 } from "../prompts/tools/filter-tools-for-mode"
 
 interface BuildToolsOptions {
-	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus">
+	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus"> & {
+		attachedBuiltinToolNames?: Set<string>
+		syncAttachedBuiltinToolsFromHistory?: () => void
+	}
 	/** The resolved values from ClineProvider.getState. Absent values use the defaults. */
 	mcpDynamicLoad?: McpDynamicLoadSettings
 	provider: ClineProvider
@@ -158,7 +163,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	// Filter native tools based on mode restrictions. The allowlist is forwarded so the
 	// access_mcp_resource availability check only considers resources from allowed servers;
 	// otherwise a restricted mode could still read resources from disallowed servers.
-	const filteredNativeTools = filterNativeToolsForMode(
+	let filteredNativeTools = filterNativeToolsForMode(
 		nativeTools,
 		mode,
 		customModes,
@@ -168,6 +173,59 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		mcpHub,
 		allowedMcpServers,
 	)
+
+	let advertisedNativeTools = nativeTools
+	if (options.task?.attachedBuiltinToolNames) {
+		options.task.syncAttachedBuiltinToolsFromHistory?.()
+		const attachedBuiltins = options.task.attachedBuiltinToolNames
+		const explicitlyIncluded = new Set(
+			modelInfo?.includedTools?.map((toolName) => resolveToolAlias(toolName)) ?? [],
+		)
+		const effectiveMode = mode ?? defaultModeSlug
+		let deferredAny = false
+
+		const shouldDeferTool = (tool: OpenAI.Chat.ChatCompletionTool): boolean => {
+			const canonical = resolveToolAlias(getToolName(tool))
+			if (!DEFERRED_BUILTIN_TOOLS.has(canonical)) {
+				return false
+			}
+			if (effectiveMode === "orchestrator" && canonical === "new_task") {
+				return false
+			}
+			if (explicitlyIncluded.has(canonical) || attachedBuiltins.has(canonical)) {
+				return false
+			}
+			return true
+		}
+
+		filteredNativeTools = filteredNativeTools.filter((tool) => {
+			if (shouldDeferTool(tool)) {
+				deferredAny = true
+				return false
+			}
+			return true
+		})
+
+		if (deferredAny) {
+			const disabledSet = new Set(disabledTools?.map((t) => resolveToolAlias(t)) ?? [])
+			const excludedSet = new Set(modelInfo?.excludedTools?.map((t) => resolveToolAlias(t)) ?? [])
+			if (!disabledSet.has("load_tools") && !excludedSet.has("load_tools")) {
+				const insertBeforeMcpLoad = (toolsList: OpenAI.Chat.ChatCompletionTool[]) => {
+					const mcpLoadIdx = toolsList.findIndex((tool) => getToolName(tool) === "mcp_load")
+					if (mcpLoadIdx >= 0) {
+						return [...toolsList.slice(0, mcpLoadIdx), loadToolsTool, ...toolsList.slice(mcpLoadIdx)]
+					}
+					return [...toolsList, loadToolsTool]
+				}
+				filteredNativeTools = insertBeforeMcpLoad(filteredNativeTools)
+				advertisedNativeTools = insertBeforeMcpLoad(nativeTools)
+			}
+		}
+
+		if (includeAllToolsWithRestrictions) {
+			advertisedNativeTools = advertisedNativeTools.filter((tool) => !shouldDeferTool(tool))
+		}
+	}
 
 	let advertisedMcpTools = mcpTools
 	if (options.task && gated) {
@@ -209,7 +267,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	// allowed names based on mode filtering
 	if (includeAllToolsWithRestrictions) {
 		// Combine ALL tools (unfiltered native + all MCP + custom)
-		const allTools = [...nativeTools, ...advertisedMcpTools, ...nativeCustomTools]
+		const allTools = [...advertisedNativeTools, ...advertisedMcpTools, ...nativeCustomTools]
 
 		// Extract names of tools that are allowed based on mode filtering.
 		// Resolve any alias names to canonical names to ensure consistency with allTools

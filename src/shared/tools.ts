@@ -144,6 +144,7 @@ export const toolParamNames = [
 	"cron_expression",
 	"max_iterations",
 	"schedule_id",
+	"names",
 ] as const
 
 export type ToolParamName = (typeof toolParamNames)[number]
@@ -274,6 +275,7 @@ export type NativeToolArgs = {
 	update_todo_list: { todos: string }
 	use_mcp_tool: { server_name: string; tool_name: string; arguments?: Record<string, unknown> }
 	mcp_load: { query: string }
+	load_tools: { names?: string[] | null; query?: string | null }
 	write_to_file: { path: string; content: string }
 	// Add more tools as they are migrated to native protocol
 }
@@ -393,7 +395,54 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"skill",
 	"browser_action",
 	"schedule",
+	"load_tools",
 ] as const
+
+export interface DeferredBuiltinToolEntry {
+	name: ToolName
+	summary: string
+	keywords: string[]
+}
+
+/**
+ * Specialized built-in tools deferred behind `load_tools` until requested or
+ * referenced in task history (except when a mode/model explicitly requires them
+ * upfront, e.g. `new_task` in `orchestrator` mode or `modelInfo.includedTools`).
+ */
+export const DEFERRED_BUILTIN_TOOL_CATALOG: readonly DeferredBuiltinToolEntry[] = [
+	{
+		name: "run_subagents",
+		summary: "Run parallel isolated subagents for independent multi-track research or worktree edits.",
+		keywords: ["subagent", "subagents", "parallel", "delegate", "worker", "worktree", "review"],
+	},
+	{
+		name: "new_task",
+		summary: "Create a child task in a specialized mode.",
+		keywords: ["new_task", "subtask", "delegate", "handoff", "mode"],
+	},
+	{
+		name: "render_widget",
+		summary: "Render an interactive inline HTML/CSS/SVG chart, diagram, or UI widget in chat.",
+		keywords: ["widget", "render", "html", "svg", "chart", "diagram", "visual", "ui", "table"],
+	},
+	{
+		name: "schedule",
+		summary: "Create, list, or cancel one-shot timers or recurring cron schedules.",
+		keywords: ["schedule", "cron", "timer", "delay", "recurring", "automation"],
+	},
+	{
+		name: "memory_save",
+		summary: "Save, list, or delete durable project-level workspace notes across sessions.",
+		keywords: ["memory", "remember", "note", "notes", "persist", "convention"],
+	},
+	{
+		name: "skill",
+		summary: "Load specialized skill instructions on demand by skill name.",
+		keywords: ["skill", "skills", "playbook", "instructions", "workflow"],
+	},
+] as const
+
+export const DEFERRED_BUILTIN_TOOLS = new Set<string>(DEFERRED_BUILTIN_TOOL_CATALOG.map((entry) => entry.name))
 
 /**
  * Central registry of tool aliases.

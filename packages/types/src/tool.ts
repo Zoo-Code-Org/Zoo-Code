@@ -37,6 +37,7 @@ export const toolNames = [
 	"use_mcp_tool",
 	"access_mcp_resource",
 	"mcp_load",
+	"load_tools",
 	"ask_followup_question",
 	"attempt_completion",
 	"switch_mode",
