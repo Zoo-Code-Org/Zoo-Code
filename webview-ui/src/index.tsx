@@ -15,5 +15,11 @@ installWebviewDiagnostics()
 getHighlighter().catch((error: Error) => console.error("Failed to initialize Shiki highlighter:", error))
 
 createRoot(document.getElementById("root")!).render(
-	<StrictMode>{document.body.dataset.subagents ? <SubagentMonitor /> : <App />}</StrictMode>,
+	<StrictMode>
+		{document.body.dataset.subagents ? (
+			<SubagentMonitor language={document.documentElement.lang || undefined} />
+		) : (
+			<App />
+		)}
+	</StrictMode>,
 )

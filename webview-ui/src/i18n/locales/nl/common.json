@@ -90,5 +90,45 @@
 	"costs": {
 		"own": "Eigen",
 		"subtasks": "Subtaken"
+	},
+	"subagents": {
+		"title": "Subagenten",
+		"empty": "Nog geen uitvoeringen.",
+		"none": "Geen uitvoeringen in deze weergave.",
+		"stop": "Stoppen",
+		"list": "Uitvoeringslijst",
+		"filtersLabel": "Uitvoeringen filteren",
+		"parentTask": "Bovenliggende taak {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_other": "{{count, number}} tokens",
+		"output": "Live antwoord",
+		"answer": "Resultaat",
+		"partial": "Laatste antwoord",
+		"latest": "Naar nieuwste",
+		"waiting": "Wachten op een beschikbare plek.",
+		"filters": {
+			"all": "Alle",
+			"active": "Actief",
+			"done": "Voltooid"
+		},
+		"states": {
+			"queued": "In wachtrij",
+			"running": "Bezig",
+			"stopping": "Wordt gestopt",
+			"cancelled": "Geannuleerd",
+			"succeeded": "Voltooid",
+			"failed": "Mislukt"
+		},
+		"phases": {
+			"starting": "Starten",
+			"request": "Modelaanvraag",
+			"reading": "Bestanden lezen",
+			"retry": "Wachten op nieuwe poging",
+			"summary": "Samenvatten"
+		},
+		"stopReasons": {
+			"timeout": "De uitvoering heeft de limiet van 10 minuten bereikt.",
+			"disabled": "Subagenten zijn uitgeschakeld in de experimentele instellingen."
+		}
 	}
 }

@@ -90,5 +90,45 @@
 	"costs": {
 		"own": "Eigen",
 		"subtasks": "Unteraufgaben"
+	},
+	"subagents": {
+		"title": "Subagenten",
+		"empty": "Noch keine Ausführungen.",
+		"none": "Keine Ausführungen in dieser Ansicht.",
+		"stop": "Stopp",
+		"list": "Ausführungsliste",
+		"filtersLabel": "Ausführungen filtern",
+		"parentTask": "Übergeordnete Aufgabe {{id}}",
+		"tokens_one": "{{count, number}} Token",
+		"tokens_other": "{{count, number}} Token",
+		"output": "Live-Antwort",
+		"answer": "Ergebnis",
+		"partial": "Letzte Antwort",
+		"latest": "Zum Neuesten",
+		"waiting": "Wartet auf einen freien Platz.",
+		"filters": {
+			"all": "Alle",
+			"active": "Aktiv",
+			"done": "Beendet"
+		},
+		"states": {
+			"queued": "In Warteschlange",
+			"running": "Läuft",
+			"stopping": "Wird gestoppt",
+			"cancelled": "Abgebrochen",
+			"succeeded": "Abgeschlossen",
+			"failed": "Fehlgeschlagen"
+		},
+		"phases": {
+			"starting": "Wird gestartet",
+			"request": "Modellanfrage",
+			"reading": "Dateien werden gelesen",
+			"retry": "Wartet auf Wiederholung",
+			"summary": "Wird zusammengefasst"
+		},
+		"stopReasons": {
+			"timeout": "Die Ausführung hat das 10-Minuten-Limit erreicht.",
+			"disabled": "Subagenten wurden in den experimentellen Einstellungen deaktiviert."
+		}
 	}
 }

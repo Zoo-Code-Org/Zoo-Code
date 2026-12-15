@@ -104,5 +104,47 @@
 	"costs": {
 		"own": "Własne",
 		"subtasks": "Podzadania"
+	},
+	"subagents": {
+		"title": "Podagenci",
+		"empty": "Brak uruchomień.",
+		"none": "Brak uruchomień w tym widoku.",
+		"stop": "Zatrzymaj",
+		"list": "Lista uruchomień",
+		"filtersLabel": "Filtruj uruchomienia",
+		"parentTask": "Zadanie nadrzędne {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_few": "{{count, number}} tokeny",
+		"tokens_many": "{{count, number}} tokenów",
+		"tokens_other": "{{count, number}} tokena",
+		"output": "Odpowiedź na żywo",
+		"answer": "Wynik",
+		"partial": "Ostatnia odpowiedź",
+		"latest": "Przejdź do najnowszej",
+		"waiting": "Oczekiwanie na wolne miejsce.",
+		"filters": {
+			"all": "Wszystkie",
+			"active": "Aktywne",
+			"done": "Zakończone"
+		},
+		"states": {
+			"queued": "W kolejce",
+			"running": "Działa",
+			"stopping": "Zatrzymywanie",
+			"cancelled": "Anulowane",
+			"succeeded": "Ukończone",
+			"failed": "Niepowodzenie"
+		},
+		"phases": {
+			"starting": "Uruchamianie",
+			"request": "Żądanie do modelu",
+			"reading": "Czytanie plików",
+			"retry": "Oczekiwanie na ponowienie",
+			"summary": "Podsumowywanie"
+		},
+		"stopReasons": {
+			"timeout": "Uruchomienie osiągnęło limit 10 minut.",
+			"disabled": "Podagenci zostali wyłączeni w ustawieniach eksperymentalnych."
+		}
 	}
 }

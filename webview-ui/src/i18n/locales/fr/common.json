@@ -97,5 +97,46 @@
 	"costs": {
 		"own": "Propre",
 		"subtasks": "Sous-tâches"
+	},
+	"subagents": {
+		"title": "Sous-agents",
+		"empty": "Aucune exécution pour le moment.",
+		"none": "Aucune exécution dans cette vue.",
+		"stop": "Arrêter",
+		"list": "Liste des exécutions",
+		"filtersLabel": "Filtrer les exécutions",
+		"parentTask": "Tâche parente {{id}}",
+		"tokens_one": "{{count, number}} token",
+		"tokens_many": "{{count, number}} de tokens",
+		"tokens_other": "{{count, number}} tokens",
+		"output": "Réponse en direct",
+		"answer": "Résultat",
+		"partial": "Dernière réponse",
+		"latest": "Aller au plus récent",
+		"waiting": "En attente d’un emplacement disponible.",
+		"filters": {
+			"all": "Toutes",
+			"active": "Actives",
+			"done": "Terminées"
+		},
+		"states": {
+			"queued": "En file d’attente",
+			"running": "En cours",
+			"stopping": "Arrêt en cours",
+			"cancelled": "Annulée",
+			"succeeded": "Terminée",
+			"failed": "Échouée"
+		},
+		"phases": {
+			"starting": "Démarrage",
+			"request": "Requête au modèle",
+			"reading": "Lecture des fichiers",
+			"retry": "En attente de nouvelle tentative",
+			"summary": "Résumé en cours"
+		},
+		"stopReasons": {
+			"timeout": "L’exécution a atteint la limite de 10 minutes.",
+			"disabled": "Les sous-agents ont été désactivés dans les paramètres expérimentaux."
+		}
 	}
 }

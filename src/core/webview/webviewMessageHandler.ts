@@ -89,7 +89,7 @@ import { MessageEnhancer } from "./messageEnhancer"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 import { checkExistKey } from "../../shared/checkExistApiConfig"
 import { getRouterRemovalMessage, getRouterUnavailableSignInMessage } from "../config/routerRemoval"
-import { showSubagents } from "../subagents/panel"
+import { showSubagents, updateSubagentsLanguage } from "../subagents/panel"
 import { subagentConcurrencySchema } from "@roo-code/types"
 import { experimentDefault } from "../../shared/experiments"
 import { Terminal } from "../../integrations/terminal/Terminal"
@@ -1223,6 +1223,7 @@ export const webviewMessageHandler = async (
 						}
 					} else {
 						await provider.contextProxy.setValue(key as keyof RooCodeSettings, newValue)
+						if (key === "language") updateSubagentsLanguage(newValue)
 					}
 					if (key === "mcpEnabled") {
 						await provider.getMcpHub()?.handleMcpEnabledChange(newValue as boolean)

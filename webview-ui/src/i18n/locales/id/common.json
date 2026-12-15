@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "Sendiri",
 		"subtasks": "Subtugas"
+	},
+	"subagents": {
+		"title": "Subagen",
+		"empty": "Belum ada eksekusi.",
+		"none": "Tidak ada eksekusi di tampilan ini.",
+		"stop": "Hentikan",
+		"list": "Daftar eksekusi",
+		"filtersLabel": "Filter eksekusi",
+		"parentTask": "Tugas induk {{id}}",
+		"tokens_other": "{{count, number}} token",
+		"output": "Respons langsung",
+		"answer": "Hasil",
+		"partial": "Respons terakhir",
+		"latest": "Lompat ke terbaru",
+		"waiting": "Menunggu slot tersedia.",
+		"filters": {
+			"all": "Semua",
+			"active": "Aktif",
+			"done": "Selesai"
+		},
+		"states": {
+			"queued": "Dalam antrean",
+			"running": "Berjalan",
+			"stopping": "Menghentikan",
+			"cancelled": "Dibatalkan",
+			"succeeded": "Selesai",
+			"failed": "Gagal"
+		},
+		"phases": {
+			"starting": "Memulai",
+			"request": "Permintaan model",
+			"reading": "Membaca berkas",
+			"retry": "Menunggu percobaan ulang",
+			"summary": "Meringkas"
+		},
+		"stopReasons": {
+			"timeout": "Eksekusi mencapai batas waktu 10 menit.",
+			"disabled": "Subagen dinonaktifkan di pengaturan Eksperimental."
+		}
 	}
 }

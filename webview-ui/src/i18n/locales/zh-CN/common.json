@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "自身",
 		"subtasks": "子任务"
+	},
+	"subagents": {
+		"title": "子智能体",
+		"empty": "暂无运行记录。",
+		"none": "此视图下暂无运行。",
+		"stop": "停止",
+		"list": "运行列表",
+		"filtersLabel": "筛选运行",
+		"parentTask": "父任务 {{id}}",
+		"tokens_other": "{{count, number}} Token",
+		"output": "实时响应",
+		"answer": "结果",
+		"partial": "最后响应",
+		"latest": "跳到最新",
+		"waiting": "正在等待可用槽位。",
+		"filters": {
+			"all": "全部",
+			"active": "进行中",
+			"done": "已结束"
+		},
+		"states": {
+			"queued": "排队中",
+			"running": "运行中",
+			"stopping": "正在停止",
+			"cancelled": "已取消",
+			"succeeded": "已完成",
+			"failed": "失败"
+		},
+		"phases": {
+			"starting": "准备中",
+			"request": "模型请求",
+			"reading": "正在读取文件",
+			"retry": "等待重试",
+			"summary": "正在总结"
+		},
+		"stopReasons": {
+			"timeout": "运行已达到 10 分钟限制。",
+			"disabled": "已在实验性设置中禁用子智能体。"
+		}
 	}
 }

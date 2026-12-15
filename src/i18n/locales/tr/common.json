@@ -237,5 +237,8 @@
 		"fix": "Zoo Code ile düzelt",
 		"improve": "Zoo Code ile iyileştir",
 		"addToContext": "Zoo Code'a ekle"
+	},
+	"subagents": {
+		"title": "Alt ajanlar"
 	}
 }

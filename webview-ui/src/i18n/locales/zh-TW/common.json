@@ -83,5 +83,44 @@
 	"costs": {
 		"own": "自身",
 		"subtasks": "子工作"
+	},
+	"subagents": {
+		"title": "子代理程式",
+		"empty": "尚無執行記錄。",
+		"none": "此檢視中沒有執行項目。",
+		"stop": "停止",
+		"list": "執行清單",
+		"filtersLabel": "篩選執行項目",
+		"parentTask": "父工作 {{id}}",
+		"tokens_other": "{{count, number}} Token",
+		"output": "即時回應",
+		"answer": "結果",
+		"partial": "最後回應",
+		"latest": "跳至最新",
+		"waiting": "正在等待可用名額。",
+		"filters": {
+			"all": "全部",
+			"active": "執行中",
+			"done": "已結束"
+		},
+		"states": {
+			"queued": "排隊中",
+			"running": "執行中",
+			"stopping": "正在停止",
+			"cancelled": "已取消",
+			"succeeded": "已完成",
+			"failed": "失敗"
+		},
+		"phases": {
+			"starting": "準備中",
+			"request": "模型請求",
+			"reading": "正在讀取檔案",
+			"retry": "等待重試",
+			"summary": "正在摘要"
+		},
+		"stopReasons": {
+			"timeout": "執行已達到 10 分鐘上限。",
+			"disabled": "已在實驗性設定中停用子代理程式。"
+		}
 	}
 }

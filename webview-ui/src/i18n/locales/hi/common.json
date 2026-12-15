@@ -90,5 +90,45 @@
 	"costs": {
 		"own": "स्वयं",
 		"subtasks": "उपकार्य"
+	},
+	"subagents": {
+		"title": "उप-एजेंट",
+		"empty": "अभी तक कोई रन नहीं है।",
+		"none": "इस दृश्य में कोई रन नहीं है।",
+		"stop": "रोकें",
+		"list": "रन सूची",
+		"filtersLabel": "रन फ़िल्टर करें",
+		"parentTask": "मूल कार्य {{id}}",
+		"tokens_one": "{{count, number}} टोकन",
+		"tokens_other": "{{count, number}} टोकन",
+		"output": "लाइव उत्तर",
+		"answer": "परिणाम",
+		"partial": "अंतिम उत्तर",
+		"latest": "नवीनतम पर जाएँ",
+		"waiting": "उपलब्ध स्लॉट की प्रतीक्षा है।",
+		"filters": {
+			"all": "सभी",
+			"active": "सक्रिय",
+			"done": "समाप्त"
+		},
+		"states": {
+			"queued": "कतार में",
+			"running": "चल रहा है",
+			"stopping": "रोका जा रहा है",
+			"cancelled": "रद्द",
+			"succeeded": "पूर्ण",
+			"failed": "विफल"
+		},
+		"phases": {
+			"starting": "शुरू हो रहा है",
+			"request": "मॉडल अनुरोध",
+			"reading": "फ़ाइलें पढ़ी जा रही हैं",
+			"retry": "पुनः प्रयास की प्रतीक्षा",
+			"summary": "सारांश बनाया जा रहा है"
+		},
+		"stopReasons": {
+			"timeout": "रन 10 मिनट की सीमा तक पहुँच गया।",
+			"disabled": "प्रायोगिक सेटिंग्स में उप-एजेंट अक्षम किए गए थे।"
+		}
 	}
 }

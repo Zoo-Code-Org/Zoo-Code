@@ -241,5 +241,8 @@
 		"fix": "Napraw z Zoo Code",
 		"improve": "Ulepsz z Zoo Code",
 		"addToContext": "Dodaj do Zoo Code"
+	},
+	"subagents": {
+		"title": "Podagenci"
 	}
 }

@@ -240,5 +240,8 @@
 		"fix": "使用 Zoo Code 修复",
 		"improve": "使用 Zoo Code 改进",
 		"addToContext": "添加到 Zoo Code"
+	},
+	"subagents": {
+		"title": "子智能体"
 	}
 }
