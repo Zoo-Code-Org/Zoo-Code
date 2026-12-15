@@ -3,9 +3,10 @@ import path from "path"
 import { addCustomInstructions, loadRuleFiles, type InstructionFailureCollector } from "../custom-instructions"
 
 vi.mock("fs/promises", () => ({
-	default: { stat: vi.fn(), lstat: vi.fn(), readFile: vi.fn(), readdir: vi.fn(), readlink: vi.fn() },
+	default: { stat: vi.fn(), realpath: vi.fn(), readFile: vi.fn(), readdir: vi.fn() },
 }))
 vi.mock("../../../../services/roo-config", () => ({
+	getGlobalRooDirectory: () => path.resolve("global-roo"),
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo"), path.join(cwd, "child", ".roo")],
 	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd, path.join(cwd, "child")],
@@ -19,7 +20,10 @@ const directoryStats = { isFile: () => false, isDirectory: () => true, isSymboli
 beforeEach(() => {
 	vi.resetAllMocks()
 	vi.mocked(fs.stat).mockRejectedValue(missing)
-	vi.mocked(fs.lstat).mockRejectedValue(missing)
+	vi.mocked(fs.realpath).mockImplementation(async (filename) => {
+		if (/\.rooignore$|AGENTS?(\.local)?\.md$/.test(String(filename))) throw missing
+		return String(filename)
+	})
 	vi.mocked(fs.readFile).mockRejectedValue(missing)
 	vi.mocked(fs.readdir).mockResolvedValue([])
 })
@@ -34,7 +38,6 @@ function build(failures?: InstructionFailureCollector, mode = "code", cwd = work
 describe("instruction refresh failure collection", () => {
 	it.each(["ENOENT", "ENOTDIR", "EISDIR"])("does not report absent %s sources", async (code) => {
 		vi.mocked(fs.stat).mockRejectedValue({ code })
-		vi.mocked(fs.lstat).mockRejectedValue({ code })
 		vi.mocked(fs.readFile).mockRejectedValue({ code })
 		const failures: InstructionFailureCollector = []
 		await build(failures)
@@ -111,9 +114,10 @@ describe("instruction refresh failure collection", () => {
 	})
 
 	it("reports agent metadata and content failures while preserving alternative selection", async () => {
-		vi.mocked(fs.lstat).mockImplementation(async (filename) => {
+		vi.mocked(fs.realpath).mockImplementation(async (filename) => {
 			if (String(filename).endsWith("AGENTS.local.md")) throw { code: "EPERM" }
-			return fileStats as never
+			if (String(filename).endsWith(".rooignore")) throw missing
+			return String(filename)
 		})
 		vi.mocked(fs.readFile).mockImplementation(async (filename) => {
 			if (String(filename).endsWith("AGENTS.md")) throw { code: "EACCES" }
@@ -128,31 +132,17 @@ describe("instruction refresh failure collection", () => {
 		])
 	})
 
-	it.each(["readlink", "stat", "readdir"] as const)("reports symlink %s failures", async (operation) => {
-		const linkPath = path.join(workspace, "AGENTS.md")
-		const targetPath = path.join(workspace, "target")
-		vi.mocked(fs.lstat).mockImplementation(async (filename) => {
-			if (filename === linkPath) return { isSymbolicLink: () => true } as never
-			throw missing
+	it("reports a rule source whose canonical path cannot be resolved", async () => {
+		const link = path.join(workspace, "AGENTS.md")
+		vi.mocked(fs.realpath).mockImplementation(async (filename) => {
+			if (filename === link) throw { code: "ELOOP" }
+			if (String(filename).endsWith(".rooignore")) throw missing
+			return String(filename)
 		})
-		vi.mocked(fs.readlink).mockImplementation(async () => {
-			if (operation === "readlink") throw { code: "ELOOP" }
-			return "target"
-		})
-		vi.mocked(fs.stat).mockImplementation(async (filename) => {
-			if (filename !== targetPath) throw missing
-			if (operation === "stat") throw { code: "EACCES" }
-			return directoryStats as never
-		})
-		vi.mocked(fs.readdir).mockRejectedValue({ code: "EIO" })
 		const failures: InstructionFailureCollector = []
 		await build(failures)
-		expect(failures).toEqual([
-			{
-				sourcePath: operation === "readlink" ? linkPath : targetPath,
-				code: { readlink: "ELOOP", stat: "EACCES", readdir: "EIO" }[operation],
-			},
-		])
+		expect(failures).toEqual([{ sourcePath: link, code: "ELOOP" }])
+		expect(fs.readFile).not.toHaveBeenCalledWith(link, "utf-8")
 	})
 
 	it("reloads edits, removals, saved clears and current scope without duplicates", async () => {
@@ -162,7 +152,10 @@ describe("instruction refresh failure collection", () => {
 			[path.join(workspace, ".roorules"), "old generic"],
 			[path.join(workspace, "AGENTS.md"), "agent guidance"],
 		])
-		vi.mocked(fs.lstat).mockResolvedValue(fileStats as never)
+		vi.mocked(fs.realpath).mockImplementation(async (filename) => {
+			if (String(filename).endsWith(".rooignore")) throw missing
+			return String(filename)
+		})
 		vi.mocked(fs.readFile).mockImplementation(async (filename) => {
 			const content = sources.get(String(filename))
 			if (content === undefined) throw missing
