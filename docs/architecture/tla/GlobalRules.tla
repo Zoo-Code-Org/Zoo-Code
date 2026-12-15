@@ -9,7 +9,7 @@
 \* Result: GlobalRules.cfg passes in 96 states. NoHome fails GlobalLoaded in 85 states. Duplicate fails NoDuplicateLoad in 93 states. EnumHome fails NoDuplicateLoad in 88 states.
 \* A gate or presence change clears the last build. The next Load action builds again.
 \* Cost: TLC runs in under 1 second for each config. Agent time is not measured.
-\* Review: 0 covered, 1 added, 0 gap. The added finding is the enumHome duplicate from resume audit.
+\* Review: 0 covered, 2 added, 0 gap. Round 2 added: the enumerated home entry in the passing model (PR 2986, GlobalRules.tla thread), and the symlink-home duplicate guard test (PR 2986, global-agent-rules.spec.ts thread).
 
 EXTENDS Naturals, Sequences
 
@@ -37,9 +37,16 @@ Init ==
     /\ built = FALSE
     /\ loaded = <<>>
 
-\* The directories in load order without the enumeration branch.
-\* The home directory is first. One entry only when cwd is the home directory.
-SourceSeq == IF isHomeProject THEN <<"home">> ELSE <<"home", "project">>
+\* The enumeration branch adds the home entry when subfolder rules are on
+\* and discovery reaches the home directory. The loader keeps that entry
+\* in the source list. The skip decision in KeptSeq drops it.
+\* A home workspace never adds a second entry. The top load is skipped then.
+RawEnum(base) ==
+    IF isHomeProject THEN base
+    ELSE IF subfolderOn /\ enumHome THEN base \o <<"home">>
+    ELSE base
+
+SourceSeq == RawEnum(IF isHomeProject THEN <<"home">> ELSE <<"home", "project">>)
 
 \* The project label is the home directory when cwd is the home directory.
 Label(d) == IF isHomeProject /\ d = "project" THEN "home" ELSE d
@@ -52,11 +59,24 @@ FilterSeq(seq, i) ==
     ELSE IF Present(seq[i]) THEN <<Label(seq[i])>> \o FilterSeq(seq, i + 1)
     ELSE FilterSeq(seq, i + 1)
 
+\* The skip decision. The loader drops an enumerated home entry.
+\* The sabotage config keeps every entry. The guard is then off.
+KeepAt(seq, i) ==
+    IF ~isHomeProject /\ subfolderOn /\ enumHome /\ seq[i] = "home" /\ i = 3
+    THEN FALSE
+    ELSE TRUE
+
+RECURSIVE KeptSeq(_, _)
+KeptSeq(seq, i) ==
+    IF i > Len(seq) THEN <<>>
+    ELSE IF KeepAt(seq, i) THEN <<seq[i]>> \o KeptSeq(seq, i + 1)
+    ELSE KeptSeq(seq, i + 1)
+
 \* The loaded sequence for the current gate, presence and enumeration values.
 \* Dedupe drops the enumerated home entry. A home workspace loads once.
 LoadSeq ==
     IF ~gateOn THEN <<>>
-    ELSE FilterSeq(SourceSeq, 1)
+    ELSE FilterSeq(KeptSeq(SourceSeq, 1), 1)
 
 FlipGate ==
     \E b \in BOOLEAN :

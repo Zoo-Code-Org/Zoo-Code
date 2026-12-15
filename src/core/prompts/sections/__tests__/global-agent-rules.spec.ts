@@ -212,6 +212,7 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 		vi.mocked(mockLstat).mockResolvedValue(fileStats as never)
 		readByPath({
 			[path.join(alias, "AGENTS.md")]: "home workspace rules",
+			[path.join(homeDir, "AGENTS.md")]: "home workspace rules",
 		})
 
 		const result = await addCustomInstructions("", "", alias, "code", {
