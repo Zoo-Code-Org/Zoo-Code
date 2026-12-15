@@ -58,6 +58,20 @@ type OpenRouterChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParams & {
 	session_id?: string
 }
 
+// Normalized copy of the static prompt-caching allowlist for the fallback
+// lookup (#2502). Aliases are stripped of their leading `~` and dots in
+// version numbers are replaced with hyphens, so a request id and an allowlist
+// entry match regardless of which spelling each side uses (e.g.
+// `anthropic/claude-3.5-sonnet` vs `anthropic/claude-3-5-sonnet`). Built once
+// at module load; the resolved ModelInfo remains the primary authority.
+function normalizePromptCacheId(id: string): string {
+	return id.replace(/^~/, "").replace(/\./g, "-")
+}
+
+const OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED = new Set(
+	Array.from(OPEN_ROUTER_PROMPT_CACHING_MODELS, normalizePromptCacheId),
+)
+
 // Zod schema for OpenRouter error response structure (for caught exceptions)
 const OpenRouterErrorResponseSchema = z.object({
 	error: z
@@ -331,17 +345,12 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// model's `input_cache_read` pricing. The resolved ModelInfo is the
 		// authority, so new and renamed model ids (e.g.
 		// `anthropic/claude-opus-4.8`) are cacheable without a code change
-		// (#2502).
-		// Normalize dot/hyphen variants of Claude model IDs for static allowlist
-		// fallback lookup (#2502): e.g. `claude-3.5-sonnet` and `claude-3-5-sonnet`.
-		// The normalized ID is checked against the allowlist as well, and the
-		// `~` alias prefix is stripped before matching.
-		const normalizedId = modelId.replace(/^~/, "").replace(/\./g, "-")
-		const allowlistedId = modelId.replace(/^~/, "")
+		// (#2502). The fallback compares the normalized id (dots and `~`
+		// aliases folded) against the normalized allowlist, so both dot and
+		// hyphen spellings of a version number match in either direction.
 		if (
 			model.info.supportsPromptCache === true ||
-			OPEN_ROUTER_PROMPT_CACHING_MODELS.has(allowlistedId) ||
-			OPEN_ROUTER_PROMPT_CACHING_MODELS.has(normalizedId)
+			OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED.has(normalizePromptCacheId(modelId))
 		) {
 			// OpenRouter aliases can be prefixed with `~` (e.g.
 			// `~google/gemini-*-latest`), so the provider prefix must be read

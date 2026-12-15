@@ -287,35 +287,50 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		expect(JSON.stringify(messages.find((message) => message.role === "system"))).toContain("cache_control")
 	})
 
-	it("adds cache markers for a hyphen/dot variant of an allowlisted Claude ID when catalog record omits supportsPromptCache", async () => {
-		// The static allowlist contains "anthropic/claude-3.5-sonnet", but the model
-		// id in the request is "anthropic/claude-3-5-sonnet" (dot/hyphen variant).
-		// The fallback lookup must normalize both variants so either spelling hits
-		// the allowlist and cache markers are added.
-		const { body } = await replay("anthropic/claude-3-5-sonnet", {
-			models: {
-				"anthropic/claude-3-5-sonnet": {
-					maxTokens: 8192,
-					contextWindow: 200_000,
-					inputPrice: 1,
-					outputPrice: 2,
-					description: "test model",
+	it.each([
+		{
+			name: "hyphen-spelled id matching a dot-spelled allowlist entry",
+			requestId: "anthropic/claude-sonnet-4-5",
+			allowlistedId: "anthropic/claude-sonnet-4.5",
+		},
+		{
+			name: "dot-spelled id matching a hyphen-spelled allowlist entry",
+			requestId: "anthropic/claude-opus-5.5",
+			allowlistedId: "anthropic/claude-opus-5-5",
+		},
+	])(
+		"falls back to the static allowlist in both dot/hyphen directions when supportsPromptCache is omitted: $name",
+		async ({ requestId, allowlistedId }) => {
+			// The catalog record omits supportsPromptCache, so capability comes
+			// exclusively from the static fallback. Normalizing both sides makes
+			// the lookup match regardless of which spelling the request id and
+			// the allowlist entry use.
+			const { body } = await replay(requestId, {
+				models: {
+					[requestId]: {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
 				},
-			},
-		})
+			})
+			// Sanity: the request id must not literally equal an allowlist entry.
+			expect(allowlistedId).not.toBe(requestId)
 
-		const messages = body.messages as Array<Record<string, unknown>>
-		// Assert the complete outgoing messages array: the system message must
-		// have a cache_control marker, and the user message must also be marked.
-		// The Anthropic breaker normalizes content to parts and adds cache_control.
-		expect(messages).toEqual([
-			{
-				role: "system",
-				content: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
-			},
-			{ role: "user", content: [{ type: "text", text: "hello", cache_control: { type: "ephemeral" } }] },
-		])
-	})
+			// Assert the complete outgoing messages array: the Anthropic breaker
+			// normalizes content into parts and marks the system message and the
+			// last user message with cache_control.
+			expect(body.messages).toEqual([
+				{
+					role: "system",
+					content: [{ type: "text", text: "system prompt", cache_control: { type: "ephemeral" } }],
+				},
+				{ role: "user", content: [{ type: "text", text: "hello", cache_control: { type: "ephemeral" } }] },
+			])
+		},
+	)
 
 	it("sends a stable session_id derived from the task id", async () => {
 		const { body } = await replay("openai/gpt-4.1-nano", { taskId: "task-123" })
@@ -380,7 +395,7 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 		expect(JSON.stringify(messages)).not.toContain("cache_control")
 	})
 
-	it.each(["google/gemini-2.5-flash", "~google/gemini-2.5-flash"])(
+	it.each(["google/gemini-cache-test", "~google/gemini-cache-test"])(
 		"adds Gemini cache breakpoints for a non-allowlisted google id: %s",
 		async (modelId) => {
 			// Google ids that are not on the static allowlist must still get the
@@ -421,6 +436,46 @@ describe("OpenRouter prompt caching (issues #2502, #1277)", () => {
 				{ role: "assistant", content: "answer" },
 				{ role: "user", content: [{ type: "text", text: "latest" }] },
 			])
+		},
+	)
+
+	it.each([
+		{ name: "supportsPromptCache omitted", supportsPromptCache: undefined },
+		{ name: "supportsPromptCache false", supportsPromptCache: false },
+	])(
+		"leaves a non-allowlisted google id unmarked when the catalog record lacks cache capability: $name",
+		async ({ supportsPromptCache }) => {
+			// Negative case for the Gemini test id: without catalog cache
+			// capability and without allowlist membership, no breaker may run,
+			// so the request stays unmarked end to end.
+			const modelId = "google/gemini-cache-test"
+			const { body } = await replay(modelId, {
+				models: {
+					[modelId]: {
+						maxTokens: 8192,
+						contextWindow: 200_000,
+						...(typeof supportsPromptCache === "boolean" && { supportsPromptCache }),
+						inputPrice: 1,
+						outputPrice: 2,
+						description: "test model",
+					},
+				},
+				messages: [
+					{ role: "user", content: "first" },
+					{ role: "assistant", content: "answer" },
+					{ role: "user", content: "latest" },
+				],
+			})
+
+			// Assert the complete ordered array: no cache_control anywhere, and
+			// user text is not rewritten into parts by any breaker.
+			expect(body.messages).toEqual([
+				{ role: "system", content: "system prompt" },
+				{ role: "user", content: "first" },
+				{ role: "assistant", content: "answer" },
+				{ role: "user", content: "latest" },
+			])
+			expect(JSON.stringify(body.messages)).not.toContain("cache_control")
 		},
 	)
 })
