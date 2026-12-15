@@ -81,7 +81,9 @@ function namedFiles(tool: ClineSayTool): { paths: string[]; hasUnnamedFiles: boo
 	const batched = [...(tool.batchFiles ?? []), ...(tool.batchDiffs ?? []), ...(tool.batchDirs ?? [])]
 
 	return {
-		paths: [...(tool.path === undefined ? [] : [tool.path]), ...batched.map((file) => file.path)],
+		paths: [tool.path, tool.movePath, ...batched.map((file) => file.path)].filter(
+			(filePath) => filePath !== undefined,
+		),
 		hasUnnamedFiles: !!tool.additionalFileCount,
 	}
 }

@@ -1019,6 +1019,7 @@ export interface ClineSayTool {
 		| "updateTodoList"
 		| "skill"
 	path?: string
+	movePath?: string // Destination for an edit that moves a file
 	// For readCommandOutput
 	readStart?: number
 	readEnd?: number

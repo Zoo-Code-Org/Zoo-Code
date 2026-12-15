@@ -535,7 +535,7 @@ export const ChatRowContent = ({
 						</div>
 						<div className="pl-6">
 							<CodeAccordion
-								path={tool.path}
+								path={tool.movePath ? `${tool.path} → ${tool.movePath}` : tool.path}
 								code={unifiedDiff ?? tool.content ?? tool.diff ?? ""}
 								language="diff"
 								progressStatus={message.progressStatus}
