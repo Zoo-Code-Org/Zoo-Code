@@ -56,14 +56,9 @@ export class FileMemento implements Memento {
 	 * Save data to the JSON file
 	 */
 	private saveToFile(): void {
-		try {
-			// Ensure directory exists
-			const dir = path.dirname(this.filePath)
-			ensureDirectoryExists(dir)
-			fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2))
-		} catch (error) {
-			console.warn(`Failed to save state to ${this.filePath}:`, error)
-		}
+		const dir = path.dirname(this.filePath)
+		ensureDirectoryExists(dir)
+		fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2))
 	}
 
 	/**

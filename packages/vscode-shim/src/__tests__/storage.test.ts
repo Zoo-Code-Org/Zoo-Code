@@ -56,6 +56,13 @@ describe("FileMemento", () => {
 		expect(memento.get("key")).toBeUndefined()
 	})
 
+	it("rejects a deletion if the updated state cannot be saved", async () => {
+		const memento = new FileMemento(mementoPath)
+		fs.mkdirSync(mementoPath)
+
+		await expect(memento.update("legacy", undefined)).rejects.toThrow()
+	})
+
 	it("should return all keys", async () => {
 		const memento = new FileMemento(mementoPath)
 
@@ -174,5 +181,28 @@ describe("FileSecretStorage", () => {
 
 		// Should be 0600 (owner read/write only)
 		expect(mode).toBe(0o600)
+
+		fs.chmodSync(secretsPath, 0o644)
+		await storage.store("key", "replacement")
+		expect(fs.statSync(secretsPath).mode & 0o777).toBe(0o600)
+		expect(await new FileSecretStorage(tempDir).get("key")).toBe("replacement")
+	})
+
+	it("rejects a failed replacement without publishing the uncommitted secret", async () => {
+		const storage = new FileSecretStorage(tempDir)
+		fs.mkdirSync(path.join(tempDir, "secrets.json"))
+		const change = vi.fn()
+		storage.onDidChange(change)
+
+		await expect(storage.store("key", "uncommitted")).rejects.toThrow()
+		expect(await storage.get("key")).toBeUndefined()
+		expect(change).not.toHaveBeenCalled()
+		expect(fs.readdirSync(tempDir)).toEqual(["secrets.json"])
+	})
+
+	it("does not treat an unreadable secret file as an empty store", () => {
+		fs.mkdirSync(path.join(tempDir, "secrets.json"))
+
+		expect(() => new FileSecretStorage(tempDir)).toThrow("Failed to load secrets")
 	})
 })

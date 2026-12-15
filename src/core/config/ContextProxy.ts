@@ -35,7 +35,10 @@ const PASS_THROUGH_STATE_KEYS = ["taskHistory"]
  * secrets. `initialize` moves a legacy value into secret storage, and
  * `resetAllState` clears any leftover plaintext copy.
  */
-const LEGACY_PLAINTEXT_SECRET_KEYS = ["mimoApiKey"] as const
+const LEGACY_PLAINTEXT_SECRET_KEYS = [
+	"mimoApiKey",
+	"vertexJsonCredentials",
+] as const satisfies readonly SecretStateKey[]
 
 /** `ContextProxy.setValues` could not store every key: which ones it stored, which it did not, and the first failure. */
 export class SettingsWriteError extends Error {
@@ -183,11 +186,11 @@ export class ContextProxy {
 			try {
 				const plaintextValue = this.originalContext.globalState.get<string>(key)
 
-				if (!plaintextValue) {
+				if (plaintextValue === undefined) {
 					continue
 				}
 
-				if (!this.secretCache[key]) {
+				if (this.secretCache[key] === undefined) {
 					await this.originalContext.secrets.store(key, plaintextValue)
 					this.secretCache[key] = plaintextValue
 				}
@@ -695,6 +698,8 @@ export class ContextProxy {
 			...PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
 				.filter((key) => !!this.stateCache[key])
 				.reduce((acc, key) => ({ ...acc, [key]: undefined }), {} as ProviderSettings),
+			// Keep clearing inline credentials when the next profile omits them (for example, when it uses ADC).
+			...(this.secretCache.vertexJsonCredentials !== undefined ? { vertexJsonCredentials: undefined } : {}),
 			...values,
 		})
 	}
