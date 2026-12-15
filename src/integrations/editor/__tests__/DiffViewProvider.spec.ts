@@ -4,6 +4,8 @@ import type { Task } from "../../../core/task/Task"
 import type { Mock } from "vitest"
 import * as vscode from "vscode"
 import delay from "delay"
+import { createDirectoriesForFile } from "../../../utils/fs"
+import { inspectWriteTarget, writeUnredirectedFile } from "../../../utils/writeTarget"
 import { DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { makePosition, makeRange, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
@@ -16,13 +18,17 @@ vi.mock("delay", () => ({
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn().mockResolvedValue("file content"),
-	writeFile: vi.fn().mockResolvedValue(undefined),
 	access: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock utils
 vi.mock("../../../utils/fs", () => ({
 	createDirectoriesForFile: vi.fn().mockResolvedValue([]),
+}))
+
+vi.mock("../../../utils/writeTarget", () => ({
+	inspectWriteTarget: vi.fn().mockResolvedValue(undefined),
+	writeUnredirectedFile: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock path
@@ -783,8 +789,7 @@ describe("DiffViewProvider", () => {
 			const result = await diffViewProvider.saveDirectly("test.ts", "new content", true, true, 2000)
 
 			// Verify file was written
-			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(writeUnredirectedFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
 
 			// Verify file was opened without focus
 			expect(vscode.window.showTextDocument).toHaveBeenCalledWith(
@@ -802,12 +807,19 @@ describe("DiffViewProvider", () => {
 			expect(result.finalContent).toBe("new content")
 		})
 
+		it("stops before creating directories or writing when the destination is redirected", async () => {
+			vi.mocked(inspectWriteTarget).mockRejectedValueOnce(new Error("Cannot write through a symbolic link"))
+
+			await expect(diffViewProvider.saveDirectly("test.ts", "new content")).rejects.toThrow("symbolic link")
+			expect(createDirectoriesForFile).not.toHaveBeenCalled()
+			expect(writeUnredirectedFile).not.toHaveBeenCalled()
+		})
+
 		it("should not open file when openWithoutFocus is false", async () => {
 			await diffViewProvider.saveDirectly("test.ts", "new content", false, true, 1000)
 
 			// Verify file was written
-			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(writeUnredirectedFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
 
 			// Verify file was NOT opened
 			expect(vscode.window.showTextDocument).not.toHaveBeenCalled()
@@ -821,8 +833,7 @@ describe("DiffViewProvider", () => {
 			await diffViewProvider.saveDirectly("test.ts", "new content", true, false, 1000)
 
 			// Verify file was written
-			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(writeUnredirectedFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content")
 
 			// Verify delay was NOT called
 			expect(mockDelay).not.toHaveBeenCalled()

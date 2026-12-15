@@ -14,6 +14,7 @@ import {
 } from "@roo-code/types"
 
 import { createDirectoriesForFile } from "../../utils/fs"
+import { inspectWriteTarget, writeUnredirectedFile } from "../../utils/writeTarget"
 import { arePathsEqual, getReadablePath } from "../../utils/path"
 import { formatResponse } from "../../core/prompts/responses"
 import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
@@ -94,6 +95,7 @@ export class DiffViewProvider {
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
+		await inspectWriteTarget(absolutePath)
 		this.isEditing = true
 
 		// Capture the current scroll position before we close the tab so we can
@@ -111,6 +113,7 @@ export class DiffViewProvider {
 			)
 
 			if (existingDocument && existingDocument.isDirty) {
+				await inspectWriteTarget(absolutePath)
 				await existingDocument.save()
 			}
 		}
@@ -127,11 +130,10 @@ export class DiffViewProvider {
 
 		// For new files, create any necessary directories and keep track of new
 		// directories to delete if the user denies the operation.
-		this.createdDirs = await createDirectoriesForFile(absolutePath)
-
-		// Make sure the file exists before we open it.
 		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
+			await inspectWriteTarget(absolutePath)
+			this.createdDirs = await createDirectoriesForFile(absolutePath)
+			await writeUnredirectedFile(absolutePath, "", true)
 		}
 
 		// If the file was already open, close it (must happen after showing the
@@ -340,6 +342,7 @@ export class DiffViewProvider {
 		const editedContent = updatedDocument.getText()
 
 		if (updatedDocument.isDirty) {
+			await inspectWriteTarget(absolutePath)
 			await updatedDocument.save()
 		}
 
@@ -529,6 +532,7 @@ export class DiffViewProvider {
 
 		if (!fileExists) {
 			if (updatedDocument.isDirty) {
+				await inspectWriteTarget(absolutePath)
 				await updatedDocument.save()
 			}
 
@@ -536,10 +540,12 @@ export class DiffViewProvider {
 			// The file was newly created for this edit; close its transiently
 			// opened tab before deleting it from disk.
 			await this.closeFileTab(absolutePath)
+			await inspectWriteTarget(absolutePath)
 			await fs.unlink(absolutePath)
 
 			// Remove only the directories we created, in reverse order.
 			for (let i = this.createdDirs.length - 1; i >= 0; i--) {
+				await inspectWriteTarget(this.createdDirs[i])
 				await fs.rmdir(this.createdDirs[i])
 			}
 		} else {
@@ -557,6 +563,7 @@ export class DiffViewProvider {
 			// this won't show in local history unless of course the user made
 			// changes and saved during the edit.
 			await vscode.workspace.applyEdit(edit)
+			await inspectWriteTarget(absolutePath)
 			await updatedDocument.save()
 
 			await this.closeAllDiffViews()
@@ -1156,8 +1163,9 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
+		await inspectWriteTarget(absolutePath)
 		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		await writeUnredirectedFile(absolutePath, content)
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1173,6 +1181,7 @@ export class DiffViewProvider {
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
 			if (doc.isDirty) {
+				await inspectWriteTarget(absolutePath)
 				await doc.save()
 			}
 
