@@ -866,6 +866,33 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
 		})
 
+		it.each([
+			["a different file", makeUri(`${mockCwd}/other.ts`)],
+			["a virtual document", makeUri(`${mockCwd}/test.ts`, { scheme: "diff" })],
+		])("does not save %s under file approval", async (_description, uri) => {
+			const save = vi.fn().mockResolvedValue(true)
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ uri, isDirty: true, save }),
+			})
+
+			await expect(diffViewProvider.saveChanges(false, 0, `${mockCwd}/test.ts`)).rejects.toThrow(
+				"The editor does not match the approved file.",
+			)
+			expect(save).not.toHaveBeenCalled()
+		})
+
+		it("saves the approved file even when its new content is empty", async () => {
+			const save = vi.fn().mockResolvedValue(true)
+			diffViewProvider["newContent"] = ""
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ uri: makeUri(`${mockCwd}/test.ts`), isDirty: true, save }),
+			})
+
+			await diffViewProvider.saveChanges(false, 0, `${mockCwd}/test.ts`)
+
+			expect(save).toHaveBeenCalledOnce()
+		})
+
 		it("should apply diagnostic delay when diagnosticsEnabled is true", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
