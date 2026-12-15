@@ -154,6 +154,18 @@ describe("GeminiHandler vertex credentials wiring", () => {
 		errorSpy.mockRestore()
 	})
 
+	it("rejects an unsupported Vertex region before creating the client", () => {
+		expect(() => new VertexHandler({ vertexRegion: "invalid region" })).toThrow("Invalid Vertex AI region")
+		expect(googleGenAICtor).not.toHaveBeenCalled()
+	})
+
+	it("rejects custom Gemini destinations outside the selected Vertex region", () => {
+		expect(
+			() => new VertexHandler({ vertexRegion: "us-central1", googleGeminiBaseUrl: "https://other.example" }),
+		).toThrow("Google endpoint")
+		expect(googleGenAICtor).not.toHaveBeenCalled()
+	})
+
 	it("passes parsed JSON credentials through to GoogleGenAI", () => {
 		new GeminiHandler({
 			apiModelId: "gemini-2.0-flash-001",

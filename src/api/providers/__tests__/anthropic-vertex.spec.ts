@@ -81,11 +81,51 @@ describe("VertexHandler", () => {
 				vertexRegion: "us-central1",
 			})
 
-			expect(AnthropicVertex).toHaveBeenCalledWith({
-				projectId: "test-project",
-				region: "us-central1",
-				timeout: MOCK_TIMEOUT_MS,
-			})
+			expect(AnthropicVertex).toHaveBeenCalledWith(
+				expect.objectContaining({
+					projectId: "test-project",
+					region: "us-central1",
+					timeout: MOCK_TIMEOUT_MS,
+					fetchOptions: { redirect: "error" },
+				}),
+			)
+		})
+
+		it("rejects an unsupported region before creating the client", () => {
+			expect(() => new AnthropicVertexHandler({ vertexRegion: "invalid region" })).toThrow(
+				"Invalid Vertex AI region",
+			)
+			expect(AnthropicVertex).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			[undefined, "us-east5-aiplatform.googleapis.com"],
+			["us-central1", "us-central1-aiplatform.googleapis.com"],
+			["global", "aiplatform.googleapis.com"],
+			["us", "aiplatform.us.rep.googleapis.com"],
+			["eu", "aiplatform.eu.rep.googleapis.com"],
+		])("checks the request destination for region %s before continuing", async (vertexRegion, host) => {
+			new AnthropicVertexHandler({ vertexRegion })
+			const clientOptions = vi.mocked(AnthropicVertex).mock.calls[0][0]
+			const { AnthropicVertex: VertexClient } =
+				await vi.importActual<typeof import("@anthropic-ai/vertex-sdk")>("@anthropic-ai/vertex-sdk")
+			const { OAuth2Client } = await vi.importActual<typeof import("google-auth-library")>("google-auth-library")
+			const authClient = new OAuth2Client()
+			const getRequestHeaders = vi
+				.spyOn(authClient, "getRequestHeaders")
+				.mockResolvedValue(new Headers({ Authorization: "Bearer fixture-token" }))
+			const fetch = vi.fn().mockImplementation(async () => Response.json({ content: [] }))
+			const request = { model: "claude-test", max_tokens: 10, messages: [] }
+
+			const blocked = new VertexClient({ ...clientOptions, baseURL: "https://other.example", authClient, fetch })
+			await expect(blocked.messages.create(request)).rejects.toThrow("Google endpoint")
+			expect(getRequestHeaders).not.toHaveBeenCalled()
+			expect(fetch).not.toHaveBeenCalled()
+
+			const approved = new VertexClient({ ...clientOptions, baseURL: `https://${host}/v1`, authClient, fetch })
+			await approved.messages.create(request)
+			expect(getRequestHeaders).toHaveBeenCalledOnce()
+			expect(fetch).toHaveBeenCalledOnce()
 		})
 
 		it("should pass timeout when initializing with vertexJsonCredentials", () => {

@@ -691,6 +691,13 @@ export class ContextProxy {
 			}
 		}
 
+		// Remove omitted credentials before publishing a new endpoint. If deletion fails,
+		// the restored credential must still be paired with the previous configuration.
+		const omittedSecrets = PROVIDER_SETTINGS_KEYS.filter(
+			(key) => isSecretStateKey(key) && values[key] === undefined,
+		)
+		await this.setValues(Object.fromEntries(omittedSecrets.map((key) => [key, undefined])))
+
 		await this.setValues({
 			...PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
 				.filter((key) => !!this.stateCache[key])

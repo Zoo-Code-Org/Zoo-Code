@@ -1,5 +1,5 @@
 import { Anthropic } from "@anthropic-ai/sdk"
-import { AnthropicVertex } from "@anthropic-ai/vertex-sdk"
+import { AnthropicVertex, type ClientOptions } from "@anthropic-ai/vertex-sdk"
 import { GoogleAuth } from "google-auth-library"
 
 import {
@@ -27,7 +27,7 @@ import {
 import { BaseProvider } from "./base-provider"
 import { bridgeExternalAbortSignal, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 import { NOT_PROVIDED } from "./constants"
-import { parseVertexJsonCredentials } from "./utils/vertex-credentials"
+import { assertVertexDestination, assertVertexRegion, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 
 // https://docs.anthropic.com/en/api/claude-on-vertex-ai
@@ -43,31 +43,41 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		// https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models/use-claude#regions
 		const projectId = this.options.vertexProjectId ?? NOT_PROVIDED
 		const region = this.options.vertexRegion ?? "us-east5"
+		assertVertexRegion(region)
+		const clientOptions: ClientOptions = {
+			projectId,
+			region,
+			timeout: this.timeoutMs,
+			fetchOptions: { redirect: "error" },
+			// The SDK runs this middleware before its backend middleware adds Google auth.
+			middleware: [
+				async (request, next) => {
+					assertVertexDestination(request.url, region)
+					return next(request)
+				},
+			],
+		}
 
 		const parsedVertexCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
 
 		if (parsedVertexCredentials) {
 			this.client = new AnthropicVertex({
-				projectId,
-				region,
+				...clientOptions,
 				googleAuth: new GoogleAuth({
 					scopes: ["https://www.googleapis.com/auth/cloud-platform"],
 					credentials: parsedVertexCredentials,
 				}),
-				timeout: this.timeoutMs,
 			})
 		} else if (this.options.vertexKeyFile) {
 			this.client = new AnthropicVertex({
-				projectId,
-				region,
+				...clientOptions,
 				googleAuth: new GoogleAuth({
 					scopes: ["https://www.googleapis.com/auth/cloud-platform"],
 					keyFile: this.options.vertexKeyFile,
 				}),
-				timeout: this.timeoutMs,
 			})
 		} else {
-			this.client = new AnthropicVertex({ projectId, region, timeout: this.timeoutMs })
+			this.client = new AnthropicVertex(clientOptions)
 		}
 	}
 
