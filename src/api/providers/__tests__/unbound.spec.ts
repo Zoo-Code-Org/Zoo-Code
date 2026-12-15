@@ -220,5 +220,29 @@ describe("UnboundHandler", () => {
 			expect(handler.getModel().info.description).toBe("GPT-4o")
 			expect(handler.getModel().info.maxTokens).toBe(4096)
 		})
+
+		it("extracts prompt_tokens_details.cached_tokens via shared cache read extractor", async () => {
+			const mockCreate = (
+				OpenAI as unknown as () => { chat: { completions: { create: ReturnType<typeof vi.fn> } } }
+			)().chat.completions.create
+			mockCreate.mockResolvedValue(
+				asyncStreamFrom([
+					{ choices: [{ delta: { content: "ok" } }] },
+					{
+						choices: [{ delta: {} }],
+						usage: { prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 4 } },
+					},
+				]),
+			)
+
+			const handler = new UnboundHandler({
+				unboundApiKey: "test-key",
+				unboundModelId: "openai/gpt-4o",
+			})
+			const chunks = await collectStream(
+				handler.createMessage("system", [{ role: "user", content: "hi" }], { taskId: "t", tools: [] }),
+			)
+			expect(chunks.find((c) => c.type === "usage")).toMatchObject({ cacheReadTokens: 4 })
+		})
 	})
 })

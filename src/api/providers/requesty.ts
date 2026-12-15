@@ -29,6 +29,7 @@ import type {
 } from "../index"
 import { toRequestyServiceUrl } from "../../shared/utils/requesty"
 import { handleOpenAIError } from "./utils/error-handler"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 import {
 	hasUsableTimeout,
 	toSdkTimeoutMs,
@@ -166,7 +167,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		const inputTokens = requestyUsage?.prompt_tokens || 0
 		const outputTokens = requestyUsage?.completion_tokens || 0
 		const cacheWriteTokens = requestyUsage?.prompt_tokens_details?.caching_tokens || 0
-		const cacheReadTokens = requestyUsage?.prompt_tokens_details?.cached_tokens || 0
+		const cacheReadTokens = extractCacheReadTokens(requestyUsage) ?? 0
 		const { totalCost } = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
 			: { totalCost: 0 }

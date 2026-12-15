@@ -101,12 +101,24 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 		return /\bgpt-?5(?!\d)/i.test(modelId)
 	}
 
-	private getReasoningEffort(info: ModelInfo): ReasoningEffortExtended | undefined {
+	private getReasoningEffort(
+		info: ModelInfo,
+		metadataEffort?: ReasoningEffortExtended,
+	): ReasoningEffortExtended | undefined {
 		const supported = info.supportsReasoningEffort
 		if (!Array.isArray(supported)) return undefined
 
 		const configured = this.options.reasoningEffort
 		if (configured && configured !== "disable" && supported.includes(configured)) return configured
+
+		if (
+			configured === undefined &&
+			this.options.enableReasoningEffort !== false &&
+			metadataEffort &&
+			supported.includes(metadataEffort)
+		) {
+			return metadataEffort
+		}
 
 		const fallback = info.reasoningEffort
 		return fallback && supported.includes(fallback) ? fallback : undefined
@@ -230,7 +242,7 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 
 		// Check if this is a GPT-5 model that requires max_completion_tokens instead of max_tokens
 		const usesMaxCompletionTokens = this.isGpt5(modelId) || info.requiresResponsesApi
-		const reasoningEffort = this.getReasoningEffort(info)
+		const reasoningEffort = this.getReasoningEffort(info, metadata?.reasoningEffort)
 
 		// Gemini validates thought signatures on function calls. A tool call without a signature
 		// from this backend gets the bypass token: calls from other models (like Claude) for

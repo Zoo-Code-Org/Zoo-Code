@@ -30,6 +30,7 @@ import type {
 import { handleOpenAIError } from "./utils/error-handler"
 import { applyRouterToolPreferences } from "./utils/router-tool-preferences"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 // Unbound usage includes extra fields for Anthropic cache tokens.
 interface UnboundUsage extends OpenAI.CompletionUsage {
@@ -132,7 +133,7 @@ export class UnboundHandler extends BaseProvider implements SingleCompletionHand
 		const inputTokens = unboundUsage?.prompt_tokens || 0
 		const outputTokens = unboundUsage?.completion_tokens || 0
 		const cacheWriteTokens = unboundUsage?.cache_creation_input_tokens || 0
-		const cacheReadTokens = unboundUsage?.cache_read_input_tokens || 0
+		const cacheReadTokens = extractCacheReadTokens(unboundUsage) ?? 0
 		const { totalCost } = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
 			: { totalCost: 0 }

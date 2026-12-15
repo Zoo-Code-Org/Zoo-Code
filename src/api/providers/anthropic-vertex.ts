@@ -18,6 +18,7 @@ import { addCacheBreakpoints } from "../transform/caching/vertex"
 import { cacheControl, resolveCacheTtl } from "../transform/caching/ttl"
 import { getModelParams } from "../transform/model-params"
 import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
+import { applyAdaptiveThinkingBudget } from "../transform/auto-reasoning"
 import { getAnthropicProviderReasoning } from "../transform/reasoning"
 import {
 	convertOpenAIToolsToAnthropic,
@@ -76,7 +77,17 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { id, info, temperature, maxTokens, reasoning: thinking, betas } = this.getModel()
+		const { id, info, temperature, maxTokens, reasoningBudget, reasoning: defaultThinking, betas } = this.getModel()
+		const adaptiveBudget = applyAdaptiveThinkingBudget(this.options, info, metadata, maxTokens, reasoningBudget)
+		const thinking =
+			adaptiveBudget !== reasoningBudget
+				? getAnthropicProviderReasoning({
+						modelId: id,
+						model: info,
+						reasoningBudget: adaptiveBudget,
+						settings: this.options,
+					})
+				: defaultThinking
 
 		const { supportsPromptCache } = info
 

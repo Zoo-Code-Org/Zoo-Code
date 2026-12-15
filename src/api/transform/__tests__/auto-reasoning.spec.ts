@@ -1,6 +1,11 @@
 import { Anthropic } from "@anthropic-ai/sdk"
 
-import { applyAdaptiveReasoningMetadata, resolveAdaptiveReasoningEffort } from "../auto-reasoning"
+import {
+	applyAdaptiveReasoningMetadata,
+	applyAdaptiveThinkingBudget,
+	resolveAdaptiveReasoningEffort,
+	resolveAdaptiveThinkingBudget,
+} from "../auto-reasoning"
 
 describe("resolveAdaptiveReasoningEffort", () => {
 	const modelWithLevels = {
@@ -230,5 +235,50 @@ describe("resolveAdaptiveReasoningEffort", () => {
 		expect(applyAdaptiveReasoningMetadata({ enableReasoningEffort: false }, { reasoningEffort: "low" })).toEqual({
 			enableReasoningEffort: false,
 		})
+	})
+
+	it("scales hybrid thinking budget models when Auto is active and modelMaxThinkingTokens is unset", () => {
+		const budgetModel = { supportsReasoningBudget: true }
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: { enableReasoningEffort: true },
+				modelInfo: budgetModel,
+				mode: "auto",
+				messages: [{ role: "user", content: "What does this file do?" }],
+			}),
+		).toBe("low")
+
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: { enableReasoningEffort: true, modelMaxThinkingTokens: 4096 },
+				modelInfo: budgetModel,
+				mode: "auto",
+				messages: [{ role: "user", content: "What does this file do?" }],
+			}),
+		).toBeUndefined()
+
+		expect(resolveAdaptiveThinkingBudget("low", 64_000)).toBe(2048)
+		expect(resolveAdaptiveThinkingBudget("medium", 64_000)).toBe(8192)
+		expect(resolveAdaptiveThinkingBudget("high", 64_000)).toBe(16384)
+		expect(resolveAdaptiveThinkingBudget("high", 8192)).toBe(Math.floor(8192 * 0.8))
+
+		expect(
+			applyAdaptiveThinkingBudget(
+				{ enableReasoningEffort: true },
+				budgetModel,
+				{ reasoningEffort: "low" },
+				64_000,
+				16_384,
+			),
+		).toBe(2048)
+		expect(
+			applyAdaptiveThinkingBudget(
+				{ enableReasoningEffort: true, modelMaxThinkingTokens: 12_000 },
+				budgetModel,
+				{ reasoningEffort: "low" },
+				64_000,
+				12_000,
+			),
+		).toBe(12_000)
 	})
 })

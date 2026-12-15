@@ -455,5 +455,21 @@ describe("MoonshotHandler", () => {
 			expect(endChunks.length).toBe(1)
 			expect(endChunks[0].id).toBe("tool-call-1")
 		})
+
+		it("extracts Anthropic-style cache_read_input_tokens via shared usage helper", () => {
+			class TestMoonshotHandler extends MoonshotHandler {
+				public testProcessUsageMetrics(usage: Record<string, unknown>) {
+					return this.processUsageMetrics(usage)
+				}
+			}
+
+			const testHandler = new TestMoonshotHandler(mockOptions)
+			const result = testHandler.testProcessUsageMetrics({
+				prompt_tokens: 100,
+				completion_tokens: 20,
+				cache_read_input_tokens: 42,
+			})
+			expect(result.cacheReadTokens).toBe(42)
+		})
 	})
 })

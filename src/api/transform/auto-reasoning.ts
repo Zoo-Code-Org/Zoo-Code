@@ -3,8 +3,15 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import type { ModelInfo, ProviderSettings, ReasoningEffortExtended } from "@roo-code/types"
 
 export interface AutoReasoningInput {
-	apiConfiguration?: Pick<ProviderSettings, "enableReasoningEffort" | "reasoningEffort">
-	modelInfo?: Pick<ModelInfo, "supportsReasoningEffort" | "requiredReasoningEffort" | "reasoningEffort">
+	apiConfiguration?: Pick<ProviderSettings, "enableReasoningEffort" | "reasoningEffort" | "modelMaxThinkingTokens">
+	modelInfo?: Pick<
+		ModelInfo,
+		| "supportsReasoningEffort"
+		| "requiredReasoningEffort"
+		| "reasoningEffort"
+		| "supportsReasoningBudget"
+		| "requiredReasoningBudget"
+	>
 	mode?: string
 	messages: Anthropic.Messages.MessageParam[]
 }
@@ -139,12 +146,20 @@ export function resolveAdaptiveReasoningEffort({
 	if (apiConfiguration?.reasoningEffort || apiConfiguration?.enableReasoningEffort === false) {
 		return undefined
 	}
-	if (!modelInfo?.supportsReasoningEffort) {
+	const supportsEffort = Boolean(modelInfo?.supportsReasoningEffort)
+	const supportsAdaptiveBudget =
+		Boolean(modelInfo?.supportsReasoningBudget) &&
+		apiConfiguration?.modelMaxThinkingTokens === undefined &&
+		(Boolean(modelInfo?.requiredReasoningBudget) || apiConfiguration?.enableReasoningEffort === true)
+
+	if (!supportsEffort && !supportsAdaptiveBudget) {
 		return undefined
 	}
 
+	const levelSupport = modelInfo?.supportsReasoningEffort || supportsAdaptiveBudget
+
 	if (mode && DEEP_MODES.has(mode)) {
-		return clampAdaptiveLevel("high", modelInfo.supportsReasoningEffort)
+		return clampAdaptiveLevel("high", levelSupport)
 	}
 
 	// Scan only the active user turn (from the last human-authored user message onward).
@@ -176,7 +191,7 @@ export function resolveAdaptiveReasoningEffort({
 	const nonEmptyLines = promptText ? promptText.split(/\r?\n/).filter((line) => line.trim().length > 0).length : 0
 	const hasCodeFence = promptText.includes("```")
 	const isRetryPrompt = RETRY_ERROR_PROMPT_RE.test(promptText)
-	const hasHighDefaultFloor = modelInfo.reasoningEffort === "high" || modelInfo.reasoningEffort === "max"
+	const hasHighDefaultFloor = modelInfo?.reasoningEffort === "high" || modelInfo?.reasoningEffort === "max"
 
 	let target: "low" | "medium" | "high" | "high_floor" = hasHighDefaultFloor ? "high_floor" : "low"
 	if (
@@ -195,7 +210,59 @@ export function resolveAdaptiveReasoningEffort({
 		target = "medium"
 	}
 
-	return clampAdaptiveLevel(target, modelInfo.supportsReasoningEffort)
+	return clampAdaptiveLevel(target, levelSupport)
+}
+
+const ADAPTIVE_THINKING_BUDGETS: Record<string, number> = {
+	none: 1024,
+	minimal: 2048,
+	low: 2048,
+	medium: 8192,
+	high: 16384,
+	xhigh: 16384,
+	max: 16384,
+}
+
+/**
+ * Maps an adaptive `Auto` effort tier onto a token thinking budget, clamped
+ * to the caller's minimum token threshold and 80% of `maxTokens`.
+ */
+export function resolveAdaptiveThinkingBudget(
+	effort: ReasoningEffortExtended | undefined,
+	maxTokens: number | undefined,
+	minTokens: number = 1024,
+): number | undefined {
+	if (!effort) {
+		return undefined
+	}
+	const base = ADAPTIVE_THINKING_BUDGETS[effort]
+	if (base === undefined) {
+		return undefined
+	}
+	const ceiling = maxTokens && maxTokens > 0 ? Math.max(minTokens, Math.floor(maxTokens * 0.8)) : Infinity
+	return Math.max(minTokens, Math.min(base, ceiling))
+}
+
+/**
+ * Scales hybrid thinking budgets on `Auto` when `modelMaxThinkingTokens` is unset.
+ */
+export function applyAdaptiveThinkingBudget(
+	settings: ProviderSettings,
+	model: Pick<ModelInfo, "supportsReasoningBudget" | "requiredReasoningBudget">,
+	metadata: { reasoningEffort?: ReasoningEffortExtended } | undefined,
+	maxTokens: number | undefined,
+	currentBudget: number | undefined,
+	minTokens: number = 1024,
+): number | undefined {
+	if (
+		settings.modelMaxThinkingTokens === undefined &&
+		metadata?.reasoningEffort &&
+		model.supportsReasoningBudget &&
+		(model.requiredReasoningBudget || settings.enableReasoningEffort === true)
+	) {
+		return resolveAdaptiveThinkingBudget(metadata.reasoningEffort, maxTokens, minTokens) ?? currentBudget
+	}
+	return currentBudget
 }
 
 /**
