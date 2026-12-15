@@ -5,9 +5,9 @@ import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
-vi.mock("../roo-config", () => ({
+vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
-	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),
+	getProjectRooDirectoryForCwd: vi.fn((cwd: string) => path.join(cwd, ".roo")),
 }))
 vi.mock("../built-in-commands", () => ({
 	getBuiltInCommands: vi.fn(() => Promise.resolve([])),
@@ -16,6 +16,23 @@ vi.mock("../built-in-commands", () => ({
 }))
 
 const mockFs = vi.mocked(fs)
+const mockEntries =
+	vi.fn<(directory: string) => Promise<{ name: string; isFile(): boolean; isSymbolicLink?(): boolean }[]>>()
+
+beforeEach(() => {
+	mockEntries.mockReset()
+	mockFs.realpath = vi.fn().mockImplementation((directory) => Promise.resolve(String(directory)))
+	mockFs.opendir = vi.fn().mockImplementation(async (directory) => {
+		const entries = await mockEntries(String(directory))
+		return {
+			*[Symbol.iterator]() {
+				for (const entry of entries) {
+					yield { isSymbolicLink: () => false, ...entry }
+				}
+			},
+		}
+	})
+})
 
 describe("Command loading with frontmatter", () => {
 	beforeEach(() => {
@@ -26,7 +43,7 @@ describe("Command loading with frontmatter", () => {
 		async function load(content: string) {
 			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
 			mockFs.readFile = vi.fn().mockResolvedValue(content)
-			mockFs.readdir = vi.fn().mockResolvedValue([{ name: "test.md", isFile: () => true }])
+			mockEntries.mockResolvedValue([{ name: "test.md", isFile: () => true }])
 			return entryPoint === "lookup"
 				? getCommand("/test/cwd", "test")
 				: (await getCommands("/test/cwd")).find((command) => command.name === "test")
@@ -433,7 +450,7 @@ Deploy instructions.`
 Build instructions without frontmatter.`
 
 			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{ name: "setup.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 				{ name: "build.md", isFile: () => true },
@@ -489,7 +506,7 @@ argument-hint: staging | production
 Deploy the app.`
 
 			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 			])
@@ -521,7 +538,7 @@ Deploy the app.`
 describe.each(["discovery", "individual"])("%s frontmatter security", (entryPoint) => {
 	async function load(content: string) {
 		mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
-		mockFs.readdir = vi.fn().mockResolvedValue([{ name: "security-probe.md", isFile: () => true }])
+		mockEntries.mockResolvedValue([{ name: "security-probe.md", isFile: () => true }])
 		mockFs.readFile = vi.fn().mockResolvedValue(content)
 		return entryPoint === "discovery"
 			? (await getCommands("/test/cwd")).find((command) => command.name === "security-probe")

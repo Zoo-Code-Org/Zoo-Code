@@ -1,10 +1,12 @@
+import type { Dirent } from "fs"
 import fs from "fs/promises"
+import * as path from "path"
 
 import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
-vi.mock("../roo-config", () => ({
+vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
 	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),
 }))
@@ -15,6 +17,23 @@ vi.mock("../built-in-commands", () => ({
 }))
 
 const mockFs = vi.mocked(fs)
+const mockEntries =
+	vi.fn<(directory: string) => Promise<{ name: string; isFile(): boolean; isSymbolicLink?(): boolean }[]>>()
+
+beforeEach(() => {
+	mockEntries.mockReset()
+	mockFs.realpath = vi.fn().mockImplementation((directory) => Promise.resolve(String(directory)))
+	mockFs.opendir = vi.fn().mockImplementation(async (directory) => {
+		const entries = await mockEntries(String(directory))
+		return {
+			*[Symbol.iterator]() {
+				for (const entry of entries) {
+					yield { isSymbolicLink: () => false, ...entry }
+				}
+			},
+		}
+	})
+})
 
 describe("Symlink command support", () => {
 	beforeEach(() => {
@@ -80,6 +99,63 @@ description: Symlinked command
 	})
 
 	describe("getCommands with symlinks", () => {
+		it("scans a shared canonical directory only once and still lists its commands", async () => {
+			const project = path.normalize("/mock/project/.roo/commands")
+			const global = path.normalize("/mock/global/.roo/commands")
+			const targets = [path.resolve(project, "../shared"), path.resolve(project, "../alias/shared")]
+			mockFs.realpath.mockImplementation((directory) =>
+				Promise.resolve(targets.includes(String(directory)) ? targets[0] : String(directory)),
+			)
+			mockEntries.mockImplementation((directory) =>
+				Promise.resolve(
+					directory === global
+						? []
+						: directory === project
+							? targets.map((_, index) => ({
+									name: `link-${index}`,
+									isFile: () => false,
+									isSymbolicLink: () => true,
+								}))
+							: [{ name: "shared.md", isFile: () => true }],
+				),
+			)
+			mockFs.readlink = vi.fn().mockResolvedValueOnce(targets[0]).mockResolvedValueOnce(targets[1])
+			mockFs.lstat = vi.fn().mockResolvedValue({ isFile: () => false, isDirectory: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue("Shared command")
+
+			expect(await getCommands("/test/cwd")).toMatchObject([{ name: "shared", content: "Shared command" }])
+			expect(mockEntries.mock.calls.filter(([directory]) => targets.includes(directory))).toHaveLength(1)
+		})
+
+		it("stops consuming a large directory and still lists commands from the other source", async () => {
+			let entriesRead = 0
+			let closed = false
+			const global = path.normalize("/mock/global/.roo/commands")
+			mockFs.opendir = vi.fn().mockImplementation((directory: string) =>
+				Promise.resolve({
+					*[Symbol.iterator](): Generator<Pick<Dirent, "name" | "isFile" | "isSymbolicLink">> {
+						if (directory !== global) {
+							yield { name: "project.md", isFile: () => true, isSymbolicLink: () => false }
+							return
+						}
+						try {
+							for (let index = 0; index < 5000; index++) {
+								entriesRead++
+								yield { name: "ignored.txt", isFile: () => true, isSymbolicLink: () => false }
+							}
+						} finally {
+							closed = true
+						}
+					},
+				}),
+			)
+			mockFs.readFile = vi.fn().mockResolvedValue("Project command")
+
+			expect(await getCommands("/test/cwd")).toMatchObject([{ name: "project", source: "project" }])
+			expect(entriesRead).toBe(4096)
+			expect(closed).toBe(true)
+		})
+
 		it("should discover commands from symlinked files", async () => {
 			const regularContent = `# Regular Command`
 			const symlinkedContent = `# Symlinked Command`
@@ -87,18 +163,16 @@ description: Symlinked command
 			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
 
 			// Mock readdir to return both regular file and symlink
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{
 					name: "regular.md",
 					isFile: () => true,
 					isSymbolicLink: () => false,
-					parentPath: "/mock/project/.roo/commands",
 				},
 				{
 					name: "symlink.md",
 					isFile: () => false,
 					isSymbolicLink: () => true,
-					parentPath: "/mock/project/.roo/commands",
 				},
 			])
 
@@ -193,7 +267,7 @@ description: Symlinked command
 			})
 
 			// First readdir returns a symlink to directory
-			mockFs.readdir = vi.fn().mockImplementation((dirPath: string) => {
+			mockEntries.mockImplementation((dirPath: string) => {
 				const normalizedPath = dirPath.replace(/\\/g, "/")
 				if (normalizedPath.includes("commands") && !normalizedPath.includes("shared")) {
 					return Promise.resolve([
@@ -201,7 +275,6 @@ description: Symlinked command
 							name: "linked-dir",
 							isFile: () => false,
 							isSymbolicLink: () => true,
-							parentPath: "/mock/project/.roo/commands",
 						},
 					])
 				}
@@ -211,7 +284,6 @@ description: Symlinked command
 						name: "nested.md",
 						isFile: () => true,
 						isSymbolicLink: () => false,
-						parentPath: normalizedPath,
 					},
 				])
 			})
@@ -276,12 +348,11 @@ description: Symlinked command
 				})
 			})
 
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{
 					name: "cyclic.md",
 					isFile: () => false,
 					isSymbolicLink: () => true,
-					parentPath: "/mock/project/.roo/commands",
 				},
 			])
 
@@ -339,18 +410,16 @@ description: Symlinked command
 				})
 			})
 
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{
 					name: "regular.md",
 					isFile: () => true,
 					isSymbolicLink: () => false,
-					parentPath: "/mock/project/.roo/commands",
 				},
 				{
 					name: "broken.md",
 					isFile: () => false,
 					isSymbolicLink: () => true,
-					parentPath: "/mock/project/.roo/commands",
 				},
 			])
 
@@ -409,12 +478,11 @@ description: Symlinked command
 				})
 			})
 
-			mockFs.readdir = vi.fn().mockResolvedValue([
+			mockEntries.mockResolvedValue([
 				{
 					name: "my-alias.md", // Symlink name
 					isFile: () => false,
 					isSymbolicLink: () => true,
-					parentPath: "/mock/project/.roo/commands",
 				},
 			])
 
