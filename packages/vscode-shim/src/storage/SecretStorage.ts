@@ -1,7 +1,7 @@
+import { randomUUID } from "node:crypto"
 import * as fs from "fs"
 import * as path from "path"
 import { EventEmitter } from "../classes/EventEmitter.js"
-import { ensureDirectoryExists } from "../utils/paths.js"
 import type { SecretStorage, SecretStorageChangeEvent } from "../types.js"
 
 /**
@@ -66,26 +66,29 @@ export class FileSecretStorage implements SecretStorage {
 	/**
 	 * Save secrets to the JSON file with restrictive permissions
 	 */
-	private saveToFile(): void {
+	private saveToFile(secrets: Record<string, string>): void {
+		const dir = path.dirname(this.filePath)
+		fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+
+		// A new inode keeps the prior file's permissions and open handles from applying to the new contents.
+		const tempPath = path.join(dir, `.secrets-${randomUUID()}.tmp`)
+		const fd = fs.openSync(tempPath, "wx", 0o600)
 		try {
-			// Ensure directory exists
-			const dir = path.dirname(this.filePath)
-			ensureDirectoryExists(dir)
-
-			// Write the file
-			fs.writeFileSync(this.filePath, JSON.stringify(this.secrets, null, 2))
-
-			// Set restrictive permissions (owner read/write only) on Unix-like systems
-			if (process.platform !== "win32") {
-				try {
-					fs.chmodSync(this.filePath, 0o600)
-				} catch {
-					// Ignore chmod errors (might not be supported on some filesystems)
+			try {
+				if (process.platform !== "win32") {
+					// Set the exact owner permissions before writing, even under a stricter umask.
+					fs.fchmodSync(fd, 0o600)
 				}
+				fs.writeFileSync(fd, JSON.stringify(secrets, null, 2))
+			} finally {
+				fs.closeSync(fd)
 			}
+			fs.renameSync(tempPath, this.filePath)
 		} catch (error) {
-			console.warn(`Failed to save secrets to ${this.filePath}:`, error)
+			fs.rmSync(tempPath, { force: true })
+			throw error
 		}
+		this.secrets = secrets
 	}
 
 	/**
@@ -105,8 +108,7 @@ export class FileSecretStorage implements SecretStorage {
 	 * @param value - The secret value
 	 */
 	async store(key: string, value: string): Promise<void> {
-		this.secrets[key] = value
-		this.saveToFile()
+		this.saveToFile({ ...this.secrets, [key]: value })
 		this._onDidChange.fire({ key })
 	}
 
@@ -116,8 +118,9 @@ export class FileSecretStorage implements SecretStorage {
 	 * @param key - The secret key to delete
 	 */
 	async delete(key: string): Promise<void> {
-		delete this.secrets[key]
-		this.saveToFile()
+		const secrets = { ...this.secrets }
+		delete secrets[key]
+		this.saveToFile(secrets)
 		this._onDidChange.fire({ key })
 	}
 
@@ -132,7 +135,6 @@ export class FileSecretStorage implements SecretStorage {
 	 * Clear all secrets (useful for testing)
 	 */
 	clearAll(): void {
-		this.secrets = {}
-		this.saveToFile()
+		this.saveToFile({})
 	}
 }

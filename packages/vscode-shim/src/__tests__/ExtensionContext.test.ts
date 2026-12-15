@@ -23,6 +23,20 @@ describe("ExtensionContextImpl", () => {
 	})
 
 	describe("constructor", () => {
+		it.each([false, true])("protects global storage (existing: %s) on Unix", (existing) => {
+			if (process.platform === "win32") return
+			const storageDir = path.join(tempDir, "storage")
+			const globalStorage = path.join(storageDir, "global-storage")
+			if (existing) {
+				fs.mkdirSync(globalStorage, { recursive: true })
+				fs.chmodSync(globalStorage, 0o755)
+			}
+
+			new ExtensionContextImpl({ extensionPath, workspacePath, storageDir })
+
+			expect(fs.statSync(globalStorage).mode & 0o777).toBe(0o700)
+		})
+
 		it("should create context with extension path", () => {
 			const context = new ExtensionContextImpl({
 				extensionPath,
