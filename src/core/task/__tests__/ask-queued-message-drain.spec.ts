@@ -40,6 +40,17 @@ describe("Task.ask queued message drain", () => {
 		})
 	}
 
+	// One "still pending" probe for every drain-guard spec below: races the
+	// ask against a short deadline so a correctly guarded ask reads as
+	// "pending" and a drain that wrongly resolves it fails by name.
+	async function expectStillPending(ask: Promise<unknown>): Promise<void> {
+		const winner = await Promise.race([
+			ask,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
+		])
+		expect(winner).toBe("pending")
+	}
+
 	it("consumes queued message while blocked on followup ask", async () => {
 		const task = await createTask()
 
@@ -146,11 +157,7 @@ describe("Task.ask queued message drain", () => {
 		const ask = task.ask("command", "ps && echo hello", false)
 
 		// The drain must not resolve the ask from the queued message.
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -164,16 +171,11 @@ describe("Task.ask queued message drain", () => {
 		const task = await createTask()
 
 		const ask = task.ask("command", "ps && echo hello", false)
-		const addToClineMessages = (task as unknown as { addToClineMessages: ReturnType<typeof vi.fn> })
-			.addToClineMessages
+		const addToClineMessages = getQueueTaskTestAccess(task).addToClineMessages as ReturnType<typeof vi.fn>
 		await vi.waitUntil(() => addToClineMessages.mock.calls.length > 0)
 		task.messageQueueService.addMessage("mid-wait message")
 
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -210,11 +212,7 @@ describe("Task.ask queued message drain", () => {
 
 		// The drain must not resolve the protected ask; only an explicit user
 		// approval may.
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -233,11 +231,7 @@ describe("Task.ask queued message drain", () => {
 		const ask = task.ask("command", "rm -rf build", false, undefined, true)
 		task.messageQueueService.addMessage("mid-wait message")
 
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -270,11 +264,7 @@ describe("Task.ask queued message drain", () => {
 
 		// The drain must not resolve the protected ask; only an explicit user
 		// approval may.
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -299,11 +289,7 @@ describe("Task.ask queued message drain", () => {
 		)
 		task.messageQueueService.addMessage("mid-wait message")
 
-		const premature = await Promise.race([
-			ask,
-			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
-		])
-		expect(premature).toBe("pending")
+		await expectStillPending(ask)
 		expect(task.messageQueueService.isEmpty()).toBe(false)
 
 		task.approveAsk()
@@ -312,6 +298,33 @@ describe("Task.ask queued message drain", () => {
 		// claimNextMessage only returns unclaimed messages: the queued message must
 		// still be present and unclaimed after the protected ask resolved.
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("mid-wait message")
+	})
+
+	it("leaves a message held back from a command ask claimable by the next tool ask after Reject (thread 4939608950)", async () => {
+		// Decision (A), pinned: issue #1574 gates only command approval. A
+		// message the command gate held back stays queued; after the user
+		// rejects the command ask, the NEXT ordinary tool ask still claims it
+		// as approve-with-feedback (main's pre-existing semantics). A command
+		// ask can never take it without policy approval (covered above).
+		const task = await createTask()
+		task.messageQueueService.addMessage("held back from the command ask")
+
+		const commandAsk = task.ask("command", "ps && echo hello", false)
+		await expectStillPending(commandAsk)
+
+		task.denyAsk()
+		const rejected = await commandAsk
+		expect(rejected.response).toBe("noButtonClicked")
+		expect(rejected.text).toBeUndefined()
+		// Still queued and unclaimed after the rejection.
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("held back from the command ask")
+		task.messageQueueService.releaseMessage(
+			task.messageQueueService.messages.find((m) => m.text === "held back from the command ask")!.id,
+		)
+
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: "held back from the command ask" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
 	it("claims lifecycle feedback that arrives while an ask is waiting", async () => {

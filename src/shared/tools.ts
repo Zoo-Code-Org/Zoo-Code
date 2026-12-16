@@ -40,6 +40,13 @@ export type AutoApprovalContext = {
 	 * if they are invalid or do not cover every named file.
 	 */
 	fileTargets?: readonly ApprovalFileTarget[]
+	/**
+	 * Command lists judge this directory, so a command in another workspace
+	 * folder follows that folder's policy, not the task folder's. Mirrors
+	 * upstream #2056 so this branch's queued-command policy calls judge the
+	 * same directory the ask-time call does after the merge.
+	 */
+	commandCwd?: string
 }
 
 export type AskApproval = (

@@ -15,4 +15,10 @@ QueueMayApproveNoAskTimeGate(t, a, f) == t # "command" \/ f
 \* so a command the fresh policy denies is still consumed.
 QueueMayApproveNoRecheck(t, a, f) == t # "command" \/ a
 
+\* BadReaders: the claim gate admits every command ask and the resolved
+\* approval approves a claimed command sight unseen. ReadersAgreeWithGate
+\* and NoReaderApprovalWithoutBothApproves must fail.
+RealClaimGateAlwaysTrue(t, a) == TRUE
+RealApprovalBad(t, a, f, claimed) == IF t = "command" THEN "approve" ELSE RealApproval(t, a, f, claimed)
+
 ====

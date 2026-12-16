@@ -347,6 +347,11 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		// the queued message still cannot answer the ask (#1574).
 		state.alwaysDenyUnapprovedCommands = false
 		flip()
+		// Allowlist the command so the ask-time gate approves the claim: only
+		// then does this case exercise the live-ask guard (without the entry
+		// the gate never claims and the test would pass vacuously). The
+		// dropped conjunction member is what used to carry the protection.
+		state.allowedCommands = ["rm x"]
 
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
@@ -508,6 +513,10 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		])
 		expect(premature).toBe("pending")
 		expect(queue.messages).toHaveLength(2)
+		// The drain-site re-check ran under fresh state (ask snapshot + immediate
+		// re-check + drain re-check): without it the pending outcome above would
+		// pass with the command drain disabled (PR #2692 thread 4939609056).
+		expect(getStateCalls).toBeGreaterThanOrEqual(3)
 
 		task.approveAsk()
 		const result = await askPromise
@@ -1105,6 +1114,311 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		expect(queue.messages).toHaveLength(1)
 		expect(queue.hasUnclaimed()).toBe(true)
 		checkAutoApprovalSpy.mockRestore()
+	})
+})
+
+describe("Task.ask queued-command policy guards (PR #2692 human-review round)", () => {
+	let state: Partial<ExtensionState>
+	let provider: ProviderStub
+
+	beforeEach(() => {
+		state = {
+			autoApprovalEnabled: true,
+			alwaysAllowExecute: true,
+			alwaysDenyUnapprovedCommands: false,
+			allowedCommands: ["rm x"],
+			deniedCommands: [],
+			destructiveCommandGuardEnabled: false,
+		}
+		provider = {
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			postStateToWebviewWithoutTaskHistory: vi.fn().mockResolvedValue(undefined),
+			getSkillsManager: () => undefined,
+			cwd: TASK_CWD,
+			getState: async () => state,
+		}
+	})
+
+	it("holds the claim gate for a command the ask-time policy asks about, even though the fresh re-check would approve (thread 4939608977)", async () => {
+		// The ask-time snapshot does not approve (empty allowlist), so the
+		// message must never be claimed. The fresh state at the consume site
+		// WOULD approve (allowlist filled in on the second read) — without the
+		// ask-time gate a claim would be consumed by the re-check; with it the
+		// ask stays pending and the message survives untouched.
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				state.allowedCommands = ["rm x"]
+			}
+			return state
+		}
+		state.allowedCommands = []
+
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		queue.addMessage("queued while the ask-time policy asks")
+
+		const askPromise = task.ask("command", "rm x", false)
+		const premature = await Promise.race([
+			askPromise,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 350)),
+		])
+
+		expect(premature).toBe("pending")
+		expect(queue.messages).toHaveLength(1)
+		expect(queue.hasUnclaimed()).toBe(true)
+
+		task.approveAsk()
+		const result = await askPromise
+		expect(result.response).toBe("yesButtonClicked")
+		expect(result.text).toBeUndefined()
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+	})
+
+	it("keeps the blanket-deny clause load-bearing when only the ask-time snapshot engages blanket deny (thread 4939609059)", async () => {
+		// Blanket deny is engaged in the ask-time snapshot but disengaged by
+		// the fresh read, and the command is allowlisted. The ask-time policy
+		// approves, so only the blanket clause keeps the claim closed; without
+		// it the message is claimed and the fresh re-check consumes it as
+		// feedback. With it the ask auto-approves through policy and the
+		// message stays queued, unclaimed.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				state.alwaysDenyUnapprovedCommands = false
+			}
+			return state
+		}
+		state.alwaysDenyUnapprovedCommands = true
+		queue.addMessage("queued under an engaged blanket deny")
+
+		const result = await task.ask("command", "rm x", false)
+
+		expect(result.response).toBe("yesButtonClicked")
+		expect(result.text).toBeUndefined()
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+		expect(queue.hasUnclaimed()).toBe(true)
+	})
+
+	it("resolves the queued command through the blanket-engaged approve branch (thread 4939608985)", async () => {
+		// Blanket deny flips ON between the claim and the fresh re-check, and
+		// the command is allowlisted: the re-check approves, the engaged
+		// branch resolves the ask through policy, and the claimed message is
+		// released back to the queue for a later turn (the #1699 contract).
+		// Making the approve branch throw leaves the suite green today.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				state.alwaysDenyUnapprovedCommands = true
+			}
+			return state
+		}
+		queue.addMessage("queued before the flip")
+
+		const result = await task.ask("command", "rm x", false)
+
+		expect(result.response).toBe("yesButtonClicked")
+		expect(result.text).toBeUndefined()
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+		await vi.waitFor(() => expect(queue.hasUnclaimed()).toBe(true))
+	})
+
+	it("denies the queued command when the fresh policy denies it between ask time and consume — immediate site (thread 4939609027)", async () => {
+		// The earlier version covered a deny landing between ask time and
+		// consume; skipping the deny outcome in the re-check must fail.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				// Fresh state denies: blanket deny engaged, command not allowlisted.
+				state.alwaysDenyUnapprovedCommands = true
+				state.allowedCommands = []
+			}
+			return state
+		}
+		queue.addMessage("queued before the fresh deny")
+
+		const result = await task.ask("command", "rm x", false)
+
+		expect(result.response).toBe("noButtonClicked")
+		expect(result.autoDenyDetail?.kind).toBe("not_allowlisted")
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+		expect(task["blanketDeniedCommandThisTurn"]).toBe(true)
+	})
+
+	it("denies the queued command when the fresh policy denies it between ask time and consume — drain site (thread 4939609027)", async () => {
+		// Same deny, produced by the drain-site re-check: the immediate
+		// re-check releases (policy asks), the message arrives during the
+		// dwell, and the drain re-check then denies under the flipped state.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		const addToClineMessages = task["addToClineMessages"] as ReturnType<typeof vi.fn>
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls === 2) {
+				state.allowedCommands = []
+			}
+			if (getStateCalls >= 3) {
+				state.alwaysDenyUnapprovedCommands = true
+			}
+			return state
+		}
+		queue.addMessage("queued before the ask begins")
+
+		const askPromise = task.ask("command", "rm x", false)
+		await vi.waitFor(() => expect(addToClineMessages).toHaveBeenCalledTimes(1))
+		await vi.waitFor(() => expect(queue.hasUnclaimed()).toBe(true))
+		queue.addMessage("queued during the dwell")
+
+		const result = await askPromise
+
+		expect(result.response).toBe("noButtonClicked")
+		expect(result.autoDenyDetail?.kind).toBe("not_allowlisted")
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(2)
+		expect(task["blanketDeniedCommandThisTurn"]).toBe(true)
+	})
+
+	it("judges an allowlisted protected command by isProtected at ask time (thread 4939609016)", async () => {
+		// checkAutoApproval returns `ask` for a protected command even when
+		// the command is allowlisted. The ask-time claim gate must see that
+		// `ask`: dropping `isProtected` from the ask-time call would approve,
+		// claim the queued message, and auto-answer through the re-check.
+		// The ask must stay pending for an explicit user click instead.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		queue.addMessage("run it anyway")
+
+		const askPromise = task.ask("command", "rm x", false, undefined, true)
+		const premature = await Promise.race([
+			askPromise,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 350)),
+		])
+
+		expect(premature).toBe("pending")
+		expect(queue.messages).toHaveLength(1)
+		expect(queue.hasUnclaimed()).toBe(true)
+
+		task.approveAsk()
+		const result = await askPromise
+		expect(result.response).toBe("yesButtonClicked")
+		expect(result.text).toBeUndefined()
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+	})
+
+	it("forwards the DCG verdict into the consume-site re-check (thread 4939609007)", async () => {
+		// The ask is claimed under a disengaged guard; the re-check runs with
+		// the guard now enabled and must judge the SAME forwarded DCG deny
+		// verdict the tool produced. Dropping `dcgDecision` in the re-check
+		// leaves a verdict-less ask that the guard-enabled policy denies as
+		// guard_unavailable — the detail kind differs, and the claim release
+		// differs with it.
+		state.destructiveCommandGuardEnabled = false
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				state.destructiveCommandGuardEnabled = true
+				state.alwaysDenyUnapprovedCommands = true
+			}
+			return state
+		}
+		queue.addMessage("queued before the guard flips on")
+
+		const result = await task.ask("command", "rm x", false, undefined, false, {
+			dcgDecision: { decision: "deny", reason: "matches a destructive pattern" },
+		})
+
+		expect(result.response).toBe("noButtonClicked")
+		expect(result.autoDenyDetail?.kind).toBe("dcg")
+		expect(result.autoDenyDetail?.dcgReason).toBe("matches a destructive pattern")
+		expect(result.queuedMessageId).toBeUndefined()
+		expect(queue.messages).toHaveLength(1)
+	})
+
+	it("forwards commandCwd to every policy call on the queued-command path (thread 4939608957)", async () => {
+		// Upstream #2056 judges command lists by the command's own working
+		// directory. Every checkAutoApproval call on this path — ask-time
+		// claim gate and the fresh re-check — must receive the forwarded
+		// commandCwd so the merge cannot silently pin this.cwd.
+		const commandCwd = "/path/to/other-workspace"
+		const checkAutoApprovalSpy = vi.spyOn(autoApprovalModule, "checkAutoApproval")
+		try {
+			const task = buildTask(provider, TASK_CWD)
+			const queue = await attachQueue(task)
+			queue.addMessage("queued feedback for the command cwd")
+
+			const result = await task.ask("command", "rm x", false, undefined, false, { commandCwd })
+
+			expect(result.response).toBe("yesButtonClicked")
+			expect(result.text).toBe("queued feedback for the command cwd")
+			const cwds = checkAutoApprovalSpy.mock.calls.map(([args]) => args.cwd)
+			expect(cwds.length).toBeGreaterThanOrEqual(2)
+			expect(cwds).toStrictEqual(cwds.map(() => commandCwd))
+		} finally {
+			checkAutoApprovalSpy.mockRestore()
+		}
+	})
+
+	it("emits exactly one TaskInteractive after a drain-site release (thread 4939609021)", async () => {
+		// Regression for the drain-release arm: removing the arm after the
+		// drain-site release left the suite green before this test. The
+		// message is already queued at ask entry, so `isStatusMutable` (which
+		// requires an empty queue) is false; the ask-time gate approves the
+		// claim (allowlisted) and the immediate re-check releases it
+		// (allowlist dropped on the fresh read). During the dwell a SECOND
+		// message arrives; the drain claims it and its fresh re-check releases
+		// it too. The prompt must emit exactly one TaskInteractive across
+		// both releases.
+		const task = buildTask(provider, TASK_CWD)
+		const queue = await attachQueue(task)
+		recordClineMessages(task)
+		const interactive = installInteractiveEmitRecorder(task)
+		let getStateCalls = 0
+		provider.getState = async () => {
+			getStateCalls++
+			if (getStateCalls >= 2) {
+				state.allowedCommands = []
+			}
+			return state
+		}
+		queue.addMessage("queued before the ask begins")
+
+		const askPromise = task.ask("command", "rm x", false)
+		// Past the immediate release (claim back in the queue), into the dwell.
+		await vi.waitFor(() => expect(queue.hasUnclaimed()).toBe(true))
+		queue.addMessage("queued during the dwell")
+		// The drain re-check ran (snapshot + immediate + drain reads).
+		await vi.waitFor(() => expect(getStateCalls).toBeGreaterThanOrEqual(3))
+
+		await vi.waitFor(() => expect(interactive()).toBe(1), { timeout: 6_000 })
+		expect(
+			provider.postMessageToWebview.mock.calls.filter(([message]) => message?.type === "interactionRequired"),
+		).toHaveLength(1)
+
+		task.approveAsk()
+		const result = await askPromise
+		expect(result.response).toBe("yesButtonClicked")
+		expect(result.text).toBeUndefined()
+		expect(queue.messages).toHaveLength(2)
+		expect(queue.hasUnclaimed()).toBe(true)
 	})
 })
 

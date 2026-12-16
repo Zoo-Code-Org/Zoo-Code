@@ -222,6 +222,14 @@ export function isBlanketDenyEngaged(
 }
 
 function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolution | undefined {
+	// A claimed queued message resolves ordinary tool, command, and
+	// use_mcp_server asks as approve-with-feedback. Issue #1574 is
+	// command-scoped: only command claims are policy-gated at ask time
+	// (`queueMayAnswerThisAsk`) and re-checked under fresh state before the
+	// consume (`recheckQueuedCommandPolicy`). Tool and use_mcp_server asks
+	// intentionally keep main's approve-with-feedback semantics, so a
+	// message held back from a command ask can still be claimed by the next
+	// tool/mcp ask (PR #2692 review, threads 4939608950/4939609043).
 	if (type === "command_output") {
 		return undefined
 	}
@@ -1319,10 +1327,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			text,
 			isProtected,
 			dcgDecision,
+			commandCwd,
 		}: {
 			text?: string
 			isProtected?: boolean
 			dcgDecision?: AutoApprovalContext["dcgDecision"]
+			commandCwd?: AutoApprovalContext["commandCwd"]
 		},
 		abortSignal?: AbortSignal,
 	): Promise<QueuedCommandPolicyAction> {
@@ -1356,7 +1366,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// forwarded DCG verdict match the ask-time `checkAutoApproval` call.
 		const approval = await checkAutoApproval({
 			state: freshState,
-			cwd: this.cwd,
+			cwd: commandCwd ?? this.cwd,
 			ask: "command",
 			text,
 			isProtected,
@@ -1964,8 +1974,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
 		// The blanket auto-deny setting only engages while command auto-approval
-		// is on; while it is disengaged, the queued-message shortcut below is
-		// unaffected.
+		// is on; while it is disengaged, a queued message is still gated for
+		// command asks by the ask-time policy check below (#1574) — it only
+		// keeps its main approve-with-feedback shortcut for tool/mcp asks.
 		const blanketDenyEngaged = isBlanketDenyEngaged(state)
 		// #1574: a queued message must never satisfy a command approval on its
 		// own. For command asks the policy decides first: a queued message may
@@ -1981,7 +1992,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			type === "command"
 				? await checkAutoApproval({
 						state,
-						cwd: this.cwd,
+						cwd: autoApprovalContext?.commandCwd ?? this.cwd,
 						ask: type,
 						text,
 						isProtected,
@@ -1989,8 +2000,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						fileTargets: autoApprovalContext?.fileTargets,
 					})
 				: undefined
-		// A queued message normally answers the pending ask, which for command asks
-		// means an unconditional auto-approve. That shortcut must never bypass
+		// A queued message normally answers the pending ask. For command asks it
+		// is no longer an unconditional approve: the claim gate above requires an
+		// ask-time policy approve, and the shortcut must never bypass
 		// blanket deny: while it is engaged, a command ask keeps its policy
 		// decision and the queued message is left in place for a later turn
 		// instead of being consumed as approval. The shared claim gate adds the
@@ -2018,14 +2030,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// `this.cwd`, not `provider.cwd`:
 		// The path inside `text` was made relative to this task's workspace,
 		// which for a resumed or child task need not be the one the provider
-		// currently reports.
+		// currently reports. A forwarded `commandCwd` overrides that for policy:
+		// the command lists judge the directory the command actually runs in.
 		const approval = queuedAskResolution
 			? ({ decision: "ask" } as const)
 			: askTimeCommandApproval !== undefined
 				? askTimeCommandApproval
 				: await checkAutoApproval({
 						state,
-						cwd: this.cwd,
+						cwd: autoApprovalContext?.commandCwd ?? this.cwd,
 						ask: type,
 						text,
 						isProtected,
@@ -2299,6 +2312,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							text,
 							isProtected,
 							dcgDecision: autoApprovalContext?.dcgDecision,
+							commandCwd: autoApprovalContext?.commandCwd,
 						},
 						recheckAbort.signal,
 					)
@@ -2372,6 +2386,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						isProtected,
 						dcgDecision: autoApprovalContext?.dcgDecision,
+						commandCwd: autoApprovalContext?.commandCwd,
 					},
 					recheckAbort.signal,
 				)
