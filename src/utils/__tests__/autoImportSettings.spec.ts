@@ -86,6 +86,12 @@ import { makeWorkspaceConfiguration } from "../../test-utils/vscode"
 
 type MockedManager<T> = ReturnType<typeof vi.mocked<T>>
 
+function makeAutoImportConfiguration(globalValue?: string, workspaceValue?: string) {
+	const config = makeWorkspaceConfiguration({ autoImportSettingsPath: workspaceValue ?? globalValue })
+	vi.mocked(config.inspect).mockReturnValue({ key: "zoo-code.autoImportSettingsPath", globalValue, workspaceValue })
+	return config
+}
+
 describe("autoImportSettings", () => {
 	let mockProviderSettingsManager: MockedManager<ProviderSettingsManager>
 	let mockContextProxy: MockedManager<ContextProxy>
@@ -137,27 +143,31 @@ describe("autoImportSettings", () => {
 		vi.restoreAllMocks()
 	})
 
-	it("should skip auto-import when no settings path is specified", async () => {
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: "" }),
-		)
+	it.each([undefined, "/workspace/settings.json"])(
+		"should skip auto-import without a user path (workspace path: %s)",
+		async (workspacePath) => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
+				makeAutoImportConfiguration(undefined, workspacePath),
+			)
 
-		await autoImportSettings(mockOutputChannel, {
-			providerSettingsManager: mockProviderSettingsManager,
-			contextProxy: mockContextProxy,
-			customModesManager: mockCustomModesManager,
-		})
+			await autoImportSettings(mockOutputChannel, {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
 
-		expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-			"[AutoImport] No auto-import settings path specified, skipping auto-import",
-		)
-		expect(mockProviderSettingsManager.import).not.toHaveBeenCalled()
-	})
+			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+				"[AutoImport] No auto-import settings path specified, skipping auto-import",
+			)
+			expect(fileExistsAtPath).not.toHaveBeenCalled()
+			expect(mockProviderSettingsManager.import).not.toHaveBeenCalled()
+		},
+	)
 
 	it("should skip auto-import when settings file does not exist", async () => {
 		const settingsPath = "~/Documents/roo-config.json"
 		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
+			makeAutoImportConfiguration(settingsPath, "/workspace/settings.json"),
 		)
 
 		// Mock fileExistsAtPath to return false
@@ -180,9 +190,7 @@ describe("autoImportSettings", () => {
 
 	it("should successfully import settings when file exists and is valid", async () => {
 		const settingsPath = "/absolute/path/to/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		// Mock fileExistsAtPath to return true
 		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
@@ -224,9 +232,7 @@ describe("autoImportSettings", () => {
 
 	it("should log import warnings while still succeeding", async () => {
 		const settingsPath = "/absolute/path/to/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 
@@ -272,9 +278,7 @@ describe("autoImportSettings", () => {
 
 	it("should handle invalid JSON gracefully", async () => {
 		const settingsPath = "~/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		// Mock fileExistsAtPath to return true
 		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
@@ -299,9 +303,7 @@ describe("autoImportSettings", () => {
 
 	it("should resolve home directory paths correctly", async () => {
 		const settingsPath = "~/Documents/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		// Mock fileExistsAtPath to return false (so we can check the resolved path)
 		vi.mocked(fileExistsAtPath).mockResolvedValue(false)
@@ -319,9 +321,7 @@ describe("autoImportSettings", () => {
 
 	it("should handle relative paths by resolving them to home directory", async () => {
 		const settingsPath = "Documents/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		// Mock fileExistsAtPath to return false (so we can check the resolved path)
 		vi.mocked(fileExistsAtPath).mockResolvedValue(false)
@@ -339,9 +339,7 @@ describe("autoImportSettings", () => {
 
 	it("should handle file system errors gracefully", async () => {
 		const settingsPath = "~/config.json"
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath }),
-		)
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(makeAutoImportConfiguration(settingsPath))
 
 		// Mock fileExistsAtPath to throw an error
 		vi.mocked(fileExistsAtPath).mockRejectedValue(new Error("File system error"))

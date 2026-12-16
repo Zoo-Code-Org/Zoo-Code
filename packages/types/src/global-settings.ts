@@ -413,9 +413,10 @@ export const SECRET_STATE_KEYS = [
 	"mimoApiKey",
 ] as const
 
-// Global secrets that are part of GlobalSettings (not ProviderSettings)
+// Secrets stored globally, outside provider profiles
 export const GLOBAL_SECRET_KEYS = [
 	"openRouterImageApiKey", // For image generation
+	"codeIndexQdrantCredential",
 ] as const
 
 // Type for the actual secret storage keys

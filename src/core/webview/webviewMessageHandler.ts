@@ -84,6 +84,7 @@ import {
 import { type RouterName, toRouterName } from "../../shared/api"
 import { MessageEnhancer } from "./messageEnhancer"
 
+import { readQdrantApiKey } from "../../services/code-index/qdrant-credential"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 import { checkExistKey } from "../../shared/checkExistApiConfig"
 import { getRouterRemovalMessage, getRouterUnavailableSignInMessage } from "../config/routerRemoval"
@@ -3646,7 +3647,13 @@ export const webviewMessageHandler = async (
 					await provider.contextProxy.storeSecret("codeIndexOpenAiKey", settings.codeIndexOpenAiKey)
 				}
 				if (settings.codeIndexQdrantApiKey !== undefined) {
-					await provider.contextProxy.storeSecret("codeIndexQdrantApiKey", settings.codeIndexQdrantApiKey)
+					const url = settings.codebaseIndexQdrantUrl?.trim()
+					const apiKey = settings.codeIndexQdrantApiKey
+					await provider.contextProxy.storeSecret(
+						"codeIndexQdrantCredential",
+						apiKey && url ? JSON.stringify({ url, apiKey }) : undefined,
+					)
+					await provider.contextProxy.storeSecret("codeIndexQdrantApiKey", undefined)
 				}
 				if (settings.codebaseIndexOpenAiCompatibleApiKey !== undefined) {
 					await provider.contextProxy.storeSecret(
@@ -3808,7 +3815,10 @@ export const webviewMessageHandler = async (
 		case "requestCodeIndexSecretStatus": {
 			// Check if secrets are set using the VSCode context directly for async access
 			const hasOpenAiKey = !!(await provider.context.secrets.get("codeIndexOpenAiKey"))
-			const hasQdrantApiKey = !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
+			const hasQdrantApiKey = !!readQdrantApiKey(
+				await provider.context.secrets.get("codeIndexQdrantCredential"),
+				getGlobalState("codebaseIndexConfig")?.codebaseIndexQdrantUrl,
+			)
 			const hasOpenAiCompatibleApiKey = !!(await provider.context.secrets.get(
 				"codebaseIndexOpenAiCompatibleApiKey",
 			))
