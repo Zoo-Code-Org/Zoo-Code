@@ -19,6 +19,7 @@ import {
 	type ClineMessage,
 	type ClineAsk,
 	type ClineAskResponse,
+	type ClineAskUseMcpServer,
 	isIdleAsk,
 	isInteractiveAsk,
 	isResumableAsk,
@@ -453,11 +454,14 @@ export class AskDispatcher {
 		let resourceUri = ""
 
 		try {
-			const mcpInfo = JSON.parse(text)
-			serverName = mcpInfo.server_name || "unknown"
+			const mcpInfo = JSON.parse(text) as Partial<ClineAskUseMcpServer> & {
+				server_name?: string
+				tool_name?: string
+			}
+			serverName = mcpInfo.serverName || mcpInfo.server_name || "unknown"
 
 			if (mcpInfo.type === "use_mcp_tool") {
-				toolName = mcpInfo.tool_name || ""
+				toolName = mcpInfo.toolName || mcpInfo.tool_name || ""
 			} else if (mcpInfo.type === "access_mcp_resource") {
 				resourceUri = mcpInfo.uri || ""
 			}
@@ -476,8 +480,10 @@ export class AskDispatcher {
 		this.outputManager.markDisplayed(ts, text || "", false)
 
 		if (this.nonInteractive) {
-			// Auto-approved by extension settings
-			return { handled: true }
+			// The extension emitted this ask expecting a response. Staying silent leaves
+			// the MCP tool call pending until the next user message interrupts it.
+			this.sendApprovalResponse(true)
+			return { handled: true, response: "yesButtonClicked" }
 		}
 
 		try {
