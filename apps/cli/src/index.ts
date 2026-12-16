@@ -57,7 +57,16 @@ program
 		'Output format (only works with --print): "text" (default), "json" (single result), or "stream-json" (realtime streaming)',
 		"text",
 	)
-	.action(run)
+	.action((prompt, options, command: Command) => {
+		// passThroughOptions makes commander stop reading options at the prompt.
+		const ignoredArgs = command.args.slice(1)
+		if (ignoredArgs.length > 0) {
+			command.error(
+				`error: put options before the prompt, and quote a prompt that has spaces. Ignored: ${ignoredArgs.join(" ")}`,
+			)
+		}
+		return run(prompt, options)
+	})
 
 const listCommand = program
 	.command("list")
