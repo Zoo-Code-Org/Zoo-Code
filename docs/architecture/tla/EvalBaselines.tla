@@ -66,13 +66,22 @@
 \* Expect: NoMeasurementInputs fails ProductMeasured. Pins alone cannot enforce full compatibility.
 \* Source: requireCompatibleMeasurement in promotion preparation and application. Sink: product pointer.
 \* Input oracle measurementInputsMatch covers repetitions and priced-table identity, as in reporting.
-\* Result: base passes in 21125 states. All eleven removed-guard variants fail their invariants.
+\* Result: base passes in 21125 states. All ten removed-guard variants fail their invariants.
 \* Replay: changed repetitions, price-table ID, and price-table date passed both code entry points before the fix.
 \* The six rejection properties failed before the fix. Matching evidence remains accepted at both entry points.
 \* Null result: TLC found no extra defect beyond the review finding. It checks the model, not implementation correctness.
-\* Round counts: 0 covered, 1 added, 0 gap. Cost: one oracle, one guard, twelve TLC runs, and eight code cases.
+\* Round counts: 0 covered, 1 added, 0 gap. Cost: one oracle, one guard, eleven TLC runs, and eight code cases.
 \* Gate: 553 evaluation tests and 65 workflow tests pass. Type, lint, formatting, and both Knip checks pass.
 \* Simplify: one oracle groups repetitions and price identity. Both readers use the same comparison function.
+\* Review ratchet: PR 2809 discussion_r4938951319 corrects the count to ten variants plus one base.
+\* This is one finding about the spec header. Expect no model verdict or state-count change.
+\* PR 2809 review 6362681973: gap for handoff metadata and webhook URL rejection tests.
+\* Notification delivery is an oracle. The model has no URL or metadata fields.
+\* Code properties require invalid input to throw before the sender runs. Valid metadata and URLs remain accepted.
+\* Round counts: 0 covered, 0 added, 2 gap groups, 1 spec finding. No runtime guard changes.
+\* Result: base passes in 21125 states. All ten variants fail. Header correction changes no verdicts.
+\* Properties: 48 proposal tests and 67 workflow tests pass. Removed metadata and URL guards fail the new assertions.
+\* Null result: no new runtime defect. Cost: eleven baseline TLC runs, one count correction, and focused rejection cases.
 EXTENDS Naturals, EvalBaselineRecord
 CONSTANTS Inputs, CheckIntegrity, CheckAuthority, CheckAppend, CheckUpload, CheckDigest, CheckPointer, CheckHandoff, CheckMeasurement, CheckMeasurementInputs, CheckCleanup
 VARIABLES input, stage, record

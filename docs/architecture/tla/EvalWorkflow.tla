@@ -58,6 +58,12 @@
 \* headThenComment replaces a boolean and an input rule. Result: same verdicts, base passes in 10704 states.
 \* Simplify: EvalReleaseReview now holds the review values and accept rule. This spec and EvalReleaseOrder shared copies.
 \* Result: same verdicts and state counts for every configuration.
+\* Review ratchet: PR 2809 review 6362681973, gap for empty and unset provider-key rejection tests.
+\* SecretsAvailable models step access, not credential contents. Code properties require no provider start without a key.
+\* Expect both cases to pass with the current guard. No runtime change or new model defect is expected.
+\* Result: base passes in 10704 states. All ten variants fail. Both missing-key cases pass.
+\* Code sabotage: removing the nonempty-key guard fails the execution properties. Source was restored.
+\* Round counts: 0 covered, 0 added, 1 gap. Cost: eleven workflow TLC runs and two code cases.
 EXTENDS Naturals, EvalReleaseReview
 
 CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure, CheckReview, CheckReviewCommit, CheckOpinionated

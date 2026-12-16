@@ -169,7 +169,14 @@ function scenario(run) {
 
 describe("candidate execution guard", () => {
 	// EvalWorkflow.ExecutionTrusted: provider execution needs the exact, clean tree.
-	for (const state of ["clean", "wrong commit", "modified tree", "wrong commit and modified tree"]) {
+	for (const state of [
+		"clean",
+		"wrong commit",
+		"modified tree",
+		"wrong commit and modified tree",
+		"empty key",
+		"unset key",
+	]) {
 		it(`checks ${state} before starting provider execution`, () =>
 			scenario(({ dir, env }) => {
 				const bin = path.join(dir, ".git", "test-bin")
@@ -180,9 +187,17 @@ describe("candidate execution guard", () => {
 				if (state.includes("modified tree")) fs.writeFileSync(path.join(dir, "unapproved"), "changed")
 				// Keep output outside the checkout, as runner.temp is in Actions.
 				fs.rmSync(env.EVAL_OUT, { recursive: true })
+				const providerEnv = {
+					...env,
+					SOLHEIM_API_KEY: "fake-key",
+					TRUST_FILE: "/unused",
+					PATH: `${bin}:${env.PATH}`,
+				}
+				if (state === "empty key") providerEnv.SOLHEIM_API_KEY = ""
+				if (state === "unset key") delete providerEnv.SOLHEIM_API_KEY
 				const executed = spawnSync("bash", ["-c", candidate.run], {
 					cwd: dir,
-					env: { ...env, SOLHEIM_API_KEY: "fake-key", TRUST_FILE: "/unused", PATH: `${bin}:${env.PATH}` },
+					env: providerEnv,
 					encoding: "utf8",
 				})
 				assert.equal(executed.status === 0, state === "clean", executed.stderr)

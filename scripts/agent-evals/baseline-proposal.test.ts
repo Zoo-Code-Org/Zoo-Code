@@ -250,9 +250,29 @@ describe("Discord baseline notification", () => {
 		assert.deepEqual(payload.allowed_mentions, { parse: [], users: ["1527781613927399614"] })
 		assert.ok(payload.content.length < 2000)
 	})
-	it("rejects message injection in metadata", () => {
-		assert.throws(() => baselineHandoffPayload({ ...metadata(), runId: "456\n@everyone" }))
-	})
+	for (const [field, value] of [
+		["repository", "invalid/repo/extra"],
+		["runId", "456\n@everyone"],
+		["runAttempt", "0"],
+		["runAttempt", "invalid"],
+		["digest", "d".repeat(63)],
+		["digest", "g".repeat(64)],
+		["recordId", "e".repeat(63)],
+		["recordId", "g".repeat(64)],
+	] as const)
+		it(`rejects invalid handoff ${field}: ${value}`, async () => {
+			const input = { ...metadata(), [field]: value }
+			assert.throws(() => baselineHandoffPayload(input), /Invalid baseline handoff metadata/)
+			let calls = 0
+			await assert.rejects(
+				postBaselineHandoff("https://discord.com/api/webhooks/123/fake-token", input, async () => {
+					calls++
+					return { ok: true }
+				}),
+				/Baseline handoff failed/,
+			)
+			assert.equal(calls, 0)
+		})
 	// postBaselineHandoff catches sender errors, so assertions run after the call returns.
 	for (const accepted of [false, true])
 		it(`checks webhook acknowledgement: accepted=${accepted}`, async () => {
@@ -284,17 +304,24 @@ describe("Discord baseline notification", () => {
 			(error: Error) => !error.message.includes("private-token"),
 		)
 	})
-	it("refuses another destination without sending", async () => {
-		let calls = 0
-		await assert.rejects(
-			postBaselineHandoff("https://example.com/api/webhooks/123/private-token", metadata(), async () => {
-				calls++
-				return { ok: true }
-			}),
-			/Baseline handoff failed/,
-		)
-		assert.equal(calls, 0)
-	})
+	for (const [name, webhook] of [
+		["host", "https://example.com/api/webhooks/123/private-token"],
+		["scheme", "http://discord.com/api/webhooks/123/private-token"],
+		["path", "https://discord.com/other/123/private-token"],
+		["username", "https://user@discord.com/api/webhooks/123/private-token"],
+		["password", "https://:password@discord.com/api/webhooks/123/private-token"],
+	] as const)
+		it(`refuses invalid webhook ${name} without sending`, async () => {
+			let calls = 0
+			await assert.rejects(
+				postBaselineHandoff(webhook, metadata(), async () => {
+					calls++
+					return { ok: true }
+				}),
+				/Baseline handoff failed/,
+			)
+			assert.equal(calls, 0)
+		})
 })
 
 describe("Zoomote proposal consumer", () => {
