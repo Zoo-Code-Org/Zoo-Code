@@ -46,13 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.98.1 में नया क्या है
+## Zoo Code v3.102.0 में नया क्या है
 
-- 💫अपने Zoo Gateway खाते में किसी भी राशि के साथ 1 दिसंबर तक असीमित GLM-5.3-Flash के साथ Zoo Pass का मुफ़्त पूर्वावलोकन करें।
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 मॉडल और रीजनिंग: GPT-6.2 Sol, GPT-6.2 Astra और Claude Sonnet 5.5 का उपयोग करें। हर LiteLLM प्रोफ़ाइल के लिए रीजनिंग प्रयास सेट करें।
-- 🛡️ सुरक्षा: स्किल और कमांड मेटाडेटा पार्सिंग, उल्लेखों, प्रदाता लिंक और CLI अनुमोदन जाँच में सुधार।
-- 🔧 सुधार: OpenAI सेवा स्तर की लागत ठीक की गई, कार्यक्षेत्र के प्रतीकात्मक लिंक पहचाने जाते हैं और अधिक UI पाठ का अनुवाद किया गया।
+- 🤖 नए मॉडल: OpenAI और OpenAI - ChatGPT Plus/Pro (Codex) प्रदाताओं पर GPT-6.3 Astra का उपयोग करें। 1M कॉन्टेक्स्ट विंडो के साथ MiniMax M4 जोड़ा गया है। Anthropic प्रदाता पर Claude Fable 5.2 जोड़ा गया है।
+- 💻 Inline Terminal: सेटिंग्स → Features → Terminal में Inline Terminal के लिए शेल चुनें। खाली मान VS Code की डिफ़ॉल्ट शेल पर वापस आ जाता है।
+- 🧰 MCP टूल: Zoo Code मौजूदा टास्क के अनुसार MCP टूल को रैंक करता है और जब कोई सर्वर बहुत सारे टूल देता है तो केवल सबसे बेहतर मैच भेजता है। रैंक की गई सेलेक्शन हर टर्न में बनी रहती है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 

@@ -301,17 +301,20 @@
 		"title": "Zoo Code {{version}} uitgebracht",
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nieuw in Zoo Code v3.98.1",
-			"highlight0": "💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modellen en redeneren: Gebruik GPT-6.2 Sol, GPT-6.2 Astra en Claude Sonnet 5.5. Stel de redeneerinspanning voor elk LiteLLM-profiel in.",
-			"highlight2": "🛡️ Beveiliging: Betere verwerking van metadata van skills en opdrachten, vermeldingen, providerlinks en CLI-goedkeuringen.",
-			"highlight3": "🔧 Oplossingen: Correcte OpenAI-serviceniveaukosten, herkenning van symbolische werkruimtekoppelingen en meer vertaalde UI-teksten."
+			"heading": "Nieuw in Zoo Code v3.102.0",
+			"highlight0": "🤖 Nieuwe modellen: Gebruik GPT-6.3 Astra bij de providers OpenAI en OpenAI - ChatGPT Plus/Pro (Codex). MiniMax M4 is nieuw met een contextvenster van 1M. Claude Fable 5.2 is nieuw bij de provider Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Kies de shell die de Inline Terminal gebruikt in Instellingen → Features → Terminal. Een lege waarde valt terug op de standaardshell van VS Code.",
+			"highlight2": "🧰 MCP-tools: Zoo Code rangschikt MCP-tools op basis van de huidige taak en stuurt alleen de beste matches mee wanneer een server veel tools aanbiedt. De rangschikte selecties blijven tussen beurten bestaan."
 		}
 	},
 	"reasoning": {
 		"thinking": "Denkt na",
 		"seconds": "{{count}}s"
+	},
+	"instructionRefresh": {
+		"warningHeader": "Sommige instructies konden niet opnieuw worden geladen",
+		"description": "We gaan verder met de instructies die konden worden geladen. Betrokken bronnen:"
 	},
 	"contextManagement": {
 		"tokens": "tokens",
@@ -471,14 +474,8 @@
 			"confirm": "Verwijderen"
 		}
 	},
-	"tooManyTools": {
-		"title": "Te veel tools ingeschakeld",
-		"toolsPart_one": "{{count}} tool",
-		"toolsPart_other": "{{count}} tools",
-		"serversPart_one": "{{count}} MCP server",
-		"serversPart_other": "{{count}} MCP servers",
-		"messageTemplate": "Je hebt {{tools}} ingeschakeld via {{servers}}. Zoveel tools kunnen het model verwarren en tot fouten leiden. Probeer dit onder {{threshold}} te houden.",
-		"openMcpSettings": "MCP-instellingen openen"
+	"dynamicToolsStatus": {
+		"summary": "MCP-tools toegevoegd in deze beurt: {{attached}} van {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Uitgeschakelde tool genegeerd",

@@ -303,6 +303,10 @@
 		"thinking": "Pensando",
 		"seconds": "{{count}}s"
 	},
+	"instructionRefresh": {
+		"warningHeader": "Não foi possível recarregar algumas instruções",
+		"description": "Continuando com as instruções que puderam ser carregadas. Fontes afetadas:"
+	},
 	"contextManagement": {
 		"tokens": "tokens",
 		"condensation": {
@@ -331,12 +335,11 @@
 		"title": "Zoo Code {{version}} lançado",
 		"support": "Apoie o Zoo Code nos dando uma estrela no <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novidades do Zoo Code v3.98.1",
-			"highlight0": "💫Experimente o Zoo Pass com GLM-5.3-Flash ilimitado grátis até 1º de dezembro com qualquer saldo na sua conta do Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modelos e raciocínio: Use GPT-6.2 Sol, GPT-6.2 Astra e Claude Sonnet 5.5. Defina o esforço de raciocínio para cada perfil do LiteLLM.",
-			"highlight2": "🛡️ Segurança: Melhorias na análise de metadados de habilidades e comandos, menções, links de provedores e verificações de aprovação da CLI.",
-			"highlight3": "🔧 Correções: Custos dos níveis de serviço da OpenAI, reconhecimento de links simbólicos do espaço de trabalho e mais textos traduzidos."
+			"heading": "Novidades do Zoo Code v3.102.0",
+			"highlight0": "🤖 Novos modelos: Use GPT-6.3 Astra nos provedores OpenAI e OpenAI - ChatGPT Plus/Pro (Codex). Adicionado o MiniMax M4 com janela de contexto de 1M. Adicionado o Claude Fable 5.2 no provedor Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Escolha o shell que o Inline Terminal usa em Configurações → Features → Terminal. Um valor vazio volta para o shell padrão do VS Code.",
+			"highlight2": "🧰 Ferramentas MCP: O Zoo Code classifica as ferramentas MCP conforme a tarefa atual e envia apenas as melhores correspondências quando um servidor expõe muitas ferramentas. As seleções classificadas persistem entre os turnos."
 		}
 	},
 	"costs": {
@@ -476,16 +479,8 @@
 			"confirm": "Excluir"
 		}
 	},
-	"tooManyTools": {
-		"title": "Muitas ferramentas habilitadas",
-		"toolsPart_one": "{{count}} ferramenta",
-		"toolsPart_many": "{{count}} ferramentas",
-		"toolsPart_other": "{{count}} ferramentas",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_many": "{{count}} servidores MCP",
-		"serversPart_other": "{{count}} servidores MCP",
-		"messageTemplate": "Você tem {{tools}} habilitadas via {{servers}}. Um número tão alto pode confundir o modelo e levar a erros. Tente mantê-lo abaixo de {{threshold}}.",
-		"openMcpSettings": "Abrir Configurações MCP"
+	"dynamicToolsStatus": {
+		"summary": "Ferramentas MCP anexadas neste turno: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Ferramenta desativada ignorada",

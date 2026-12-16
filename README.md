@@ -46,13 +46,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.98.1
+## What is new in Zoo Code v3.102.0
 
-- 💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Models and reasoning: Use GPT-6.2 Sol, GPT-6.2 Astra, and Claude Sonnet 5.5. Set reasoning effort for each LiteLLM profile.
-- 🛡️ Security: Improve skill and command metadata parsing, mention handling, provider links, and CLI approval checks.
-- 🔧 Fixes: Correct OpenAI service-tier costs, recognize workspace symbolic links, and translate more UI labels.
+- 🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.
+- 💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.
+- 🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.
 
 <details>
   <summary>🌐 Available languages</summary>
@@ -102,6 +100,19 @@ Zoo Code adapts to how you work:
 
 Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 [Custom Modes](https://docs.zoocode.dev/advanced-usage/custom-modes)
+
+## Dynamic MCP Tool Loading
+
+When a mode can use many MCP tools, Zoo Code sends only the tools that best match the task. The model can call `mcp_load` to attach more tools.
+
+To turn off dynamic tool loading, set **Search turns** to `0`. Change these settings in **Settings > MCP Servers > Dynamic tool loading**. Each setting shows its help text there.
+
+| Setting                                               | Default |
+| ----------------------------------------------------- | ------- |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      |
 
 ## Resources
 

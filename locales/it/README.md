@@ -47,13 +47,11 @@ Zoo Code parte dalle fondamenta create da Roo Code e continua ad ampliarle con:
 - **Workflow di terminale e modifica più affidabili** — correzioni per il completamento prematuro del terminale, le race condition dello stato delle attività, la gestione del contesto, la modifica dei diff e l'uso di strumenti specifici dei provider.
 - **Più controllo sul tuo workspace** — gestione delle regole, restrizioni MCP per modalità, controlli dei percorsi multi-root, opzioni di reasoning dei modelli e azioni per esaminare le modifiche al completamento.
 
-## Novità di Zoo Code v3.98.1
+## Novità di Zoo Code v3.102.0
 
-- 💫Prova Zoo Pass con GLM-5.3-Flash illimitato gratis fino al 1° dicembre con qualsiasi saldo sul tuo account Zoo Gateway.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modelli e ragionamento: Usa GPT-6.2 Sol, GPT-6.2 Astra e Claude Sonnet 5.5. Imposta lo sforzo di ragionamento per ogni profilo LiteLLM.
-- 🛡️ Sicurezza: Miglioramenti nell'analisi dei metadati di abilità e comandi, nelle menzioni, nei link dei provider e nelle approvazioni CLI.
-- 🔧 Correzioni: Costi dei livelli di servizio OpenAI, riconoscimento dei link simbolici dell'area di lavoro e più testi tradotti.
+- 🤖 Nuovi modelli: Usa GPT-6.3 Astra sui provider OpenAI e OpenAI - ChatGPT Plus/Pro (Codex). Aggiunto MiniMax M4 con una finestra di contesto da 1M. Aggiunto Claude Fable 5.2 sul provider Anthropic.
+- 💻 Inline Terminal: Scegli la shell che usa l'Inline Terminal in Impostazioni → Features → Terminal. Un valore vuoto torna alla shell predefinita di VS Code.
+- 🧰 Strumenti MCP: Zoo Code classifica gli strumenti MCP in base all'attività corrente e invia solo le corrispondenze migliori quando un server espone molti strumenti. Le selezioni classificate persistono tra i turni.
 
 ## Cosa può fare Zoo Code per TE?
 

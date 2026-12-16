@@ -299,6 +299,10 @@
 		"thinking": "考え中",
 		"seconds": "{{count}}秒"
 	},
+	"instructionRefresh": {
+		"warningHeader": "一部の指示を再読み込みできませんでした",
+		"description": "読み込めた指示で続行します。読み込めなかったソース："
+	},
 	"contextManagement": {
 		"tokens": "トークン",
 		"condensation": {
@@ -325,12 +329,11 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.98.1 の新機能",
-			"highlight0": "💫Zoo Gateway アカウントに任意の金額の残高があれば、12月1日まで GLM-5.3-Flash を無制限で利用できる Zoo Pass を無料でプレビューできます。",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 モデルと推論：GPT-6.2 Sol、GPT-6.2 Astra、Claude Sonnet 5.5 に対応。LiteLLM の各プロファイルで推論の強度を設定できます。",
-			"highlight2": "🛡️ セキュリティ：スキルとコマンドのメタデータ解析、メンション処理、プロバイダーリンク、CLI の承認チェックを改善。",
-			"highlight3": "🔧 修正：OpenAI のサービス階層の料金計算を修正し、ワークスペースのシンボリックリンクを認識。UI の翻訳も追加。"
+			"heading": "Zoo Code v3.102.0 の新機能",
+			"highlight0": "🤖 モデル：OpenAI と OpenAI - ChatGPT Plus/Pro (Codex) プロバイダーで GPT-6.3 Astra を利用できます。1M のコンテキストウィンドウを持つ MiniMax M4 を追加しました。Anthropic プロバイダーに Claude Fable 5.2 を追加しました。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal：設定 → Features → Terminal で Inline Terminal が使うシェルを選択できます。空の値は VS Code の既定のシェルにフォールバックします。",
+			"highlight2": "🧰 MCP ツール：Zoo Code は現在のタスクに応じて MCP ツールをランク付けし、サーバーが多くのツールを公開している場合は最も一致するものだけを送ります。ランク付けされた選択はターンをまたいで保持されます。"
 		}
 	},
 	"costs": {
@@ -466,12 +469,8 @@
 			"confirm": "削除"
 		}
 	},
-	"tooManyTools": {
-		"title": "有効になっているツールが多すぎます",
-		"toolsPart_other": "{{count}} ツール",
-		"serversPart_other": "{{count}} MCP サーバー",
-		"messageTemplate": "{{servers}}経由で{{tools}}が有効になっています。このような高い数は、モデルを混乱させてエラーを引き起こす可能性があります。{{threshold}}以下に保つようにしてください。",
-		"openMcpSettings": "MCP 設定を開く"
+	"dynamicToolsStatus": {
+		"summary": "このターンで添付された MCP ツール: {{total}} 件中 {{attached}} 件"
 	},
 	"ignoredDisabledTools": {
 		"title": "無効化されたツールは無視されました",

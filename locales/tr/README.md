@@ -47,13 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.98.1'deki yenilikler
+## Zoo Code v3.102.0'deki yenilikler
 
-- 💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modeller ve akıl yürütme: GPT-6.2 Sol, GPT-6.2 Astra ve Claude Sonnet 5.5 kullan. Her LiteLLM profili için akıl yürütme düzeyini ayarla.
-- 🛡️ Güvenlik: Beceri ve komut meta verilerinin ayrıştırılması, bahsetmeler, sağlayıcı bağlantıları ve CLI onay denetimleri iyileştirildi.
-- 🔧 Düzeltmeler: OpenAI hizmet katmanı maliyetleri, çalışma alanı sembolik bağlantılarının tanınması ve daha fazla arayüz çevirisi.
+- 🤖 Yeni modeller: OpenAI ve OpenAI - ChatGPT Plus/Pro (Codex) sağlayıcılarında GPT-6.3 Astra'yı kullan. 1M bağlam penceresiyle MiniMax M4 eklendi. Anthropic sağlayıcısına Claude Fable 5.2 eklendi.
+- 💻 Inline Terminal: Ayarlar → Features → Terminal bölümünden Inline Terminal'ın kullanacağı kabuğu seç. Boş değer, VS Code'un varsayılan kabuğuna döner.
+- 🧰 MCP araçları: Zoo Code, MCP araçlarını geçerli göreve göre sıralar ve bir sunucu çok araç sunuyorsa yalnızca en iyi eşleşmeleri gönderir. Sıralanmış seçimler turlar arasında korunur.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

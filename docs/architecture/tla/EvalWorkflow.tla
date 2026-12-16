@@ -1,0 +1,83 @@
+---- MODULE EvalWorkflow ----
+\* Source: agent-evals.yml event, ref, environment approval, and checkout guards.
+\* Source: side-results.json through validateSideResultFile and coding-summary.mts.
+\* Sink: provider execution, candidate-report.md, and workflow exit status.
+\* Failures: unauthorized execution, changed checkout, invalid reports, or hidden infrastructure faults.
+\* Invariants: SecretsAuthorized, ExecutionTrusted, SummaryBound, and WorkflowHealthy.
+\* Policy: only manual main runs can receive approved environment credentials.
+\* Scope: approval and validation are oracles. Hosted scheduling and retention are outside the model.
+\* Limit: the model cannot inspect GitHub reviewer settings or prove implementation correctness.
+\* Assumption: no local actor changes the checkout between its guard and execution.
+\* Expect: the final guards hold. Each removed guard violates its invariant.
+\* Stance: implementation and review findings preceded their corresponding invariant extensions.
+\* Review: 0 covered, 2 added, 0 gap. Both findings require the final main-only trigger rule.
+\* PR 2781: discussion_r4733706220 and discussion_r4733706224.
+\* Runtime finding: job 141531999567 was green despite 15 infrastructure failures.
+\* Replay: the original failed artifact now fails after its report is published.
+\* Replay: removed trigger, approval declaration, checkout, report, and health guards fail code tests.
+\* Live: run 46338736128 passed all 15 attempts before temporary branch access was removed.
+\* Environment audit: main remains allowed with required reviewers; issue/2085 was removed.
+\* Refactor: outcome agreement belongs to the shared validator. Current-suite selection stays in the summary.
+\* Expect: moving that rule preserves summary acceptance and rejection. No new model defect is expected.
+\* Result before this refactor: base passes in 6322 states; all six negative controls fail.
+\* Property: scripts/agent-evals-workflow.test.mjs checks triggers, guards, inputs, and fault publication.
+\* Prior gate: 424 evaluation tests, 33 workflow tests, both type checks, and applicable lint passed.
+\* Prior cost: about 54 agent minutes across implementation, review, validation, and corrections.
+\* Run: TLA_JAR=<jar> docs/architecture/tla/check.sh EvalWorkflow.
+\* Result: base still passes in 6322 states. All six negative controls still fail.
+\* Summary tests preserve accepted inputs, rejected inputs, and report-before-failure behavior.
+\* Gate: 426 evaluation tests, 33 workflow tests, both type checks, and applicable lint pass.
+\* Cost: about 9 additional agent minutes shared across this simplification.
+EXTENDS Naturals
+
+CONSTANTS Inputs, CheckTrigger, CheckApproval, CheckCandidate, CheckReport, CheckHead, CheckInfrastructure
+VARIABLES input, stage
+vars == <<input, stage>>
+
+AllowedTrigger == input.event = "workflow_dispatch" /\ input.ref = "main"
+CandidateMatches == input.startMatches /\ input.clean
+PayloadComplete == input.payload = "complete"
+
+Init == /\ input \in Inputs
+        /\ stage = "dispatch"
+
+Dispatch == /\ stage = "dispatch"
+            /\ stage' = IF ~CheckTrigger \/ AllowedTrigger THEN "waiting" ELSE "skipped"
+            /\ UNCHANGED input
+
+\* The GitHub environment is external. Denied approval never starts the job.
+Authorize == /\ stage = "waiting"
+             /\ stage' = IF ~CheckApproval \/ input.approved THEN "ready" ELSE "denied"
+             /\ UNCHANGED input
+
+\* The shell gets the credential before it checks HEAD and the working tree.
+Execute == /\ stage = "ready"
+           /\ stage' = IF ~CheckCandidate \/ CandidateMatches THEN "running" ELSE "guardRejected"
+           /\ UNCHANGED input
+
+\* Completion can leave no marker, invalid results, or a complete candidate.
+Finish == /\ stage = "running"
+          /\ stage' = "result"
+          /\ UNCHANGED input
+
+Summarize == /\ stage = "result"
+             /\ stage' = IF (~CheckHead \/ input.endMatches) /\ (~CheckReport \/ PayloadComplete)
+                          THEN "reported" ELSE "summaryRejected"
+             /\ UNCHANGED input
+
+\* Preserve the report, then fail the job for infrastructure or grader faults.
+CheckHealth == /\ stage = "reported"
+               /\ stage' = IF ~CheckInfrastructure \/ input.healthy THEN "accepted" ELSE "infrastructureFailed"
+               /\ UNCHANGED input
+
+Next == Dispatch \/ Authorize \/ Execute \/ Finish \/ Summarize \/ CheckHealth
+Spec == Init /\ [][Next]_vars
+
+\* An invalid candidate can receive the step environment, but cannot execute.
+SecretsAvailable == stage \in {"ready", "guardRejected", "running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
+ExecutionStarted == stage \in {"running", "result", "reported", "accepted", "summaryRejected", "infrastructureFailed"}
+SecretsAuthorized == SecretsAvailable => (AllowedTrigger /\ input.approved)
+ExecutionTrusted == ExecutionStarted => CandidateMatches
+SummaryBound == stage \in {"reported", "accepted", "infrastructureFailed"} => (PayloadComplete /\ input.endMatches)
+WorkflowHealthy == stage = "accepted" => input.healthy
+====

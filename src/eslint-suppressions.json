@@ -11,7 +11,7 @@
 	},
 	"api/providers/__tests__/base-openai-compatible-provider-timeout.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 5
+			"count": 4
 		}
 	},
 	"api/providers/__tests__/base-openai-compatible-provider.spec.ts": {
@@ -34,11 +34,6 @@
 			"count": 7
 		}
 	},
-	"api/providers/__tests__/bedrock-inference-profiles.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 27
-		}
-	},
 	"api/providers/__tests__/bedrock-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 19
@@ -51,7 +46,7 @@
 	},
 	"api/providers/__tests__/bedrock.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 37
+			"count": 33
 		}
 	},
 	"api/providers/__tests__/deepseek.spec.ts": {
@@ -149,11 +144,6 @@
 			"count": 34
 		}
 	},
-	"api/providers/__tests__/poe.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
 	"api/providers/__tests__/qwen-code-native-tools.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 2
@@ -206,7 +196,7 @@
 	},
 	"api/providers/bedrock.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 32
+			"count": 30
 		}
 	},
 	"api/providers/deepseek.ts": {
@@ -316,7 +306,7 @@
 	},
 	"api/providers/poe.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 3
+			"count": 2
 		}
 	},
 	"api/providers/requesty.ts": {
@@ -464,11 +454,6 @@
 			"count": 2
 		}
 	},
-	"core/assistant-message/__tests__/presentAssistantMessage-custom-tool.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 3
-		}
-	},
 	"core/assistant-message/__tests__/presentAssistantMessage-images.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 14
@@ -481,7 +466,7 @@
 	},
 	"core/assistant-message/presentAssistantMessage.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 3
+			"count": 2
 		}
 	},
 	"core/auto-approval/__tests__/AutoApprovalHandler.spec.ts": {
@@ -981,7 +966,7 @@
 	},
 	"core/webview/__tests__/webviewMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 35
+			"count": 28
 		}
 	},
 	"core/webview/messageEnhancer.ts": {
@@ -1106,7 +1091,7 @@
 	},
 	"services/code-index/processors/__tests__/file-watcher.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 25
+			"count": 24
 		}
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
@@ -1201,7 +1186,7 @@
 	},
 	"services/marketplace/SimpleInstaller.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 5
 		}
 	},
 	"services/marketplace/__tests__/MarketplaceManager.spec.ts": {
@@ -1221,7 +1206,7 @@
 	},
 	"services/mcp/McpHub.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 5
 		}
 	},
 	"services/mcp/McpOAuthClientProvider.ts": {
@@ -1236,17 +1221,12 @@
 	},
 	"services/mcp/__tests__/McpHub.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 150
+			"count": 142
 		}
 	},
 	"services/mcp/__tests__/McpOAuthClientProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 18
-		}
-	},
-	"services/mcp/__tests__/SecretStorageService.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
 		}
 	},
 	"services/mcp/utils/__tests__/oauth.spec.ts": {
@@ -1261,7 +1241,7 @@
 	},
 	"services/mcp/utils/oauth.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"services/mdm/__tests__/MdmService.spec.ts": {

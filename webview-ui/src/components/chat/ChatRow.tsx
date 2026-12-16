@@ -50,6 +50,7 @@ import { CommandExecution } from "./CommandExecution"
 import { CommandExecutionError } from "./CommandExecutionError"
 import { AutoApprovedRequestLimitWarning } from "./AutoApprovedRequestLimitWarning"
 import { InProgressRow, CondensationResultRow, CondensationErrorRow, TruncationResultRow } from "./context-management"
+import { InstructionRefreshWarningRow } from "./InstructionRefreshWarningRow"
 import CodebaseSearchResultsDisplay from "./CodebaseSearchResultsDisplay"
 import { appendImages } from "@src/utils/imageUtils"
 import { McpExecution } from "./McpExecution"
@@ -1441,6 +1442,8 @@ export const ChatRowContent = ({
 					return null
 				case "condense_context_error":
 					return <CondensationErrorRow errorText={message.text} />
+				case "instruction_refresh_warning":
+					return <InstructionRefreshWarningRow failureText={message.text} />
 				case "sliding_window_truncation":
 					// In-progress state
 					if (message.partial) {
@@ -1618,33 +1621,6 @@ export const ChatRowContent = ({
 							<ImageBlock imageUri={imageInfo.imageUri} imagePath={imageInfo.imagePath} />
 						</div>
 					)
-				case "too_many_tools_warning": {
-					const warningData = safeJsonParse<{
-						toolCount: number
-						serverCount: number
-						threshold: number
-					}>(message.text || "{}")
-					if (!warningData) return null
-					const toolsPart = t("chat:tooManyTools.toolsPart", { count: warningData.toolCount })
-					const serversPart = t("chat:tooManyTools.serversPart", { count: warningData.serverCount })
-					return (
-						<WarningRow
-							title={t("chat:tooManyTools.title")}
-							message={t("chat:tooManyTools.messageTemplate", {
-								tools: toolsPart,
-								servers: serversPart,
-								threshold: warningData.threshold,
-							})}
-							actionText={t("chat:tooManyTools.openMcpSettings")}
-							onAction={() =>
-								window.postMessage(
-									{ type: "action", action: "settingsButtonClicked", values: { section: "mcp" } },
-									"*",
-								)
-							}
-						/>
-					)
-				}
 				case "ignored_disabled_tools_warning": {
 					const ignoredData = safeJsonParse<{ ignoredTools: unknown }>(message.text || "{}")
 					const ignoredTools = ignoredData?.ignoredTools

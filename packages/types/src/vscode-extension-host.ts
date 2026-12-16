@@ -9,13 +9,13 @@ import type { ClineMessage, MentionSegment, QueuedMessage } from "./message.js"
 import type { MarketplaceItem, MarketplaceInstalledMetadata, InstallMarketplaceItemOptions } from "./marketplace.js"
 import type { TodoItem } from "./todo.js"
 import type { CloudUserInfo, CloudOrganizationMembership, OrganizationAllowList, ShareVisibility } from "./cloud.js"
-import type { SerializedCustomToolDefinition } from "./custom-tool.js"
 import type { GitCommit } from "./git.js"
-import type { McpServer } from "./mcp.js"
+import type { McpServer, McpToolStatus } from "./mcp.js"
 import { RouterModelsMessageType, type ModelInfo, type ModelRecord, type RouterModels } from "./model.js"
 import { LmStudioModelsMessageType } from "./providers/lm-studio.js"
 import { OllamaModelsMessageType } from "./providers/ollama.js"
 import { OpenAiModelsMessageType } from "./providers/openai.js"
+import { BedrockModelsMessageType, type BedrockCatalogEntry } from "./providers/bedrock.js"
 import { VsCodeLmModelsMessageType } from "./providers/vscode-llm.js"
 import type { OpenAiCodexRateLimitInfo } from "./providers/openai-codex-rate-limits.js"
 import type { SkillDiagnostic, SkillMetadata } from "./skills.js"
@@ -74,6 +74,7 @@ export interface ExtensionMessage {
 		| typeof RouterModelsMessageType.routerModels
 		| "zooGatewayCredentialsReady"
 		| typeof OpenAiModelsMessageType.openAiModels
+		| typeof BedrockModelsMessageType.bedrockModels
 		| typeof OllamaModelsMessageType.ollamaModels
 		| typeof LmStudioModelsMessageType.lmStudioModels
 		| typeof VsCodeLmModelsMessageType.vsCodeLmModels
@@ -123,7 +124,6 @@ export interface ExtensionMessage {
 		| "dismissedUpsells"
 		| "organizationSwitchResult"
 		| "interactionRequired"
-		| "customToolsResult"
 		| "modes"
 		| "taskWithAggregatedCosts"
 		| "openAiCodexRateLimits"
@@ -180,6 +180,7 @@ export interface ExtensionMessage {
 	clineMessage?: ClineMessage
 	routerModels?: RouterModels
 	openAiModels?: string[]
+	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
 	vsCodeLmModels?: {
@@ -233,7 +234,6 @@ export interface ExtensionMessage {
 	commands?: Command[]
 	queuedMessages?: QueuedMessage[]
 	list?: string[] // For dismissedUpsells
-	tools?: SerializedCustomToolDefinition[] // For customToolsResult
 	skills?: SkillMetadata[] // For skills response
 	skillDiagnostics?: SkillDiagnostic[] // For malformed skills omitted from the skills response
 	rules?: RuleMetadata[] // For rules response
@@ -337,6 +337,7 @@ export type ExtensionState = Pick<
 	| "followupAutoApproveTimeoutMs"
 	| "allowedCommands"
 	| "deniedCommands"
+	| "workspaceCommandListsEnabled"
 	| "allowedMaxRequests"
 	| "allowedMaxCost"
 	| "ttsEnabled"
@@ -416,14 +417,33 @@ export type ExtensionState = Pick<
 	experiments: Experiments // Map of experiment IDs to their enabled state
 
 	mcpEnabled: boolean
+	"mcp.dynamicLoad.threshold"?: number
+	"mcp.dynamicLoad.initialK"?: number
+	"mcp.dynamicLoad.searchTurns"?: number
+	"mcp.dynamicLoad.searchK"?: number
+	/** `null` clears the webview value. An absent key keeps it. */
+	mcpToolStatus?: McpToolStatus | null
 
 	mode: string
 	customModes: ModeConfig[]
 	toolRequirements?: Record<string, boolean> // Map of tool names to their requirements (e.g. {"apply_diff": true})
 
 	cwd?: string // Current working directory
+
+	/**
+	 * User-scope command lists from extension global state, before the workspace
+	 * layers compose. Auto-approval enforces these raw layers plus the task's
+	 * folder. The merged pair follows only the window's first folder. This is
+	 * runtime state, not a user setting: the provider writes it, never the dialog.
+	 */
+	globalAllowedCommands?: string[]
+	globalDeniedCommands?: string[]
 	telemetrySetting: TelemetrySetting
 	telemetryKey?: string
+	// Salted SHA-256 hash of vscode.env.machineId (see hashDistinctId in
+	// @roo-code/telemetry), not the raw machine ID: the webview uses this value as
+	// its PostHog distinct ID, so the raw identifier never crosses the webview
+	// boundary (issue #830).
 	machineId?: string
 	// Live vscode.env.isTelemetryEnabled, so the webview's own PostHog client can respect
 	// the VS Code global telemetry toggle the same way the extension-side gate does --
@@ -594,6 +614,7 @@ export interface WebviewMessage {
 		| typeof RouterModelsMessageType.requestRouterModels
 		| "requestProviderInfo"
 		| typeof OpenAiModelsMessageType.requestOpenAiModels
+		| typeof BedrockModelsMessageType.requestBedrockModels
 		| typeof OllamaModelsMessageType.requestOllamaModels
 		| typeof LmStudioModelsMessageType.requestLmStudioModels
 		| "requestRooModels"
@@ -710,14 +731,11 @@ export interface WebviewMessage {
 		| "getDismissedUpsells"
 		| "openMarkdownPreview"
 		| "updateSettings"
-		| "allowedCommands"
 		| "getTaskWithAggregatedCosts"
-		| "deniedCommands"
 		| "openDebugApiHistory"
 		| "openDebugUiHistory"
 		| "downloadErrorDiagnostics"
 		| "requestOpenAiCodexRateLimits"
-		| "refreshCustomTools"
 		| "requestModes"
 		| "switchMode"
 		| "debugSetting"
@@ -770,7 +788,6 @@ export interface WebviewMessage {
 	stepIndex?: number
 	isLaunchAction?: boolean
 	forceShow?: boolean
-	commands?: string[]
 	audioType?: AudioType
 	serverName?: string
 	toolName?: string
@@ -859,6 +876,43 @@ export interface WebviewMessage {
 		codebaseIndexOpenRouterApiKey?: string
 	}
 	updatedSettings?: RooCodeSettings
+	/**
+	 * The lists as the dialog last showed them, sent with the save that rewrites
+	 * them. A save deletes an entry from a layer only when this baseline showed
+	 * that entry for that layer and the submission omits it. A sender that omits
+	 * it gets the compatibility rule: every entry the layers hold counts as
+	 * displayed, so an omission is a deletion. The settings dialog always sends
+	 * one.
+	 */
+	commandListBaseline?: {
+		allowedCommands?: string[]
+		deniedCommands?: string[]
+		/**
+		 * The gate as the dialog last showed it. With the gate off at display the
+		 * workspace layer was not on screen, so no workspace entry counts as
+		 * displayed and none is deleted by omission.
+		 */
+		workspaceCommandListsEnabled?: boolean
+		/**
+		 * The workspace-layer entries the dialog showed, per key: the displayed list
+		 * minus the global layer the host posted at the same moment. The flat
+		 * `allowedCommands`/`deniedCommands` above are the merged pair, so a global
+		 * entry appears there too and cannot say which layer showed it. Absent means
+		 * the sender cannot say, and the save then carries every workspace entry
+		 * rather than deleting one it has no evidence about.
+		 */
+		workspaceAllowedCommands?: string[]
+		workspaceDeniedCommands?: string[]
+		/**
+		 * The global-layer entries the dialog showed, per key: the global counterpart
+		 * of the workspace pair above. Without them the save reads the merged list as
+		 * the global layer too, so a global entry another writer added after the
+		 * dialog opened counts as displayed and its omission deletes it. Absent means
+		 * the sender cannot say, and the save falls back to the merged list.
+		 */
+		globalAllowedCommands?: string[]
+		globalDeniedCommands?: string[]
+	}
 	/** Task configuration applied via `createTask()`. */
 	taskConfiguration?: RooCodeSettings
 	/** Origin of each part of `text`. Absent or not matching `text` means all generated. */

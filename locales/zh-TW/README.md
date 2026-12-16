@@ -43,13 +43,11 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 - **更可靠的終端機與編輯工作流程** — 修正終端機過早完成、工作狀態競爭、上下文管理、差異更新編輯和供應商專用工具使用等問題。
 - **更完整的工作區控制** — 支援規則管理、依模式限制 MCP、多根工作區路徑控制、模型推理選項，以及完成後的變更檢閱操作。
 
-## Zoo Code v3.98.1 新功能
+## Zoo Code v3.102.0 新功能
 
-- 💫預覽 Zoo Pass：只要你的 Zoo Gateway 帳戶中有任意金額的餘額，即可在 12 月 1 日前免費無限使用 GLM-5.3-Flash。
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 模型與推理：支援 GPT-6.2 Sol、GPT-6.2 Astra 和 Claude Sonnet 5.5。可為每個 LiteLLM 設定檔設定推理強度。
-- 🛡️ 安全：改善技能和命令中繼資料解析、提及處理、供應商連結及 CLI 核准檢查。
-- 🔧 修正：修正 OpenAI 服務層級費用，識別工作區符號連結，並補充更多介面翻譯。
+- 🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商現已支援 GPT-6.3 Astra。新增具備 1M 上下文視窗的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。
+- 💻 Inline Terminal：可在設定 → Features → Terminal 中選擇 Inline Terminal 使用的 Shell。留空則回退到 VS Code 的預設 Shell。
+- 🧰 MCP 工具：Zoo Code 會根據目前任務對 MCP 工具進行排序，當伺服器暴露大量工具時只發送最符合的工具。排序後的選擇會在多輪之間保留。
 
 ## Zoo Code 能為您做什麼？
 

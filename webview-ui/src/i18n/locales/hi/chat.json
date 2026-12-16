@@ -301,6 +301,10 @@
 		"thinking": "विचार कर रहा है",
 		"seconds": "{{count}} सेकंड"
 	},
+	"instructionRefresh": {
+		"warningHeader": "कुछ निर्देश दोबारा लोड नहीं किए जा सके",
+		"description": "जो निर्देश लोड हो सके, उनके साथ आगे बढ़ रहे हैं। प्रभावित स्रोत:"
+	},
 	"contextManagement": {
 		"tokens": "टोकन",
 		"condensation": {
@@ -328,12 +332,11 @@
 		"title": "Zoo Code {{version}} रिलीज़ हो गया",
 		"support": "कृपया <githubLink>GitHub</githubLink> पर हमें स्टार देकर Zoo Code का समर्थन करें।",
 		"release": {
-			"heading": "Zoo Code v3.98.1 में नया क्या है",
-			"highlight0": "💫अपने Zoo Gateway खाते में किसी भी राशि के साथ 1 दिसंबर तक असीमित GLM-5.3-Flash के साथ Zoo Pass का मुफ़्त पूर्वावलोकन करें।",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 मॉडल और रीजनिंग: GPT-6.2 Sol, GPT-6.2 Astra और Claude Sonnet 5.5 का उपयोग करें। हर LiteLLM प्रोफ़ाइल के लिए रीजनिंग प्रयास सेट करें।",
-			"highlight2": "🛡️ सुरक्षा: स्किल और कमांड मेटाडेटा पार्सिंग, उल्लेखों, प्रदाता लिंक और CLI अनुमोदन जाँच में सुधार।",
-			"highlight3": "🔧 सुधार: OpenAI सेवा स्तर की लागत ठीक की गई, कार्यक्षेत्र के प्रतीकात्मक लिंक पहचाने जाते हैं और अधिक UI पाठ का अनुवाद किया गया।"
+			"heading": "Zoo Code v3.102.0 में नया क्या है",
+			"highlight0": "🤖 नए मॉडल: OpenAI और OpenAI - ChatGPT Plus/Pro (Codex) प्रदाताओं पर GPT-6.3 Astra का उपयोग करें। 1M कॉन्टेक्स्ट विंडो के साथ MiniMax M4 जोड़ा गया है। Anthropic प्रदाता पर Claude Fable 5.2 जोड़ा गया है।",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: सेटिंग्स → Features → Terminal में Inline Terminal के लिए शेल चुनें। खाली मान VS Code की डिफ़ॉल्ट शेल पर वापस आ जाता है।",
+			"highlight2": "🧰 MCP टूल: Zoo Code मौजूदा टास्क के अनुसार MCP टूल को रैंक करता है और जब कोई सर्वर बहुत सारे टूल देता है तो केवल सबसे बेहतर मैच भेजता है। रैंक की गई सेलेक्शन हर टर्न में बनी रहती है।"
 		}
 	},
 	"costs": {
@@ -471,14 +474,8 @@
 			"confirm": "हटाएँ"
 		}
 	},
-	"tooManyTools": {
-		"title": "बहुत सारे उपकरण सक्षम हैं",
-		"toolsPart_one": "{{count}} उपकरण",
-		"toolsPart_other": "{{count}} उपकरण",
-		"serversPart_one": "{{count}} MCP सर्वर",
-		"serversPart_other": "{{count}} MCP सर्वर",
-		"messageTemplate": "आपके पास {{servers}} के माध्यम से {{tools}} सक्षम हैं। इतनी अधिक संख्या मॉडल को भ्रमित कर सकती है और त्रुटियों का कारण बन सकती है। इसे {{threshold}} से नीचे रखने का प्रयास करें।",
-		"openMcpSettings": "MCP सेटिंग्स खोलें"
+	"dynamicToolsStatus": {
+		"summary": "इस टर्न में जोड़े गए MCP टूल: {{total}} में से {{attached}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "निष्क्रिय टूल अनदेखा किया गया",

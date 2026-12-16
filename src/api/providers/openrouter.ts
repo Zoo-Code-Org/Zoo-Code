@@ -128,10 +128,11 @@ interface CompletionUsage {
 		cached_tokens?: number
 	}
 	total_tokens?: number
-	cost?: number
+	cost?: number | null
+	is_byok?: boolean
 	cost_details?: {
-		upstream_inference_cost?: number
-	}
+		upstream_inference_cost?: number | null
+	} | null
 }
 
 export class OpenRouterHandler extends BaseProvider implements SingleCompletionHandler {
@@ -139,7 +140,6 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 	private client: OpenAI
 	protected models: ModelRecord = {}
 	protected endpoints: ModelRecord = {}
-	private readonly providerName = "OpenRouter"
 	private currentReasoningDetails: any[] = []
 
 	constructor(options: ApiHandlerOptions) {
@@ -194,21 +194,34 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 	/**
 	 * Handle OpenRouter streaming error response and report to telemetry.
 	 * OpenRouter may include metadata.raw with the actual upstream provider error.
+	 * This method is the single capture point for mid-stream OpenRouter errors:
+	 * it throws the same ApiProviderError instance it captured, and
+	 * TelemetryService#captureException marks that instance, so an enclosing
+	 * catch that captures the re-thrown error is a no-op instead of a second
+	 * $exception event (issue #513, Bug 4).
+	 * The error now exposes status and the ApiProviderError name.
+	 * Retry messages can use status to show the localized error body.
 	 * @param error The error object (not wrapped - receives the error directly)
 	 */
 	private handleStreamingError(error: OpenRouterError, modelId: string, operation: string): never {
-		const rawString = error?.metadata?.raw
-		const parsedError = extractErrorFromMetadataRaw(rawString)
-		const rawErrorMessage = parsedError || error?.message || "Unknown error"
+		const rawErrorMessage = extractErrorFromMetadataRaw(error?.metadata?.raw) || error?.message || "Unknown error"
 
 		const apiError = Object.assign(
-			new ApiProviderError(rawErrorMessage, providerIdentifiers.openrouter, modelId, operation, error?.code),
+			new ApiProviderError(
+				error?.code === undefined
+					? rawErrorMessage
+					: `${providerIdentifiers.openrouter} API Error ${error.code}: ${rawErrorMessage}`,
+				providerIdentifiers.openrouter,
+				modelId,
+				operation,
+				error?.code,
+			),
 			{ status: error?.code, error },
 		)
 
 		TelemetryService.instance.captureException(apiError)
 
-		throw new Error(`OpenRouter API Error ${error?.code}: ${rawErrorMessage}`)
+		throw apiError
 	}
 
 	override async *createMessage(
@@ -324,7 +337,6 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			top_p: topP,
 			messages: openAiMessages,
 			stream: true,
-			stream_options: { include_usage: true },
 			// Only include provider if openRouterSpecificProvider is not "[default]".
 			...(this.options.openRouterSpecificProvider &&
 				this.options.openRouterSpecificProvider !== OPENROUTER_DEFAULT_PROVIDER_NAME && {
@@ -372,7 +384,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				)
 
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			} else {
 				// Fallback for non-OpenRouter errors
 				const errorMessage = error instanceof Error ? error.message : String(error)
@@ -383,7 +395,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					"createMessage",
 				)
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			}
 		}
 
@@ -545,7 +557,10 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				outputTokens: lastUsage.completion_tokens || 0,
 				cacheReadTokens: lastUsage.prompt_tokens_details?.cached_tokens,
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
-				totalCost: (lastUsage.cost_details?.upstream_inference_cost || 0) + (lastUsage.cost || 0),
+				// BYOK inference is billed separately. Other routes include it in cost.
+				totalCost:
+					(lastUsage.cost ?? 0) +
+					(lastUsage.is_byok === true ? (lastUsage.cost_details?.upstream_inference_cost ?? 0) : 0),
 			}
 		}
 	}
@@ -655,7 +670,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				)
 
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			} else {
 				// Fallback for non-OpenRouter errors
 				const errorMessage = error instanceof Error ? error.message : String(error)
@@ -666,7 +681,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					"completePrompt",
 				)
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			}
 		}
 

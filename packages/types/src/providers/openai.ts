@@ -46,6 +46,27 @@ const gpt62NativeModelInfo = {
 } as const satisfies ModelInfo
 
 export const openAiNativeModels = {
+	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+	"gpt-6.3-astra": {
+		...gpt62NativeModelInfo,
+		inputPrice: 8,
+		outputPrice: 40,
+		cacheWritesPrice: 10,
+		cacheWritesPrice12h: 20,
+		cacheReadsPrice: 0.4,
+		tiers: [
+			{
+				name: "priority",
+				contextWindow: gpt62NativeModelInfo.contextWindow,
+				inputPrice: 16,
+				outputPrice: 80,
+				cacheWritesPrice: 20,
+				cacheWritesPrice12h: 40,
+				cacheReadsPrice: 0.8,
+			},
+		],
+		description: "GPT-6.3 Astra: OpenAI's flagship model for complex coding, visual design, and professional work",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 	"gpt-6.2-sol": {
 		...gpt62NativeModelInfo,
@@ -1111,6 +1132,13 @@ export const OPEN_AI_MODEL_ID_FIELD = "openAiModelId"
  * proxies reject strict: true; set this to false for those endpoints.
  */
 export const DEFAULT_OPEN_AI_STRICT_TOOL_SCHEMAS = true
+
+/**
+ * Default for the OpenAI Compatible "Include max output tokens" checkbox.
+ * The settings UI and every request builder must read this so an unset
+ * value is shown and sent the same way.
+ */
+export const DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS = true
 
 const OPENAI_EXTRA_BODY_RESERVED_KEYS = [
 	// Prototype-pollution defenses; remaining keys are request-owned, including tool-call protocol controls.
