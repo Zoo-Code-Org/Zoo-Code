@@ -117,7 +117,6 @@ export const modelInfoSchema = z.object({
 	maxTokens: z.number().nullish(),
 	maxThinkingTokens: z.number().nullish(),
 	contextWindow: z.number(),
-	inputTokenLimit: z.number().int().positive().optional(),
 	supportsImages: z.boolean().optional(),
 	// Whether the model accepts tool (function) calls, as its host reports it. Only hosts that
 	// report this set it; unset means "not reported", not "unsupported".
