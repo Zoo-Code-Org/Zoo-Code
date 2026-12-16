@@ -287,12 +287,11 @@ describe("extension.ts", () => {
 	let rejectingCommandListKeys: Set<string>
 	let settingsUpdatedHandler: ((data: Record<string, never>) => void | Promise<void>) | undefined
 
-	// Partial double: activate() reads only extensionPath, globalState, subscriptions and
-	// extensionMode. The mode defaults to Production.
-	const createMockContext = (extensionMode: number = 1) =>
+	// Partial double: activate() reads extensionPath, globalState, and subscriptions.
+	const createMockContext = () =>
 		({
 			extensionPath: "/test/path",
-			extensionMode,
+			extensionMode: 1,
 			globalState: {
 				get: vi.fn((key: string) => globalStateValues.get(key)),
 				// Stateful, so a later read sees what an earlier write stored, and
