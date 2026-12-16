@@ -1,17 +1,16 @@
-\* Models one transcript's rewind and ordinary save through HistoryWriteBarrier.
-\* Expect a second deletion to read the last commit and an old save not to resurrect cut rows.
-\* A failed write must preserve the visible and durable revisions.
-\* Task.persistence.spec.ts controls the writes for both UI and API history.
-\* TLC found 13 reachable states. Early publication and stale saves violated VisibleChatIsCommitted.
-\* The cancelled-request variant violated CancelledRequestCannotWrite.
-\* Preparation time not measured. Each TLC run took under two seconds in the JVM.
-\* PR #2742: covered 0, added 3 (publication, save order and API cancellation), gap 0.
+\* Models MessageManager.rewindToTimestamp and Task.overwriteClineMessages.
+\* Expect a second deletion to read the last committed chat.
+\* A failed write must leave the visible chat and disk chat equal.
+\* TLC explored ten states. Publishing early violated VisibleChatIsCommitted.
+\* Preparation time not measured. TLC checked each config in under two seconds.
+\* PR #2742: covered 0, added 1 (publication), gap 0.
+\* Task.persistence.spec.ts holds two writes and checks their payloads.
 ---- MODULE TranscriptReplacement ----
 EXTENDS Naturals
 
-CONSTANTS PublishEarly, BypassEarlierSave, AllowCancelled
-VARIABLES disk, screen, waiting, issued, result, olderSave, cancelled
-vars == <<disk, screen, waiting, issued, result, olderSave, cancelled>>
+CONSTANT PublishEarly
+VARIABLES disk, screen, waiting, issued, result
+vars == <<disk, screen, waiting, issued, result>>
 
 Init ==
     /\ disk = 3
@@ -19,20 +18,16 @@ Init ==
     /\ waiting = 0
     /\ issued = 0
     /\ result = "idle"
-    /\ olderSave = TRUE
-    /\ cancelled = FALSE
 
 Start ==
     /\ waiting = 0
-    /\ (~olderSave \/ BypassEarlierSave)
-    /\ (~cancelled \/ AllowCancelled)
     /\ issued < 2
     /\ screen > 1
     /\ waiting' = screen - 1
     /\ issued' = issued + 1
     /\ screen' = IF PublishEarly THEN waiting' ELSE screen
     /\ result' = "pending"
-    /\ UNCHANGED <<disk, olderSave, cancelled>>
+    /\ UNCHANGED disk
 
 Finish(saved) ==
     /\ waiting > 0
@@ -40,24 +35,10 @@ Finish(saved) ==
     /\ disk' = IF saved THEN waiting ELSE disk
     /\ screen' = IF saved THEN waiting ELSE screen
     /\ waiting' = 0
-    /\ UNCHANGED <<issued, olderSave, cancelled>>
+    /\ UNCHANGED issued
 
-FinishOlderSave ==
-    /\ olderSave
-    /\ olderSave' = FALSE
-    /\ disk' = 3
-    /\ UNCHANGED <<screen, waiting, issued, result, cancelled>>
-
-CancelQueued ==
-    /\ olderSave
-    /\ issued = 0
-    /\ ~cancelled
-    /\ cancelled' = TRUE
-    /\ UNCHANGED <<disk, screen, waiting, issued, result, olderSave>>
-
-Next == Start \/ FinishOlderSave \/ CancelQueued \/ (\E saved \in BOOLEAN : Finish(saved))
+Next == Start \/ (\E saved \in BOOLEAN : Finish(saved))
 Spec == Init /\ [][Next]_vars
 
 VisibleChatIsCommitted == screen = disk
-CancelledRequestCannotWrite == cancelled => waiting = 0
 ====

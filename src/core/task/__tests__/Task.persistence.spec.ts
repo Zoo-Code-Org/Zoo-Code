@@ -803,89 +803,64 @@ describe("Task persistence", () => {
 		it.each([
 			{ outcome: "summary", condensed: { summary: "summary" }, fullRank: true },
 			{ outcome: "error", condensed: { summary: "", error: "Condensing failed" }, fullRank: false },
-			{ outcome: "write error", condensed: { summary: "summary" }, fullRank: false, writeError: true },
-		])(
-			"rehydrates the selection saved by a manual condense ($outcome)",
-			async ({ condensed, fullRank, writeError }) => {
-				const scope = ["jira", "slack"].map((toolName) => ({
-					serverName: "catalog",
-					toolName,
-					description: "",
-				}))
-				const savedNames = ["mcp--catalog--jira"]
-				const userTurn: ApiMessage = {
-					role: "user",
-					content: [{ type: "text", text: "<user_message>\nsend a slack dm\n</user_message>" }],
-				}
-				const summary: ApiMessage = {
-					role: "user",
-					content: [{ type: "text", text: "summary" }],
-					isSummary: true,
-				}
-				const condensing = new Task({
-					provider: mockProvider,
-					apiConfiguration: mockApiConfig,
-					historyItem: { ...legacyHistory(), attachedMcpToolNames: savedNames },
-					startTask: false,
-				})
-				condensing.apiConversationHistory = [
-					userTurn,
-					{ role: "assistant", content: [{ type: "text", text: "ok" }] },
-				]
-				vi.spyOn(getTaskPersistenceAccess(condensing), "getSystemPrompt").mockResolvedValue("system prompt")
-				vi.mocked(summarizeConversation).mockResolvedValueOnce({
-					messages: [...condensing.apiConversationHistory, ...(condensed.summary ? [summary] : [])],
-					cost: 0,
-					...condensed,
-				})
+		])("rehydrates the selection saved by a manual condense ($outcome)", async ({ condensed, fullRank }) => {
+			const scope = ["jira", "slack"].map((toolName) => ({ serverName: "catalog", toolName, description: "" }))
+			const savedNames = ["mcp--catalog--jira"]
+			const userTurn: ApiMessage = {
+				role: "user",
+				content: [{ type: "text", text: "<user_message>\nsend a slack dm\n</user_message>" }],
+			}
+			const summary: ApiMessage = { role: "user", content: [{ type: "text", text: "summary" }], isSummary: true }
+			const condensing = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: { ...legacyHistory(), attachedMcpToolNames: savedNames },
+				startTask: false,
+			})
+			condensing.apiConversationHistory = [
+				userTurn,
+				{ role: "assistant", content: [{ type: "text", text: "ok" }] },
+			]
+			vi.spyOn(getTaskPersistenceAccess(condensing), "getSystemPrompt").mockResolvedValue("system prompt")
+			vi.mocked(summarizeConversation).mockResolvedValueOnce({
+				messages: [...condensing.apiConversationHistory, ...(fullRank ? [summary] : [])],
+				cost: 0,
+				...condensed,
+			})
 
-				const originalHistory = condensing.apiConversationHistory
-				if (writeError) mockSaveApiMessages.mockRejectedValueOnce(new Error("write failed"))
-				await condensing.condenseContext()
-				if (writeError) {
-					expect(condensing.apiConversationHistory).toBe(originalHistory)
-					expect(condensing.clineMessages).toContainEqual(
-						expect.objectContaining({ say: "condense_context_error" }),
-					)
-					expect(condensing.clineMessages).not.toContainEqual(
-						expect.objectContaining({ say: "condense_context" }),
-					)
-				}
+			await condensing.condenseContext()
 
-				const savedItem = requireLastMetadata()
-				expect(savedItem.attachedMcpToolNames).toEqual(fullRank ? undefined : savedNames)
-				expect(savedItem.mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
-				const rank = vi
-					.spyOn(ToolRouter.getInstance(), "attachInitial")
-					.mockResolvedValue(["mcp--catalog--slack"])
-				const restarted = new Task({
-					provider: mockProvider,
-					apiConfiguration: mockApiConfig,
-					historyItem: {
-						...legacyHistory(),
-						attachedMcpToolNames: savedItem.attachedMcpToolNames,
-						mcpToolSelectionEpoch: savedItem.mcpToolSelectionEpoch,
-						mcpToolSelectionMessageIndex: savedItem.mcpToolSelectionMessageIndex,
-						mcpToolSelectionCursorEpoch: savedItem.mcpToolSelectionCursorEpoch,
-					},
-					startTask: false,
-				})
-				restarted.apiConversationHistory = condensing.apiConversationHistory
+			const savedItem = requireLastMetadata()
+			expect(savedItem.attachedMcpToolNames).toEqual(fullRank ? undefined : savedNames)
+			expect(savedItem.mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
+			const rank = vi.spyOn(ToolRouter.getInstance(), "attachInitial").mockResolvedValue(["mcp--catalog--slack"])
+			const restarted = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					...legacyHistory(),
+					attachedMcpToolNames: savedItem.attachedMcpToolNames,
+					mcpToolSelectionEpoch: savedItem.mcpToolSelectionEpoch,
+					mcpToolSelectionMessageIndex: savedItem.mcpToolSelectionMessageIndex,
+					mcpToolSelectionCursorEpoch: savedItem.mcpToolSelectionCursorEpoch,
+				},
+				startTask: false,
+			})
+			restarted.apiConversationHistory = condensing.apiConversationHistory
 
-				await restarted.initializeAttachedMcpTools(scope, limits(1))
+			await restarted.initializeAttachedMcpTools(scope, limits(1))
 
-				expect(rank).toHaveBeenCalledExactlyOnceWith(
-					expect.stringContaining("send a slack dm"),
-					fullRank ? scope : [scope[1]],
-					fullRank ? 1 : 7,
-				)
-				expect([...restarted.attachedMcpToolNames]).toEqual(
-					fullRank ? ["mcp--catalog--slack"] : [...savedNames, "mcp--catalog--slack"],
-				)
-				expect(requireLastMetadata().mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
-				rank.mockRestore()
-			},
-		)
+			expect(rank).toHaveBeenCalledExactlyOnceWith(
+				expect.stringContaining("send a slack dm"),
+				fullRank ? scope : [scope[1]],
+				fullRank ? 1 : 7,
+			)
+			expect([...restarted.attachedMcpToolNames]).toEqual(
+				fullRank ? ["mcp--catalog--slack"] : [...savedNames, "mcp--catalog--slack"],
+			)
+			expect(requireLastMetadata().mcpToolSelectionEpoch ?? 0).toBe(fullRank ? 1 : 0)
+			rank.mockRestore()
+		})
 	})
 
 	// ── saveApiConversationHistory (via retrySaveApiConversationHistory) ──
@@ -939,57 +914,6 @@ describe("Task persistence", () => {
 			} finally {
 				gate.resolve()
 				mock.mockReset().mockResolvedValue([])
-			}
-		})
-
-		it.each([true, false])("orders saves and publishes only a committed replacement (saved=%s)", async (saved) => {
-			const { task, mock, save } = fixture()
-			const firstWrite = createDeferred<unknown[]>()
-			const replaceWrite = createDeferred<unknown[]>()
-			const replacementStarted = createDeferred<void>()
-			mock.mockReturnValueOnce(firstWrite.promise).mockImplementationOnce(() => {
-				replacementStarted.resolve()
-				return replaceWrite.promise
-			})
-			const content = () =>
-				kind === "UI"
-					? task.clineMessages.map(({ text }) => text)
-					: task.apiConversationHistory.map((message) =>
-							typeof message.content === "string" ? message.content : "response",
-						)
-			const old = kind === "UI" ? "thinking" : "response"
-			const first = save()
-			const replacement =
-				kind === "UI"
-					? task.overwriteClineMessages([{ ts: 2, type: "say", say: "text", text: "replacement" }])
-					: task.overwriteApiConversationHistory([{ ts: 2, role: "user", content: "replacement" }])
-			if (kind === "UI") task.clineMessages.push({ ts: 3, type: "say", say: "text", text: "appended" })
-			else task.apiConversationHistory.push({ ts: 3, role: "assistant", content: "appended" })
-			const latest = save()
-
-			try {
-				await new Promise<void>((resolve) => setImmediate(resolve))
-				expect(mock).toHaveBeenCalledTimes(1)
-				firstWrite.resolve([])
-				await replacementStarted.promise
-				expect(mock).toHaveBeenCalledTimes(2)
-				expect(content()).toEqual([old, "appended"])
-
-				if (saved) replaceWrite.resolve([])
-				else replaceWrite.reject(new Error("replacement failed"))
-				expect(await Promise.all([first, replacement, latest])).toEqual([true, saved, true])
-				expect(mock.mock.calls.map(([params]) => params.merge)).toEqual([true, false, true])
-				expect(mock.mock.calls[2][0].messages).toEqual(
-					[
-						kind === "UI" ? { text: saved ? "replacement" : old } : { role: saved ? "user" : "assistant" },
-						kind === "UI" ? { text: "appended" } : { content: "appended" },
-					].map((message) => expect.objectContaining(message)),
-				)
-				expect(content()).toEqual([saved ? "replacement" : old, "appended"])
-			} finally {
-				firstWrite.resolve([])
-				replaceWrite.resolve([])
-				await Promise.allSettled([first, replacement, latest])
 			}
 		})
 
@@ -1088,27 +1012,6 @@ describe("Task persistence", () => {
 			const result = await task.retrySaveApiConversationHistory()
 			expect(result).toBe(true)
 			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
-		})
-
-		it("skips a queued API history replacement after its run is cancelled", async () => {
-			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
-			const oldHistory = [{ role: "user" as const, content: "keep", messageId: "keep" }]
-			task.apiConversationHistory = oldHistory
-			const firstWrite = createDeferred<ApiMessage[]>()
-			mockSaveApiMessages.mockReturnValueOnce(firstWrite.promise)
-			const saving = task["saveApiConversationHistory"]()
-			const replacing = task.overwriteApiConversationHistory([{ role: "user", content: "obsolete" }])
-			try {
-				await new Promise<void>((resolve) => setImmediate(resolve))
-				expect(mockSaveApiMessages).toHaveBeenCalledOnce()
-				task.requestAbort(false)
-			} finally {
-				firstWrite.resolve(oldHistory)
-			}
-			expect(await saving).toBe(true)
-			expect(await replacing).toBe(false)
-			expect(task.apiConversationHistory).toBe(oldHistory)
-			expect(mockSaveApiMessages).toHaveBeenCalledOnce()
 		})
 
 		it("uses authoritative replacement for explicit API history overwrites", async () => {
@@ -3598,9 +3501,7 @@ describe("Task persistence", () => {
 				else if (change === "abandon") task.requestAbandon()
 				else task.cancellationGeneration++
 
-				const newerHistory: typeof task.apiConversationHistory = [
-					{ role: "user", content: "new continuation", messageId: "new-continuation" },
-				]
+				const newerHistory: typeof task.apiConversationHistory = [{ role: "user", content: "new continuation" }]
 				await task.overwriteApiConversationHistory(newerHistory)
 				overwrite.mockClear()
 				mockSaveApiMessages.mockClear()

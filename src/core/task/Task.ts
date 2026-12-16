@@ -7,7 +7,6 @@ import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
-import { HistoryWriteBarrier } from "./HistoryWriteBarrier"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
 
 import { Anthropic } from "@anthropic-ai/sdk"
@@ -305,8 +304,6 @@ export class PendingActionSettlementError extends Error {
 		this.name = "PendingActionSettlementError"
 	}
 }
-
-type HistoryReplacement<T> = { messages: T[]; original: T[]; length: number }
 
 export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	readonly taskId: string
@@ -1596,16 +1593,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/** Replaces the entire API conversation history and persists the new state. */
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
-		const original = this.apiConversationHistory
-		const length = original.length
-		const generation = this.cancellationGeneration
-		return this.apiHistoryWrites.replace(() => {
-			// An earlier save can delay a prepared replacement beyond this run.
-			if (this.cancellationGeneration !== generation) return false
-			if (persist) return this.saveApiConversationHistory({ messages: newHistory, original, length })
-			this.hydrateApiConversationHistory(newHistory)
-			return undefined
-		})
+		this.hydrateApiConversationHistory(newHistory)
+		return persist ? this.saveApiConversationHistory(false) : undefined
 	}
 
 	/**
@@ -1693,8 +1682,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private readonly unsavedHistory = new Set<"chat" | "API">()
-	private readonly chatHistoryWrites = new HistoryWriteBarrier()
-	private readonly apiHistoryWrites = new HistoryWriteBarrier()
 
 	/** Show the first failure for each history until a subsequent write succeeds. */
 	private reportHistorySaveFailure(history: "chat" | "API", error: unknown): void {
@@ -1704,56 +1691,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		void vscode.window?.showErrorMessage?.(`Zoo could not save this task's ${history} history. ${detail}`)
 	}
 
-	/**
-	 * Snapshots and writes one transcript. Replacements become visible after persistence,
-	 * retaining messages appended while the write was pending.
-	 */
-	private async writeHistory<T extends { messageId?: string; ts?: unknown }>(
-		history: "chat" | "API",
-		current: () => T[],
-		write: (messages: T[]) => Promise<unknown>,
-		publish: (messages: T[]) => void,
-		replacement?: HistoryReplacement<T>,
-	): Promise<boolean> {
-		const original = current()
-		const originalLength = replacement?.original === original ? replacement.length : original.length
-		let snapshot: T[]
+	/** Persists the current API conversation history to disk, returning false on I/O errors. */
+	private async saveApiConversationHistory(merge = true): Promise<boolean> {
 		try {
-			snapshot = snapshotHistory(replacement?.messages ?? original)
-			if (replacement !== undefined) ensureMessageIdentifiers(snapshot)
-			await write(snapshot)
+			await saveApiMessages({
+				messages: snapshotHistory(this.apiConversationHistory),
+				taskId: this.taskId,
+				globalStoragePath: this.globalStoragePath,
+				merge,
+			})
+			this.unsavedHistory.delete("API")
+			return true
 		} catch (error) {
-			console.error(
-				history === "chat" ? "Failed to save Roo messages:" : "Failed to save API conversation history:",
-				error,
-			)
-			this.reportHistorySaveFailure(history, error)
+			console.error("Failed to save API conversation history:", error)
+			this.reportHistorySaveFailure("API", error)
 			return false
 		}
-		if (replacement !== undefined && current() === original) {
-			publish([...snapshot, ...original.slice(originalLength)])
-		}
-		this.unsavedHistory.delete(history)
-		return true
-	}
-
-	/** Persists the current API conversation history to disk, returning false on I/O errors. */
-	private async saveApiConversationHistory(replacement?: HistoryReplacement<ApiMessage>): Promise<boolean> {
-		const write = () =>
-			this.writeHistory(
-				"API",
-				() => this.apiConversationHistory,
-				(messages) =>
-					saveApiMessages({
-						messages,
-						taskId: this.taskId,
-						globalStoragePath: this.globalStoragePath,
-						merge: replacement === undefined,
-					}),
-				(messages) => this.hydrateApiConversationHistory(messages),
-				replacement,
-			)
-		return replacement === undefined ? this.apiHistoryWrites.save(write) : write()
 	}
 
 	/**
@@ -1846,14 +1799,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Replaces the entire Cline message history, restores todo state, and persists.
 	 * Also resets cloud sync tracking to avoid re-syncing previously synced messages.
 	 */
+	private clineReplacementPending?: Promise<void>
+
 	public overwriteClineMessages(newMessages: ClineMessage[], persist = true): Promise<boolean | undefined> {
-		const original = this.clineMessages
-		const length = original.length
-		return this.chatHistoryWrites.replace(() => {
-			if (persist) return this.saveClineMessages(false, false, { messages: newMessages, original, length })
+		const run = (this.clineReplacementPending ?? Promise.resolve()).then(() => {
+			if (persist) return this.saveClineMessages(false, false, ensureMessageIdentifiers(newMessages))
 			this.hydrateClineMessages(newMessages)
 			return undefined
 		})
+		// A failed replacement must still release later replacements and ordinary saves.
+		const pending = run.then(
+			() => {},
+			() => {},
+		)
+		this.clineReplacementPending = pending
+		void pending.then(() => {
+			if (this.clineReplacementPending === pending) this.clineReplacementPending = undefined
+		})
+		return run
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -1956,23 +1919,33 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async saveClineMessages(
 		merge = true,
 		requireMetadataPersistence = false,
-		replacement?: HistoryReplacement<ClineMessage>,
+		replacement?: ClineMessage[],
 	): Promise<boolean> {
-		const write = () =>
-			this.writeHistory(
-				"chat",
-				() => this.clineMessages,
-				(messages) =>
-					saveTaskMessages({
-						messages,
-						taskId: this.taskId,
-						globalStoragePath: this.globalStoragePath,
-						merge,
-					}),
-				(messages) => this.hydrateClineMessages(messages),
-				replacement,
-			)
-		if (!(await (replacement === undefined ? this.chatHistoryWrites.save(write) : write()))) return false
+		if (replacement === undefined) {
+			// Capture the live transcript after a pending rewrite. A pre-rewrite
+			// snapshot merged later would put the removed messages back on disk.
+			while (this.clineReplacementPending) await this.clineReplacementPending
+		}
+		const original = this.clineMessages
+		const originalLength = original.length
+		try {
+			await saveTaskMessages({
+				messages: snapshotHistory(replacement ?? original),
+				taskId: this.taskId,
+				globalStoragePath: this.globalStoragePath,
+				merge,
+			})
+		} catch (error) {
+			console.error("Failed to save Roo messages:", error)
+			this.reportHistorySaveFailure("chat", error)
+			return false
+		}
+		if (replacement !== undefined && this.clineMessages === original) {
+			// New messages can appear while the write is pending. Their ordinary
+			// saves wait above and will persist the appended part of the new history.
+			this.hydrateClineMessages([...replacement, ...original.slice(originalLength)])
+		}
+		this.unsavedHistory.delete("chat")
 
 		try {
 			if (this._taskApiConfigName === undefined) {
@@ -2943,7 +2916,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			)
 			return
 		}
-		if (!(await this.commitContextManagementHistory(messages, summary))) return
+		if (summary) {
+			this.onContextCondensed()
+		}
+		await this.overwriteApiConversationHistory(messages)
 
 		const contextCondense: ContextCondense = {
 			summary,
@@ -3624,8 +3600,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Without new text, the loop restores the same trailing input at the same index.
 				const rankedMessage = this.mcpToolSelection.lastRankedMessage
 				const saved = await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
-				if (saved === false || (edit && (!saved || this.abort || this.abandoned))) {
-					throw new Error(edit ? "Could not save edited task history" : "Could not save resumed task history")
+				if (edit && (!saved || this.abort || this.abandoned)) {
+					throw new Error("Could not save edited task history")
 				}
 				if (!responseText) this.mcpToolSelection.lastRankedMessage = rankedMessage
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
@@ -5725,22 +5701,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this.api.getModel().info
 	}
 
-	/** A context marker must be saved before reporting it or using it in an API request. */
-	private async commitContextManagementHistory(messages: ApiMessage[], summary?: string): Promise<boolean> {
-		if (
-			messages !== this.apiConversationHistory &&
-			(await this.overwriteApiConversationHistory(messages)) === false
-		) {
-			await this.say(
-				"condense_context_error",
-				"Zoo could not save the updated API history. The previous context is still in use.",
-			)
-			return false
-		}
-		if (summary) this.onContextCondensed()
-		return true
-	}
-
 	/**
 	 * Report a manageContext result to the webview. Shared by the automatic and emergency
 	 * condense paths so both emit the same events: a surfaced error, and a condense event
@@ -5905,9 +5865,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			if (this.abort || this.abandoned) return
 
-			if (await this.commitContextManagementHistory(truncateResult.messages, truncateResult.summary)) {
-				await this.reportContextManagementResult(truncateResult)
+			if (truncateResult.summary) {
+				this.onContextCondensed()
 			}
+			if (truncateResult.messages !== this.apiConversationHistory) {
+				await this.overwriteApiConversationHistory(truncateResult.messages)
+			}
+			await this.reportContextManagementResult(truncateResult)
 		} finally {
 			// Notify webview that context management is complete (removes in-progress spinner)
 			// IMPORTANT: Must always be sent to dismiss the spinner, even on error
@@ -6176,12 +6140,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 				if (this.abort || this.abandoned) return
 
-				const committed = await this.commitContextManagementHistory(
-					truncateResult.messages,
-					truncateResult.summary,
-				)
-				if (committed) await this.reportContextManagementResult(truncateResult)
-				if (committed && truncateResult.summary) {
+				if (truncateResult.summary) {
+					this.onContextCondensed()
+				}
+				if (truncateResult.messages !== this.apiConversationHistory) {
+					await this.overwriteApiConversationHistory(truncateResult.messages)
+				}
+				await this.reportContextManagementResult(truncateResult)
+				if (truncateResult.summary) {
 					// Same request-state snapshot keeps prompt and tools consistent; files are re-read.
 					instructionFailures = []
 					servedRefreshGeneration = this.instructionRefreshGeneration
