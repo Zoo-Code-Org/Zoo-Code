@@ -51,7 +51,8 @@ describe("ChatHistoryItem", () => {
 			const message: TUIMessage = {
 				id: "3",
 				role: "thinking",
-				content: "Looking at:\n\tMarkdown example:\n\t```ts\n\t\tfunction foo() {}\n\t```",
+				partial: true,
+				content: "Looking at:\n	Markdown example:\n	```ts\n		function foo() {}\n	```",
 			}
 
 			const { lastFrame } = render(<ChatHistoryItem message={message} />)
@@ -119,6 +120,7 @@ describe("ChatHistoryItem", () => {
 			const message: TUIMessage = {
 				id: "7",
 				role: "thinking",
+				partial: true,
 				content: "Line 1\r\nLine 2\rLine 3",
 			}
 
@@ -151,7 +153,8 @@ describe("ChatHistoryItem", () => {
 			const message: TUIMessage = {
 				id: "9",
 				role: "thinking",
-				content: "Code:\r\n\tfunction() {\r\n\t\treturn;\r\n\t}",
+				partial: true,
+				content: "Code:\r\n	function() {\r\n		return;\r\n	}",
 			}
 
 			const { lastFrame } = render(<ChatHistoryItem message={message} />)
@@ -198,6 +201,7 @@ describe("ChatHistoryItem", () => {
 			const message: TUIMessage = {
 				id: "3",
 				role: "thinking",
+				partial: true,
 				content: "Let me think...",
 			}
 
@@ -206,6 +210,72 @@ describe("ChatHistoryItem", () => {
 
 			expect(output).toContain("Roo is thinking:")
 			expect(output).toContain("Let me think...")
+		})
+
+		it("collapses a completed thinking message to a one-line summary", () => {
+			const message: TUIMessage = {
+				id: "10",
+				role: "thinking",
+				partial: false,
+				content: "A very long reasoning text that must not appear in the transcript",
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+			const output = lastFrame()
+
+			// The completed row shows only the char count, never the raw text.
+			expect(output).toContain("· thinking (")
+			expect(output).toContain("chars — full text in task history)")
+			expect(output).toContain(String(message.content.length))
+			expect(output).not.toContain("must not appear")
+			expect(output).not.toContain("Roo is thinking:")
+		})
+
+		it("treats a thinking message without the partial flag as completed", () => {
+			const message: TUIMessage = {
+				id: "11",
+				role: "thinking",
+				content: "Historical reasoning restored from the task history",
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+			const output = lastFrame()
+
+			expect(output).toContain("· thinking (")
+			expect(output).toContain("chars — full text in task history)")
+			expect(output).not.toContain("Historical reasoning restored")
+		})
+
+		it("keeps the raw streaming view while a thinking message is partial", () => {
+			const message: TUIMessage = {
+				id: "12",
+				role: "thinking",
+				partial: true,
+				content: "Streaming reasoning stays visible",
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+			const output = lastFrame()
+
+			expect(output).toContain("Roo is thinking:")
+			expect(output).toContain("Streaming reasoning stays visible")
+			expect(output).not.toContain("· thinking (")
+		})
+
+		it.each([0, 5, 1000])("collapses a completed thinking row of %i chars", (n) => {
+			// Property from the invariant: the count replaces the text at every length.
+			const message: TUIMessage = {
+				id: `len-${n}`,
+				role: "thinking",
+				partial: false,
+				content: "x".repeat(n),
+			}
+
+			const { lastFrame } = render(<ChatHistoryItem message={message} />)
+			const output = lastFrame()
+
+			expect(output).toContain(`· thinking (${n} chars — full text in task history)`)
+			expect(output).not.toContain("Roo is thinking:")
 		})
 
 		it("renders tool messages with icon and tool display name", () => {

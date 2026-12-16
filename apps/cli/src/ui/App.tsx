@@ -167,6 +167,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const {
 		handleExtensionMessage,
 		seenMessageIds,
+		finalizedReasoningIds,
 		pendingCommandRef: _pendingCommandRef,
 		firstTextMessageSkipped,
 	} = useMessageHandlers({
@@ -198,6 +199,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 		sendToExtension,
 		runTask,
 		seenMessageIds,
+		finalizedReasoningIds,
 		firstTextMessageSkipped,
 	})
 
@@ -221,6 +223,7 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 			sendToExtension,
 			showInfo,
 			seenMessageIds,
+			finalizedReasoningIds,
 			firstTextMessageSkipped,
 		})
 
