@@ -6,6 +6,12 @@ import type { PendingAsk } from "../types.js"
 export interface UseFollowupCountdownOptions {
 	pendingAsk: PendingAsk | null
 	onAutoSubmit: (text: string) => void
+	/**
+	 * Hold the countdown while the hint row is hidden. A toast replaces the
+	 * row, so ticks must not decrement (and expire) while the user cannot
+	 * see the counter (PR #2851 round 2).
+	 */
+	paused?: boolean
 }
 
 /**
@@ -19,7 +25,7 @@ export interface UseFollowupCountdownOptions {
  * - User switching to custom input mode
  * - Followup question changing/disappearing
  */
-export function useFollowupCountdown({ pendingAsk, onAutoSubmit }: UseFollowupCountdownOptions) {
+export function useFollowupCountdown({ pendingAsk, onAutoSubmit, paused }: UseFollowupCountdownOptions) {
 	const { showCustomInput, countdownSeconds, setCountdownSeconds } = useUIStateStore()
 	const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -28,6 +34,13 @@ export function useFollowupCountdown({ pendingAsk, onAutoSubmit }: UseFollowupCo
 	useEffect(() => {
 		onAutoSubmitRef.current = onAutoSubmit
 	}, [onAutoSubmit])
+
+	// Same for paused: the interval callback reads the flag without re-creating
+	// the timer, so the countdown resumes where it held.
+	const pausedRef = useRef(false)
+	useEffect(() => {
+		pausedRef.current = paused ?? false
+	}, [paused])
 
 	// Cleanup interval on unmount
 	useEffect(() => {
@@ -57,6 +70,12 @@ export function useFollowupCountdown({ pendingAsk, onAutoSubmit }: UseFollowupCo
 			setCountdownSeconds(FOLLOWUP_TIMEOUT_SECONDS)
 
 			countdownIntervalRef.current = setInterval(() => {
+				// A toast hides the hint row; hold the counter so it cannot
+				// expire and submit a suggestion the user never saw
+				// (PR #2851 round 2).
+				if (pausedRef.current) {
+					return
+				}
 				const currentSeconds = useUIStateStore.getState().countdownSeconds
 				if (currentSeconds === null || currentSeconds <= 1) {
 					// Time's up! Auto-select first option
