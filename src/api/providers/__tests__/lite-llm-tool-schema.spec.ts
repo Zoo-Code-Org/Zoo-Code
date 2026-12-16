@@ -80,7 +80,7 @@ class StrictModeProbe extends BaseProvider {
 
 	exposeToolsWithStrict(
 		tools: OpenAI.Chat.ChatCompletionFunctionTool[],
-		strict: boolean,
+		strict: boolean | null,
 	): OpenAI.Chat.ChatCompletionFunctionTool[] | undefined {
 		return this.convertToolsForOpenAI(tools, strict)
 	}
@@ -117,6 +117,7 @@ function buildTools(): OpenAI.Chat.ChatCompletionFunctionTool[] {
 			function: {
 				name: "mcp--github--get_me",
 				description: "Get current user",
+				strict: true,
 				parameters: { type: "object", properties: { token: { type: "string" } }, required: ["token"] },
 			},
 		},
@@ -165,10 +166,6 @@ describe("LiteLLM tool schema (issue #1137)", () => {
 		// Bedrock answers LiteLLM's forwarded request with
 		// "tools.0.custom.strict: Extra inputs are not permitted" before inference
 		// starts: the OpenAI-specific strict key must never reach this route.
-		vi.spyOn(handler, "fetchModel").mockResolvedValue({
-			id: "claude-sonnet-5",
-			info: { ...litellmDefaultModelInfo, maxTokens: 8192 },
-		})
 		mockStream()
 
 		const metadata = makeCreateMessageMetadata({ tools: buildTools() })
@@ -208,22 +205,24 @@ describe("LiteLLM tool schema (issue #1137)", () => {
 		})
 	})
 
-	it("preserves the declared schema without strict-mode rewriting", async () => {
-		// The declared nullable type must reach the proxy untouched: rewriting it
-		// (flattened type, injected additionalProperties) changes what the backend
-		// model sees for no benefit on a pass-through route.
-		vi.spyOn(handler, "fetchModel").mockResolvedValue({
-			id: "claude-sonnet-5",
-			info: { ...litellmDefaultModelInfo, maxTokens: 8192 },
-		})
+	it("omits the strict key (not strict: null) on the responses-bridged gpt-6-astra route", async () => {
+		// The fetcher marks `openai/responses/gpt-6-astra` with
+		// requiresResponsesApi; this handler still speaks Chat Completions and
+		// the proxy bridges server-side. The repo half must omit the key: an
+		// emitted `strict: null` cannot be blamed on this repo.
+		handler = new LiteLLMHandler({ ...mockOptions, litellmModelId: "openai/responses/gpt-6-astra" })
 		mockStream()
 
 		const metadata = makeCreateMessageMetadata({ tools: buildTools() })
 		await collectStream(handler.createMessage("system", [{ role: "user", content: "Hello" }], metadata))
 
 		const request = mockCreate.mock.calls[0][0] as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming
-		const [sentTool] = (request.tools ?? []) as OpenAI.Chat.ChatCompletionFunctionTool[]
-		expect(sentTool?.function.parameters).toStrictEqual(nullableParameters)
+		expect(request.model).toBe("openai/responses/gpt-6-astra")
+		const sentTools = (request.tools ?? []) as OpenAI.Chat.ChatCompletionFunctionTool[]
+		expect(sentTools).toHaveLength(3)
+		for (const sent of sentTools) {
+			expect("strict" in sent.function).toBe(false)
+		}
 	})
 })
 
@@ -258,7 +257,12 @@ describe("convertToolsForOpenAI strict-mode routes", () => {
 	})
 
 	it("omits the strict key entirely on the strict-unaware mode", () => {
-		const result = provider.exposeToolsStrictUnaware(buildTools())
+		const tools = buildTools()
+		const result = provider.exposeToolsStrictUnaware(tools)
+
+		// The helper owns the strict field: it must not rewrite the caller's
+		// tools, including an MCP tool that carries strict: true.
+		expect(tools[1].function.strict).toBe(true)
 
 		// No strict key on any function tool - emitted, MCP-disabled, or inherited
 		// from the caller - and declared schemas preserved as-is.

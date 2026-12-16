@@ -256,11 +256,20 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 			stream_options: {
 				include_usage: true,
 			},
-			// LiteLLM forwards tools to backends whose tool schema has no strict
-			// field; Bedrock rejects the OpenAI-specific key outright before
-			// inference starts ("tools.0.custom.strict: Extra inputs are not
-			// permitted", #1137). The strict-unaware mode omits the key entirely
-			// and passes the declared schemas through as-is.
+			// LiteLLM forwards tools to many backends. Some accept the OpenAI
+			// strict field (e.g. OpenAI-backed routes); others have no strict
+			// field in their tool schema and reject the key outright (Bedrock:
+			// "tools.0.custom.strict: Extra inputs are not permitted", #1137).
+			// The proxy gives no per-backend signal here, so we omit the key
+			// for all of them: the strict-unaware mode omits the key entirely
+			// and passes the declared schemas through as-is. This path never
+			// sends `strict: null`. For a model the proxy bridges to the
+			// Responses API (`requiresResponsesApi`, e.g.
+			// `openai/responses/gpt-6-astra`), a `strict: null` in the upstream
+			// request is made by the proxy translation, not by this repo;
+			// `null` does not turn on strict mode at OpenAI (published contract;
+			// the live route cannot be reached from this environment, so the
+			// returned value is not verified here).
 			tools: this.convertToolsForOpenAI(metadata?.tools, null),
 			tool_choice: metadata?.tool_choice,
 		}

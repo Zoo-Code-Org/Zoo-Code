@@ -31,18 +31,21 @@ export abstract class BaseProvider implements ApiHandler {
 	/**
 	 * Converts an array of tools to be compatible with OpenAI's strict mode.
 	 * Filters for function tools, applies schema conversion to their parameters,
-	 * and ensures all tools have consistent strict values.
+	 * and gives every tool the same strict presence for the route: the key is
+	 * either sent on every tool or omitted from every tool.
 	 *
 	 * Pass strict=false to serve endpoints that reject strict: true (e.g.
-	 * strict-unaware OpenAI-compatible proxies): non-MCP tools are then sent
-	 * with strict: false and their declared schemas are preserved as-is.
+	 * strict-unaware OpenAI-compatible proxies): the strict key is sent on
+	 * every tool with a false value (MCP tools always; non-MCP tools
+	 * whenever strict is false), and declared schemas are preserved as-is.
 	 *
 	 * Pass strict=null for strict-unaware routes whose backends have no strict
 	 * field in their tool schema at all (e.g. LiteLLM forwarding to Bedrock,
 	 * which rejects the key outright with "tools.0.custom.strict: Extra inputs
 	 * are not permitted", #1137): the strict key is then omitted entirely —
 	 * emitted, MCP-disabled, or inherited from the caller — and declared
-	 * schemas are preserved as-is.
+	 * schemas are preserved as-is. Unlike strict=false, which sends the key,
+	 * strict=null removes the key.
 	 */
 	protected convertToolsForOpenAI(
 		tools: any[] | undefined,

@@ -30,7 +30,7 @@ class TestProvider extends BaseProvider {
 	}
 
 	// Expose protected method for testing
-	public testConvertToolsForOpenAI(tools: any[] | undefined, strict?: boolean): any[] | undefined {
+	public testConvertToolsForOpenAI(tools: any[] | undefined, strict?: boolean | null): any[] | undefined {
 		return this.convertToolsForOpenAI(tools, strict)
 	}
 
@@ -649,6 +649,36 @@ describe("BaseProvider", () => {
 			expectNoLoneSurrogates(result)
 		})
 
+		it("should sanitize lone UTF-16 surrogates in the strict-unaware (null) mode (#461, #1137)", () => {
+			const lone = "bad\uD800end"
+			const sanitized = "bad\uFFFDend"
+			const tools = [
+				{
+					type: "function",
+					function: {
+						name: "read_file",
+						description: lone,
+						parameters: {
+							type: "object",
+							properties: {
+								path: { type: "string", description: lone },
+							},
+						},
+					},
+				},
+			]
+
+			const result = provider.testConvertToolsForOpenAI(tools, null)
+
+			expect(result?.[0].function.description).toBe(sanitized)
+			expect(result?.[0].function.parameters.properties.path.description).toBe(sanitized)
+			// Inspect the raw values: JSON.stringify escapes lone surrogates as \udXXX text,
+			// so a regex over the serialized body can never fail. See expectNoLoneSurrogates.
+			expectNoLoneSurrogates(result)
+			// The strict-unaware mode must not emit the strict key here either.
+			expect(result?.[0].function).not.toHaveProperty("strict")
+		})
+
 		it("should sanitize lone UTF-16 surrogates in tool names (#461)", () => {
 			const tools = [
 				{
@@ -691,6 +721,55 @@ describe("BaseProvider", () => {
 			expect(result?.[0].function.strict).toBe(false)
 			// Declared schema preserved: original required array, no additionalProperties coercion
 			expect(result?.[0].function.parameters).toEqual(tools[0].function.parameters)
+		})
+
+		it("should omit the strict key entirely when strict is null (#1137)", () => {
+			const tools = [
+				{
+					type: "function",
+					function: {
+						name: "read_file",
+						description: "Read a file",
+						strict: true,
+						parameters: {
+							type: "object",
+							properties: {
+								path: { type: ["string", "null"] },
+							},
+							required: ["path"],
+						},
+					},
+				},
+				{
+					type: "function",
+					function: {
+						name: "mcp--github--get_me",
+						description: "Get current user",
+						parameters: { type: "object", properties: { token: { type: "string" } }, required: ["token"] },
+					},
+				},
+			]
+
+			const result = provider.testConvertToolsForOpenAI(tools, null)
+
+			// No strict key on any function tool — emitted, MCP-disabled, or
+			// inherited from the caller — and declared schemas preserved as-is.
+			expect(result?.[0].function).toStrictEqual({
+				name: "read_file",
+				description: "Read a file",
+				parameters: {
+					type: "object",
+					properties: {
+						path: { type: ["string", "null"] },
+					},
+					required: ["path"],
+				},
+			})
+			expect(result?.[1].function).toStrictEqual({
+				name: "mcp--github--get_me",
+				description: "Get current user",
+				parameters: { type: "object", properties: { token: { type: "string" } }, required: ["token"] },
+			})
 		})
 
 		it("should not mutate caller-owned schemas during strict normalization", () => {
