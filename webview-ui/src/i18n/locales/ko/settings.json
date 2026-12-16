@@ -947,18 +947,6 @@
 			"name": "모델 시작 슬래시 명령 활성화",
 			"description": "활성화되면 Zoo가 워크플로를 실행하기 위해 슬래시 명령을 실행할 수 있습니다."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "사용자 정의 도구 활성화",
-			"description": "활성화하면 Zoo가 프로젝트의 .roo/tools 디렉터리 또는 전역 도구를 위한 ~/.roo/tools에서 사용자 정의 TypeScript/JavaScript 도구를 로드하고 사용할 수 있습니다. 참고: 이러한 도구는 자동으로 자동 승인됩니다.",
-			"toolsHeader": "사용 가능한 사용자 정의 도구",
-			"noTools": "로드된 사용자 정의 도구가 없습니다. 프로젝트의 .roo/tools 디렉터리 또는 전역 도구를 위한 ~/.roo/tools에 .ts 또는 .js 파일을 추가하세요.",
-			"refreshButton": "새로고침",
-			"refreshing": "새로고침 중...",
-			"refreshSuccess": "도구가 성공적으로 새로고침되었습니다",
-			"refreshError": "도구 새로고침에 실패했습니다",
-			"toolParameters": "매개변수",
-			"required": "필수"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "동적 사고 노력",
 			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"
