@@ -3,8 +3,6 @@
 	"ignore": [
 		"apps/vscode-e2e/**",
 		"scripts/**",
-		"packages/core/src/custom-tools/__tests__/fixtures/**",
-		"packages/core/src/custom-tools/__tests__/fixtures-override/**",
 		"src/integrations/misc/__tests__/performance/**",
 		"src/integrations/terminal/__tests__/setupTerminalTests.ts",
 		"src/services/tree-sitter/__tests__/helpers.ts"
@@ -35,7 +33,6 @@
 				"@types/node-cache",
 				"@types/vscode",
 				"@vscode/ripgrep",
-				"esbuild-wasm",
 				"tree-sitter-wasms",
 				"vscode-material-icons"
 			]
@@ -78,8 +75,7 @@
 			"project": ["src/**/*.ts!", "!src/roomodes-schema.ts!"]
 		},
 		"packages/core": {
-			"project": ["src/**/*.ts!"],
-			"ignoreDependencies": ["esbuild"]
+			"project": ["src/**/*.ts!"]
 		},
 		"packages/vscode-shim": {
 			"project": ["src/**/*.ts!"]
