@@ -1,6 +1,6 @@
 import type { JWTInput } from "google-auth-library"
 
-import { looksLikeFilePath } from "@roo-code/types"
+import { looksLikeFilePath, VERTEX_REGIONS } from "@roo-code/types"
 import { safeJsonParse } from "@roo-code/core"
 
 // Detects when the "Google Cloud Credentials" field has received a filesystem
@@ -33,4 +33,24 @@ export function parseVertexJsonCredentials(value: string | undefined): JWTInput 
 	}
 
 	return safeJsonParse<JWTInput>(trimmed, undefined, "Vertex credentials")
+}
+
+export function assertVertexRegion(region: string): void {
+	if (!VERTEX_REGIONS.some(({ value }) => value === region)) {
+		throw new Error("Invalid Vertex AI region. Select a supported region in the provider settings.")
+	}
+}
+
+// The Google SDKs use separate hosts for global, regional, and multi-region requests.
+export function assertVertexDestination(url: string, region: string): void {
+	const hostname =
+		region === "global"
+			? "aiplatform.googleapis.com"
+			: region === "us" || region === "eu"
+				? `aiplatform.${region}.rep.googleapis.com`
+				: `${region}-aiplatform.googleapis.com`
+	const destination = new URL(url)
+	if (destination.origin !== `https://${hostname}` || destination.username || destination.password) {
+		throw new Error("Vertex AI credentials can only be sent to the Google endpoint for the selected region.")
+	}
 }

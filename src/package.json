@@ -382,6 +382,7 @@
 				},
 				"zoo-code.autoImportSettingsPath": {
 					"type": "string",
+					"scope": "machine",
 					"default": "",
 					"description": "%settings.autoImportSettingsPath.description%"
 				},

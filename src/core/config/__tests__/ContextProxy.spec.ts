@@ -795,6 +795,42 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("modelTemperature")).toBeUndefined()
 		})
 
+		it("does not reuse an omitted API key at the next profile's endpoint", async () => {
+			await proxy.storeSecret("openAiApiKey", "previous-profile-key")
+			await proxy.storeSecret("openRouterImageApiKey", "global-image-key")
+
+			await proxy.setProviderSettings({
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://next-provider.example/v1",
+			})
+
+			expect(mockSecrets.delete).toHaveBeenCalledWith("openAiApiKey")
+			expect(proxy.getProviderSettings().openAiBaseUrl).toBe("https://next-provider.example/v1")
+			expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("global-image-key")
+		})
+
+		it("keeps the old endpoint if deleting the old API key fails", async () => {
+			await proxy.updateGlobalState("openAiBaseUrl", "https://previous-provider.example/v1")
+			await proxy.storeSecret("openAiApiKey", "previous-profile-key")
+			mockSecrets.delete.mockImplementation(async (key: string) => {
+				if (key === "openAiApiKey") throw new Error("Could not delete key")
+			})
+			mockSecrets.get.mockImplementation(async (key: string) =>
+				key === "openAiApiKey" ? "previous-profile-key" : undefined,
+			)
+
+			await expect(
+				proxy.setProviderSettings({
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://next-provider.example/v1",
+				}),
+			).rejects.toThrow("openAiApiKey")
+
+			expect(proxy.getProviderSettings().openAiBaseUrl).toBe("https://previous-provider.example/v1")
+			expect(proxy.getProviderSettings().openAiApiKey).toBe("previous-profile-key")
+		})
+
 		it("should handle empty API configuration", async () => {
 			// Set up initial API configuration values
 			await proxy.updateGlobalState("apiModelId", "old-model")
