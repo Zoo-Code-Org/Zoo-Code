@@ -11,6 +11,28 @@ import type { ClineSayTool, ExtensionState } from "@roo-code/types"
 
 import type { ApprovalFileTarget } from "../../../shared/tools"
 import type { AutoApprovalState, AutoApprovalStateOptions } from ".."
+import * as vscode from "vscode"
+
+// Allowlist specs resolve patterns against CWD: present a workspace folder
+// so the rootless pattern gate (thread 9839) stays out of these units.
+// Only when the double allows it: getter-only mocks already present folders.
+let currentFolders: typeof vscode.workspace.workspaceFolders
+try {
+	currentFolders = vscode.workspace.workspaceFolders
+} catch {
+	currentFolders = [{ uri: { fsPath: "/path/to/repo" } }] as unknown as typeof currentFolders
+}
+if (!currentFolders || currentFolders.length === 0) {
+	try {
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			value: [{ uri: { fsPath: "/path/to/repo" }, name: "repo", index: 0 }],
+			configurable: true,
+			writable: true,
+		})
+	} catch {
+		// Getter-only double already returns its folders.
+	}
+}
 
 export type State = Pick<ExtensionState, AutoApprovalState | AutoApprovalStateOptions>
 

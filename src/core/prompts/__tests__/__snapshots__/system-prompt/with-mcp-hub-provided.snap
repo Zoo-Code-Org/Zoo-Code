@@ -40,6 +40,7 @@ MODES
 RULES
 
 - The project base directory is: /test/path
+- No workspace folder is open. The directory above is the task anchor (the active file's folder, or home), not a trusted project root.
 - All file paths must be relative to this directory.
 - You are stuck operating from '/test/path', so be sure to pass in the correct 'path' parameter when using tools that require a path.
 - Do not use the ~ character or $HOME to refer to the home directory.

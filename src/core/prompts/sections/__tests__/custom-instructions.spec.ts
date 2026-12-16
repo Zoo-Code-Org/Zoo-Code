@@ -3,6 +3,12 @@
 // Mock fs/promises
 vi.mock("fs/promises")
 
+// AGENTS.md loading is workspace-gated (#9803): present a folder so these
+// units keep exercising the load path; rootless covered in sections.spec.
+vi.mock("vscode", () => ({
+	workspace: { workspaceFolders: [{ uri: { fsPath: "/mock/project" } }] },
+}))
+
 // Mock os.homedir to make global directory path predictable across environments
 vi.mock("os", async () => ({
 	...(await vi.importActual("os")),

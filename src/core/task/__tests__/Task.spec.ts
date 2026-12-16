@@ -484,6 +484,35 @@ describe("Cline", () => {
 		return task
 	}
 
+	describe("no-workspace anchor (issue #1271, thread 9855)", () => {
+		it("anchors to the home directory rootless with no editor, never Desktop", async () => {
+			const folders = (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders
+			const windowMock = vscode.window as unknown as {
+				activeTextEditor: unknown
+				visibleTextEditors: unknown[]
+			}
+			const previousActive = windowMock.activeTextEditor
+			const previousVisible = windowMock.visibleTextEditors
+			;(vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders = undefined
+			windowMock.activeTextEditor = undefined
+			windowMock.visibleTextEditors = []
+			try {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "rootless",
+					startTask: false,
+				})
+				expect(task.cwd).toBe(os.homedir())
+				expect(task.cwd).not.toBe(path.join(os.homedir(), "Desktop"))
+			} finally {
+				;(vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders = folders
+				windowMock.activeTextEditor = previousActive
+				windowMock.visibleTextEditors = previousVisible
+			}
+		})
+	})
+
 	describe("empty-response retries", () => {
 		it("restores the user message before a confirmed empty-response retry", async () => {
 			const task = await createTaskWithManualRetries()

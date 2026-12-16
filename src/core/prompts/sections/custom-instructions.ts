@@ -3,6 +3,7 @@ import path from "path"
 import { Dirent } from "fs"
 
 import { isLanguage } from "@roo-code/types"
+import * as vscode from "vscode"
 
 import type { SystemPromptSettings } from "../types"
 
@@ -471,9 +472,9 @@ export async function addCustomInstructions(
 		rules.push(options.rooIgnoreInstructions)
 	}
 
-	// Add AGENTS.md content if enabled (default: true)
-	// Load from root and optionally subdirectories with .roo folders based on enableSubfolderRules setting
-	if (options.settings?.useAgentRules !== false) {
+	// AGENTS.md loads only with a workspace open: a rootless anchor is an
+	// untrusted folder (for example an extracted download) (#9803).
+	if (options.settings?.useAgentRules !== false && (vscode.workspace.workspaceFolders?.length ?? 0) > 0) {
 		const agentRulesContent = await loadAllAgentRulesFiles(cwd, enableSubfolderRules)
 		if (agentRulesContent && agentRulesContent.trim()) {
 			rules.push(agentRulesContent.trim())

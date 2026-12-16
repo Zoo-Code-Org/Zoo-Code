@@ -627,6 +627,13 @@ describe("issue #1271: prompt text does not steer into the Desktop", () => {
 		expect(result).not.toContain("list the files in the Desktop")
 	})
 
+	it("states no workspace is open when rootless (thread 9928)", () => {
+		const result = getRulesSection("/home/test/.ssh", settings, policyFor(["read", "command"]))
+		// Default vscode mock has no folders: the rootless notice must appear.
+		expect(result).toContain("No workspace folder is open")
+		expect(result).toContain("/home/test/.ssh")
+	})
+
 	it("does not name Desktop in the capabilities listing guidance", () => {
 		const result = getCapabilitiesSection(policyFor(["read"]))
 

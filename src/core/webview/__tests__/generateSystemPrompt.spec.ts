@@ -777,7 +777,9 @@ describe("getCapabilitiesSection / getRulesSection fragment gating", () => {
 			expect(result).not.toContain("MCP operations should be used one at a time")
 			expect(result).not.toContain("VENDOR CONFIDENTIALITY")
 			// join separator: rules are bulleted one per line, not concatenated
-			expect(result).toContain("/test/path\n- All file paths must be relative")
+			// Rootless notice sits between base line and path rule (thread 9928).
+			expect(result).toContain("/test/path\n- No workspace folder is open")
+			expect(result).toContain("- All file paths must be relative")
 			expect(result).not.toContain("Stryker was here")
 		})
 

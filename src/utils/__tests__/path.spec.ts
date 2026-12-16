@@ -29,12 +29,16 @@ const mockWorkspace = (
 		}
 		window: {
 			activeTextEditor: { document: { uri: { fsPath: string } } } | null
+			visibleTextEditors?: Array<{ document: { uri: { fsPath: string; scheme?: string } } }>
 		}
 	}
 ).workspace
 const mockWindow = (
 	vscodeMock as unknown as {
-		window: { activeTextEditor: { document: { uri: { fsPath: string } } } | null }
+		window: {
+			activeTextEditor: { document: { uri: { fsPath: string } } } | null
+			visibleTextEditors?: Array<{ document: { uri: { fsPath: string; scheme?: string } } }>
+		}
 	}
 ).window
 
@@ -61,11 +65,13 @@ function withWorkspaceMock(opts: {
 	folders?: Array<{ uri: { fsPath: string }; name: string; index: number }> | undefined
 	getWorkspaceFolder?: (...args: unknown[]) => { uri: { fsPath: string } } | null | undefined
 	activeEditor?: { document: { uri: { fsPath: string; scheme?: string } } } | null
+	visibleEditors?: Array<{ document: { uri: { fsPath: string; scheme?: string } } }>
 	getConfiguration?: (section?: string) => { get: (key: string, defaultValue?: unknown) => unknown }
 }): () => void {
 	const previousFolders = mockWorkspace.workspaceFolders
 	const previousGetWorkspaceFolder = mockWorkspace.getWorkspaceFolder
 	const previousActiveEditor = mockWindow.activeTextEditor
+	const previousVisibleEditors = mockWindow.visibleTextEditors
 	// Capture getConfiguration too: tests that mutate it must not leak a broken
 	// mock into sibling tests if the outer beforeEach is ever changed or moved.
 	const previousGetConfiguration = mockWorkspace.getConfiguration
@@ -73,12 +79,14 @@ function withWorkspaceMock(opts: {
 	if ("folders" in opts) mockWorkspace.workspaceFolders = opts.folders
 	if (opts.getWorkspaceFolder) mockWorkspace.getWorkspaceFolder = opts.getWorkspaceFolder
 	if ("activeEditor" in opts) mockWindow.activeTextEditor = opts.activeEditor ?? null
+	if ("visibleEditors" in opts) mockWindow.visibleTextEditors = opts.visibleEditors
 	if (opts.getConfiguration) mockWorkspace.getConfiguration = opts.getConfiguration
 
 	return () => {
 		mockWorkspace.workspaceFolders = previousFolders
 		mockWorkspace.getWorkspaceFolder = previousGetWorkspaceFolder
 		mockWindow.activeTextEditor = previousActiveEditor
+		mockWindow.visibleTextEditors = previousVisibleEditors
 		mockWorkspace.getConfiguration = previousGetConfiguration
 	}
 }
@@ -116,8 +124,15 @@ describe("Path Utilities", () => {
 	})
 	describe("getWorkspacePath", () => {
 		it("should return the current workspace path", () => {
-			const workspacePath = "/Users/test/project"
-			expect(getWorkspacePath(workspacePath)).toBe("/Users/test/project")
+			const restore = withWorkspaceMock({
+				folders: [{ uri: { fsPath: "/Users/test/project" }, name: "test", index: 0 }],
+				activeEditor: null,
+			})
+			try {
+				expect(getWorkspacePath()).toBe("/Users/test/project")
+			} finally {
+				restore()
+			}
 		})
 
 		describe("rootResolution = 'activeEditor' (default)", () => {
@@ -149,7 +164,8 @@ describe("Path Utilities", () => {
 				}
 			})
 
-			it("falls back to defaultCwdPath when there are no workspace folders and no active editor folder", () => {
+			// defaultCwdPath removed (#0040): no caller passed a value; empty stays empty.
+			it("returns an empty path with no folders and no active editor", () => {
 				setRootResolution("activeEditor")
 				const restore = withWorkspaceMock({
 					folders: undefined,
@@ -157,7 +173,7 @@ describe("Path Utilities", () => {
 					getWorkspaceFolder: () => null,
 				})
 				try {
-					expect(getWorkspacePath("/fallback")).toBe("/fallback")
+					expect(getWorkspacePath()).toBe("")
 				} finally {
 					restore()
 				}
@@ -198,7 +214,7 @@ describe("Path Utilities", () => {
 				}
 			})
 
-			it("falls back to defaultCwdPath when there are no workspace folders", () => {
+			it("returns an empty path in firstFolder mode with no folders", () => {
 				setRootResolution("firstFolder")
 				const restore = withWorkspaceMock({
 					folders: undefined,
@@ -206,7 +222,7 @@ describe("Path Utilities", () => {
 					getWorkspaceFolder: () => null,
 				})
 				try {
-					expect(getWorkspacePath("/fallback")).toBe("/fallback")
+					expect(getWorkspacePath()).toBe("")
 				} finally {
 					restore()
 				}
@@ -349,6 +365,16 @@ describe("Path Utilities", () => {
 	})
 
 	describe("getReadablePath", () => {
+		// Display cases assume a workspace is open; rootless shows absolute.
+		let previousFolders: typeof mockWorkspace.workspaceFolders
+		beforeEach(() => {
+			previousFolders = mockWorkspace.workspaceFolders
+			mockWorkspace.workspaceFolders = [{ uri: { fsPath: "/Users/test/project" }, name: "test", index: 0 }]
+		})
+		afterEach(() => {
+			mockWorkspace.workspaceFolders = previousFolders
+		})
+
 		const homeDir = os.homedir()
 		const desktop = path.join(homeDir, "Desktop")
 		const cwd = process.platform === "win32" ? "C:\\Users\\test\\project" : "/Users/test/project"
@@ -382,6 +408,18 @@ describe("Path Utilities", () => {
 		it("should return the full path for an absolute file when home is cwd", () => {
 			const filePath = path.join(homeDir, "file.txt")
 			expect(getReadablePath(homeDir, filePath)).toBe(filePath.toPosix())
+		})
+
+		it("should return the full path rootless even for a file-folder cwd", () => {
+			// Thread 9835: basename-only rows hid sensitive locations.
+			const restore = withWorkspaceMock({ folders: undefined, activeEditor: null })
+			mockWorkspace.workspaceFolders = undefined
+			try {
+				const sshDir = path.join(os.homedir(), ".ssh")
+				expect(getReadablePath(sshDir, "authorized_keys")).toBe(path.join(sshDir, "authorized_keys").toPosix())
+			} finally {
+				restore()
+			}
 		})
 
 		it("should return empty string when relative path is undefined", () => {
@@ -448,6 +486,23 @@ describe("getTaskCwdPath (issue #1271: no workspace open)", () => {
 		}
 	})
 
+	it("falls back to a visible file editor when no active text editor has focus", () => {
+		const cleanup = withWorkspaceMock({
+			folders: undefined,
+			activeEditor: null,
+			visibleEditors: [
+				{ document: { uri: { fsPath: "/chat/tab.md", scheme: "file" } } },
+				{ document: { uri: { fsPath: "/home/test/notes/plan.md", scheme: "file" } } },
+			],
+		})
+		try {
+			// First visible file editor wins (chat-focused case, thread 9829).
+			expect(getTaskCwdPath()).toBe("/chat")
+		} finally {
+			cleanup()
+		}
+	})
+
 	it("returns the home directory when the active editor has a non-file scheme", () => {
 		const cleanup = withWorkspaceMock({
 			folders: undefined,
@@ -475,7 +530,8 @@ describe("getTaskCwdPath (issue #1271: no workspace open)", () => {
 		}
 	})
 
-	// The algebra below pins the anchor/value composition of the utils. The
+	// Algebra pin only (thread 9990): resolve(anchor, relative) cannot fail;
+	// the failing-capable proof lives in mentions index.spec.ts. The
 	// mention-resolution proof for these values lives at the resolver layer:
 	// src/core/mentions/__tests__/index.spec.ts calls parseMentions itself
 	// instead of rebuilding the resolver steps.

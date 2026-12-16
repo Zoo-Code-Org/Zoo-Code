@@ -5,6 +5,7 @@ import type { MockedFunction } from "vitest"
 import type { ToolUse } from "../../../shared/tools"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
+import * as vscode from "vscode"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 
 vi.mock("../../../utils/pathUtils", () => ({
@@ -45,6 +46,11 @@ describe("ApplyPatchTool.handlePartial", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			value: [{ uri: { fsPath: cwd }, name: "ws", index: 0 }],
+			configurable: true,
+			writable: true,
+		})
 
 		askSpy = vi.fn().mockRejectedValue(new Error("ask() rejection is ignored for partial rows")) as MockedFunction<
 			Task["ask"]

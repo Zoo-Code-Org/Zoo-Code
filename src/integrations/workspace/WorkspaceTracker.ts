@@ -7,7 +7,7 @@ import { toRelativePath, getTaskCwdPath, getWorkspacePath } from "../../utils/pa
 
 const MAX_INITIAL_FILES = 1_000
 
-// Note: this is not a drop-in replacement for listFiles at the start of tasks, since that will be done for Desktops when there is no workspace selected
+// Not a drop-in replacement for listFiles at task start: without a workspace there is no root to scan.
 class WorkspaceTracker {
 	private providerRef: WeakRef<ClineProvider>
 	private disposables: vscode.Disposable[] = []
@@ -25,8 +25,9 @@ class WorkspaceTracker {
 	}
 
 	async initializeFilePaths() {
-		// should not auto get filepaths for desktop since it would immediately show permission popup before cline ever creates a file
+		// No root to scan: publish tabs anyway so launch/reload shows them.
 		if (!this.cwd) {
+			this.workspaceDidUpdate()
 			return
 		}
 		const tempCwd = this.cwd
@@ -60,6 +61,20 @@ class WorkspaceTracker {
 		this.disposables.push(watcher)
 
 		// Listen for tab changes and call workspaceDidUpdate directly
+		// Split-group focus changes fire no tab event; without a task the
+		// live anchor moves with the active editor, so republish (9821).
+		// Guarded: minimal vscode doubles may omit this event; the tab
+		// listener below still publishes on every tab change.
+		if (typeof vscode.window.onDidChangeActiveTextEditor === "function") {
+			this.disposables.push(
+				vscode.window.onDidChangeActiveTextEditor(() => {
+					if (!this.cwd && !this.providerRef.deref()?.getCurrentTask()) {
+						this.workspaceDidUpdate()
+					}
+				}),
+			)
+		}
+
 		this.disposables.push(
 			vscode.window.tabGroups.onDidChangeTabs(() => {
 				// Reset if workspace path has changed
@@ -74,19 +89,13 @@ class WorkspaceTracker {
 	}
 
 	private getOpenedTabsInfo() {
-		// Tab paths feed the @-mention values the webview offers; parseMentions
-		// resolves them against the task anchor the task stored at construction
-		// (Task.workspacePath). Without a workspace root there is no root to cut
-		// against, and recomputing getTaskCwdPath() per update would track the
-		// live active editor instead of the stored anchor: after an editor
-		// change the offered values would resolve to different files. Prefer
-		// the current task's stored anchor; fall back to a live anchor only
-		// before a task exists to store one (issue #1271).
+		// Tab values must use the same base that resolves mentions: the
+		// current task's stored anchor, else a live anchor pre-task (#1271).
 		const baseCwd = this.cwd || this.providerRef?.deref()?.getCurrentTask()?.cwd || getTaskCwdPath()
 		return vscode.window.tabGroups.all.reduce(
 			(acc, group) => {
 				const groupTabs = group.tabs
-					.filter((tab) => tab.input instanceof vscode.TabInputText)
+					.filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.scheme === "file")
 					.map((tab) => ({
 						label: tab.label,
 						isActive: tab.isActive,
@@ -130,9 +139,8 @@ class WorkspaceTracker {
 		}
 		this.updateTimer = setTimeout(() => {
 			if (!this.cwd) {
-				// Rootless session (issue #1271): there is no workspace root to
-				// scan, so the directory listing stays empty. Opened tabs still
-				// feed the webview's mention values, cut against the task anchor.
+				// Rootless: listing stays empty; opened tabs still publish,
+				// cut against the task anchor (issue #1271).
 				void this.providerRef.deref()?.postMessageToWebview({
 					type: "workspaceUpdated",
 					filePaths: [],
@@ -182,12 +190,8 @@ class WorkspaceTracker {
 		return this.filePaths.delete(normalizedPath) || this.filePaths.delete(normalizedPath + "/")
 	}
 
-	// A task activation (start or history resume) changes the anchor that
-	// offered tab values are cut against (issue #1271): values published
-	// before a task existed were cut against the live anchor, and a resumed
-	// task stores the workspacePath from its history item, which can differ.
-	// Republish through the same debounced path the tab and file events use;
-	// their behavior is unchanged.
+	// Task activation/removal changes the anchor offered values are cut
+	// against (issue #1271). Republish via the debounced update path.
 	public publishOpenedTabs(): void {
 		this.workspaceDidUpdate()
 	}

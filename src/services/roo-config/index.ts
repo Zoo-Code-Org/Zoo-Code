@@ -1,6 +1,10 @@
 import * as path from "path"
 import * as os from "os"
 import fs from "fs/promises"
+import * as vscode from "vscode"
+
+/** True when a workspace folder is open; rootless anchors stay untrusted. */
+const hasWorkspaceFolder = (): boolean => (vscode.workspace.workspaceFolders?.length ?? 0) > 0
 
 /**
  * Gets the global .roo directory path based on the current platform
@@ -272,13 +276,16 @@ export async function discoverSubfolderRooDirectories(cwd: string): Promise<stri
  * ```
  */
 export function getRooDirectoriesForCwd(cwd: string): string[] {
-	const directories: string[] = []
+	const globalDir = getGlobalRooDirectory()
+	const directories: string[] = [globalDir]
 
-	// Add global directory first
-	directories.push(getGlobalRooDirectory())
-
-	// Add project-local directory second
-	directories.push(getProjectRooDirectoryForCwd(cwd))
+	// Project-local loads need an open workspace (#9803); home dedupes (#9940).
+	if (hasWorkspaceFolder()) {
+		const projectDir = getProjectRooDirectoryForCwd(cwd)
+		if (projectDir !== globalDir) {
+			directories.push(projectDir)
+		}
+	}
 
 	return directories
 }
@@ -303,17 +310,13 @@ export function getRooDirectoriesForCwd(cwd: string): string[] {
  * ```
  */
 export async function getAllRooDirectoriesForCwd(cwd: string): Promise<string[]> {
-	const directories: string[] = []
+	const directories = getRooDirectoriesForCwd(cwd)
 
-	// Add global directory first
-	directories.push(getGlobalRooDirectory())
-
-	// Add project-local directory second
-	directories.push(getProjectRooDirectoryForCwd(cwd))
-
-	// Discover and add subfolder .roo directories
-	const subfolderDirs = await discoverSubfolderRooDirectories(cwd)
-	directories.push(...subfolderDirs)
+	// Subfolder discovery needs a workspace root (#9803).
+	if (hasWorkspaceFolder()) {
+		const subfolderDirs = await discoverSubfolderRooDirectories(cwd)
+		directories.push(...subfolderDirs)
+	}
 
 	return directories
 }

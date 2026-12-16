@@ -35,6 +35,7 @@ vi.mock("../../../utils/fs", () => ({
 
 vi.mock("../../../utils/path", () => ({
 	getReadablePath: vi.fn((_cwd: string, relPath?: string) => relPath ?? ""),
+	hasWorkspaceFolder: vi.fn(() => true),
 }))
 
 vi.mock("../../../utils/pathUtils", () => ({

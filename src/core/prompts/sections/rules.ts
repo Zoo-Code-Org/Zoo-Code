@@ -1,6 +1,7 @@
 import type { SystemPromptSettings } from "../types"
 
 import { getShell } from "../../../utils/shell"
+import { hasWorkspaceFolder } from "../../../utils/path"
 
 import type { EffectiveToolPolicy } from "../tools/effective-tool-policy"
 
@@ -94,6 +95,12 @@ export function getRulesSection(
 	const rules: string[] = []
 
 	rules.push(`The project base directory is: ${cwd.toPosix()}`)
+
+	if (!hasWorkspaceFolder()) {
+		rules.push(
+			"No workspace folder is open. The directory above is the task anchor (the active file's folder, or home), not a trusted project root.",
+		)
+	}
 
 	rules.push(
 		hasExecuteCommand

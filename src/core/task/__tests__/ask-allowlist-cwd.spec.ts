@@ -2,7 +2,14 @@
 
 import type { ExtensionState } from "@roo-code/types"
 
+import * as vscode from "vscode"
 import { Task } from "../Task"
+
+Object.defineProperty(vscode.workspace, "workspaceFolders", {
+	value: [{ uri: { fsPath: "/path/to/task-workspace" }, name: "task", index: 0 }],
+	configurable: true,
+	writable: true,
+})
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 // The allowlist patterns are resolved against a workspace root, and the path in

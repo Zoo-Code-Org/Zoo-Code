@@ -4,7 +4,14 @@ import { type ClineMessage, type ExtensionState, RooCodeEventName } from "@roo-c
 
 import * as autoApprovalModule from "../../auto-approval"
 import { createRateLimitClock } from "../RateLimitClock"
+import * as vscode from "vscode"
 import { Task } from "../Task"
+
+Object.defineProperty(vscode.workspace, "workspaceFolders", {
+	value: [{ uri: { fsPath: "/path/to/task-workspace" }, name: "task", index: 0 }],
+	configurable: true,
+	writable: true,
+})
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 // The streaming-loop drive below never asserts on environment details; the

@@ -20,6 +20,7 @@ import { isMcpToolAlwaysAllowed } from "./mcp"
 import { containsDangerousSubstitution, getCommandDecisionDetailed } from "./commands"
 import { isFileMatchedByPatterns } from "./filePatterns"
 import { type AutoDenyDetail } from "./autoDenyReason"
+import { hasWorkspaceFolder } from "../../utils/path"
 
 // We have auto-approval actions for different categories.
 export type AutoApprovalState =
@@ -173,17 +174,33 @@ async function isReadAllowedByPatterns(
 		return false
 	}
 
+	// Rootless: saved relative patterns must not broaden under the anchor
+	// (#9839). Absolute patterns still match with cwd undefined (#9939).
+	const effectiveCwd = hasWorkspaceFolder() ? cwd : undefined
+	const effectivePatterns = (patterns?: string[]) =>
+		hasWorkspaceFolder() ? patterns : patterns?.filter((p) => p.startsWith("/") || p.startsWith("~/"))
+
 	// Task-local root only, and only for native targets: a display path can name
 	// a different file than the one read, so it never gains the canonical root's
 	// reach. Never resolve individual file aliases here, since those can point
 	// outside the workspace.
-	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
+	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(effectiveCwd) : undefined
 	return areAllFilesMatched(
 		tool,
 		targets,
 		(filePath) =>
-			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
-			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
+			isFileMatchedByPatterns({
+				filePath,
+				cwd: effectiveCwd,
+				canonicalCwd,
+				patterns: effectivePatterns(state.allowedReadFiles),
+			}) ||
+			isFileMatchedByPatterns({
+				filePath,
+				cwd: effectiveCwd,
+				canonicalCwd,
+				patterns: effectivePatterns(state.allowedWriteFiles),
+			}),
 	)
 }
 
@@ -199,8 +216,13 @@ function isWriteAllowedByPatterns(
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedWriteFiles">,
 ): boolean {
+	// Rootless: relative saved patterns never broaden under the anchor (#9839).
+	const effectiveCwd = hasWorkspaceFolder() ? cwd : undefined
+	const effectivePatterns = hasWorkspaceFolder()
+		? state.allowedWriteFiles
+		: state.allowedWriteFiles?.filter((p) => p.startsWith("/") || p.startsWith("~/"))
 	return areAllFilesMatched(tool, targets, (filePath) =>
-		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
+		isFileMatchedByPatterns({ filePath, cwd: effectiveCwd, patterns: effectivePatterns }),
 	)
 }
 

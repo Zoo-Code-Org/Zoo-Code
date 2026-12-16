@@ -150,7 +150,8 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 		const downloadsPath = path.join(homedir, "Downloads")
 		const protectedPaths = [homedir, desktopPath, documentsPath, downloadsPath]
 
-		if (protectedPaths.includes(workspaceDir)) {
+		// arePathsEqual: uri.fsPath drive case can differ on Windows (#9845).
+		if (protectedPaths.some((protectedPath) => arePathsEqual(protectedPath, workspaceDir))) {
 			throw new Error(`Cannot use checkpoints in ${workspaceDir}`)
 		}
 

@@ -5,6 +5,10 @@ import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
+// Project commands load with a workspace open (#9803); present one here.
+vi.mock("vscode", () => ({
+	workspace: { workspaceFolders: [{ uri: { fsPath: "/test" } }] },
+}))
 vi.mock("../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
 	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),

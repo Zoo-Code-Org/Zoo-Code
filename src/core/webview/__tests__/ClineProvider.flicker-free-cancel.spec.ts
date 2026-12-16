@@ -104,6 +104,8 @@ vi.mock("../../../integrations/workspace/WorkspaceTracker", () => ({
 }))
 vi.mock("../../../utils/path", () => ({
 	getWorkspacePath: vi.fn().mockReturnValue("/test/workspace"),
+	getTaskCwdPath: vi.fn().mockReturnValue("/test/workspace"),
+	arePathsEqual: vi.fn((a: string, b: string) => a === b),
 }))
 
 // Mock TelemetryService
@@ -463,6 +465,11 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		// Verify new task received focus event
 		expect(mockTask2.emit).toHaveBeenCalledWith("taskFocused")
+
+		// Thread 9862: the replace-in-place republish runs with the new
+		// task current; deleting the call or moving it above replace fails.
+		const tracker = provider["_workspaceTracker"] as { publishOpenedTabs: ReturnType<typeof vi.fn> } | undefined
+		expect(tracker?.publishOpenedTabs).toHaveBeenCalled()
 	})
 
 	it("should remove task from stack when creating different task", async () => {

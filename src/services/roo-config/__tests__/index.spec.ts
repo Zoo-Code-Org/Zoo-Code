@@ -1,11 +1,20 @@
 import * as path from "path"
 
 // Use vi.hoisted to ensure mocks are available during hoisting
-const { mockStat, mockReadFile, mockHomedir, mockExecuteRipgrep } = vi.hoisted(() => ({
+const { mockStat, mockReadFile, mockHomedir, mockExecuteRipgrep, mockWorkspaceFolders } = vi.hoisted(() => ({
 	mockStat: vi.fn(),
 	mockReadFile: vi.fn(),
 	mockHomedir: vi.fn(),
 	mockExecuteRipgrep: vi.fn(),
+	mockWorkspaceFolders: { current: undefined as Array<{ uri: { fsPath: string } }> | undefined },
+}))
+
+vi.mock("vscode", () => ({
+	workspace: {
+		get workspaceFolders() {
+			return mockWorkspaceFolders.current
+		},
+	},
 }))
 
 // Mock fs/promises module
@@ -45,6 +54,7 @@ describe("RooConfigService", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockHomedir.mockReturnValue("/mock/home")
+		mockWorkspaceFolders.current = [{ uri: { fsPath: "/custom/project/path" } }]
 	})
 
 	afterEach(() => {
@@ -243,6 +253,15 @@ describe("RooConfigService", () => {
 			const result = getRooDirectoriesForCwd(cwd)
 
 			expect(result).toEqual([path.join("/mock/home", ".roo"), path.join(cwd, ".roo")])
+		})
+
+		it("returns only the global directory rootless (threads 9803/9940)", () => {
+			mockWorkspaceFolders.current = undefined
+			expect(getRooDirectoriesForCwd("/mock/home")).toStrictEqual([path.join("/mock/home", ".roo")])
+		})
+
+		it("does not duplicate the global directory when cwd is home", () => {
+			expect(getRooDirectoriesForCwd("/mock/home")).toStrictEqual([path.join("/mock/home", ".roo")])
 		})
 	})
 

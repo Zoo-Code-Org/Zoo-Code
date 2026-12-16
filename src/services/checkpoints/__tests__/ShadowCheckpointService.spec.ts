@@ -1169,6 +1169,26 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 	},
 )
 
+// Thread 9845: Windows drive case must not bypass the protected-path guard.
+describe("protected path guard (Windows drive case)", () => {
+	it("rejects a case-variant drive path on win32", () => {
+		const originalPlatform = process.platform
+		Object.defineProperty(process, "platform", { value: "win32" })
+		try {
+			const home = os.homedir()
+			const variant =
+				home.replace(/^[a-zA-Z]/, (c) => c.toUpperCase()) === home
+					? home.replace(/^[a-zA-Z]/, (c) => c.toLowerCase())
+					: home.replace(/^[a-zA-Z]/, (c) => c.toUpperCase())
+			expect(() => new RepoPerTaskCheckpointService("t", "/tmp/shadow-x", variant, () => {})).toThrow(
+				/Cannot use checkpoints/,
+			)
+		} finally {
+			Object.defineProperty(process, "platform", { value: originalPlatform })
+		}
+	})
+})
+
 describe("worktree path comparison", () => {
 	it("accepts core.worktree with trailing newline from git output", async () => {
 		const shadowDir = path.join(tmpDir, `worktree-trim-${Date.now()}`)

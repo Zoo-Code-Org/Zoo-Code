@@ -50,6 +50,7 @@ describe("Checkpoint functionality", () => {
 		const gitModule = await import("../../../utils/git")
 		const i18nModule = await import("../../../i18n")
 		vi.spyOn(pathModule, "getWorkspacePath").mockReturnValue("/test/workspace")
+		vi.spyOn(pathModule, "hasWorkspaceFolder").mockReturnValue(true)
 		vi.spyOn(gitModule, "checkGitInstalled").mockResolvedValue(true)
 		vi.spyOn(i18nModule, "t").mockImplementation((key: string, options?: Record<string, unknown>) => {
 			if (key === "common:errors.wait_checkpoint_long_time") {
@@ -505,6 +506,18 @@ describe("Checkpoint functionality", () => {
 				shadowDir: "/test/storage",
 				log: expect.any(Function),
 			})
+		})
+
+		it("should disable checkpoints rootless even with a task cwd anchor", async () => {
+			// Thread 9791: ~/.ssh-like anchors must never get shadow git.
+			const pathModule = await import("../../../utils/path")
+			vi.mocked(pathModule.hasWorkspaceFolder).mockReturnValue(false)
+			mockTask.cwd = "/home/user/.ssh"
+			mockTask.checkpointService = undefined
+			mockTask.checkpointServiceInitializing = false
+			const service = await getCheckpointService(mockTask)
+			expect(service).toBeUndefined()
+			expect(mockTask.enableCheckpoints).toBe(false)
 		})
 
 		it("should disable checkpoints if workspace path is not found", async () => {

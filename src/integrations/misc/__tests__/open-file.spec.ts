@@ -79,6 +79,24 @@ describe("openFile", () => {
 		vi.restoreAllMocks()
 	})
 
+	describe("rootless absolute display path (thread 0070)", () => {
+		it("opens ./ + absolute path as-is, never doubled", async () => {
+			const absolute = "/home/u/notes/file.txt"
+			const mockDocument = makeTextDocument({ uri: makeUri(absolute) })
+			vi.mocked(vscode.workspace.fs.stat).mockResolvedValue({
+				type: vscode.FileType.File,
+				ctime: 0,
+				mtime: 0,
+				size: 0,
+			})
+			vi.mocked(vscode.workspace.openTextDocument).mockResolvedValue(mockDocument)
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
+			await openFile("./" + absolute)
+			expect(vscode.Uri.file).toHaveBeenCalledWith(absolute)
+			expect(vscode.Uri.file).not.toHaveBeenCalledWith("/home/u/home/u/notes/file.txt")
+		})
+	})
+
 	describe("decodeURIComponent error handling", () => {
 		it("should handle invalid URI encoding gracefully", async () => {
 			const invalidPath = "test%ZZinvalid.txt" // Invalid percent encoding

@@ -6,7 +6,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../task/Task"
 
-import { getWorkspacePath } from "../../utils/path"
+import { getWorkspacePath, hasWorkspaceFolder } from "../../utils/path"
 import { checkGitInstalled } from "../../utils/git"
 import { t } from "../../i18n"
 
@@ -54,7 +54,9 @@ export async function getCheckpointService(task: Task, { interval = 250 }: { int
 	console.log("[Task#getCheckpointService] initializing checkpoints service")
 
 	try {
-		const workspaceDir = task.cwd || getWorkspacePath()
+		// Rootless tasks anchor to an arbitrary folder: never checkpoint it
+		// (git add . plus git clean on restore) without a workspace (#9791).
+		const workspaceDir = hasWorkspaceFolder() ? task.cwd || getWorkspacePath() : ""
 
 		if (!workspaceDir) {
 			log("[Task#getCheckpointService] workspace folder not found, disabling checkpoints")

@@ -122,7 +122,7 @@ import {
 
 import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
-import { getWorkspacePath } from "../../utils/path"
+import { arePathsEqual, getTaskCwdPath, getWorkspacePath } from "../../utils/path"
 import { OrganizationAllowListViolationError } from "../../utils/errors"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
@@ -776,6 +776,10 @@ export class ClineProvider
 			// Make sure no reference kept, once promises end it will be
 			// garbage collected.
 			task = undefined
+
+			// No task is current now: republish so offered values follow the
+			// live anchor, not the removed task's stored anchor (#9818).
+			this._workspaceTracker?.publishOpenedTabs()
 		}
 	}
 
@@ -792,6 +796,8 @@ export class ClineProvider
 		task.emit(RooCodeEventName.TaskUnfocused)
 
 		removeTaskEventListeners(this.taskEventListeners, task)
+
+		this._workspaceTracker?.publishOpenedTabs()
 
 		try {
 			await task.dispose()
@@ -1533,6 +1539,21 @@ export class ClineProvider
 		// Restoring provider profiles from task history can overwrite those
 		// runtime settings with stale/incomplete persisted profiles.
 		const skipProfileRestoreFromHistory = isCliRuntime
+
+		// Legacy items stored <home>/Desktop (the old fallback). Rootless,
+		// re-anchor live instead of resuming into a missing folder (#9971).
+		if (
+			!historyItem.workspace ||
+			(arePathsEqual(historyItem.workspace, path.join(os.homedir(), "Desktop")) &&
+				!vscode.workspace.workspaceFolders?.length)
+		) {
+			if (historyItem.workspace) {
+				this.log(
+					`[createTaskWithHistoryItem] legacy Desktop workspace ${historyItem.workspace} re-anchored to ${getTaskCwdPath()}`,
+				)
+			}
+			historyItem.workspace = getTaskCwdPath()
+		}
 
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()

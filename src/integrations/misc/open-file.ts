@@ -28,7 +28,10 @@ export async function openFile(filePath: string, options: OpenFileOptions = {}) 
 
 		const attemptPaths: string[] = []
 
-		if (filePath.startsWith("./")) {
+		if (filePath.startsWith("./") && path.isAbsolute(filePath.slice(2))) {
+			// "./" + an absolute path (rootless display): open it as-is (#0070).
+			attemptPaths.push(filePath.slice(2))
+		} else if (filePath.startsWith("./")) {
 			const relativePart = filePath.slice(2)
 			if (workspaceRoot) {
 				attemptPaths.push(path.join(workspaceRoot, relativePart))
@@ -89,7 +92,7 @@ export async function openFile(filePath: string, options: OpenFileOptions = {}) 
 				!(originalFilePathForError.endsWith("/") || originalFilePathForError.endsWith("\\"))
 			) {
 				let pathToCreateAt: string
-				if (originalFilePathForError.startsWith("./")) {
+				if (originalFilePathForError.startsWith("./") && !path.isAbsolute(originalFilePathForError.slice(2))) {
 					const relativePart = originalFilePathForError.slice(2)
 					if (workspaceRoot) {
 						pathToCreateAt = path.join(workspaceRoot, relativePart)

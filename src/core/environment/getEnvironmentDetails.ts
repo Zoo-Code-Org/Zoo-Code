@@ -11,7 +11,7 @@ import { getApiMetrics } from "../../shared/getApiMetrics"
 import { listFiles } from "../../services/glob/list-files"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
-import { arePathsEqual } from "../../utils/path"
+import { arePathsEqual, hasWorkspaceFolder } from "../../utils/path"
 import { formatResponse } from "../prompts/responses"
 import { getGitStatus } from "../../utils/git"
 
@@ -47,7 +47,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	const maxTabs = maxOpenTabsContext ?? 20
 	const openTabPaths = vscode.window.tabGroups.all
 		.flatMap((group) => group.tabs)
-		.filter((tab) => tab.input instanceof vscode.TabInputText)
+		.filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.scheme === "file")
 		.map((tab) => (tab.input as vscode.TabInputText).uri.fsPath)
 		.filter(Boolean)
 		.map((absolutePath) => path.relative(cline.cwd, absolutePath).toPosix())
@@ -186,7 +186,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	}
 
 	// Add git status information (if enabled with maxGitStatusFiles > 0).
-	if (maxGitStatusFiles > 0) {
+	// Rootless git would run in an untrusted folder (.git/config); skip (#9917).
+	if (maxGitStatusFiles > 0 && hasWorkspaceFolder()) {
 		const gitStatus = await getGitStatus(cline.cwd, maxGitStatusFiles)
 		if (gitStatus) {
 			details += `\n\n# Git Status\n${gitStatus}`
@@ -224,13 +225,16 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const isHomeCwd = arePathsEqual(cline.cwd, os.homedir())
 		const isDesktopCwd = arePathsEqual(cline.cwd, path.join(os.homedir(), "Desktop"))
 
-		if (isHomeCwd || isDesktopCwd) {
+		if (!hasWorkspaceFolder() || isHomeCwd || isDesktopCwd) {
 			// Don't want to immediately access a broad personal directory
 			// since it would show permission popup. Name the directory the
 			// task actually sits in (issue #1271).
-			details += isHomeCwd
-				? "(Home-directory files not shown automatically. Use list_files to explore if needed.)"
-				: "(Desktop files not shown automatically. Use list_files to explore if needed.)"
+			details +=
+				isHomeCwd && hasWorkspaceFolder()
+					? "(Home-directory files not shown automatically. Use list_files to explore if needed.)"
+					: isDesktopCwd && hasWorkspaceFolder()
+						? "(Desktop files not shown automatically. Use list_files to explore if needed.)"
+						: "(No workspace folder is open, so files are not shown automatically. Use list_files to explore if needed.)"
 		} else {
 			const maxFiles = maxWorkspaceFiles ?? 200
 

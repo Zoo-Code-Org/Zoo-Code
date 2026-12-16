@@ -1,5 +1,6 @@
 // npx vitest run core/auto-approval/__tests__/allowedWriteFiles.spec.ts
 
+import * as vscode from "vscode"
 import { checkAutoApproval } from ".."
 import { CWD, baseState, type State } from "./fixtures"
 
@@ -29,6 +30,26 @@ const askToWrite = async ({
 	})
 
 describe("allowedWriteFiles auto-approval", () => {
+	it("asks rootless for a saved relative pattern (thread 9839)", async () => {
+		const folders = (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			value: undefined,
+			configurable: true,
+			writable: true,
+		})
+		try {
+			expect(
+				await askToWrite({ path: "notes.md", cwd: "/home/me/.ssh", state: { allowedWriteFiles: ["*.md"] } }),
+			).toEqual({ decision: "ask" })
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				value: folders,
+				configurable: true,
+				writable: true,
+			})
+		}
+	})
+
 	it("asks when the file is not listed", async () => {
 		expect(await askToWrite({ path: "src/index.ts", state: { allowedWriteFiles: ["notes.md"] } })).toEqual({
 			decision: "ask",

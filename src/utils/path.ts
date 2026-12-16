@@ -90,10 +90,13 @@ export function getReadablePath(cwd: string, relPath?: string): string {
 
 	// path.resolve is flexible in that it will resolve relative paths like '../../' to the cwd and even ignore the cwd if the relPath is actually an absolute path
 	const absolutePath = path.resolve(cwd, relPath)
-	if (arePathsEqual(cwd, path.join(os.homedir(), "Desktop")) || arePathsEqual(cwd, os.homedir())) {
-		// The task runs from a broad personal directory (a no-workspace
-		// session, issue #1271). Show the full absolute path to keep the user
-		// aware of where files are being created
+	if (
+		!hasWorkspaceFolder() ||
+		arePathsEqual(cwd, path.join(os.homedir(), "Desktop")) ||
+		arePathsEqual(cwd, os.homedir())
+	) {
+		// No workspace is open, or an opened home/Desktop folder is the cwd:
+		// show the full path so a bare filename never hides the location.
 		return absolutePath.toPosix()
 	}
 	if (arePathsEqual(path.normalize(absolutePath), path.normalize(cwd))) {
@@ -151,9 +154,8 @@ function getRootResolutionStrategy(): WorkspaceRootResolution {
 	}
 }
 
-export const getWorkspacePath = (defaultCwdPath = "") => {
-	const firstFolderPath =
-		vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath).at(0) || defaultCwdPath
+export const getWorkspacePath = () => {
+	const firstFolderPath = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath).at(0) || ""
 
 	// Deterministic mode: always use the first workspace folder.
 	if (getRootResolutionStrategy() === "firstFolder") {
@@ -168,6 +170,9 @@ export const getWorkspacePath = (defaultCwdPath = "") => {
 	}
 	return firstFolderPath
 }
+
+/** True when VS Code has a workspace folder open (issue #1271). */
+export const hasWorkspaceFolder = (): boolean => (vscode.workspace.workspaceFolders?.length ?? 0) > 0
 
 /**
  * Working directory a task runs from (issue #1271).
@@ -187,6 +192,14 @@ export const getTaskCwdPath = (): string => {
 	const activeFileUri = vscode.window.activeTextEditor?.document.uri
 	if (activeFileUri && activeFileUri.scheme === "file") {
 		return path.dirname(activeFileUri.fsPath)
+	}
+	// Chat/non-text tabs can hold focus with no active text editor: fall
+	// back to a visible file editor before the home directory.
+	const visibleFileUri = vscode.window.visibleTextEditors
+		?.map((editor) => editor.document.uri)
+		.find((uri) => uri?.scheme === "file")
+	if (visibleFileUri) {
+		return path.dirname(visibleFileUri.fsPath)
 	}
 	return os.homedir()
 }

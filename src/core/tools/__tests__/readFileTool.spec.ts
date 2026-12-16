@@ -1185,6 +1185,9 @@ describe("ReadFileTool", () => {
 	})
 
 	describe("handlePartial", () => {
+		beforeEach(() => {
+			useTaskCwdAsWorkspace()
+		})
 		it.each([{}, { path: "" }, undefined])(
 			"renders streamed native arguments before their path arrives: %j",
 			async (nativeArgs) => {
@@ -1256,7 +1259,7 @@ describe("ReadFileTool", () => {
 
 				expect(mockTask.ask).toHaveBeenCalledExactlyOnceWith(
 					"tool",
-					JSON.stringify({ tool: "readFile", path: filePath, isOutsideWorkspace: true }),
+					JSON.stringify({ tool: "readFile", path: filePath, isOutsideWorkspace: false }),
 					true,
 				)
 			},

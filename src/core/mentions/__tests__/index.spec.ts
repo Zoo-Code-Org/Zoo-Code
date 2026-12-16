@@ -30,13 +30,10 @@ describe("parseMentions - URL mention handling", () => {
 	})
 })
 
-// Review round 4 (Regression Evidence): the PR's contract closes at the
-// mention-resolution layer. The tracker offers an opened tab as an
-// anchor-relative single-slash mention (@/../../elsewhere/b.ts when the
-// anchor is /anchor/dir). parseMentions must resolve that value back to
-// the open file, even when a cwd-relative file with the same tail also
-// exists - the tab file wins. These tests call the real resolver with real
-// files; the utils-level round-trip in path.spec.ts stays as the algebra pin.
+// Round 4/5: tracker offers tabs anchor-relative (@/../../elsewhere/b.ts
+// resolves to root/elsewhere/b.ts here). Real resolver, real files; the
+// tab file wins over a cwd-relative shadow. Passes on base too: the
+// resolver is unchanged; the round-5 fix is in what the tracker offers.
 describe("parseMentions - opened-tab values cut against the task anchor (issue #1271)", () => {
 	let root: string
 	let anchorDir: string
@@ -46,12 +43,11 @@ describe("parseMentions - opened-tab values cut against the task anchor (issue #
 	const LOCAL_MARKER = "anchor-local-content-7c3e"
 
 	beforeEach(() => {
-		// The anchor sits two levels deep, so the anchor-relative tab value
-		// /../../elsewhere/b.ts escapes to root/elsewhere/b.ts.
+		// Anchor is root/a/b/task-cwd (three deep): @/../../elsewhere/b.ts
+		// resolves to root/a/elsewhere/b.ts, the open tab below.
 		root = fs.mkdtempSync(path.join(os.tmpdir(), "mentions-anchor-"))
 		anchorDir = path.join(root, "level-one", "level-two", "task-cwd")
 		fs.mkdirSync(path.join(anchorDir, "elsewhere"), { recursive: true })
-		fs.mkdirSync(path.join(root, "elsewhere"), { recursive: true })
 		// The open tab: two levels above the anchor, so the tracker's value
 		// for it is exactly ../../elsewhere/b.ts.
 		fs.mkdirSync(path.join(root, "level-one", "elsewhere"), { recursive: true })

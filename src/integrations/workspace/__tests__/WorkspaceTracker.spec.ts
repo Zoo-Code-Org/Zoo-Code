@@ -12,6 +12,7 @@ const mockDispose = vitest.fn()
 
 // Store registered tab change callback
 let registeredTabChangeCallback: (() => Promise<void>) | null = null
+let registeredActiveEditorCallback: (() => void) | null = null
 
 // Mock workspace path
 vitest.mock("../../../utils/path", () => ({
@@ -44,7 +45,8 @@ vitest.mock("vscode", () => ({
 			}),
 			all: [],
 		},
-		onDidChangeActiveTextEditor: vitest.fn(function () {
+		onDidChangeActiveTextEditor: vitest.fn(function (callback) {
+			registeredActiveEditorCallback = callback
 			return { dispose: vitest.fn() }
 		}),
 	},
@@ -81,6 +83,7 @@ describe("WorkspaceTracker", () => {
 
 		// Reset all mock implementations
 		registeredTabChangeCallback = null
+		registeredActiveEditorCallback = null
 
 		// Reset workspace path mock
 		;(getWorkspacePath as Mock).mockReturnValue("/test/workspace")
@@ -386,7 +389,7 @@ describe("WorkspaceTracker", () => {
 		const makeTab = (fsPath: string, isActive: boolean) => ({
 			label: fsPath.split("/").pop() ?? "",
 			isActive,
-			input: Object.assign(new TabInputText(), { uri: { fsPath } }),
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" } }),
 		})
 
 		;(getWorkspacePath as Mock).mockReturnValue("")
@@ -418,7 +421,7 @@ describe("WorkspaceTracker", () => {
 		const makeTab = (fsPath: string, isActive: boolean) => ({
 			label: fsPath.split("/").pop() ?? "",
 			isActive,
-			input: Object.assign(new TabInputText(), { uri: { fsPath } }),
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" } }),
 		})
 
 		// Rootless from construction: prevWorkSpacePath and cwd are both empty.
@@ -466,7 +469,7 @@ describe("WorkspaceTracker", () => {
 		const makeTab = (fsPath: string, isActive: boolean) => ({
 			label: fsPath.split("/").pop() ?? "",
 			isActive,
-			input: Object.assign(new TabInputText(), { uri: { fsPath } }),
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" } }),
 		})
 
 		// Rootless session. The task stored /anchor/dir at construction; the
@@ -515,7 +518,7 @@ describe("WorkspaceTracker", () => {
 		const makeTab = (fsPath: string, isActive: boolean) => ({
 			label: fsPath.split("/").pop() ?? "",
 			isActive,
-			input: Object.assign(new TabInputText(), { uri: { fsPath } }),
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" } }),
 		})
 
 		// Rootless session, no task yet: a tab event publishes values cut
@@ -559,6 +562,136 @@ describe("WorkspaceTracker", () => {
 				openedTabs: [{ label: "a.ts", isActive: true, path: "../../live/dir/a.ts" }],
 			})
 			expect(resumingProvider.getCurrentTask).toHaveBeenCalled()
+		} finally {
+			tabGroupsMock.all = previousTabs
+		}
+	})
+
+	// Round 5 (9808): launch with no folder must still publish opened tabs.
+	it("publishes opened tabs at launch without a workspace", async () => {
+		const TabInputText = (vscode as unknown as { TabInputText: new () => object }).TabInputText
+		const makeTab = (fsPath: string, scheme = "file") => ({
+			label: fsPath.split("/").pop() ?? "",
+			isActive: true,
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme } }),
+		})
+		;(getWorkspacePath as Mock).mockReturnValue("")
+		;(getTaskCwdPath as Mock).mockReturnValue("/anchor/dir")
+		const launchProvider = {
+			postMessageToWebview: vitest.fn().mockResolvedValue(undefined),
+			getCurrentTask: vitest.fn().mockReturnValue(undefined),
+			cwd: "",
+		} as unknown as ClineProvider & { postMessageToWebview: Mock }
+		workspaceTracker = new WorkspaceTracker(launchProvider)
+		const tabGroupsMock = vscode.window.tabGroups as unknown as { all: unknown }
+		const previousTabs = tabGroupsMock.all
+		tabGroupsMock.all = [{ tabs: [makeTab("/anchor/dir/a.ts")] }]
+		try {
+			await workspaceTracker.initializeFilePaths()
+			vitest.runAllTimers()
+			expect(launchProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "workspaceUpdated",
+				filePaths: [],
+				openedTabs: [{ label: "a.ts", isActive: true, path: "a.ts" }],
+			})
+		} finally {
+			tabGroupsMock.all = previousTabs
+		}
+	})
+
+	// Round 5 (9821): active-editor change without a tab event republishes pre-task.
+	it("republishes on active-editor change before a task exists", async () => {
+		const TabInputText = (vscode as unknown as { TabInputText: new () => object }).TabInputText
+		const makeTab = (fsPath: string) => ({
+			label: fsPath.split("/").pop() ?? "",
+			isActive: true,
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" } }),
+		})
+		;(getWorkspacePath as Mock).mockReturnValue("")
+		;(getTaskCwdPath as Mock).mockReturnValue("/anchor/dir")
+		const focusProvider = {
+			postMessageToWebview: vitest.fn().mockResolvedValue(undefined),
+			getCurrentTask: vitest.fn().mockReturnValue(undefined),
+			cwd: "",
+		} as unknown as ClineProvider & { postMessageToWebview: Mock }
+		workspaceTracker = new WorkspaceTracker(focusProvider)
+		const tabGroupsMock = vscode.window.tabGroups as unknown as { all: unknown }
+		const previousTabs = tabGroupsMock.all
+		tabGroupsMock.all = [{ tabs: [makeTab("/anchor/dir/b.ts")] }]
+		try {
+			expect(registeredActiveEditorCallback).not.toBeNull()
+			registeredActiveEditorCallback!()
+			vitest.runAllTimers()
+			expect(focusProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "workspaceUpdated",
+				filePaths: [],
+				openedTabs: [{ label: "b.ts", isActive: true, path: "b.ts" }],
+			})
+		} finally {
+			tabGroupsMock.all = previousTabs
+		}
+	})
+
+	// Round 5 (9903): workspace-open priority over a differing task cwd.
+	it("cuts against the workspace when open even if task cwd differs", async () => {
+		const TabInputText = (vscode as unknown as { TabInputText: new () => object }).TabInputText
+		const makeTab = (fsPath: string) => ({
+			label: fsPath.split("/").pop() ?? "",
+			isActive: true,
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme: "file" as const } }),
+		})
+		;(getWorkspacePath as Mock).mockReturnValue("/test/workspace")
+		const priorityProvider = {
+			postMessageToWebview: vitest.fn().mockResolvedValue(undefined),
+			getCurrentTask: vitest.fn(() => ({ cwd: "/task/anchor" })),
+			cwd: "/test/workspace",
+		} as unknown as ClineProvider & { postMessageToWebview: Mock }
+		workspaceTracker = new WorkspaceTracker(priorityProvider)
+		const tabGroupsMock = vscode.window.tabGroups as unknown as { all: unknown }
+		const previousTabs = tabGroupsMock.all
+		tabGroupsMock.all = [{ tabs: [makeTab("/test/workspace/a.ts")] }]
+		try {
+			workspaceTracker.publishOpenedTabs()
+			vitest.runAllTimers()
+			// this.cwd wins: "a.ts". If `this.cwd ||` were removed, the value
+			// would be "../../test/workspace/a.ts" against /task/anchor.
+			expect(priorityProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "workspaceUpdated",
+				filePaths: expect.any(Array),
+				openedTabs: [{ label: "a.ts", isActive: true, path: "a.ts" }],
+			})
+		} finally {
+			tabGroupsMock.all = previousTabs
+		}
+	})
+
+	// Round 5 (9959): untitled/non-file tabs are never offered.
+	it("excludes untitled tabs from opened-tab values", async () => {
+		const TabInputText = (vscode as unknown as { TabInputText: new () => object }).TabInputText
+		const makeTab = (fsPath: string, scheme: string, isActive: boolean) => ({
+			label: fsPath.split("/").pop() ?? "",
+			isActive,
+			input: Object.assign(new TabInputText(), { uri: { fsPath, scheme } }),
+		})
+		;(getWorkspacePath as Mock).mockReturnValue("")
+		;(getTaskCwdPath as Mock).mockReturnValue("/anchor/dir")
+		const schemeProvider = {
+			postMessageToWebview: vitest.fn().mockResolvedValue(undefined),
+			getCurrentTask: vitest.fn().mockReturnValue(undefined),
+			cwd: "",
+		} as unknown as ClineProvider & { postMessageToWebview: Mock }
+		workspaceTracker = new WorkspaceTracker(schemeProvider)
+		const tabGroupsMock = vscode.window.tabGroups as unknown as { all: unknown }
+		const previousTabs = tabGroupsMock.all
+		tabGroupsMock.all = [
+			{ tabs: [makeTab("/anchor/dir/a.ts", "file", true), makeTab("untitled:Untitled-1", "untitled", false)] },
+		]
+		try {
+			workspaceTracker.publishOpenedTabs()
+			vitest.runAllTimers()
+			const calls = (schemeProvider.postMessageToWebview as Mock).mock.calls
+			const posted = calls.map((call) => call[0]).find((m) => m.openedTabs?.length === 1)
+			expect(posted.openedTabs).toStrictEqual([{ label: "a.ts", isActive: true, path: "a.ts" }])
 		} finally {
 			tabGroupsMock.all = previousTabs
 		}

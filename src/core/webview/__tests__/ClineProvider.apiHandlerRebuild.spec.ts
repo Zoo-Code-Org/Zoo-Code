@@ -1224,11 +1224,36 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				{ publishOpenedTabs: ReturnType<typeof vi.fn> } | undefined
 			expect(trackerInstance?.publishOpenedTabs).toBeTypeOf("function")
 
+			// Thread 9979: republish must observe this task as current, so
+			// moving the call above the stack push fails this test.
+			let currentAtPublish: unknown
+			trackerInstance?.publishOpenedTabs.mockImplementation(() => {
+				currentAtPublish = provider.getCurrentTask()
+			})
+
 			// A task just became current: the provider must republish the
 			// offered tab values so they are cut against this task's stored
 			// anchor, not a pre-task live anchor left in the webview.
 			await provider.addClineToStack(mockTask)
 			expect(trackerInstance?.publishOpenedTabs).toHaveBeenCalledTimes(1)
+			expect(currentAtPublish).toBe(mockTask)
+		})
+
+		test("removeClineFromStack republishes after the task leaves (9818)", async () => {
+			const mockTask = new Task({ ...defaultTaskOptions })
+			mockTask.abortTask = vi.fn().mockResolvedValue(undefined)
+			await provider.addClineToStack(mockTask)
+			const trackerMock = vi.mocked(WorkspaceTracker)
+			const trackerInstance = trackerMock.mock.results.at(-1)?.value as
+				{ publishOpenedTabs: ReturnType<typeof vi.fn> } | undefined
+			trackerInstance?.publishOpenedTabs.mockClear()
+			let currentAtPublish: unknown = mockTask
+			trackerInstance?.publishOpenedTabs.mockImplementation(() => {
+				currentAtPublish = provider.getCurrentTask()
+			})
+			await provider.removeClineFromStack()
+			expect(trackerInstance?.publishOpenedTabs).toHaveBeenCalledTimes(1)
+			expect(currentAtPublish).toBeUndefined()
 		})
 	})
 })

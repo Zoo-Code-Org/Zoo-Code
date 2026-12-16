@@ -14,7 +14,7 @@ import { getApiMetrics } from "../../../shared/getApiMetrics"
 import { listFiles } from "../../../services/glob/list-files"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
-import { arePathsEqual } from "../../../utils/path"
+import { arePathsEqual, hasWorkspaceFolder } from "../../../utils/path"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 import { ApiHandler } from "../../../api/index"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -134,6 +134,7 @@ describe("getEnvironmentDetails", () => {
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
 		;(arePathsEqual as Mock).mockReturnValue(false)
+		;(hasWorkspaceFolder as Mock).mockReturnValue(true)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -191,17 +192,6 @@ describe("getEnvironmentDetails", () => {
 		await getEnvironmentDetails(mockCline as Task, false)
 		expect(listFiles).not.toHaveBeenCalled()
 		expect(formatResponse.formatFilesList).not.toHaveBeenCalled()
-	})
-
-	it("should handle desktop directory specially", async () => {
-		// Issue #1271: the guard wording follows the directory the task runs
-		// from, so pin cwd to the Desktop and compare paths for real.
-		const actual = await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
-		;(arePathsEqual as Mock).mockImplementation(actual.arePathsEqual)
-		;(mockCline as unknown as { cwd: string }).cwd = path.join(os.homedir(), "Desktop")
-		const result = await getEnvironmentDetails(mockCline as Task, true)
-		expect(result).toContain("Desktop files not shown automatically")
-		expect(listFiles).not.toHaveBeenCalled()
 	})
 
 	it("should skip file listing when maxWorkspaceFiles is 0", async () => {
@@ -503,6 +493,17 @@ describe("getEnvironmentDetails", () => {
 	// Issue #1271: with no workspace open the task anchors to a broad personal
 	// directory. It must not be auto-listed, and the guard text must name the
 	// directory the task actually sits in, not always "Desktop".
+	it("skips automatic listing and git status rootless for a file-folder anchor", async () => {
+		// Threads 9800/9917: ~/.ssh-like anchors must not auto-list or git.
+		;(hasWorkspaceFolder as Mock).mockReturnValue(false)
+		mockProvider.getState.mockResolvedValue({ ...mockState, maxGitStatusFiles: 10 })
+		;(mockCline as unknown as { cwd: string }).cwd = path.join(os.homedir(), ".ssh")
+		const result = await getEnvironmentDetails(mockCline as Task, true)
+		expect(result).toContain("No workspace folder is open")
+		expect(listFiles).not.toHaveBeenCalled()
+		expect(getGitStatus).not.toHaveBeenCalled()
+	})
+
 	it("does not auto-list the home anchor and names it as the home directory", async () => {
 		const actual = await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
 		;(arePathsEqual as Mock).mockImplementation(actual.arePathsEqual)
@@ -515,14 +516,17 @@ describe("getEnvironmentDetails", () => {
 		expect(listFiles).not.toHaveBeenCalled()
 	})
 
-	it("keeps the Desktop guard wording when the task really runs on the Desktop", async () => {
+	// Thread 0009: home and Desktop guards share one parameterized case.
+	it.each([
+		["home", os.homedir(), "Home-directory files not shown automatically"],
+		["Desktop", path.join(os.homedir(), "Desktop"), "Desktop files not shown automatically"],
+	] as const)("guards the %s anchor with its own wording", async (_label, cwd, wording) => {
 		const actual = await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
 		;(arePathsEqual as Mock).mockImplementation(actual.arePathsEqual)
-
-		;(mockCline as unknown as { cwd: string }).cwd = path.join(os.homedir(), "Desktop")
+		;(hasWorkspaceFolder as Mock).mockReturnValue(true)
+		;(mockCline as unknown as { cwd: string }).cwd = cwd
 		const result = await getEnvironmentDetails(mockCline as Task, true)
-
-		expect(result).toContain("Desktop files not shown automatically")
+		expect(result).toContain(wording)
 		expect(listFiles).not.toHaveBeenCalled()
 	})
 })

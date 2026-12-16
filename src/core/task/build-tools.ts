@@ -142,6 +142,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	// Add custom tools if they are available and the experiment is enabled.
 	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []
 
+	// customTools execute folder code: global tools only when rootless (#9803).
 	if (experiments?.customTools) {
 		const toolDirs = getRooDirectoriesForCwd(cwd).map((dir) => path.join(dir, "tools"))
 		await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
