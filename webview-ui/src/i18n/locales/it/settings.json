@@ -950,18 +950,6 @@
 			"name": "Abilita comandi slash avviati dal modello",
 			"description": "Quando abilitato, Zoo può eseguire i tuoi comandi slash per eseguire flussi di lavoro."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Abilita strumenti personalizzati",
-			"description": "Quando abilitato, Zoo può caricare e utilizzare strumenti TypeScript/JavaScript personalizzati dalla directory .roo/tools del tuo progetto o ~/.roo/tools per strumenti globali. Nota: questi strumenti saranno automaticamente approvati.",
-			"toolsHeader": "Strumenti personalizzati disponibili",
-			"noTools": "Nessuno strumento personalizzato caricato. Aggiungi file .ts o .js alla directory .roo/tools del tuo progetto o ~/.roo/tools per strumenti globali.",
-			"refreshButton": "Aggiorna",
-			"refreshing": "Aggiornamento...",
-			"refreshSuccess": "Strumenti aggiornati con successo",
-			"refreshError": "Impossibile aggiornare gli strumenti",
-			"toolParameters": "Parametri",
-			"required": "obbligatorio"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Sforzo di pensiero dinamico",
 			"description": "Prepara lo strumento set_thinking_effort per un supporto successivo: questa impostazione salva solo la preferenza, il comportamento per richiesta arriverà in un lavoro successivo. (sperimentale)"

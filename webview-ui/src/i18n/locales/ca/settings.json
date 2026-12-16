@@ -950,18 +950,6 @@
 			"name": "Habilitar comandes de barra diagonal iniciades pel model",
 			"description": "Quan està habilitat, Zoo pot executar les vostres comandes de barra diagonal per executar fluxos de treball."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Habilitar eines personalitzades",
-			"description": "Quan està habilitat, Zoo pot carregar i utilitzar eines TypeScript/JavaScript personalitzades des del directori .roo/tools del vostre projecte o ~/.roo/tools per a eines globals. Nota: aquestes eines s'aprovaran automàticament.",
-			"toolsHeader": "Eines personalitzades disponibles",
-			"noTools": "No s'han carregat eines personalitzades. Afegiu fitxers .ts o .js al directori .roo/tools del vostre projecte o ~/.roo/tools per a eines globals.",
-			"refreshButton": "Actualitzar",
-			"refreshing": "Actualitzant...",
-			"refreshSuccess": "Eines actualitzades correctament",
-			"refreshError": "Error en actualitzar les eines",
-			"toolParameters": "Paràmetres",
-			"required": "obligatori"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforç de pensament dinàmic",
 			"description": "Prepara l'eina set_thinking_effort per a un suport posterior: aquest paràmetre només desa la preferència i el comportament per sol·licitud arribarà en una feina posterior. (experimental)"

@@ -948,18 +948,6 @@
 			"name": "モデル開始スラッシュコマンドを有効にする",
 			"description": "有効にすると、Zooがワークフローを実行するためにあなたのスラッシュコマンドを実行できます。"
 		},
-		"CUSTOM_TOOLS": {
-			"name": "カスタムツールを有効化",
-			"description": "有効にすると、Zooはプロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsからカスタムTypeScript/JavaScriptツールを読み込んで使用できます。注意：これらのツールは自動的に承認されます。",
-			"toolsHeader": "利用可能なカスタムツール",
-			"noTools": "カスタムツールが読み込まれていません。プロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsに.tsまたは.jsファイルを追加してください。",
-			"refreshButton": "更新",
-			"refreshing": "更新中...",
-			"refreshSuccess": "ツールが正常に更新されました",
-			"refreshError": "ツールの更新に失敗しました",
-			"toolParameters": "パラメーター",
-			"required": "必須"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "ダイナミック思考強度",
 			"description": "set_thinking_effort ツールを将来のサポートに備えて準備します。この設定は選好を保存するだけで、リクエストごとの動作は後続の作業で提供されます。（実験的機能）"

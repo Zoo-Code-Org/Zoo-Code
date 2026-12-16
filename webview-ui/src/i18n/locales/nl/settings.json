@@ -949,18 +949,6 @@
 			"name": "Model-geïnitieerde slash-commando's inschakelen",
 			"description": "Wanneer ingeschakeld, kan Zoo je slash-commando's uitvoeren om workflows uit te voeren."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Aangepaste tools inschakelen",
-			"description": "Indien ingeschakeld kan Zoo aangepaste TypeScript/JavaScript-tools laden en gebruiken uit de map .roo/tools van je project of ~/.roo/tools voor globale tools. Opmerking: deze tools worden automatisch goedgekeurd.",
-			"toolsHeader": "Beschikbare aangepaste tools",
-			"noTools": "Geen aangepaste tools geladen. Voeg .ts- of .js-bestanden toe aan de map .roo/tools van je project of ~/.roo/tools voor globale tools.",
-			"refreshButton": "Vernieuwen",
-			"refreshing": "Vernieuwen...",
-			"refreshSuccess": "Tools succesvol vernieuwd",
-			"refreshError": "Fout bij vernieuwen van tools",
-			"toolParameters": "Parameters",
-			"required": "verplicht"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamisch denkwerk",
 			"description": "Bereidt het set_thinking_effort-gereedschap voor op latere ondersteuning: deze instelling slaat alleen de voorkeur op, het gedrag per verzoek volgt in later werk. (experimenteel)"
