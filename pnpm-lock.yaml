@@ -535,9 +535,6 @@ importers:
       get-folder-size:
         specifier: ^5.0.0
         version: 5.0.0
-      global-agent:
-        specifier: ^3.0.0
-        version: 3.0.0
       google-auth-library:
         specifier: ^10.2.0
         version: 10.9.1
@@ -634,9 +631,6 @@ importers:
       tree-sitter-wasms:
         specifier: ^0.1.13
         version: 0.1.13
-      undici:
-        specifier: 6.29.1
-        version: 6.29.1
       uuid:
         specifier: ^11.1.0
         version: 11.1.1

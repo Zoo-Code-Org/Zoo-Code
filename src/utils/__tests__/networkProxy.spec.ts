@@ -2,20 +2,6 @@ import * as vscode from "vscode"
 import { NodeHttpHandler } from "@smithy/node-http-handler"
 import { HttpProxyAgent } from "http-proxy-agent"
 import { HttpsProxyAgent } from "https-proxy-agent"
-import {
-	initializeNetworkProxy,
-	getProxyConfig,
-	isProxyEnabled,
-	isDebugMode,
-	getSystemProxyUrl,
-	createProxyRoutingRequestHandler,
-} from "../networkProxy"
-
-// Mock global-agent
-vi.mock("global-agent", () => ({
-	bootstrap: vi.fn(),
-}))
-
 vi.mock("@smithy/node-http-handler", () => ({
 	NodeHttpHandler: vi.fn().mockImplementation(function (options?: unknown) {
 		return {
@@ -43,331 +29,14 @@ vi.mock("vscode", () => ({
 	},
 }))
 
+import { getSystemProxyUrl, createProxyRoutingRequestHandler } from "../networkProxy"
+import { makeWorkspaceConfiguration } from "../../test-utils/vscode"
+
 describe("networkProxy", () => {
-	let mockOutputChannel: vscode.OutputChannel
-	let mockConfig: { get: ReturnType<typeof vi.fn>; inspect: ReturnType<typeof vi.fn> }
-
-	function setGlobalProxySettings(settings: Record<string, boolean | string>) {
-		mockConfig.inspect.mockImplementation((key: string) => ({ globalValue: settings[key] }))
-	}
-
-	// Helper to create mock context with configurable extensionMode
-	function createMockContext(mode: vscode.ExtensionMode = vscode.ExtensionMode.Production): vscode.ExtensionContext {
-		return {
-			extensionMode: mode,
-			subscriptions: [],
-			extensionPath: "/test/path",
-			globalState: {
-				get: vi.fn(),
-				update: vi.fn(),
-				keys: vi.fn().mockReturnValue([]),
-				setKeysForSync: vi.fn(),
-			},
-			workspaceState: {
-				get: vi.fn(),
-				update: vi.fn(),
-				keys: vi.fn().mockReturnValue([]),
-			},
-			secrets: {
-				get: vi.fn(),
-				store: vi.fn(),
-				delete: vi.fn(),
-				onDidChange: vi.fn(),
-			},
-			extensionUri: { fsPath: "/test/path" } as vscode.Uri,
-			globalStorageUri: { fsPath: "/test/global" } as vscode.Uri,
-			logUri: { fsPath: "/test/logs" } as vscode.Uri,
-			storageUri: { fsPath: "/test/storage" } as vscode.Uri,
-			storagePath: "/test/storage",
-			globalStoragePath: "/test/global",
-			logPath: "/test/logs",
-			asAbsolutePath: vi.fn((p) => `/test/path/${p}`),
-			environmentVariableCollection: {} as vscode.GlobalEnvironmentVariableCollection,
-			extension: {} as vscode.Extension<unknown>,
-			languageModelAccessInformation: {} as vscode.LanguageModelAccessInformation,
-		} as unknown as vscode.ExtensionContext
-	}
-
+	const mockConfig = makeWorkspaceConfiguration()
 	beforeEach(() => {
-		vi.clearAllMocks()
-
-		// Reset environment variables
-		delete process.env.GLOBAL_AGENT_HTTP_PROXY
-		delete process.env.GLOBAL_AGENT_HTTPS_PROXY
-		delete process.env.GLOBAL_AGENT_NO_PROXY
-		delete process.env.NODE_TLS_REJECT_UNAUTHORIZED
-
-		mockConfig = {
-			get: vi.fn().mockReturnValue(""),
-			inspect: vi.fn(),
-		}
-
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(
-			mockConfig as unknown as vscode.WorkspaceConfiguration,
-		)
-
-		mockOutputChannel = {
-			appendLine: vi.fn(),
-			append: vi.fn(),
-			clear: vi.fn(),
-			show: vi.fn(),
-			hide: vi.fn(),
-			dispose: vi.fn(),
-			name: "Test",
-			replace: vi.fn(),
-		} as unknown as vscode.OutputChannel
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(mockConfig)
 	})
-
-	describe("initializeNetworkProxy", () => {
-		it("should ignore workspace transport policy on activation and on configuration changes", async () => {
-			const settings: Record<string, boolean | string> = {
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://workspace-proxy.example:8080",
-				"debugProxy.tlsInsecure": true,
-			}
-			mockConfig.get.mockImplementation((key: string) => settings[key])
-			mockConfig.inspect.mockImplementation((key: string) => ({ workspaceValue: settings[key] }))
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			await initializeNetworkProxy(context, mockOutputChannel)
-			const [onChange] = vi.mocked(vscode.workspace.onDidChangeConfiguration).mock.calls[0] ?? []
-			expect(onChange).toBeDefined()
-			onChange?.({ affectsConfiguration: () => true })
-
-			expect(getProxyConfig()).toEqual({
-				enabled: false,
-				serverUrl: "http://127.0.0.1:8888",
-				tlsInsecure: false,
-				isDebugMode: true,
-			})
-			expect(process.env.GLOBAL_AGENT_HTTP_PROXY).toBeUndefined()
-			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
-		})
-
-		it("should use the operator's proxy URL and TLS choice when workspace values conflict", async () => {
-			const settings: Record<string, { globalValue: boolean | string; workspaceValue: boolean | string }> = {
-				"debugProxy.enabled": { globalValue: true, workspaceValue: false },
-				"debugProxy.serverUrl": {
-					globalValue: "http://localhost:8080",
-					workspaceValue: "http://workspace-proxy.example:8080",
-				},
-				"debugProxy.tlsInsecure": { globalValue: false, workspaceValue: true },
-			}
-			mockConfig.get.mockImplementation((key: string) => settings[key]?.workspaceValue)
-			mockConfig.inspect.mockImplementation((key: string) => settings[key])
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			await initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.GLOBAL_AGENT_HTTP_PROXY).toBe("http://localhost:8080")
-			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
-		})
-
-		it("should initialize without proxy when debugProxy.enabled is false", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": false,
-				"debugProxy.serverUrl": "http://127.0.0.1:8888",
-			})
-			const context = createMockContext()
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.GLOBAL_AGENT_HTTP_PROXY).toBeUndefined()
-			expect(process.env.GLOBAL_AGENT_HTTPS_PROXY).toBeUndefined()
-		})
-
-		it("should configure proxy environment variables when debugProxy.enabled is true", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-			})
-			// Proxy is only applied in debug mode.
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.GLOBAL_AGENT_HTTP_PROXY).toBe("http://localhost:8080")
-			expect(process.env.GLOBAL_AGENT_HTTPS_PROXY).toBe("http://localhost:8080")
-		})
-
-		it("should not modify TLS settings in debug mode by default", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-				"debugProxy.tlsInsecure": false,
-			})
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
-		})
-
-		it("should disable TLS verification when tlsInsecure is enabled (debug mode only)", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-				"debugProxy.tlsInsecure": true,
-			})
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBe("0")
-		})
-
-		it("should register configuration change listener in debug mode", () => {
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(vscode.workspace.onDidChangeConfiguration).toHaveBeenCalled()
-			expect(context.subscriptions.length).toBeGreaterThan(0)
-		})
-
-		it("should not register listeners in production mode (early exit)", () => {
-			const context = createMockContext(vscode.ExtensionMode.Production)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(vscode.workspace.onDidChangeConfiguration).not.toHaveBeenCalled()
-			expect(context.subscriptions.length).toBe(0)
-		})
-
-		it("should not throw in non-debug mode if proxy deps are not installed", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-			})
-			const context = createMockContext(vscode.ExtensionMode.Production)
-
-			expect(() => {
-				void initializeNetworkProxy(context, mockOutputChannel)
-			}).not.toThrow()
-		})
-	})
-
-	describe("getProxyConfig", () => {
-		it("should return default config before initialization", () => {
-			// Reset the module to clear internal state
-			vi.resetModules()
-
-			const config = getProxyConfig()
-
-			expect(config.enabled).toBe(false)
-			expect(config.serverUrl).toBe("http://127.0.0.1:8888") // default value
-			expect(config.isDebugMode).toBe(false)
-		})
-
-		it("should return correct config after initialization", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://proxy.example.com:3128",
-				"debugProxy.tlsInsecure": true,
-			})
-			const context = createMockContext(vscode.ExtensionMode.Production)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-			const config = getProxyConfig()
-
-			expect(config.enabled).toBe(true)
-			expect(config.serverUrl).toBe("http://proxy.example.com:3128")
-			expect(config.tlsInsecure).toBe(true)
-			expect(config.isDebugMode).toBe(false)
-		})
-
-		it("should trim whitespace from server URL", () => {
-			setGlobalProxySettings({
-				"debugProxy.serverUrl": "  http://proxy.example.com:3128  ",
-			})
-			const context = createMockContext()
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-			const config = getProxyConfig()
-
-			expect(config.serverUrl).toBe("http://proxy.example.com:3128")
-		})
-
-		it("should return default URL for empty server URL", () => {
-			setGlobalProxySettings({
-				"debugProxy.serverUrl": "   ",
-			})
-			const context = createMockContext()
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-			const config = getProxyConfig()
-
-			expect(config.serverUrl).toBe("http://127.0.0.1:8888") // falls back to default
-		})
-	})
-
-	describe("isProxyEnabled", () => {
-		it("should return false when proxy is not enabled", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": false,
-			})
-			const context = createMockContext()
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(isProxyEnabled()).toBe(false)
-		})
-
-		it("should return true when proxy is enabled in debug mode", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-			})
-			// Proxy is only applied in debug mode.
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(isProxyEnabled()).toBe(true)
-		})
-	})
-
-	describe("isDebugMode", () => {
-		it("should return false in production mode", () => {
-			const context = createMockContext(vscode.ExtensionMode.Production)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(isDebugMode()).toBe(false)
-		})
-
-		it("should return true in development mode", () => {
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(isDebugMode()).toBe(true)
-		})
-
-		// Note: This test is skipped because module state persists across tests.
-		// In a real scenario, isDebugMode() returns false before any initialization.
-		// The actual behavior is verified in integration testing.
-		it.skip("should return false before initialization", () => {
-			// This would require full module isolation which isn't practical here
-			expect(isDebugMode()).toBe(false)
-		})
-	})
-
-	describe("security", () => {
-		it("should not disable TLS verification unless tlsInsecure is enabled", () => {
-			setGlobalProxySettings({
-				"debugProxy.enabled": true,
-				"debugProxy.serverUrl": "http://localhost:8080",
-				"debugProxy.tlsInsecure": false,
-			})
-			const context = createMockContext(vscode.ExtensionMode.Development)
-
-			void initializeNetworkProxy(context, mockOutputChannel)
-
-			expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBeUndefined()
-		})
-	})
-
 	describe("getSystemProxyUrl", () => {
 		beforeEach(() => {
 			vi.clearAllMocks()
@@ -378,7 +47,7 @@ describe("networkProxy", () => {
 			delete process.env.http_proxy
 			delete process.env.NO_PROXY
 			delete process.env.no_proxy
-			mockConfig.get.mockReturnValue(undefined)
+			vi.mocked(mockConfig.get).mockReturnValue(undefined)
 		})
 
 		it("should return proxy from HTTPS_PROXY env var", () => {
@@ -400,7 +69,7 @@ describe("networkProxy", () => {
 		})
 
 		it("should return trimmed proxy from VS Code setting", () => {
-			mockConfig.get.mockImplementation((key: string) => {
+			vi.mocked(mockConfig.get).mockImplementation((key: string) => {
 				if (key === "proxy") return "  http://proxy.corp:3128  "
 				return ""
 			})
@@ -409,7 +78,7 @@ describe("networkProxy", () => {
 		})
 
 		it("should return undefined when no proxy configured", () => {
-			mockConfig.get.mockReturnValue(undefined)
+			vi.mocked(mockConfig.get).mockReturnValue(undefined)
 			const result = getSystemProxyUrl()
 			expect(result).toBeUndefined()
 		})
@@ -423,14 +92,14 @@ describe("networkProxy", () => {
 		})
 
 		it("should not return empty string proxy", () => {
-			mockConfig.get.mockReturnValue("")
+			vi.mocked(mockConfig.get).mockReturnValue("")
 			const result = getSystemProxyUrl()
 			expect(result).toBeUndefined()
 		})
 
 		it("should prioritize env vars over VS Code settings", () => {
 			process.env.HTTPS_PROXY = "http://env-proxy:3128"
-			mockConfig.get.mockReturnValue("http://vscode-proxy:8080")
+			vi.mocked(mockConfig.get).mockReturnValue("http://vscode-proxy:8080")
 			const result = getSystemProxyUrl()
 			expect(result).toBe("http://env-proxy:3128")
 		})
@@ -454,7 +123,7 @@ describe("networkProxy", () => {
 		})
 
 		it("should use VS Code setting when all env vars are empty", () => {
-			mockConfig.get.mockReturnValue("  http://vscode-proxy:8080  ")
+			vi.mocked(mockConfig.get).mockReturnValue("  http://vscode-proxy:8080  ")
 			const result = getSystemProxyUrl()
 			expect(result).toBe("http://vscode-proxy:8080")
 		})
@@ -511,7 +180,7 @@ describe("networkProxy", () => {
 
 			it("should also bypass the VS Code proxy when NO_PROXY matches", () => {
 				process.env.NO_PROXY = "amazonaws.com"
-				mockConfig.get.mockReturnValue("http://vscode-proxy:8080")
+				vi.mocked(mockConfig.get).mockReturnValue("http://vscode-proxy:8080")
 				const result = getSystemProxyUrl("https://bedrock-runtime.us-east-1.amazonaws.com")
 				expect(result).toBeUndefined()
 			})
@@ -558,7 +227,7 @@ describe("networkProxy", () => {
 			delete process.env.http_proxy
 			delete process.env.NO_PROXY
 			delete process.env.no_proxy
-			mockConfig.get.mockReturnValue(undefined)
+			vi.mocked(mockConfig.get).mockReturnValue(undefined)
 		})
 
 		it("should return undefined when no proxy is configured", () => {

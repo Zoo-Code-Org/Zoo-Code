@@ -16,7 +16,6 @@ import {
 } from "./utils/abort-signal"
 import { getLoggableOrigin } from "./utils/endpoint-origin"
 import { TagMatcher } from "../../utils/tag-matcher"
-import { isProxyEnabled } from "../../utils/networkProxy"
 import type {
 	SingleCompletionHandler,
 	ApiHandlerCreateMessageMetadata,
@@ -273,11 +272,8 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 		// Use constructor `headers` option instead of mutating (request as any).config.
 		// The credential is only attached when the endpoint is HTTPS or loopback;
 		// sending it over plaintext HTTP to a remote host would leak it (CWE-319).
-		// The debug proxy patches globalThis.fetch, so a plaintext loopback request
-		// would reach the proxy in cleartext; treat that case as insecure too.
 		if (this.options.ollamaApiKey) {
-			const viaCleartextProxy = isProxyEnabled() && !/^https:/i.test(clientOptions.host ?? "")
-			if (isSecureOllamaEndpoint(clientOptions.host) && !viaCleartextProxy) {
+			if (isSecureOllamaEndpoint(clientOptions.host)) {
 				clientOptions.headers = {
 					Authorization: `Bearer ${this.options.ollamaApiKey}`,
 				}

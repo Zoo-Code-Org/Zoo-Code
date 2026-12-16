@@ -829,7 +829,7 @@ describe("extension.ts", () => {
 			shutdown.mockImplementation(() => Promise.resolve())
 			// Local context, so the list holds only this activation's registrations and
 			// the assertion below cannot pass on an entry an earlier test pushed.
-			// ExtensionMode.Development is 2 in the module double above.
+			// Use the development mode from the module double.
 			const context = createMockContext(2)
 			// Record every registration and count its `dispose` calls, so the assertion
 			// below can tell a real disposal from a splice that only empties the list.
@@ -858,15 +858,19 @@ describe("extension.ts", () => {
 					return push(...entries)
 				},
 			})
+			const { migrateSettings } = await import("../utils/migrateSettings")
+			vi.mocked(migrateSettings).mockImplementationOnce(async (activationContext) => {
+				activationContext.subscriptions.push({ dispose: vi.fn() }, { dispose: vi.fn() })
+			})
 			try {
 				const { activate } = await import("../extension")
 				await expect(activate(context)).rejects.toThrow("seed state write failed")
 
-				// Both proxy entries were registered and then released, and the channel's
+				// Both migration entries were registered and then released, and the channel's
 				// own entry stays for the host, which disposes it on deactivation.
 				const channel = vi.mocked(vscode.window.createOutputChannel)("Test Output")
 				expect(context.subscriptions).toEqual([channel])
-				// The two proxy entries were disposed, not just removed from the list: a
+				// The two migration entries were disposed, not just removed from the list: a
 				// teardown that only splices would leave every count at zero. The literal
 				// pair keeps the assertion from passing on an empty released set.
 				const released = pushedEntries.filter((entry) => !context.subscriptions.includes(entry))
