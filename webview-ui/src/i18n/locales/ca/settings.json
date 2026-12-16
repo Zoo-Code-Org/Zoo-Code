@@ -1025,7 +1025,7 @@
 		"googleCloud": "Heu de proporcionar un ID de projecte i regió de Google Cloud vàlids.",
 		"modelId": "Heu de proporcionar un ID de model vàlid.",
 		"modelSelector": "Heu de proporcionar un selector de model vàlid.",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "Heu de proporcionar un valor vàlid per a {{fields}}.",
 		"openAiWithKey": "Heu de proporcionar una URL base i un ID de model vàlids. Una clau API és opcional per a alguns extrems compatibles amb OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "El cos addicional ha de contenir JSON vàlid.",

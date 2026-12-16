@@ -1019,7 +1019,7 @@
 		"googleCloud": "유효한 Google Cloud 프로젝트 ID와 리전을 입력해야 합니다.",
 		"modelId": "유효한 모델 ID를 입력해야 합니다.",
 		"modelSelector": "유효한 모델 선택기를 입력해야 합니다.",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "{{fields}}에 유효한 값을 입력해야 합니다.",
 		"openAiWithKey": "유효한 기본 URL과 모델 ID를 입력해야 합니다. 일부 OpenAI 호환 엔드포인트에서는 API 키가 선택 사항입니다.",
 		"openAiExtraBody": {
 			"invalidJson": "추가 본문에는 유효한 JSON이 있어야 합니다.",

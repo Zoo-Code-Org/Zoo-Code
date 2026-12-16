@@ -1025,7 +1025,7 @@
 		"googleCloud": "Você deve fornecer um ID de projeto e região do Google Cloud válidos.",
 		"modelId": "Você deve fornecer um ID de modelo válido.",
 		"modelSelector": "Você deve fornecer um seletor de modelo válido.",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "Você deve fornecer um valor válido para {{fields}}.",
 		"openAiWithKey": "Você deve fornecer uma URL base e um ID de modelo válidos. Uma chave de API é opcional para alguns endpoints compatíveis com OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "O corpo adicional deve conter um JSON válido.",

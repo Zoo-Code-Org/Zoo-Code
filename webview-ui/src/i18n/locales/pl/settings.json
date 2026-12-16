@@ -1028,7 +1028,7 @@
 		"googleCloud": "Musisz podać prawidłowe ID projektu i region Google Cloud.",
 		"modelId": "Musisz podać prawidłowe ID modelu.",
 		"modelSelector": "Musisz podać prawidłowy selektor modelu.",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "Musisz podać prawidłową wartość dla {{fields}}.",
 		"openAiWithKey": "Musisz podać prawidłowy bazowy URL i ID modelu. Klucz API jest opcjonalny w przypadku niektórych punktów końcowych zgodnych z OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Dodatkowa treść musi zawierać prawidłowy kod JSON.",

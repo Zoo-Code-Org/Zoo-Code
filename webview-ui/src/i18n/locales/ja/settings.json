@@ -1019,7 +1019,7 @@
 		"googleCloud": "有効なGoogle CloudプロジェクトIDとリージョンを入力してください。",
 		"modelId": "有効なモデルIDを入力してください。",
 		"modelSelector": "有効なモデルセレクターを入力してください。",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "{{fields}}には有効な値を入力してください。",
 		"openAiWithKey": "有効なベースURLとモデルIDを入力してください。一部のOpenAI互換エンドポイントではAPIキーは任意です。",
 		"openAiExtraBody": {
 			"invalidJson": "追加ボディには有効なJSONを指定してください。",

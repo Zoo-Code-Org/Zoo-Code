@@ -3,6 +3,13 @@
 Results and ratchet history moved out of ProviderSecretGate.tla to
 keep the spec under the 300-line limit (cr-dry-run Major, PR #3058).
 
+Scope note (moved from the spec header, round 3): Poe binds poeApiKey
+(Poe.tsx) and is not in the code's SECRET_STATE_KEYS either -- the same
+defect class, but outside issue 1889's minimal diff. Poe stays out of
+the modeled domain until its own issue extends this spec; modeling it
+as fixed here would make the model claim a routing the code does not
+have.
+
 ```
    Results (2026-12-08, TLC 1.7.4): base cfg passes with 312 distinct
    states. Every variant fails exactly its named invariant. Replay: the
@@ -54,4 +61,29 @@ keep the spec under the 300-line limit (cr-dry-run Major, PR #3058).
    covered -- double assertions (thread r4935827470) and validator copy
    (thread r4935827495) change no modeled behavior; the gate and validator
    tests pin them. Counts stay 0 covered for behavior invariants.
+
+   Round 3, PR #3058 (2026-12-16, TLC 1.7.4): base cfg passes with 1248
+   distinct states. NoFieldGate fails KeylessOpenAiConfigured only.
+   OpenAiNoKeylessGate fails KeylessOpenAiPassesGate first; a probe run
+   confirms KeylessOpenAiConfigured is violated there too. New module
+   ProviderModelFetchOrder.tla: base cfg passes with 5 distinct states;
+   Unguarded fails NoStalePublish; action coverage shows 4 publishes and
+   2 guarded drops, so both completion orders run and the drop is not
+   vacuous.
+
+   Ratchet (round 3, PR #3058): 1 covered, 2 added, 2 gap.
+   added -- field-sensitive gate decision (thread r4949198967):
+   OpenAiProfileComplete reads every demanded field; SetupGatePasses
+   models the checkExistKey answer; KeylessFieldGuard and the NoFieldGate
+   cfg sabotage the field-blind gate.
+   added -- request-ordering model (thread r4949198951): the F8 guard is
+   modeled in ProviderModelFetchOrder.tla (two requests, both completion
+   orders, NoStalePublish).
+   covered -- pending-response assertion (thread r4949198976): the
+   failure is the modeled ordering one; the strengthened handler test
+   pins the publish while the newer request is still pending.
+   gap -- locale copy (thread r4949198991): translation text is not a
+   behavior the spec models; the 17 translated templates pin it.
+   gap -- cost in header (thread r4949198935): header bookkeeping, not a
+   failure mode; fixed by adding the Cost line to the spec header.
 ```

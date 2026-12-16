@@ -1810,6 +1810,14 @@ describe("webviewMessageHandler - requestOpenAiModels", () => {
 
 		resolveB(["model-b"])
 		await requestB
+		// B publishes while A is still pending. A regression that buffers B
+		// until A completes still passes the final assertions (PR 3058
+		// thread r4949198976).
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["model-b"],
+		})
 		resolveA(["model-a"])
 		await requestA
 

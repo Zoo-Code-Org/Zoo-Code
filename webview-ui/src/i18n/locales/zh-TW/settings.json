@@ -1046,7 +1046,7 @@
 		"googleCloud": "請提供有效的 Google Cloud 專案 ID 和區域。",
 		"modelId": "請提供有效的模型 ID。",
 		"modelSelector": "請提供有效的模型選擇器。",
-		"openAi": "You must provide a valid {{fields}}.",
+		"openAi": "請為{{fields}}提供有效的值。",
 		"openAiWithKey": "請提供有效的基礎 URL 和模型 ID。某些與 OpenAI 相容的端點不需要 API 金鑰。",
 		"openAiExtraBody": {
 			"invalidJson": "附加請求本文必須包含有效的 JSON。",
