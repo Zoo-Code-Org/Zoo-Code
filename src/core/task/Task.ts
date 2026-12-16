@@ -1598,7 +1598,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		const original = this.apiConversationHistory
 		const length = original.length
+		const generation = this.cancellationGeneration
 		return this.apiHistoryWrites.replace(() => {
+			// An earlier save can delay a prepared replacement beyond this run.
+			if (this.cancellationGeneration !== generation) return false
 			if (persist) return this.saveApiConversationHistory({ messages: newHistory, original, length })
 			this.hydrateApiConversationHistory(newHistory)
 			return undefined

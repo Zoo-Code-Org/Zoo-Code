@@ -1090,6 +1090,27 @@ describe("Task persistence", () => {
 			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("skips a queued API history replacement after its run is cancelled", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			const oldHistory = [{ role: "user" as const, content: "keep", messageId: "keep" }]
+			task.apiConversationHistory = oldHistory
+			const firstWrite = createDeferred<ApiMessage[]>()
+			mockSaveApiMessages.mockReturnValueOnce(firstWrite.promise)
+			const saving = task["saveApiConversationHistory"]()
+			const replacing = task.overwriteApiConversationHistory([{ role: "user", content: "obsolete" }])
+			try {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(mockSaveApiMessages).toHaveBeenCalledOnce()
+				task.requestAbort(false)
+			} finally {
+				firstWrite.resolve(oldHistory)
+			}
+			expect(await saving).toBe(true)
+			expect(await replacing).toBe(false)
+			expect(task.apiConversationHistory).toBe(oldHistory)
+			expect(mockSaveApiMessages).toHaveBeenCalledOnce()
+		})
+
 		it("uses authoritative replacement for explicit API history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

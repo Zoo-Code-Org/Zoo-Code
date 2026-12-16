@@ -15,7 +15,7 @@ import * as i18n from "../../../i18n"
 import { RepoPerTaskCheckpointService } from "../RepoPerTaskCheckpointService"
 import { BLOCKED_ENV_KEYS } from "../ShadowCheckpointService"
 
-const tmpDir = path.join(os.tmpdir(), "CheckpointService")
+let tmpDir: string
 
 // simple-git ≥3.36 blocks env vars it considers code-execution vectors.
 // Strip them for the duration of this test suite so tests pass for developers
@@ -24,14 +24,15 @@ const tmpDir = path.join(os.tmpdir(), "CheckpointService")
 // would be fragile under "threads" pool where workers share the same process.
 const savedEnv: Partial<Record<string, string>> = {}
 
-beforeAll(() => {
+beforeAll(async () => {
+	tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-checkpoint-service-"))
 	for (const key of BLOCKED_ENV_KEYS) {
 		savedEnv[key] = process.env[key]
 		delete process.env[key]
 	}
 })
 
-afterAll(() => {
+afterAll(async () => {
 	for (const key of BLOCKED_ENV_KEYS) {
 		if (savedEnv[key] !== undefined) {
 			process.env[key] = savedEnv[key]
@@ -39,7 +40,8 @@ afterAll(() => {
 			delete process.env[key]
 		}
 	}
-})
+	if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 })
+}, 60_000)
 
 const initWorkspaceRepo = async ({
 	workspaceDir,
@@ -99,10 +101,6 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 		afterEach(async () => {
 			vitest.restoreAllMocks()
 		})
-
-		afterAll(async () => {
-			await fs.rm(tmpDir, { recursive: true, force: true })
-		}, 60_000) // 60 second timeout for Windows cleanup
 
 		describe(`${klass.name}#getDiff`, () => {
 			it("returns the correct diff between commits", async () => {
