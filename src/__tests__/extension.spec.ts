@@ -317,6 +317,50 @@ describe("extension.ts", () => {
 		settingsUpdatedHandler = undefined
 	})
 
+	test(
+		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
+		{ timeout: activationTestTimeout },
+		async () => {
+			// Local context: if this test times out, its late activate() must not reach a later test's context.
+			const context = createMockContext()
+			vi.resetModules()
+			const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
+			const { ClineProvider } = await import("../core/webview/ClineProvider")
+			const { ContextProxy } = await import("../core/config/ContextProxy")
+			const { registerCodeActions } = await import("../activate")
+			const vscode = await import("vscode")
+			const { activate } = await import("../extension")
+
+			await activate(context)
+
+			const trackers = context.subscriptions.filter((entry) => entry instanceof WebviewFocusTracker)
+			expect(trackers).toHaveLength(1)
+			const tracker = trackers[0]
+			const outputChannel = vi.mocked(vscode.window.createOutputChannel).mock.results[0].value
+			expect(ClineProvider).toHaveBeenCalledExactlyOnceWith(
+				context,
+				outputChannel,
+				"sidebar",
+				await ContextProxy.getInstance(context),
+				tracker,
+				null,
+			)
+			expect(registerCodeActions).toHaveBeenCalledExactlyOnceWith(context, tracker)
+
+			const messages = makeEventEmitter<WebviewMessage>()
+			const disposed = makeEventEmitter<void>()
+			const provider = ClineProvider.getVisibleInstance()!
+			tracker.init(provider, { webview: { onDidReceiveMessage: messages.event }, onDidDispose: disposed.event })
+			messages.fire({ type: "webviewDidFocus" })
+			expect(tracker.getLastActiveProvider()).toBe(provider)
+
+			// Dispose the exact instance owned by the extension, rather than a separate test tracker.
+			tracker.dispose()
+			messages.fire({ type: "webviewDidFocus" })
+			expect(tracker.getLastActiveProvider()).toBeUndefined()
+		},
+	)
+
 	it.each(["user", "workspace"] as const)(
 		"ignores legacy debug proxy settings from %s configuration during development activation",
 		{ timeout: activationTestTimeout },
@@ -363,50 +407,6 @@ describe("extension.ts", () => {
 				globalThis.fetch = originalFetch
 				vi.unstubAllEnvs()
 			}
-		},
-	)
-
-	test(
-		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
-		{ timeout: activationTestTimeout },
-		async () => {
-			// Local context: if this test times out, its late activate() must not reach a later test's context.
-			const context = createMockContext()
-			vi.resetModules()
-			const { WebviewFocusTracker } = await import("../core/webview/WebviewFocusTracker")
-			const { ClineProvider } = await import("../core/webview/ClineProvider")
-			const { ContextProxy } = await import("../core/config/ContextProxy")
-			const { registerCodeActions } = await import("../activate")
-			const vscode = await import("vscode")
-			const { activate } = await import("../extension")
-
-			await activate(context)
-
-			const trackers = context.subscriptions.filter((entry) => entry instanceof WebviewFocusTracker)
-			expect(trackers).toHaveLength(1)
-			const tracker = trackers[0]
-			const outputChannel = vi.mocked(vscode.window.createOutputChannel).mock.results[0].value
-			expect(ClineProvider).toHaveBeenCalledExactlyOnceWith(
-				context,
-				outputChannel,
-				"sidebar",
-				await ContextProxy.getInstance(context),
-				tracker,
-				null,
-			)
-			expect(registerCodeActions).toHaveBeenCalledExactlyOnceWith(context, tracker)
-
-			const messages = makeEventEmitter<WebviewMessage>()
-			const disposed = makeEventEmitter<void>()
-			const provider = ClineProvider.getVisibleInstance()!
-			tracker.init(provider, { webview: { onDidReceiveMessage: messages.event }, onDidDispose: disposed.event })
-			messages.fire({ type: "webviewDidFocus" })
-			expect(tracker.getLastActiveProvider()).toBe(provider)
-
-			// Dispose the exact instance owned by the extension, rather than a separate test tracker.
-			tracker.dispose()
-			messages.fire({ type: "webviewDidFocus" })
-			expect(tracker.getLastActiveProvider()).toBeUndefined()
 		},
 	)
 
