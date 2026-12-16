@@ -1,6 +1,7 @@
 // pnpm exec vitest run api/providers/__tests__/native-ollama.spec.ts
 
 import { Anthropic } from "@anthropic-ai/sdk"
+import type { ModelInfo } from "@roo-code/types"
 
 import { NativeOllamaHandler } from "../native-ollama"
 import { ApiHandlerOptions } from "../../../shared/api"
@@ -409,6 +410,112 @@ describe("NativeOllamaHandler", () => {
 					think: "high",
 				}),
 			)
+		})
+
+		it.each([
+			[
+				"streaming",
+				async (currentHandler: NativeOllamaHandler) =>
+					collectStream(currentHandler.createMessage("System", [])),
+			],
+			["non-streaming", async (currentHandler: NativeOllamaHandler) => currentHandler.completePrompt("Prompt")],
+		])("validates the override against fetched model capability for %s requests", async (_path, request) => {
+			mockGetOllamaModels.mockResolvedValue({
+				qwen3: {
+					contextWindow: 4096,
+					maxTokens: 4096,
+					supportsPromptCache: false,
+					supportsReasoningEffort: ["disable", "low", "high"],
+				},
+			})
+			mockChat.mockImplementation(async function* () {
+				yield { message: { content: "ok" } }
+			})
+			handler = new NativeOllamaHandler({
+				ollamaModelId: "qwen3",
+				ollamaBaseUrl: "http://localhost:11434",
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await request(handler)
+
+			expect(mockChat).toHaveBeenCalledWith(expect.objectContaining({ think: "high" }))
+		})
+
+		it.each([
+			[
+				"streaming",
+				async (currentHandler: NativeOllamaHandler) =>
+					collectStream(currentHandler.createMessage("System", [])),
+			],
+			["non-streaming", async (currentHandler: NativeOllamaHandler) => currentHandler.completePrompt("Prompt")],
+		])("maps only a supported disable override to think=false for %s requests", async (_path, request) => {
+			const scenarios: Array<[string, ModelInfo, false | undefined]> = [
+				[
+					"supported",
+					{
+						contextWindow: 4096,
+						maxTokens: 4096,
+						supportsPromptCache: false,
+						supportsReasoningEffort: ["disable", "low", "high"],
+					},
+					false,
+				],
+				["unsupported", { contextWindow: 4096, maxTokens: 4096, supportsPromptCache: false }, undefined],
+				[
+					"required",
+					{
+						contextWindow: 4096,
+						maxTokens: 4096,
+						supportsPromptCache: false,
+						supportsReasoningEffort: ["disable", "low", "high"],
+						requiredReasoningEffort: true,
+					},
+					undefined,
+				],
+			]
+
+			for (const [name, info, expected] of scenarios) {
+				clearAllMocks()
+				mockGetOllamaModels.mockResolvedValue({ qwen3: info })
+				mockChat.mockImplementation(async function* () {
+					yield { message: { content: "ok" } }
+				})
+				handler = new NativeOllamaHandler({
+					ollamaModelId: "qwen3",
+					ollamaBaseUrl: "http://localhost:11434",
+					enableReasoningEffort: false,
+					reasoningEffort: "low",
+					reasoningEffortOverride: "disable",
+				})
+
+				await request(handler)
+
+				const requestBody = mockChat.mock.calls[0][0] as Record<string, unknown>
+				expect(requestBody.think, name).toBe(expected)
+			}
+		})
+
+		it("does not enable thinking when the fetched model does not support the override", async () => {
+			mockGetOllamaModels.mockResolvedValue({
+				qwen3: { contextWindow: 4096, maxTokens: 4096, supportsPromptCache: false },
+			})
+			mockChat.mockImplementation(async function* () {
+				yield { message: { content: "ok" } }
+			})
+			handler = new NativeOllamaHandler({
+				ollamaModelId: "qwen3",
+				ollamaBaseUrl: "http://localhost:11434",
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await collectStream(handler.createMessage("System", []))
+
+			expect(mockChat.mock.calls[0][0]).not.toHaveProperty("think")
 		})
 
 		it("should map reasoningEffort levels to Ollama think values", async () => {

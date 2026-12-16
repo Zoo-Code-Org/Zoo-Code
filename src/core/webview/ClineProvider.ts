@@ -78,6 +78,8 @@ import {
 	isRetiredProvider,
 	modelIdKeys,
 	providerIdentifiers,
+	reasoningEffortSettingValues,
+	type ReasoningEffortSetting,
 } from "@roo-code/types"
 import { RateLimitClock, createRateLimitClock } from "../task/RateLimitClock"
 import { TaskRegistry } from "../task/TaskRegistry"
@@ -169,6 +171,7 @@ import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissin
 import { TaskTitleService } from "../task-title/TaskTitleService"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
+import { getHMRHtml } from "./getHMRHtml"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
 import { REQUESTY_BASE_URL } from "../../shared/utils/requesty"
 import { validateAndFixToolResultIds } from "../task/validateToolResultIds"
@@ -239,6 +242,17 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"awsCustomArnBaseModelId",
 	"awsModelContextWindow",
 ])
+
+const getEffectiveProfileModelIdentity = (settings: ProviderSettings) => {
+	const apiProvider = settings.apiProvider ?? providerIdentifiers.anthropic
+	return { apiProvider, modelId: getModelId({ ...settings, apiProvider }) }
+}
+
+const hasSameEffectiveProfileModel = (left: ProviderSettings, right: ProviderSettings): boolean => {
+	const leftIdentity = getEffectiveProfileModelIdentity(left)
+	const rightIdentity = getEffectiveProfileModelIdentity(right)
+	return leftIdentity.apiProvider === rightIdentity.apiProvider && leftIdentity.modelId === rightIdentity.modelId
+}
 
 type GetStateOptions = {
 	includeTaskHistory?: boolean
@@ -1952,52 +1966,16 @@ export class ClineProvider
 		const imagesUri = getUri(webview, this.contextProxy.extensionUri, ["assets", "images"])
 		const audioUri = getUri(webview, this.contextProxy.extensionUri, ["webview-ui", "audio"])
 
-		const file = "src/index.tsx"
-		const scriptUri = `http://${localServerUrl}/${file}`
-
-		const reactRefresh = /*html*/ `
-			<script nonce="${nonce}" type="module">
-				import RefreshRuntime from "http://127.0.0.1:${localPort}/@react-refresh"
-				RefreshRuntime.injectIntoGlobalHook(window)
-				window.$RefreshReg$ = () => {}
-				window.$RefreshSig$ = () => (type) => type
-				window.__vite_plugin_react_preamble_installed__ = true
-			</script>
-		`
-
-		const csp = [
-			"default-src 'none'",
-			`font-src ${webview.cspSource} data:`,
-			`style-src ${webview.cspSource} 'unsafe-inline' https://* http://${localServerUrl} http://0.0.0.0:${localPort}`,
-			`img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:`,
-			`media-src ${webview.cspSource}`,
-			`script-src 'unsafe-eval' ${webview.cspSource} https://*.posthog.com http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
-			`connect-src ${webview.cspSource} https://* https://*.posthog.com ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
-		]
-
-		return /*html*/ `
-			<!DOCTYPE html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8">
-					<meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
-					<meta http-equiv="Content-Security-Policy" content="${csp.join("; ")}">
-					<link rel="stylesheet" type="text/css" href="${stylesUri}">
-					<link href="${codiconsUri}" rel="stylesheet" />
-					<script nonce="${nonce}">
-						window.IMAGES_BASE_URI = "${imagesUri}"
-						window.AUDIO_BASE_URI = "${audioUri}"
-						window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
-					</script>
-					<title>Zoo Code</title>
-				</head>
-				<body>
-					<div id="root"></div>
-					${reactRefresh}
-					<script type="module" src="${scriptUri}"></script>
-				</body>
-			</html>
-		`
+		return getHMRHtml({
+			localPort,
+			webviewCspSource: webview.cspSource,
+			nonce,
+			stylesUri: `${stylesUri}`,
+			codiconsUri: `${codiconsUri}`,
+			imagesUri: `${imagesUri}`,
+			audioUri: `${audioUri}`,
+			materialIconsUri: `${materialIconsUri}`,
+		})
 	}
 
 	/**
@@ -2310,7 +2288,19 @@ export class ClineProvider
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				async (signal) => {
+					const profileExists = (await this.providerSettingsManager.listConfig()).some(
+						(profile) => profile.name === name,
+					)
+					const stored = profileExists ? await this.providerSettingsManager.getProfile({ name }) : undefined
+					const settingsToPersist = { ...providerSettings }
+
+					if (stored && !hasSameEffectiveProfileModel(stored, providerSettings)) {
+						settingsToPersist.reasoningEffortOverride = undefined
+					}
+
+					return this.persistProviderProfile(name, settingsToPersist, activate, signal)
+				},
 				{ runToCompletion: true },
 			)
 		} catch (error) {
@@ -2346,6 +2336,12 @@ export class ClineProvider
 					}
 
 					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
+
+					// The chat reasoning-effort override was chosen for the previous model.
+					// A model change starts fresh so the new model never inherits an effort
+					// it may not support; the selector shows the new model's default until
+					// the user picks an override again.
+					merged.reasoningEffortOverride = undefined
 
 					for (const [key, value] of Object.entries(patch)) {
 						if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
@@ -2419,6 +2415,71 @@ export class ClineProvider
 					: error instanceof OrganizationAllowListViolationError
 						? error.message
 						: t("common:errors.create_api_config"),
+			)
+		}
+	}
+
+	/**
+	 * Applies a chat reasoning-effort override to the latest stored profile inside the
+	 * mutation queue, mirroring `updateProfileModel` so a stale webview snapshot cannot
+	 * overwrite newer profile settings. A `null` effort clears the override, restoring
+	 * the profile's configured `reasoningEffort` behavior.
+	 *
+	 * The override is stored as a separate key, so the profile's saved reasoning-effort
+	 * setting is never rewritten by the chat quick switch.
+	 */
+	async updateProfileReasoningEffort(
+		name: string,
+		expectedProvider: string,
+		effort: ReasoningEffortSetting | null,
+	): Promise<void> {
+		try {
+			await this.enqueueProviderProfileMutation(
+				async (signal) => {
+					const { name: _name, ...stored } = await this.providerSettingsManager.getProfile({ name })
+
+					// Unset provider (e.g. the seeded default profile) resolves to anthropic, matching getState().
+					const storedProvider = stored.apiProvider ?? providerIdentifiers.anthropic
+
+					if (storedProvider !== expectedProvider) {
+						throw new Error(
+							`Profile "${name}" provider changed from "${expectedProvider}" to "${storedProvider}"`,
+						)
+					}
+
+					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
+
+					if (effort === null) {
+						merged.reasoningEffortOverride = undefined
+					} else {
+						if (!(reasoningEffortSettingValues as readonly string[]).includes(effort)) {
+							throw new Error(`"${effort}" is not a valid reasoning effort`)
+						}
+
+						merged.reasoningEffortOverride = effort
+					}
+
+					const { organizationAllowList } = await this.getState()
+
+					if (!ProfileValidator.isProfileAllowed(merged as ProviderSettings, organizationAllowList)) {
+						throw new OrganizationAllowListViolationError(
+							t("common:errors.violated_organization_allowlist"),
+						)
+					}
+
+					if (signal.aborted) return
+
+					await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+				},
+				{ runToCompletion: true },
+			)
+		} catch (error) {
+			this.log(`Error update reasoning effort: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`)
+
+			vscode.window.showErrorMessage(
+				error instanceof OrganizationAllowListViolationError
+					? error.message
+					: t("common:errors.create_api_config"),
 			)
 		}
 	}

@@ -212,7 +212,13 @@ export { disposeApiHandler } from "./dispose-api-handler"
 
 export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 	const { apiProvider, ...options } = configuration
+	return buildApiHandlerFromOptions(apiProvider, options)
+}
 
+function buildApiHandlerFromOptions(
+	apiProvider: ProviderSettings["apiProvider"],
+	options: Omit<ProviderSettings, "apiProvider">,
+): ApiHandler {
 	if (apiProvider === retiredProviderIdentifiers.roo) {
 		throw new Error(getRouterRemovalMessage())
 	}

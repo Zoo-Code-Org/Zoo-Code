@@ -4,7 +4,7 @@ import { Message, Ollama, Tool as OllamaTool, type Config as OllamaOptions } fro
 import { ModelInfo, ModelRecord, openAiModelInfoSaneDefaults, DEEP_SEEK_DEFAULT_TEMPERATURE } from "@roo-code/types"
 import { ApiStream } from "../transform/stream"
 import { BaseProvider } from "./base-provider"
-import type { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
+import { type ApiHandlerOptions, type GetModelsOptions, withReasoningEffortOverride } from "../../shared/api"
 import { getOllamaModels, isSecureOllamaEndpoint } from "./fetchers/ollama"
 import { MODEL_CATALOG_FETCH_TIMEOUT_MS } from "./fetchers/modelCache"
 import {
@@ -389,16 +389,16 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 	 * - "low" / "medium" / "high" -> the matching effort level
 	 * - "xhigh" / "max" -> "high" (highest level the SDK currently supports)
 	 */
-	private getOllamaThinkParam(): boolean | "high" | "medium" | "low" | undefined {
+	private getOllamaThinkParam(settings: ApiHandlerOptions): boolean | "high" | "medium" | "low" | undefined {
 		// Require an explicit Ollama opt-in before mapping reasoningEffort.
 		// Without this guard, a stale reasoningEffort inherited from another
 		// provider config could still emit a think param when the UI checkbox
 		// is unchecked.
-		if (this.options.enableReasoningEffort !== true) {
+		if (settings.enableReasoningEffort !== true) {
 			return undefined
 		}
 
-		const effort = this.options.reasoningEffort
+		const effort = settings.reasoningEffort
 		if (effort === undefined) {
 			return undefined
 		}
@@ -433,6 +433,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 	 */
 	private buildChatRequestOptions(
 		useR1Format: boolean,
+		modelInfo: ModelInfo,
 	): [OllamaChatOptions, boolean | "high" | "medium" | "low" | undefined] {
 		const chatOptions: OllamaChatOptions = {
 			temperature: this.options.modelTemperature ?? (useR1Format ? DEEP_SEEK_DEFAULT_TEMPERATURE : 0),
@@ -443,7 +444,12 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 			chatOptions.num_ctx = this.options.ollamaNumCtx
 		}
 
-		const thinkParam = this.getOllamaThinkParam()
+		const effectiveSettings = withReasoningEffortOverride(this.options, modelInfo)
+		const hasSupportedDisableOverride =
+			this.options.reasoningEffortOverride === "disable" &&
+			effectiveSettings !== this.options &&
+			effectiveSettings.reasoningEffort === "disable"
+		const thinkParam = hasSupportedDisableOverride ? false : this.getOllamaThinkParam(effectiveSettings)
 		return [chatOptions, thinkParam]
 	}
 
@@ -479,7 +485,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 
 			// Cancel this wait without cancelling discovery for other requests.
 			// Do not start chat after this request is aborted.
-			const { id: modelId } = externalAbortSignal
+			const { id: modelId, info: modelInfo } = externalAbortSignal
 				? await rejectOnAbort(this.fetchModel(externalAbortSignal), externalAbortSignal, "Ollama")
 				: await this.fetchModel(undefined)
 			const useR1Format = modelId.toLowerCase().includes("deepseek-r1")
@@ -503,7 +509,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 			// reasoning models (qwen3, deepseek-r1, etc.) emit thinking via
 			// the dedicated message.thinking field instead of (or in addition
 			// to) think/thought tags embedded in content.
-			const [chatOptions, thinkParam] = this.buildChatRequestOptions(useR1Format)
+			const [chatOptions, thinkParam] = this.buildChatRequestOptions(useR1Format, modelInfo)
 
 			// Create the actual API request promise. The `stream: true` literal
 			// is kept inline so TypeScript selects the streaming overload of
@@ -733,7 +739,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 			const discoverySignal = mergeAbortSignalAndTimeout(requestController.signal, options?.timeoutMs)
 			// mergeAbortSignalAndTimeout yields undefined when neither an external
 			// signal nor a positive timeout applies; no race is needed then.
-			const { id: modelId } = discoverySignal
+			const { id: modelId, info: modelInfo } = discoverySignal
 				? await rejectOnAbort(this.fetchModel(discoverySignal), discoverySignal, "Ollama")
 				: await this.fetchModel(discoverySignal)
 
@@ -742,7 +748,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 			// Reuse the shared request-option builder so single-shot
 			// completions respect the same reasoning configuration as the
 			// streaming path.
-			const [chatOptions, thinkParam] = this.buildChatRequestOptions(useR1Format)
+			const [chatOptions, thinkParam] = this.buildChatRequestOptions(useR1Format, modelInfo)
 
 			const response = await client.chat({
 				model: modelId,

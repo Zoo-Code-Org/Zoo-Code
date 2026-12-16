@@ -14,10 +14,10 @@ import { Anthropic } from "@anthropic-ai/sdk"
 
 import type { GenerateContentResponse } from "@google/genai"
 
-import { type ModelInfo, geminiDefaultModelId, ApiProviderError } from "@roo-code/types"
+import { type ModelInfo, geminiDefaultModelId, ApiProviderError, providerIdentifiers } from "@roo-code/types"
 
 import { t } from "i18next"
-import type { ApiHandlerCreateMessageMetadata } from "../../index"
+import { buildApiHandler, type ApiHandlerCreateMessageMetadata } from "../../index"
 import { GeminiHandler } from "../gemini"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { makeCreateMessageMetadata } from "../../../test-utils/api"
@@ -64,6 +64,22 @@ describe("GeminiHandler", () => {
 		it("should initialize with provided config", () => {
 			expect(handler["options"].geminiApiKey).toBe("test-key")
 			expect(handler["options"].apiModelId).toBe(GEMINI_MODEL_NAME)
+		})
+
+		it("applies a supported override through the handler factory after constructor option copying", () => {
+			const built = buildApiHandler({
+				apiProvider: providerIdentifiers.gemini,
+				apiModelId: "gemini-3-flash-preview",
+				enableReasoningEffort: true,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			expect(built).toBeInstanceOf(GeminiHandler)
+			expect(built.getModel()).toMatchObject({
+				reasoningEffort: "high",
+				reasoning: { thinkingLevel: "high" },
+			})
 		})
 	})
 

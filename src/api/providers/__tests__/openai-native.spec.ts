@@ -19,9 +19,12 @@ import {
 	SERVICE_TIER_KEY,
 	openAiNativeModels,
 	serviceTiers,
+	providerIdentifiers,
+	type ProviderSettings,
 } from "@roo-code/types"
 
 import { OpenAiNativeHandler } from "../openai-native"
+import { buildApiHandler } from "../../index"
 import type { ApiStreamChunk, ApiStreamTextChunk } from "../../../api/transform/stream"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
@@ -328,6 +331,119 @@ describe("OpenAiNativeHandler", () => {
 			})
 
 			expect(astraHandler["getReasoningEffort"](astraHandler.getModel())).toBe("medium")
+		})
+
+		// The chat quick-switch stores its override in `reasoningEffortOverride` and
+		// the request resolver folds it into the effective settings. These tests go
+		// through `buildApiHandler` to cover the shipped request path (one shared
+		// body shapes the SDK stream and the manual SSE fallback alike).
+		describe("chat reasoning effort override", () => {
+			const makeHandlerConfig = (overrides: Partial<ProviderSettings> = {}): ProviderSettings => ({
+				apiProvider: providerIdentifiers.openaiNative,
+				openAiNativeApiKey: "test-key",
+				apiModelId: "gpt-6-astra",
+				...overrides,
+			})
+
+			function getNativeHandlerEffort(overrides: Partial<ProviderSettings> = {}): string | undefined {
+				const built = buildApiHandler(makeHandlerConfig(overrides))
+
+				if (!(built instanceof OpenAiNativeHandler)) {
+					throw new Error("expected buildApiHandler to return an OpenAiNativeHandler")
+				}
+
+				return built["getReasoningEffort"](built.getModel())
+			}
+
+			it("override beats the configured effort", () => {
+				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "low" })).toBe("low")
+			})
+
+			describe.each(["SDK stream", "SSE fallback", "completion"] as const)("%s requests", (requestPath) => {
+				it.each([
+					{ override: "low", enableReasoningEffort: true, expected: "low" },
+					{ override: "low", enableReasoningEffort: false, expected: "low" },
+					{ override: "none", enableReasoningEffort: true, expected: "high" },
+					{ override: "disable", enableReasoningEffort: true, expected: "high" },
+					{ override: undefined, enableReasoningEffort: true, expected: "high" },
+				] as const)(
+					"sends $expected for override $override with reasoning enabled $enableReasoningEffort",
+					async ({ override, enableReasoningEffort, expected }) => {
+						const built = buildApiHandler(
+							makeHandlerConfig({
+								reasoningEffort: "high",
+								reasoningEffortOverride: override,
+								enableReasoningEffort,
+							}),
+						)
+						if (!(built instanceof OpenAiNativeHandler)) {
+							throw new Error("expected buildApiHandler to return an OpenAiNativeHandler")
+						}
+						const expectedBody = { reasoning: { effort: expected, summary: "auto" } }
+
+						if (requestPath === "SSE fallback") {
+							mockResponsesCreate.mockRejectedValue(new Error("SDK not available"))
+							const mockFetch = vitest.fn<typeof fetch>().mockResolvedValue(
+								new Response("data: [DONE]\n\n", {
+									headers: { "Content-Type": "text/event-stream" },
+								}),
+							)
+							global.fetch = mockFetch
+							await collectStream(built.createMessage(systemPrompt, messages))
+
+							const body = mockFetch.mock.calls[0]?.[1]?.body
+							if (typeof body !== "string") throw new Error("expected a JSON request body")
+							expect(JSON.parse(body)).toMatchObject(expectedBody)
+						} else {
+							if (requestPath === "completion") {
+								mockResponsesCreate.mockResolvedValue({ output: [] })
+								await built.completePrompt("Say hi")
+							} else {
+								mockResponsesCreate.mockResolvedValue(asyncStreamFrom([]))
+								await collectStream(built.createMessage(systemPrompt, messages))
+							}
+							expect(mockResponsesCreate).toHaveBeenCalledWith(
+								expectRequestObjectContaining(expectedBody),
+								expect.any(Object),
+							)
+						}
+					},
+				)
+			})
+
+			it("keeps the configured effort when no override is set", () => {
+				expect(getNativeHandlerEffort({ reasoningEffort: "high" })).toBe("high")
+			})
+
+			it("override outside the model capability falls back to the model default effort", () => {
+				// Astra supports low..max; "none" is outside the capability array, so the profile stays active.
+				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "none" })).toBe(
+					"high",
+				)
+			})
+
+			it("override 'disable' uses the required model default", () => {
+				expect(getNativeHandlerEffort({ reasoningEffort: "high", reasoningEffortOverride: "disable" })).toBe(
+					"high",
+				)
+			})
+
+			it("keeps request shapes unchanged for models without reasoning support", () => {
+				// No configured effort and no override: no reasoning is sent, exactly as
+				// before the quick switch existed. The chat control is hidden for such
+				// models, so no override is reachable from the UI.
+				expect(getNativeHandlerEffort({ apiModelId: "gpt-4.1" })).toBeUndefined()
+			})
+
+			it("keeps configured behavior when an override targets a model without reasoning support", () => {
+				expect(
+					getNativeHandlerEffort({
+						apiModelId: "gpt-4.1",
+						reasoningEffort: "high",
+						reasoningEffortOverride: "low",
+					}),
+				).toBe("high")
+			})
 		})
 
 		it.each(serviceTiers)("should include the selected %s service tier", async (serviceTier) => {

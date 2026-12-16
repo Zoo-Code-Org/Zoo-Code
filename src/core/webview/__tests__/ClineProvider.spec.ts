@@ -3281,6 +3281,25 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
+		"%s limits development image access to the active Vite origin",
+		async (build) => {
+			vi.mocked(axios.get).mockResolvedValue({ data: "" })
+			const html = await provider[build](mockWebviewView.webview)
+			const images = html.match(/img-src ([^;]+)/)?.[1]?.split(/\s+/)
+			expect(images).toBeDefined()
+			const entryOrigin = html.match(/src="(http:\/\/127\.0\.0\.1:\d+)\/src\/index\.tsx"/)?.[1]
+			if (build === "getHMRHtmlContent") {
+				expect(entryOrigin).toBeDefined()
+				expect(images).toContain(entryOrigin)
+			} else {
+				expect(entryOrigin).toBeUndefined()
+			}
+			expect(images?.filter((source) => source.startsWith("http:"))).toEqual(entryOrigin ? [entryOrigin] : [])
+			expect(images).not.toContain("*")
+		},
+	)
+
 	// Provider lookups run in the extension host, so configured endpoints must never reach the CSP.
 	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
 		"%s keeps configured provider endpoints out of the CSP",
@@ -5966,15 +5985,19 @@ describe("ClineProvider", () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-		;(provider as any).providerSettingsManager = {
+		Object.assign(provider.providerSettingsManager, {
 			listConfig: vi
 				.fn()
 				.mockResolvedValue([
 					{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 				]),
+			getProfile: vi.fn().mockResolvedValue({
+				name: "test-config",
+				apiProvider: providerIdentifiers.anthropic,
+			}),
 			saveConfig: vi.fn().mockResolvedValue("test-id"),
 			setModeConfig: vi.fn(),
-		} as any
+		})
 
 		// Update API configuration
 		await messageHandler({
@@ -6710,14 +6733,19 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-			;(provider as any).providerSettingsManager = {
+			Object.assign(provider.providerSettingsManager, {
 				setModeConfig: vi.fn().mockRejectedValue(new Error("Failed to update mode config")),
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
+				getProfile: vi.fn().mockResolvedValue({
+					name: "test-config",
+					apiProvider: providerIdentifiers.anthropic,
+				}),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
 						{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 					]),
-			} as any
+			})
 
 			// Mock getState to provide necessary data
 			vi.spyOn(provider, "getState").mockResolvedValue({
@@ -6733,8 +6761,9 @@ describe("ClineProvider", () => {
 			})
 
 			// Verify error was logged and user was notified
+			expect(provider.providerSettingsManager.setModeConfig).toHaveBeenCalledWith("code", "test-id")
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-				expect.stringContaining("Error create new api configuration"),
+				expect.stringContaining("Failed to update mode config"),
 			)
 			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_api_config")
 		})
@@ -6743,15 +6772,19 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-			;(provider as any).providerSettingsManager = {
+			Object.assign(provider.providerSettingsManager, {
 				setModeConfig: vi.fn(),
 				saveConfig: vi.fn().mockResolvedValue(undefined),
+				getProfile: vi.fn().mockResolvedValue({
+					name: "test-config",
+					apiProvider: providerIdentifiers.anthropic,
+				}),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
 						{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 					]),
-			} as any
+			})
 
 			const testApiConfig = {
 				apiProvider: providerIdentifiers.anthropic,
@@ -6785,18 +6818,22 @@ describe("ClineProvider", () => {
 			// Mock buildApiHandler to throw an error
 			const { buildApiHandler } = await import("../../../api")
 
-			;(buildApiHandler as any).mockImplementationOnce(() => {
+			vi.mocked(buildApiHandler).mockImplementationOnce(() => {
 				throw new Error("API handler error")
 			})
-			;(provider as any).providerSettingsManager = {
+			Object.assign(provider.providerSettingsManager, {
 				setModeConfig: vi.fn(),
 				saveConfig: vi.fn().mockResolvedValue(undefined),
+				getProfile: vi.fn().mockResolvedValue({
+					name: "test-config",
+					apiProvider: providerIdentifiers.anthropic,
+				}),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
 						{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 					]),
-			} as any
+			})
 
 			// Setup Task instance with auto-mock from the top of the file
 			const mockCline = new Task(defaultTaskOptions) // Create a new mocked instance

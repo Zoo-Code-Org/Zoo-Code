@@ -35,6 +35,8 @@ export default defineConfig({
 				"**/*.test.tsx",
 				"**/*.spec.ts",
 				"**/*.spec.tsx",
+				// Playwright-owned tests are not application code measured by Vitest.
+				"**/*.browser.ts",
 				"**/*.visual.ts",
 				"**/*.visual.tsx",
 				"**/*.visual.fixture.ts",

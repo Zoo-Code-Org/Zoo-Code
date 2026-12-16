@@ -11,6 +11,7 @@ import {
 	shouldUseReasoningBudget,
 	shouldUseReasoningEffort,
 	getModelMaxOutputTokens,
+	withReasoningEffortOverride,
 } from "../../shared/api"
 
 import {
@@ -77,6 +78,8 @@ export function getModelParams({
 	settings,
 	defaultTemperature,
 }: GetModelParamsOptions<Format>): ModelParams {
+	settings = withReasoningEffortOverride(settings, model)
+
 	const {
 		modelMaxThinkingTokens: customMaxThinkingTokens,
 		modelTemperature: customTemperature,

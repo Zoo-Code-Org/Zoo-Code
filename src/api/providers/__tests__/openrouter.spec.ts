@@ -18,11 +18,13 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
 import { OPENROUTER_DEFAULT_PROVIDER_NAME, openRouterDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
-import type { ModelInfo } from "@roo-code/types"
+import type { ModelInfo, ModelRecord } from "@roo-code/types"
 import { ApiProviderError, extractApiProviderErrorProperties, getErrorMessage } from "@roo-code/types"
 
 import { applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
+import { getModels } from "../fetchers/modelCache"
 
+import { buildApiHandler } from "../../index"
 import { OpenRouterHandler } from "../openrouter"
 import { checkContextWindowExceededError } from "../../../core/context/context-management/context-error-handling"
 import { Package } from "../../../shared/package"
@@ -147,6 +149,63 @@ describe("OpenRouterHandler", () => {
 		// missing options); tests that exercise the specific-provider branch
 		// override this per test.
 		mockGetModelEndpoints.mockResolvedValue({})
+	})
+
+	describe("reasoning effort overrides with a late catalog", () => {
+		const modelId = "test/reasoning-model"
+		const catalog: ModelRecord = {
+			[modelId]: {
+				contextWindow: 128_000,
+				maxTokens: 16_384,
+				supportsPromptCache: false,
+				supportsReasoningEffort: ["low", "high"],
+				reasoningEffort: "low",
+			},
+		}
+
+		it("applies the override to a streaming request after the initially empty catalog loads", async () => {
+			vi.mocked(getModels).mockResolvedValueOnce(catalog)
+			const mockCreate = vitest
+				.fn()
+				.mockResolvedValue(asyncStreamFrom([{ id: "test-id", choices: [{ delta: { content: "ok" } }] }]))
+			const openAiPrototype = OpenAI as unknown as { prototype: { chat?: unknown } }
+			openAiPrototype.prototype.chat = { completions: { create: mockCreate } }
+			const handler = buildApiHandler({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "test-key",
+				openRouterModelId: modelId,
+				enableReasoningEffort: true,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			await collectStream(handler.createMessage("System", []))
+
+			expect(mockCreate.mock.calls[0][0]).toMatchObject({ reasoning: { effort: "high" } })
+		})
+
+		it("applies the override to a non-streaming request after the initially empty catalog loads", async () => {
+			vi.mocked(getModels).mockResolvedValueOnce(catalog)
+			const mockCreate = vitest.fn().mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+			const openAiPrototype = OpenAI as unknown as { prototype: { chat?: unknown } }
+			openAiPrototype.prototype.chat = { completions: { create: mockCreate } }
+			const handler = buildApiHandler({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "test-key",
+				openRouterModelId: modelId,
+				enableReasoningEffort: false,
+				reasoningEffort: "low",
+				reasoningEffortOverride: "high",
+			})
+
+			expect(handler).toBeInstanceOf(OpenRouterHandler)
+			if (!(handler instanceof OpenRouterHandler)) {
+				throw new Error("Expected OpenRouterHandler")
+			}
+			await handler.completePrompt("Prompt")
+
+			expect(mockCreate.mock.calls[0][0]).toMatchObject({ reasoning: { effort: "high" } })
+		})
 	})
 
 	it("initializes with correct options", () => {
