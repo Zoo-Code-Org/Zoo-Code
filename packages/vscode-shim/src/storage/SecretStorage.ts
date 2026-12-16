@@ -1,8 +1,17 @@
 import * as fs from "fs"
 import * as path from "path"
 import { EventEmitter } from "../classes/EventEmitter.js"
-import { ensureDirectoryExists } from "../utils/paths.js"
+import { writePrivateJson } from "./writePrivateJson.js"
 import type { SecretStorage, SecretStorageChangeEvent } from "../types.js"
+
+function isSecretRecord(data: unknown): data is Record<string, string> {
+	return (
+		typeof data === "object" &&
+		data !== null &&
+		!Array.isArray(data) &&
+		Object.values(data).every((value) => typeof value === "string")
+	)
+}
 
 /**
  * File-based implementation of VSCode's SecretStorage interface
@@ -37,6 +46,7 @@ export class FileSecretStorage implements SecretStorage {
 	private secrets: Record<string, string> = {}
 	private _onDidChange = new EventEmitter<SecretStorageChangeEvent>()
 	private filePath: string
+	private loadFailure?: { cause: unknown }
 
 	/**
 	 * Create a new FileSecretStorage
@@ -53,39 +63,26 @@ export class FileSecretStorage implements SecretStorage {
 	 */
 	private loadFromFile(): void {
 		try {
-			if (fs.existsSync(this.filePath)) {
-				const content = fs.readFileSync(this.filePath, "utf-8")
-				this.secrets = JSON.parse(content)
-			}
+			const data: unknown = JSON.parse(fs.readFileSync(this.filePath, "utf-8"))
+			if (!isSecretRecord(data)) throw new Error("Invalid CLI secret storage format")
+			this.secrets = data
 		} catch (error) {
-			console.warn(`Failed to load secrets from ${this.filePath}:`, error)
-			this.secrets = {}
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				this.loadFailure = { cause: error }
+			}
 		}
 	}
 
-	/**
-	 * Save secrets to the JSON file with restrictive permissions
-	 */
-	private saveToFile(): void {
-		try {
-			// Ensure directory exists
-			const dir = path.dirname(this.filePath)
-			ensureDirectoryExists(dir)
-
-			// Write the file
-			fs.writeFileSync(this.filePath, JSON.stringify(this.secrets, null, 2))
-
-			// Set restrictive permissions (owner read/write only) on Unix-like systems
-			if (process.platform !== "win32") {
-				try {
-					fs.chmodSync(this.filePath, 0o600)
-				} catch {
-					// Ignore chmod errors (might not be supported on some filesystems)
-				}
-			}
-		} catch (error) {
-			console.warn(`Failed to save secrets to ${this.filePath}:`, error)
+	private assertLoaded(): void {
+		if (this.loadFailure) {
+			throw new Error("Could not load CLI secret storage", { cause: this.loadFailure.cause })
 		}
+	}
+
+	private save(secrets: Record<string, string>): void {
+		this.assertLoaded()
+		writePrivateJson(this.filePath, secrets)
+		this.secrets = secrets
 	}
 
 	/**
@@ -95,6 +92,7 @@ export class FileSecretStorage implements SecretStorage {
 	 * @returns The secret value or undefined if not found
 	 */
 	async get(key: string): Promise<string | undefined> {
+		this.assertLoaded()
 		return this.secrets[key]
 	}
 
@@ -105,8 +103,7 @@ export class FileSecretStorage implements SecretStorage {
 	 * @param value - The secret value
 	 */
 	async store(key: string, value: string): Promise<void> {
-		this.secrets[key] = value
-		this.saveToFile()
+		this.save({ ...this.secrets, [key]: value })
 		this._onDidChange.fire({ key })
 	}
 
@@ -116,8 +113,9 @@ export class FileSecretStorage implements SecretStorage {
 	 * @param key - The secret key to delete
 	 */
 	async delete(key: string): Promise<void> {
-		delete this.secrets[key]
-		this.saveToFile()
+		const secrets = { ...this.secrets }
+		delete secrets[key]
+		this.save(secrets)
 		this._onDidChange.fire({ key })
 	}
 
@@ -132,7 +130,6 @@ export class FileSecretStorage implements SecretStorage {
 	 * Clear all secrets (useful for testing)
 	 */
 	clearAll(): void {
-		this.secrets = {}
-		this.saveToFile()
+		this.save({})
 	}
 }

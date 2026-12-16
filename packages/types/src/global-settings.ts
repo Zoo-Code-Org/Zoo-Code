@@ -411,6 +411,9 @@ export const SECRET_STATE_KEYS = [
 	"nanoGptApiKey",
 	"basetenApiKey",
 	"mimoApiKey",
+	"vertexJsonCredentials",
+	"poeApiKey",
+	"zooSessionToken",
 ] as const
 
 // Global secrets that are part of GlobalSettings (not ProviderSettings)

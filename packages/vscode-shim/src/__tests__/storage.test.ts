@@ -46,6 +46,20 @@ describe("FileMemento", () => {
 		expect(memento2.get("persisted")).toBe("value")
 	})
 
+	it.skipIf(process.platform === "win32")(
+		"creates private state files and replaces existing broad permissions",
+		async () => {
+			const memento = new FileMemento(mementoPath)
+			await memento.update("persisted", "value")
+			expect(fs.statSync(mementoPath).mode & 0o777).toBe(0o600)
+
+			fs.chmodSync(mementoPath, 0o644)
+			await new FileMemento(mementoPath).update("another", "value")
+			expect(fs.statSync(mementoPath).mode & 0o777).toBe(0o600)
+			expect(new FileMemento(mementoPath).get("persisted")).toBe("value")
+		},
+	)
+
 	it("should delete values when updated with undefined", async () => {
 		const memento = new FileMemento(mementoPath)
 
@@ -130,6 +144,33 @@ describe("FileSecretStorage", () => {
 		const value = await storage2.get("token")
 
 		expect(value).toBe("persistent-value")
+	})
+
+	it("rejects failed writes and keeps the previous value in memory and on disk", async () => {
+		const secretsPath = path.join(tempDir, "secrets.json")
+		const backupPath = path.join(tempDir, "previous-secrets.json")
+		const storage = new FileSecretStorage(tempDir)
+		await storage.store("key", "previous")
+
+		// An existing directory at the destination makes the replacement fail on all platforms.
+		fs.renameSync(secretsPath, backupPath)
+		fs.mkdirSync(secretsPath)
+		await expect(storage.store("key", "replacement")).rejects.toThrow()
+		expect(await storage.get("key")).toBe("previous")
+
+		fs.rmdirSync(secretsPath)
+		fs.renameSync(backupPath, secretsPath)
+		expect(await new FileSecretStorage(tempDir).get("key")).toBe("previous")
+	})
+
+	it("rejects reads and writes when the existing secret file cannot be parsed", async () => {
+		const secretsPath = path.join(tempDir, "secrets.json")
+		fs.writeFileSync(secretsPath, "{")
+		const storage = new FileSecretStorage(tempDir)
+
+		await expect(storage.get("key")).rejects.toThrow()
+		await expect(storage.store("key", "value")).rejects.toThrow()
+		expect(fs.readFileSync(secretsPath, "utf-8")).toBe("{")
 	})
 
 	it("should fire onDidChange event when secret changes", async () => {

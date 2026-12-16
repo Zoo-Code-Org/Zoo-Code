@@ -4,9 +4,7 @@ import { SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS, providerIdentifiers, ProviderSet
  * Returns whether a provider profile is sufficiently configured to leave the
  * welcome/setup gate.
  *
- * `zooCodeIsAuthenticated` is needed for Zoo Gateway: auth lives in global
- * secret storage (`zoo-code-auth`), and `zooSessionToken` is not part of
- * `SECRET_STATE_KEYS`, so session-auth alone would otherwise look unconfigured.
+ * Zoo Gateway can use a profile token or the global Zoo Code login.
  */
 export function checkExistKey(config: ProviderSettings | undefined, zooCodeIsAuthenticated?: boolean) {
 	if (!config) {
@@ -27,16 +25,18 @@ export function checkExistKey(config: ProviderSettings | undefined, zooCodeIsAut
 		return true
 	}
 
-	// Zoo Gateway uses session auth (profile token and/or global Zoo Code login),
-	// not a traditional API key listed in SECRET_STATE_KEYS.
+	// Require Zoo Gateway session auth even if the profile has another provider's key.
 	if (config.apiProvider === providerIdentifiers.zooGateway) {
 		return Boolean(config.zooSessionToken) || Boolean(zooCodeIsAuthenticated)
 	}
 
 	// Check all secret keys from the centralized SECRET_STATE_KEYS array.
-	// Filter out keys that are not part of ProviderSettings (global secrets are stored separately)
+	// Zoo tokens only count for Zoo Gateway. Vertex requires a project even when JSON credentials are supplied.
 	const providerSecretKeys = SECRET_STATE_KEYS.filter(
-		(key) => !(GLOBAL_SECRET_KEYS as readonly string[]).includes(key),
+		(key) =>
+			key !== "zooSessionToken" &&
+			key !== "vertexJsonCredentials" &&
+			!(GLOBAL_SECRET_KEYS as readonly string[]).includes(key),
 	)
 	const hasSecretKey = providerSecretKeys.some((key) => config[key as keyof ProviderSettings] !== undefined)
 
