@@ -154,13 +154,7 @@ For active development, use VSCode's built-in debugging:
 Press `F5` (or go to **Run** → **Start Debugging**) in VSCode. This will open a
 new VSCode window with the Zoo Code extension running.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:bf43697417d0ca3c958de17dcddf0d86fee4cf20fd11d888f00d4461b12068cc -->
-
-- The webview builds on save. When the build finishes, run **Developer: Reload Webviews** in the Extension Development Host to see your changes.
-
-<!-- /coderabbit-ai-generated:v1 -->
+- The webview builds on save. After the build finishes, run **Developer: Reload Webviews** in the Extension Development Host.
 
 - Changes to the core extension will also hot reload automatically.
 
