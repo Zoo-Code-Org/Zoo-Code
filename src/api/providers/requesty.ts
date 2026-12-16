@@ -19,6 +19,7 @@ import { AnthropicProviderReasoningParams, getAnthropicProviderReasoning } from 
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { getModels } from "./fetchers/modelCache"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import { getRequestyModels } from "./fetchers/requesty"
 import { BaseProvider } from "./base-provider"
 import type {
@@ -92,6 +93,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			apiKey: apiKey,
 			defaultHeaders: DEFAULT_HEADERS,
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(this.timeoutMs, this.baseURL),
 		})
 	}
 

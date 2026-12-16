@@ -6,7 +6,16 @@ import { BasetenHandler } from "../baseten"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
 
 // Keep the SDK and handler real. Only the HTTP transport is replaced.
-const mockFetch = vi.fn<typeof fetch>()
+const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn<typeof fetch>() }))
+
+// The deadline transport hands the SDK the bundled undici fetch, so the
+// SDK never reads the global fetch stub. Alias the undici fetch export
+// to the same double; Agent classes stay real (PR 2690 review round).
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>()
+	return { ...actual, fetch: mockFetch }
+})
+
 const recordedStream = readFileSync(new URL("./fixtures/baseten/gpt-oss-120b.sse", import.meta.url), "utf8")
 
 function makeHandler(options: ConstructorParameters<typeof BasetenHandler>[0] = {}) {

@@ -101,7 +101,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			)
 		}
 
-		const deadlineFetchOptions = createRequestDeadlineFetchOptions(this.timeoutMs)
+		const deadlineFetchOptionsFor = (url: string) => createRequestDeadlineFetchOptions(this.timeoutMs, url)
 
 		if (isAzureV1 || (isAzureOpenAi && this.options.openAiUseResponsesApi && !this.options.azureApiVersion)) {
 			// Azure's v1 API supports Responses without a dated api-version parameter.
@@ -113,7 +113,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				apiKey,
 				defaultHeaders: headers,
 				timeout: this.timeoutMs,
-				...deadlineFetchOptions,
+				...deadlineFetchOptionsFor(responsesBaseURL),
 			})
 		} else if (isAzureAiInference) {
 			// Azure AI Inference Service (e.g., for DeepSeek) uses a different path structure
@@ -123,7 +123,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				defaultHeaders: headers,
 				defaultQuery: { "api-version": this.options.azureApiVersion || "2024-05-01-preview" },
 				timeout: this.timeoutMs,
-				...deadlineFetchOptions,
+				...deadlineFetchOptionsFor(baseURL),
 			})
 		} else if (isAzureOpenAi) {
 			// Azure API shape slightly differs from the core API shape:
@@ -135,7 +135,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				apiVersion: this.options.azureApiVersion || azureOpenAiDefaultApiVersion,
 				defaultHeaders: headers,
 				timeout: this.timeoutMs,
-				...deadlineFetchOptions,
+				...deadlineFetchOptionsFor(azureBaseURL),
 			})
 		} else {
 			this.client = new OpenAI({
@@ -143,7 +143,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				apiKey,
 				defaultHeaders: headers,
 				timeout: this.timeoutMs,
-				...deadlineFetchOptions,
+				...deadlineFetchOptionsFor(baseURL),
 			})
 		}
 	}

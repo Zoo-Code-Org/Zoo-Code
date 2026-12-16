@@ -42,6 +42,22 @@ vitest.mock("openai", () => {
 	}
 })
 
+describe("LmStudioHandler deadline wiring", () => {
+	beforeEach(() => {
+		clearAllMocks()
+		vitest.mocked(getApiRequestTimeout).mockReturnValue(123000)
+	})
+
+	it("wires the deadline fetch and dispatcher into the client", () => {
+		new LmStudioHandler({ apiModelId: "test-model" } as never)
+
+		const config = mockOpenAIConstructor.mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined
+		expect(config?.timeout).toBe(123000)
+		expect(config?.fetch).toBeTypeOf("function")
+		expect((config?.fetchOptions as { dispatcher?: unknown })?.dispatcher).toBeDefined()
+	})
+})
+
 describe("LmStudioHandler abort wiring", () => {
 	let options: ApiHandlerOptions
 

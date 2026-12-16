@@ -25,6 +25,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import type { ApiHandlerOptions } from "../../shared/api"
 
 import { calculateApiCostOpenAI } from "../../shared/cost"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
@@ -130,6 +131,10 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 				"User-Agent": userAgent,
 			},
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(
+				this.timeoutMs,
+				this.options.openAiNativeBaseUrl || "https://api.openai.com/v1",
+			),
 		})
 	}
 

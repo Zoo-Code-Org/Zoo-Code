@@ -27,6 +27,34 @@ vitest.mock("../utils/timeout-config", () => ({
 	getApiRequestTimeout: vitest.fn().mockReturnValue(300_000),
 }))
 
+// Deadline transport oracles: no proxy, so the plain dispatcher route runs.
+// PR 2690 human review round 2026-12-16 (threads 4939179041, 4939179024).
+const mockUndiciFetchForDeadline = vitest.hoisted(() => vitest.fn())
+const deadlineAgentOptions: Record<string, unknown>[] = []
+vitest.mock("../../../utils/networkProxy", () => ({
+	isProxyEnabled: vitest.fn().mockReturnValue(false),
+	getProxyConfig: vitest.fn().mockReturnValue({
+		enabled: false,
+		serverUrl: "http://127.0.0.1:8888",
+		tlsInsecure: false,
+		isDebugMode: false,
+	}),
+	getSystemProxyUrl: vitest.fn().mockReturnValue(undefined),
+}))
+vitest.mock("undici", () => ({
+	Agent: vitest.fn().mockImplementation(function (options: Record<string, unknown>) {
+		deadlineAgentOptions.push(options)
+		return { __mockDeadlineAgent: true }
+	}),
+	ProxyAgent: vitest.fn().mockImplementation(function () {
+		return { __mockDeadlineProxyAgent: true }
+	}),
+	EnvHttpProxyAgent: vitest.fn().mockImplementation(function () {
+		return { __mockDeadlineEnvProxyAgent: true }
+	}),
+	fetch: mockUndiciFetchForDeadline,
+}))
+
 const MOCK_TIMEOUT_MS = 300_000
 
 const mockCreate = vitest.fn()
@@ -157,8 +185,18 @@ describe("OpenAiHandler", () => {
 					"User-Agent": `ZooCode/${Package.version}`,
 				},
 				timeout: MOCK_TIMEOUT_MS,
-				fetchOptions: expect.anything(),
+				fetch: mockUndiciFetchForDeadline,
+				fetchOptions: { dispatcher: { __mockDeadlineAgent: true } },
 			})
+		})
+
+		it("wires the deadline dispatcher at the configured budget", () => {
+			deadlineAgentOptions.length = 0
+			new OpenAiHandler(mockOptions)
+
+			expect(deadlineAgentOptions).toStrictEqual([
+				{ headersTimeout: MOCK_TIMEOUT_MS, bodyTimeout: MOCK_TIMEOUT_MS },
+			])
 		})
 
 		it.each([

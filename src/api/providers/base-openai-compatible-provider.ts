@@ -65,7 +65,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			apiKey: this.options.apiKey,
 			defaultHeaders: DEFAULT_HEADERS,
 			timeout: this.timeoutMs,
-			...createRequestDeadlineFetchOptions(this.timeoutMs),
+			...createRequestDeadlineFetchOptions(this.timeoutMs, baseURL),
 		})
 	}
 

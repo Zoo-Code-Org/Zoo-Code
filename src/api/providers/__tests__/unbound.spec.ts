@@ -56,6 +56,8 @@ describe("UnboundHandler", () => {
 				defaultHeaders: expect.objectContaining({
 					"X-Unbound-Metadata": JSON.stringify({ labels: [{ key: "app", value: "zoo-code" }] }),
 				}),
+				fetch: expect.any(Function),
+				fetchOptions: { dispatcher: expect.anything() },
 			}),
 		)
 	})

@@ -14,6 +14,7 @@ import { ApiStream } from "../transform/stream"
 import { BaseProvider } from "./base-provider"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import {
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
@@ -87,6 +88,10 @@ export class QwenCodeHandler extends BaseProvider implements SingleCompletionHan
 					"X-DashScope-AuthType": "qwen-oauth",
 				},
 				timeout: this.timeoutMs,
+				...createRequestDeadlineFetchOptions(
+					this.timeoutMs,
+					"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				),
 			})
 		}
 		return this.client
