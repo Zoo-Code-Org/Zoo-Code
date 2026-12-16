@@ -6,6 +6,8 @@ import { safeWriteJson } from "../../utils/safeWriteJson"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 
+export const INCOMPLETE_INDEX_HASH = "incomplete-index"
+
 /**
  * Manages the cache for code indexing
  */

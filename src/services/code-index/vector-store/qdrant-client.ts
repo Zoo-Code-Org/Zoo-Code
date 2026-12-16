@@ -525,8 +525,7 @@ export class QdrantVectorStore implements IVectorStore {
 	 */
 	async deleteCollection(): Promise<void> {
 		try {
-			// Check if collection exists before attempting deletion to avoid errors
-			if (await this.collectionExists()) {
+			if (await this.getCollectionInfo(true)) {
 				await this.client.deleteCollection(this.collectionName)
 			}
 		} catch (error) {

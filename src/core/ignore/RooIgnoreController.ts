@@ -1,14 +1,16 @@
 import path from "path"
-import { fileExistsAtPath } from "../../utils/fs"
 import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
 import delay from "delay"
 import { getErrorCode } from "../../utils/errorCode"
+import { t } from "../../i18n"
 
 const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
 const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
+const ROOT_WARNING_INTERVAL_MS = 60_000
+const recentRootWarnings = new Map<string, number>()
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -101,18 +103,16 @@ export class RooIgnoreController {
 			const instance = ignore()
 			const ignorePath = path.join(root, ".rooignore")
 			let content: string | undefined
-			if (await fileExistsAtPath(ignorePath)) {
-				for (let attempt = 0; ; attempt++) {
-					if (this.latestLoad.get(root) !== load) return
-					try {
-						content = await fs.readFile(ignorePath, "utf8")
-						break
-					} catch (error) {
-						if (getErrorCode(error) === "ENOENT") break
-						const retryDelay = INITIAL_RETRY_DELAYS_MS[attempt]
-						if (!this.pendingRoots.has(root) || retryDelay === undefined) throw error
-						await delay(retryDelay)
-					}
+			for (let attempt = 0; ; attempt++) {
+				if (this.latestLoad.get(root) !== load) return
+				try {
+					content = await fs.readFile(ignorePath, "utf8")
+					break
+				} catch (error) {
+					if (getErrorCode(error) === "ENOENT") break
+					const retryDelay = INITIAL_RETRY_DELAYS_MS[attempt]
+					if (!this.pendingRoots.has(root) || retryDelay === undefined) throw error
+					await delay(retryDelay)
 				}
 			}
 			// Folder changes and watcher notifications can supersede a read while it is in flight.
@@ -131,17 +131,43 @@ export class RooIgnoreController {
 		} catch (error) {
 			if (this.latestLoad.get(root) === load) {
 				console.error("Unexpected error loading .rooignore:", error)
-				if (this.pendingRoots.has(root)) {
-					const alreadyReported = this.failedRoots.has(root)
-					this.failedRoots.set(root, Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS)
-					if (!alreadyReported) {
-						void vscode.window.showWarningMessage(
-							`Zoo Code could not read .rooignore in "${root}". File access stays blocked until the rules can be loaded.`,
-						)
-					}
-				}
+				const hasKnownRules =
+					root === this.cwd ? this.rooIgnoreContent !== undefined : this.otherRootIgnores.has(root)
+				const alreadyReported = this.failedRoots.has(root)
+				this.failedRoots.set(root, Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS)
+				if (!hasKnownRules) this.pendingRoots.add(root)
+				if (!alreadyReported) this.warnAboutUnreadableRules(root, hasKnownRules)
 			}
 		}
+	}
+
+	private warnAboutUnreadableRules(root: string, hasKnownRules: boolean): void {
+		const now = Date.now()
+		for (const [key, until] of recentRootWarnings) {
+			if (until <= now) recentRootWarnings.delete(key)
+		}
+		const key = this.resolveThroughExistingParent(path.resolve(root))
+		if (recentRootWarnings.has(key)) return
+		recentRootWarnings.set(key, now + ROOT_WARNING_INTERVAL_MS)
+		void vscode.window.showWarningMessage(
+			t(hasKnownRules ? "common:errors.rooignore_stale" : "common:errors.rooignore_unavailable", { root }),
+		)
+	}
+
+	/** A failed initial rule read is different from an empty or missing .rooignore. */
+	hasUnloadedRulesForDirectory(directory: string): boolean {
+		if (this.disposed) return true
+		if (this.pendingRoots.size === 0) return false
+		const target = this.resolveThroughExistingParent(path.resolve(this.cwd, directory))
+		const contains = (parent: string, child: string) => {
+			const relative = path.relative(parent, child)
+			return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+		}
+		for (const root of this.pendingRoots) {
+			const canonicalRoot = this.resolveThroughExistingParent(path.resolve(root))
+			if (contains(canonicalRoot, target) || contains(target, canonicalRoot)) return true
+		}
+		return false
 	}
 
 	private resolveThroughExistingParent(absolutePath: string): string {
@@ -192,14 +218,12 @@ export class RooIgnoreController {
 				}
 				const relative = path.relative(canonical, realPath)
 				if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
-				if (pending) {
-					const retryAfter = this.failedRoots.get(root)
-					if (retryAfter !== undefined && Date.now() >= retryAfter) {
-						this.failedRoots.set(root, Infinity)
-						void this.loadRooIgnore(root)
-					}
-					return false
+				const retryAfter = this.failedRoots.get(root)
+				if (retryAfter !== undefined && Date.now() >= retryAfter) {
+					this.failedRoots.set(root, Infinity)
+					void this.loadRooIgnore(root)
 				}
+				if (pending) return false
 				if (relative && rule && rule.ignores(relative.toPosix())) return false
 			}
 			return true

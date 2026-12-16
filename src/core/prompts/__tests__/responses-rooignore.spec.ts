@@ -4,12 +4,10 @@ import type { Mock } from "vitest"
 
 import { formatResponse } from "../responses"
 import { RooIgnoreController, LOCK_TEXT_SYMBOL } from "../../ignore/RooIgnoreController"
-import { fileExistsAtPath } from "../../../utils/fs"
 import * as fs from "fs/promises"
 import { toPosix } from "./utils"
 
 // Mock dependencies
-vi.mock("../../../utils/fs")
 vi.mock("fs/promises")
 vi.mock("vscode", () => {
 	const mockDisposable = { dispose: vi.fn() }
@@ -29,7 +27,6 @@ vi.mock("vscode", () => {
 
 describe("RooIgnore Response Formatting", () => {
 	const TEST_CWD = "/test/path"
-	let mockFileExists: Mock<typeof fileExistsAtPath>
 	let mockReadFile: Mock<typeof fs.readFile>
 
 	beforeEach(() => {
@@ -37,11 +34,9 @@ describe("RooIgnore Response Formatting", () => {
 		vi.clearAllMocks()
 
 		// Setup fs mocks
-		mockFileExists = fileExistsAtPath as Mock<typeof fileExistsAtPath>
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
 
 		// Default mock implementations
-		mockFileExists.mockResolvedValue(true)
 		mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**\n*.log")
 	})
 
@@ -240,7 +235,7 @@ describe("RooIgnore Response Formatting", () => {
 		 */
 		it("should return undefined when no .rooignore exists", async () => {
 			// Set up no .rooignore
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValueOnce(Object.assign(new Error("No .rooignore"), { code: "ENOENT" }))
 
 			// Create controller without .rooignore
 			const controller = new RooIgnoreController(TEST_CWD)

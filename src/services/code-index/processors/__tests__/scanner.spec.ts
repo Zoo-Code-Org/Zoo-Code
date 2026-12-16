@@ -155,6 +155,34 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
+		it("keeps existing index data when ignore rules cannot be loaded", async () => {
+			const unavailable = vi
+				.spyOn(RooIgnoreController.prototype, "hasUnloadedRulesForDirectory")
+				.mockReturnValueOnce(true)
+			mockCacheManager.getAllHashes.mockReturnValue({ "test/existing.js": "saved-hash" })
+			try {
+				await expect(scanner.scanDirectory("/test")).rejects.toThrow("could not load .rooignore rules")
+				expect(unavailable).toHaveBeenCalledExactlyOnceWith("/test")
+				expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+				expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+				expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
+			} finally {
+				unavailable.mockRestore()
+			}
+		})
+
+		it("does not delete indexed files omitted from a capped listing", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValueOnce([[], true])
+			mockCacheManager.getAllHashes.mockReturnValue({ "test/existing.js": "saved-hash" })
+			await expect(scanner.scanDirectory("/test")).resolves.toEqual({
+				stats: { processed: 0, skipped: 0 },
+				totalBlockCount: 0,
+			})
+			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		})
+
 		it("should skip files larger than MAX_FILE_SIZE_BYTES", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
@@ -172,6 +200,53 @@ describe("DirectoryScanner", () => {
 			dispose.mockRestore()
 			expect(result.stats.skipped).toBe(1)
 			expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
+		})
+
+		it("clears old points once and commits the hash only after all segments are published", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			const filePath = "test/split.js"
+			vi.mocked(listFiles).mockResolvedValueOnce([[filePath], false])
+			mockCacheManager.getHash.mockReturnValue("previous-hash")
+			mockCodeParser.parseFile.mockResolvedValueOnce(
+				[1, 2].map((line) => ({
+					file_path: filePath,
+					content: `line ${line}`,
+					identifier: null,
+					type: "function",
+					start_line: line,
+					end_line: line,
+					fileHash: "file",
+					segmentHash: `segment-${line}`,
+				})),
+			)
+			const splitScanner = new DirectoryScanner(
+				mockEmbedder,
+				mockVectorStore,
+				mockCodeParser,
+				mockCacheManager,
+				mockIgnoreInstance,
+				1,
+			)
+			let finishFirst!: () => void
+			const first = new Promise<void>((resolve) => {
+				finishFirst = resolve
+			})
+			mockVectorStore.upsertPoints.mockReturnValueOnce(first)
+			const scanning = splitScanner.scanDirectory("/test")
+			try {
+				await vi.waitFor(() => expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2))
+				expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledExactlyOnceWith(filePath)
+				expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledBefore(mockVectorStore.upsertPoints)
+				expect(mockCacheManager.updateHash.mock.calls).toEqual([[filePath, "incomplete-index"]])
+			} finally {
+				finishFirst()
+				await scanning
+			}
+			expect(mockCacheManager.updateHash).toHaveBeenCalledTimes(2)
+			expect(mockCacheManager.updateHash).toHaveBeenLastCalledWith(
+				filePath,
+				expect.stringMatching(/^[a-f0-9]{64}$/),
+			)
 		})
 
 		it("should parse changed files and return empty codeBlocks array", async () => {

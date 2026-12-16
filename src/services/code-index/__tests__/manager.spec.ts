@@ -40,6 +40,7 @@ vi.mock("vscode", () => {
 		},
 		window: {
 			activeTextEditor: null,
+			showWarningMessage: vi.fn(),
 		},
 		workspace: {
 			workspaceFolders: [
@@ -82,7 +83,7 @@ vi.mock("../../../utils/path", () => {
 // Mock fs/promises for RooIgnoreController
 vi.mock("fs/promises", () => ({
 	default: {
-		readFile: vi.fn().mockRejectedValue(new Error("File not found")), // Simulate no .gitignore/.rooignore
+		readFile: vi.fn().mockRejectedValue(Object.assign(new Error("File not found"), { code: "ENOENT" })),
 	},
 }))
 
@@ -515,6 +516,64 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(manager["_rooIgnoreController"]).toBe(currentController)
 		})
 
+		it("rebuilds from the new settings when indexing is re-enabled", async () => {
+			const config = manager["_configManager"]!
+			const loaded = {
+				configSnapshot: { enabled: true, configured: true, embedderProvider: providerIdentifiers.openai },
+				currentConfig: config.getConfig(),
+			}
+			vi.mocked(config.loadConfiguration)
+				.mockResolvedValueOnce({ ...loaded, requiresRestart: false })
+				.mockResolvedValueOnce({ ...loaded, requiresRestart: true })
+				.mockResolvedValueOnce({ ...loaded, requiresRestart: false })
+			const initializeCache = vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValue(undefined)
+			const start = vi.spyOn(CodeIndexOrchestrator.prototype, "startIndexing").mockResolvedValue(undefined)
+			try {
+				const context = new ContextProxy(makeExtensionContext())
+				await manager.initialize(context)
+				const original = manager["_orchestrator"]
+				expect(start.mock.contexts).toEqual([original])
+
+				await manager.setWorkspaceEnabled(false)
+				await manager.handleSettingsChange()
+				expect(start.mock.contexts).toEqual([original])
+				await expect(manager.searchIndex("search disabled workspace")).resolves.toEqual([])
+
+				await manager.setWorkspaceEnabled(true)
+				await expect(manager.searchIndex("search before rebuild")).resolves.toEqual([])
+				await manager.initialize(context)
+				const replacement = manager["_orchestrator"]
+				expect(replacement).toBeInstanceOf(CodeIndexOrchestrator)
+				expect(replacement).not.toBe(original)
+				expect(start.mock.contexts).toEqual([original, replacement])
+				expect(mockServiceFactoryInstance.createServices).toHaveBeenCalledTimes(2)
+			} finally {
+				initializeCache.mockRestore()
+				start.mockRestore()
+			}
+		})
+
+		it("does not publish services when recovery invalidates an in-flight rebuild", async () => {
+			let finish!: () => void
+			const paused = new Promise<void>((resolve) => {
+				finish = resolve
+			})
+			const initializeRules = vi.spyOn(RooIgnoreController.prototype, "initialize").mockReturnValueOnce(paused)
+			try {
+				const rebuilding = manager["_recreateServices"]()
+				await vi.waitFor(() => expect(initializeRules).toHaveBeenCalledOnce())
+				await manager.recoverFromError()
+				finish()
+				await expect(rebuilding).resolves.toBe(false)
+				expect(mockServiceFactoryInstance.createServices).not.toHaveBeenCalled()
+				expect(manager["_orchestrator"]).toBeUndefined()
+				expect(manager["_rooIgnoreController"]).toBeUndefined()
+			} finally {
+				finish()
+				initializeRules.mockRestore()
+			}
+		})
+
 		it("starts replacement services once when settings supersede initialization", async () => {
 			const config = manager["_configManager"]!
 			const loaded = {
@@ -659,7 +718,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 		it("stops the watcher before clearing its owner and accepts recovery without an owner", async () => {
 			const orchestrator = manager["_orchestrator"]!
 			const ownersAtStop: Array<CodeIndexOrchestrator | undefined> = []
-			const stop = vi.spyOn(orchestrator, "stopWatcher").mockImplementation(() => {
+			const stop = vi.spyOn(orchestrator, "stopIndexing").mockImplementation(() => {
 				ownersAtStop.push(manager["_orchestrator"])
 			})
 			await manager.recoverFromError()
@@ -672,7 +731,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 		it("clears service references and releases the recovery guard when stopping the watcher throws", async () => {
 			const error = new Error("Watcher disposal failed")
 			const orchestrator = manager["_orchestrator"]!
-			const stop = vi.spyOn(orchestrator, "stopWatcher").mockImplementation(() => {
+			const stop = vi.spyOn(orchestrator, "stopIndexing").mockImplementation(() => {
 				throw error
 			})
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})

@@ -1058,36 +1058,41 @@ describe("QdrantVectorStore", () => {
 
 	describe("deleteCollection", () => {
 		it("should delete collection when it exists", async () => {
-			// Mock collectionExists to return true
-			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(true)
+			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
 			mockQdrantClientInstance.deleteCollection.mockResolvedValue(true as any)
 
 			await vectorStore.deleteCollection()
 
-			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
+			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledTimes(1)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledWith(expectedCollectionName)
 		})
 
 		it("should not attempt to delete collection when it does not exist", async () => {
-			// Mock collectionExists to return false
-			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(false)
+			mockQdrantClientInstance.getCollection.mockRejectedValueOnce({ status: 404 })
 
 			await vectorStore.deleteCollection()
 
-			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
+			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
+			expect(mockQdrantClientInstance.deleteCollection).not.toHaveBeenCalled()
+		})
+
+		it("does not report success when the collection lookup fails", async () => {
+			const failure = new Error("Vector service unavailable")
+			mockQdrantClientInstance.getCollection.mockRejectedValueOnce(failure)
+			await expect(vectorStore.deleteCollection()).rejects.toBe(failure)
 			expect(mockQdrantClientInstance.deleteCollection).not.toHaveBeenCalled()
 		})
 
 		it("should log and re-throw error when deletion fails", async () => {
-			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(true)
+			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
 			const deleteError = new Error("Deletion failed")
 			mockQdrantClientInstance.deleteCollection.mockRejectedValue(deleteError)
 			vitest.spyOn(console, "error").mockImplementation(function () {})
 
 			await expect(vectorStore.deleteCollection()).rejects.toThrow(deleteError)
 
-			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
+			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledTimes(1)
 			expect(console.error).toHaveBeenCalledWith(
 				`[QdrantVectorStore] Failed to delete collection ${expectedCollectionName}:`,

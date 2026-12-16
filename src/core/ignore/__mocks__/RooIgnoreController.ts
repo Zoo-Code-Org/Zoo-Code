@@ -22,6 +22,10 @@ export class RooIgnoreController {
 		return undefined
 	}
 
+	hasUnloadedRulesForDirectory(_directory: string): boolean {
+		return false
+	}
+
 	filterPaths(paths: string[]): string[] {
 		// Default implementation: allow all paths
 		return paths

@@ -7,12 +7,10 @@ import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs/promises"
 import * as fsSync from "fs"
-import { fileExistsAtPath } from "../../../utils/fs"
 
 // Mock dependencies
 vi.mock("fs/promises")
 vi.mock("fs")
-vi.mock("../../../utils/fs")
 
 // Mock vscode
 vi.mock("vscode", () => {
@@ -51,8 +49,8 @@ vi.mock("vscode", () => {
 describe("RooIgnoreController", () => {
 	const TEST_CWD = "/test/path"
 	let controller: RooIgnoreController
-	let mockFileExists: Mock<typeof fileExistsAtPath>
 	let mockReadFile: Mock<typeof fs.readFile>
+	const missingIgnore = Object.assign(new Error("Missing .rooignore"), { code: "ENOENT" })
 	let mockWatcher: any
 
 	beforeEach(() => {
@@ -71,8 +69,8 @@ describe("RooIgnoreController", () => {
 		vscode.workspace.createFileSystemWatcher.mockReturnValue(mockWatcher)
 
 		// Setup fs mocks
-		mockFileExists = fileExistsAtPath as Mock<typeof fileExistsAtPath>
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
+		mockReadFile.mockReset().mockRejectedValue(missingIgnore)
 
 		// Setup fsSync mocks with default behavior (return path as-is, like regular files)
 		const mockRealpathSync = vi.mocked(fsSync.realpathSync)
@@ -97,7 +95,6 @@ describe("RooIgnoreController", () => {
 					? canonical + absolute.slice(alias.length)
 					: absolute
 			})
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("private/")
 			const multiRoot = new RooIgnoreController(TEST_CWD)
 			try {
@@ -114,8 +111,9 @@ describe("RooIgnoreController", () => {
 		})
 
 		it("loads new workspace roots and releases removed roots during a task", async () => {
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			await controller.initialize()
+			mockReadFile.mockClear()
 			const [notify] = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.calls[0]
 			const root = path.resolve("/other/project")
 			const protectedPath = path.join(root, "private", "key.txt")
@@ -123,7 +121,6 @@ describe("RooIgnoreController", () => {
 			const read = new Promise<string>((resolve) => {
 				resolveRead = resolve
 			})
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockReturnValueOnce(read)
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
 				configurable: true,
@@ -150,12 +147,12 @@ describe("RooIgnoreController", () => {
 		})
 
 		it("ignores a read that finishes after its workspace root is removed", async () => {
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			await controller.initialize()
+			mockReadFile.mockClear()
 			const [notify] = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.calls[0]
 			const root = path.resolve("/other/project")
 			let finish!: (content: string) => void
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockReturnValueOnce(
 				new Promise<string>((resolve) => {
 					finish = resolve
@@ -186,8 +183,10 @@ describe("RooIgnoreController", () => {
 				configurable: true,
 				value: [{ uri: { fsPath: root } }],
 			})
-			mockFileExists.mockImplementation(async (file) => file === path.join(root, ".rooignore"))
-			mockReadFile.mockResolvedValue("private/")
+			mockReadFile.mockImplementation(async (file) => {
+				if (String(file) === path.join(root, ".rooignore")) return "private/"
+				throw missingIgnore
+			})
 			const multiRoot = new RooIgnoreController(TEST_CWD)
 			try {
 				await multiRoot.initialize()
@@ -208,8 +207,10 @@ describe("RooIgnoreController", () => {
 				configurable: true,
 				value: [{ uri: { fsPath: root } }],
 			})
-			mockFileExists.mockImplementation(async (file) => file.startsWith(root))
-			mockReadFile.mockResolvedValue("private/")
+			mockReadFile.mockImplementation(async (file) => {
+				if (String(file).startsWith(root)) return "private/"
+				throw missingIgnore
+			})
 			const multiRoot = new RooIgnoreController(TEST_CWD)
 			try {
 				const publicFile = path.join(root, "public.txt")
@@ -235,8 +236,10 @@ describe("RooIgnoreController", () => {
 				configurable: true,
 				value: [{ uri: { fsPath: nested } }],
 			})
-			mockFileExists.mockImplementation(async (file) => path.resolve(file) === path.join(root, ".rooignore"))
-			mockReadFile.mockResolvedValue("nested/private/")
+			mockReadFile.mockImplementation(async (file) => {
+				if (path.resolve(String(file)) === path.join(root, ".rooignore")) return "nested/private/"
+				throw missingIgnore
+			})
 			const multiRoot = new RooIgnoreController(TEST_CWD)
 			try {
 				await multiRoot.initialize()
@@ -254,7 +257,6 @@ describe("RooIgnoreController", () => {
 				value: [{ uri: { fsPath: "/other/project" } }],
 			})
 			const multiRoot = new RooIgnoreController(TEST_CWD)
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockImplementation(async (filePath) =>
 				String(filePath).includes("other") ? "private/" : "secrets/",
 			)
@@ -274,14 +276,12 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should load .rooignore patterns on initialization when file exists", async () => {
 			// Setup mocks to simulate existing .rooignore file
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets.json")
 
 			// Initialize controller
 			await controller.initialize()
 
 			// Verify file was checked and read
-			expect(mockFileExists).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"))
 			expect(mockReadFile).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"), "utf8")
 
 			// Verify content was stored
@@ -299,7 +299,7 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should allow all access when .rooignore doesn't exist", async () => {
 			// Setup mocks to simulate missing .rooignore file
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 
 			// Initialize controller
 			await controller.initialize()
@@ -334,7 +334,6 @@ describe("RooIgnoreController", () => {
 		 * Tests error handling during initialization
 		 */
 		it("holds a root closed while retrying a failed initial ignore read", async () => {
-			mockFileExists.mockResolvedValue(true)
 			let completeRead!: (data: string) => void
 			const retryRead = new Promise<string>((resolve) => {
 				completeRead = resolve
@@ -353,7 +352,6 @@ describe("RooIgnoreController", () => {
 		})
 
 		it("allows access if the ignore file disappears before the retry", async () => {
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile
 				.mockRejectedValueOnce(new Error("Temporarily unavailable"))
 				.mockRejectedValueOnce(Object.assign(new Error("Missing"), { code: "ENOENT" }))
@@ -369,7 +367,6 @@ describe("RooIgnoreController", () => {
 
 		it("recovers after an exhausted retry window when access is attempted again", async () => {
 			vi.useFakeTimers()
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockRejectedValue(new Error("Test file read error"))
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})
 			try {
@@ -391,9 +388,30 @@ describe("RooIgnoreController", () => {
 			}
 		})
 
+		it("warns once across controllers for the same unreadable root", async () => {
+			vi.useFakeTimers()
+			const root = path.resolve("/shared-warning/project")
+			const first = new RooIgnoreController(root)
+			const second = new RooIgnoreController(root)
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			mockReadFile.mockRejectedValue(Object.assign(new Error("Permission denied"), { code: "EACCES" }))
+			try {
+				const initialization = Promise.all([first.initialize(), second.initialize()])
+				await vi.advanceTimersByTimeAsync(900)
+				await initialization
+				expect(first.validateAccess("file.ts")).toBe(false)
+				expect(second.validateAccess("file.ts")).toBe(false)
+				expect(vscode.window.showWarningMessage).toHaveBeenCalledExactlyOnceWith("errors.rooignore_unavailable")
+			} finally {
+				first.dispose()
+				second.dispose()
+				log.mockRestore()
+				vi.useRealTimers()
+			}
+		})
+
 		it("should handle errors when loading .rooignore", async () => {
 			// Setup mocks to simulate error
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockRejectedValue(new Error("Test file read error"))
 
 			// Spy on console.error
@@ -420,7 +438,6 @@ describe("RooIgnoreController", () => {
 
 		beforeEach(async () => {
 			// Setup .rooignore content
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**\n*.log")
 			await controller.initialize()
 		})
@@ -471,7 +488,7 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should allow all access when no .rooignore content", async () => {
 			// Create a new controller with no .rooignore
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			const emptyController = new RooIgnoreController(TEST_CWD)
 			await emptyController.initialize()
 
@@ -506,7 +523,6 @@ describe("RooIgnoreController", () => {
 	describe("validateCommand", () => {
 		beforeEach(async () => {
 			// Setup .rooignore content
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**\n*.log")
 			await controller.initialize()
 		})
@@ -564,7 +580,7 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should allow all commands when no .rooignore exists", async () => {
 			// Create a new controller with no .rooignore
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			const emptyController = new RooIgnoreController(TEST_CWD)
 			await emptyController.initialize()
 
@@ -577,7 +593,6 @@ describe("RooIgnoreController", () => {
 	describe("filterPaths", () => {
 		beforeEach(async () => {
 			// Setup .rooignore content
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**\n*.log")
 			await controller.initialize()
 		})
@@ -643,7 +658,6 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should generate formatted instructions when .rooignore exists", async () => {
 			// Setup .rooignore content
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**")
 			await controller.initialize()
 
@@ -662,7 +676,7 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should return undefined when no .rooignore exists", async () => {
 			// Setup no .rooignore
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			await controller.initialize()
 
 			const instructions = controller.getInstructions()
@@ -704,7 +718,7 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should reload .rooignore when file is created", async () => {
 			// Setup initial state without .rooignore
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 			await controller.initialize()
 
 			// Verify initial state
@@ -712,7 +726,7 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateAccess("node_modules/package.json")).toBe(true)
 
 			// Setup for the test
-			mockFileExists.mockResolvedValue(false) // Initially no file exists
+			mockReadFile.mockRejectedValue(missingIgnore) // Initially no file exists
 
 			// Create and initialize controller with no .rooignore
 			controller = new RooIgnoreController(TEST_CWD)
@@ -722,7 +736,6 @@ describe("RooIgnoreController", () => {
 			expect(controller.rooIgnoreContent).toBeUndefined()
 
 			// Now simulate file creation
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules")
 
 			// Force reload of .rooignore content manually
@@ -740,7 +753,6 @@ describe("RooIgnoreController", () => {
 		 */
 		it("should reload .rooignore when file is changed", async () => {
 			// Setup initial state with .rooignore
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules")
 			await controller.initialize()
 
@@ -766,9 +778,33 @@ describe("RooIgnoreController", () => {
 		/**
 		 * Tests behavior when .rooignore is deleted
 		 */
+		it("keeps the last known rules when a reload fails and ignores an older read that finishes last", async () => {
+			mockReadFile.mockResolvedValueOnce("original/")
+			await controller.initialize()
+			const [changed] = mockWatcher.onDidChange.mock.calls[0]
+			mockReadFile.mockRejectedValueOnce(Object.assign(new Error("Access denied"), { code: "EACCES" }))
+			await changed()
+			expect(controller.validateAccess("original/item.txt")).toBe(false)
+			expect(controller.validateAccess("public/item.txt")).toBe(true)
+
+			let finishOlder!: (text: string) => void
+			mockReadFile.mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishOlder = resolve
+				}),
+			)
+			await changed()
+			mockReadFile.mockResolvedValueOnce("newest/")
+			await changed()
+			await vi.waitFor(() => expect(controller.validateAccess("newest/item.txt")).toBe(false))
+			finishOlder("older/")
+			await Promise.resolve()
+			expect(controller.validateAccess("newest/item.txt")).toBe(false)
+			expect(controller.validateAccess("older/item.txt")).toBe(true)
+		})
+
 		it("should reset when .rooignore is deleted", async () => {
 			// Setup initial state with .rooignore
-			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValue("node_modules")
 			await controller.initialize()
 
@@ -776,7 +812,7 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
 
 			// Simulate file deletion
-			mockFileExists.mockResolvedValue(false)
+			mockReadFile.mockRejectedValue(missingIgnore)
 
 			// Find and trigger the onDelete handler
 			const onDeleteHandler = mockWatcher.onDidDelete.mock.calls[0][0]

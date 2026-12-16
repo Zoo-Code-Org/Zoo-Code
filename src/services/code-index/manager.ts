@@ -32,6 +32,8 @@ export class CodeIndexManager {
 	private _isRecoveringFromError = false
 	private _disposed = false
 	private _serviceGeneration = 0
+	private _requestedConfigRevision = 0
+	private _installedConfigRevision = 0
 
 	private readonly workspacePath: string
 	private readonly _folderUri: vscode.Uri
@@ -141,11 +143,12 @@ export class CodeIndexManager {
 		const configManager = this._configManager
 		const { requiresRestart } = await configManager.loadConfiguration()
 		if (this._disposed || this._configManager !== configManager) return { requiresRestart }
+		if (requiresRestart) this._requestedConfigRevision++
 
 		// 2. Check if feature is enabled
 		if (!this.isFeatureEnabled) {
 			if (this._orchestrator) {
-				this._orchestrator.stopWatcher()
+				this._orchestrator.stopIndexing()
 			}
 			if (this._sembleProvider) {
 				this._sembleProvider.stopIndexing()
@@ -166,7 +169,10 @@ export class CodeIndexManager {
 			return { requiresRestart }
 		}
 
-		if ((!this._serviceFactory && !this._sembleProvider) || requiresRestart) {
+		if (
+			(!this._serviceFactory && !this._sembleProvider) ||
+			this._requestedConfigRevision !== this._installedConfigRevision
+		) {
 			await this.recreateAndStartServices(configManager)
 		}
 
@@ -191,16 +197,19 @@ export class CodeIndexManager {
 		)
 			return
 
+		const requestedRevision = this._requestedConfigRevision
 		const recreation = this._recreateServices()
 		const generation = this._serviceGeneration
 		if (
 			!(await recreation) ||
 			generation !== this._serviceGeneration ||
+			requestedRevision !== this._requestedConfigRevision ||
 			!this.isFeatureEnabled ||
 			!this.isWorkspaceEnabled
 		)
 			return
 
+		this._installedConfigRevision = requestedRevision
 		if (this._sembleProvider) {
 			await this._sembleProvider.startIndexing()
 		} else {
@@ -223,6 +232,11 @@ export class CodeIndexManager {
 	 */
 	public async startIndexing(): Promise<void> {
 		if (!this.isFeatureEnabled || !this.isWorkspaceEnabled) {
+			return
+		}
+
+		if (this._configManager && this._requestedConfigRevision !== this._installedConfigRevision) {
+			await this.recreateAndStartServices(this._configManager)
 			return
 		}
 
@@ -267,7 +281,7 @@ export class CodeIndexManager {
 			return
 		}
 		if (this._orchestrator) {
-			this._orchestrator.stopWatcher()
+			this._orchestrator.stopIndexing()
 		}
 	}
 
@@ -294,8 +308,9 @@ export class CodeIndexManager {
 		this._isRecoveringFromError = true
 		this._serviceGeneration++
 		try {
-			// Dispose the watcher before recovery clears its owner.
-			this._orchestrator?.stopWatcher()
+			// Stop both the scan and watcher before discarding their owner.
+			this._orchestrator?.stopIndexing()
+			this._sembleProvider?.dispose()
 			// Clear error state
 			this._stateManager.setSystemState("Standby", "")
 		} catch (error) {
@@ -367,7 +382,11 @@ export class CodeIndexManager {
 	}
 
 	public async searchIndex(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
-		if (!this.isFeatureEnabled) {
+		if (
+			!this.isFeatureEnabled ||
+			!this.isWorkspaceEnabled ||
+			this._requestedConfigRevision !== this._installedConfigRevision
+		) {
 			return []
 		}
 		if (this._sembleProvider) {
@@ -494,6 +513,7 @@ export class CodeIndexManager {
 		if (!this._disposed && configManager) {
 			const { requiresRestart } = await configManager.loadConfiguration()
 			if (this._disposed || this._configManager !== configManager) return
+			if (requiresRestart) this._requestedConfigRevision++
 
 			const isFeatureEnabled = this.isFeatureEnabled
 			const isFeatureConfigured = this.isFeatureConfigured
@@ -505,7 +525,11 @@ export class CodeIndexManager {
 				return
 			}
 
-			if (requiresRestart && isFeatureConfigured && this.isWorkspaceEnabled) {
+			if (
+				this._requestedConfigRevision !== this._installedConfigRevision &&
+				isFeatureConfigured &&
+				this.isWorkspaceEnabled
+			) {
 				try {
 					await this.recreateAndStartServices(configManager)
 				} catch (error) {

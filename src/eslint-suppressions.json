@@ -1091,7 +1091,7 @@
 	},
 	"services/code-index/orchestrator.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"services/code-index/processors/__tests__/file-watcher.spec.ts": {
@@ -1116,7 +1116,7 @@
 	},
 	"services/code-index/processors/scanner.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"services/code-index/semble/__tests__/provider.spec.ts": {
@@ -1161,7 +1161,7 @@
 	},
 	"services/code-index/vector-store/qdrant-client.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 5
+			"count": 4
 		}
 	},
 	"services/glob/__tests__/gitignore-integration.spec.ts": {
