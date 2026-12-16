@@ -44,6 +44,9 @@ vi.mock("../fetchers/modelCache", () => ({
 			[litellmDefaultModelId]: litellmDefaultModelInfo,
 			// The issue's repro: Claude Sonnet 5 behind a LiteLLM proxy backed by AWS Bedrock.
 			"claude-sonnet-5": { ...litellmDefaultModelInfo, maxTokens: 8192 },
+			// The fetcher marks this route requiresResponsesApi; the handler never
+			// consults it for the wire shape (it only flips max_completion_tokens).
+			"openai/responses/gpt-6-astra": { ...litellmDefaultModelInfo, requiresResponsesApi: true },
 		})
 	}),
 	refreshModels: vi.fn(async (options, handler) => {

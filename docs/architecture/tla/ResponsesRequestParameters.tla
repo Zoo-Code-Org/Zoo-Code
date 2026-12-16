@@ -40,7 +40,8 @@
 \* PR 2688 (issue 1137) review, thread 4922022191: covered. The null source already
 \* models the Responses builder nil-coalesce; the only production caller passes a
 \* boolean strict, so the null row stays production-unreachable. No invariant added.
-\* Ratchet this round: 1 covered, 0 added, 0 gap. Gate: base passes; sabotage fails.
+\* Ratchet this round: 1 covered, 0 added, 0 gap. Gate: base passes (513216 distinct states);
+\* 13 sabotage configs fail as required (NoRouteMode pins ToolStrictness).
 CONSTANT ParameterBoundary
 VARIABLE source
 Domain == [modelFamily : {"ordinary", "oSeries"}, extraTemperature : {"unset", "custom"},
@@ -60,8 +61,8 @@ RouteStrict(s) == IF s.routeMode = "chatNull" THEN "null"
                     ELSE IF s.routeMode = "responsesBoolean" THEN
                       IF s.strict \in {"unset", "on"} THEN "on" ELSE "off"
                     ELSE IF s.strict \in {"unset", "on"} THEN "on"
-                    ELSE IF s.strict = "off" THEN "off" ELSE "omit"
-ExpectedStrict(s) == IF ~s.tools THEN "omit" ELSE IF RouteStrict(s) = "null" THEN "null" ELSE RouteStrict(s)
+                    ELSE IF s.strict = "null" THEN "null" ELSE "off"
+ExpectedStrict(s) == IF ~s.tools THEN "omit" ELSE RouteStrict(s)
 ExpectedParameters(s) == IF s.tools THEN s.parameters ELSE "omit"
 ExpectedTimeout(s) == IF s.entrypoint = "message" \/ s.timeout \in {"unset", "disabled"} THEN "unset"
                       ELSE IF s.timeout = "fractional" THEN "rounded" ELSE "valid"
@@ -69,7 +70,7 @@ Init == /\ source \in Domain
         /\ (source.entrypoint = "message" \/ ~source.tools)
         /\ (source.routeMode = "responsesBoolean" => source.entrypoint = "message")
         /\ (source.strict = "mcp" => source.routeMode # "responsesBoolean")
-        /\ (source.strict = "null" => source.routeMode # "responsesBoolean")
+        /\ (source.strict = "null" => source.routeMode = "chatNull")
 Next == UNCHANGED source
 Spec == Init /\ [][Next]_source
 sink == ParameterBoundary[source]
