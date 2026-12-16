@@ -18,8 +18,10 @@ export async function autoImportSettings(
 	{ providerSettingsManager, contextProxy, customModesManager }: ImportOptions,
 ): Promise<void> {
 	try {
-		// Get the auto-import settings path from VSCode settings
-		const settingsPath = vscode.workspace.getConfiguration(Package.name).get<string>("autoImportSettingsPath")
+		// A workspace must not choose a file that can change global settings and provider profiles.
+		const settingsPath = vscode.workspace
+			.getConfiguration(Package.name)
+			.inspect<string>("autoImportSettingsPath")?.globalValue
 
 		if (!settingsPath || settingsPath.trim() === "") {
 			outputChannel.appendLine("[AutoImport] No auto-import settings path specified, skipping auto-import")
@@ -41,6 +43,7 @@ export async function autoImportSettings(
 			providerSettingsManager,
 			contextProxy,
 			customModesManager,
+			automatic: true,
 		})
 
 		if (result.success) {

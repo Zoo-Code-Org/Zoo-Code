@@ -2,6 +2,7 @@
 
 import axios from "axios"
 
+import { resolveZooGatewaySessionToken } from "../../../../services/zoo-code-auth"
 import { getZooGatewayModels, parseZooGatewayModel } from "../zoo-gateway"
 
 vitest.mock("axios")
@@ -77,10 +78,23 @@ describe("Zoo Gateway Fetchers", () => {
 				expect.objectContaining({
 					headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
 					timeout: expect.any(Number),
+					sensitiveHeaders: ["Authorization"],
 				}),
 			)
 			expect(Object.keys(models)).toHaveLength(1)
 			expect(models["anthropic/claude-sonnet-4"]).toBeDefined()
+		})
+
+		it("sends the cached token only to the sign-in origin", async () => {
+			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
+			mockedAxios.get.mockResolvedValueOnce(mockResponse)
+
+			await getZooGatewayModels({ zooGatewayBaseUrl: "https://other.example/api/gateway/v1" })
+
+			expect(mockedAxios.get).toHaveBeenCalledExactlyOnceWith(
+				`${baseUrl}/models`,
+				expect.objectContaining({ headers: { Authorization: `Bearer ${token}` } }),
+			)
 		})
 
 		it("skips the request and returns {} when no token is available", async () => {

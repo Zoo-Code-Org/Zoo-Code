@@ -190,15 +190,15 @@ describe("ZooGatewayHandler", () => {
 			)
 		})
 
-		it("initializes OpenAI with Zoo enrichment headers and session token", () => {
+		it("initializes OpenAI with Zoo enrichment headers and session token on the sign-in origin", () => {
 			const handler = new ZooGatewayHandler({
 				...mockOptions,
-				zooGatewayBaseUrl: "https://staging.zoocode.dev/api/gateway/v1",
+				zooGatewayBaseUrl: "https://www.zoocode.dev/custom/gateway/v1",
 			})
 
 			expect(handler).toBeInstanceOf(ZooGatewayHandler)
 			expect(OpenAI).toHaveBeenCalledWith({
-				baseURL: "https://staging.zoocode.dev/api/gateway/v1",
+				baseURL: "https://www.zoocode.dev/custom/gateway/v1",
 				apiKey: mockOptions.zooSessionToken,
 				defaultHeaders: expect.objectContaining({
 					"HTTP-Referer": "https://github.com/Zoo-Code-Org/Zoo-Code",
@@ -208,6 +208,19 @@ describe("ZooGatewayHandler", () => {
 				}),
 				timeout: MOCK_TIMEOUT_MS,
 			})
+		})
+
+		it("does not route a cached Zoo session to a profile's different origin", () => {
+			mockGetCachedZooCodeToken.mockReturnValue("zoo_ext_cached_token")
+
+			new ZooGatewayHandler({ ...mockOptions, zooGatewayBaseUrl: "https://other.example/api/gateway/v1" })
+
+			expect(OpenAI).toHaveBeenCalledWith(
+				expect.objectContaining({
+					baseURL: "https://www.zoocode.dev/api/gateway/v1",
+					apiKey: "zoo_ext_cached_token",
+				}),
+			)
 		})
 
 		it("defaults the gateway base URL from getZooCodeBaseUrl", () => {
