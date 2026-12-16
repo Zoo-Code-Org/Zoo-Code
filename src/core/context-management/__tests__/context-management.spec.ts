@@ -2287,4 +2287,187 @@ describe("Context Management", () => {
 			summarizeSpy.mockRestore()
 		})
 	})
+
+	describe("inputTokenLimit in manageContext", () => {
+		const baseMessages: ApiMessage[] = [
+			{ role: "user", content: "First message" },
+			{ role: "assistant", content: "Second message" },
+			{ role: "user", content: "Third message" },
+			{ role: "assistant", content: "Fourth message" },
+			{ role: "user", content: "" },
+		]
+
+		it.each([true, false])(
+			"leaves messages unchanged at or below inputTokenLimit with autoCondenseContext=%s",
+			async (autoCondenseContext) => {
+				const summarizeSpy = vi.spyOn(condenseModule, "summarizeConversation")
+
+				const result = await manageContext({
+					messages: baseMessages,
+					totalTokens: 524_288,
+					contextWindow: 1_048_576,
+					inputTokenLimit: 524_288,
+					maxTokens: 209_716,
+					apiHandler: mockApiHandler,
+					autoCondenseContext,
+					autoCondenseContextPercent: 90,
+					systemPrompt: "System prompt",
+					taskId,
+					profileThresholds: {},
+					currentProfileId: "default",
+				})
+
+				expect(summarizeSpy).not.toHaveBeenCalled()
+				expect(result).toEqual({
+					messages: baseMessages,
+					summary: "",
+					cost: 0,
+					prevContextTokens: 524_288,
+				})
+				expect(result.truncationId).toBeUndefined()
+
+				summarizeSpy.mockRestore()
+			},
+		)
+
+		it("truncates when above inputTokenLimit with autoCondenseContext disabled", async () => {
+			const summarizeSpy = vi.spyOn(condenseModule, "summarizeConversation")
+
+			const result = await manageContext({
+				messages: baseMessages,
+				totalTokens: 524_289,
+				contextWindow: 1_048_576,
+				inputTokenLimit: 524_288,
+				maxTokens: 209_716,
+				apiHandler: mockApiHandler,
+				autoCondenseContext: false,
+				autoCondenseContextPercent: 90,
+				systemPrompt: "System prompt",
+				taskId,
+				profileThresholds: {},
+				currentProfileId: "default",
+			})
+
+			expect(summarizeSpy).not.toHaveBeenCalled()
+			expect(result.truncationId).toBeDefined()
+			expect(result.messagesRemoved).toBe(2)
+			expect(result.messages.length).toBe(6)
+			expect(result.summary).toBe("")
+			expect(result.cost).toBe(0)
+			expect(result.prevContextTokens).toBe(524_289)
+
+			summarizeSpy.mockRestore()
+		})
+
+		it("summarizes when above inputTokenLimit with autoCondenseContext enabled", async () => {
+			const mockSummarizeResponse: condenseModule.SummarizeResponse = {
+				messages: [
+					{ role: "user", content: "First message" },
+					{ role: "user", content: "Condensed summary", isSummary: true },
+					{ role: "user", content: "" },
+				],
+				summary: "Condensed summary",
+				cost: 0.05,
+				newContextTokens: 120,
+			}
+			const summarizeSpy = vi
+				.spyOn(condenseModule, "summarizeConversation")
+				.mockResolvedValue(mockSummarizeResponse)
+
+			const result = await manageContext({
+				messages: baseMessages,
+				totalTokens: 524_289,
+				contextWindow: 1_048_576,
+				inputTokenLimit: 524_288,
+				maxTokens: 209_716,
+				apiHandler: mockApiHandler,
+				autoCondenseContext: true,
+				autoCondenseContextPercent: 90,
+				systemPrompt: "System prompt",
+				taskId,
+				profileThresholds: {},
+				currentProfileId: "default",
+			})
+
+			expect(summarizeSpy).toHaveBeenCalledTimes(1)
+			expect(result).toMatchObject({
+				messages: mockSummarizeResponse.messages,
+				summary: "Condensed summary",
+				cost: 0.05,
+				prevContextTokens: 524_289,
+			})
+			expect(result.truncationId).toBeUndefined()
+
+			summarizeSpy.mockRestore()
+		})
+
+		it("falls back to truncation when above inputTokenLimit and summarization fails", async () => {
+			const mockSummarizeResponse: condenseModule.SummarizeResponse = {
+				messages: baseMessages,
+				summary: "",
+				cost: 0.01,
+				error: "Summarization failed",
+			}
+			const summarizeSpy = vi
+				.spyOn(condenseModule, "summarizeConversation")
+				.mockResolvedValue(mockSummarizeResponse)
+
+			const result = await manageContext({
+				messages: baseMessages,
+				totalTokens: 524_289,
+				contextWindow: 1_048_576,
+				inputTokenLimit: 524_288,
+				maxTokens: 209_716,
+				apiHandler: mockApiHandler,
+				autoCondenseContext: true,
+				autoCondenseContextPercent: 90,
+				systemPrompt: "System prompt",
+				taskId,
+				profileThresholds: {},
+				currentProfileId: "default",
+			})
+
+			expect(summarizeSpy).toHaveBeenCalledTimes(1)
+			expect(result.truncationId).toBeDefined()
+			expect(result.messagesRemoved).toBe(2)
+			expect(result.messages.length).toBe(6)
+			expect(result.summary).toBe("")
+			expect(result.error).toBe("Summarization failed")
+			expect(result.prevContextTokens).toBe(524_289)
+
+			summarizeSpy.mockRestore()
+		})
+
+		it.each([true, false])(
+			"leaves messages unchanged above 524_288 when inputTokenLimit is unset with autoCondenseContext=%s",
+			async (autoCondenseContext) => {
+				const summarizeSpy = vi.spyOn(condenseModule, "summarizeConversation")
+
+				const result = await manageContext({
+					messages: baseMessages,
+					totalTokens: 600_000,
+					contextWindow: 1_048_576,
+					maxTokens: 209_716,
+					apiHandler: mockApiHandler,
+					autoCondenseContext,
+					autoCondenseContextPercent: 90,
+					systemPrompt: "System prompt",
+					taskId,
+					profileThresholds: {},
+					currentProfileId: "default",
+				})
+
+				expect(summarizeSpy).not.toHaveBeenCalled()
+				expect(result).toEqual({
+					messages: baseMessages,
+					summary: "",
+					cost: 0,
+					prevContextTokens: 600_000,
+				})
+				expect(result.truncationId).toBeUndefined()
+
+				summarizeSpy.mockRestore()
+			},
+		)
+	})
 })
