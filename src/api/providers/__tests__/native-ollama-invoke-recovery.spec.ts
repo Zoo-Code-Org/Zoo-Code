@@ -4,6 +4,7 @@ import { NativeOllamaHandler } from "../native-ollama"
 import { ApiHandlerOptions } from "../../../shared/api"
 
 import { makeCreateMessageMetadata } from "../../../test-utils/api"
+import { NativeToolCallParser } from "../../../core/assistant-message/NativeToolCallParser"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { collectStream } from "../../../test-utils/stream"
 
@@ -115,6 +116,20 @@ const textOf = (parts: Array<{ type: string }>) =>
 		.filter((part): part is { type: "text"; text: string } => part.type === "text")
 		.map((part) => part.text)
 		.join("")
+
+const runWithSystem = async (systemPrompt: string, ...chunks: Array<Record<string, unknown>>) => {
+	const handler = makeHandler()
+	mockChat.mockImplementation(async function* () {
+		for (const chunk of chunks) {
+			yield chunk
+		}
+	})
+	const stream = handler.createMessage(systemPrompt, [{ role: "user" as const, content: "Hi" }], {
+		...makeCreateMessageMetadata(),
+		tools: [weatherTool, writeFileTool, readFileTool],
+	})
+	return collectStream(stream)
+}
 
 const reasoningOf = (parts: Array<{ type: string }>) =>
 	parts
@@ -443,6 +458,133 @@ describe("NativeOllamaHandler pseudo tool-call recovery", () => {
 		expect(textOf(parts)).toBe(
 			'<function_calls><invoke name="get_weather"><parameter name="location">Berlin</parameter>',
 		)
+	})
+
+	it.each([
+		[
+			"a leading newline before the think tag",
+			`\n<think>draft ${wrappedWeatherCall("Berlin")}</think>Done`,
+			`draft ${wrappedWeatherCall("Berlin")}`,
+			"\nDone",
+		],
+		[
+			"a second think block",
+			`<think>first</think>mid<think>draft ${wrappedWeatherCall("Berlin")}</think>Done`,
+			`firstdraft ${wrappedWeatherCall("Berlin")}`,
+			"midDone",
+		],
+	])("keeps drafted markup in reasoning behind %s", async (_label, content, reasoning, text) => {
+		// The matcher must classify think regions at any stream offset:
+		// a drafted call after a leading newline or in a second block
+		// reaches the scanner as reasoning, never as text to recover.
+		const parts = await run({ message: { content } })
+		expect(callsOf(parts)).toStrictEqual([])
+		expect(reasoningOf(parts)).toBe(reasoning)
+		expect(textOf(parts)).toBe(text)
+	})
+
+	it("keeps invoke markup verbatim on a condense-shaped request", async () => {
+		// Condense keeps only text chunks: recovery must stay off so the
+		// markup survives into the summary instead of vanishing.
+		const markup = wrappedWeatherCall("Berlin")
+		const parts = await runWithSystem(
+			"CRITICAL: This is a summarization-only request. DO NOT call any tools or functions.",
+			{ message: { content: markup } },
+		)
+		expect(callsOf(parts)).toStrictEqual([])
+		expect(textOf(parts)).toBe(markup)
+	})
+
+	it("flushes held text before a mid-stream error propagates", async () => {
+		// A throw skips the normal finish flush: the held partial block
+		// must reach the consumer as text before the error surfaces.
+		const handler = makeHandler()
+		mockChat.mockImplementation(async function* () {
+			yield { message: { content: 'Hi <invoke name="get_weather"' } }
+			throw new Error("socket reset")
+		})
+		const parts: Array<{ type: string }> = []
+		await expect(async () => {
+			for await (const part of handler.createMessage("System", [{ role: "user" as const, content: "Hi" }], {
+				...makeCreateMessageMetadata(),
+				tools: [weatherTool],
+			})) {
+				parts.push(part)
+			}
+		}).rejects.toThrow("Ollama stream processing error")
+		expect(textOf(parts)).toBe(`Hi <invoke name="get_weather"`)
+	})
+
+	it("feeds a recovered call through NativeToolCallParser as a typed ToolUse", async () => {
+		// The handler output is the same tool_call_partial shape Task
+		// feeds the parser: it must parse to a ToolUse whose nativeArgs
+		// carry the recovered path and content values.
+		const parts = await run({
+			message: {
+				content:
+					`<invoke name="write_to_file"><parameter name="path">prova.txt</parameter>` +
+					`<parameter name="content">test</parameter></invoke>`,
+			},
+		})
+		const [call] = callsOf(parts)
+		expect(call).toBeDefined()
+		if (!call) {
+			return
+		}
+		const toolUse = NativeToolCallParser.parseToolCall({
+			id: call.id,
+			name: call.name as "write_to_file",
+			arguments: call.arguments,
+		})
+		expect(toolUse?.name).toBe("write_to_file")
+		expect(toolUse?.type).toBe("tool_use")
+		if (toolUse?.type === "tool_use") {
+			expect(toolUse.nativeArgs).toStrictEqual({ path: "prova.txt", content: "test" })
+		}
+	})
+
+	it.each([
+		["reasoning", [{ message: { content: "", thinking: "hmm" } }], "reasoning"],
+		["matcher-final text", [{ message: { content: "tail" } }], "text"],
+		["finish-flush text", [{ message: { content: '<invoke name="get_weather">' } }], "text"],
+		[
+			"tool_call_end",
+			[
+				{
+					message: {
+						content: "",
+						tool_calls: [{ function: { name: "get_weather", arguments: { location: "Paris" } } }],
+					},
+				},
+			],
+			"tool_call_end",
+		],
+	])("stops at an abort before the %s yield", async (_label, chunks, kind) => {
+		// Each yield kind re-checks the signal: aborting while the
+		// consumer holds the previous chunk must surface AbortError
+		// instead of the next chunk of that kind.
+		const handler = makeHandler()
+		const controller = new AbortController()
+		mockChat.mockImplementation(async function* () {
+			for (const chunk of chunks) {
+				yield chunk
+			}
+			yield { message: { content: "after" } }
+		})
+		const iterator = handler
+			.createMessage("System", [{ role: "user" as const, content: "Hi" }], {
+				...makeCreateMessageMetadata(),
+				tools: [weatherTool],
+				abortSignal: controller.signal,
+			})
+			[Symbol.asyncIterator]()
+		try {
+			controller.abort()
+			await expect(iterator.next()).rejects.toMatchObject({ name: "AbortError" })
+		} finally {
+			await iterator.return?.(undefined)
+		}
+		expect(kind).toBeTruthy()
 	})
 
 	it("stays byte-identical when no tools are offered", async () => {

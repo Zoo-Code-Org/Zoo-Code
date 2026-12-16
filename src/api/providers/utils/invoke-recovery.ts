@@ -1,5 +1,7 @@
 import type { OpenAI } from "openai"
 
+import { normalizeMcpToolName } from "../../../utils/mcp-name"
+
 /**
  * Incremental recovery of pseudo tool-call markup from a text stream.
  *
@@ -13,8 +15,9 @@ import type { OpenAI } from "openai"
  * Design (independently specified in docs/architecture/tla/OllamaInvokeRecovery.tla):
  * - Text outside a marker candidate is emitted immediately. A hold covers
  *   only the bytes from the first marker candidate to the verdict, so it is
- *   bounded and never buffers the whole response. A block interior is the
- *   one unbounded hold, and a finish flush turns it back into text.
+ *   bounded and never buffers the whole response. Two holds are deliberately
+ *   unbounded and have NO size limit: an open block interior (turned back
+ *   into text by a finish flush) and an unterminated rejected block.
  * - A recovered call is emitted when its block CLOSE resolves, not at the
  *   end of the stream. The caller emits native tool calls on arrival, so
  *   the sink order is resolution order: a native that arrives inside an
@@ -22,20 +25,24 @@ import type { OpenAI } from "openai"
  *   closed before a native arrival recovers first.
  * - A block quoted by markdown context (an open fenced code block,
  *   including one behind a block-quote or list-item container chain,
- *   or an inline code span open on the opener's line) is never
- *   recovered; its bytes flush as text. An unterminated block, an
- *   unknown tool name, an opener head that can never match the
- *   name-attribute grammar, and a block whose interior the parameter
- *   parser cannot consume completely also stay text. Wrapper tags are
- *   dropped only around a recovered call, together with the whitespace
- *   directly inside the skeleton.
+ *   an inline code span open on the opener's line, an indented-code
+ *   or block-quoted opener line, an HTML comment or <pre> open on the
+ *   opener's line) or by a narrative quoting cue on that line is
+ *   never recovered; its bytes flush as text, and a rejected block's
+ *   body stays text through its matching close, so no call nested in
+ *   it can run. An unterminated block, an unknown tool name, an
+ *   opener head that can never match the name-attribute grammar, and
+ *   a block whose interior the parameter parser cannot consume
+ *   completely (a repeated or empty parameter name, a nested
+ *   parameter opener, or a value that fails schema conversion) also
+ *   stay text. Wrapper tags are dropped only around a recovered
+ *   call, together with the whitespace directly inside the skeleton.
  * - The verdict depends only on the byte content, so any chunking of the
  *   same response yields the same events.
  *
- * Not handled here (deliberate scope): JSON tool-call text, parameter type
- * coercion against the tool schema, multi-line code spans, and narrative
- * quoting cues. Native tool calls never pass through this class; the
- * handler forwards them as they arrive.
+ * Not handled here (deliberate scope): JSON tool-call text, multi-line
+ * code spans and multi-line HTML comments. Native tool calls never pass
+ * through this class; the handler forwards them as they arrive.
  */
 
 export type RecoveryEvent = { kind: "text"; text: string } | { kind: "call"; name: string; arguments: string }
@@ -173,7 +180,9 @@ interface FenceState {
  * content, never a closer.
  */
 type FenceContainer =
-	{ kind: "none" } | { kind: "quote"; depth: number; inner: FenceContainer } | { kind: "list"; indent: number }
+	| { kind: "none" }
+	| { kind: "quote"; depth: number; inner: FenceContainer }
+	| { kind: "list"; indent: number; inner: FenceContainer }
 
 const QUOTE_PREFIX = /^(?: {0,3}> ?)+/
 const QUOTE_LEVEL = /^ {0,3}> ?/
@@ -238,7 +247,7 @@ function lineContainer(line: string): { strip: number; container: FenceContainer
 			levels.push({ kind: "list", indent })
 			strip += indent
 			column += indent
-			base += indent
+			base = column
 			rest = rest.slice(list[0].length)
 			continue
 		}
@@ -247,10 +256,11 @@ function lineContainer(line: string): { strip: number; container: FenceContainer
 	let container: FenceContainer = { kind: "none" }
 	for (let i = levels.length - 1; i >= 0; i--) {
 		const level = levels[i]
+		// A list level wraps the chain too, so `- > ~~~` keeps its quote.
 		container =
 			level.kind === "quote"
 				? { kind: "quote", depth: level.depth, inner: container }
-				: { kind: "list", indent: level.indent }
+				: { kind: "list", indent: level.indent, inner: container }
 	}
 	return { strip, container, column, base }
 }
@@ -333,8 +343,10 @@ function containerStrip(
 		}
 		case "list": {
 			if (lenientBlank && /^\s*$/.test(line)) {
-				// A blank line neither leaves the item nor closes the fence.
-				return { strip: 0, column, base }
+				// A blank line neither leaves the item nor closes the fence,
+				// but a quote level inside it still ends on the blank.
+				const blankInner = containerStrip(container.inner, line, column, base, lenientBlank)
+				return blankInner === null ? null : { strip: 0, column, base }
 			}
 			// CommonMark expands a tab to the next four-column tab stop, so
 			// a tab-indented line can satisfy the item's content indent:
@@ -342,11 +354,44 @@ function containerStrip(
 			// overshooting the indent leaves its residual columns to the
 			// content region.
 			const run = whitespaceRun(line, 0, column)
-			return run.column - base >= container.indent
-				? { strip: run.at, column: run.column, base: base + container.indent }
-				: null
+			if (run.column - base < container.indent) {
+				return null
+			}
+			// A list marker byte at the indent boundary re-opens the item:
+			// the next sibling item carries the chain from its own marker.
+			const afterIndent = line.slice(run.at)
+			if (afterIndent.startsWith("- ") && container.inner.kind === "quote") {
+				const inner = containerStrip(container.inner, afterIndent, run.column, base, lenientBlank)
+				return inner === null ? null : { strip: run.at + inner.strip, column: inner.column, base: inner.base }
+			}
+			const inner = containerStrip(
+				container.inner,
+				line.slice(run.at),
+				run.column,
+				base + container.indent,
+				lenientBlank,
+			)
+			return inner === null ? null : { strip: run.at + inner.strip, column: inner.column, base: inner.base }
 		}
 	}
+}
+
+/**
+ * Words that mark nearby markup as being talked about rather than
+ * invoked (mirrors the vscode-lm.ts cue guard).
+ */
+const QUOTING_CUE_PATTERN =
+	/\b(?:never|not|do not|don't|does not|doesn't|must not|mustn't|avoid|instead of|rather than|for example|such as|like this|as follows)\b|e\.g\.(?![A-Za-z0-9_])/gi
+
+/** True when a quoting cue ends in the unterminated final sentence. */
+function hasQuotingCue(line: string): boolean {
+	const lastTerminator = Math.max(line.lastIndexOf("."), line.lastIndexOf("!"), line.lastIndexOf("?"))
+	for (const match of line.matchAll(QUOTING_CUE_PATTERN)) {
+		if (match.index + match[0].length > lastTerminator) {
+			return true
+		}
+	}
+	return false
 }
 
 export class InvokeRecoveryScanner {
@@ -356,21 +401,44 @@ export class InvokeRecoveryScanner {
 	/** Bytes of `pending` already consumed by the matched skeleton. */
 	private cursor = 0
 	private phase: Phase = "safe"
-	/** Name of the open block; null outside a known-name block hold. */
+	/** Name of the open block; set on entry, cleared only on a failed candidate or finish. */
 	private openName: string | null = null
 	/** Fenced block state; an open fence quotes any block. */
 	private fence: FenceState | null = null
+	/** Container of the fence closed on the last line, or null. */
+	private closedFenceContainer: FenceContainer | null = null
+	/** Completed-line count when the release was last set. */
+	private closedReleaseLine = -1
+	/** Completed lines fed to the fence context so far. */
+	private linesCompleted = 0
 	/** Bytes of the current (still incomplete) line already consumed. */
 	private linePrefix = ""
 	/** Bytes of the open block interior already searched for the close. */
 	private blockScanned = 0
+	/** Depth of nested invoke openers counted inside the open block. */
+	private blockDepth = 0
+	/** Depth of the rejected block flushed as text; 0 outside one. */
+	private deadDepth = 0
+	/** True when a wrapper opener preceded the recovered block. */
+	private wrappedBlock = false
+	/** Overlap tail of the block body kept for the close search. */
+	private blockWindow = ""
+	/** The delta of the current onText call, read by stepBlock. */
+	private blockFeed = ""
+	/** True once stepBlock has scanned in the current block. */
+	private blockEntered = false
 
-	constructor(toolNames: ReadonlySet<string>) {
+	constructor(
+		toolNames: ReadonlySet<string>,
+		private readonly toolSchemas?: ReadonlyMap<string, Record<string, unknown> | undefined>,
+	) {
 		this.toolNames = toolNames
 	}
 
 	/** Consumes one content delta and returns the events it settles. */
 	onText(delta: string): RecoveryEvent[] {
+		// stepBlock scans this delta; the held body is not sliced.
+		this.blockFeed = delta
 		this.pending += delta
 		return this.drain()
 	}
@@ -382,6 +450,9 @@ export class InvokeRecoveryScanner {
 			events.push(...this.flush(this.pending.length))
 		}
 		this.openName = null
+		this.deadDepth = 0
+		this.blockDepth = 0
+		this.blockEntered = false
 		return events
 	}
 
@@ -390,6 +461,15 @@ export class InvokeRecoveryScanner {
 		const events: RecoveryEvent[] = []
 		for (;;) {
 			if (this.phase === "safe") {
+				if (this.deadDepth > 0) {
+					// A rejected block is dead: its body stays text only.
+					const [progress, ...settled] = this.stepDead()
+					events.push(...settled)
+					if (!progress) {
+						return events
+					}
+					continue
+				}
 				const start = this.pending.indexOf("<")
 				if (start === -1) {
 					events.push(...this.flush(this.pending.length))
@@ -472,14 +552,21 @@ export class InvokeRecoveryScanner {
 			}
 			return [true, ...this.flushHead(this.pending.indexOf(">") + 1)]
 		}
-		const name = opener[1] ?? opener[2] ?? ""
+		// Normalize first: mcp__server__tool matches the offered
+		// mcp--server--tool, and the call emits the normalized name.
+		const name = normalizeMcpToolName(opener[1] ?? opener[2] ?? "")
 		if (!this.toolNames.has(name) || this.isQuotedAtOpener()) {
 			// Unknown tool or quoted context: the opener region stays text.
+			// The body is dead too: it stays text through its own close.
+			this.deadDepth += 1
 			return [true, ...this.flushHead(opener[0].length)]
 		}
 		this.advance(opener[0].length)
 		this.openName = name
 		this.blockScanned = 0
+		this.blockDepth = 0
+		this.blockEntered = false
+		this.wrappedBlock = false
 		this.phase = "block"
 		return [true]
 	}
@@ -514,48 +601,96 @@ export class InvokeRecoveryScanner {
 			// Malformed invoke tag: flush through it and re-scan after.
 			return [true, ...this.flushHead(wsEnd + tagEnd + 1)]
 		}
-		const name = opener[1] ?? opener[2] ?? ""
+		// Normalize first: mcp__server__tool matches the offered
+		// mcp--server--tool, and the call emits the normalized name.
+		const name = normalizeMcpToolName(opener[1] ?? opener[2] ?? "")
 		if (!this.toolNames.has(name) || this.isQuotedAtOpener()) {
 			// Unknown tool or quoted context: the skeleton stays text.
+			// The body is dead too: it stays text through its own close.
+			this.deadDepth += 1
 			return [true, ...this.flushHead(wsEnd + opener[0].length)]
 		}
 		this.advance(wsEnd - this.cursor + opener[0].length)
 		this.openName = name
 		this.blockScanned = 0
+		this.blockDepth = 0
+		this.blockEntered = false
+		this.wrappedBlock = true
 		this.phase = "block"
 		return [true]
 	}
 
-	/** Holds the block interior until `</invoke>` resolves the verdict. */
+	/**
+	 * Holds the block interior until the matching `</invoke>` resolves the
+	 * verdict. Nested `<invoke` openers raise the depth, so a close quoted
+	 * inside a parameter value never ends the block. Case-insensitive search
+	 * on the ORIGINAL string: a lowercased copy can change length (U+0130
+	 * lowercases to two code points) and shift offsets. Each scan covers only
+	 * the kept overlap tail plus the new delta, never the whole held body.
+	 */
 	private stepBlock(): [boolean, ...RecoveryEvent[]] {
-		// Case-insensitive search on the ORIGINAL string: a lowercased
-		// copy can change length (U+0130 lowercases to two code points),
-		// which shifts the offset and makes slice/drop cut extra bytes.
-		// Each delta resumes behind the last searched offset minus an
-		// INVOKE_CLOSE.length - 1 overlap, so a close split across
-		// deltas is still found without re-searching the whole body.
-		const from = Math.max(0, this.blockScanned - (INVOKE_CLOSE.length - 1))
-		const closeMatch = /<\/invoke>/i.exec(this.pending.slice(this.cursor + from))
-		const closeAt = closeMatch === null ? -1 : this.cursor + from + closeMatch.index
-		if (closeAt === -1) {
-			this.blockScanned = this.pending.length - this.cursor
-			return [false]
+		const overlap = INVOKE_CLOSE.length - 1
+		// `scannedTo` is the absolute pending offset of the next byte the
+		// head scan must re-present: bytes before it hold no undecided head.
+		const scannedTo = this.cursor + this.blockScanned
+		// A fresh block scans the interior already held; later scans see
+		// only the overlap window plus the new delta.
+		const fresh = !this.blockEntered ? this.pending.slice(scannedTo) : this.blockFeed
+		this.blockEntered = true
+		const scan = this.blockWindow + fresh
+		const base = scannedTo - this.blockWindow.length
+		const head = /<\/?invoke/gi
+		let match: RegExpExecArray | null
+		let next = scannedTo + fresh.length
+		while ((match = head.exec(scan)) !== null) {
+			const at = base + match.index
+			// Invariant: base + scan.length never exceeds pending.length
+			// (fresh always ends at the held end); a head at the very end
+			// is decided by the after-byte check below, not here.
+			if (at + match[0].length > this.pending.length) {
+				// The head ends the held bytes; its kind is not decided yet.
+				next = at
+				break
+			}
+			const after = this.pending[at + match[0].length] ?? ""
+			next = at + match[0].length
+			if (match[0][1] === "/") {
+				if (after !== ">") {
+					continue
+				}
+				if (this.blockDepth > 0) {
+					this.blockDepth -= 1
+					continue
+				}
+				const name = this.openName ?? ""
+				const body = this.pending.slice(this.cursor, at)
+				const args = parseInvokeParametersComplete(body, this.toolSchemas?.get(name))
+				this.blockScanned = 0
+				this.blockDepth = 0
+				this.blockEntered = false
+				this.blockWindow = ""
+				if (args === null) {
+					// A body the parameter parser cannot consume completely is
+					// a malformed candidate: the whole block, tags included,
+					// stays text. The parser is the verdict, not a best-effort
+					// extraction that drops source bytes.
+					this.openName = null
+					return [true, ...this.flushHead(at + INVOKE_CLOSE.length)]
+				}
+				this.drop(at + INVOKE_CLOSE.length)
+				this.phase = "tail"
+				return [true, { kind: "call", name, arguments: args }]
+			}
+			if (after === ">" || /\s/.test(after)) {
+				this.blockDepth += 1
+			}
 		}
-		const name = this.openName ?? ""
-		const body = this.pending.slice(this.cursor, closeAt)
-		const args = parseInvokeParametersComplete(body)
-		this.blockScanned = 0
-		if (args === null) {
-			// A body the parameter parser cannot consume completely is
-			// a malformed candidate: the whole block, tags included,
-			// stays text. The parser is the verdict, not a best-effort
-			// extraction that drops source bytes.
-			this.openName = null
-			return [true, ...this.flushHead(closeAt + INVOKE_CLOSE.length)]
-		}
-		this.drop(closeAt + INVOKE_CLOSE.length)
-		this.phase = "tail"
-		return [true, { kind: "call", name, arguments: args }]
+		this.blockScanned = next - this.cursor
+		// Re-present the overlap before the scan position next delta, so a
+		// head split across deltas is seen whole; scanned bytes stay scanned.
+		const from = Math.max(this.cursor, next - overlap)
+		this.blockWindow = this.pending.slice(from, next)
+		return [false]
 	}
 
 	/** Waits for the optional wrapper close behind a recovered block. */
@@ -566,7 +701,8 @@ export class InvokeRecoveryScanner {
 			return [false]
 		}
 		const marker = matchMarker(rest)
-		if (marker === WRAPPER_CLOSE) {
+		// After a bare block the close is prose, not skeleton residue.
+		if (marker === WRAPPER_CLOSE && this.wrappedBlock) {
 			this.drop(wsEnd + WRAPPER_CLOSE.length)
 			// Only the closer next to the block is skeleton residue;
 			// a further closer is prose and must reach the text sink.
@@ -632,6 +768,47 @@ export class InvokeRecoveryScanner {
 	}
 
 	/**
+	 * Scans a rejected block's body as text only: nested openers raise
+	 * the depth and closes lower it, so an inner call can never
+	 * recover inside the block that was refused.
+	 */
+	private stepDead(): [boolean, ...RecoveryEvent[]] {
+		const lt = this.pending.indexOf("<")
+		if (lt === -1) {
+			return this.pending.length === 0 ? [false] : [true, ...this.flush(this.pending.length)]
+		}
+		if (lt > 0) {
+			return [true, ...this.flush(lt)]
+		}
+		if (/^<\/invoke>/i.test(this.pending)) {
+			this.deadDepth -= 1
+			return [true, ...this.flush(INVOKE_CLOSE.length)]
+		}
+		if (this.pending.slice(0, INVOKE_HEAD.length).toLowerCase() === INVOKE_HEAD) {
+			if (this.pending.length === INVOKE_HEAD.length) {
+				return [false]
+			}
+			const next = this.pending[INVOKE_HEAD.length]
+			if (next !== undefined) {
+				// Any invoke head raises the depth: an unpaired close
+				// must not release the dead block early.
+				const tagEnd = this.pending.indexOf(">")
+				if (tagEnd === -1) {
+					return [false]
+				}
+				this.deadDepth += 1
+				return [true, ...this.flush(tagEnd + 1)]
+			}
+			return [true, ...this.flush(1)]
+		}
+		if (/^<\/?i?n?v?o?k?e?$/i.test(this.pending)) {
+			// A partial marker head: hold until its kind is decided.
+			return [false]
+		}
+		return [true, ...this.flush(1)]
+	}
+
+	/**
 	 * True when markdown context quotes a block at its opener: an open
 	 * fenced code block, the fence opener of the current line (the
 	 * info string behind a fence marker is literal, and the fence
@@ -648,8 +825,22 @@ export class InvokeRecoveryScanner {
 		// The verdict line is known to hold content, so the blank-line
 		// leniency is off: an empty prefix leaves a quoted or list
 		// container instead of staying inside it.
-		if (this.fence !== null && containerStrip(this.fence.container, this.linePrefix, 0, 0, false) !== null) {
-			return true
+		if (this.fence !== null) {
+			const held = containerStrip(this.fence.container, this.linePrefix, 0, 0, false)
+			// A list-held fence also quotes a bare line: the line is one
+			// of the item's content lines only while it carries the item
+			// indent, and that indent is what the fence holds open.
+			const chainHasList = (c: FenceContainer): boolean =>
+				c.kind === "list" || (c.kind === "quote" && chainHasList(c.inner))
+			const listHeld = chainHasList(this.fence.container) && !held
+			if (held !== null) {
+				return true
+			}
+			if (listHeld) {
+				// A bare line inside a list-held fence: the fence holds
+				// the item open for the whole item, quote guard or not.
+				return true
+			}
 		}
 		if (this.fenceOpenerOf(this.linePrefix) !== null) {
 			return true
@@ -663,7 +854,50 @@ export class InvokeRecoveryScanner {
 				activeWidth = 0
 			}
 		}
-		return activeWidth > 0
+		if (activeWidth > 0) {
+			return true
+		}
+		// Indented code: an opener line that opens with 4+ columns of
+		// whitespace is code (tab stops of 4; current line only).
+		const indent = /^[ \t]+/.exec(this.linePrefix)
+		if (indent !== null) {
+			let col = 0
+			for (const ch of indent[0]) {
+				col = ch === "\t" ? col + (4 - (col % 4)) : col + 1
+			}
+			if (col >= 4) {
+				return true
+			}
+		}
+		// A block-quote marker on a line that opens no fence quotes the
+		// block. A line whose fence just closed still leaves its marker
+		// in the prefix, so the close must release it: track whether the
+		// marker belonged to the closed fence's container.
+		if (/^ {0,3}>/.test(this.linePrefix) && this.fenceOpenerOf(this.linePrefix) === null) {
+			// The release covers only the line right after the close:
+			// once another line completes, later lines quote again.
+			const justClosed =
+				this.fence === null &&
+				this.closedFenceContainer !== null &&
+				this.linesCompleted - this.closedReleaseLine < 1
+			if (!justClosed) {
+				return true
+			}
+		}
+
+		// An HTML comment opened on the current line quotes the block.
+		const comment = this.linePrefix.lastIndexOf("<!--")
+		if (comment !== -1 && !this.linePrefix.includes("-->", comment)) {
+			return true
+		}
+		// A <pre> opened on the current line quotes the block.
+		const pre = this.linePrefix.search(/<pre[\s>]/i)
+		if (pre !== -1 && !this.linePrefix.slice(pre).includes("</pre")) {
+			return true
+		}
+		// A quoting cue in the last open sentence of the line marks
+		// the opener as narrative text, not as a call.
+		return hasQuotingCue(this.linePrefix)
 	}
 
 	/**
@@ -674,17 +908,28 @@ export class InvokeRecoveryScanner {
 	 * to the quoting context.
 	 */
 	private feedContext(text: string): void {
-		let line = this.linePrefix + text
+		// linePrefix never holds a newline: only the new text is
+		// searched, so a long carried line is not scanned again.
+		let at = 0
 		for (;;) {
-			const newline = line.indexOf("\n")
+			const newline = text.indexOf("\n", at)
 			if (newline === -1) {
 				break
 			}
-			const complete = line.slice(0, newline)
-			line = line.slice(newline + 1)
+			const complete = this.linePrefix + text.slice(at, newline)
+			this.linePrefix = ""
+			at = newline + 1
+			this.linesCompleted += 1
+			const wasFenced = this.fence !== null
 			this.advanceFence(complete)
+			if (wasFenced && this.fence === null && this.closedFenceContainer !== null) {
+				this.closedReleaseLine = this.linesCompleted
+			}
+			// (The close release stays until the next line's verdict:
+			// a close sets it at this newline, and the verdict on the
+			// following line is the only reader.)
 		}
-		this.linePrefix = line
+		this.linePrefix += text.slice(at)
 	}
 
 	/** Applies one complete line to the fence state. */
@@ -694,14 +939,36 @@ export class InvokeRecoveryScanner {
 			this.detectFence(line)
 			return
 		}
-		// CommonMark ends an unclosed fenced block when its container
-		// (a block quote or a list item) ends; the line is then read
-		// outside that container, so it may open a new fence.
-		const stripped = containerStrip(fence.container, line)
+		// A CRLF pair leaves its CR on the line; the container strip and
+		// the closer read must not treat it as content.
+		const bareLine = line.endsWith("\r") ? line.slice(0, -1) : line
+		const stripped = containerStrip(fence.container, bareLine)
+		// A bare matching closer ends a list-held fence on its own line,
+		// even without the item indent; a wider run still closes, and a
+		// shorter run leaves the fence open like any content line.
+		if (stripped === null && fence.container.kind === "list") {
+			const run = (
+				fence.char === "~"
+					? /^\s*(?:[-+*] |\d{1,9}[.)] | {0,3}> ?)*(~{3,})[ \t]*$/
+					: /^\s*(?:[-+*] |\d{1,9}[.)] | {0,3}> ?)*(`{3,})[ \t]*$/
+			).exec(bareLine)
+			if (run !== null && run[1].length >= fence.width) {
+				this.fence = null
+				this.closedFenceContainer = fence.container
+				return
+			}
+			if (stripped === null) {
+				// A content line without the item indent still sits inside
+				// a list-held fence: the item holds the block open.
+				return
+			}
+		}
 		if (stripped === null) {
+			// CommonMark ends an unclosed fenced block when its container
+			// ends; the line is then read outside that container, so it
+			// may open a new fence.
 			this.fence = null
-			// The line is read outside the ended container, so it may
-			// open a new fence; ordinary prose leaves fence null.
+			this.closedFenceContainer = fence.container
 			this.detectFence(line)
 			return
 		}
@@ -709,7 +976,7 @@ export class InvokeRecoveryScanner {
 		// container: a quote-prefixed line inside a top-level fence
 		// is literal content, and only a same-container line can
 		// close the fence.
-		const content = line.slice(stripped.strip)
+		const content = bareLine.slice(stripped.strip)
 		// The closing fence may sit at most three columns inside the
 		// container, measured at tab stops: a tab partly consumed by
 		// the strip keeps its residual columns in the content, so
@@ -728,6 +995,7 @@ export class InvokeRecoveryScanner {
 		}
 		if (run.column - base <= 3 && width >= fence.width && /^[ \t]*\r?$/.test(body.slice(width))) {
 			this.fence = null
+			this.closedFenceContainer = fence.container
 		}
 	}
 
@@ -766,7 +1034,105 @@ export class InvokeRecoveryScanner {
 
 	/** Opens a fence on a complete line outside any fence. */
 	private detectFence(line: string): void {
-		this.fence = this.fenceOpenerOf(line)
+		const opened = this.fenceOpenerOf(line)
+		if (opened !== null) {
+			this.closedFenceContainer = null
+		}
+		this.fence = opened
+	}
+}
+
+/** A nested parameter opener inside a value fails the scan closed. */
+const NESTED_PARAMETER_OPENER = /<parameter\b/i
+
+/** One declared parameter type after union resolution. */
+type DeclaredParam = { type: string; nullable: boolean }
+
+/**
+ * Resolves a declared type or union: a bracketed union holding "null"
+ * makes the other member nullable, a null-only union is the null type,
+ * and two non-null members leave the declaration unresolved.
+ */
+function resolveTypeUnion(type: unknown): DeclaredParam | undefined {
+	const types = (Array.isArray(type) ? type : [type]).filter((member): member is string => typeof member === "string")
+	if (types.length === 0) {
+		return undefined
+	}
+	const nonNull = types.filter((member) => member !== "null")
+	if (nonNull.length === 0) {
+		return { type: "null", nullable: false }
+	}
+	if (nonNull.length > 1) {
+		return undefined
+	}
+	return { type: nonNull[0] ?? "", nullable: types.includes("null") }
+}
+
+/** Reads the declared type of one parameter from a tool schema. */
+function declaredParamType(schema: Record<string, unknown> | undefined, name: string): DeclaredParam | undefined {
+	const properties = schema?.properties
+	if (properties === null || typeof properties !== "object" || Array.isArray(properties)) {
+		return undefined
+	}
+	const declared = (properties as Record<string, unknown>)[name]
+	if (declared === null || typeof declared !== "object") {
+		return undefined
+	}
+	const record = declared as Record<string, unknown>
+	if (record.type !== undefined) {
+		return resolveTypeUnion(record.type)
+	}
+	const branches = Array.isArray(record.anyOf) ? record.anyOf : []
+	return resolveTypeUnion(
+		branches.map((branch) =>
+			branch !== null && typeof branch === "object" ? (branch as Record<string, unknown>).type : undefined,
+		),
+	)
+}
+
+/**
+ * Converts one raw parameter string to the declared type: an
+ * undeclared or string type stays literal; other types parse as
+ * JSON and fail closed when the parse or the type check fails.
+ */
+function convertLeakedParamValue(raw: string, declared: DeclaredParam | undefined): { value: unknown } | undefined {
+	if (declared === undefined || declared.type === "string") {
+		return { value: raw }
+	}
+	if (declared.type === "null") {
+		return raw === "null" ? { value: null } : undefined
+	}
+	const matches = structuredParamCheckValue(declared.type)
+	if (!matches) {
+		return undefined
+	}
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(raw)
+	} catch {
+		return undefined
+	}
+	if (parsed === null) {
+		return declared.nullable ? { value: null } : undefined
+	}
+	return matches(parsed) ? { value: parsed } : undefined
+}
+
+/** The structural check for a declared type, or undefined if unsupported. */
+function structuredParamCheckValue(type: string): ((value: unknown) => boolean) | undefined {
+	switch (type) {
+		case "object":
+			return (value) => typeof value === "object" && value !== null && !Array.isArray(value)
+		case "array":
+			return (value) => Array.isArray(value)
+		case "number":
+			return (value) => typeof value === "number" && Number.isFinite(value)
+		case "integer":
+			return (value) => typeof value === "number" && Number.isInteger(value)
+		case "boolean":
+			return (value) => typeof value === "boolean"
+		default:
+			return undefined
 	}
 }
 
@@ -776,17 +1142,20 @@ export class InvokeRecoveryScanner {
  * the complete body: a malformed interior is a failed candidate whose
  * block stays text. Only whitespace may sit between and around the
  * pairs, and an empty interior is the valid parameterless block.
- * Values stay strings; the caller owns the schema typing. The sticky
- * flag alone anchors each pair at the scan position: a `^` inside a
- * sticky regex would keep asserting the string start and only the
- * first pair could ever match.
+ * An empty or repeated name and a nested `<parameter` opener fail
+ * the scan closed, so a value can never rebind an earlier argument.
+ * Values convert to the schema's declared types, or stay strings
+ * when no schema is supplied. The sticky flag alone anchors each
+ * pair at the scan position.
  */
-function parseInvokeParametersComplete(body: string): string | null {
+function parseInvokeParametersComplete(body: string, schema: Record<string, unknown> | undefined): string | null {
 	// A null prototype keeps a "__proto__" parameter name an own
 	// property: an ordinary object's inherited setter would swallow
-	// the assignment and drop the value. Duplicate keys keep the
-	// last-value rule.
-	const args: Record<string, string> = Object.create(null)
+	// the assignment and drop the value. Object.hasOwn is the
+	// duplicate check that also sees a "__proto__" name.
+	const args: Record<string, unknown> = Object.create(null)
+	const properties = schema?.properties
+	const typed = properties !== null && typeof properties === "object" && !Array.isArray(properties)
 	let at = 0
 	const skipWhitespace = () => {
 		while (at < body.length && /\s/.test(body[at])) {
@@ -801,9 +1170,21 @@ function parseInvokeParametersComplete(body: string): string | null {
 			return null
 		}
 		const key = match[1] ?? match[2] ?? ""
-		if (key) {
-			args[key] = match[3] ?? ""
+		const value = match[3] ?? ""
+		if (!key || Object.hasOwn(args, key) || NESTED_PARAMETER_OPENER.test(value)) {
+			// A repeat could overwrite path or command, and a nested
+			// opener is a second block, not data: fail closed.
+			return null
 		}
+		if (typed && !Object.hasOwn(properties as Record<string, unknown>, key)) {
+			// A name the schema does not declare cannot convert.
+			return null
+		}
+		const converted = convertLeakedParamValue(value, declaredParamType(schema, key))
+		if (converted === undefined) {
+			return null
+		}
+		args[key] = converted.value
 		at = PARAMETER_ANCHORED.lastIndex
 		skipWhitespace()
 	}
@@ -823,4 +1204,26 @@ export function offeredToolNames(tools: OpenAI.Chat.ChatCompletionTool[] | undef
 		}
 	}
 	return names
+}
+
+/**
+ * Collects each offered tool's parameter schema by name, so the
+ * scanner can convert recovered values to the declared types.
+ */
+export function offeredToolSchemas(
+	tools: OpenAI.Chat.ChatCompletionTool[] | undefined,
+): ReadonlyMap<string, Record<string, unknown> | undefined> {
+	const schemas = new Map<string, Record<string, unknown> | undefined>()
+	for (const tool of tools ?? []) {
+		if (tool?.type === "function" && typeof tool.function?.name === "string" && tool.function.name) {
+			const parameters = tool.function.parameters
+			schemas.set(
+				tool.function.name,
+				parameters !== null && typeof parameters === "object"
+					? (parameters as Record<string, unknown>)
+					: undefined,
+			)
+		}
+	}
+	return schemas
 }

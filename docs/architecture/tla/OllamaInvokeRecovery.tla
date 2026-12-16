@@ -17,6 +17,9 @@
 \* inside an open block runs before that block's call.
 \* Failure 5 (old PR review round 5): a finish pass that swallows held text
 \* loses data; an unterminated block stays text.
+\* Failure 6 (PR 2695 edelauna round, threads 4939974220/4939974226/4939974233):
+\* recovery treats only the first close, so a call nested in a rejected or
+\* quoted outer block runs, and a repeated parameter name rebinds a value.
 \* The machine holds text only from a marker start to the verdict, so a hold
 \* can never cover a token before the marker. This is the LiveStream rule.
 \* Invariant NoLostCall: a run with a complete known-name block outside a
@@ -33,6 +36,10 @@
 \* behind it).
 \* Invariant LiveStream: every live token is in the sink or in the hold, and
 \* the hold never covers a token before the marker start.
+\* Invariant NoInnerRun: a run whose outer block is rejected or quoted
+\* (nestedQuote) yields no call event for the inner block either.
+\* Invariant ParamsFailClosed: a run whose interior fails the complete
+\* parameter parse (dupParam, malformed) yields no call event.
 \* Modes: Fixed is the scanner. HoldAll delays every token to the finish.
 \* Unfixed recovers nothing. NoGuard ignores the quote verdict. NoSuppress
 \* leaks recovered tokens to the text sink. NoFinishFlush drops the hold at
@@ -41,7 +48,8 @@
 \* instead of keeping the block as text.
 \* LateFlush holds a rejected opener until the resolve, the pre-review
 \* machine whose quotedNat sink put the held opener text behind the
-\* native that arrived while the hold sat.
+\* native that arrived while the hold sat. InnerRun resolves a block at
+\* its first close, dropping the depth rule for a nested opener.
 \* The draft of the interrupted run had a NoLedger mode (natives wait in a
 \* ledger). The new machine never waits with natives, so that mode had no
 \* observable fault here; EarlyEmit replaces it as the NativeOrder saboteur.
@@ -58,7 +66,8 @@
 \* LiveStream. Unfixed fails NoLostCall and NoBlockTextLeak. NoGuard fails
 \* NoPhantomCall and LiveStream (TLC reports LiveStream first). NoSuppress
 \* fails NoBlockTextLeak. NoFinishFlush fails NoLostText. EarlyEmit fails
-\* NativeOrder. LateFlush fails SinkOrder.
+\* NativeOrder. LateFlush fails SinkOrder. EmitMalformed fails
+\* NoPhantomCall. InnerRun fails NoInnerRun.
 \* Review: 1 covered, 3 added, 3 gap (PR 2695 round on c23dcd8c2). Covered:
 \* a fence inside a block quote is the same quoted-run oracle (unit test
 \* added). Added: the call resolves at the invoke close and natTail models
@@ -187,6 +196,12 @@
 \* columns in through a tab residual plus two spaces opens no fence and the
 \* nested-looking example stays text; three columns in opens the nested
 \* fence).
+\* Review round on edelauna 27 threads (this round): added the nestedQuote
+\* and dupParam runs, NoInnerRun and ParamsFailClosed, and the InnerRun
+\* saboteur. Covered: the malformed-interior oracle already covers
+\* dupParam. Gap (below the token abstraction, pinned by unit tests):
+\* typed value conversion, narrative cue guards, think-tag regions,
+\* container-chain fence columns, and the per-delta search cost.
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANT Mode
@@ -207,7 +222,7 @@ T_NATIVE == "n"         \* a native tool_call arrival
 Runs == {"wrap", "wrapTwice", "split", "fence", "carry", "natAfter",
          "natMid", "natFirst", "natTail", "quotedNat", "unfin",
          "unknown", "unknownWrap", "prose", "malformed", "bareEmpty",
-         "indentedCode"}
+         "indentedCode", "nestedQuote", "dupParam"}
 
 \* ---- Per-run inputs (truth-table data, not rules) ----
 Tokens(r) ==
@@ -228,6 +243,8 @@ Tokens(r) ==
     []  r = "prose"     -> <<T_PROSE, T_PROSE>>
     []  r = "malformed" -> <<T_OPNK, T_PARAMX, T_INVC>>
     []  r = "bareEmpty" -> <<T_OPNK, T_INVC>>
+    []  r = "nestedQuote" -> <<T_OPNK, T_OPNK, T_PARAM, T_INVC, T_INVC>>
+    []  r = "dupParam" -> <<T_OPNK, T_PARAMX, T_INVC>>
     []  OTHER -> <<>>
 
 RunLen(r) == Len(Tokens(r))
@@ -237,7 +254,8 @@ RunLen(r) == Len(Tokens(r))
 HasCall(r) ==
     r \in {"wrap", "wrapTwice", "split", "fence", "carry",
            "natAfter", "natMid", "natFirst", "natTail", "quotedNat",
-           "malformed", "bareEmpty", "indentedCode"}
+           "malformed", "bareEmpty", "indentedCode", "nestedQuote",
+           "dupParam"}
 
 \* Oracle: the block sits inside a fence or an inline code span, so the
 \* guard keeps it as text.
@@ -246,15 +264,17 @@ Quoted(r) == r \in {"fence", "carry", "quotedNat", "indentedCode"}
 \* Oracle: the block interior fails the complete parameter parse, so the
 \* fixed machine keeps the whole block, tags included, as text. An empty
 \* interior is the valid parameterless block, not a malformed one.
-MalformedBody(r) == r = "malformed"
+MalformedBody(r) == r \in {"malformed", "dupParam"}
 
-TruthRecovered(r) == HasCall(r) /\ ~Quoted(r) /\ ~MalformedBody(r)
+TruthRecovered(r) ==
+    HasCall(r) /\ ~Quoted(r) /\ ~MalformedBody(r) /\ r # "nestedQuote"
 
 \* The verdict the machine applies. NoGuard drops the quote guard.
 \* EmitMalformed drops the malformed-interior guard.
 EffRecov(r) ==
     IF Mode = "NoGuard" THEN HasCall(r)
     ELSE IF Mode = "EmitMalformed" THEN HasCall(r) /\ ~Quoted(r)
+    ELSE IF Mode = "InnerRun" THEN HasCall(r) /\ ~Quoted(r) /\ ~MalformedBody(r)
     ELSE TruthRecovered(r)
 
 \* Oracle: the run's opener carries a name the scanner can accept. TRUE
@@ -263,7 +283,8 @@ EffRecov(r) ==
 KnownOpener(r) ==
     r \in {"wrap", "wrapTwice", "split", "fence", "carry", "natAfter",
            "natMid", "natFirst", "natTail", "quotedNat", "unfin",
-           "malformed", "bareEmpty", "indentedCode"}
+           "malformed", "bareEmpty", "indentedCode", "nestedQuote",
+           "dupParam"}
 
 \* The verdict the machine applies at the opener. HoldAll and Unfixed
 \* never consult a mid-stream verdict. NoGuard drops the quote part.
@@ -295,6 +316,8 @@ HoldStart(r) ==
     []  r = "unknownWrap" -> 1
     []  r = "malformed" -> 1
     []  r = "bareEmpty" -> 1
+    []  r = "nestedQuote" -> 1
+    []  r = "dupParam" -> 1
     []  OTHER -> RunLen(r) + 1
 
 \* Position where the hold resolves: the invoke close. The wrapper close
@@ -313,6 +336,8 @@ ResolvePos(r) ==
     []  r = "quotedNat" -> 5
     []  r = "malformed" -> 3
     []  r = "bareEmpty" -> 2
+    []  r = "nestedQuote" -> 5
+    []  r = "dupParam" -> 3
     []  OTHER -> RunLen(r) + 1
 
 \* Positions the machine swallows when a run recovers. Native tokens never
@@ -343,6 +368,8 @@ Events(r) ==
     []  r = "quotedNat" -> << <<"nat", 3>> >>
     []  r = "malformed" -> <<>>
     []  r = "bareEmpty" -> << <<"call", 2>> >>
+    []  r = "nestedQuote" -> <<>>
+    []  r = "dupParam" -> <<>>
     []  OTHER -> <<>>
 
 \* Expected full sink, in sink order, under the fixed machine. The
@@ -368,6 +395,8 @@ SinkSeq(r) ==
     []  r = "prose"        -> << <<"txt", 1>>, <<"txt", 2>> >>
     []  r = "malformed"    -> << <<"txt", 1>>, <<"txt", 2>>, <<"txt", 3>> >>
     []  r = "bareEmpty"    -> << <<"call", 2>> >>
+    []  r = "nestedQuote"  -> << <<"txt", 1>>, <<"txt", 2>>, <<"txt", 3>>, <<"txt", 4>>, <<"txt", 5>> >>
+    []  r = "dupParam"     -> << <<"txt", 1>>, <<"txt", 2>>, <<"txt", 3>> >>
     []  OTHER -> <<>>
 
 
@@ -536,6 +565,12 @@ NativeOrder ==
 
 SinkOrder ==
     phase = "done" => sink = SinkSeq(run)
+
+NoInnerRun ==
+    phase = "done" => (run = "nestedQuote" => ~HasCallEv)
+
+ParamsFailClosed ==
+    phase = "done" => (MalformedBody(run) => ~HasCallEv)
 
 LiveStream ==
     /\ \A i \in 1..pos - 1 :

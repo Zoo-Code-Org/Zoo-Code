@@ -16,7 +16,12 @@ import {
 } from "./utils/abort-signal"
 import { getLoggableOrigin } from "./utils/endpoint-origin"
 import { TagMatcher } from "../../utils/tag-matcher"
-import { InvokeRecoveryScanner, offeredToolNames, type RecoveryEvent } from "./utils/invoke-recovery"
+import {
+	InvokeRecoveryScanner,
+	offeredToolNames,
+	offeredToolSchemas,
+	type RecoveryEvent,
+} from "./utils/invoke-recovery"
 import { isProxyEnabled } from "../../utils/networkProxy"
 import type {
 	SingleCompletionHandler,
@@ -494,6 +499,9 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 				...convertToOllamaMessages(messages),
 			]
 
+			// Recognize think tags at any stream offset: the default
+			// position only probes at the first byte, so a leading newline
+			// or a second think block would leak drafted markup as text.
 			const matcher = new TagMatcher(
 				["think", "thought"],
 				(chunk) =>
@@ -501,6 +509,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 						type: chunk.matched ? "reasoning" : "text",
 						text: chunk.data,
 					}) as const,
+				Number.MAX_SAFE_INTEGER,
 			)
 
 			// Build the shared chat options and conditional think parameter.
@@ -547,8 +556,13 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 			// Native tool calls are not held: they emit on arrival, so the
 			// sink order is resolution order.
 			const recoveryToolNames = offeredToolNames(metadata?.tools)
+			// Condense keeps only text chunks, so recovered markup would
+			// vanish from the summary: recovery stays off there.
+			const isCondenseRequest = systemPrompt.includes("This is a summarization-only request")
 			const recoveryScanner =
-				recoveryToolNames.size > 0 ? new InvokeRecoveryScanner(recoveryToolNames) : undefined
+				!isCondenseRequest && recoveryToolNames.size > 0
+					? new InvokeRecoveryScanner(recoveryToolNames, offeredToolSchemas(metadata?.tools))
+					: undefined
 
 			// Builds one tool_call_partial chunk with a fresh id and index.
 			// Native calls and recovered calls share this emitter, so their
@@ -687,6 +701,17 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 				// as the outer catch) so callers can identify cancellations.
 				if (streamError instanceof Error && streamError.name === "AbortError") {
 					throw streamError
+				}
+				// The throw path skips the finish() flush; emit held text
+				// first, best-effort, so it is not lost.
+				if (recoveryScanner) {
+					try {
+						for (const event of recoveryScanner.finish()) {
+							yield emitRecoveryEvent(event)
+						}
+					} catch {
+						// Best-effort flush; the original error still wins.
+					}
 				}
 				console.error("Error processing Ollama stream:", streamError)
 				throw new Error(`Ollama stream processing error: ${streamError.message || "Unknown error"}`)
