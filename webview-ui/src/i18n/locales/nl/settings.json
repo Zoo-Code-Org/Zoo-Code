@@ -1033,7 +1033,7 @@
 		"googleCloud": "Je moet een geldig Google Cloud Project-ID en regio opgeven.",
 		"modelId": "Je moet een geldig model-ID opgeven.",
 		"modelSelector": "Je moet een geldige modelselector opgeven.",
-		"openAi": "Je moet een geldige basis-URL, API-sleutel en model-ID opgeven.",
+		"openAi": "Je moet een geldige basis-URL en model-ID opgeven. Een API-sleutel is optioneel voor sommige OpenAI-compatibele endpoints.",
 		"openAiExtraBody": {
 			"invalidJson": "De extra body moet geldige JSON bevatten.",
 			"objectRequired": "De extra body moet een JSON-object zijn.",

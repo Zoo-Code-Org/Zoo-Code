@@ -463,7 +463,7 @@ describe("Model Validation Functions", () => {
 			config.openAiBaseUrl = undefined
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAiBaseUrlModelId",
 			)
 		})
 
@@ -490,7 +490,7 @@ describe("Model Validation Functions", () => {
 			config.openAiBaseUrl = undefined
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAiBaseUrlModelId",
 			)
 		})
 
@@ -499,7 +499,7 @@ describe("Model Validation Functions", () => {
 			config.openAiBaseUrl = "   "
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAiBaseUrlModelId",
 			)
 		})
 
@@ -508,7 +508,7 @@ describe("Model Validation Functions", () => {
 			config.openAiModelId = "   "
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAiBaseUrlModelId",
 			)
 		})
 
@@ -518,7 +518,7 @@ describe("Model Validation Functions", () => {
 			config.openAiModelId = undefined
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAiBaseUrlModelId",
 			)
 		})
 

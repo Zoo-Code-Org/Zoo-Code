@@ -29,6 +29,9 @@
    F7. An OpenAI-compatible profile with an empty API key cannot save, so an
        endpoint that needs no key or uses header auth stays unusable
        (issue 1337).
+   F8. A model-list fetch for a stale OpenAI-compatible endpoint overwrites
+       the model list of the endpoint the user now has, so the picker shows
+       another endpoint's models (PR #3058 thread r4935827483).
 
    Model: a decision-function spec plus one ordered step. Init picks one
    key-bound provider, whether its key is set, whether a legacy plaintext copy
@@ -68,6 +71,12 @@
    The fetch is oracle-modeled: ModelFetchProviders names the providers
    whose model-list request runs without a key. Base admits "openai";
    sabotage admits none, which is the pre-fix handler guard.
+   hasBaseUrl and hasModelId are oracle input classes for the openai
+   profile; the readers read them unchanged. The gate needs key or
+   base URL plus model ID; the form validator needs base URL plus
+   model ID; the fetch needs a base URL only. The stale-response
+   guard (F8) is request ordering, not a decision function; it stays
+   outside this model and is pinned by the handler regression test.
 
    Invariants (each is the opposite of one failure):
    ConfiguredKeyPassesGate -- F1: a profile with its bound key set counts
@@ -87,6 +96,12 @@
    RequiredKeyProviders, so the form validator does not demand its key.
    KeylessOpenAiFetchesModels -- F7: a keyless openai profile can fetch
    its model list, so the picker works without a key.
+   OpenAiValidatorRequiresBaseUrl -- F7: the form validator demands the
+   base URL for openai (thread r4935827454).
+   OpenAiValidatorRequiresModelId -- F7: the form validator demands the
+   model ID for openai (thread r4935827454).
+   KeylessOpenAiConfigured -- F7 conjoined: gate-free plus complete
+   demanded fields decide the keyless profile (thread r4935827454).
 
    Sabotage: each Variant cfg changes one modeled set or the migration mode,
    which reproduces the pre-fix or a plausible-buggy code path.
@@ -101,9 +116,10 @@
    ReadFailureBlocksMigration only.
    OpenAiKeyRequired keeps "openai" in RequiredKeyProviders (pre-fix form
    validator) and must fail KeylessOpenAiNotRequired only.
-   OpenAiNoKeylessGate empties GateFreeProviders and ModelFetchProviders
-   (pre-fix setup gate and model fetch) and must fail
-   KeylessOpenAiPassesGate and KeylessOpenAiFetchesModels.
+   OpenAiNoKeylessGate empties GateFreeProviders (pre-fix setup gate) and
+   must fail KeylessOpenAiPassesGate only (thread r4935827441).
+   OpenAiNoModelFetch empties ModelFetchProviders (pre-fix handler guard)
+   and must fail KeylessOpenAiFetchesModels only (thread r4935827441).
 
    Results (2026-12-08, TLC 1.7.4): base cfg passes with 312 distinct
    states. Every variant fails exactly its named invariant. Replay: the
@@ -114,8 +130,9 @@
 
    Issue 1337 results (2026-12-15, TLC 1.7.4): base cfg passes with 312
    distinct states. OpenAiKeyRequired fails KeylessOpenAiNotRequired.
-   OpenAiNoKeylessGate fails KeylessOpenAiPassesGate and
-   KeylessOpenAiFetchesModels. Oracle note: the model-checker sabotage
+   OpenAiNoKeylessGate fails KeylessOpenAiPassesGate only (split per
+   thread r4935827441).
+   OpenAiNoModelFetch fails KeylessOpenAiFetchesModels only. Oracle note: the model-checker sabotage
    passes because the cfg constants changed. The production RED tests
    prove the defect: the keyless gate test, the keyless fetch test, and
    both keyless validator tests fail on the pre-fix code and pass after
@@ -138,6 +155,22 @@
    LegacyKeySurvives), plaintext, storeFailed, and the ClearedOnFailure cfg.
    gap -- noop logger sink (r4841735006): a logging sink, not a state
    invariant; the fix is pinned by the failure-path unit tests.
+
+   Ratchet (round 2, PR #3058): 0 covered, 6 added, 1 gap.
+   added -- split gate/fetch sabotage (thread r4935827441): OpenAiNoKeylessGate
+   fails KeylessOpenAiPassesGate only; OpenAiNoModelFetch fails
+   KeylessOpenAiFetchesModels only.
+   added -- reader field classes (thread r4935827454): hasBaseUrl, hasModelId,
+   OpenAiProfileComplete over ValidatorOpenAiFields,
+   OpenAiValidatorRequiresBaseUrl, OpenAiValidatorRequiresModelId,
+   KeylessOpenAiConfigured.
+   added -- stale model response (thread r4935827483): F8 records the failure;
+   the guard is request ordering, pinned by the handler test; gap below.
+   gap -- stale response ordering (r4935827483): the model has no request
+   sequence; the fix is an ordering guard, pinned by the handler test.
+   covered -- double assertions (thread r4935827470) and validator copy
+   (thread r4935827495) change no modeled behavior; the gate and validator
+   tests pin them. Counts stay 0 covered for behavior invariants.
 *)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -148,10 +181,11 @@ CONSTANT  ValidatorCases
 CONSTANT  RequiredKeyProviders
 CONSTANT  GateFreeProviders
 CONSTANT  ModelFetchProviders
+CONSTANT  ValidatorOpenAiFields
 CONSTANT  MigrationMode        \* "store-then-clear" | "none" | "clear-on-failure" | "ignore-failed-read"
 
-VARIABLES provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase
-vars == <<provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase>>
+VARIABLES provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase, hasBaseUrl, hasModelId
+vars == <<provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase, hasBaseUrl, hasModelId>>
 
 (* Contract truth: the key field each provider's settings UI binds. *)
 KeyOf(p) ==
@@ -188,6 +222,8 @@ Init ==
     /\ hadKey \in BOOLEAN
     /\ plaintext = IF hadKey THEN "present" ELSE "cleared"
     /\ hasKey \in BOOLEAN
+    /\ hasBaseUrl \in BOOLEAN
+    /\ hasModelId \in BOOLEAN
     /\ readFailed \in BOOLEAN
     /\ readFailed => ~hasKey
     /\ storeFailed = FALSE
@@ -228,6 +264,8 @@ Migrate ==
     /\ provider' = provider
     /\ hadKey' = hadKey
     /\ readFailed' = readFailed
+    /\ hasBaseUrl' = hasBaseUrl
+    /\ hasModelId' = hasModelId
     /\ IF plaintext = "cleared"
        THEN NoLegacyKeyStep
        ELSE IF MigrationMode = "none"
@@ -250,6 +288,8 @@ TypeOK ==
     /\ readFailed \in BOOLEAN
     /\ storeFailed \in BOOLEAN
     /\ phase \in {"pre", "post"}
+    /\ hasBaseUrl \in BOOLEAN
+    /\ hasModelId \in BOOLEAN
 
 (* F1 opposite: a profile with its bound key set counts as configured. *)
 ConfiguredKeyPassesGate == hasKey => KeyOf(provider) \in CheckedSecretKeys
@@ -271,16 +311,39 @@ SecretSetWhenStoreSucceeds ==
 (* F5 opposite: a failed read leaves the cache empty, so no write can happen. *)
 ReadFailureBlocksMigration == readFailed => ~hasKey
 
-(* F7 opposite: a keyless openai profile counts as configured. *)
+(* OpenAI-compatibility reader oracle: the implementation's field demand.
+   The cfg constant names it, so the check fails when the demand changes. *)
+OpenAiProfileComplete ==
+    (ValidatorOpenAiFields \subseteq {"baseUrl"}) => hasBaseUrl
+
+(* F7 opposite: a keyless complete openai profile counts as configured. *)
 KeylessOpenAiPassesGate ==
-    (provider = "openai" /\ ~hasKey) => (provider \in GateFreeProviders)
+    (provider = "openai" /\ ~hasKey /\ OpenAiProfileComplete)
+        => (provider \in GateFreeProviders)
 
 (* F7 opposite: the form validator does not demand the openai key. *)
 KeylessOpenAiNotRequired == provider = "openai" => ~(provider \in RequiredKeyProviders)
 
-(* F7 opposite: a keyless openai profile can fetch its model list. *)
+(* F7 opposite: a keyless openai profile with a base URL fetches models. *)
 KeylessOpenAiFetchesModels ==
-    (provider = "openai" /\ ~hasKey) => (provider \in ModelFetchProviders)
+    (provider = "openai" /\ ~hasKey /\ hasBaseUrl)
+        => (provider \in ModelFetchProviders)
+
+(* F7 opposite: the form validator demands base URL and model ID for openai.
+   Each invariant polls one demanded field: GateFreeProviders says the gate
+   admits a keyless profile, and this pair says the demand is exactly the
+   two fields, so no single cfg constant carries the claim alone. *)
+OpenAiValidatorRequiresBaseUrl ==
+    (provider = "openai") => ("baseUrl" \in ValidatorOpenAiFields)
+
+OpenAiValidatorRequiresModelId ==
+    (provider = "openai") => ("modelId" \in ValidatorOpenAiFields)
+
+(* F7 conjoined: gate free plus complete demanded fields decide the
+   keyless openai profile, the way the reader code decides it. *)
+KeylessOpenAiConfigured ==
+    (provider = "openai" /\ ~hasKey) =>
+        (provider \in GateFreeProviders /\ OpenAiProfileComplete)
 
 Spec == Init /\ [][Next]_vars
 ====

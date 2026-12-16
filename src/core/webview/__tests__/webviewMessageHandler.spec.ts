@@ -23,7 +23,9 @@ vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 }))
 
 vi.mock("../../../api/providers/openai", async () => {
-	const actual = await vi.importActual<typeof import("../../../api/providers/openai")>("../../../api/providers/openai")
+	const actual = await vi.importActual<typeof import("../../../api/providers/openai")>(
+		"../../../api/providers/openai",
+	)
 
 	return {
 		...actual,
@@ -118,6 +120,7 @@ import type { ClineProvider } from "../ClineProvider"
 import { experimentDefault } from "../../../shared/experiments"
 import { flushModels, getModels } from "../../../api/providers/fetchers/modelCache"
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
+import { OpenAiModelsMessageType } from "@roo-code/types"
 import { getOpenAiModels } from "../../../api/providers/openai"
 import { getCommands } from "../../../services/command/commands"
 import { ensureDcgInstalled } from "../../../services/destructive-command-guard"
@@ -1763,9 +1766,9 @@ describe("webviewMessageHandler - requestOpenAiModels", () => {
 
 	it("fetches models for a keyless OpenAI-compatible request", async () => {
 		await webviewMessageHandler(mockClineProvider, {
-			type: "requestOpenAiModels",
+			type: OpenAiModelsMessageType.requestOpenAiModels,
 			values: { baseUrl: "http://localhost:11434/v1", openAiHeaders: { "X-Custom": "value" } },
-		} as unknown as WebviewMessage)
+		} satisfies WebviewMessage)
 
 		expect(mockGetOpenAiModels).toHaveBeenCalledWith("http://localhost:11434/v1", undefined, {
 			"X-Custom": "value",
@@ -1778,9 +1781,9 @@ describe("webviewMessageHandler - requestOpenAiModels", () => {
 
 	it("fetches models with the API key when one is present", async () => {
 		await webviewMessageHandler(mockClineProvider, {
-			type: "requestOpenAiModels",
+			type: OpenAiModelsMessageType.requestOpenAiModels,
 			values: { baseUrl: "https://api.example.com/v1", apiKey: "test-key" },
-		} as unknown as WebviewMessage)
+		} satisfies WebviewMessage)
 
 		expect(mockGetOpenAiModels).toHaveBeenCalledWith("https://api.example.com/v1", "test-key", undefined)
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
@@ -1789,11 +1792,39 @@ describe("webviewMessageHandler - requestOpenAiModels", () => {
 		})
 	})
 
+	it("discards a stale model list when a newer request finishes first (issue 1337)", async () => {
+		let resolveA: (models: string[]) => void = () => {}
+		let resolveB: (models: string[]) => void = () => {}
+		mockGetOpenAiModels
+			.mockImplementationOnce(() => new Promise<string[]>((resolve) => (resolveA = resolve)))
+			.mockImplementationOnce(() => new Promise<string[]>((resolve) => (resolveB = resolve)))
+
+		const requestA = webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "http://localhost:11434/v1" },
+		} satisfies WebviewMessage)
+		const requestB = webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "https://api.b.example.com/v1" },
+		} satisfies WebviewMessage)
+
+		resolveB(["model-b"])
+		await requestB
+		resolveA(["model-a"])
+		await requestA
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["model-b"],
+		})
+	})
+
 	it("does not fetch models without a base URL", async () => {
 		await webviewMessageHandler(mockClineProvider, {
-			type: "requestOpenAiModels",
+			type: OpenAiModelsMessageType.requestOpenAiModels,
 			values: {},
-		} as unknown as WebviewMessage)
+		} satisfies WebviewMessage)
 
 		expect(mockGetOpenAiModels).not.toHaveBeenCalled()
 		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()

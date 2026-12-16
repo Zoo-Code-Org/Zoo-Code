@@ -1106,7 +1106,7 @@
 		"googleCloud": "You must provide a valid Google Cloud Project ID and Region.",
 		"modelId": "You must provide a valid model ID.",
 		"modelSelector": "You must provide a valid model selector.",
-		"openAi": "You must provide a valid base URL, API key, and model ID.",
+		"openAi": "You must provide a valid base URL and model ID. An API key is optional for some OpenAI-compatible endpoints.",
 		"openAiExtraBody": {
 			"invalidJson": "Extra Body must contain valid JSON.",
 			"objectRequired": "Extra Body must be a JSON object.",

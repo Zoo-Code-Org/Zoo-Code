@@ -1030,7 +1030,7 @@
 		"googleCloud": "Kamu harus menyediakan Google Cloud Project ID dan Region yang valid.",
 		"modelId": "Kamu harus menyediakan model ID yang valid.",
 		"modelSelector": "Kamu harus menyediakan model selector yang valid.",
-		"openAi": "Kamu harus menyediakan base URL, API key, dan model ID yang valid.",
+		"openAi": "Kamu harus menyediakan base URL dan model ID yang valid. Kunci API bersifat opsional untuk beberapa endpoint yang kompatibel dengan OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Body Tambahan harus berisi JSON yang valid.",
 			"objectRequired": "Body Tambahan harus berupa objek JSON.",

@@ -1030,7 +1030,7 @@
 		"googleCloud": "Bạn phải cung cấp ID dự án và vùng Google Cloud hợp lệ.",
 		"modelId": "Bạn phải cung cấp ID mô hình hợp lệ.",
 		"modelSelector": "Bạn phải cung cấp bộ chọn mô hình hợp lệ.",
-		"openAi": "Bạn phải cung cấp URL cơ sở, khóa API và ID mô hình hợp lệ.",
+		"openAi": "Bạn phải cung cấp URL cơ sở và ID mô hình hợp lệ. Khóa API là tùy chọn đối với một số endpoint tương thích với OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Nội dung bổ sung phải chứa JSON hợp lệ.",
 			"objectRequired": "Nội dung bổ sung phải là một đối tượng JSON.",

@@ -3160,9 +3160,7 @@ describe("OpenAiHandler keyless construction (issue 1337)", () => {
 		expect(handler.getModel().id).toBe("llama3.1")
 		const client = handler["client"] as { baseURL?: string }
 		expect(client.baseURL).toBe("http://localhost:11434/v1")
-		const openAiMock = OpenAI as unknown as { mock: { calls: unknown[][] } }
-		const lastCall = openAiMock.mock.calls.at(-1)?.[0] as { apiKey?: string }
-		expect(lastCall.apiKey).toBe("not-provided")
+		expect(vi.mocked(OpenAI)).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: "not-provided" }))
 	})
 
 	it("constructs with an empty API key and keeps it empty", () => {
@@ -3174,9 +3172,7 @@ describe("OpenAiHandler keyless construction (issue 1337)", () => {
 			}),
 		)
 
-		const openAiMock = OpenAI as unknown as { mock: { calls: unknown[][] } }
-		const lastCall = openAiMock.mock.calls.at(-1)?.[0] as { apiKey?: string }
-		expect(lastCall.apiKey).toBe("")
+		expect(vi.mocked(OpenAI)).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: "" }))
 	})
 })
 
