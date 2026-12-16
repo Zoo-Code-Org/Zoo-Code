@@ -159,7 +159,15 @@ describe("git utils", () => {
 			"2024-01-05",
 		].join("\n")
 
-		it.each(["test", '--author="two words" & $HOME'])("should pass %s as one grep argument", async (query) => {
+		it.each([
+			"test",
+			"two words",
+			'--author="two words" & $HOME',
+			'"; $(printf injected); "',
+			"`printf injected`",
+			"first line\nsecond line",
+			"--all",
+		])("should pass %s as one grep argument", async (query) => {
 			// Set up mock responses
 			const responses = new Map([
 				["git --version", { stdout: "git version 2.39.2", stderr: "" }],
