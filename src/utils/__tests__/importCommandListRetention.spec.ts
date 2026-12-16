@@ -261,7 +261,11 @@ describe("imported command lists survive a later save", () => {
 	it("keeps the imported entries through a later unrelated save", async () => {
 		expect((await runImport()).success).toBe(true)
 
+		update.mockClear()
 		await saveDisplayedLists()
+
+		expect(update).toHaveBeenCalledWith("allowedCommands", ["git", "imported"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["rm -rf"], vscode.ConfigurationTarget.Global)
 
 		// Both lists survive in the settings file, not just the state copy.
 		expect(settingsFile.allowedCommands).toEqual(["git", "imported"])
