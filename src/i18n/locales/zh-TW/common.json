@@ -126,7 +126,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "沒有選擇終端機內容",
-		"auto_import_failed": "自動匯入 ZooCode 設定失敗：{{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "未找到可從 {{domain}} 匯入的 Roo Code 工作歷史記錄。",
 			"alreadyImported_other": "全部 {{count}} 筆 Roo Code 工作歷史記錄已匯入 Zoo Code。"
@@ -137,7 +136,6 @@
 		"custom_storage_path_set": "自訂儲存路徑已設定：{{path}}",
 		"default_storage_path": "已恢復使用預設儲存路徑",
 		"settings_imported": "設定已成功匯入。",
-		"auto_import_success": "已自動匯入 ZooCode 設定：{{filename}}",
 		"image_copied_to_clipboard": "圖片資料 URI 已複製到剪貼簿",
 		"image_saved": "圖片已儲存至 {{path}}",
 		"mode_exported": "模式 '{{mode}}' 已成功匯出",

@@ -207,10 +207,6 @@ vi.mock("../utils/migrateSettings", () => ({
 	migrateSettings: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("../utils/autoImportSettings", () => ({
-	autoImportSettings: vi.fn().mockResolvedValue(undefined),
-}))
-
 vi.mock("../extension/api", () => ({
 	API: vi.fn().mockImplementation(function () {
 		return {}
