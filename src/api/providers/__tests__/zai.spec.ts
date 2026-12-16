@@ -21,6 +21,8 @@ import { clearAllMocks } from "../../../test-utils/reset"
 vitest.mock("openai", () => {
 	const createMock = vitest.fn()
 	return {
+		// Named export consumed by the provider for abort-error normalization
+		APIUserAbortError: class extends Error {},
 		default: vitest.fn(function () {
 			return { chat: { completions: { create: createMock } } }
 		}),
@@ -858,13 +860,18 @@ describe("ZAiHandler", () => {
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 
 			await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
-			expect(mockCreate).toHaveBeenCalledWith({
-				model: "glm-5.3",
-				messages: [{ role: "user", content: "prompt" }],
-				temperature: 1,
-				thinking: { type: "enabled", clear_thinking: false },
-				reasoning_effort: "low",
-			})
+			// The request config is the second SDK argument; with no signal and no timeoutMs the
+			// builder omits it, which is what this row pins.
+			expect(mockCreate).toHaveBeenCalledWith(
+				{
+					model: "glm-5.3",
+					messages: [{ role: "user", content: "prompt" }],
+					temperature: 1,
+					thinking: { type: "enabled", clear_thinking: false },
+					reasoning_effort: "low",
+				},
+				undefined,
+			)
 		})
 
 		it("should use the official GLM-5.3-Flash parameters for completePrompt", async () => {
@@ -878,13 +885,18 @@ describe("ZAiHandler", () => {
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 
 			await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
-			expect(mockCreate).toHaveBeenCalledWith({
-				model: "glm-5.3-flash",
-				messages: [{ role: "user", content: "prompt" }],
-				temperature: 1,
-				thinking: { type: "enabled", clear_thinking: false },
-				reasoning_effort: "low",
-			})
+			// The request config is the second SDK argument; with no signal and no timeoutMs the
+			// builder omits it, which is what this row pins.
+			expect(mockCreate).toHaveBeenCalledWith(
+				{
+					model: "glm-5.3-flash",
+					messages: [{ role: "user", content: "prompt" }],
+					temperature: 1,
+					thinking: { type: "enabled", clear_thinking: false },
+					reasoning_effort: "low",
+				},
+				undefined,
+			)
 		})
 
 		it("should omit reasoning_effort for GLM-5.2 when reasoningEffort is set to disable", async () => {

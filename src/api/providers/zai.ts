@@ -16,7 +16,14 @@ import { convertToZAiFormat } from "../transform/zai-format"
 import type { ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { BaseOpenAiCompatibleProvider } from "./base-openai-compatible-provider"
 import { NOT_PROVIDED } from "./constants"
-import { handleOpenAIError } from "./utils/error-handler"
+import { handleOpenAIError, handleOpenAIRequestError, throwIfCancelled } from "./utils/error-handler"
+import {
+	bridgeExternalAbortSignal,
+	mergeAbortSignalAndTimeout,
+	rejectOnAbort,
+	throwIfAborted,
+} from "./utils/abort-signal"
+import { getRequestTimeoutMs } from "./utils/request-timeout"
 
 // Custom interface for Z.ai params to support thinking mode and reasoning effort tiers.
 // Z.ai accepts the standard `reasoning_effort` ladder (none/minimal/low/medium/high/xhigh/max)
@@ -155,6 +162,8 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			return super.completePrompt(prompt, options)
 		}
 
+		throwIfAborted(options?.abortSignal)
+
 		const { reasoningEffort } = this.getReasoningSettings(info)
 		const params: ZAiChatCompletionParams = {
 			model,
@@ -164,13 +173,38 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 			reasoning_effort: reasoningEffort,
 		}
 
+		// CompletePromptOptions is not ApiHandlerCreateMessageMetadata (required taskId), so
+		// the abort/timeout merge and the per-request SDK timeout go through setOption; a
+		// positive timeoutMs overrides the client default and values <= 0 mean "no explicit
+		// timeout". The SDK attaches a listener to whatever signal it is given and keeps it
+		// after the request, so it gets a per-request bridge instead of the caller's
+		// long-lived controller.
+		const bridge = bridgeExternalAbortSignal(options?.abortSignal)
+		const requestSignal = mergeAbortSignalAndTimeout(bridge.signal, options?.timeoutMs)
+		const requestConfig = this.buildRequestConfig(requestSignal, getRequestTimeoutMs(options?.timeoutMs))
+
 		try {
-			const response = await this.client.chat.completions.create(
+			// The SDK waits out a 429 backoff without checking the signal, so the await is raced with it.
+			const created = this.client.chat.completions.create(
 				params as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+				requestConfig,
 			)
+			const response = requestSignal
+				? await rejectOnAbort(created, requestSignal, this.providerName)
+				: await created
+
+			// A cancellation that lands while the GLM request is in flight must not be reported as a
+			// completed prompt: the arrived content is discarded and the abort contract is raised
+			// instead, which is the behaviour the base provider already has for every other model.
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
+
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
-			throw handleOpenAIError(error, this.providerName)
+			throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+		} finally {
+			// Completion, HTTP failure and the abort-driven throw all leave the request
+			// through here, so the bridge is released on whichever path the request took.
+			bridge.dispose()
 		}
 	}
 }
