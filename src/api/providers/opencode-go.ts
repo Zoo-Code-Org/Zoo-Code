@@ -281,13 +281,12 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 			headers: { "x-opencode-session": metadata?.taskId ?? this.sessionId },
 		})
 
-		// chunk.usage carries the request's full totals, and Go-plan models
-		// (DeepSeek) may repeat it on many chunks. Keep only the last one.
+		// chunk.usage carries the full request totals (repeated on many
+		// chunks by Go-plan models); keep only the last one, emit it once.
 		let lastUsage: OpenAI.CompletionUsage | undefined
 
-		// A stream that dies mid-request still consumed tokens. Stash the
-		// failure and emit the stored usage below before rethrowing, so the
-		// failed request stays accounted for.
+		// Stash a mid-stream failure so the stored usage below is emitted
+		// before the error propagates; the failed request stays accounted.
 		let streamError: unknown
 		let streamFailed = false
 
@@ -327,9 +326,6 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 			streamError = error
 		}
 
-		// One usage event per request, with the last chunk's totals. The task
-		// loop adds every usage event it receives, so per-chunk yields would
-		// inflate tokensIn and trigger runaway condense loops (issue 1365).
 		if (lastUsage) {
 			yield {
 				type: "usage",
