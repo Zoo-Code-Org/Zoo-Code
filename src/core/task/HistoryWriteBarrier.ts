@@ -18,7 +18,7 @@ export class HistoryWriteBarrier {
 	replace<T>(write: () => T | Promise<T>): Promise<T> {
 		const previous = this.replacement ?? Promise.allSettled(this.saves)
 		const result = previous.then(write)
-		const pending = result.then(
+		const pending: Promise<void> = result.then(
 			() => this.finishReplacement(pending),
 			() => this.finishReplacement(pending),
 		)
