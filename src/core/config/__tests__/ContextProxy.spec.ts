@@ -77,12 +77,13 @@ describe("ContextProxy", () => {
 
 	describe("constructor", () => {
 		it("should initialize state cache with all global state keys", () => {
-			// +4 for the migration checks:
+			// +5 for the migration checks:
 			// 1. openRouterImageGenerationSettings
 			// 2. customCondensingPrompt
 			// 3. customSupportPrompts (for migrateOldDefaultCondensingPrompt)
 			// 4. mimoApiKey (legacy plaintext secret migration)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4)
+			// 5. vertexJsonCredentials (legacy plaintext secret migration)
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 5)
 			for (const key of GLOBAL_STATE_KEYS) {
 				expect(mockGlobalState.get).toHaveBeenCalledWith(key)
 			}
@@ -91,6 +92,7 @@ describe("ContextProxy", () => {
 			expect(mockGlobalState.get).toHaveBeenCalledWith("customCondensingPrompt")
 			expect(mockGlobalState.get).toHaveBeenCalledWith("customSupportPrompts")
 			expect(mockGlobalState.get).toHaveBeenCalledWith("mimoApiKey")
+			expect(mockGlobalState.get).toHaveBeenCalledWith("vertexJsonCredentials")
 		})
 
 		it("should initialize secret cache with all secret keys", () => {
@@ -108,13 +110,13 @@ describe("ContextProxy", () => {
 		it("should return value from cache when it exists", async () => {
 			// Manually set a value in the cache
 			await proxy.updateGlobalState("apiProvider", "deepseek")
+			mockGlobalState.get.mockClear()
 
 			// Should return the cached value
 			const result = proxy.getGlobalState("apiProvider")
 			expect(result).toBe("deepseek")
 
-			// Original context should be called once during updateGlobalState (+4 for migration checks)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4) // From initialization + migration checks
+			expect(mockGlobalState.get).not.toHaveBeenCalled()
 		})
 
 		it("should handle default values correctly", async () => {
@@ -741,6 +743,14 @@ describe("ContextProxy", () => {
 	})
 
 	describe("setProviderSettings", () => {
+		it("clears inline Vertex credentials when the next profile uses a key file", async () => {
+			await proxy.setProviderSettings({ vertexJsonCredentials: '{"type":"service_account"}' })
+			await proxy.setProviderSettings({ vertexKeyFile: "/test/vertex.json" })
+
+			expect(mockSecrets.delete).toHaveBeenCalledWith("vertexJsonCredentials")
+			expect(proxy.getProviderSettings().vertexJsonCredentials).toBeUndefined()
+		})
+
 		it("stores and returns the complete NanoGPT configuration across secret and global state", async () => {
 			await proxy.setProviderSettings({
 				apiProvider: providerIdentifiers.nanogpt,
@@ -855,16 +865,19 @@ describe("ContextProxy", () => {
 			}
 
 			// Total calls should include initial setup + reset operations
-			// (+1 legacy plaintext location cleared by reset)
-			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length + 1
+			// (+2 legacy plaintext locations cleared by reset)
+			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length + 2
 			expect(mockGlobalState.update).toHaveBeenCalledTimes(expectedUpdateCalls)
 		})
 
-		it("should clear the legacy plaintext MiMo key location", async () => {
-			await proxy.resetAllState()
+		it.each(["mimoApiKey", "vertexJsonCredentials"])(
+			"should clear the legacy plaintext %s location",
+			async (key) => {
+				await proxy.resetAllState()
 
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
-		})
+				expect(mockGlobalState.update).toHaveBeenCalledWith(key, undefined)
+			},
+		)
 
 		it("should delete all secrets", async () => {
 			// Setup initial secrets
@@ -979,6 +992,36 @@ describe("ContextProxy", () => {
 	})
 
 	describe("legacy plaintext secret migration", () => {
+		const vertexCredentials = JSON.stringify({ type: "service_account", private_key: "synthetic-test-value" })
+
+		it("persists inline Vertex credentials as a secret and returns them to the provider", async () => {
+			await proxy.setValues({ vertexJsonCredentials: vertexCredentials })
+
+			expect(mockSecrets.store).toHaveBeenCalledWith("vertexJsonCredentials", vertexCredentials)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("vertexJsonCredentials", expect.anything())
+			expect(proxy.getProviderSettings().vertexJsonCredentials).toBe(vertexCredentials)
+		})
+
+		it("migrates inline Vertex credentials before removing them from global state", async () => {
+			mockGlobalState.get.mockImplementation((key: string) =>
+				key === "vertexJsonCredentials" ? vertexCredentials : undefined,
+			)
+			mockSecrets.get.mockResolvedValue(undefined)
+			let finishStore: (() => void) | undefined
+			mockSecrets.store.mockReturnValueOnce(new Promise<void>((resolve) => (finishStore = resolve)))
+			const upgradedProxy = new ContextProxy(mockContext)
+			const initialize = upgradedProxy.initialize()
+			await vi.waitFor(() =>
+				expect(mockSecrets.store).toHaveBeenCalledWith("vertexJsonCredentials", vertexCredentials),
+			)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("vertexJsonCredentials", undefined)
+			finishStore?.()
+			await initialize
+
+			expect(mockGlobalState.update).toHaveBeenCalledWith("vertexJsonCredentials", undefined)
+			expect(upgradedProxy.getProviderSettings().vertexJsonCredentials).toBe(vertexCredentials)
+		})
+
 		it("moves a plaintext MiMo API key into secret storage and clears the plaintext copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>

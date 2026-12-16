@@ -381,6 +381,7 @@ export const SECRET_STATE_KEYS = [
 	"awsApiKey",
 	"awsSecretKey",
 	"awsSessionToken",
+	"vertexJsonCredentials",
 	"openAiApiKey",
 	"ollamaApiKey",
 	"geminiApiKey",
