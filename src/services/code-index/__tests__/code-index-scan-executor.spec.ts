@@ -11,7 +11,7 @@ function setup() {
 		scanner,
 		vectorStore,
 		stateManager,
-		executor: new CodeIndexScanExecutor("/workspace", scanner, vectorStore.markIndexingIncomplete, stateManager),
+		executor: new CodeIndexScanExecutor("/workspace", scanner, vectorStore, stateManager),
 	}
 }
 
@@ -79,29 +79,14 @@ describe("CodeIndexScanExecutor", () => {
 	})
 
 	it.each(["runFullScan", "runIncrementalScan"] as const)(
-		"%s returns cancellation when a stopped scan still returns a result",
+		"%s returns cancellation before validating results",
 		async (method) => {
 			const { executor, scanner } = setup()
 			const controller = new AbortController()
-			scanner.scanDirectory.mockImplementationOnce(async () => {
-				controller.abort()
-				return { stats: { processed: 0, skipped: 0 }, totalBlockCount: 0 }
-			})
+			// Abort before the unconfigured scanner returns a missing result.
+			controller.abort()
 			await expect(executor[method](controller.signal)).resolves.toBe(false)
 			expect(scanner.scanDirectory).toHaveBeenCalledOnce()
-		},
-	)
-
-	it.each(["runFullScan", "runIncrementalScan"] as const)(
-		"%s skips scanning when stopped while marking the index incomplete",
-		async (method) => {
-			const { executor, scanner, vectorStore } = setup()
-			const controller = new AbortController()
-			vectorStore.markIndexingIncomplete.mockImplementationOnce(async () => controller.abort())
-
-			await expect(executor[method](controller.signal)).resolves.toBe(false)
-			expect(vectorStore.markIndexingIncomplete).toHaveBeenCalledWith(controller.signal)
-			expect(scanner.scanDirectory).not.toHaveBeenCalled()
 		},
 	)
 

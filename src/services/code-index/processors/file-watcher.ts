@@ -18,8 +18,7 @@ import {
 } from "../interfaces"
 import { codeParser } from "./parser"
 import { FilePreparation } from "./file-preparation"
-import { CacheManager, INCOMPLETE_INDEX_HASH } from "../cache-manager"
-import { runIndexWrite } from "../index-writer"
+import { CacheManager } from "../cache-manager"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 import { sanitizeErrorMessage } from "../shared/validation-helpers"
@@ -51,34 +50,28 @@ export class FileWatcher implements IFileWatcher {
 	private consecutiveFailedBatches = 0
 	private circuitBreakerOpen = false
 
-	private _onDidStartBatchProcessing = new vscode.EventEmitter<string[]>()
-	private _onBatchProgressUpdate = new vscode.EventEmitter<{
+	private readonly _onDidStartBatchProcessing = new vscode.EventEmitter<string[]>()
+	private readonly _onBatchProgressUpdate = new vscode.EventEmitter<{
 		processedInBatch: number
 		totalInBatch: number
 		currentFile?: string
 	}>()
-	private _onDidFinishBatchProcessing = new vscode.EventEmitter<BatchProcessingSummary>()
+	private readonly _onDidFinishBatchProcessing = new vscode.EventEmitter<BatchProcessingSummary>()
 
 	/**
 	 * Event emitted when a batch of files begins processing
 	 */
-	public get onDidStartBatchProcessing() {
-		return this._onDidStartBatchProcessing.event
-	}
+	public readonly onDidStartBatchProcessing = this._onDidStartBatchProcessing.event
 
 	/**
 	 * Event emitted to report progress during batch processing
 	 */
-	public get onBatchProgressUpdate() {
-		return this._onBatchProgressUpdate.event
-	}
+	public readonly onBatchProgressUpdate = this._onBatchProgressUpdate.event
 
 	/**
 	 * Event emitted when a batch of files has finished processing
 	 */
-	public get onDidFinishBatchProcessing() {
-		return this._onDidFinishBatchProcessing.event
-	}
+	public readonly onDidFinishBatchProcessing = this._onDidFinishBatchProcessing.event
 
 	/**
 	 * Creates a new file watcher
@@ -137,9 +130,6 @@ export class FileWatcher implements IFileWatcher {
 	async initialize(): Promise<void> {
 		if (this.watcherLifetime.signal.aborted) {
 			this.watcherLifetime = new AbortController()
-			this._onDidStartBatchProcessing = new vscode.EventEmitter()
-			this._onBatchProgressUpdate = new vscode.EventEmitter()
-			this._onDidFinishBatchProcessing = new vscode.EventEmitter()
 			if (this.ownsIgnoreController) this.ignoreController = new RooIgnoreController(this.workspacePath)
 		}
 		const { signal } = this.watcherLifetime
@@ -257,15 +247,12 @@ export class FileWatcher implements IFileWatcher {
 		totalFilesInBatch: number,
 		pathsToExplicitlyDelete: string[],
 		filesToUpsertDetails: Array<{ path: string; uri: vscode.Uri; originalType: "create" | "change" }>,
-	): Promise<{ overallBatchError?: Error; processedCount: number }> {
+	): Promise<{ overallBatchError?: Error; clearedPaths: Set<string>; processedCount: number }> {
 		let overallBatchError: Error | undefined
 		const allPathsToClearFromDB = new Set<string>(pathsToExplicitlyDelete)
 
 		for (const fileDetail of filesToUpsertDetails) {
-			if (
-				fileDetail.originalType === "change" ||
-				this.cacheManager.getHash(fileDetail.path) === INCOMPLETE_INDEX_HASH
-			) {
+			if (fileDetail.originalType === "change") {
 				allPathsToClearFromDB.add(fileDetail.path)
 			}
 		}
@@ -274,11 +261,9 @@ export class FileWatcher implements IFileWatcher {
 			try {
 				await this.vectorStore.deletePointsByMultipleFilePaths(Array.from(allPathsToClearFromDB))
 				// These hashes no longer represent indexed files, even if the batch was stopped.
-				for (const path of pathsToExplicitlyDelete) this.cacheManager.deleteHash(path)
-				for (const { path } of filesToUpsertDetails) {
-					if (allPathsToClearFromDB.has(path)) this.cacheManager.updateHash(path, INCOMPLETE_INDEX_HASH)
-				}
-				if (signal.aborted) return { processedCount: processedCountInBatch }
+				for (const path of allPathsToClearFromDB) this.cacheManager.deleteHash(path)
+				if (signal.aborted)
+					return { clearedPaths: allPathsToClearFromDB, processedCount: processedCountInBatch }
 
 				for (const path of pathsToExplicitlyDelete) {
 					batchResults.push({ path, status: "success" })
@@ -290,7 +275,8 @@ export class FileWatcher implements IFileWatcher {
 					})
 				}
 			} catch (error: any) {
-				if (signal.aborted) return { processedCount: processedCountInBatch }
+				if (signal.aborted)
+					return { clearedPaths: allPathsToClearFromDB, processedCount: processedCountInBatch }
 				const errorStatus = error?.status || error?.response?.status || error?.statusCode
 				const errorMessage = error instanceof Error ? error.message : String(error)
 
@@ -316,7 +302,7 @@ export class FileWatcher implements IFileWatcher {
 			}
 		}
 
-		return { overallBatchError, processedCount: processedCountInBatch }
+		return { overallBatchError, clearedPaths: allPathsToClearFromDB, processedCount: processedCountInBatch }
 	}
 
 	private async _processFilesAndPrepareUpserts(
@@ -433,12 +419,6 @@ export class FileWatcher implements IFileWatcher {
 		overallBatchError?: Error,
 	): Promise<Error | undefined> {
 		if (pointsForBatchUpsert.length > 0 && this.vectorStore && !overallBatchError) {
-			if (signal.aborted) return overallBatchError
-			// A partial publication must be cleared and rebuilt on the next scan,
-			// including for files that had no previous index entry.
-			for (const { path } of successfullyProcessedForUpsert) {
-				this.cacheManager.updateHash(path, INCOMPLETE_INDEX_HASH)
-			}
 			try {
 				for (let i = 0; i < pointsForBatchUpsert.length; i += this.batchSegmentThreshold) {
 					const batch = pointsForBatchUpsert.slice(i, i + this.batchSegmentThreshold)
@@ -503,20 +483,13 @@ export class FileWatcher implements IFileWatcher {
 		return overallBatchError
 	}
 
-	private processBatch(
+	private async processBatch(
 		eventsToProcess: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }>,
 	): Promise<void> {
-		const { signal } = this.watcherLifetime
-		return runIndexWrite(this.cacheManager, () => this.writeBatch(eventsToProcess, signal))
-	}
-
-	private async writeBatch(
-		eventsToProcess: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }>,
-		signal: AbortSignal,
-	): Promise<void> {
-		if (signal.aborted) return
 		const batchResults: FileProcessingResult[] = []
 		let processedCountInBatch = 0
+		const { signal } = this.watcherLifetime
+		if (signal.aborted) return
 		const totalFilesInBatch = eventsToProcess.size
 		let overallBatchError: Error | undefined
 

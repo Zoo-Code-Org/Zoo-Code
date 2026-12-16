@@ -4,11 +4,11 @@ import { FileWatcher } from "../processors/file-watcher"
 import { CodeIndexOrchestrator } from "../orchestrator"
 import { CodeIndexStateManager } from "../state-manager"
 import type { CodeIndexConfigManager } from "../config-manager"
-import { CacheManager } from "../cache-manager"
+import type { CacheManager } from "../cache-manager"
 import type { DirectoryScanner } from "../processors"
 import type { FileProcessingResult, IVectorStore } from "../interfaces"
 import { TelemetryService } from "@roo-code/telemetry"
-import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
+import { makeUri } from "../../../test-utils/vscode"
 
 vi.mock("../processors/parser", () => ({ codeParser: {} }))
 vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {} }))
@@ -41,7 +41,6 @@ vi.mock("vscode", () => {
 	}
 	return {
 		EventEmitter,
-		Uri: { joinPath: (base: vscode.Uri, ...parts: string[]) => makeUri([base.fsPath, ...parts].join("/")) },
 		RelativePattern: class {},
 		workspace: {
 			createFileSystemWatcher: () => ({
@@ -57,10 +56,7 @@ vi.mock("vscode", () => {
 function setup() {
 	// These doubles provide only the members used by watcher startup and the no-upsert batches below.
 	const config = { isFeatureConfigured: true } as CodeIndexConfigManager
-	const context = makeExtensionContext({ globalStorageUri: makeUri("/synthetic/storage") })
-	const cache = new CacheManager(context, "/workspace")
-	vi.spyOn(cache, "updateHash").mockImplementation(() => {})
-	vi.spyOn(cache, "deleteHash").mockImplementation(() => {})
+	const cache = {} as CacheManager
 	const store = {
 		initialize: vi.fn<IVectorStore["initialize"]>(),
 		upsertPoints: vi.fn<IVectorStore["upsertPoints"]>(),
@@ -75,6 +71,7 @@ function setup() {
 		markIndexingIncomplete: vi.fn<IVectorStore["markIndexingIncomplete"]>(),
 	} satisfies IVectorStore
 	const scanner = {} as DirectoryScanner
+	const context = {} as vscode.ExtensionContext
 	const watcher = new FileWatcher("/workspace", context, cache, undefined, store, undefined, undefined, 60)
 	const state = new CodeIndexStateManager()
 	const orchestrator = new CodeIndexOrchestrator(config, state, "/workspace", cache, store, scanner, watcher)
@@ -88,51 +85,6 @@ function enqueueBatch(watcher: FileWatcher, path: string, type: "create" | "dele
 		watcher["accumulatedEvents"].set(filePath, { uri: makeUri(filePath), type })
 	}
 }
-
-it("does not let stopped initialization start a watcher or overwrite the replacement state", async () => {
-	const { orchestrator, state, store } = setup()
-	Object.defineProperty(vscode.workspace, "workspaceFolders", {
-		configurable: true,
-		value: [{ uri: makeUri("/workspace") }],
-	})
-	let finishInit!: (created: boolean) => void
-	let startInit!: () => void
-	const initialized = new Promise<boolean>((resolve) => {
-		finishInit = resolve
-	})
-	const started = new Promise<void>((resolve) => {
-		startInit = resolve
-	})
-	store.initialize
-		.mockImplementationOnce(() => {
-			startInit()
-			return initialized
-		})
-		.mockResolvedValue(false)
-	store.hasIndexedData.mockResolvedValue(false)
-	const scan = vi.spyOn(orchestrator["scanExecutor"], "runFullScan").mockResolvedValue(true)
-	const watch = vi.fn<(signal?: AbortSignal) => Promise<void>>().mockResolvedValue(undefined)
-	orchestrator["_startWatcher"] = watch
-	const stale = orchestrator.startIndexing()
-	try {
-		await started
-		orchestrator.stopIndexing()
-		const current = orchestrator.startIndexing()
-		await Promise.resolve()
-		expect(store.initialize).toHaveBeenCalledOnce()
-		expect(watch).not.toHaveBeenCalled()
-		finishInit(false)
-		await Promise.all([stale, current])
-		expect(store.initialize).toHaveBeenCalledTimes(2)
-		expect(scan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ aborted: false }))
-		expect(watch).toHaveBeenCalledOnce()
-		expect(state.state).toBe("Indexed")
-	} finally {
-		finishInit(false)
-		await stale
-		Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
-	}
-})
 
 // Exhaust all success/failure histories up to six batches; the model's provider result is an oracle.
 const histories = Array.from({ length: 64 }, (_, mask) =>

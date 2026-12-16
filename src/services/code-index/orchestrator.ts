@@ -5,7 +5,6 @@ import { CodeIndexStateManager, IndexingState } from "./state-manager"
 import { IFileWatcher, IVectorStore, BatchProcessingSummary } from "./interfaces"
 import { DirectoryScanner } from "./processors"
 import { CacheManager } from "./cache-manager"
-import { runIndexWrite } from "./index-writer"
 import { CodeIndexScanExecutor } from "./code-index-scan-executor"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
@@ -29,21 +28,13 @@ export class CodeIndexOrchestrator {
 		scanner: DirectoryScanner,
 		private readonly fileWatcher: IFileWatcher,
 	) {
-		this.scanExecutor = new CodeIndexScanExecutor(
-			workspacePath,
-			scanner,
-			(signal) =>
-				runIndexWrite(cacheManager, async () => {
-					if (!signal.aborted) await vectorStore.markIndexingIncomplete()
-				}),
-			stateManager,
-		)
+		this.scanExecutor = new CodeIndexScanExecutor(workspacePath, scanner, vectorStore, stateManager)
 	}
 
 	/**
 	 * Starts the file watcher if not already running.
 	 */
-	private async _startWatcher(signal?: AbortSignal): Promise<void> {
+	private async _startWatcher(): Promise<void> {
 		if (!this.configManager.isFeatureConfigured) {
 			throw new Error("Cannot start watcher: Service not configured.")
 		}
@@ -52,7 +43,6 @@ export class CodeIndexOrchestrator {
 
 		try {
 			await this.fileWatcher.initialize()
-			if (signal?.aborted) return
 
 			let circuitBreakerOpen = false
 
@@ -148,42 +138,52 @@ export class CodeIndexOrchestrator {
 		let clearIndexOnError = false
 
 		try {
-			const ready = await runIndexWrite(this.cacheManager, async () => {
-				if (signal.aborted) return undefined
-				const collectionCreated = await this.vectorStore.initialize()
-				clearIndexOnError = collectionCreated
-				if (collectionCreated) await this.cacheManager.clearCacheFile()
-				if (signal.aborted) return undefined
-				return { incremental: !collectionCreated && (await this.vectorStore.hasIndexedData()) }
-			})
-			if (!ready || signal.aborted) return
+			const collectionCreated = await this.vectorStore.initialize()
 
-			const scanned = ready.incremental
-				? await this.scanExecutor.runIncrementalScan(signal)
-				: await this.scanExecutor.runFullScan(signal)
-			if (!scanned) {
-				await this.flushStoppedScan()
-				if (signal.aborted) return
-				this.stopWatcher()
-				this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
-				return
+			clearIndexOnError = collectionCreated
+
+			if (collectionCreated) {
+				await this.cacheManager.clearCacheFile()
 			}
 
-			if (signal.aborted) return
-			await this._startWatcher(signal)
-			await runIndexWrite(this.cacheManager, async () => {
-				if (!signal.aborted) await this.vectorStore.markIndexingComplete()
-			})
-			if (!signal.aborted) {
+			// Check if the collection already has indexed data
+			// If it does, we can skip the full scan and just start the watcher
+			const hasExistingData = await this.vectorStore.hasIndexedData()
+
+			if (hasExistingData && !collectionCreated) {
+				if (!(await this.scanExecutor.runIncrementalScan(signal))) {
+					await this.cacheManager.flush()
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
+
+				await this._startWatcher()
+
+				// Mark indexing as complete after successful incremental scan
+				await this.vectorStore.markIndexingComplete()
+
+				this.stateManager.setSystemState("Indexed", t("embeddings:orchestrator.fileWatcherStarted"))
+			} else {
+				if (!(await this.scanExecutor.runFullScan(signal))) {
+					await this.cacheManager.flush()
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+					return
+				}
+
+				await this._startWatcher()
+
+				// Mark indexing as complete after successful full scan
+				await this.vectorStore.markIndexingComplete()
+
 				this.stateManager.setSystemState("Indexed", t("embeddings:orchestrator.fileWatcherStarted"))
 			}
-		} catch (error: any) {
+		} catch (error) {
 			// Handle abort gracefully — not an error, just a user-initiated stop
-			if (signal.aborted) return
-			if (error?.name === "AbortError") {
+			if ((error instanceof Error && error.name === "AbortError") || signal.aborted) {
 				console.log("[CodeIndexOrchestrator] Indexing aborted by user.")
-				await this.flushStoppedScan()
-				if (signal.aborted) return
+				await this.cacheManager.flush()
 				this.stopWatcher()
 				this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
 				return
@@ -197,51 +197,38 @@ export class CodeIndexOrchestrator {
 				location: "startIndexing",
 			})
 			if (clearIndexOnError) {
-				await runIndexWrite(this.cacheManager, async () => {
-					if (signal.aborted) return
-					try {
-						await this.vectorStore.clearCollection()
-						await this.cacheManager.clearCacheFile()
-					} catch (cleanupError) {
-						console.error("[CodeIndexOrchestrator] Failed to clean up after error:", cleanupError)
-						TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
-							error: "Index cleanup failed",
-							location: "startIndexing.cleanup",
-						})
-					}
-				})
+				try {
+					await this.vectorStore.clearCollection()
+				} catch (cleanupError) {
+					console.error("[CodeIndexOrchestrator] Failed to clean up after error:", cleanupError)
+					TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
+						error: "Index cleanup failed",
+						location: "startIndexing.cleanup",
+					})
+				}
+				// Indexing started but failed mid-way - clear cache to avoid cache-Qdrant mismatch
+				await this.cacheManager.clearCacheFile()
+				console.log(
+					"[CodeIndexOrchestrator] Indexing failed after starting. Clearing cache to avoid inconsistency.",
+				)
+			} else {
+				console.log("[CodeIndexOrchestrator] Preserving existing index and cache for a retry.")
 			}
-			if (signal.aborted) return
 
 			this.stateManager.setSystemState(
 				"Error",
 				t("embeddings:orchestrator.failedDuringInitialScan", {
-					errorMessage: error.message || t("embeddings:orchestrator.unknownError"),
+					errorMessage:
+						error instanceof Error && error.message
+							? error.message
+							: t("embeddings:orchestrator.unknownError"),
 				}),
 			)
 			this.stopWatcher()
 		} finally {
-			if (this._abortController?.signal === signal) {
-				this._isProcessing = false
-				this._abortController = null
-			}
+			this._isProcessing = false
+			this._abortController = null
 		}
-	}
-
-	private async flushStoppedScan(): Promise<void> {
-		await runIndexWrite(this.cacheManager, async () => {
-			try {
-				await this.cacheManager.flush()
-			} catch (error) {
-				// Retain the retry for a flushed cancellation, without changing a replacement owner's state.
-				console.warn("[CodeIndexOrchestrator] Retrying cache flush after cancellation:", error)
-				try {
-					await this.cacheManager.flush()
-				} catch (retryError) {
-					console.error("[CodeIndexOrchestrator] Failed to flush cache after cancellation:", retryError)
-				}
-			}
-		})
 	}
 
 	/**
@@ -254,9 +241,6 @@ export class CodeIndexOrchestrator {
 			this._abortController = null
 		}
 		this.stopWatcher()
-		if (this.stateManager.state === "Stopping") {
-			this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
-		}
 	}
 
 	/**
@@ -278,36 +262,32 @@ export class CodeIndexOrchestrator {
 	 * and resetting the cache file.
 	 */
 	public async clearIndexData(): Promise<void> {
-		this.stopIndexing()
 		this._isProcessing = true
 
 		try {
-			await runIndexWrite(this.cacheManager, async () => {
-				try {
-					if (this.configManager.isFeatureConfigured) {
-						await this.vectorStore.deleteCollection()
-					} else {
-						console.warn(
-							"[CodeIndexOrchestrator] Service not configured, skipping vector collection clear.",
-						)
-					}
-				} catch (error) {
-					const message = error instanceof Error ? error.message : String(error)
-					console.error("[CodeIndexOrchestrator] Failed to clear vector collection:", error)
-					TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
-						error: message,
-						stack: error instanceof Error ? error.stack : undefined,
-						location: "clearIndexData",
-					})
-					this.stateManager.setSystemState("Error", `Failed to clear vector collection: ${message}`)
-					return
-				}
+			await this.stopWatcher()
 
-				await this.cacheManager.clearCacheFile()
-				if (this.stateManager.state !== "Error") {
-					this.stateManager.setSystemState("Standby", "Index data cleared successfully.")
+			try {
+				if (this.configManager.isFeatureConfigured) {
+					await this.vectorStore.deleteCollection()
+				} else {
+					console.warn("[CodeIndexOrchestrator] Service not configured, skipping vector collection clear.")
 				}
-			})
+			} catch (error: any) {
+				console.error("[CodeIndexOrchestrator] Failed to clear vector collection:", error)
+				TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
+					error: error instanceof Error ? error.message : String(error),
+					stack: error instanceof Error ? error.stack : undefined,
+					location: "clearIndexData",
+				})
+				this.stateManager.setSystemState("Error", `Failed to clear vector collection: ${error.message}`)
+			}
+
+			await this.cacheManager.clearCacheFile()
+
+			if (this.stateManager.state !== "Error") {
+				this.stateManager.setSystemState("Standby", "Index data cleared successfully.")
+			}
 		} finally {
 			this._isProcessing = false
 		}

@@ -236,7 +236,6 @@ describe("FileWatcher", () => {
 			const hashes = new Map([[removed.fsPath, createHash("sha256").update("test content").digest("hex")]])
 			mockCacheManager.getHash.mockImplementation((path: string) => hashes.get(path))
 			mockCacheManager.deleteHash.mockImplementation((path: string) => hashes.delete(path))
-			mockCacheManager.updateHash.mockImplementation((path: string, hash: string) => hashes.set(path, hash))
 			vi.mocked(vscode.workspace.fs.readFile).mockResolvedValue(Buffer.from("test content"))
 			const added = vscode.Uri.file("/mock/workspace/src/added.ts")
 			const batch = fileWatcher["processBatch"](
@@ -245,7 +244,7 @@ describe("FileWatcher", () => {
 					[added.fsPath, { uri: added, type: "create" }],
 				]),
 			)
-			await vi.waitFor(() => expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce())
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce()
 			fileWatcher.dispose()
 			await fileWatcher.initialize()
 			finishDeletion()
@@ -254,7 +253,7 @@ describe("FileWatcher", () => {
 			expect(vscode.workspace.fs.readFile).not.toHaveBeenCalled()
 			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
 			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
-			expect(hashes.get(removed.fsPath)).toBe(eventType === "change" ? "incomplete-index" : undefined)
+			expect(hashes.has(removed.fsPath)).toBe(false)
 
 			const restored = await fileWatcher.processFile(removed.fsPath)
 			expect(restored.status).toBe("processed_for_batching")
@@ -298,8 +297,7 @@ describe("FileWatcher", () => {
 			const processing = fileWatcher["processBatch"](new Map(files))
 			await started
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
-			const markers = files.map(([file]) => [file, "incomplete-index"])
-			expect(mockCacheManager.updateHash.mock.calls).toEqual(markers)
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 			fileWatcher.dispose()
 			if (succeeds) finishWrite()
 			else failWrite(new Error("upsert failed"))
@@ -307,55 +305,9 @@ describe("FileWatcher", () => {
 			await vi.runOnlyPendingTimersAsync()
 
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
-			expect(mockCacheManager.updateHash.mock.calls).toEqual(markers)
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
 		},
 	)
-
-	it("waits for the old writer and then clears an interrupted file before rebuilding it", async () => {
-		let finishWrite!: () => void
-		let startWrite!: () => void
-		const pendingWrite = new Promise<void>((resolve) => {
-			finishWrite = resolve
-		})
-		const started = new Promise<void>((resolve) => {
-			startWrite = resolve
-		})
-		mockVectorStore.upsertPoints.mockImplementationOnce(() => {
-			startWrite()
-			return pendingWrite
-		})
-		const hashes = new Map<string, string>()
-		mockCacheManager.getHash.mockImplementation((file: string) => hashes.get(file))
-		mockCacheManager.updateHash.mockImplementation((file: string, hash: string) => hashes.set(file, hash))
-		const uri = vscode.Uri.file("/mock/workspace/src/retry.ts")
-		const event = new Map([[uri.fsPath, { uri, type: "create" as const }]])
-		const oldListener = vi.fn()
-		fileWatcher.onDidFinishBatchProcessing(oldListener)
-		const old = fileWatcher["processBatch"](event)
-		await started
-		fileWatcher.dispose()
-		await fileWatcher.initialize()
-		const replacementListener = vi.fn()
-		fileWatcher.onDidFinishBatchProcessing(replacementListener)
-		const replacement = fileWatcher["processBatch"](event)
-		await Promise.resolve()
-		try {
-			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
-			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
-			expect(hashes.get(uri.fsPath)).toBe("incomplete-index")
-		} finally {
-			finishWrite()
-			await Promise.all([old, replacement])
-		}
-		expect(oldListener).not.toHaveBeenCalled()
-		expect(replacementListener).toHaveBeenCalledOnce()
-		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([uri.fsPath])
-		expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2)
-		expect(mockVectorStore.deletePointsByMultipleFilePaths.mock.invocationCallOrder[0]).toBeLessThan(
-			mockVectorStore.upsertPoints.mock.invocationCallOrder[1],
-		)
-		expect(hashes.get(uri.fsPath)).toBe(createHash("sha256").update("test content").digest("hex"))
-	})
 
 	it("does not start embedding a file whose parsing outlasts the watcher", async () => {
 		let finishParsing!: (blocks: Awaited<ReturnType<typeof codeParser.parseFile>>) => void

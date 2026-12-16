@@ -1,4 +1,4 @@
-import type { IDirectoryScanner } from "./interfaces"
+import type { IDirectoryScanner, IVectorStore } from "./interfaces"
 import type { CodeIndexStateManager } from "./state-manager"
 import { t } from "../../i18n"
 
@@ -7,7 +7,7 @@ export class CodeIndexScanExecutor {
 	constructor(
 		private readonly workspacePath: string,
 		private readonly scanner: IDirectoryScanner,
-		private readonly markIndexingIncomplete: (signal: AbortSignal) => Promise<void>,
+		private readonly vectorStore: Pick<IVectorStore, "markIndexingIncomplete">,
 		private readonly stateManager: Pick<CodeIndexStateManager, "setSystemState" | "reportBlockIndexingProgress">,
 	) {}
 
@@ -52,8 +52,7 @@ export class CodeIndexScanExecutor {
 		signal: AbortSignal,
 		kind: "full" | "incremental",
 	): Promise<{ indexed: number; found: number; batchErrors: Error[] } | undefined> {
-		await this.markIndexingIncomplete(signal)
-		if (signal.aborted) return undefined
+		await this.vectorStore.markIndexingIncomplete()
 		let indexed = 0
 		let found = 0
 		const batchErrors: Error[] = []
@@ -67,12 +66,10 @@ export class CodeIndexScanExecutor {
 				batchErrors.push(batchError)
 			},
 			(count: number) => {
-				if (signal.aborted) return
 				indexed += count
 				this.stateManager.reportBlockIndexingProgress(indexed, found)
 			},
 			(count: number) => {
-				if (signal.aborted) return
 				found += count
 				this.stateManager.reportBlockIndexingProgress(indexed, found)
 			},
