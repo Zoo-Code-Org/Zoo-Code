@@ -1,3 +1,4 @@
+import { captureError } from "../../../../test-utils/errors"
 import { getKimiCodeModels, kimiCodeModelSchema, mapKimiCodeModel } from "../kimi-code"
 
 describe("Kimi Code model discovery", () => {
@@ -96,6 +97,59 @@ describe("Kimi Code model discovery", () => {
 		await result
 		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	// The handler calls this fetcher from a Task-scoped request path, so the caller's
+	// cancellation - not just the 10s ceiling - has to own the discovery request.
+	it("rejects before the request when the caller signal is already aborted", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch")
+		await expect(getKimiCodeModels("token", { signal: AbortSignal.abort() })).rejects.toMatchObject({
+			name: "AbortError",
+		})
+		expect(fetchSpy).not.toHaveBeenCalled()
+	})
+
+	it("aborts the in-flight models request when the caller signal aborts", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+			return new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+			})
+		})
+		const controller = new AbortController()
+		const result = getKimiCodeModels("token", { signal: controller.signal })
+		const reason = new Error("caller cancelled")
+		controller.abort(reason)
+
+		await expect(result).rejects.toBe(reason)
+		// The fetch must observe a signal that follows the caller, proving the caller signal
+		// was merged with the timeout bound rather than dropped.
+		expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
+	})
+
+	it("aborts the models request on the deadline while the caller signal stays live", async () => {
+		// The deadline must be armed alongside the caller's signal: a stalled discovery is bounded by
+		// the 10 s ceiling, and the caller's controller is not the thing that fired.
+		vi.useFakeTimers()
+		let fetchSignal: AbortSignal | undefined
+		vi.spyOn(globalThis, "fetch").mockImplementation(((_input, init) => {
+			fetchSignal = init?.signal as AbortSignal
+			return new Promise((_resolve, reject) => {
+				fetchSignal?.addEventListener("abort", () => reject(fetchSignal?.reason), { once: true })
+			})
+		}) as typeof fetch)
+		const controller = new AbortController()
+		const pending = captureError(getKimiCodeModels("token", { signal: controller.signal }))
+		await vi.advanceTimersByTimeAsync(0)
+		expect(fetchSignal?.aborted).toBe(false)
+
+		// One millisecond before the ceiling the signal is still live, so a regression to a 1 ms deadline
+		// cannot pass this row.
+		await vi.advanceTimersByTimeAsync(9_999)
+		expect(fetchSignal?.aborted, "the deadline has not fired yet").toBe(false)
+		await vi.advanceTimersByTimeAsync(1)
+		await pending
+		expect(fetchSignal?.aborted, "the deadline reached the discovery request").toBe(true)
+		expect(controller.signal.aborted, "the deadline is not the caller's stop").toBe(false)
 	})
 
 	it("overrides maxTokens from server max_tokens in mapKimiCodeModel", () => {
