@@ -66,7 +66,7 @@ Persisted statuses are `active`, `completed`, `delegated`, and `interrupted`. `V
 | Deletion                    | `delete`, `deleteMany`, `ClineProvider.deleteTaskWithId`                    | Focused deletion tests                                    | Atomic history/checkpoint/directory deletion; unlink failures are best effort.   |
 | Live message save           | `Task.saveClineMessages`, `taskMetadata`, `ClineProvider.updateTaskHistory` | Persistence tests; known stale-save witness               | Disk-authoritative lifecycle-field ownership.                                    |
 
-Copied persisted-status membership occurs in `packages/types/src/task.ts`, `src/core/task-persistence/taskMetadata.ts`, `src/core/task/Task.ts`, `apps/cli/src/ui/types.ts`, `HistoryTrigger.tsx`, and the core task-history reader. The runtime `TaskStatus` vocabulary (`running`, `interactive`, `resumable`, `idle`, `none`) is intentionally separate but similarly named.
+Copied persisted-status membership occurs in `packages/types/src/task.ts`, `src/core/task-persistence/taskMetadata.ts`, `src/core/task/Task.ts`, and the core task-history reader. The CLI copies in `apps/cli/src/ui/types.ts` and `HistoryTrigger.tsx` were removed with the CLI. The runtime `TaskStatus` vocabulary (`running`, `interactive`, `resumable`, `idle`, `none`) is intentionally separate but similarly named.
 
 ### Scheduler and queue transitions
 
