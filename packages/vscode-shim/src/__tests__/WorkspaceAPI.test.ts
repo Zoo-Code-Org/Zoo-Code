@@ -5,7 +5,6 @@ import { tmpdir } from "os"
 import { WorkspaceAPI } from "../api/WorkspaceAPI.js"
 import { Uri } from "../classes/Uri.js"
 import { Range } from "../classes/Range.js"
-import { Position } from "../classes/Position.js"
 import { WorkspaceEdit } from "../classes/TextEdit.js"
 import { ExtensionContextImpl } from "../context/ExtensionContext.js"
 
@@ -161,77 +160,18 @@ describe("WorkspaceAPI", () => {
 	})
 
 	describe("applyEdit()", () => {
-		it("should apply single edit to file", async () => {
-			const filePath = path.join(workspacePath, "edit-test.txt")
-			fs.writeFileSync(filePath, "Hello World")
+		it("rejects editor edits without changing or creating files", async () => {
+			const existing = path.join(workspacePath, "existing.txt")
+			const missing = path.join(workspacePath, "missing.txt")
+			fs.writeFileSync(existing, "Original")
 
 			const edit = new WorkspaceEdit()
-			const uri = Uri.file(filePath)
-			edit.replace(uri, new Range(0, 0, 0, 5), "Hi")
+			edit.replace(Uri.file(existing), new Range(0, 0, 0, 8), "Proposed")
+			edit.replace(Uri.file(missing), new Range(0, 0, 0, 0), "Proposed")
 
-			const result = await workspaceAPI.applyEdit(edit)
-
-			expect(result).toBe(true)
-			expect(fs.readFileSync(filePath, "utf-8")).toBe("Hi World")
-		})
-
-		it("should apply insert edit", async () => {
-			const filePath = path.join(workspacePath, "insert-test.txt")
-			fs.writeFileSync(filePath, "World")
-
-			const edit = new WorkspaceEdit()
-			const uri = Uri.file(filePath)
-			edit.insert(uri, new Position(0, 0), "Hello ")
-
-			const result = await workspaceAPI.applyEdit(edit)
-
-			expect(result).toBe(true)
-			expect(fs.readFileSync(filePath, "utf-8")).toBe("Hello World")
-		})
-
-		it("should apply delete edit", async () => {
-			const filePath = path.join(workspacePath, "delete-test.txt")
-			fs.writeFileSync(filePath, "Hello World")
-
-			const edit = new WorkspaceEdit()
-			const uri = Uri.file(filePath)
-			edit.delete(uri, new Range(0, 5, 0, 11))
-
-			const result = await workspaceAPI.applyEdit(edit)
-
-			expect(result).toBe(true)
-			expect(fs.readFileSync(filePath, "utf-8")).toBe("Hello")
-		})
-
-		it("should create file if it doesn't exist", async () => {
-			const filePath = path.join(workspacePath, "new-file.txt")
-
-			const edit = new WorkspaceEdit()
-			const uri = Uri.file(filePath)
-			edit.insert(uri, new Position(0, 0), "New content")
-
-			const result = await workspaceAPI.applyEdit(edit)
-
-			expect(result).toBe(true)
-			expect(fs.readFileSync(filePath, "utf-8")).toBe("New content")
-		})
-
-		it("should update in-memory document", async () => {
-			const filePath = path.join(workspacePath, "memory-test.txt")
-			fs.writeFileSync(filePath, "Original")
-
-			// First open the document
-			const uri = Uri.file(filePath)
-			const document = await workspaceAPI.openTextDocument(uri)
-			expect(document.getText()).toBe("Original")
-
-			// Apply edit
-			const edit = new WorkspaceEdit()
-			edit.replace(uri, new Range(0, 0, 0, 8), "Modified")
-			await workspaceAPI.applyEdit(edit)
-
-			// Check in-memory document is updated
-			expect(document.getText()).toBe("Modified")
+			expect(await workspaceAPI.applyEdit(edit)).toBe(false)
+			expect(fs.readFileSync(existing, "utf-8")).toBe("Original")
+			expect(fs.existsSync(missing)).toBe(false)
 		})
 	})
 

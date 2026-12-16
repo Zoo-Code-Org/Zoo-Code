@@ -277,49 +277,25 @@ describe("writeToFileTool", () => {
 		})
 	})
 
-	describe("directory creation for new files", () => {
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories early when file does not exist (execute)",
-			async () => {
-				await executeWriteFileTool({}, { fileExists: false })
+	describe("CLI approval", () => {
+		afterEach(() => vi.unstubAllEnvs())
 
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
+		it("waits for complete arguments and approval before saving", async () => {
+			vi.stubEnv("ROO_CLI_RUNTIME", "1")
+			await executeWriteFileTool({}, { isPartial: true })
+			await executeWriteFileTool({}, { isPartial: true })
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockedFileExistsAtPath).not.toHaveBeenCalled()
 
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories when path has stabilized (partial)",
-			async () => {
-				// First call - path not yet stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
+			mockAskApproval.mockImplementationOnce(async () => {
 				expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-
-				// Second call with same path - path is now stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it("does not create directories when file exists", async () => {
-			await executeWriteFileTool({}, { fileExists: true })
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it("does not create directories when editType is cached as modify", async () => {
-			mockCline.diffViewProvider.editType = "modify"
-
+				expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+				return false
+			})
 			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it.skipIf(process.platform === "win32")("creates directories when editType is cached as create", async () => {
-			mockCline.diffViewProvider.editType = "create"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
+			expect(mockAskApproval).toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.revertChanges).toHaveBeenCalled()
 		})
 	})
 
