@@ -981,7 +981,7 @@
 	},
 	"core/webview/webviewMessageHandler.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 5
+			"count": 2
 		}
 	},
 	"services/__tests__/zoo-code-auth.test.ts": {
