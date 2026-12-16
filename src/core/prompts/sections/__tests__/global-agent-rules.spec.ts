@@ -205,7 +205,9 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 		const alias = "/mock/home-alias"
 		vi.mocked(mockRealpath).mockImplementation(async (dirPath: string) => {
 			if (String(dirPath) === alias) {
-				return homeDir
+				// fs.realpath returns the native form. path.resolve mirrors the
+				// compare-side fallback on every platform, so the pair matches.
+				return path.resolve(homeDir)
 			}
 			throw missing
 		})
@@ -222,5 +224,38 @@ describe("global AGENTS.md loading (issue #1179)", () => {
 		expect(mockRealpath).toHaveBeenCalledWith(alias)
 		expect(result).toContain("home workspace rules")
 		expect(result.split("home workspace rules")).toHaveLength(2)
+	})
+
+	it("skips a symlinked alias of the home directory in the subfolder list", async () => {
+		const alias = "/mock/home-alias"
+		vi.mocked(mockGetAgentsDirectoriesForCwd).mockResolvedValue([workspace, alias])
+		vi.mocked(mockRealpath).mockImplementation(async (dirPath: string) => {
+			if (String(dirPath) === alias) {
+				// fs.realpath returns the native form. path.resolve mirrors the
+				// compare-side fallback on every platform, so the pair matches.
+				return path.resolve(homeDir)
+			}
+			throw missing
+		})
+		vi.mocked(mockLstat).mockResolvedValue(fileStats as never)
+		readByPath({
+			[path.join(alias, "AGENTS.md")]: "global agent rules",
+			[path.join(homeDir, "AGENTS.md")]: "global agent rules",
+			[path.join(workspace, "AGENTS.md")]: "project agent rules",
+		})
+
+		const result = await addCustomInstructions("", "", workspace, "code", {
+			settings: {
+				todoListEnabled: true,
+				useAgentRules: true,
+				enableSubfolderRules: true,
+				newTaskRequireTodos: false,
+			},
+		})
+
+		expect(mockRealpath).toHaveBeenCalledWith(alias)
+		expect(result).toContain("global agent rules")
+		expect(result.split("global agent rules")).toHaveLength(2)
+		expect(result.split("project agent rules")).toHaveLength(2)
 	})
 })

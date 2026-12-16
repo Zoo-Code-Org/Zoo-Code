@@ -9,7 +9,8 @@
 \* Result: GlobalRules.cfg passes in 96 states. NoHome fails GlobalLoaded in 85 states. Duplicate fails NoDuplicateLoad in 93 states. EnumHome fails NoDuplicateLoad in 88 states.
 \* A gate or presence change clears the last build. The next Load action builds again.
 \* Cost: TLC runs in under 1 second for each config. Agent time is not measured.
-\* Review: 0 covered, 2 added, 0 gap. Round 2 added: the enumerated home entry in the passing model (PR 2986, GlobalRules.tla thread), and the symlink-home duplicate guard test (PR 2986, global-agent-rules.spec.ts thread).
+\* Review: 1 covered, 2 added, 1 gap. Round 2 added the enumerated home entry model and the symlink guard test (PR 2986 threads).
+\* Round 3: the alias enumeration test gap is covered by NoDuplicateLoad. The comment-length finding is a gap; style only, no model behavior.
 
 EXTENDS Naturals, Sequences
 
@@ -37,10 +38,8 @@ Init ==
     /\ built = FALSE
     /\ loaded = <<>>
 
-\* The enumeration branch adds the home entry when subfolder rules are on
-\* and discovery reaches the home directory. The loader keeps that entry
-\* in the source list. The skip decision in KeptSeq drops it.
-\* A home workspace never adds a second entry. The top load is skipped then.
+\* RawEnum adds the home entry to the source list when subfolder rules are on.
+\* KeptSeq drops that entry. A home workspace never adds a second one.
 RawEnum(base) ==
     IF isHomeProject THEN base
     ELSE IF subfolderOn /\ enumHome THEN base \o <<"home">>
