@@ -79,13 +79,13 @@ describe("CodeIndexScanExecutor", () => {
 	})
 
 	it.each(["runFullScan", "runIncrementalScan"] as const)(
-		"%s returns cancellation before validating results",
+		"%s returns cancellation when a stopped scan still returns a result",
 		async (method) => {
 			const { executor, scanner } = setup()
 			const controller = new AbortController()
 			scanner.scanDirectory.mockImplementationOnce(async () => {
 				controller.abort()
-				return undefined
+				return { stats: { processed: 0, skipped: 0 }, totalBlockCount: 0 }
 			})
 			await expect(executor[method](controller.signal)).resolves.toBe(false)
 			expect(scanner.scanDirectory).toHaveBeenCalledOnce()
