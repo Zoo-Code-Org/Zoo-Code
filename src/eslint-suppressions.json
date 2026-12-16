@@ -634,11 +634,6 @@
 			"count": 4
 		}
 	},
-	"core/task-persistence/__tests__/TaskHistoryStore.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 4
-		}
-	},
 	"core/task-persistence/__tests__/importRooTaskHistory.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1

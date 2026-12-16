@@ -857,7 +857,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const first = provider.activateProviderProfile({ name: "first-profile" })
 			const second = provider.activateProviderProfile({ name: "second-profile" })
 
-			await Promise.resolve()
+			// The mutation first runs its abortable reads (listConfig) before the
+			// activation's store write, so pump until the activation has started.
+			await new Promise((resolve) => setTimeout(resolve, 5))
 			expect(events).toEqual(["first:start"])
 
 			resolveFirst()
@@ -886,7 +888,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
 		})
 
-		test("timed-out mutations abort before writing state and advance the queue", async () => {
+		test("timed-out mutations advance the queue and a committed mutation publishes its commit", async () => {
 			vi.useFakeTimers()
 			const logSpy = vi.spyOn(provider, "log")
 			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
@@ -928,8 +930,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				resolveFirst()
 				await expect(second).resolves.toBeUndefined()
 				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
-				// Aborted first activation wrote nothing; only second profile is set.
-				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
+				// The first mutation's store write committed before the timeout
+				// fired, so its publish follows the commit: the context must match
+				// the store (ClineProvider.ts:2790). The second mutation's publish
+				// lands after it.
+				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "first-profile")
 				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
 				expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
 			} finally {
@@ -1015,7 +1020,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "ask-profile")
 			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
 			expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.ModeChanged, "ask")
-			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith({ name: "ask-profile" })
+			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith(
+				{ name: "ask-profile" },
+				expect.any(AbortSignal),
+			)
 		})
 
 		test("calls updateApiConfiguration when provider/model unchanged but settings differ (explicit profile switch)", async () => {

@@ -132,6 +132,29 @@ export function abandonDelegatedChild(
 }
 
 /**
+ * Ownership of a restored task's provider-profile pin: the user's global profile
+ * choice governs a root task, while a delegated child keeps the task-local pin
+ * delegation assigned it (delegation never changes the global profile).
+ */
+export type RestoreProfileOrigin = "user" | "delegated-child"
+
+export function restoredProfileOriginOf(record: Pick<HistoryItem, "parentTaskId">): RestoreProfileOrigin {
+	return record.parentTaskId ? "delegated-child" : "user"
+}
+
+/**
+ * The one sanctioned way to rewrite a persisted task's profile pin: a copy that
+ * patches only apiConfigName. A refresh routed through this reducer cannot revert
+ * newer token counts or timestamps, and cannot serialize the live rootTask/
+ * parentTask references the cancel-rehydrate path attaches to history items.
+ * An absent or empty name keeps the record unchanged, so applying a decision
+ * without a refresh is a no-op on the persisted record.
+ */
+export function repinTaskProfilePin(record: HistoryItem, apiConfigName: string | undefined): HistoryItem {
+	return apiConfigName ? { ...record, apiConfigName } : record
+}
+
+/**
  * True when a parent record still delegates to and awaits this child. Only
  * completeDelegatedChild may record a still-awaited child "completed", and it
  * frees the parent in the same atomic step (#2677). Any other "completed"

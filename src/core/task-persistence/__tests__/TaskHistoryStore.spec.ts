@@ -18,7 +18,7 @@ vi.mock("../../../utils/storage", () => ({
 
 // Mock safeWriteJson to use plain fs writes in tests (avoids proper-lockfile issues)
 vi.mock("../../../utils/safeWriteJson", () => ({
-	safeWriteJson: vi.fn().mockImplementation(async (filePath: string, data: any) => {
+	safeWriteJson: vi.fn().mockImplementation(async (filePath: string, data: unknown) => {
 		await fs.mkdir(path.dirname(filePath), { recursive: true })
 		await fs.writeFile(filePath, JSON.stringify(data, null, "\t"), "utf8")
 	}),
@@ -50,6 +50,140 @@ describe("TaskHistoryStore", () => {
 	afterEach(async () => {
 		store.dispose()
 		await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+	})
+
+	describe("updateOnDiskRecord()", () => {
+		// The restore's re-pin path: the write re-reads the task file under the
+		// store lock and never creates one, so a record another window deleted is
+		// not recreated and a stale cached copy cannot drop fields (PR 2649 CR
+		// round on b5d9729c7, ClineProvider.ts:3966).
+		it("patches the on-disk record and persists the update", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			expect(persisted?.apiConfigName).toBe("new-profile")
+			const disk = JSON.parse(
+				await fs.readFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "utf8"),
+			) as HistoryItem
+			expect(disk.apiConfigName).toBe("new-profile")
+			// The disk record is the delta baseline: fields the caller's patch does
+			// not carry survive the write.
+			expect(disk.tokensIn).toBe(item.tokensIn)
+			expect(store.get(item.id)?.apiConfigName).toBe("new-profile")
+		})
+
+		it("returns undefined and evicts the cache when the record was deleted on disk", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+			// Another window deletes the record on disk.
+			await fs.rm(path.join(tmpDir, "tasks", item.id), { recursive: true, force: true })
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			expect(persisted).toBeUndefined()
+			expect(store.get(item.id)).toBeUndefined()
+			// The deleted folder is not recreated.
+			const folderExists = await fs.access(path.join(tmpDir, "tasks", item.id)).then(
+				() => true,
+				() => false,
+			)
+			expect(folderExists).toBe(false)
+		})
+
+		it("keeps the cached record as the delta baseline when the disk file is unreadable", async () => {
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+			// Corrupt the disk file: the record logically exists but cannot be read.
+			await fs.writeFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "{not json", "utf8")
+
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => ({
+				...current,
+				apiConfigName: "new-profile",
+			}))
+
+			// The write lands against the cached copy (a corrupt file is a recovery,
+			// not a deletion) and the file is valid JSON again.
+			expect(persisted?.apiConfigName).toBe("new-profile")
+			const disk = JSON.parse(
+				await fs.readFile(path.join(tmpDir, "tasks", item.id, "history_item.json"), "utf8"),
+			) as HistoryItem
+			expect(disk.apiConfigName).toBe("new-profile")
+		})
+
+		it("does not create a record for an unknown task", async () => {
+			const persisted = await store.updateOnDiskRecord("task-unknown", (current) => current)
+			expect(persisted).toBeUndefined()
+		})
+
+		it("does not recreate the record when it is deleted between the read and the locked write", async () => {
+			// The recreation window: the store reads the record under the store lock,
+			// another window deletes it, and the locked write would rebuild the
+			// folder. The update-only write must detect the absence under the
+			// per-file lock and skip (PR 2649 CR round on 9faa6cbc1,
+			// TaskHistoryStore.ts:1077).
+			const item = makeHistoryItem({ apiConfigName: "old-profile" })
+			await store.upsert(item)
+
+			let releaseWrite!: () => void
+			const writeHeld = new Promise<void>((resolve) => {
+				releaseWrite = resolve
+			})
+			// One-shot writer with the production locked-merge shape: read the file
+			// under the (simulated) lock, run the caller's merge callback, write the
+			// merged result.
+			const { safeWriteJson: mockedWriter } = (await import("../../../utils/safeWriteJson")) as unknown as {
+				safeWriteJson: { mockImplementationOnce: (impl: (...args: never[]) => Promise<unknown>) => void }
+			}
+			mockedWriter.mockImplementationOnce(
+				async (...args: [string, unknown, { merge?: (e: unknown, i: unknown) => unknown }]) => {
+					const [filePath, data, options] = args as [
+						string,
+						unknown,
+						{ merge?: (existing: unknown, incoming: unknown) => unknown },
+					]
+					await writeHeld
+					let payload: unknown = data
+					if (options?.merge) {
+						let existing: unknown = null
+						try {
+							existing = JSON.parse(await fs.readFile(filePath, "utf8"))
+						} catch {
+							existing = null
+						}
+						payload = options.merge(existing, data)
+					}
+					await fs.mkdir(path.dirname(filePath), { recursive: true })
+					await fs.writeFile(filePath, JSON.stringify(payload, null, "\t"), "utf8")
+					return payload
+				},
+			)
+
+			// The updater deletes the record after the store's read but before the
+			// locked write - exactly the recreation window - and releases the held
+			// write once the deletion landed.
+			const persisted = await store.updateOnDiskRecord(item.id, (current) => {
+				void fs
+					.rm(path.join(tmpDir, "tasks", item.id), { recursive: true, force: true })
+					.then(() => releaseWrite())
+				return { ...current, apiConfigName: "new-profile" }
+			})
+
+			expect(persisted).toBeUndefined()
+			expect(store.get(item.id)).toBeUndefined()
+			const folderExists = await fs.access(path.join(tmpDir, "tasks", item.id)).then(
+				() => true,
+				() => false,
+			)
+			expect(folderExists).toBe(false)
+		})
 	})
 
 	describe("initialize()", () => {
@@ -495,7 +629,7 @@ describe("TaskHistoryStore", () => {
 			})
 			let writeReleased = false
 
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			const originalReadTaskFile = storeAny.readTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
@@ -549,7 +683,7 @@ describe("TaskHistoryStore", () => {
 				releaseWrite = resolve
 			})
 
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
 				const item = args[0] as HistoryItem
@@ -715,7 +849,7 @@ describe("TaskHistoryStore", () => {
 			await store.upsert(parent)
 
 			let writeCallCount = 0
-			const storeAny = store as any
+			const storeAny = store as unknown as Record<string, (...args: unknown[]) => unknown>
 			const originalWriteTaskFile = storeAny.writeTaskFile.bind(store)
 			vi.spyOn(storeAny, "writeTaskFile").mockImplementation(async (...args: unknown[]) => {
 				writeCallCount++

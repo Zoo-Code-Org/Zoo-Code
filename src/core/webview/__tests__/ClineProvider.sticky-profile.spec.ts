@@ -610,10 +610,14 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				apiConfigName: "saved-profile", // Saved provider profile
 			}
 
-			// Mock activateProviderProfile to track calls
+			// The restore decision runs serialized inside the provider-profile mutation
+			// queue, so activation goes through activateProviderProfileUnlocked: routing
+			// it through the public activateProviderProfile would enqueue behind itself
+			// and deadlock the queue (see restore-provider-profile.ts).
 			const activateProviderProfileSpy = vi
-				.spyOn(provider, "activateProviderProfile")
+				.fn<ClineProvider["activateProviderProfile"]>()
 				.mockResolvedValue(undefined)
+			provider["activateProviderProfileUnlocked"] = activateProviderProfileSpy
 
 			// Mock providerSettingsManager.listConfig
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
@@ -623,10 +627,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Initialize task with history item
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
+			// Verify provider profile was restored via activateProviderProfileUnlocked
+			// (restore-only: don't persist mode config; the queue passes its AbortSignal)
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "saved-profile" },
 				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: historyItem.id },
+				expect.any(AbortSignal),
 			)
 		})
 
@@ -810,13 +816,23 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				apiConfigName: "task-specific-profile", // Task's actual profile
 			}
 
-			// Track all activateProviderProfile calls
+			// Track all profile activations. The mode-based path activates through the
+			// public activateProviderProfile, while the task's apiConfigName restore
+			// activates through activateProviderProfileUnlocked inside the provider-profile
+			// mutation queue, so both seams must be recorded in call order.
 			const activateCalls: string[] = []
 			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (args) => {
 				if ("name" in args) {
 					activateCalls.push(args.name)
 				}
 			})
+			provider["activateProviderProfileUnlocked"] = vi
+				.fn<ClineProvider["activateProviderProfile"]>()
+				.mockImplementation(async (args) => {
+					if ("name" in args) {
+						activateCalls.push(args.name)
+					}
+				})
 
 			// Mock providerSettingsManager methods
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
@@ -828,8 +844,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Initialize task with history item
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			// Verify task's apiConfigName was activated LAST (overriding mode-based config)
-			expect(activateCalls[activateCalls.length - 1]).toBe("task-specific-profile")
+			// The task's saved pin skips the mode-based path entirely: the mode
+			// mapping is resolvable, so a mode activation here would prove the skip
+			// is broken. The complete call array must hold only the task's profile.
+			expect(activateCalls).toStrictEqual(["task-specific-profile"])
 		})
 
 		it("should handle missing provider profile gracefully", async () => {
