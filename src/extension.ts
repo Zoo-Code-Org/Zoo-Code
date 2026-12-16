@@ -184,9 +184,8 @@ export async function activate(context: vscode.ExtensionContext) {
 		// The trace sink logs through the output channel, so clear it first:
 		// undefined restores the default console sink.
 		setPersistenceTraceSink(undefined)
-		// Everything the activation registered before the seed — the network-proxy
-		// configuration listener and its TLS/fetch restore disposable — is released
-		// here so the host does not have to: the host disposes these subscriptions
+		// Release any subscriptions registered before the seed as defensive cleanup.
+		// The host disposes these subscriptions
 		// only through the deactivation path, and it may skip that path after a
 		// failed activation. Each entry leaves the list once released, so a
 		// host-driven dispose that does run is a no-op. Reverse acquisition order, so

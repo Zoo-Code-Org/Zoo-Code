@@ -288,7 +288,7 @@ describe("extension.ts", () => {
 	let settingsUpdatedHandler: ((data: Record<string, never>) => void | Promise<void>) | undefined
 
 	// Partial double: activate() reads only extensionPath, globalState, subscriptions and
-	// extensionMode. The mode defaults to Production, where the proxy registers nothing.
+	// extensionMode. The mode defaults to Production.
 	const createMockContext = (extensionMode: number = 1) =>
 		({
 			extensionPath: "/test/path",
@@ -631,7 +631,7 @@ describe("extension.ts", () => {
 		) {
 			const { globalValue, workspaceValue, deniedGlobalValue, gate = false } = scope
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-				// Key-scoped so proxy/other activation reads still see no value.
+				// Return a value only for settings used by this test.
 				get: vi.fn((key: string) => {
 					if (key === "workspaceCommandListsEnabled") {
 						return gate
@@ -817,10 +817,8 @@ describe("extension.ts", () => {
 
 		test("releases the subscriptions registered before the seed when seeding rejects activation", async () => {
 			// The host disposes `context.subscriptions` only through the deactivation
-			// path, and it may skip that path after a failed activation. Development mode
-			// makes the proxy register its configuration listener and its TLS/fetch
-			// restore disposable before the seed runs, so both are dangling unless this
-			// path releases them.
+			// path, and it may skip that path after a failed activation. Register two
+			// disposables during migration to check defensive cleanup on failure.
 			const vscode = await import("vscode")
 			setConfigScope(vscode, { globalValue: ["git"], deniedGlobalValue: ["docker"] })
 			rejectingCommandListKeys.add("deniedCommands")
@@ -829,8 +827,7 @@ describe("extension.ts", () => {
 			shutdown.mockImplementation(() => Promise.resolve())
 			// Local context, so the list holds only this activation's registrations and
 			// the assertion below cannot pass on an entry an earlier test pushed.
-			// Use the development mode from the module double.
-			const context = createMockContext(2)
+			const context = createMockContext()
 			// Record every registration and count its `dispose` calls, so the assertion
 			// below can tell a real disposal from a splice that only empties the list.
 			// Non-enumerable, because a visible `push` would make the list compare

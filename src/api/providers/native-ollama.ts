@@ -289,7 +289,7 @@ export class NativeOllamaHandler extends BaseProvider implements SingleCompletio
 					this.warnedKeyDropped = true
 					const endpointOrigin = getLoggableOrigin(clientOptions.host)
 					console.warn(
-						`[NativeOllama] ollamaApiKey is set but the endpoint "${endpointOrigin}" is not https or loopback, or the debug proxy is active; the Authorization header is not sent (the credential would leak over plaintext). Use an https:// endpoint, or a loopback endpoint without the debug proxy, to authenticate.`,
+						`[NativeOllama] ollamaApiKey is set but the endpoint "${endpointOrigin}" is not https or loopback; the Authorization header is not sent (the credential would leak over plaintext). Use an https:// endpoint, or a loopback endpoint, to authenticate.`,
 					)
 				}
 			}

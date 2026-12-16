@@ -20,12 +20,6 @@ vi.mock("https-proxy-agent", () => ({ HttpsProxyAgent: vi.fn() }))
 vi.mock("vscode", () => ({
 	workspace: {
 		getConfiguration: vi.fn(),
-		onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() })),
-	},
-	ExtensionMode: {
-		Development: 2,
-		Production: 1,
-		Test: 3,
 	},
 }))
 
