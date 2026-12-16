@@ -1301,6 +1301,10 @@ describe("executeCommandTool", () => {
 		it("should honor the model timeout", () => {
 			expect(executeCommandModule.resolveAgentTimeoutMs(30)).toBe(30_000)
 		})
+
+		it.each([0, -5, null, undefined])("should disable the model timeout for %s", (timeoutSeconds) => {
+			expect(executeCommandModule.resolveAgentTimeoutMs(timeoutSeconds)).toBe(0)
+		})
 	})
 
 	describe("foreground command completion", () => {
