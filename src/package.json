@@ -380,11 +380,6 @@
 					"default": true,
 					"description": "%settings.enableCodeActions.description%"
 				},
-				"zoo-code.autoImportSettingsPath": {
-					"type": "string",
-					"default": "",
-					"description": "%settings.autoImportSettingsPath.description%"
-				},
 				"zoo-code.maximumIndexedFilesForFileSearch": {
 					"type": "number",
 					"default": 10000,

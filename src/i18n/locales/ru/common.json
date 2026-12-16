@@ -126,7 +126,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Не выбрано содержимое терминала",
-		"auto_import_failed": "Не удалось автоматически импортировать настройки ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "История задач Roo Code для импорта из {{domain}} не найдена.",
 			"alreadyImported_one": "{{count}} история задач Roo Code уже импортирована в Zoo Code.",
@@ -140,7 +139,6 @@
 		"custom_storage_path_set": "Установлен пользовательский путь хранения: {{path}}",
 		"default_storage_path": "Возвращено использование пути хранения по умолчанию",
 		"settings_imported": "Настройки успешно импортированы.",
-		"auto_import_success": "Настройки ZooCode автоматически импортированы из {{filename}}",
 		"image_copied_to_clipboard": "URI данных изображения скопирован в буфер обмена",
 		"image_saved": "Изображение сохранено в {{path}}",
 		"mode_exported": "Режим '{{mode}}' успешно экспортирован",
