@@ -551,6 +551,7 @@
 		"openAiApiKey": "OpenAI API 金鑰",
 		"apiKey": "API 金鑰",
 		"openAiBaseUrl": "基礎 URL",
+		"openAiModelId": "模型 ID",
 		"openAiStrictToolSchemas": "嚴格工具 schema（strict: true）",
 		"openAiStrictToolSchemasDescription": "向工具 schema 一併傳送 strict: true 以啟用嚴格的 schema 遵循。停用以使用非嚴格工具呼叫。",
 		"openAiUseResponsesApi": "使用 Responses API",
@@ -1057,7 +1058,8 @@
 		"googleCloud": "請提供有效的 Google Cloud 專案 ID 和區域。",
 		"modelId": "請提供有效的模型 ID。",
 		"modelSelector": "請提供有效的模型選擇器。",
-		"openAi": "請提供有效的基礎 URL 和模型 ID。某些與 OpenAI 相容的端點不需要 API 金鑰。",
+		"openAi": "You must provide a valid {{fields}}.",
+		"openAiWithKey": "請提供有效的基礎 URL 和模型 ID。某些與 OpenAI 相容的端點不需要 API 金鑰。",
 		"openAiExtraBody": {
 			"invalidJson": "附加請求本文必須包含有效的 JSON。",
 			"objectRequired": "附加請求本文必須是 JSON 物件。",

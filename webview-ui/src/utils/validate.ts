@@ -145,7 +145,9 @@ function validateModelsAndKeysProvided(
 		case providerIdentifiers.openai:
 			// An OpenAI-compatible endpoint may need no key, or the user may auth with custom headers.
 			if (!apiConfiguration.openAiBaseUrl?.trim() || !apiConfiguration.openAiModelId?.trim()) {
-				return t("settings:validation.openAiBaseUrlModelId")
+				return t("settings:validation.openAi", {
+					fields: [t("settings:providers.openAiBaseUrl"), t("settings:providers.openAiModelId")].join(", "),
+				})
 			}
 			break
 		case providerIdentifiers.ollama:

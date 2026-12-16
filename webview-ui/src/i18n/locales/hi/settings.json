@@ -525,6 +525,7 @@
 		"openAiApiKey": "OpenAI API कुंजी",
 		"apiKey": "API कुंजी",
 		"openAiBaseUrl": "बेस URL",
+		"openAiModelId": "मॉडल ID",
 		"openAiStrictToolSchemas": "कड़े टूल स्कीमा (strict: true)",
 		"openAiStrictToolSchemasDescription": "strict schema adherence को सक्षम करने के लिए टूल स्कीमा के साथ strict: true भेजें। गैर-कड़े टूल कॉलिंग के लिए अक्षम करें।",
 		"openAiUseResponsesApi": "Responses API का उपयोग करें",
@@ -1033,7 +1034,8 @@
 		"googleCloud": "आपको एक मान्य Google Cloud प्रोजेक्ट ID और क्षेत्र प्रदान करना होगा।",
 		"modelId": "आपको एक मान्य मॉडल ID प्रदान करनी होगी।",
 		"modelSelector": "आपको एक मान्य मॉडल चयनकर्ता प्रदान करना होगा।",
-		"openAi": "आपको एक मान्य बेस URL और मॉडल ID प्रदान करना होगा। कुछ OpenAI-अनुकूल एंडपॉइंट के लिए API कुंजी वैकल्पिक है।",
+		"openAi": "You must provide a valid {{fields}}.",
+		"openAiWithKey": "आपको एक मान्य बेस URL और मॉडल ID प्रदान करना होगा। कुछ OpenAI-अनुकूल एंडपॉइंट के लिए API कुंजी वैकल्पिक है।",
 		"openAiExtraBody": {
 			"invalidJson": "अतिरिक्त बॉडी में मान्य JSON होना चाहिए।",
 			"objectRequired": "अतिरिक्त बॉडी एक JSON ऑब्जेक्ट होनी चाहिए।",

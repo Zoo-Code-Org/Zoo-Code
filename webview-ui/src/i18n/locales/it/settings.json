@@ -526,6 +526,7 @@
 		"openAiApiKey": "Chiave API OpenAI",
 		"apiKey": "Chiave API",
 		"openAiBaseUrl": "URL base",
+		"openAiModelId": "ID modello",
 		"openAiStrictToolSchemas": "Schemi di strumenti strict (strict: true)",
 		"openAiStrictToolSchemasDescription": "Invia strict: true con gli schemi di strumenti per abilitare l'aderenza rigorosa allo schema. Disattiva per usare il tool calling non rigoroso.",
 		"openAiUseResponsesApi": "Usa l’API Responses",
@@ -1036,7 +1037,8 @@
 		"googleCloud": "È necessario fornire un ID progetto e una regione Google Cloud validi.",
 		"modelId": "È necessario fornire un ID modello valido.",
 		"modelSelector": "È necessario fornire un selettore di modello valido.",
-		"openAi": "È necessario fornire un URL base e un ID modello validi. Una chiave API è facoltativa per alcuni endpoint compatibili con OpenAI.",
+		"openAi": "You must provide a valid {{fields}}.",
+		"openAiWithKey": "È necessario fornire un URL base e un ID modello validi. Una chiave API è facoltativa per alcuni endpoint compatibili con OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Il corpo aggiuntivo deve contenere JSON valido.",
 			"objectRequired": "Il corpo aggiuntivo deve essere un oggetto JSON.",

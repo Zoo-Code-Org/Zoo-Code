@@ -525,6 +525,7 @@
 		"apiKey": "API-sleutel",
 		"openAiApiKey": "OpenAI API-sleutel",
 		"openAiBaseUrl": "Basis-URL",
+		"openAiModelId": "Model-ID",
 		"openAiStrictToolSchemas": "Strikte toolschemas (strict: true)",
 		"openAiStrictToolSchemasDescription": "Verstuurt strict: true met de toolschemas om strikte schema-naleving in te schakelen. Schakel uit voor niet-strikte tool calls.",
 		"openAiUseResponsesApi": "Responses API gebruiken",
@@ -1033,7 +1034,8 @@
 		"googleCloud": "Je moet een geldig Google Cloud Project-ID en regio opgeven.",
 		"modelId": "Je moet een geldig model-ID opgeven.",
 		"modelSelector": "Je moet een geldige modelselector opgeven.",
-		"openAi": "Je moet een geldige basis-URL en model-ID opgeven. Een API-sleutel is optioneel voor sommige OpenAI-compatibele endpoints.",
+		"openAi": "You must provide a valid {{fields}}.",
+		"openAiWithKey": "Je moet een geldige basis-URL en model-ID opgeven. Een API-sleutel is optioneel voor sommige OpenAI-compatibele endpoints.",
 		"openAiExtraBody": {
 			"invalidJson": "De extra body moet geldige JSON bevatten.",
 			"objectRequired": "De extra body moet een JSON-object zijn.",
