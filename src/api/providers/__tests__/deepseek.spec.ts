@@ -411,7 +411,7 @@ describe("DeepSeekHandler", () => {
 			},
 		)
 
-		it("should use the provider default temperature when reasoning is disabled for the vision alias", async () => {
+		it("should omit temperature when custom temperature is off and reasoning is disabled for the vision alias (#242)", async () => {
 			const visionHandler = new DeepSeekHandler({
 				...mockOptions,
 				apiModelId: "deepseek-v4-flash-vision-exp",
@@ -420,12 +420,37 @@ describe("DeepSeekHandler", () => {
 
 			await collectStream(visionHandler.createMessage(systemPrompt, messages))
 
+			// Before PR 2650 round 4 this sent DEEP_SEEK_DEFAULT_TEMPERATURE (0) — the issue title.
 			expect(mockCreate.mock.calls[0][0]).toMatchObject({
 				model: "deepseek-v4-flash-vision-exp",
 				thinking: { type: "disabled" },
-				temperature: 0,
 			})
+			expect("temperature" in mockCreate.mock.calls[0][0]).toBe(false)
 			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+		})
+
+		it.each([0, 0.7])(
+			"should send a custom temperature of %s unchanged when reasoning is disabled (#242 I2/I3)",
+			async (modelTemperature) => {
+				const nonThinkingHandler = new DeepSeekHandler({
+					...mockOptions,
+					enableReasoningEffort: false,
+					modelTemperature,
+				})
+
+				await collectStream(nonThinkingHandler.createMessage(systemPrompt, messages))
+
+				expect(mockCreate.mock.calls[0][0].temperature).toBe(modelTemperature)
+			},
+		)
+
+		it("should keep DEEP_SEEK_DEFAULT_TEMPERATURE for the legacy deepseek-reasoner alias when custom temperature is off", async () => {
+			// The reasoner exception openai.ts keeps from PR #247 applies to the same API here.
+			const reasonerHandler = new DeepSeekHandler({ ...mockOptions, apiModelId: "deepseek-reasoner" })
+
+			await collectStream(reasonerHandler.createMessage(systemPrompt, messages))
+
+			expect(mockCreate.mock.calls[0][0].temperature).toBe(DEEP_SEEK_DEFAULT_TEMPERATURE)
 		})
 
 		it("should include usage information", async () => {
@@ -726,7 +751,8 @@ describe("DeepSeekHandler", () => {
 			const callArgs = mockCreate.mock.calls[0][0]
 			expect(callArgs.thinking).toBeUndefined()
 			expect(callArgs.reasoning_effort).toBeUndefined()
-			expect(callArgs.temperature).toBe(DEEP_SEEK_DEFAULT_TEMPERATURE)
+			// #242: custom temperature is off, so the key is omitted instead of the 0 default.
+			expect("temperature" in callArgs).toBe(false)
 		})
 
 		it("should handle tool calls with reasoning_content", async () => {

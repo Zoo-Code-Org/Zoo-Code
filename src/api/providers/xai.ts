@@ -216,7 +216,13 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 
 		// Model params are always resolved by getModel(); send them unconditionally.
 		requestBody.max_output_tokens = model.maxTokens
-		requestBody.temperature = model.temperature
+		// #242: omit temperature when custom temperature is off so the service default
+		// applies (this line used to write the getModelParams fallback, 0). A custom
+		// value still goes through getModel(), which keeps the reasoning-budget
+		// precedence (a hybrid reasoning model resolves to 1.0).
+		if (this.options.modelTemperature != null) {
+			requestBody.temperature = model.temperature
+		}
 
 		if (responseTools) {
 			requestBody.tools = responseTools

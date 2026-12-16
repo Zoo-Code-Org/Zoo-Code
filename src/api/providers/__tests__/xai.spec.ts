@@ -283,18 +283,19 @@ describe("XAIHandler", () => {
 		)
 	})
 
-	it("createMessage should send max_output_tokens and temperature for the default model", async () => {
+	it("createMessage should send max_output_tokens and omit temperature for the default model (#242)", async () => {
 		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
 
 		const stream = handler.createMessage("test prompt", [])
 		await stream.next()
 
+		// Custom temperature is off: the key is absent so the service default applies.
 		expect(mockResponsesCreate.mock.calls[0]?.[0]).toEqual(
 			expect.objectContaining({
 				max_output_tokens: 65_536,
-				temperature: 0,
 			}),
 		)
+		expect("temperature" in mockResponsesCreate.mock.calls[0][0]).toBe(false)
 	})
 
 	it("createMessage should omit tool parameters when no tools are provided", async () => {
@@ -307,6 +308,24 @@ describe("XAIHandler", () => {
 		expect(callArgs).not.toHaveProperty("tools")
 		expect(callArgs).not.toHaveProperty("tool_choice")
 		expect(callArgs).not.toHaveProperty("parallel_tool_calls")
+	})
+
+	it("createMessage should send an explicit custom temperature of 0 (#242 I2)", async () => {
+		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+
+		const custom = new XAIHandler({ modelTemperature: 0 })
+		await custom.createMessage("test prompt", []).next()
+
+		expect(mockResponsesCreate.mock.calls[0][0].temperature).toBe(0)
+	})
+
+	it("createMessage should send a custom temperature unchanged (#242 I3)", async () => {
+		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+
+		const custom = new XAIHandler({ modelTemperature: 0.7 })
+		await custom.createMessage("test prompt", []).next()
+
+		expect(mockResponsesCreate.mock.calls[0][0].temperature).toBe(0.7)
 	})
 
 	it("completePrompt should return text from Responses API", async () => {
@@ -506,18 +525,19 @@ describe("XAIHandler", () => {
 		)
 	})
 
-	it("createMessage should send max_output_tokens and temperature for the default model", async () => {
+	it("createMessage should send max_output_tokens and omit temperature for the default model (#242)", async () => {
 		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
 
 		const stream = handler.createMessage("test prompt", [])
 		await stream.next()
 
+		// Custom temperature is off: the key is absent so the service default applies.
 		expect(mockResponsesCreate.mock.calls[0]?.[0]).toEqual(
 			expect.objectContaining({
 				max_output_tokens: 65_536,
-				temperature: 0,
 			}),
 		)
+		expect("temperature" in mockResponsesCreate.mock.calls[0][0]).toBe(false)
 	})
 
 	it("should handle errors in completePrompt", async () => {

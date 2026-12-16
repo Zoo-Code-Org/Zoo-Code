@@ -12,6 +12,7 @@ export class BasetenHandler extends BaseOpenAiCompatibleProvider<BasetenModelId>
 			apiKey: options.basetenApiKey,
 			defaultProviderModelId: basetenDefaultModelId,
 			providerModels: basetenModels,
+			// Main pins this default on a plain request (baseten.spec.ts).
 			defaultTemperature: 0.5,
 		})
 	}
