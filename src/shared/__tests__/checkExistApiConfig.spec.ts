@@ -233,6 +233,14 @@ describe("checkExistKey", () => {
 		expect(checkExistKey(config)).toBe(false)
 	})
 
+	it("should return false for an openai-compatible profile with a model ID but no base URL and no key", () => {
+		const config: ProviderSettings = {
+			apiProvider: providerIdentifiers.openai,
+			openAiModelId: "llama3.1",
+		}
+		expect(checkExistKey(config)).toBe(false)
+	})
+
 	it("should return false for a blank openai base URL with no key and no model", () => {
 		const config: ProviderSettings = {
 			apiProvider: providerIdentifiers.openai,
