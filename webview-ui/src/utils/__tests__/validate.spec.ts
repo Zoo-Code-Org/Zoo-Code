@@ -52,6 +52,19 @@ describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelE
 				validate({ apiProvider: providerIdentifiers.bedrock, apiModelId: "amazon.ergo-1.0", ...options }, t),
 			).toBe(expected)
 		})
+		it("treats a blank ARN as no ARN in the Ergo error", () => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion: "eu-west-1",
+						awsCustomArn: "  ",
+					},
+					t,
+				),
+			).toBe(ergoError())
+		})
 		it.each(["global", "us"])("accepts an explicit %s profile ARN without toggles", (profile) => {
 			expect(
 				validate(
@@ -575,6 +588,77 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
+	describe("Xiaomi MiMo validation", () => {
+		it("returns an apiKey error when the MiMo API key is missing (welcome-view entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		it("returns an apiKey error when the MiMo API key is missing (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		const mimoEntryPoints: [string, typeof validateApiConfiguration][] = [
+			["welcome-view entry point", validateApiConfiguration],
+			["settings form entry point", validateApiConfigurationExcludingModelErrors],
+		]
+
+		it.each(mimoEntryPoints)("returns an apiKey error for an empty MiMo API key (%s)", (_entryPoint, validate) => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			expect(validate(config, t, mockRouterModels, allowAllOrganization)).toBe("settings:validation.apiKey")
+		})
+
+		it("returns undefined for a valid MiMo configuration", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBeUndefined()
+		})
+
+		it("returns undefined for a valid MiMo configuration (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBeUndefined()
+		})
+	})
+
 	describe("NanoGPT validation", () => {
 		it("returns an apiKey error when the NanoGPT API key is missing", () => {
 			const config: ProviderSettings = {
@@ -825,6 +909,16 @@ describe("validateBedrockArn", () => {
 			expect(result.isValid).toBe(true)
 			expect(result.arnRegion).toBe("us-west-2")
 			expect(result.errorMessage).toBeUndefined()
+		})
+
+		it("reads the region of an ARN with spaces around it", () => {
+			const result = validateBedrockArn(
+				" arn:aws:bedrock:us-west-2:123456789012:inference-profile/us.anthropic.claude-3-5-sonnet-v2 ",
+				t,
+				"eu-west-1",
+			)
+			expect(result.arnRegion).toBe("us-west-2")
+			expect(result.errorMessage).toBeDefined()
 		})
 
 		it("accepts AWS GovCloud ARNs", () => {
