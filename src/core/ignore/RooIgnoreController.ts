@@ -150,7 +150,9 @@ export class RooIgnoreController {
 		if (recentRootWarnings.has(key)) return
 		recentRootWarnings.set(key, now + ROOT_WARNING_INTERVAL_MS)
 		void vscode.window.showWarningMessage(
-			t(hasKnownRules ? "common:errors.rooignore_stale" : "common:errors.rooignore_unavailable", { root }),
+			hasKnownRules
+				? t("common:errors.rooignore_stale", { root })
+				: t("common:errors.rooignore_unavailable", { root }),
 		)
 	}
 
