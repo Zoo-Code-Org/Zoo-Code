@@ -1,10 +1,4 @@
-// npx vitest utils/__tests__/autoImportCommandListRetention.spec.ts
-
-// Auto-import writes the command lists only into extension state. A save reads
-// the user settings file and treats an entry that no configuration layer holds
-// as removed there. These tests drive the real auto-import entry point and the
-// real save path against one stateful settings file, so the deletion the two
-// halves can cause together stays visible.
+// Settings imports and saves must use the same command-list configuration layer.
 
 vi.mock("vscode", () => ({
 	ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
@@ -77,8 +71,6 @@ vi.mock("os", async (importOriginal) => {
 	return { ...actual, default: { ...actual, homedir: vi.fn(() => "/mock/home") }, homedir: vi.fn(() => "/mock/home") }
 })
 
-vi.mock("../fs", () => ({ fileExistsAtPath: vi.fn() }))
-
 vi.mock("../../core/config/ProviderSettingsManager", async (importOriginal) => {
 	const originalModule = await importOriginal<typeof import("../../core/config/ProviderSettingsManager")>()
 	return {
@@ -114,13 +106,12 @@ import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 import { Package } from "../../shared/package"
 import { makeWorkspaceConfiguration } from "../../test-utils/vscode"
-import { autoImportSettings } from "../autoImportSettings"
-import { fileExistsAtPath } from "../fs"
+import { importSettingsFromPath } from "../../core/config/importExport"
 import { webviewMessageHandler } from "../../core/webview/webviewMessageHandler"
 
 type CommandLists = { allowedCommands?: string[]; deniedCommands?: string[] }
 
-describe("auto-imported command lists survive a later save", () => {
+describe("imported command lists survive a later save", () => {
 	// One settings file stands for the user-level layer. The mirror writes into
 	// it, and the save's snapshot reads it back.
 	let settingsFile: CommandLists
@@ -186,17 +177,15 @@ describe("auto-imported command lists survive a later save", () => {
 		})
 		const inspect = vi.fn((key: string) => ({
 			key,
-			globalValue:
-				key === "autoImportSettingsPath" ? "/mock/auto-import.json" : settingsFile[key as keyof CommandLists],
+			globalValue: settingsFile[key as keyof CommandLists],
 		}))
 		config.update = update
-		// The double answers for every key with the stored list. The real member's
+		// The double answers with the stored list. The real member's
 		// generic return type cannot be expressed by a mock, so the cast stays here
 		// and names the member this double provides.
 		config.inspect = inspect as unknown as typeof config.inspect
 		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
 
-		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 		;(fsPromises.readFile as Mock).mockResolvedValue(
 			JSON.stringify({
 				providerProfiles: {
@@ -235,10 +224,8 @@ describe("auto-imported command lists survive a later save", () => {
 			context: { globalStorageUri: { fsPath: "/mock/storage" } },
 		}) as unknown as ClineProvider
 
-	const runAutoImport = async () => {
-		// Double provides only appendLine, the sole OutputChannel member the SUT calls.
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		await autoImportSettings(outputChannel, {
+	const runImport = async () => {
+		return importSettingsFromPath("/mock/import.json", {
 			providerSettingsManager: mockProviderSettingsManager,
 			contextProxy: mockContextProxy,
 			customModesManager: mockCustomModesManager,
@@ -261,9 +248,9 @@ describe("auto-imported command lists survive a later save", () => {
 		})
 
 	it("writes the imported command lists into the settings file", async () => {
-		await runAutoImport()
+		expect((await runImport()).success).toBe(true)
 
-		expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(Package.name)
+		expect(vscode.workspace.getConfiguration).toHaveBeenCalledWith(Package.name, { fsPath: "/mock/workspace" })
 		expect(update).toHaveBeenCalledWith("allowedCommands", ["git", "imported"], vscode.ConfigurationTarget.Global)
 		expect(update).toHaveBeenCalledWith("deniedCommands", ["rm -rf"], vscode.ConfigurationTarget.Global)
 		// The import's own state write still holds the lists.
@@ -272,9 +259,13 @@ describe("auto-imported command lists survive a later save", () => {
 	})
 
 	it("keeps the imported entries through a later unrelated save", async () => {
-		await runAutoImport()
+		expect((await runImport()).success).toBe(true)
 
+		update.mockClear()
 		await saveDisplayedLists()
+
+		expect(update).toHaveBeenCalledWith("allowedCommands", ["git", "imported"], vscode.ConfigurationTarget.Global)
+		expect(update).toHaveBeenCalledWith("deniedCommands", ["rm -rf"], vscode.ConfigurationTarget.Global)
 
 		// Both lists survive in the settings file, not just the state copy.
 		expect(settingsFile.allowedCommands).toEqual(["git", "imported"])
@@ -286,7 +277,7 @@ describe("auto-imported command lists survive a later save", () => {
 	it("does not mirror the lists when the import fails", async () => {
 		;(fsPromises.readFile as Mock).mockResolvedValue("invalid json")
 
-		await runAutoImport()
+		expect((await runImport()).success).toBe(false)
 
 		// The pre-existing layer stays exactly as it was.
 		expect(settingsFile).toEqual({ allowedCommands: ["git"], deniedCommands: ["aws"] })

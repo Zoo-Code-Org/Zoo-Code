@@ -77,7 +77,7 @@ By default, the CLI auto-approves actions and runs in interactive TUI mode:
 ```bash
 export OPENROUTER_API_KEY=sk-or-v1-...
 
-roo "What is this project?" -w ~/Documents/my-project
+roo -w ~/Documents/my-project "What is this project?"
 ```
 
 You can also run without a prompt and enter it interactively in TUI mode:
@@ -98,7 +98,7 @@ In interactive mode:
 If you want manual approval prompts, enable approval-required mode:
 
 ```bash
-roo "Refactor the utils.ts file" --require-approval -w ~/Documents/my-project
+roo --require-approval -w ~/Documents/my-project "Refactor the utils.ts file"
 ```
 
 In approval-required mode:
