@@ -327,21 +327,9 @@ importers:
       '@roo-code/types':
         specifier: workspace:^
         version: link:../types
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      execa:
-        specifier: 9.6.1
-        version: 9.6.1
       ignore:
         specifier: ^7.0.3
         version: 7.0.14
-      openai:
-        specifier: ^5.12.2
-        version: 5.23.2(ws@8.22.0)(zod@4.6.7)
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
     devDependencies:
       '@roo-code/config-eslint':
         specifier: workspace:^
@@ -710,9 +698,6 @@ importers:
       ai:
         specifier: 7.0.179
         version: 7.0.179(zod@4.6.7)
-      esbuild-wasm:
-        specifier: 0.28.2
-        version: 0.28.2
       execa:
         specifier: 9.6.1
         version: 9.6.1
@@ -5005,11 +4990,6 @@ packages:
 
   es6-error@4.1.1:
     resolution: {integrity: sha512-Um/+FxMr9CISWh0bi5Zv0iOD+4cFh5qLeks1qhAopKVAJw3drgKbKySikp7wGhDL0HPeaja0P5ULZrxLkniUVg==}
-
-  esbuild-wasm@0.28.2:
-    resolution: {integrity: sha512-GccVwhv3mmOUVQHCQm2Ox/rby8n/EqUwvZxE6Pjfikrq/lWw9g9WX/u9EykWnpot3Ko6j426DgQdea2xWKIAQA==}
-    engines: {node: '>=18'}
-    hasBin: true
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -13547,8 +13527,6 @@ snapshots:
   es-toolkit@1.52.0: {}
 
   es6-error@4.1.1: {}
-
-  esbuild-wasm@0.28.2: {}
 
   esbuild@0.28.2:
     optionalDependencies:
