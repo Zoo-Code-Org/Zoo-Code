@@ -1,34 +1,67 @@
-import path from "path"
-import { spawnSync } from "child_process"
-import { fileURLToPath } from "url"
+import { CommanderError } from "commander"
 
-const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+import { run } from "@/commands/index.js"
+import { createProgram } from "@/program.js"
 
-function runCli(args: string[]) {
-	return spawnSync("pnpm", ["exec", "tsx", "src/index.ts", ...args], {
-		cwd: cliRoot,
-		encoding: "utf8",
-		env: { ...process.env, OPENROUTER_API_KEY: "" },
-		timeout: 60_000,
-	})
+vi.mock("@/commands/index.js", () => ({
+	run: vi.fn(),
+	logout: vi.fn(),
+	status: vi.fn(),
+	listCommands: vi.fn(),
+	listModes: vi.fn(),
+	listModels: vi.fn(),
+	listSessions: vi.fn(),
+	upgrade: vi.fn(),
+}))
+
+function parse(args: string[]) {
+	let stderr = ""
+	const program = createProgram()
+		.exitOverride()
+		.configureOutput({ writeErr: (text) => (stderr += text) })
+
+	try {
+		program.parse(args, { from: "user" })
+	} catch (error) {
+		if (!(error instanceof CommanderError)) throw error
+		return { error, stderr }
+	}
+	return { error: undefined, stderr }
 }
 
 describe("arguments after the prompt", () => {
+	beforeEach(() => {
+		vi.mocked(run).mockReset()
+	})
+
 	it.each([
 		[["Refactor utils.ts", "--require-approval", "-w", "/tmp"], "--require-approval -w /tmp"],
 		[["Refactor", "utils.ts"], "utils.ts"],
 	])("rejects %j and names the ignored arguments", (args, ignored) => {
-		const result = runCli(args)
+		const { error, stderr } = parse(args)
 
-		expect(result.status).toBe(1)
-		expect(result.stderr).toContain("put options before the prompt")
-		expect(result.stderr).toContain(`Ignored: ${ignored}`)
+		expect(error?.code).toBe("commander.excessArguments")
+		expect(error?.exitCode).toBe(1)
+		expect(stderr).toContain(
+			`put options before the prompt, and quote a prompt that has spaces. Ignored: ${ignored}`,
+		)
+		expect(run).not.toHaveBeenCalled()
 	})
 
-	it("accepts options before the prompt", () => {
-		const result = runCli(["--require-approval", "--print", "--provider", "not-a-provider", "Refactor utils.ts"])
+	it("reads options that come before the prompt", () => {
+		const { error } = parse(["--require-approval", "-w", "/tmp", "Refactor utils.ts"])
 
-		expect(result.stderr).not.toContain("put options before the prompt")
-		expect(result.stderr).toContain("Invalid provider: not-a-provider")
+		expect(error).toBeUndefined()
+		expect(run).toHaveBeenCalledWith(
+			"Refactor utils.ts",
+			expect.objectContaining({ requireApproval: true, workspace: "/tmp" }),
+		)
+	})
+
+	it.each([[[]], [["--", "--literal prompt"]]])("accepts %j", (args) => {
+		const { error } = parse(args)
+
+		expect(error).toBeUndefined()
+		expect(run).toHaveBeenCalledWith(args[1], expect.any(Object))
 	})
 })
