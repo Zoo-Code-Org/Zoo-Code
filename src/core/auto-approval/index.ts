@@ -177,8 +177,9 @@ async function isReadAllowedByPatterns(
 	// Rootless: saved relative patterns must not broaden under the anchor
 	// (#9839). Absolute patterns still match with cwd undefined (#9939).
 	const effectiveCwd = hasWorkspaceFolder() ? cwd : undefined
+	const isAbsolutePattern = (p: string) => p.startsWith("~/") || p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p)
 	const effectivePatterns = (patterns?: string[]) =>
-		hasWorkspaceFolder() ? patterns : patterns?.filter((p) => p.startsWith("/") || p.startsWith("~/"))
+		hasWorkspaceFolder() ? patterns : patterns?.filter(isAbsolutePattern)
 
 	// Task-local root only, and only for native targets: a display path can name
 	// a different file than the one read, so it never gains the canonical root's
@@ -220,7 +221,7 @@ function isWriteAllowedByPatterns(
 	const effectiveCwd = hasWorkspaceFolder() ? cwd : undefined
 	const effectivePatterns = hasWorkspaceFolder()
 		? state.allowedWriteFiles
-		: state.allowedWriteFiles?.filter((p) => p.startsWith("/") || p.startsWith("~/"))
+		: state.allowedWriteFiles?.filter((p) => p.startsWith("~/") || p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p))
 	return areAllFilesMatched(tool, targets, (filePath) =>
 		isFileMatchedByPatterns({ filePath, cwd: effectiveCwd, patterns: effectivePatterns }),
 	)

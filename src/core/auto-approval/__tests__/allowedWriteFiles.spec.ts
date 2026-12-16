@@ -50,6 +50,30 @@ describe("allowedWriteFiles auto-approval", () => {
 		}
 	})
 
+	it("still approves a saved absolute pattern rootless (thread 9839)", async () => {
+		const folders = (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			value: undefined,
+			configurable: true,
+			writable: true,
+		})
+		try {
+			expect(
+				await askToWrite({
+					path: "/tmp/notes.md",
+					cwd: "/home/me/.ssh",
+					state: { allowedWriteFiles: ["/tmp/notes.md"] },
+				}),
+			).toEqual({ decision: "approve" })
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				value: folders,
+				configurable: true,
+				writable: true,
+			})
+		}
+	})
+
 	it("asks when the file is not listed", async () => {
 		expect(await askToWrite({ path: "src/index.ts", state: { allowedWriteFiles: ["notes.md"] } })).toEqual({
 			decision: "ask",

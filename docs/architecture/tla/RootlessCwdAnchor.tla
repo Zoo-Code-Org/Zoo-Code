@@ -19,7 +19,7 @@
 \* Result: Fixed passes (120 distinct states). EditorDrift (103),
 \* NoActivationRefresh (40), NoRemovalRefresh (103) and
 \* UntrustedRootless (42) fail their named invariant. NoAnchorGuard
-\* and Unfixed fail in the initial state (no count printed).
+\* and Unfixed fail in the initial state (no count printed). valueBase\* TypeOK admits desktop so Unfixed fails its named invariants only.
 \* Review: 1 covered, 6 added, 0 gap (round 5, edelauna 4921899911/
 \* 4921900019: taskState + TaskRemoved + NoRemovalRefresh, root=open
 \* TaskActivates keeps valueBase=root, Unfixed steer always desktop-worded;
@@ -145,7 +145,7 @@ TypeOK ==
   /\ editor \in {"fileA", "fileB", "none"}
   /\ desktopExists \in BOOLEAN
   /\ anchor \in {"root", "dirA", "dirB", "home", "desktop", "nowhere"}
-  /\ valueBase \in {"root", "dirA", "dirB", "home", "emptyRoot", "nowhere"}
+  /\ valueBase \in {"root", "dirA", "dirB", "home", "emptyRoot", "nowhere", "desktop"}
   /\ steer \in {"generic", "desktop-worded"}
   /\ taskState \in {"none", "active"}
   /\ projectLoaded \in BOOLEAN
