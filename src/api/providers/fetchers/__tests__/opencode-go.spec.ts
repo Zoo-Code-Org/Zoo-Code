@@ -230,6 +230,7 @@ describe("Opencode Go Fetchers", () => {
 				cacheReadsPrice: 0,
 			})
 			expect(models["space-bunny"]).toMatchObject({
+				inputTokenLimit: 524_288,
 				contextWindow: 1_048_576,
 				maxTokens: 524_288,
 				supportsImages: true,

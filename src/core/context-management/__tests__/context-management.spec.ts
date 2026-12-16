@@ -1478,6 +1478,22 @@ describe("Context Management", () => {
 	 * Tests for the willManageContext helper function
 	 */
 	describe("willManageContext", () => {
+		it.each([true, false])("respects the input limit with auto-condense set to %s", (autoCondenseContext) => {
+			const options = {
+				totalTokens: 524_288,
+				contextWindow: 1_048_576,
+				maxTokens: 209_716,
+				autoCondenseContext,
+				autoCondenseContextPercent: 90,
+				profileThresholds: {},
+				currentProfileId: "default",
+				lastMessageTokens: 0,
+			}
+			expect(willManageContext({ ...options, inputTokenLimit: 524_288 })).toBe(false)
+			expect(willManageContext({ ...options, inputTokenLimit: 524_288, lastMessageTokens: 1 })).toBe(true)
+			expect(willManageContext({ ...options, totalTokens: 600_000 })).toBe(false)
+		})
+
 		it("should return true when context percent exceeds threshold", () => {
 			const result = willManageContext({
 				totalTokens: 60000,

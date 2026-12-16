@@ -5723,6 +5723,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				totalTokens: contextTokens || 0,
 				maxTokens,
 				contextWindow,
+				inputTokenLimit: modelInfo.inputTokenLimit,
 				apiHandler: this.api,
 				autoCondenseContext: true,
 				autoCondenseContextPercent: FORCED_CONTEXT_REDUCTION_PERCENT,
@@ -5917,6 +5918,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const contextManagementWillRun = willManageContext({
 				totalTokens: contextTokens,
 				contextWindow,
+				inputTokenLimit: modelInfo.inputTokenLimit,
 				maxTokens,
 				autoCondenseContext,
 				autoCondenseContextPercent,
@@ -6000,6 +6002,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					totalTokens: contextTokens,
 					maxTokens,
 					contextWindow,
+					inputTokenLimit: modelInfo.inputTokenLimit,
 					apiHandler: this.api,
 					autoCondenseContext,
 					autoCondenseContextPercent,

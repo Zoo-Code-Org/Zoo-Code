@@ -181,6 +181,7 @@ export function truncateConversation(messages: ApiMessage[], fracToRemove: numbe
 export type WillManageContextOptions = {
 	totalTokens: number
 	contextWindow: number
+	inputTokenLimit?: number
 	maxTokens?: number | null
 	autoCondenseContext: boolean
 	autoCondenseContextPercent: number
@@ -206,6 +207,7 @@ export type WillManageContextOptions = {
 export function willManageContext({
 	totalTokens,
 	contextWindow,
+	inputTokenLimit,
 	maxTokens,
 	autoCondenseContext,
 	autoCondenseContextPercent,
@@ -214,19 +216,17 @@ export function willManageContext({
 	lastMessageTokens,
 	useAvailableInputForContextPercent,
 }: WillManageContextOptions): boolean {
-	if (!autoCondenseContext) {
-		// When auto-condense is disabled, only truncation can occur
-		// vscode-lm reports maxTokens: -1 (unlimited); a negative reserve must not distort the window math.
-		const reservedTokens = maxTokens && maxTokens > 0 ? maxTokens : ANTHROPIC_DEFAULT_MAX_TOKENS
-		const prevContextTokens = totalTokens + lastMessageTokens
-		const allowedTokens = contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens
-		return prevContextTokens > allowedTokens
-	}
-
 	// vscode-lm reports maxTokens: -1 (unlimited); a negative reserve must not distort the window math.
 	const reservedTokens = maxTokens && maxTokens > 0 ? maxTokens : ANTHROPIC_DEFAULT_MAX_TOKENS
 	const prevContextTokens = totalTokens + lastMessageTokens
-	const allowedTokens = contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens
+	const allowedTokens = Math.min(
+		contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens,
+		inputTokenLimit ?? Infinity,
+	)
+
+	if (!autoCondenseContext) {
+		return prevContextTokens > allowedTokens
+	}
 
 	// Determine the effective threshold to use
 	let effectiveThreshold = autoCondenseContextPercent
@@ -263,6 +263,7 @@ export type ContextManagementOptions = {
 	messages: ApiMessage[]
 	totalTokens: number
 	contextWindow: number
+	inputTokenLimit?: number
 	maxTokens?: number | null
 	apiHandler: ApiHandler
 	autoCondenseContext: boolean
@@ -306,6 +307,7 @@ export async function manageContext({
 	messages,
 	totalTokens,
 	contextWindow,
+	inputTokenLimit,
 	maxTokens,
 	apiHandler,
 	autoCondenseContext,
@@ -341,7 +343,10 @@ export async function manageContext({
 
 	// Calculate available tokens for conversation history
 	// Truncate if we're within TOKEN_BUFFER_PERCENTAGE of the context window
-	const allowedTokens = contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens
+	const allowedTokens = Math.min(
+		contextWindow * (1 - TOKEN_BUFFER_PERCENTAGE) - reservedTokens,
+		inputTokenLimit ?? Infinity,
+	)
 
 	// Determine the effective threshold to use
 	let effectiveThreshold = autoCondenseContextPercent

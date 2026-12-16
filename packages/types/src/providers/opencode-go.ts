@@ -241,6 +241,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 			"Step 5 Preview Free is a limited-time free preview of the Step 5 model on the OpenCode Go plan. The free price ends when the preview ends; this offer is not permanently free. Available via the Opencode Go plan.",
 	},
 	"space-bunny": {
+		inputTokenLimit: 524_288,
 		maxTokens: 524_288,
 		contextWindow: 1_048_576,
 		supportsImages: true,
