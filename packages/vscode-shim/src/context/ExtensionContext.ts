@@ -94,7 +94,11 @@ export class ExtensionContextImpl implements ExtensionContext {
 		this.logUri = Uri.file(this.logPath)
 
 		// Ensure directories exist
-		ensureDirectoryExists(this.globalStoragePath)
+		fs.mkdirSync(this.globalStoragePath, { recursive: true, mode: 0o700 })
+		// Protect existing CLI stores before reading secrets from them.
+		if (process.platform !== "win32" && (fs.statSync(this.globalStoragePath).mode & 0o077) !== 0) {
+			fs.chmodSync(this.globalStoragePath, 0o700)
+		}
 		ensureDirectoryExists(workspaceStoragePath)
 		ensureDirectoryExists(this.logPath)
 

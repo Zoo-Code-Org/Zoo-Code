@@ -5,6 +5,8 @@ import { tmpdir } from "os"
 import { FileMemento } from "../storage/Memento.js"
 import { FileSecretStorage } from "../storage/SecretStorage.js"
 
+vi.mock("fs", { spy: true })
+
 describe("FileMemento", () => {
 	let tempDir: string
 	let mementoPath: string
@@ -159,20 +161,62 @@ describe("FileSecretStorage", () => {
 		expect(await storage.get("key2")).toBeUndefined()
 	})
 
-	it("should create secrets.json file with restrictive permissions on Unix", async () => {
-		if (process.platform === "win32") {
-			// Skip on Windows
-			return
-		}
-
-		const storage = new FileSecretStorage(tempDir)
+	it.skipIf(process.platform === "win32")("creates a private directory and secrets file", async () => {
+		const storageDir = path.join(tempDir, "storage")
+		const storage = new FileSecretStorage(storageDir)
 		await storage.store("key", "value")
 
-		const secretsPath = path.join(tempDir, "secrets.json")
-		const stats = fs.statSync(secretsPath)
-		const mode = stats.mode & 0o777
+		expect(fs.statSync(storageDir).mode & 0o777).toBe(0o700)
+		expect(fs.statSync(path.join(storageDir, "secrets.json")).mode & 0o777).toBe(0o600)
+	})
 
-		// Should be 0600 (owner read/write only)
-		expect(mode).toBe(0o600)
+	it.skipIf(process.platform === "win32")("replaces a legacy file without writing to its inode", async () => {
+		const secretsPath = path.join(tempDir, "secrets.json")
+		fs.writeFileSync(secretsPath, '{"previous":"kept"}')
+		fs.chmodSync(secretsPath, 0o644)
+		const originalInode = fs.statSync(secretsPath).ino
+
+		await new FileSecretStorage(tempDir).store("key", "value")
+
+		const stats = fs.statSync(secretsPath)
+		expect(stats.ino).not.toBe(originalInode)
+		expect(stats.mode & 0o777).toBe(0o600)
+		const reloaded = new FileSecretStorage(tempDir)
+		expect(await reloaded.get("previous")).toBe("kept")
+		expect(await reloaded.get("key")).toBe("value")
+	})
+
+	it.skipIf(process.platform === "win32")(
+		"opens a private file and writes no data if setting permissions fails",
+		async () => {
+			const storage = new FileSecretStorage(tempDir)
+			const failure = new Error("Cannot set file permissions")
+			const setMode = vi.mocked(fs.fchmodSync).mockImplementationOnce((fd) => {
+				const { mode, size } = fs.fstatSync(fd)
+				expect(mode & 0o077).toBe(0)
+				expect(size).toBe(0)
+				throw failure
+			})
+			try {
+				await expect(storage.store("key", "value")).rejects.toBe(failure)
+				expect(fs.readdirSync(tempDir)).toEqual([])
+			} finally {
+				setMode.mockRestore()
+			}
+		},
+	)
+
+	it("rejects a failed save without updating memory, emitting an event, or leaving a temporary file", async () => {
+		const storage = new FileSecretStorage(tempDir)
+		const listener = vi.fn()
+		storage.onDidChange(listener)
+		// A directory at the destination prevents replacement after the temporary file is written.
+		fs.mkdirSync(path.join(tempDir, "secrets.json"))
+
+		await expect(storage.store("key", "value")).rejects.toThrow()
+
+		expect(await storage.get("key")).toBeUndefined()
+		expect(listener).not.toHaveBeenCalled()
+		expect(fs.readdirSync(tempDir)).toEqual(["secrets.json"])
 	})
 })
