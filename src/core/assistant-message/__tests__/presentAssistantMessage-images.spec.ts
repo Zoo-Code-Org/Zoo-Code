@@ -88,7 +88,7 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 						// read here changes validation behavior and fails tests.
 						customModes: [{ slug: "poison", name: "Poison", roleDefinition: "", groups: [] }],
 						disabledTools: ["ask_followup_question"],
-						experiments: { customTools: true },
+						experiments: { imageGeneration: true },
 					}),
 				}),
 			},
