@@ -4244,8 +4244,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						cacheWrites: cacheWriteTokens,
 						cacheReads: cacheReadTokens,
 						cost: totalCost ?? costResult.totalCost,
-						cancelReason,
-						streamingFailedMessage,
+						cancelReason: cancelReason ?? existingData.cancelReason,
+						streamingFailedMessage: streamingFailedMessage ?? existingData.streamingFailedMessage,
 					} satisfies ClineApiReqInfo)
 				}
 

@@ -81,3 +81,14 @@ describe("API delegation event forwarding", () => {
 		}
 	})
 })
+
+it.each(["manual", "automatic"] as const)("forwards a %s condensation start", (trigger) => {
+	const { api, provider } = setup()
+	const listener = vi.fn()
+	api.on(RooCodeEventName.TaskCondensationStarted, listener)
+	const task = Object.assign(new EventEmitter<TaskEvents>(), { taskId: "parent-task" })
+	// The task double supplies the typed event API used by TaskCreated subscriptions.
+	provider.emit(RooCodeEventName.TaskCreated, task as unknown as Task)
+	task.emit(RooCodeEventName.TaskCondensationStarted, "parent-task", "attempt-1", trigger)
+	expect(listener).toHaveBeenCalledExactlyOnceWith("parent-task", "attempt-1", trigger)
+})

@@ -19,7 +19,14 @@ it("waits for a completion write even when the controller reads immediately", as
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "performance-handoff-"))
 	try {
 		const file = path.join(root, "host.json")
-		const reading = readHostPerformanceFile(file)
+		await fs.writeFile(file, JSON.stringify({ stale: true }))
+		let settled = false
+		const reading = readHostPerformanceFile(file).then((value) => {
+			settled = true
+			return value
+		})
+		await new Promise((resolve) => setTimeout(resolve, 40))
+		assert.equal(settled, false)
 		await publishHostPerformance(file, { taskId: "accepted", cpuUserMs: 0 })
 		assert.deepEqual(await reading, { taskId: "accepted", cpuUserMs: 0 })
 		await fs.writeFile(`${file}.done`, JSON.stringify({ ok: false }))

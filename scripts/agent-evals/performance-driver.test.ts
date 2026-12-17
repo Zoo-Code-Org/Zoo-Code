@@ -36,7 +36,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 	it(
 		`finishes escalation and releases its lock after repeated ${signal}`,
 		{ skip: process.platform === "win32", timeout: 10000 },
-		async () => {
+		async (t) => {
 			const out = await fs.mkdtemp(path.join(os.tmpdir(), "performance-signals-"))
 			const driverURL = new URL("./performance-driver.ts", import.meta.url).href
 			const lockURL = new URL("./output-lock.ts", import.meta.url).href
@@ -53,6 +53,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 		import {acquireSideOutputLock} from ${JSON.stringify(lockURL)};
 		const driver = await createPerformanceDriver(process.argv[1],300);
 		const worker = spawn(process.execPath,["-e",'process.on("SIGTERM",()=>{});console.log("ready");setInterval(()=>{},1000)'],{detached:true,stdio:["ignore","pipe","ignore"]});
+		process.send({workerPid:worker.pid});
 		driver.guard.track(worker.pid);
 		await new Promise(resolve=>worker.stdout.once("data",resolve));
 		console.log("ready");
@@ -64,27 +65,56 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 	`,
 					out,
 				],
-				{ stdio: ["ignore", "pipe", "pipe"] },
+				{ stdio: ["ignore", "pipe", "pipe", "ipc"] },
 			)
+			let workerPid: number | undefined
+			child.on("message", (message) => {
+				if (
+					typeof message === "object" &&
+					message !== null &&
+					"workerPid" in message &&
+					typeof message.workerPid === "number"
+				)
+					workerPid = message.workerPid
+			})
+			const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
+			const closed = new Promise<void>((resolve) => child.once("close", () => resolve()))
+			let cleaning: Promise<void> | undefined
+			const cleanup = () =>
+				(cleaning ??= (async () => {
+					child.kill("SIGKILL")
+					await closed
+					if (workerPid) {
+						try {
+							process.kill(-workerPid, "SIGKILL")
+						} catch (error) {
+							if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error
+						}
+					}
+					await fs.rm(out, { recursive: true, force: true })
+				})())
+			t.after(cleanup)
 			try {
+				const stdout = child.stdout
+				assert.ok(stdout)
 				let output = ""
-				child.stdout.on("data", (data) => {
+				stdout.on("data", (data) => {
 					output += String(data)
 				})
 				await new Promise<void>((resolve, reject) => {
-					child.stdout.once("data", () => resolve())
+					stdout.once("data", () => resolve())
 					child.once("error", reject)
 				})
 				assert.ok(child.pid)
 				child.kill(signal)
 				await new Promise((resolve) => setTimeout(resolve, 40))
 				child.kill(signal)
-				const code = await new Promise<number | null>((resolve) => child.once("exit", resolve))
+				const code = await exited
 				assert.equal(code, 0)
 				assert.match(output, /released/)
 			} finally {
-				child.kill("SIGKILL")
-				await fs.rm(out, { recursive: true, force: true })
+				await cleanup()
+				await cleanup()
 			}
 		},
 	)

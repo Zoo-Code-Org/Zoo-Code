@@ -5,8 +5,11 @@
 \* Thread discussion_r4956765540: added manifest ownership. Renderer acknowledgement is also a read handoff.
 \* Expect: each removed guard violates its source-to-sink rule. The inputs and writes are oracles.
 \* The model does not inspect workflow expression syntax or prove the actual renderer marker.
-\* Result: base passes in 232 states. All five removed-guard configs fail their matching invariant.
-\* Cost: one model and six configs. Time was not measured. Review ratchet: 0 covered, 6 added, 0 gap.
+\* Result: base passes in 360 states. All five removed-guard configs fail their matching invariant.
+\* Cost: one model and six configs. Time was not measured. Review ratchet: 1 covered, 7 added, 0 gap.
+\* PR #3066 discussion_r4957148671: added active work and cleanup signal orders.
+\* Review 6384989050 collector-build failure is covered by CorrectnessIndependent.
+\* Code: buildPerformanceCollector and collectorReadiness keep absent instrumentation advisory.
 EXTENDS Naturals
 CONSTANT Guard
 VARIABLES phase, approved, owns, persisted, collector, grace, signals, cleanup
@@ -22,13 +25,15 @@ Read == /\ phase = "ready" /\ (~Guard \/ persisted)
         /\ phase' = "read" /\ UNCHANGED <<approved, owns, persisted, collector, grace, signals, cleanup>>
 Remove == /\ phase = "ready" /\ (~Guard \/ owns)
           /\ phase' = "removed" /\ UNCHANGED <<approved, owns, persisted, collector, grace, signals, cleanup>>
-Signal == /\ phase \in {"ready", "interrupt"} /\ signals < 2
-          /\ phase' = IF ~Guard /\ signals = 1 THEN "exited" ELSE "interrupt"
+Signal == /\ phase \in {"ready", "started", "executed", "read", "removed", "interrupt", "closing"} /\ signals < 2
+          /\ phase' = IF ~Guard /\ signals = 1 THEN "exited" ELSE IF phase = "closing" THEN "closing" ELSE "interrupt"
           /\ signals' = signals + 1
           /\ UNCHANGED <<approved, owns, persisted, collector, grace, cleanup>>
-Close == /\ phase = "interrupt" /\ phase' = "exited" /\ cleanup' = TRUE
+BeginClose == /\ phase \in {"ready", "started", "executed", "read", "removed", "interrupt"}
+              /\ phase' = "closing" /\ UNCHANGED <<approved, owns, persisted, collector, grace, signals, cleanup>>
+Close == /\ phase = "closing" /\ phase' = "exited" /\ cleanup' = TRUE
          /\ UNCHANGED <<approved, owns, persisted, collector, grace, signals>>
-Next == Execute \/ Start \/ Read \/ Remove \/ Signal \/ Close
+Next == Execute \/ Start \/ Read \/ Remove \/ Signal \/ BeginClose \/ Close
 Spec == Init /\ [][Next]_vars
 ExecutionApproved == phase = "executed" => approved
 ReadAfterPersistence == phase = "read" => persisted
