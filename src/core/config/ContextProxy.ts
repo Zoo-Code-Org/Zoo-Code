@@ -1,4 +1,6 @@
 import * as vscode from "vscode"
+import { randomUUID } from "node:crypto"
+import { readProviderRevision, reserveProviderRevision } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
 
@@ -27,7 +29,7 @@ import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import {
 	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
-	ACTIVE_PROVIDER_SECRET_KEY,
+	getActiveProviderSecretKey,
 	isActiveProviderKey,
 	loadActiveProviderSettings,
 	canInitializeEmptyProviderSettings,
@@ -104,6 +106,7 @@ export class ProviderSettingsUnavailableError extends Error {
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
+	private activeProviderNamespace: string | undefined
 	private canPatchProviderSettings = false
 	private activeProviderSettings: ActiveProviderSettings = {}
 
@@ -179,6 +182,8 @@ export class ContextProxy {
 
 		await Promise.all(promises)
 
+		this.activeProviderNamespace = (await readProviderRevision(this.originalContext))?.namespace
+
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
 		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
 
@@ -200,7 +205,7 @@ export class ContextProxy {
 		const loadedActive = await loadActiveProviderSettings(
 			this.originalContext.secrets,
 			this.stateCache.currentApiConfigName,
-			ACTIVE_PROVIDER_SECRET_KEY,
+			getActiveProviderSecretKey(this.activeProviderNamespace),
 		)
 		const active = loadedActive
 
@@ -239,7 +244,7 @@ export class ContextProxy {
 					const active = await loadActiveProviderSettings(
 						this.originalContext.secrets,
 						this.stateCache.currentApiConfigName,
-						ACTIVE_PROVIDER_SECRET_KEY,
+						getActiveProviderSecretKey(this.activeProviderNamespace),
 					)
 					if (
 						active.status === "loaded" &&
@@ -813,8 +818,14 @@ export class ContextProxy {
 			: { ...this.activeProviderSettings, ...patch }
 		const next = parseActiveProviderValues(candidate)
 		assertProviderProfileBound(next)
-		const record = JSON.stringify({ version: 1, values: next })
-		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		const namespace = this.activeProviderNamespace ?? randomUUID()
+		const revision = randomUUID()
+		const record = JSON.stringify({ version: 1, revision, values: next })
+		await reserveProviderRevision(this.originalContext, revision, namespace)
+		const key = getActiveProviderSecretKey(namespace)
+		if (key === null) throw new ProviderSettingsUnavailableError()
+		await this.originalContext.secrets.store(key, record)
+		this.activeProviderNamespace = namespace
 		this.canPatchProviderSettings = true
 		this.activeProviderSettings = next
 		this.canPatchProviderSettings = true
@@ -905,7 +916,8 @@ export class ContextProxy {
 	 */
 	public resetAllState() {
 		return this.providerSettingsLock.runExclusive(async () => {
-			await this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+			const activeKey = getActiveProviderSecretKey(this.activeProviderNamespace)
+			if (activeKey !== null) await this.originalContext.secrets.delete(activeKey)
 			await this.originalContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 			// Clear in-memory caches
 			this.stateCache = {}
