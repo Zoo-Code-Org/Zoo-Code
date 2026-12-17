@@ -21,7 +21,7 @@ import {
 	withCommandListLock,
 } from "../importExport"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
-import { ContextProxy } from "../ContextProxy"
+import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY } from "../activeProviderSettings"
 import { CustomModesManager } from "../CustomModesManager"
 import { Package } from "../../../shared/package"
@@ -251,6 +251,7 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
 			expect(settled).toBe(false)
+			expect(mockProviderSettingsManager.import).not.toHaveBeenCalled()
 
 			providerSettingsWrite.resolve()
 			await vi.waitFor(() =>
@@ -275,6 +276,85 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
 		})
+
+		it.each(["active conflict", "global write"])(
+			"keeps same-named saved credentials after %s rejects",
+			async (failure) => {
+				const manager = new ProviderSettingsManager(mockExtensionContext)
+				vi.mocked(fs.readFile).mockResolvedValue(
+					JSON.stringify({
+						providerProfiles: {
+							currentApiConfigName: "test",
+							apiConfigs: {
+								test: {
+									apiProvider: providerIdentifiers.openai,
+									openAiApiKey: "new-key",
+									id: "test-id",
+								},
+							},
+						},
+					}),
+				)
+				await manager.saveConfig("test", {
+					apiProvider: providerIdentifiers.openai,
+					openAiApiKey: "prior-key",
+					id: "test-id",
+				})
+				if (failure === "active conflict")
+					mockContextProxy.setProviderSettings.mockImplementationOnce(async () => {
+						await manager.saveConfig("unrelated", {
+							apiProvider: providerIdentifiers.openai,
+							openAiApiKey: "concurrent-key",
+							id: "concurrent-id",
+						})
+						throw new ProviderSettingsConflictError()
+					})
+				else mockContextProxy.setValues.mockRejectedValueOnce(new Error("global write failed"))
+				const result = await importSettingsFromPath("/mock/path/settings.json", {
+					providerSettingsManager: manager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+				})
+				expect(result.success).toBe(false)
+				const saved = await manager.export()
+				expect(saved.apiConfigs.test.openAiApiKey).toBe("prior-key")
+				if (failure === "active conflict")
+					expect(saved.apiConfigs.unrelated.openAiApiKey).toBe("concurrent-key")
+			},
+		)
+
+		it("reports a final saved-profile write failure without rolling back shared profiles", async () => {
+			mockProviderSettingsManager.import.mockRejectedValueOnce(new Error("profile store failed"))
+			const result = await importSettingsFromPath("/mock/path/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result).toEqual({ success: false, error: "profile store failed" })
+			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "test")
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledTimes(1)
+			expect(mockProviderSettingsManager.listConfig).not.toHaveBeenCalled()
+		})
+
+		it.each(["read", "publish"])(
+			"reports a completed import with a warning if metadata %s fails",
+			async (failure) => {
+				if (failure === "read")
+					mockProviderSettingsManager.listConfig.mockRejectedValueOnce(new Error("metadata unavailable"))
+				else mockContextProxy.setValue.mockRejectedValueOnce(new Error("metadata unavailable"))
+				const result = await importSettingsFromPath("/mock/path/settings.json", {
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+				})
+				expect(result.success).toBe(true)
+				expect(result).toMatchObject({
+					warnings: expect.arrayContaining([
+						"Settings were imported, but the profile list could not be refreshed. Reload this window.",
+					]),
+				})
+			},
+		)
 
 		it("retains the complete active profile when the imported snapshot store fails", async () => {
 			const proxy = new ContextProxy(mockExtensionContext)
@@ -360,7 +440,7 @@ describe("importExport", () => {
 				if (key === "allowedCommands") state.allowedCommands = value as string[]
 				if (key === "deniedCommands") state.deniedCommands = value as string[]
 			})
-			mockProviderSettingsManager.listConfig.mockRejectedValueOnce(new Error("config store is locked"))
+			mockProviderSettingsManager.import.mockRejectedValueOnce(new Error("config store is locked"))
 			// The pair's first half writes the configuration, so this case installs
 			// its own double rather than inheriting one from an earlier case. It
 			// records the layer each write leaves behind, so the assertions below read

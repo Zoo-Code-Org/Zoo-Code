@@ -34,6 +34,7 @@ import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
 import { WorkspaceIndexingEnablementManager } from "../../../services/code-index/workspace-indexing-enablement-manager"
@@ -5544,7 +5545,7 @@ describe("ClineProvider", () => {
 			await expect(newProvider()["getModeConfigId"]("new-mode")).resolves.toBe("id2")
 		})
 
-		it.each(["success", "profile write fails", "later settings write fails"])(
+		it.each(["success", "profile write fails", "settings write fails"])(
 			"refreshes imported local and snapshot choices only after profiles persist: %s",
 			async (outcome) => {
 				const first = newProvider()
@@ -5558,8 +5559,12 @@ describe("ClineProvider", () => {
 					}),
 				)
 				if (outcome === "profile write fails") {
-					vi.spyOn(mockContext.secrets, "store").mockRejectedValueOnce(new Error("profile write failed"))
-				} else if (outcome === "later settings write fails") {
+					const originalStore = vi.mocked(mockContext.secrets.store).getMockImplementation()
+					vi.spyOn(mockContext.secrets, "store").mockImplementation(async (key, value) => {
+						if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) throw new Error("profile write failed")
+						await originalStore?.(key, value)
+					})
+				} else if (outcome === "settings write fails") {
 					vi.spyOn(first.contextProxy, "setValues").mockRejectedValueOnce(new Error("settings write failed"))
 				}
 
@@ -5570,14 +5575,10 @@ describe("ClineProvider", () => {
 				})
 
 				expect(result.success).toBe(outcome === "success")
-				await expect(first["getModeConfigId"]("code")).resolves.toBe(
-					outcome === "profile write fails" ? "id2" : "id3",
-				)
-				await expect(first["getModeConfigId"]("architect")).resolves.toBe(
-					outcome === "profile write fails" ? "id1" : "id3",
-				)
+				await expect(first["getModeConfigId"]("code")).resolves.toBe(outcome === "success" ? "id3" : "id2")
+				await expect(first["getModeConfigId"]("architect")).resolves.toBe(outcome === "success" ? "id3" : "id1")
 				await expect(second["getModeConfigId"]("code")).resolves.toBe("id1")
-				if (outcome !== "profile write fails") {
+				if (outcome === "success") {
 					await second.setModeConfig("code", "id2")
 					await second.setModeConfig("architect", "id2")
 					await expect(first["getModeConfigId"]("code")).resolves.toBe("id3")

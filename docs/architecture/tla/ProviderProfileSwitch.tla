@@ -54,10 +54,24 @@
    the durable endpoint/key/record identity when their base record is stale.
    CodeRabbit coverage review adds reset rejection and mixed SettingsWriteError
    metadata tests. Caller error reporting is outside this record model (2 gaps).
+   CodeRabbit import review (#2990): an active-record conflict occurs after
+   saved profiles have overwritten the previous same-named credential (1 added).
+   Expected: defer the saved-profile commit until active writes succeed. Metadata
+   errors after that commit must be warnings rather than failed imports (1 added).
+   ImportProtocol is an orthogonal ordering projection, not a whole-import transaction.
+   Unrelated global or active writes can remain if the final saved write fails.
+   Replay: four real-code tests fail before the ordering change. The failure
+   cases preserve prior same-named credentials and unrelated edits. Metadata
+   failure is a successful import with a warning. The extended base passes.
+   All nine sabotage configurations fail, including EarlyImport and MetadataFatal.
+   Cost: about 15 minutes for this extension, tests, and replay.
+   This projection assumes a rejected saved write has no durable effect; ambiguous
+   storage acknowledgement and concurrent named-list RMW remain outside its scope.
    Input cloning and local reset ordering are checked by production unit tests;
    this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
+CONSTANTS SaveProfilesEarly, MetadataFatal
 CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease, RejectUnloaded
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
@@ -73,7 +87,9 @@ VARIABLES durable, cached, phase, lastRead, resetPending, lastPatchSafe, patchUs
 providerVars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed>>
 VARIABLES resetStage, resetNewerWrite, resetFinishSafe
 resetVars == <<resetStage,resetNewerWrite,resetFinishSafe>>
-vars == <<providerVars,resetVars>>
+VARIABLES importPhase, savedKey, importOutcome, earlierRejected, metadataFailed
+importVars == <<importPhase,savedKey,importOutcome,earlierRejected,metadataFailed>>
+vars == <<providerVars,resetVars,importVars>>
 SameRecord(w) == cached[w].revision = durable.revision
 ProviderInit == /\ patchUsed = {}
         /\ lastPatchSafe = TRUE
@@ -161,8 +177,31 @@ OtherWindowWrites == /\ resetStage = "released" /\ resetNewerWrite' = TRUE
 ResetStoreSettles == /\ resetStage \in {"held","released"} /\ resetStage' = "done"
                      /\ resetFinishSafe' = ~resetNewerWrite /\ UNCHANGED resetNewerWrite
 ResetProtocol == ResetStoreBegin \/ ResetReturnsEarly \/ OtherWindowWrites \/ ResetStoreSettles
-Init == ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE
-Next == (ProviderNext /\ UNCHANGED resetVars) \/ (ResetProtocol /\ UNCHANGED providerVars)
+ImportInit == /\ importPhase = "start" /\ savedKey = "prior" /\ importOutcome = "pending"
+              /\ earlierRejected = FALSE /\ metadataFailed = FALSE
+ImportPrepare == /\ importPhase = "start" /\ importPhase' = "prepared"
+                 /\ savedKey' = IF SaveProfilesEarly THEN "new" ELSE savedKey
+                 /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed>>
+ActiveReject == /\ importPhase = "prepared" /\ importPhase' = "done"
+                /\ earlierRejected' = TRUE /\ importOutcome' = "failed"
+                /\ UNCHANGED <<savedKey,metadataFailed>>
+ActiveAccept == /\ importPhase = "prepared" /\ importPhase' = "active"
+                /\ UNCHANGED <<savedKey,importOutcome,earlierRejected,metadataFailed>>
+SavedCommit == /\ importPhase = "active" /\ importPhase' = "profiles" /\ savedKey' = "new"
+               /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed>>
+SavedReject == /\ importPhase = "active" /\ importPhase' = "done" /\ importOutcome' = "failed"
+               /\ UNCHANGED <<savedKey,earlierRejected,metadataFailed>>
+MetadataFinish == /\ importPhase = "profiles" /\ importPhase' = "done"
+                  /\ metadataFailed' \in BOOLEAN
+                  /\ importOutcome' = IF metadataFailed' /\ MetadataFatal THEN "failed" ELSE "success"
+                  /\ UNCHANGED <<savedKey,earlierRejected>>
+ImportProtocol == ImportPrepare \/ ActiveReject \/ ActiveAccept \/ SavedCommit \/ SavedReject \/ MetadataFinish
+ImportFailureKeepsSavedKey == earlierRejected => savedKey = "prior"
+MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
+Init == ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE /\ ImportInit
+Next == (ProviderNext /\ UNCHANGED <<resetVars,importVars>>)
+        \/ (ResetProtocol /\ UNCHANGED <<providerVars,importVars>>)
+        \/ (ImportProtocol /\ UNCHANGED <<providerVars,resetVars>>)
 ResetDoesNotOverwriteLaterWrite == resetFinishSafe
 
 Spec == Init /\ [][Next]_vars

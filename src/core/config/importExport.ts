@@ -172,9 +172,9 @@ async function applySettingsImport(
 		globalSettings: z.unknown().optional(),
 	})
 
-	// A failed import leaves both stores as they were. The settings file is only
-	// written after a successful import, so it needs no restore; the two command-list
-	// stores are written below, and these hold the copies the failure path puts back.
+	// These copies restore the two command-list stores on failure. The complete
+	// import is not atomic: unrelated global or active settings can remain if the
+	// final saved-profile write fails. Never roll back a shared provider snapshot.
 	let priorStateCopy: Pick<GlobalSettings, "allowedCommands" | "deniedCommands"> | undefined
 	// The command-list keys this import wrote into extension state. Empty until the
 	// configuration half records a key, so a failure before that write restores
@@ -262,8 +262,6 @@ async function applySettingsImport(
 		// OpenAI Compatible settings are now correctly stored in codebaseIndexConfig
 		// They will be imported automatically with the config - no special handling needed
 
-		await providerSettingsManager.import(providerProfiles)
-
 		// Read through the same proxy the write below uses, because extension state
 		// is the store this function writes. Captured before either write so a
 		// partial `setValues` is restored too, not only a failure that follows it.
@@ -303,7 +301,17 @@ async function applySettingsImport(
 			await contextProxy.setProviderSettings(currentProvider, currentProviderName)
 		}
 
-		await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
+		// A stale active-record conflict must occur before named credentials change.
+		// This is the last critical write. A full-store rollback could overwrite a
+		// newer profile edit from another window.
+		await providerSettingsManager.import(providerProfiles)
+
+		try {
+			await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
+		} catch {
+			// Credentials are committed; a failed UI refresh does not undo the import.
+			warnings.push("Settings were imported, but the profile list could not be refreshed. Reload this window.")
+		}
 
 		return {
 			providerProfiles,
