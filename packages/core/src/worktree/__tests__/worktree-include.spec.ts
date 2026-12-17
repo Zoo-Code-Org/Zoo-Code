@@ -96,55 +96,56 @@ describe("WorktreeIncludeService", () => {
 			expect(fileContent).toBe(content)
 		})
 
-		it("should overwrite existing .worktreeinclude file", async () => {
-			await fs.writeFile(path.join(tempDir, ".worktreeinclude"), "old content")
-			const newContent = "new content"
-
-			await service.createWorktreeInclude(tempDir, newContent)
-
-			const fileContent = await fs.readFile(path.join(tempDir, ".worktreeinclude"), "utf-8")
-			expect(fileContent).toBe(newContent)
-		})
-
-		it("leaves no temporary directory after a successful replacement", async () => {
-			await fs.writeFile(path.join(tempDir, ".worktreeinclude"), "old")
-			await service.createWorktreeInclude(tempDir, "new")
-			expect(await fs.readdir(tempDir)).toEqual([".worktreeinclude"])
-		})
-
-		it("does not write through a second hard link", async () => {
+		it.each(["file", "directory", "hardlink"] as const)("preserves an existing %s", async (kind) => {
 			const includePath = path.join(tempDir, ".worktreeinclude")
-			const other = path.join(tempDir, "other")
-			await fs.writeFile(includePath, "old")
-			await fs.link(includePath, other)
-			await service.createWorktreeInclude(tempDir, "new")
-			expect(await fs.readFile(includePath, "utf8")).toBe("new")
-			expect(await fs.readFile(other, "utf8")).toBe("old")
+			if (kind === "directory") await fs.mkdir(includePath)
+			else await fs.writeFile(includePath, "old")
+			if (kind === "hardlink") await fs.link(includePath, path.join(tempDir, "other"))
+			const before = await fs.lstat(includePath)
+			const entries = await fs.readdir(tempDir)
+
+			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow(
+				".worktreeinclude already exists",
+			)
+
+			expect(await fs.lstat(includePath)).toMatchObject({ ino: before.ino, mode: before.mode })
+			expect(await fs.readdir(tempDir)).toEqual(entries)
+			if (kind !== "directory") expect(await fs.readFile(includePath, "utf8")).toBe("old")
+			if (kind === "hardlink") expect(await fs.readFile(path.join(tempDir, "other"), "utf8")).toBe("old")
 		})
 
-		it("removes the temporary directory when the write fails", async () => {
-			// Pass an invalid runtime value to make the real write fail after mkdtemp.
-			const invalidContent = 1 as unknown as string
-			await expect(service.createWorktreeInclude(tempDir, invalidContent)).rejects.toThrow()
-			expect(await fs.readdir(tempDir)).toEqual([])
-		})
-
-		it("rejects a directory without leaving a temporary directory", async () => {
-			await fs.mkdir(path.join(tempDir, ".worktreeinclude"))
-			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow("not a regular file")
-			expect((await fs.lstat(path.join(tempDir, ".worktreeinclude"))).isDirectory()).toBe(true)
+		it("allows only one concurrent creator", async () => {
+			const values = ["first", "second"]
+			const results = await Promise.allSettled(
+				values.map((value) => service.createWorktreeInclude(tempDir, value)),
+			)
+			expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+			expect(results.filter((result) => result.status === "rejected")).toHaveLength(1)
+			const winner = results.findIndex((result) => result.status === "fulfilled")
+			expect(await fs.readFile(path.join(tempDir, ".worktreeinclude"), "utf8")).toBe(values[winner])
 			expect(await fs.readdir(tempDir)).toEqual([".worktreeinclude"])
 		})
 
-		it.skipIf(process.platform === "win32")("leaves an existing symlink target unchanged", async () => {
+		it.skipIf(process.platform === "win32")("preserves an existing symlink and its target", async () => {
+			const includePath = path.join(tempDir, ".worktreeinclude")
 			const target = path.join(tempDir, "target")
-			const includePath = path.join(tempDir, ".worktreeinclude")
 			await fs.writeFile(target, "private")
 			await fs.symlink(target, includePath, "file")
-			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow("not a regular file")
-			expect(await fs.readFile(target, "utf8")).toBe("private")
+			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow(
+				".worktreeinclude already exists",
+			)
 			expect(await fs.readlink(includePath)).toBe(target)
-			expect((await fs.readdir(tempDir)).sort()).toEqual([".worktreeinclude", "target"])
+			expect(await fs.readFile(target, "utf8")).toBe("private")
+		})
+
+		it.skipIf(process.platform === "win32")("stops on an unexpected entry-check error", async () => {
+			const parent = path.join(tempDir, "parent")
+			await fs.writeFile(parent, "old")
+			await expect(service.createWorktreeInclude(parent, "new")).rejects.toMatchObject({
+				code: "ENOTDIR",
+				syscall: "lstat",
+			})
+			expect(await fs.readFile(parent, "utf8")).toBe("old")
 		})
 
 		// Creating file symlinks can require extra privileges on Windows.
@@ -153,7 +154,9 @@ describe("WorktreeIncludeService", () => {
 			const target = path.join(tempDir, "missing")
 			await fs.symlink(target, includePath, "file")
 
-			await expect(service.createWorktreeInclude(tempDir, "node_modules")).rejects.toThrow("not a regular file")
+			await expect(service.createWorktreeInclude(tempDir, "node_modules")).rejects.toThrow(
+				".worktreeinclude already exists",
+			)
 			expect(await fs.readlink(includePath)).toBe(target)
 			await expect(fs.lstat(target)).rejects.toMatchObject({ code: "ENOENT" })
 		})
