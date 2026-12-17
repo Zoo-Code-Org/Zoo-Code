@@ -119,8 +119,7 @@ it.each(["saved", "missing", "damaged"] as const)("resets the real storage domai
 		}
 		await proxy.resetAllState()
 		if (key !== null) {
-			expect(context.secrets.delete).toHaveBeenCalledWith(key)
-			expect(secrets.has(key)).toBe(false)
+			expect(secrets.get(key)).toContain('"values":{}')
 		} else expect(getActiveProviderSecretKey(undefined)).toBeNull()
 		expect(context.secrets.delete).not.toHaveBeenCalledWith("unrelated-secret")
 		expect(secrets.get("unrelated-secret")).toBe("keep")
