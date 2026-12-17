@@ -21,10 +21,11 @@
    snapshot change. A real VS Code profile E2E also rejects the original stale
    key on a keyless endpoint. The initial split-write fix was not cross-window safe.
    Cost: about 40 minutes for the first model, replays, and review ratchet;
-   about 10 minutes for the shared-lock and revision model extension.
-   Results: base passes (16284 states). Sabotages fail: key refresh (63),
-   split writes (270), reset deletion (9), stale patches (67), and ignoring
-   revision (127). Real three-host E2E checks stale rejection and passes.
+   about 15 minutes for the shared-lock, revision, and reset extension.
+   Results: base passes (48852 states). Sabotages fail: key refresh (67),
+   split writes (318), reset deletion (9), stale patches (71), and ignoring
+   revision (141). Early reset release fails (3559). Real three-host E2E
+   checks stale rejection and passes.
    Ratchet: initial spec redundancy removed (1 gap); subtask fixture corruption
    was a saved-profile-list gap (1 gap). User multi-window review adds the shared
    durable record and key-only refresh failures (2 added). Reset must block legacy fallback (1 added).
@@ -36,6 +37,9 @@
    CodeRabbit persistence review: a stale model patch can overwrite a rotated
    key or reset (1 added). Revision identity prevents ABA (1 added).
    Expected: stale patches fail without overwriting.
+   Adversarial reset review: a rejected sibling releases the lock before a
+   pending reset store settles (1 added). ResetProtocol models that lock
+   ownership interval separately from the endpoint/key snapshot projection.
    Patch abstracts shared-lock read/compare/store as one step. Restore reuses
    the old values with a new identity to expose ABA comparisons. Record identity
    in code uses a fresh revision, so equal values after reset are still stale.
@@ -50,7 +54,7 @@
    this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
-CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision
+CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
 Old == Pair("old","old")
@@ -62,9 +66,12 @@ SameValues(a,b) == a.endpoint = b.endpoint /\ a.key = b.key /\ a.status = b.stat
 ResetEmpty == [Empty EXCEPT !.revision = "reset"]
 Safe(p) == p.key = "none" \/ p.key = p.endpoint
 VARIABLES durable, cached, phase, lastRead, resetPending, lastPatchSafe, patchUsed
-vars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed>>
+providerVars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed>>
+VARIABLES resetStage, resetNewerWrite, resetFinishSafe
+resetVars == <<resetStage,resetNewerWrite,resetFinishSafe>>
+vars == <<providerVars,resetVars>>
 SameRecord(w) == cached[w].revision = durable.revision
-Init == /\ patchUsed = {}
+ProviderInit == /\ patchUsed = {}
         /\ lastPatchSafe = TRUE
         /\ resetPending = FALSE
         /\ durable \in {Old} \cup Errors
@@ -130,7 +137,7 @@ Patch(w) == /\ w \notin patchUsed
                   (SameValues(durable',durable) /\ (SameRecord(w) \/ durable' = durable)))
             /\ patchUsed' = patchUsed \cup {w}
             /\ UNCHANGED <<phase,lastRead,resetPending>>
-Next == (Step /\ UNCHANGED <<lastPatchSafe,patchUsed>>) \/ (\E w \in Windows: Patch(w))
+ProviderNext == (Step /\ UNCHANGED <<lastPatchSafe,patchUsed>>) \/ (\E w \in Windows: Patch(w))
 
 PatchPreservesNewerProvider == lastPatchSafe
 
@@ -139,5 +146,18 @@ CachedPairSafe == \A w \in Windows: Safe(cached[w])
 FailedLoadUnconfigured == \A w \in Windows:
   lastRead[w] \in {"invalid","unreadable"} => cached[w].key = "none"
 NoResetFallback == resetPending => durable # Missing
+ResetStoreBegin == /\ resetStage = "idle" /\ resetStage' = "held"
+                   /\ UNCHANGED <<resetNewerWrite,resetFinishSafe>>
+ResetReturnsEarly == /\ ResetEarlyRelease /\ resetStage = "held" /\ resetStage' = "released"
+                     /\ UNCHANGED <<resetNewerWrite,resetFinishSafe>>
+OtherWindowWrites == /\ resetStage = "released" /\ resetNewerWrite' = TRUE
+                     /\ UNCHANGED <<resetStage,resetFinishSafe>>
+ResetStoreSettles == /\ resetStage \in {"held","released"} /\ resetStage' = "done"
+                     /\ resetFinishSafe' = ~resetNewerWrite /\ UNCHANGED resetNewerWrite
+ResetProtocol == ResetStoreBegin \/ ResetReturnsEarly \/ OtherWindowWrites \/ ResetStoreSettles
+Init == ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE
+Next == (ProviderNext /\ UNCHANGED resetVars) \/ (ResetProtocol /\ UNCHANGED providerVars)
+ResetDoesNotOverwriteLaterWrite == resetFinishSafe
+
 Spec == Init /\ [][Next]_vars
 ====

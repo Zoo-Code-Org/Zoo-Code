@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { flushMacrotasks } from "../../../test-utils/timers"
 import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
@@ -281,6 +282,48 @@ describe("provider snapshot isolation", () => {
 		if (read) read["X-Test"] = "mutated"
 		expect(proxy.getProviderSettings().openAiHeaders).toEqual({ "X-Test": "original" })
 	})
+	it("holds the shared lock until a failed reset's canonical store settles", async () => {
+		const { proxy: first, context, storedSecrets, store, replacement } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		const blocked = gate()
+		store.mockImplementation(async (key, value) => {
+			if (
+				key === ACTIVE_PROVIDER_SECRET_KEY &&
+				Object.keys(recordSchema.parse(JSON.parse(value)).values).length === 0
+			) {
+				blocked.entered()
+				await blocked.pending
+			}
+			storedSecrets.set(key, value)
+		})
+		vi.mocked(context.globalState.update).mockRejectedValueOnce(new Error("global reset failed"))
+		const resetting = first.resetAllState()
+		const resetResult = expect(resetting).rejects.toThrow("global reset failed")
+		await blocked.reached
+		let secondSettled = false
+		const writing = second.setProviderSettings(replacement)
+		void writing.then(
+			() => {
+				secondSettled = true
+			},
+			() => {
+				secondSettled = true
+			},
+		)
+		try {
+			await flushMacrotasks()
+			expect(secondSettled).toBe(false)
+		} finally {
+			blocked.release()
+		}
+		await resetResult
+		await expect(writing).rejects.toThrow(ProviderSettingsConflictError)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getSecret("openAiApiKey")).toBeUndefined()
+	})
+
 	it("does not resurrect a pending snapshot after reset", async () => {
 		const { proxy, context, store, storedSecrets, replacement } = await setup()
 		const blocked = gate()

@@ -844,7 +844,7 @@ export class ContextProxy {
 		this.stateCache = {}
 		this.secretCache = {}
 
-		await Promise.all([
+		const results = await Promise.allSettled([
 			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
 			// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
 			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
@@ -856,6 +856,9 @@ export class ContextProxy {
 				JSON.stringify({ version: 1, revision: randomUUID(), values: {} }),
 			),
 		])
+
+		const failed = results.find((result) => result.status === "rejected")
+		if (failed?.status === "rejected") throw failed.reason
 
 		await this.initializeState()
 	}
