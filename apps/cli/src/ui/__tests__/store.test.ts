@@ -1,7 +1,13 @@
 import { providerIdentifiers } from "@roo-code/types"
 import { RooCodeSettings } from "@roo-code/types"
 
+import type { TUIMessage } from "../types.js"
 import { useCLIStore } from "../store.js"
+
+afterEach(() => {
+	// Restore real timers even when an assertion inside a fake-timer test fails.
+	vi.useRealTimers()
+})
 
 describe("useCLIStore", () => {
 	beforeEach(() => {
@@ -248,6 +254,68 @@ describe("useCLIStore", () => {
 			// After processing, clear the flag
 			store().setIsResumingTask(false)
 			expect(store().isResumingTask).toBe(false)
+		})
+	})
+
+	describe("removeMessage", () => {
+		const box = (id: string, partial: boolean): TUIMessage =>
+			({
+				id,
+				role: "tool",
+				content: `output ${id}`,
+				toolName: "execute_command",
+				toolDisplayName: "bash",
+				originalType: "command_output",
+				partial,
+			}) satisfies TUIMessage
+
+		it("removes the message with the given id and leaves the rest", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+
+			addMessage(box("1000", true))
+			addMessage(box("2000", false))
+			removeMessage("1000")
+
+			const messages = useCLIStore.getState().messages
+			expect(messages.map((m) => m.id)).toStrictEqual(["2000"])
+		})
+
+		it("is a no-op when the id does not exist", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+
+			addMessage(box("1000", true))
+			removeMessage("9999")
+
+			expect(useCLIStore.getState().messages.map((m) => m.id)).toStrictEqual(["1000"])
+		})
+
+		it("drops any debounced stream update queued for the removed id", () => {
+			const { addMessage, removeMessage } = useCLIStore.getState()
+			useCLIStore.setState({ messages: [] })
+			vi.useFakeTimers()
+
+			addMessage(box("1000", true))
+			// Same-id partial update queues a debounced flush entry.
+			addMessage(box("1000", true))
+			// A different id's queued work must keep flushing.
+			addMessage(box("2000", true))
+			addMessage({ ...box("2000", true), content: "second partial 2000" })
+			removeMessage("1000")
+			// Re-add "1000" as final content: only the queue delete stops the
+			// stale flush from overwriting it when the timer fires.
+			addMessage({ ...box("1000", false), content: "final state" })
+
+			// Advance past the debounce window.
+			vi.advanceTimersByTime(1000)
+
+			const messages = useCLIStore.getState().messages
+			const readded = messages.find((m) => m.id === "1000")
+			expect(readded?.content).toBe("final state")
+			expect(readded?.partial).toBe(false)
+			// The unrelated queued update for "2000" still flushed.
+			expect(messages.find((m) => m.id === "2000")?.content).toBe("second partial 2000")
 		})
 	})
 

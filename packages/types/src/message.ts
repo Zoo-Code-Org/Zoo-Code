@@ -187,6 +187,12 @@ export type ClineSay = z.infer<typeof clineSaySchema>
 export const toolProgressStatusSchema = z.object({
 	icon: z.string().optional(),
 	text: z.string().optional(),
+	/**
+	 * Correlates streamed say frames to their command execution (e.g. the
+	 * execute_command output stream), so a finalized frame can be matched to
+	 * its live partial even when text is truncated or interleaved.
+	 */
+	executionId: z.string().optional(),
 })
 
 export type ToolProgressStatus = z.infer<typeof toolProgressStatusSchema>

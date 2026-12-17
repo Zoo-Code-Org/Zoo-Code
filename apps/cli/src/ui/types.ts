@@ -39,6 +39,8 @@ export interface ToolData {
 	command?: string
 	/** Command output */
 	output?: string
+	/** Execution id correlating streamed frames to one command run */
+	executionId?: string
 
 	// Batch operation fields
 	/** Batch file reads */

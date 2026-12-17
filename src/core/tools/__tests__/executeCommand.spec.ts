@@ -549,6 +549,62 @@ describe("executeCommand", () => {
 		})
 	})
 
+	describe("command_output progressStatus regression evidence", () => {
+		it("passes { executionId } as the sixth (progressStatus) argument for both partial and final frames", async () => {
+			vitest.useFakeTimers()
+			// Terminal is auto-mocked: let the compressor pass output through so
+			// the partial stream has content to emit.
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output: string) => output)
+			let onLine: RooTerminalCallbacks["onLine"] | undefined
+			let finish: (() => void) | undefined
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				onLine = callbacks.onLine
+				finish = () => {
+					void callbacks.onCompleted("full output done", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				}
+				return mockProcess
+			})
+
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			await vitest.advanceTimersByTimeAsync(0)
+
+			// Streaming output while the command runs: the throttled partial
+			// command_output frame must carry the executionId.
+			await onLine?.("partial line\n", mockProcess)
+			await vitest.advanceTimersByTimeAsync(200)
+			expect(mockTask.say).toHaveBeenCalledWith(
+				"command_output",
+				expect.any(String),
+				undefined,
+				true,
+				undefined,
+				{ executionId: "test-123" },
+				{ isNonInteractive: true },
+			)
+
+			finish?.()
+			await vitest.advanceTimersByTimeAsync(200)
+			await execution
+
+			// The finalized command_output frame must carry it too.
+			expect(mockTask.say).toHaveBeenCalledWith(
+				"command_output",
+				expect.any(String),
+				undefined,
+				false,
+				undefined,
+				{ executionId: "test-123" },
+				{ isNonInteractive: true },
+			)
+		})
+	})
+
 	describe("Terminal Working Directory Updates", () => {
 		it("should update working directory when terminal returns different cwd", async () => {
 			// Setup: Terminal initially at project root, but getCurrentWorkingDirectory returns different path
