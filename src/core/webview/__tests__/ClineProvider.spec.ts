@@ -5483,6 +5483,39 @@ describe("ClineProvider", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 		})
 
+		test("keeps api_req_deleted records from a restored task when the pending edit applies", async () => {
+			const record = { ts: 5000, type: "say", say: "api_req_deleted", text: '{"cost":0.38}' } as ClineMessage
+			const messages = [
+				{ ts: 1000, type: "say", say: "user_feedback", text: "Message 1" },
+				{ ts: 2000, type: "say", say: "user_feedback", text: "Message 2" },
+				record,
+				{ ts: 3000, type: "say", say: "text", text: "Message 3" },
+			] as ClineMessage[]
+			const mockCline = new Task(defaultTaskOptions)
+			mockCline.clineMessages = messages
+			mockCline.apiConversationHistory = [{ ts: 1000 }, { ts: 2000 }] as unknown as Task["apiConversationHistory"]
+			mockCline.overwriteClineMessages = vi.fn()
+			mockCline.overwriteApiConversationHistory = vi.fn()
+			mockCline.handleWebviewAskResponse = vi.fn()
+			await provider.addClineToStack(mockCline)
+			Object.assign(provider, {
+				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: { id: "test-task-id" } }),
+			})
+			const messageHandler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
+
+			await messageHandler({
+				type: "submitEditedMessage",
+				value: 2000,
+				editedMessageContent: "Edited message",
+			})
+			await messageHandler({ type: "editMessageConfirm", messageTs: 2000, text: "Edited message" })
+
+			const written = vi.mocked(mockCline.overwriteClineMessages).mock.calls[0]?.[0] as ClineMessage[]
+			expect(written).toHaveLength(2)
+			expect(written[0]).toMatchObject({ ts: 1000, type: "say", say: "user_feedback", text: "Message 1" })
+			expect(written[1]).toMatchObject(record)
+		})
+
 		test("handles edit with confirmation dialog", async () => {
 			// Setup mock messages
 			const mockMessages = [

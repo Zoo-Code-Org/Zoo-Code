@@ -1750,12 +1750,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/**
 	 * Replaces the entire Cline message history, restores todo state, and persists.
 	 * Also resets cloud sync tracking to avoid re-syncing previously synced messages.
+	 *
+	 * Returns false when the replacement write fails, and restores the in-memory
+	 * history to the pre-call state. Then a later merge save cannot pair the
+	 * resurrected messages with the records derived from their removal
+	 * (PR #2861 thread 4921719211).
 	 */
-	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
+	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true): Promise<boolean> {
+		const previousMessages = this.clineMessages
 		this.hydrateClineMessages(newMessages)
-		if (persist) {
-			await this.saveClineMessages(false)
+		if (persist && !(await this.saveClineMessages(false))) {
+			this.hydrateClineMessages(previousMessages)
+			return false
 		}
+		return true
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {

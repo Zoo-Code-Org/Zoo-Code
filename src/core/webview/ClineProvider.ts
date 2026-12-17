@@ -162,6 +162,7 @@ import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
 import { REQUESTY_BASE_URL } from "../../shared/utils/requesty"
 import { validateAndFixToolResultIds } from "../task/validateToolResultIds"
 import { PendingEditOperationStore, type PendingEditOperationInput } from "./PendingEditOperationStore"
+import { sliceKeepingCarriedCost } from "../message-manager"
 
 /**
  * https://github.com/microsoft/vscode-webview-ui-toolkit-samples/blob/main/default/weather-webview/src/providers/WeatherViewProvider.ts
@@ -1742,8 +1743,11 @@ export class ClineProvider
 					})()
 
 					if (messageIndex !== -1) {
-						// Remove the target message and all subsequent messages
-						await task.overwriteClineMessages(task.clineMessages.slice(0, messageIndex))
+						// Remove the target message and all subsequent messages.
+						// api_req_deleted records stay: they carry the cost of
+						// requests an earlier checkpoint restore rewound
+						// (PR #2861 thread 4921719194).
+						await task.overwriteClineMessages(sliceKeepingCarriedCost(task.clineMessages, messageIndex))
 
 						if (apiConversationHistoryIndex !== -1) {
 							await task.overwriteApiConversationHistory(

@@ -2,9 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { checkpointSave, checkpointRestore, checkpointDiff, getCheckpointService } from "../index"
 import { MessageManager } from "../../message-manager"
 import { RepoPerTaskCheckpointService } from "../../../services/checkpoints"
-import { combineApiRequests } from "../../../shared/combineApiRequests"
-import { combineCommandSequences } from "../../../shared/combineCommandSequences"
 import type { ClineMessage } from "@roo-code/types"
+import { Task } from "../../task/Task"
 import * as vscode from "vscode"
 
 const RESTORE_HASH = "a".repeat(40)
@@ -97,6 +96,7 @@ describe("Checkpoint functionality", () => {
 			clineMessages: [],
 			apiConversationHistory: [],
 			pendingUserMessageCheckpoint: undefined,
+			abort: false,
 			say: vi.fn().mockResolvedValue(undefined),
 			overwriteClineMessages: vi.fn(),
 			overwriteApiConversationHistory: vi.fn(),
@@ -222,9 +222,44 @@ describe("Checkpoint functionality", () => {
 				{ ts: 2, role: "assistant", content: [{ type: "text", text: "Message 2" }] },
 				{ ts: 3, role: "user", content: [{ type: "text", text: "Message 3" }] },
 			]
+			mockTask.abort = false
+			// Match production Task.say: the abort latch throws before any write
+			// (PR #2861 thread 4921719205).
+			mockTask.say = vi.fn(async (type: string, text?: string) => {
+				if (mockTask.abort) {
+					throw new Error(`[RooCode#say] task ${mockTask.taskId} aborted`)
+				}
+				mockTask.clineMessages.push({ ts: Date.now(), type: "say", say: type, text })
+			})
+			// Match production Task.overwriteClineMessages: replace clineMessages
+			// and report the persist result. Snapshot each call because the
+			// returned array is the live clineMessages reference.
+			overwriteCalls = []
+			mockTask.overwriteClineMessages = vi.fn(async (messages: ClineMessage[]) => {
+				overwriteCalls.push(structuredClone(messages))
+				mockTask.clineMessages = messages
+				return true
+			})
 		})
 
-		it("records the rewound cost in an api_req_deleted say for the metrics reader", async () => {
+		let overwriteCalls: ClineMessage[][] = []
+
+		// Saved total as the metrics reader (consolidateTokenUsage) computes it:
+		// api_req_started cost plus api_req_deleted carried cost.
+		const savedCost = (messages: ClineMessage[]) =>
+			messages.reduce((total, message) => {
+				if (
+					message.type === "say" &&
+					(message.say === "api_req_started" || message.say === "api_req_deleted") &&
+					message.text
+				) {
+					const { cost } = JSON.parse(message.text) as { cost?: number }
+					return total + (typeof cost === "number" ? cost : 0)
+				}
+				return total
+			}, 0)
+
+		it("records the rewound cost in an api_req_deleted record for the metrics reader", async () => {
 			mockTask.clineMessages = [
 				{
 					ts: 1,
@@ -244,16 +279,9 @@ describe("Checkpoint functionality", () => {
 				},
 				{ ts: 5, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
 			]
-			// The production Task.combineMessages transform. The rewound cost
-			// reaches the reader only through this merge, so an identity double
-			// reads no cost (PR #2861 review r4808008555).
-			mockTask.combineMessages = vi.fn((messages: ClineMessage[]) =>
-				combineApiRequests(combineCommandSequences(messages)),
-			)
-			// Mimic the real Task.say: the record lands in the persisted history.
-			mockTask.say = vi.fn(async (type: string, text?: string) => {
-				mockTask.clineMessages.push({ ts: Date.now(), type: "say", say: type, text })
-			})
+			// Bind the production Task.combineMessages transform so later
+			// changes also reach this suite (PR #2861 thread 4921719284).
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
 
 			await checkpointRestore(mockTask, {
 				ts: 2,
@@ -268,6 +296,189 @@ describe("Checkpoint functionality", () => {
 			expect(JSON.parse(deletedText)).toMatchObject({ tokensIn: 200, tokensOut: 100, cost: 0.38 })
 		})
 
+		it("saves the delete rewind and its api_req_deleted record in one write despite the abort latch (total 0.88)", async () => {
+			mockTask.clineMessages = [
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				{
+					ts: 3,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.54 }),
+				},
+				{ ts: 4, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+			]
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
+			// checkpointRestoreHandler aborts delete restores first, so production
+			// say() would throw after the rewind was saved.
+			mockTask.abort = true
+
+			await checkpointRestore(mockTask, {
+				ts: 2,
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+			})
+
+			// The record must not ride the abort-latched say().
+			expect(mockTask.say).not.toHaveBeenCalled()
+			// Rewind in memory only, then ONE authoritative write with the record.
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledTimes(2)
+			expect(overwriteCalls[0]).toEqual([
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+			])
+			expect(mockTask.overwriteClineMessages).toHaveBeenNthCalledWith(1, expect.any(Array), false)
+			const savedMessages = overwriteCalls[1]
+			expect(mockTask.overwriteClineMessages).toHaveBeenLastCalledWith(mockTask.clineMessages)
+			const record = savedMessages.find((m: { say?: string }) => m.say === "api_req_deleted")
+			expect(record).toBeDefined()
+			expect(JSON.parse((record as { text?: string }).text ?? "")).toMatchObject({ cost: 0.54 })
+			expect(savedCost(savedMessages)).toBeCloseTo(0.88, 10)
+			expect(mockProvider.cancelTask).toHaveBeenCalled()
+		})
+
+		it("saves the edit rewind and its api_req_deleted record in one write (total 0.88)", async () => {
+			mockTask.clineMessages = [
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				{
+					ts: 3,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.54 }),
+				},
+				{ ts: 4, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+			]
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
+
+			await checkpointRestore(mockTask, {
+				ts: 2,
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "edit",
+			})
+
+			const savedMessages = overwriteCalls[1]
+			// Edit keeps the target; the second call is the authoritative write
+			// carrying the record alongside the rewound history.
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledTimes(2)
+			expect(overwriteCalls[0]).toEqual([
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+			])
+			expect(mockTask.overwriteClineMessages).toHaveBeenNthCalledWith(1, expect.any(Array), false)
+			expect(mockTask.overwriteClineMessages).toHaveBeenLastCalledWith(mockTask.clineMessages)
+			const record = savedMessages.find((m: { say?: string }) => m.say === "api_req_deleted")
+			expect(JSON.parse((record as { text?: string }).text ?? "")).toMatchObject({ cost: 0.54 })
+			expect(savedCost(savedMessages)).toBeCloseTo(0.88, 10)
+			expect(mockProvider.cancelTask).toHaveBeenCalled()
+		})
+
+		it("rolls memory back and surfaces a failed rewind save instead of letting a merge double count", async () => {
+			mockTask.clineMessages = [
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				{
+					ts: 3,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.54 }),
+				},
+				{ ts: 4, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+			]
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
+			const originalMessages = [...mockTask.clineMessages]
+			// Inject a disk failure on the persisting call, mirroring the
+			// production rollback-and-report-false contract.
+			mockTask.overwriteClineMessages = vi.fn(async (messages: ClineMessage[], persist = true) => {
+				if (!persist) {
+					mockTask.clineMessages = messages
+					return true
+				}
+				return false
+			})
+
+			await expect(
+				checkpointRestore(mockTask, { ts: 2, commitHash: RESTORE_HASH, mode: "restore", operation: "delete" }),
+			).rejects.toThrow("[checkpointRestore] failed to save the rewound messages")
+
+			// Not silent: logged and thrown for the handler to surface.
+			expect(mockProvider.log).toHaveBeenCalledWith("[checkpointRestore] failed to restore checkpoint")
+			// Memory matches the untouched on-disk record (original requests, no
+			// record), so the next merge save cannot pair resurrected requests with
+			// a record (the 1.42-vs-0.88 case).
+			expect(mockTask.clineMessages).toEqual(originalMessages)
+			expect(mockTask.clineMessages.some((m: { say?: string }) => m.say === "api_req_deleted")).toBe(false)
+			expect(mockTask.say).not.toHaveBeenCalled()
+		})
+
+		it("keeps an earlier api_req_deleted record through a chained restore without double counting", async () => {
+			mockTask.clineMessages = [
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				// Carried by an earlier restore; this restore rewinds past it.
+				{
+					ts: 3,
+					type: "say",
+					say: "api_req_deleted",
+					text: JSON.stringify({ tokensIn: 20, tokensOut: 10, cost: 0.2 }),
+				},
+				{
+					ts: 4,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.54 }),
+				},
+				{ ts: 5, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+			]
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
+
+			await checkpointRestore(mockTask, {
+				ts: 2,
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+			})
+
+			const records = mockTask.clineMessages.filter((m: { say?: string }) => m.say === "api_req_deleted")
+			// The earlier record survives the rewind verbatim...
+			expect(records).toHaveLength(2)
+			expect(JSON.parse((records[0] as { text?: string }).text ?? "")).toMatchObject({ cost: 0.2 })
+			// ...and the new record carries only the requests removed now.
+			expect(JSON.parse((records[1] as { text?: string }).text ?? "")).toMatchObject({ cost: 0.54 })
+			expect(savedCost(mockTask.clineMessages)).toBeCloseTo(1.08, 10)
+		})
+
 		it("should restore checkpoint for delete operation", async () => {
 			await checkpointRestore(mockTask, {
 				ts: 2,
@@ -280,7 +491,12 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledWith([
 				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
 			])
-			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith([{ ts: 1, say: "user", text: "Message 1" }])
+			// The rewind runs in memory only; the authoritative call carries the record.
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledTimes(2)
+			expect(overwriteCalls[0]).toEqual([{ ts: 1, say: "user", text: "Message 1" }])
+			expect(mockTask.overwriteClineMessages).toHaveBeenNthCalledWith(1, expect.any(Array), false)
+			expect(mockTask.overwriteClineMessages).toHaveBeenLastCalledWith(mockTask.clineMessages)
+			expect(mockTask.clineMessages.some((m: { say?: string }) => m.say === "api_req_deleted")).toBe(true)
 			expect(mockProvider.cancelTask).toHaveBeenCalled()
 		})
 
@@ -297,10 +513,12 @@ describe("Checkpoint functionality", () => {
 				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
 			])
 			// For edit operation, should include the message being edited
-			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith([
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledTimes(2)
+			expect(overwriteCalls[0]).toMatchObject([
 				{ ts: 1, say: "user", text: "Message 1" },
 				{ ts: 2, say: "assistant", text: "Message 2" },
 			])
+			expect(mockTask.overwriteClineMessages).toHaveBeenNthCalledWith(1, expect.any(Array), false)
 			expect(mockProvider.cancelTask).toHaveBeenCalled()
 		})
 
