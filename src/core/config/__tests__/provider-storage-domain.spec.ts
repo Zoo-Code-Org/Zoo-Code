@@ -144,8 +144,7 @@ it("keeps activation available but rejects partial saves with damaged revision m
 		await expect(proxy.initialize()).resolves.toBeUndefined()
 		expect(proxy.isProviderSettingsAvailable).toBe(false)
 		vi.mocked(context.secrets.store).mockClear()
-		if (proxy.isProviderSettingsAvailable) expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
-		else await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
 		expect(context.secrets.store).not.toHaveBeenCalled()
 	} finally {
 		await fs.rm(root, { recursive: true, force: true })
@@ -212,3 +211,42 @@ it.each(["delete-retry", "read-reset", "read-replacement"] as const)(
 		}
 	},
 )
+
+it("does not replace a valid unknown domain when metadata I/O remains unavailable", async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-busy-"))
+	const secrets = new Map<string, string>()
+	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+	vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+		secrets.set(key, value)
+	})
+	vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+		secrets.delete(key)
+	})
+	try {
+		const original = new ContextProxy(context)
+		await original.initialize()
+		await original.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+		const file = getProviderRevisionPath(context)
+		const before = await fs.readFile(file, "utf8")
+		const keys = [...secrets.keys()]
+		const fresh = new ContextProxy(context)
+		const read = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("busy"), { code: "EBUSY" }))
+		try {
+			await fresh.initialize()
+			vi.mocked(context.secrets.store).mockClear()
+			vi.mocked(context.secrets.delete).mockClear()
+			await expect(fresh.resetAllState()).rejects.toThrow("revision could not be read")
+			expect(context.secrets.store).not.toHaveBeenCalled()
+			expect(context.secrets.delete).not.toHaveBeenCalled()
+		} finally {
+			read.mockRestore()
+		}
+		expect(await fs.readFile(file, "utf8")).toBe(before)
+		expect([...secrets.keys()]).toEqual(keys)
+		await fresh.resetAllState()
+		expect([...secrets.values()].some((raw) => raw.includes("old-key"))).toBe(false)
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})

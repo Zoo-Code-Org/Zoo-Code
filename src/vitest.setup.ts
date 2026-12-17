@@ -25,11 +25,13 @@ const providerRevisions = vi.hoisted(() => new Map<string, { version: 1; revisio
 beforeEach(() => providerRevisions.clear())
 
 // Unit tests use an in-process storage lock. The lock integration suite and VS Code E2E use the real file lock.
-vi.mock("./core/config/providerSettingsLock", async () => {
+vi.mock("./core/config/providerSettingsLock", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./core/config/providerSettingsLock")>()
 	const { Mutex } = await import("async-mutex")
 	const locks = new Map<string, InstanceType<typeof Mutex>>()
 	const revisions = providerRevisions
 	return {
+		ProviderRevisionReadError: actual.ProviderRevisionReadError,
 		readProviderRevision: async (context: import("vscode").ExtensionContext) =>
 			revisions.get(context.globalStorageUri?.fsPath ?? context.globalStoragePath),
 		reserveProviderRevision: async (

@@ -1,5 +1,7 @@
 ---- MODULE ProviderStorageDomain ----
-(* Claude ratchet #3094: added lost-memory input and namespace recovery on reset.
+(* Domain read ratchet: an I/O failure must not allocate a new namespace.
+   Reset read accessibility is an oracle, separate from corrupt JSON content.
+   Claude ratchet #3094: added lost-memory input and namespace recovery on reset.
    Expected: a failed delete or a temporary read error must not lose the cleanup key.
    Real-file retry and read-error tests replay these failures. Unknown corrupt
    metadata with no known namespace cannot identify an old encrypted record.
@@ -17,40 +19,41 @@
    can share a host root, so revision-file paths also include client identity.
    Legacy active records in this unmerged PR have not shipped. Published
    legacy saved profiles remain the bootstrap source, without split fields.
-   The model abstracts namespace creation and I/O outcomes; ProviderRevision
-   checks reservation, failed stores, and delayed visibility. It is not code.
-   Results: base passes (15 states); global-key sabotage fails (14 states).
+   The model abstracts namespace creation and I/O outcomes; the later ProviderRevision
+   model checks reservation, failed stores, and delayed visibility. It is not code.
+   Results: base688; global-key122, lost-namespace145, skip-reset112 and unreadable-reset94 faults fail.
    Two-root/shared-client and one-root/two-client real-file tests pass.
    They replay the API/storage boundary, not a real WSL or SSH runtime.
    Cost: about 20 minutes for source checks, model, and real-file tests.
 *)
-CONSTANTS ScopedKey, ResetDeletes, RecoverNamespace
+CONSTANTS ScopedKey, ResetDeletes, RecoverNamespace, FailOnUnreadable
 Domains == {"local-client-a","remote-client-a","remote-client-b"}
 Keys == Domains \cup {"global"}
 Key(d) == IF ScopedKey THEN d ELSE "global"
-VARIABLES files, secrets, written, reloaded, reloadSafe, resetDomains, lostNamespace
-vars == <<files,secrets,written,reloaded,reloadSafe,resetDomains,lostNamespace>>
-Init == /\ files = [d \in Domains |-> "initial"]
+VARIABLES files, secrets, written, reloaded, reloadSafe, resetDomains, lostNamespace, resetReadable
+vars == <<files,secrets,written,reloaded,reloadSafe,resetDomains,lostNamespace,resetReadable>>
+Init == /\ resetReadable \in BOOLEAN /\ files = [d \in Domains |-> "initial"]
         /\ secrets = [k \in Keys |-> "initial"]
         /\ written = {} /\ reloaded = {} /\ reloadSafe = TRUE /\ resetDomains = {} /\ lostNamespace = {}
 Write(d) == /\ d \notin written
             /\ files' = [files EXCEPT ![d] = d]
             /\ secrets' = [secrets EXCEPT ![Key(d)] = d]
             /\ written' = written \cup {d}
-            /\ UNCHANGED <<reloaded,reloadSafe,resetDomains,lostNamespace>>
+            /\ UNCHANGED <<reloaded,reloadSafe,resetDomains,lostNamespace,resetReadable>>
 Reload(d) == /\ written = Domains /\ d \notin reloaded
              /\ reloaded' = reloaded \cup {d}
              /\ reloadSafe' = (reloadSafe /\ secrets[Key(d)] = files[d])
-             /\ UNCHANGED <<files,secrets,written,resetDomains,lostNamespace>>
-Reset(d) == /\ written = Domains /\ d \notin resetDomains
+             /\ UNCHANGED <<files,secrets,written,resetDomains,lostNamespace,resetReadable>>
+Reset(d) == /\ (resetReadable \/ ~FailOnUnreadable) /\ written = Domains /\ d \notin resetDomains
             /\ resetDomains' = resetDomains \cup {d}
             /\ files' = [files EXCEPT ![d] = "initial"]
             /\ secrets' = IF ResetDeletes /\ (d \notin lostNamespace \/ RecoverNamespace) THEN [secrets EXCEPT ![Key(d)] = "initial"] ELSE secrets
-            /\ UNCHANGED <<written,reloaded,reloadSafe,lostNamespace>>
+            /\ UNCHANGED <<written,reloaded,reloadSafe,lostNamespace,resetReadable>>
+UnavailableMetadataBlocksReset == resetDomains # {} => resetReadable
 ResetRemovesCredentials == \A d \in resetDomains : secrets[Key(d)] = "initial"
 ForgetNamespace(d) == /\ d \notin lostNamespace
                       /\ lostNamespace' = lostNamespace \cup {d}
-                      /\ UNCHANGED <<files,secrets,written,reloaded,reloadSafe,resetDomains>>
+                      /\ UNCHANGED <<files,secrets,written,reloaded,reloadSafe,resetDomains,resetReadable>>
 Next == \E d \in Domains : Write(d) \/ Reload(d) \/ Reset(d) \/ ForgetNamespace(d)
 OwnAcknowledgedRecordReloads == reloadSafe
 Spec == Init /\ [][Next]_vars

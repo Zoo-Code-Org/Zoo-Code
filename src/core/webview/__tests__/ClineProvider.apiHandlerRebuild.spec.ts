@@ -418,6 +418,60 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		expect(surviving.openRouterApiKey).toBe("saved-key")
 	})
 
+	test.each(["new", "selection", "delete", "inactive"] as const)(
+		"rejects %s recovery before supporting writes when metadata is damaged",
+		async (entry) => {
+			const manager = new ProviderSettingsManager(mockContext)
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			await manager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "saved-key",
+			})
+			await manager.saveConfig("keep", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "keep-key",
+			})
+			await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+			await provider.contextProxy.initialize()
+			const raw = await mockContext.secrets.get("roo_cline_config_api_config")
+			const storage = await import("../../config/providerSettingsLock")
+			const read = vi
+				.spyOn(storage, "readProviderRevision")
+				.mockRejectedValue(new storage.ProviderRevisionReadError("invalid"))
+			const save = vi.spyOn(manager, "saveConfig")
+			const activate = vi.spyOn(manager, "activateProfile")
+			const mode = vi.spyOn(manager, "setModeConfig")
+			const remove = vi.spyOn(manager, "deleteConfig")
+			try {
+				if (entry === "new" || entry === "inactive") {
+					await provider.upsertProviderProfile(
+						entry === "new" ? "new-profile" : "default",
+						{
+							apiProvider: providerIdentifiers.openrouter,
+							openRouterApiKey: "new-key",
+						},
+						entry !== "inactive",
+					)
+				} else if (entry === "delete") {
+					confirmProfileDeletion()
+					const { webviewMessageHandler } = await import("../webviewMessageHandler")
+					await webviewMessageHandler(provider, { type: "deleteApiConfiguration", text: "default" })
+				} else
+					await expect(
+						provider.activateProviderProfile({ name: "default" }, { allowUnloaded: true }),
+					).rejects.toThrow()
+
+				expect(save).not.toHaveBeenCalled()
+				expect(activate).not.toHaveBeenCalled()
+				expect(mode).not.toHaveBeenCalled()
+				expect(remove).not.toHaveBeenCalled()
+				expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+			} finally {
+				read.mockRestore()
+			}
+		},
+	)
+
 	test.each(
 		["invalid", "unreadable"].flatMap((kind) => ["save", "rename", "delete"].map((entry) => ({ kind, entry }))),
 	)("preserves real saved profiles for $entry after $kind load", async ({ kind, entry }) => {

@@ -19,21 +19,43 @@ export function getProviderRevisionPath(context: ExtensionContext): string {
 	return path.join(context.globalStorageUri.fsPath, `zoo-active-provider.${client}.revision.json`)
 }
 
+/** Invalid content can be reset; a failed read must not discard a valid unknown domain. */
+export class ProviderRevisionReadError extends Error {
+	constructor(readonly reason: "unreadable" | "invalid") {
+		super(
+			reason === "invalid"
+				? "Provider settings revision could not be read. Reload this window or reset settings."
+				: "Provider settings revision could not be read. Check access to extension storage and reload this window.",
+		)
+		this.name = "ProviderRevisionReadError"
+	}
+}
+
 /** Read a shared reservation directly; SecretStorage reads can lag in other windows. */
 export async function readProviderRevision(context: ExtensionContext): Promise<ProviderRevision | undefined> {
 	const file = getProviderRevisionPath(context)
+	let raw: string
 	try {
-		let raw: string
 		try {
 			raw = await fs.readFile(file, "utf8")
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT") throw error
-			if (!(await recoverMissingJsonFile(file))) return undefined
-			raw = await fs.readFile(file, "utf8")
+			await recoverMissingJsonFile(file)
+			// A peer can commit after ENOENT and before the recovery scan.
+			try {
+				raw = await fs.readFile(file, "utf8")
+			} catch (readError) {
+				if (getErrorCode(readError) === "ENOENT") return undefined
+				throw readError
+			}
 		}
+	} catch {
+		throw new ProviderRevisionReadError("unreadable")
+	}
+	try {
 		return revisionSchema.parse(JSON.parse(raw))
 	} catch {
-		throw new Error("Provider settings revision could not be read. Reload this window or reset settings.")
+		throw new ProviderRevisionReadError("invalid")
 	}
 }
 

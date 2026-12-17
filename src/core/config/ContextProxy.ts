@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 import { randomUUID } from "node:crypto"
-import { readProviderRevision, reserveProviderRevision } from "./providerSettingsLock"
+import { ProviderRevisionReadError, readProviderRevision, reserveProviderRevision } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
 
@@ -775,6 +775,11 @@ export class ContextProxy {
 	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
 			(async () => {
+				try {
+					await readProviderRevision(this.originalContext)
+				} catch {
+					throw new ProviderSettingsUnavailableError()
+				}
 				const allowUnloaded =
 					!this.canPatchProviderSettings &&
 					(typeof options.allowUnloaded === "function"
@@ -930,8 +935,9 @@ export class ContextProxy {
 			let namespace = this.activeProviderNamespace
 			try {
 				namespace = (await readProviderRevision(this.originalContext))?.namespace ?? namespace
-			} catch {
-				// Retain the known namespace when metadata needs repair.
+			} catch (error) {
+				if (!(error instanceof ProviderRevisionReadError) || error.reason !== "invalid") throw error
+				// Repair invalid content, but never replace a domain that could not be read.
 			}
 			this.activeProviderNamespace = namespace
 			const activeKey = getActiveProviderSecretKey(namespace)
