@@ -54,12 +54,14 @@ function makeTaskDouble(taskId: string, taskNumber: number, rootTask?: Task): Ta
 		taskNumber,
 		rootTask,
 		rootTaskId: rootTask?.taskId,
+		// Structural stand-in: the test path reads only taskId, taskNumber, rootTask, and rootTaskId.
 		abort: false,
 		abandoned: false,
 	} as unknown as Task
 }
 
 function makeProvider(registry: TaskRegistry): ClineProvider {
+	// Structural stand-in: createTask reads only the members below.
 	return {
 		taskRegistry: registry,
 		taskScheduler: { schedule: vi.fn() },

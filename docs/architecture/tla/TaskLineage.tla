@@ -16,8 +16,8 @@
 \* Cost: five configs, under one minute on Java 21.
 \* Review ratchet: 0 covered, 0 added, 0 gap. No review round yet.
 \* Replay: on the pre-fix code three createTask tests failed (rootTask undefined,
-\* taskNumber 1, options override) and two Task constructor tests failed (rootTask
-\* undefined, grandchild rootTaskId undefined).
+\* taskNumber 1, options override) and three Task constructor tests failed (rootTask
+\* undefined, grandchild rootTaskId undefined, mismatched root task kept).
 \* Stance: the model does not prove the code. Tests and replay do.
 EXTENDS Naturals, FiniteSets
 

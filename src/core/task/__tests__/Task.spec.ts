@@ -1839,6 +1839,45 @@ describe("Cline", () => {
 			expect(grandchild.rootTaskId).toBe(root.taskId)
 		})
 
+		it("drops a root task object that does not match the parent chain root id", () => {
+			const chainRoot = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const otherRoot = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "other root task",
+				startTask: false,
+				taskId: "other-root-id",
+				taskNumber: 1,
+			})
+			const parent = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "parent task",
+				startTask: false,
+				parentTask: chainRoot,
+				rootTask: chainRoot,
+				taskNumber: 2,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: parent,
+				rootTask: otherRoot,
+				taskNumber: 3,
+			})
+
+			expect(child.rootTask).toBeUndefined()
+			expect(child.rootTaskId).toBe(chainRoot.taskId)
+		})
+
 		it("should always have diff strategy defined", async () => {
 			const cline = new Task({
 				provider: mockProvider,
