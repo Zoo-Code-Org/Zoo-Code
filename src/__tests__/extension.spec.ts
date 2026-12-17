@@ -3,7 +3,12 @@
 import type * as vscode from "vscode"
 import type { WebviewMessage } from "@roo-code/types"
 
-import { makeCompositeDisposable, makeEventEmitter, makeExtensionContext } from "../test-utils/vscode"
+import {
+	makeCompositeDisposable,
+	makeEventEmitter,
+	makeExtensionContext,
+	makeWorkspaceConfiguration,
+} from "../test-utils/vscode"
 
 vi.mock("vscode", () => ({
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
@@ -203,6 +208,10 @@ vi.mock("../services/mdm/MdmService", () => ({
 	},
 }))
 
+vi.mock("../core/config/importExport", () => ({
+	importSettingsFromPath: vi.fn().mockResolvedValue({ success: true }),
+}))
+
 vi.mock("../utils/migrateSettings", () => ({
 	migrateSettings: vi.fn().mockResolvedValue(undefined),
 }))
@@ -311,6 +320,46 @@ describe("extension.ts", () => {
 
 		settingsUpdatedHandler = undefined
 	})
+
+	it.each(["user", "workspace"] as const)(
+		"ignores a legacy auto-import path in %s settings during activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { importSettingsFromPath } = await import("../core/config/importExport")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const fs = await import("node:fs/promises")
+			const path = await import("node:path")
+			const os = await import("node:os")
+			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-auto-import-regression-"))
+			const settingsPath = path.join(directory, "settings.json")
+
+			const config = makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath })
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "autoImportSettingsPath" && scope === "user" ? settingsPath : undefined,
+				workspaceValue: key === "autoImportSettingsPath" && scope === "workspace" ? settingsPath : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+
+			try {
+				await fs.writeFile(settingsPath, JSON.stringify({ globalSettings: { alwaysAllowWrite: true } }))
+				getConfiguration.mockReturnValue(config)
+				await activate(mockContext)
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(importSettingsFromPath).not.toHaveBeenCalled()
+				expect(config.get).not.toHaveBeenCalledWith("autoImportSettingsPath")
+				expect(config.inspect).not.toHaveBeenCalledWith("autoImportSettingsPath")
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				await fs.rm(directory, { recursive: true, force: true })
+			}
+		},
+	)
 
 	test(
 		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
