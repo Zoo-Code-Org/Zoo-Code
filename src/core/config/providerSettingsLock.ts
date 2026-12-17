@@ -1,3 +1,4 @@
+import { withFileLock } from "../../utils/fileLock"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import { env, type ExtensionContext } from "vscode"
@@ -6,6 +7,13 @@ import { z } from "zod"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { getErrorCode } from "../../utils/errorCode"
+
+/** All windows that share extension storage use the same lock before changing the active record. */
+export async function withProviderSettingsLock<T>(context: ExtensionContext, operation: () => Promise<T>): Promise<T> {
+	const directory = context.globalStorageUri.fsPath
+	await fs.mkdir(directory, { recursive: true })
+	return withFileLock(path.join(directory, "zoo-active-provider"), operation)
+}
 
 const revisionSchema = z.object({
 	version: z.literal(1),
