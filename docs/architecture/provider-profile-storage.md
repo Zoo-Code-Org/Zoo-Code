@@ -29,6 +29,7 @@ It does not provide one transaction across profile, mode, and active stores.
 It does not prove live SSH or WSL behavior or power-loss durability.
 The combined release gate must check activation, rollback, import, recovery, and reset.
 The #3071 and #3072 public-entry-point changes remain external prerequisites.
+Unbound or mismatched legacy MiMo keys remain recovery data until an exact match or explicit reset.
 
 ## Simplification basis
 
