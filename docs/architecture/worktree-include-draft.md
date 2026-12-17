@@ -8,7 +8,7 @@ The existing `createWorktreeInclude` message name remains for compatibility, but
 
 VS Code documents the untitled document contract in its [API reference](https://code.visualstudio.com/api/references/vscode-api#workspace.openTextDocument). An explicit Save As is a user-selected editor operation. This change does not add a filesystem guard to VS Code's save operation.
 
-Validation includes package-local handler and UI tests, the bounded `WorktreeIncludeWrite` model, and a real extension-host test:
+Validation includes package-local handler and UI tests, the core status tests, the bounded `WorktreeIncludeWrite` and `WorktreeIncludeStatus` models, and a real extension-host test:
 
 ```sh
 xvfb-run -a pnpm --filter @roo-code/vscode-e2e test:worktree-draft

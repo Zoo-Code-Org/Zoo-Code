@@ -10,6 +10,8 @@
    Base: 5 states pass. Three faults fail. Five real status tests fail
    before the fix and pass after it. The model finds no new defect.
    Initial semantic validation lacked Naturals; no model result was valid then. *)
+(* Review6402101757: covered=0, added=1, gap=2. Background reads are added.
+   Lost and stale replies are gaps here; the command has no reply protocol. *)
 EXTENDS Naturals
 CONSTANTS RequestLimit, DuplicateRead, ReadPatterns, KeepCompleted
 VARIABLES active, pending, sent, phase, patternsRead

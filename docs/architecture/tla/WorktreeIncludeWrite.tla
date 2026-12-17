@@ -14,8 +14,8 @@
    over a user-selected link remains a gap; VS Code owns the explicit write. *)
 (* Simplification: entry kinds did not affect actions, so derive the safety
    property from one written flag. Cost: about 15 minutes for this revision. *)
-(* Results: base 9 states passes; five faults fail. Unit8/UI3/core11 pass.
-   Four real-code faults fail tests. A restored UI timer also fails tests.
+(* Results: base 9 states passes; five faults fail. Host325/UI2/core16 pass.
+   Four real-code faults fail tests. Five command/status faults also fail tests.
    Real Save As cancel/save/error and selected-link cases pass.
    No new defect was found by the model. It checks an abstraction.
    Real editor tests check the VS Code boundary. *)
@@ -28,6 +28,10 @@
    with no reply or busy state. This removes lost/stale reply recovery.
    Background metadata is checked in WorktreeIncludeStatus.
    Expect the write model to stay unchanged; no new model finding is claimed. *)
+(* Claude ce3798b0 review: covered=0, added=0, gap=6. Header and source
+   references are corrected. Respond is a fault-only action. Double-click
+   drafts, default API mode and cwd stability are outside this write model.
+   Each command can open a draft; neither draft writes before explicit Save. *)
 CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice, SharedResponse
 VARIABLES written, phase, confirmed, notice, pending
 vars == <<written, phase, confirmed, notice, pending>>
@@ -47,7 +51,7 @@ Save == /\ phase = "chosen" /\ phase' \in {"saved", "saveFailed"}
 ImplicitSave == /\ BoundPath /\ phase = "displayed"
                 /\ phase' = "saved" /\ written' = TRUE
                 /\ UNCHANGED <<confirmed, notice, pending>>
-Respond == /\ phase \notin {"start", "prepared"}
+Respond == /\ SharedResponse /\ phase \notin {"start", "prepared"}
            /\ pending' = ~SharedResponse
            /\ UNCHANGED <<written, phase, confirmed, notice>>
 DraftKeepsPendingOperation == pending
