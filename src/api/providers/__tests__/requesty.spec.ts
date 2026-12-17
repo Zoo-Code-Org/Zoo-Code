@@ -138,12 +138,23 @@ vitest.mock("../fetchers/modelCache", () => ({
 
 describe("RequestyHandler", () => {
 	it.each(["https://custom.example:bad/v1", "not-a-url", "ftp://custom.example/v1"])(
-		"rejects %s before constructing an authenticated client",
-		(requestyBaseUrl) => {
+		"keeps an invalid %s handler inert before cache or authenticated client access",
+		async (requestyBaseUrl) => {
 			vi.mocked(OpenAI).mockClear()
-			expect(() => new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })).toThrow(
-				"Invalid Requesty base URL",
-			)
+			vi.mocked(getModels).mockClear()
+			const handler = new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })
+			expect(handler.getModel()).toBeDefined()
+			await expect(handler.fetchModel()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(
+				handler.fetchModels({
+					provider: providerIdentifiers.requesty,
+					baseUrl: requestyBaseUrl,
+					apiKey: "custom-key",
+				}),
+			).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.createMessage("system", []).next()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.completePrompt("prompt")).rejects.toThrow("Invalid Requesty base URL")
+			expect(getModels).not.toHaveBeenCalled()
 			expect(OpenAI).not.toHaveBeenCalled()
 		},
 	)

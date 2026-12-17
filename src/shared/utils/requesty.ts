@@ -1,5 +1,13 @@
 export const REQUESTY_BASE_URL = "https://router.requesty.ai/v1"
 
+/** URL validation errors never include the supplied URL or credentials. */
+export class InvalidRequestyUrlError extends Error {
+	constructor() {
+		super("Invalid Requesty base URL setting")
+		this.name = "InvalidRequestyUrlError"
+	}
+}
+
 type URLType = "router" | "app" | "api"
 
 const REQUESTY_SERVICE_HOSTS = {
@@ -9,16 +17,16 @@ const REQUESTY_SERVICE_HOSTS = {
 
 /** Resolve a Requesty service URL. Only an absent or blank URL uses the default. */
 export const toRequestyServiceUrl = (baseUrl?: string | null, service: URLType = "router"): string => {
-	if (baseUrl != null && typeof baseUrl !== "string") throw new Error("Invalid Requesty base URL")
+	if (baseUrl != null && typeof baseUrl !== "string") throw new InvalidRequestyUrlError()
 	let url: URL
 	try {
 		url = new URL(baseUrl?.trim() || REQUESTY_BASE_URL)
 	} catch {
 		// Do not include the supplied URL: it can contain credentials.
-		throw new Error("Invalid Requesty base URL")
+		throw new InvalidRequestyUrlError()
 	}
 	if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
-		throw new Error("Invalid Requesty base URL")
+		throw new InvalidRequestyUrlError()
 	}
 
 	if (service !== "router") {

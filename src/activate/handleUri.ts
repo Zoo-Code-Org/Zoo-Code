@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 
-import { toRequestyServiceUrl } from "../shared/utils/requesty"
+import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../shared/utils/requesty"
 
 import { getRouterUnavailableSignInMessage } from "../core/config/routerRemoval"
 import { ClineProvider } from "../core/webview/ClineProvider"
@@ -56,15 +56,13 @@ export const handleUri = async (uri: vscode.Uri) => {
 			if (code) {
 				// Deep links are untrusted. Require consent before installing credentials
 				// or redirecting an existing task's conversation to this destination.
-				// Remove user info. "router.requesty.ai@evil.example" has the host evil.example.
 				let destination: URL
 				try {
 					destination = new URL(toRequestyServiceUrl(baseUrl))
 				} catch {
+					await vscode.window.showErrorMessage(new InvalidRequestyUrlError().message)
 					return
 				}
-				destination.username = ""
-				destination.password = ""
 				const approve = t("common:answers.activate_requesty")
 				// JSON.stringify quotes and escapes the URL. This stops control characters
 				// in the untrusted baseUrl from faking dialog text.

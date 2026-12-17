@@ -10,6 +10,7 @@ import {
 	RouterModelsMessageType,
 } from "@roo-code/types"
 
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { vscode } from "@src/utils/vscode"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Button } from "@src/components/ui"
@@ -18,7 +19,7 @@ import { inputEventTransform } from "../transforms"
 import { ModelPicker } from "../ModelPicker"
 import { RequestyBalanceDisplay } from "./RequestyBalanceDisplay"
 import { getCallbackUrl } from "@/oauth/urls"
-import { toRequestyServiceUrl } from "@roo/utils/requesty"
+import { toRequestyServiceUrl, REQUESTY_BASE_URL } from "@roo/utils/requesty"
 
 type RequestyProps = {
 	apiConfiguration: ProviderSettings
@@ -41,6 +42,12 @@ export const Requesty = ({
 	simplifySettings,
 }: RequestyProps) => {
 	const { t } = useAppTranslation()
+	const { apiConfiguration: savedConfiguration } = useExtensionState()
+	// A draft URL must not trigger an authenticated request to a partial hostname.
+	const balanceMatchesSavedProfile =
+		savedConfiguration?.apiProvider === providerIdentifiers.requesty &&
+		apiConfiguration.requestyBaseUrl === savedConfiguration.requestyBaseUrl &&
+		apiConfiguration.requestyApiKey === savedConfiguration.requestyApiKey
 
 	const [requestyEndpointSelected, setRequestyEndpointSelected] = useState(!!apiConfiguration.requestyBaseUrl)
 
@@ -62,9 +69,13 @@ export const Requesty = ({
 
 	const getApiKeyUrl = () => {
 		try {
-			const callbackUrl = getCallbackUrl(providerIdentifiers.requesty, uriScheme)
+			const callbackUrl = new URL(decodeURIComponent(getCallbackUrl(providerIdentifiers.requesty, uriScheme)))
+			const routerBaseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl)
+			if (routerBaseUrl !== REQUESTY_BASE_URL) callbackUrl.searchParams.set("baseUrl", routerBaseUrl)
 			const baseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl, "app")
-			return new URL(`oauth/authorize?callback_url=${callbackUrl}`, baseUrl).toString()
+			const authorizationUrl = new URL("oauth/authorize", baseUrl)
+			authorizationUrl.searchParams.set("callback_url", callbackUrl.toString())
+			return authorizationUrl.toString()
 		} catch {
 			// A custom URL can be incomplete while the user edits it.
 			return undefined
@@ -82,10 +93,10 @@ export const Requesty = ({
 				className="w-full">
 				<div className="flex justify-between items-center mb-1">
 					<label className="block font-medium">{t("settings:providers.requestyApiKey")}</label>
-					{apiConfiguration.requestyApiKey && (
+					{balanceMatchesSavedProfile && savedConfiguration?.requestyApiKey && (
 						<RequestyBalanceDisplay
-							baseUrl={apiConfiguration.requestyBaseUrl}
-							apiKey={apiConfiguration.requestyApiKey}
+							baseUrl={savedConfiguration.requestyBaseUrl}
+							apiKey={savedConfiguration.requestyApiKey}
 						/>
 					)}
 				</div>
@@ -93,21 +104,22 @@ export const Requesty = ({
 			<div className="text-sm text-vscode-descriptionForeground -mt-2">
 				{t("settings:providers.apiKeyStorageNotice")}
 			</div>
-			<a
-				href={apiKeyUrl}
-				aria-disabled={apiKeyUrl ? undefined : true}
-				tabIndex={apiKeyUrl ? undefined : -1}
-				target="_blank"
-				rel="noopener noreferrer"
-				className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground shadow hover:bg-primary/90 h-9 rounded-md px-3 w-full"
-				style={{
-					width: "100%",
-					textDecoration: "none",
-					color: "var(--vscode-button-foreground)",
-					backgroundColor: "var(--vscode-button-background)",
-				}}>
-				{t("settings:providers.getRequestyApiKey")}
-			</a>
+			{apiKeyUrl ? (
+				<a
+					href={apiKeyUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-vscode-button-background text-vscode-button-foreground shadow hover:bg-vscode-button-background/90 h-9 rounded-md px-3 w-full no-underline">
+					{t("settings:providers.getRequestyApiKey")}
+				</a>
+			) : (
+				<button
+					type="button"
+					disabled
+					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium rounded-md px-3 h-9 w-full bg-vscode-button-background text-vscode-button-foreground shadow opacity-50">
+					{t("settings:providers.getRequestyApiKey")}
+				</button>
+			)}
 
 			<VSCodeCheckbox
 				checked={requestyEndpointSelected}

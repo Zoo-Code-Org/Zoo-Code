@@ -1,6 +1,8 @@
 ---- MODULE UrlRedaction ----
-\* Models the warning log in toRequestyServiceUrl (src/shared/utils/requesty.ts, catch branch).
-\* The code logs a fixed message now. The Regex variant models the removed redaction regex.
+\* Retrospective model of the warning removed from toRequestyServiceUrl in PR #3041.
+\* The resolver now throws a fixed validation error without logging the supplied URL.
+\* Fixed overapproximates the absent log with a constant. Regex models the old redaction.
+\* PR #3041 review: stale source metadata was one gap; this header is corrected.
 \* The Regex variant is a sabotage check only. The Fixed variant is true by construction.
 \* Failure: an untrusted baseUrl puts credential text in the warning log.
 \* Invariant: NoSecretInLog. The oracle `parses` is unconstrained. The log runs when it is FALSE.

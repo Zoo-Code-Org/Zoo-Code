@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, screen } from "@testing-library/react"
+import { renderWithExtensionState as render, makeExtensionState } from "@/utils/test-utils"
 
-import { providerIdentifiers, type OrganizationAllowList } from "@roo-code/types"
+import { providerIdentifiers, type OrganizationAllowList, type ProviderSettings } from "@roo-code/types"
 
 import { vscode } from "@src/utils/vscode"
 
@@ -24,7 +25,13 @@ vi.mock("@src/components/ui", () => ({
 }))
 
 vi.mock("../../ModelPicker", () => ({ ModelPicker: () => null }))
-vi.mock("../RequestyBalanceDisplay", () => ({ RequestyBalanceDisplay: () => null }))
+const balance = vi.hoisted(() => ({ render: vi.fn() }))
+vi.mock("../RequestyBalanceDisplay", () => ({
+	RequestyBalanceDisplay: (props: { apiKey: string; baseUrl?: string }) => {
+		balance.render(props)
+		return <span data-testid="requesty-balance" />
+	},
+}))
 
 describe("Requesty", () => {
 	const organizationAllowList: OrganizationAllowList = { allowAll: true, providers: {} }
@@ -51,15 +58,70 @@ describe("Requesty", () => {
 		rerender(<Requesty {...props} apiConfiguration={{ ...props.apiConfiguration, requestyBaseUrl }} />)
 		expect(screen.queryByRole("link")).toBeNull()
 		expect(screen.getByTestId("refresh-button")).toBeInTheDocument()
-		const action = screen.getByText("settings:providers.getRequestyApiKey").closest("a")
-		expect(action).toHaveAttribute("aria-disabled", "true")
-		expect(action).not.toHaveAttribute("href")
+		const action = screen.getByRole("button", { name: "settings:providers.getRequestyApiKey" })
+		expect(action).toBeDisabled()
 		rerender(<Requesty {...props} />)
 		expect(screen.getByRole("link")).toHaveAttribute(
 			"href",
 			expect.stringContaining("https://router.custom.example/oauth/authorize"),
 		)
 	})
+
+	it.each(["https://proxy.co", "https://", "", undefined])(
+		"does not query an unsaved endpoint %s",
+		(requestyBaseUrl) => {
+			const saved: ProviderSettings = {
+				apiProvider: providerIdentifiers.requesty,
+				requestyBaseUrl: "https://proxy.company.com/v1",
+				requestyApiKey: "saved-key",
+			}
+			const props = {
+				apiConfiguration: saved,
+				setApiConfigurationField: vi.fn(),
+				refetchRouterModels: vi.fn(),
+				organizationAllowList,
+				uriScheme: "vscode",
+			}
+			const { rerender } = render(<Requesty {...props} />, {
+				state: makeExtensionState({ apiConfiguration: saved }),
+			})
+			expect(screen.getByTestId("requesty-balance")).toBeInTheDocument()
+			expect(balance.render).toHaveBeenLastCalledWith({
+				baseUrl: saved.requestyBaseUrl,
+				apiKey: saved.requestyApiKey,
+			})
+			balance.render.mockClear()
+			rerender(<Requesty {...props} apiConfiguration={{ ...saved, requestyBaseUrl }} />)
+			expect(screen.queryByTestId("requesty-balance")).toBeNull()
+			expect(balance.render).not.toHaveBeenCalled()
+			rerender(<Requesty {...props} apiConfiguration={{ ...saved, requestyApiKey: "edited-key" }} />)
+			expect(screen.queryByTestId("requesty-balance")).toBeNull()
+			expect(balance.render).not.toHaveBeenCalled()
+			rerender(<Requesty {...props} />)
+			expect(screen.getByTestId("requesty-balance")).toBeInTheDocument()
+		},
+	)
+
+	it.each(["https://router.custom.example/v1", "https://router.requesty.ai:8443/v1", "http://localhost:3000/v1"])(
+		"binds the configured destination into the OAuth callback: %s",
+		(requestyBaseUrl) => {
+			render(
+				<Requesty
+					apiConfiguration={{ apiProvider: providerIdentifiers.requesty, requestyBaseUrl }}
+					setApiConfigurationField={vi.fn()}
+					refetchRouterModels={vi.fn()}
+					organizationAllowList={organizationAllowList}
+					uriScheme="vscode"
+				/>,
+			)
+			const href = screen.getByRole("link").getAttribute("href")
+			if (!href) throw new Error("Missing OAuth link")
+			const callback = new URL(href).searchParams.get("callback_url")
+			if (!callback) throw new Error("Missing callback URL")
+			expect(new URL(callback).searchParams.get("baseUrl")).toBe(new URL(requestyBaseUrl).toString())
+			expect(new URL(href).origin).toBe(new URL(requestyBaseUrl).origin)
+		},
+	)
 
 	it("uses the canonical Requesty identifier for OAuth and model refresh", () => {
 		const postMessage = vi.spyOn(vscode, "postMessage").mockImplementation(() => undefined)
@@ -76,7 +138,9 @@ describe("Requesty", () => {
 
 		const href = screen.getByRole("link").getAttribute("href")
 		expect(href).not.toBeNull()
-		const callbackUrl = new URL(href!).searchParams.get("callback_url")
+		if (!href) throw new Error("Missing OAuth link")
+		expect(new URL(href).origin).toBe("https://app.requesty.ai")
+		const callbackUrl = new URL(href).searchParams.get("callback_url")
 		expect(callbackUrl).not.toBeNull()
 		expect(new URL(callbackUrl!).pathname).toMatch(new RegExp(`/${providerIdentifiers.requesty}$`))
 

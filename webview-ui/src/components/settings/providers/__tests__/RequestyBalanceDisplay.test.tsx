@@ -25,7 +25,9 @@ describe("Requesty balance destination", () => {
 		"ftp://custom.example/v1",
 		"https://user:secret@custom.example/v1",
 	])("drops stale balance links while the URL is %s", (baseUrl) => {
-		const { rerender } = render(<RequestyBalanceDisplay baseUrl={baseUrl} apiKey="key" />)
+		const { rerender } = render(<RequestyBalanceDisplay baseUrl="https://router.custom.example/v1" apiKey="key" />)
+		expect(screen.getByRole("link")).toHaveAttribute("href", "https://router.custom.example/settings")
+		rerender(<RequestyBalanceDisplay baseUrl={baseUrl} apiKey="key" />)
 		expect(screen.queryByRole("link")).toBeNull()
 		rerender(<RequestyBalanceDisplay baseUrl="https://router.custom.example/v1" apiKey="key" />)
 		expect(screen.getByRole("link")).toHaveAttribute("href", "https://router.custom.example/settings")

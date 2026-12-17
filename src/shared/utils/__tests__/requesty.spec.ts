@@ -1,4 +1,4 @@
-import { toRequestyServiceUrl } from "../requesty"
+import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../requesty"
 
 describe("toRequestyServiceUrl", () => {
 	beforeEach(() => {
@@ -77,6 +77,18 @@ describe("toRequestyServiceUrl", () => {
 		})
 	})
 
+	it.each(
+		["http", "https"].flatMap((protocol) =>
+			["router.custom.example", "custom.example", "router.requesty.ai.evil.example"].flatMap((host) =>
+				["", ":8443"].map((port) => `${protocol}://${host}${port}/v1?mode=private`),
+			),
+		),
+	)("preserves custom origin for every service: %s", (baseUrl) => {
+		for (const service of ["router", "api", "app"] as const) {
+			expect(new URL(toRequestyServiceUrl(baseUrl, service)).origin).toBe(new URL(baseUrl).origin)
+		}
+	})
+
 	describe("invalid custom URLs", () => {
 		it.each([
 			"not-a-valid-url",
@@ -84,9 +96,19 @@ describe("toRequestyServiceUrl", () => {
 			"//custom.example/v1",
 			"ftp://custom.example/v1",
 			"https://user:secret@custom.example/v1",
+			"https://:secret@custom.example/v1",
+			"https://user:secret@custom.example:bad/v1",
+			"https://user:secret@/v1",
 		])("rejects %s for every service", (baseUrl) => {
 			for (const service of ["router", "api", "app"] as const) {
-				expect(() => toRequestyServiceUrl(baseUrl, service)).toThrow("Invalid Requesty base URL")
+				let result: unknown
+				try {
+					result = toRequestyServiceUrl(baseUrl, service)
+				} catch (error) {
+					result = error
+				}
+				expect(result).toBeInstanceOf(InvalidRequestyUrlError)
+				expect(result).toHaveProperty("message", "Invalid Requesty base URL setting")
 			}
 			expect(console.warn).not.toHaveBeenCalled()
 		})

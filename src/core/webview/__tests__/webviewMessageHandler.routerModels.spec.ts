@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import axios from "axios"
+import { buildApiHandler, type ApiHandler } from "../../../api"
+import type { GetModelsOptions } from "../../../shared/api"
+import { RequestyHandler } from "../../../api/providers/requesty"
 
 import {
 	kimiCodeAuthMethodSchema,
@@ -54,6 +57,8 @@ vi.mock("vscode", () => ({
 	},
 }))
 
+vi.mock("axios")
+
 // Mock modelCache getModels/flushModels used by the handler
 const getModelsMock = vi.fn()
 const flushModelsMock = vi.fn()
@@ -65,7 +70,7 @@ vi.mock("../../../api/providers/fetchers/modelCache", () => ({
 // Real handlers eagerly fetch models in their constructors, so use lightweight doubles.
 // One double per provider lets tests assert each call receives its own provider's handler.
 const { handlersByProvider } = vi.hoisted(() => ({
-	handlersByProvider: new Map<string | undefined, { providerName: string | undefined }>(),
+	handlersByProvider: new Map<string | undefined, object>(),
 }))
 
 vi.mock("../../../api", () => ({
@@ -76,7 +81,7 @@ vi.mock("../../../api", () => ({
 			handler = {
 				providerName,
 				getModel: vi.fn().mockReturnValue({ id: "claude-3-sonnet" }),
-			} as { providerName: string | undefined }
+			}
 			handlersByProvider.set(providerName, handler)
 		}
 		return handler
@@ -140,6 +145,79 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 					return {}
 			}
 		})
+	})
+
+	it.each([
+		{ baseUrl: "https://custom.example:bad/v1", valid: false },
+		{ baseUrl: "https://router.custom.example/v1", valid: true },
+	])("replies to a Requesty refresh with the real handler: $baseUrl", async ({ baseUrl, valid }) => {
+		const factory = vi.mocked(buildApiHandler)
+		const originalFactory = factory.getMockImplementation()
+		if (!originalFactory) throw new Error("Missing handler factory")
+		let requesty: RequestyHandler | undefined
+		factory.mockImplementation((configuration) => {
+			if (configuration.apiProvider !== providerIdentifiers.requesty) throw new Error("Unexpected provider")
+			requesty ??= new RequestyHandler(configuration)
+			handlersByProvider.set(providerIdentifiers.requesty, requesty)
+			return requesty
+		})
+		getModelsMock.mockImplementation(async (options: GetModelsOptions, handler: ApiHandler) => {
+			if (!(handler instanceof RequestyHandler)) throw new Error("Unexpected handler")
+			return handler.fetchModels(options)
+		})
+		vi.mocked(axios.get).mockResolvedValue({
+			data: {
+				data: [
+					{
+						id: "custom/model",
+						context_window: 8192,
+						max_output_tokens: 4096,
+						input_price: "0",
+						output_price: "0",
+						supports_caching: false,
+						supports_vision: false,
+					},
+				],
+			},
+		})
+		mockProvider.getState.mockResolvedValue({
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.requesty,
+				requestyBaseUrl: baseUrl,
+				requestyApiKey: "custom-key",
+			},
+		})
+		try {
+			await webviewMessageHandler(mockProvider, {
+				type: RouterModelsMessageType.requestRouterModels,
+				values: { provider: providerIdentifiers.requesty, refresh: true },
+			})
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: RouterModelsMessageType.routerModels,
+					routerModels: expect.objectContaining({
+						requesty: valid ? expect.objectContaining({ "custom/model": expect.any(Object) }) : {},
+					}),
+				}),
+			)
+			if (valid) {
+				expect(axios.get).toHaveBeenCalledWith(
+					"https://router.custom.example/v1/models",
+					expect.objectContaining({ headers: { Authorization: "Bearer custom-key" } }),
+				)
+			} else {
+				expect(axios.get).not.toHaveBeenCalled()
+				expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: RouterModelsMessageType.singleRouterModelFetchResponse,
+						success: false,
+						error: "Invalid Requesty base URL setting",
+					}),
+				)
+			}
+		} finally {
+			factory.mockImplementation(originalFactory)
+		}
 	})
 
 	it("returns explicit removal error for requestRooModels", async () => {

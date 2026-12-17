@@ -12,6 +12,7 @@ const { mockShowWarningMessage } = vi.hoisted(() => ({
 vi.mock("vscode", () => ({
 	window: {
 		showInformationMessage: vi.fn(),
+		showErrorMessage: vi.fn(),
 		showWarningMessage: mockShowWarningMessage,
 	},
 }))
@@ -123,6 +124,29 @@ describe("handleUri", () => {
 		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
 		expect(mockVisibleProvider.handleRequestyCallback).not.toHaveBeenCalled()
 		expect(mockShowWarningMessage).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Invalid Requesty base URL setting")
+	})
+
+	it.each(["", "  "])("uses the default destination for a blank deep-link URL: %j", async (baseUrl) => {
+		mockShowWarningMessage.mockResolvedValue("Activate Requesty")
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({
+				detail: expect.stringContaining(JSON.stringify("https://router.requesty.ai/v1")),
+			}),
+			"Activate Requesty",
+		)
+		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", baseUrl)
+	})
+	it("quotes the normalized destination in the consent dialog", async () => {
+		const baseUrl = 'https://custom.example/v1?q="quoted"\n'
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ detail: expect.stringContaining(JSON.stringify(new URL(baseUrl).toString())) }),
+			"Activate Requesty",
+		)
 	})
 
 	it.each([undefined, "Cancel"])(
