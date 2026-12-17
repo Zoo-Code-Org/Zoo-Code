@@ -7,9 +7,11 @@ Failure: an invalid current record activates legacy credentials.
 Failure: bootstrap combines a legacy endpoint with a native secret.
 Failure: a schema-invalid legacy record appears absent.
 Cost: finite source/status model, loader regressions and review reruns.
-Findings: base 192 states. Fallback, ignored selection, invalid-as-missing and mixed faults fail at 129, 106, 97 and 102 states.
+Findings: base 288 states. Fallback, ignored selection, invalid-as-missing and mixed faults fail at 129, 106, 97 and 102 states. Reset reload fails at 194 states.
 Review #3091: added source separation and typed legacy-outcome checks.
-Review ratchet: covered 0, added 3, gap 0. Schema parsing is an oracle.
+Review ratchet: covered 0, added 4, gap 0. Schema parsing is an oracle.
+Claude #3091 added reset recovery after deleting the canonical record.
+Cost: extended the source/status model and replayed reset on two legacy names.
 This model checks a contract. It does not prove the implementation.
 ***************************************************************************)
 CONSTANT Fault
@@ -27,7 +29,11 @@ Load == /\ phase = "ready" /\ phase' = "loaded"
                       ELSE IF Fault = "invalidAsMissing" /\ legacy = "invalid" THEN <<"missing", "missing">>
                       ELSE <<legacy, legacy>>
         /\ UNCHANGED <<current, selected, saved, native, legacy>>
-Next == Load
+Reset == /\ phase = "loaded" /\ phase' = "reset"
+         /\ loaded' = IF Fault = "reloadReset" /\ legacy = "valid" THEN <<selected, selected>> ELSE <<"none", "none">>
+         /\ UNCHANGED <<current, selected, saved, native, legacy>>
+Next == Load \/ Reset
+NoResetRecovery == phase # "reset" \/ loaded = <<"none", "none">>
 NoFallback == current # "invalid" \/ loaded \in {<<"none", "none">>, <<"blocked", "blocked">>}
 OneSource == current # "absent" \/ legacy # "valid" \/ loaded \in {<<"none", "none">>, <<selected, selected>>}
 LegacyFailureIsReported == phase # "loaded" \/ current # "absent" \/ legacy \in {"valid", "missing"}
