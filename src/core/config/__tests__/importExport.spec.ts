@@ -1,6 +1,8 @@
 // npx vitest src/core/config/__tests__/importExport.spec.ts
 
 import fs from "fs/promises"
+import { z } from "zod"
+import { providerSettingsSchema } from "@roo-code/types"
 import * as path from "path"
 
 import * as vscode from "vscode"
@@ -286,7 +288,11 @@ describe("importExport", () => {
 			const store = vi.mocked(mockExtensionContext.secrets.store)
 			const originalStore = store.getMockImplementation()
 			store.mockImplementation(async (key, value) => {
-				if (key === ACTIVE_PROVIDER_SECRET_KEY && value.includes("https://next.example.invalid/v1")) {
+				if (
+					key === ACTIVE_PROVIDER_SECRET_KEY &&
+					z.object({ values: providerSettingsSchema }).parse(JSON.parse(value)).values.openAiBaseUrl ===
+						"https://next.example.invalid/v1"
+				) {
 					throw new Error("active record failed")
 				}
 				await originalStore?.(key, value)
