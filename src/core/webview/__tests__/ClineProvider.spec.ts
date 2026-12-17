@@ -5493,6 +5493,8 @@ describe("ClineProvider", () => {
 			] as ClineMessage[]
 			const mockCline = new Task(defaultTaskOptions)
 			mockCline.clineMessages = messages
+			// Only ts is read by the pending-edit mapping, so a partial history
+			// fixture is enough; the double assertion keeps the typed field.
 			mockCline.apiConversationHistory = [{ ts: 1000 }, { ts: 2000 }] as unknown as Task["apiConversationHistory"]
 			mockCline.overwriteClineMessages = vi.fn()
 			mockCline.overwriteApiConversationHistory = vi.fn()

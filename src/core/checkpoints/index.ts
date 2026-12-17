@@ -259,6 +259,7 @@ export async function checkpointRestore(
 	// authoritative write below succeeds (PR #2861 threads 4921719183 and
 	// 4921719211).
 	const originalClineMessages = task.clineMessages
+	const originalApiHistory = task.apiConversationHistory
 	let rewindPersisted = false
 
 	try {
@@ -304,6 +305,10 @@ export async function checkpointRestore(
 			})
 
 			rewindPersisted = await task.overwriteClineMessages(task.clineMessages)
+			// Fail-closed: a double that returns undefined counts as a failed
+			// write here, so a stuck write always throws into the rollback
+			// below (the ClineProvider and MessageManager sites fail open on
+			// undefined by design).
 			if (!rewindPersisted) {
 				throw new Error("[checkpointRestore] failed to save the rewound messages and api_req_deleted record")
 			}
@@ -331,6 +336,14 @@ export async function checkpointRestore(
 			// later merge save cannot pair resurrected requests with the record
 			// (the 1.42-vs-0.88 case).
 			await task.overwriteClineMessages(originalClineMessages, false).catch(() => {
+				// Best effort: report the original error below.
+			})
+		}
+		if (task.apiConversationHistory !== originalApiHistory) {
+			// The rewind already persisted the api history, so the two stores
+			// diverge (rewound api history next to the original ui messages on
+			// disk). Put the original back, memory and disk together.
+			await task.overwriteApiConversationHistory(originalApiHistory).catch(() => {
 				// Best effort: report the original error below.
 			})
 		}

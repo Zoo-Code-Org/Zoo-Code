@@ -1750,6 +1750,8 @@ export class ClineProvider
 						const persisted = await task.overwriteClineMessages(
 							sliceKeepingCarriedCost(task.clineMessages, messageIndex),
 						)
+						// Fail-open: only an explicit false aborts the edit; legacy
+						// doubles that return undefined keep the old behavior.
 						if (persisted === false) {
 							this.log(
 								"[createTaskWithHistoryItem] failed to persist the pending edit rewind; edit aborted",

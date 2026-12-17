@@ -152,6 +152,8 @@ export class MessageManager {
 		const saved = persist
 			? await this.task.overwriteClineMessages(kept)
 			: await this.task.overwriteClineMessages(kept, false)
+		// Fail-open: only an explicit false throws; legacy doubles that
+		// return undefined keep the old behavior.
 		if (saved === false) {
 			throw new Error(`Failed to persist the rewound message history at index ${toIndex}`)
 		}

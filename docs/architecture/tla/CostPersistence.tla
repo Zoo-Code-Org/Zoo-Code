@@ -64,7 +64,7 @@
  * 2026.12.11); the sabotage runs fail at 12, 14, 46, 14, 14 and 12 states.
  * Findings: null on the fixed model - all invariants hold; the model found
  * no failure mode beyond the sabotage forms.
- * Ratchet (PR #2861 review rounds 1-2): covered 1, added 8, gap 6.
+ * Ratchet (PR #2861 review rounds 1-3): covered 1, added 8, gap 7.
  *   round 1 (covered 0, added 1, gap 1):
  *   - added : Transform oracle + LossyTransform sabotage (thread
  *     r4808008555). A dropped record in the transform lost its cost and no
@@ -86,9 +86,13 @@
  *     the PR text (thread 4921719292), and the stale-instance merge double
  *     count (thread 4921719250). Each is a test or text defect, or needs
  *     instance generations, and has no model value.
+ *   round 3 (covered 0, added 0, gap 1):
+ *   - gap   : the failed-write rollback heals the api history store too
+ *     (cr-dry-run round-3 finding); the model tracks one store, so the
+ *     cross-store consistency is pinned by a unit test, not an invariant.
  *)
 ----------------------------- MODULE CostPersistence -----------------------------
-EXTENDS Naturals, Sequences, TLC
+EXTENDS Naturals, Sequences
 
 CONSTANT DeletedCost(_)     (* how a restore records the removed cost *)
 CONSTANT Truncate(_, _)     (* how a restore removes the rewound slice *)

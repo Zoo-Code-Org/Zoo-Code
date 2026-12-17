@@ -426,6 +426,54 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.say).not.toHaveBeenCalled()
 		})
 
+		it("re-persists the original api history when the rewind save fails so the stores stay consistent", async () => {
+			mockTask.clineMessages = [
+				{
+					ts: 1,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.34 }),
+				},
+				{ ts: 2, type: "say", say: "user", text: "Message 1" },
+				{
+					ts: 3,
+					type: "say",
+					say: "api_req_started",
+					text: JSON.stringify({ tokensIn: 200, tokensOut: 100, cost: 0.54 }),
+				},
+				{ ts: 4, type: "say", say: "checkpoint_saved", text: RESTORE_HASH },
+			]
+			mockTask.combineMessages = vi.fn(Task.prototype.combineMessages)
+			// The rewind persists the api history before the failing cline
+			// write, so the rollback must heal this store too.
+			mockTask.apiConversationHistory = [
+				{ ts: 1, role: "user", content: "First" },
+				{ ts: 3, role: "user", content: "Second" },
+			] as unknown as Task["apiConversationHistory"]
+			const originalHistory = [...mockTask.apiConversationHistory]
+			mockTask.overwriteApiConversationHistory = vi.fn(async (history: Task["apiConversationHistory"]) => {
+				mockTask.apiConversationHistory = history
+			})
+			mockTask.overwriteClineMessages = vi.fn(async (messages: ClineMessage[], persist = true) => {
+				if (!persist) {
+					mockTask.clineMessages = messages
+					return true
+				}
+				return false
+			})
+
+			await expect(
+				checkpointRestore(mockTask, { ts: 2, commitHash: RESTORE_HASH, mode: "restore", operation: "delete" }),
+			).rejects.toThrow("[checkpointRestore] failed to save the rewound messages")
+
+			// The heal runs last: memory and the persisted write carry the
+			// pre-rewind history, so disk never keeps a rewound api history
+			// next to the original ui messages.
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenLastCalledWith(originalHistory)
+			expect(mockTask.apiConversationHistory).toEqual(originalHistory)
+			expect(mockTask.clineMessages).not.toContainEqual(expect.objectContaining({ say: "api_req_deleted" }))
+		})
+
 		it("keeps an earlier api_req_deleted record through a chained restore without double counting", async () => {
 			mockTask.clineMessages = [
 				{
