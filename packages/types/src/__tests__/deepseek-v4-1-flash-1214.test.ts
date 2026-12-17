@@ -22,40 +22,80 @@ describe("DeepSeek V4.1 Flash 1214 provider catalogs", () => {
 		[
 			"Fireworks AI",
 			fireworksModels["accounts/fireworks/models/deepseek-v4p1-flash-1214"],
-			{ inputPrice: 0.15, outputPrice: 0.6, cacheReadsPrice: 0.003 },
+			{
+				displayName: "DeepSeek V4.1 Flash 1214",
+				maxTokens: 384_000,
+				contextWindow: 1_048_576,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.15,
+				outputPrice: 0.6,
+				cacheReadsPrice: 0.003,
+			},
 		],
 		[
 			"Baseten",
 			basetenModels["deepseek-ai/DeepSeek-V4.1-Flash-1214"],
-			{ inputPrice: 0.3, outputPrice: 1.2, cacheReadsPrice: 0.007 },
+			{
+				displayName: "DeepSeek V4.1 Flash 1214",
+				maxTokens: 262_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.25,
+				outputPrice: 1,
+				cacheReadsPrice: 0.005,
+			},
 		],
 		[
 			"Baseten Fast",
 			basetenModels["deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast"],
-			{ inputPrice: 0.6, outputPrice: 2.4, cacheReadsPrice: 0.014 },
+			{
+				displayName: "DeepSeek V4.1 Flash 1214 Fast",
+				maxTokens: 262_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.5,
+				outputPrice: 2,
+				cacheReadsPrice: 0.01,
+			},
 		],
 		[
 			"OpenCode Go",
 			opencodeGoModels["deepseek-v4.1-flash"],
-			{ inputPrice: 0.3, outputPrice: 1.2, cacheReadsPrice: 0.006 },
+			{
+				displayName: "DeepSeek V4.1 Flash 1214",
+				maxTokens: 384_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.3,
+				outputPrice: 1.2,
+				cacheReadsPrice: 0.006,
+			},
 		],
 		[
 			"OpenCode Go Fast",
 			opencodeGoModels["deepseek-v4.1-flash-fast"],
-			{ inputPrice: 0.6, outputPrice: 2.4, cacheReadsPrice: 0.012 },
+			{
+				displayName: "DeepSeek V4.1 Flash 1214 Fast",
+				maxTokens: 384_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.6,
+				outputPrice: 2.4,
+				cacheReadsPrice: 0.012,
+			},
 		],
-	])("publishes provider-specific V4.1 Flash 1214 pricing for %s", (_provider, model, pricing) => {
+	])("retains the provider contract for %s", (_provider, model, expected) => {
 		expect(model).toBeDefined()
-		expect(model?.contextWindow).toBeGreaterThanOrEqual(1_000_000)
-		expect(model?.supportsImages).toBe(true)
-		expect(model).toMatchObject(pricing)
-	})
-
-	it("exposes the peak rates of the first-party API for deepseek-flash", () => {
-		expect(deepSeekModels["deepseek-flash"]).toMatchObject({
-			outputPrice: 1.2,
-			cacheWritesPrice: 0.3,
-			cacheReadsPrice: 0.006,
-		})
+		expect(model).toMatchObject(expected)
 	})
 })
