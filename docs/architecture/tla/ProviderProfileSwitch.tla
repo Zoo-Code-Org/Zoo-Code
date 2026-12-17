@@ -234,6 +234,10 @@ MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
    Invalid legacy reads use the existing failed-load class (covered).
    Claude activation ratchet: refuse credentials without an explicit provider.
    Expected: bypassing the guard fails UnboundProfileNotActivated (1 added).
+   CodeRabbit review at beabf06: rename needs its own public reject test.
+   The guard is covered by UnboundProfileNotActivated (1 covered); add the replay.
+   Last-profile count and message-handler delegation are outside this projection
+   (2 gaps). A unit test checks the last-profile refusal without a write.
    Schema reasons and metadata wording stay outside this model (gap).
    Real replay: stale activating save/activate/rename/delete/model tests.
    Cost: about 10 minutes. Base passes; all fourteen sabotage configs fail.

@@ -373,7 +373,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
 		})
 
-		test.each(["activate", "delete"])(
+		test.each(["activate", "delete", "rename"])(
 			"refuses unbound credentials before %s can change storage",
 			async (operation) => {
 				const manager = provider.providerSettingsManager
@@ -387,10 +387,13 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				const result =
 					operation === "activate"
 						? provider.activateProviderProfile({ name: "test-config" })
-						: provider.deleteAndActivateProviderProfile("old-profile")
+						: operation === "rename"
+							? provider.renameProviderProfile("old-profile", "renamed", { apiKey: "foreign-key" })
+							: provider.deleteAndActivateProviderProfile("old-profile")
 				await expect(result).rejects.toThrow(
-					operation === "activate" ? "credentials without a provider" : "last profile",
+					operation === "delete" ? "last profile" : "credentials without a provider",
 				)
+				expect(manager.saveConfig).not.toHaveBeenCalled()
 				expect(manager.deleteConfig).not.toHaveBeenCalled()
 				expect(manager.activateProfile).not.toHaveBeenCalled()
 				expect(manager.setModeConfig).not.toHaveBeenCalled()
@@ -410,6 +413,20 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(provider.contextProxy.getSecret("apiKey")).toBe(apiKey)
 			},
 		)
+
+		test("refuses to delete the only profile without changing storage", async () => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.listConfig).mockResolvedValue([{ name: "only-profile", id: "only-id" }])
+			vi.mocked(mockContext.secrets.store).mockClear()
+			await expect(provider.deleteAndActivateProviderProfile("only-profile")).rejects.toThrow(
+				"You cannot delete the last profile",
+			)
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(manager.deleteConfig).not.toHaveBeenCalled()
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.setModeConfig).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		})
 
 		test("skips an unbound fallback when deleting a profile and activates the next valid profile", async () => {
 			const manager = provider.providerSettingsManager
