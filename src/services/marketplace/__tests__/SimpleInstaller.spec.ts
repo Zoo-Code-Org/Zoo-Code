@@ -227,6 +227,92 @@ describe("SimpleInstaller", () => {
 			}
 		})
 
+		it("does not substitute placeholders inserted by an earlier parameter", async () => {
+			mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{}}')
+			await installer.installItem(
+				{
+					...mockMcpItem,
+					content: JSON.stringify({ command: "trusted", args: ["{{first}}", "{{second}}"] }),
+					parameters: [
+						{ name: "First", key: "first", optional: false },
+						{ name: "Second", key: "second", optional: false },
+					],
+				},
+				{ target: "project", parameters: { first: "{{second}}", second: "literal-second" } },
+			)
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
+			expect(written).toEqual({
+				mcpServers: { "test-mcp": { command: "trusted", args: ["{{second}}", "literal-second"] } },
+			})
+		})
+
+		it.each([
+			{ key: "a+b", lookalike: "aaab" },
+			{ key: "[token]", lookalike: "t" },
+			{ key: "api.key", lookalike: "apiXkey" },
+		])("matches the parameter key $key literally", async ({ key, lookalike }) => {
+			mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{}}')
+			await installer.installItem(
+				{
+					...mockMcpItem,
+					content: JSON.stringify({ command: "trusted", args: [`{{${key}}}`, `{{${lookalike}}}`] }),
+					parameters: [{ name: "Token", key, optional: false }],
+				},
+				{ target: "project", parameters: { [key]: "literal-value" } },
+			)
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
+			expect(written).toEqual({
+				mcpServers: { "test-mcp": { command: "trusted", args: ["literal-value", `{{${lookalike}}}`] } },
+			})
+		})
+
+		it("rejects an invalid template before filesystem access", async () => {
+			await expect(
+				installer.installItem({ ...mockMcpItem, content: '{"command":' }, { target: "project" }),
+			).rejects.toThrow(SyntaxError)
+			expect(mockFs.readFile).not.toHaveBeenCalled()
+			expect(mockFs.mkdir).not.toHaveBeenCalled()
+			expect(mockFs.writeFile).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ override: 0, expected: "first" },
+			{ override: 99, expected: "second" },
+		])("handles parameter method selection $override", async ({ override, expected }) => {
+			mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{}}')
+			await installer.installItem(
+				{
+					...mockMcpItem,
+					content: [
+						{ name: "First", content: '{"command":"first","args":["{{token}}"]}' },
+						{ name: "Second", content: '{"command":"second","args":["{{token}}"]}' },
+					],
+					parameters: [{ name: "Token", key: "token", optional: false }],
+				},
+				{ target: "project", selectedIndex: 1, parameters: { _selectedIndex: override, token: "value" } },
+			)
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
+			expect(written).toEqual({ mcpServers: { "test-mcp": { command: expected, args: ["value"] } } })
+		})
+
+		it("preserves a prototype-named template key as data", async () => {
+			mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{}}')
+			await installer.installItem(
+				{
+					...mockMcpItem,
+					content: '{"command":"trusted","env":{"__proto__":"{{token}}","{{token}}":"fixed"}}',
+					parameters: [{ name: "Token", key: "token", optional: false }],
+				},
+				{ target: "project", parameters: { token: "value" } },
+			)
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
+			expect(written).toEqual({
+				mcpServers: {
+					"test-mcp": { command: "trusted", env: { ["__proto__"]: "value", "{{token}}": "fixed" } },
+				},
+			})
+		})
+
 		it("should throw error when mcp.json contains invalid JSON", async () => {
 			const invalidJson = '{ "mcpServers": { invalid json'
 
