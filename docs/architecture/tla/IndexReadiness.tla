@@ -1,43 +1,65 @@
-\* Models CodeIndexManager.handleSettingsChange and DirectoryScanner.scanDirectory.
-\* Expect re-enable to apply recorded settings. Expect incomplete scans to keep points.
-\* TLC found sixteen states. Both fault configs violated their invariants.
-\* Preparation time not measured. Each TLC run took under two seconds.
-\* PR #2753: covered 0, added 2 (settings and incomplete scan), gap 0.
+\* Models manager recreation, orchestrator publication, and directory scan cleanup.
+\* Expect superseded builds to lose publication rights. Expect unseen files to survive a capped scan.
+\* Cost: two settings revisions and one file classification. Preparation time was not measured.
+\* TLC checked 168 states. All three fault configs violated their invariants.
+\* PR #2753 r4968578710: added 1 for starting and finishing separately.
+\* Added 2 for stale owners and confirmed exclusions in capped scans. Covered 0. Gap 0.
 ---- MODULE IndexReadiness ----
-CONSTANT ForgetSettings, TrustIncompleteScan
-VARIABLES enabled, revision, build, started, scan, deleted
-vars == <<enabled, revision, build, started, scan, deleted>>
+EXTENDS Integers, FiniteSets
+CONSTANT ForgetSettings, TrustIncompleteScan, PublishStale
+VARIABLES enabled, revision, owner, pending, published, status, scan, deleted
+vars == <<enabled, revision, owner, pending, published, status, scan, deleted>>
 
 Init ==
     /\ enabled = FALSE
-    /\ revision = FALSE
-    /\ build = FALSE
-    /\ started = FALSE
+    /\ revision = 0
+    /\ owner = -1
+    /\ pending = {}
+    /\ published = -1
+    /\ status = "Standby"
     /\ scan = "pending"
     /\ deleted = FALSE
 
 SaveSettings ==
-    /\ ~enabled
-    /\ ~revision
-    /\ revision' = TRUE
-    /\ UNCHANGED <<enabled, build, started, scan, deleted>>
+    /\ revision < 2
+    /\ revision' = revision + 1
+    /\ published' = -1
+    /\ status' = "Standby"
+    /\ UNCHANGED <<enabled, owner, pending, scan, deleted>>
 
 Enable ==
     /\ ~enabled
     /\ enabled' = TRUE
-    /\ started' = TRUE
-    /\ build' = IF ForgetSettings THEN build ELSE revision
-    /\ UNCHANGED <<revision, scan, deleted>>
+    /\ UNCHANGED <<revision, owner, pending, published, status, scan, deleted>>
+
+BeginBuild ==
+    LET selected == IF ForgetSettings THEN 0 ELSE revision IN
+    /\ enabled /\ owner # selected
+    /\ owner' = selected
+    /\ pending' = pending \cup {selected}
+    /\ UNCHANGED <<enabled, revision, published, status, scan, deleted>>
+
+FinishBuild(job) ==
+    /\ job \in pending
+    /\ pending' = pending \ {job}
+    /\ IF job = owner /\ (job = revision \/ ForgetSettings)
+       THEN /\ published' = job /\ status' = "Indexed"
+       ELSE /\ UNCHANGED published
+            /\ status' = IF PublishStale THEN "Standby" ELSE status
+    /\ UNCHANGED <<enabled, revision, owner, scan, deleted>>
 
 Scan(observation) ==
     /\ scan = "pending"
     /\ scan' = observation
-    /\ deleted' = (observation = "complete" \/ TrustIncompleteScan)
-    /\ UNCHANGED <<enabled, revision, build, started>>
+    /\ deleted' = (observation \in {"missing", "cappedExcluded"} \/ TrustIncompleteScan)
+    /\ UNCHANGED <<enabled, revision, owner, pending, published, status>>
 
-Next == SaveSettings \/ Enable \/ (\E observed \in {"complete", "rulesUnavailable", "capped"} : Scan(observed))
+Next ==
+    SaveSettings \/ Enable \/ BeginBuild \/ (\E job \in pending : FinishBuild(job)) \/
+    (\E observed \in {"missing", "rulesUnavailable", "cappedUnseen", "cappedExcluded", "readFailed"} : Scan(observed))
 Spec == Init /\ [][Next]_vars
 
-StartUsesCurrentSettings == started => build = revision
-OnlyCompleteScanDeletes == deleted => scan = "complete"
+StartUsesCurrentSettings == published = -1 \/ published = revision
+OnlyConfirmedScanDeletes == deleted => scan \in {"missing", "cappedExcluded"}
+RetiredBuildKeepsReadiness == published # -1 => status = "Indexed"
 ====

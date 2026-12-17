@@ -5,6 +5,7 @@ import {
 	INITIAL_RETRY_DELAY_MS,
 	CIRCUIT_BREAKER_BATCH_THRESHOLD,
 } from "../constants"
+import { runIndexWrite } from "../index-writer"
 import { RooIgnoreController } from "../../../core/ignore/RooIgnoreController"
 import { Ignore } from "ignore"
 import { scannerExtensions } from "../shared/supported-extensions"
@@ -486,9 +487,16 @@ export class FileWatcher implements IFileWatcher {
 	private async processBatch(
 		eventsToProcess: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }>,
 	): Promise<void> {
+		const { signal } = this.watcherLifetime
+		await runIndexWrite(this.cacheManager, () => this.processActiveBatch(eventsToProcess, signal))
+	}
+
+	private async processActiveBatch(
+		eventsToProcess: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }>,
+		signal: AbortSignal,
+	): Promise<void> {
 		const batchResults: FileProcessingResult[] = []
 		let processedCountInBatch = 0
-		const { signal } = this.watcherLifetime
 		if (signal.aborted) return
 		const totalFilesInBatch = eventsToProcess.size
 		let overallBatchError: Error | undefined

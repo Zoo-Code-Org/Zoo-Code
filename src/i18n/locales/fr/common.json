@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "Cela remplacera le fournisseur actif. Les requêtes suivantes peuvent envoyer le contenu de votre conversation et de votre espace de travail vers :\n{{url}}\n\nContinuez uniquement si vous avez demandé ces identifiants et si vous faites confiance à cette destination."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code n?a pas pu lire .rooignore dans ? {{root}} ?. L?acc?s aux fichiers reste bloqu? tant que les r?gles ne peuvent pas ?tre charg?es.",
-		"rooignore_stale": "Zoo Code n?a pas pu recharger .rooignore dans ? {{root}} ?. Les derni?res r?gles charg?es avec succ?s restent en vigueur.",
+		"rooignore_unavailable": "Zoo Code n’a pas pu lire .rooignore dans « {{root}} ». L’accès aux fichiers reste bloqué tant que les règles ne peuvent pas être chargées.",
+		"rooignore_stale": "Zoo Code n’a pas pu recharger .rooignore dans « {{root}} ». Les dernières règles chargées avec succès restent en vigueur.",
 		"invalid_data_uri": "Format d'URI de données invalide",
 		"error_copying_image": "Erreur lors de la copie de l'image : {{errorMessage}}",
 		"error_saving_image": "Erreur lors de l'enregistrement de l'image : {{errorMessage}}",

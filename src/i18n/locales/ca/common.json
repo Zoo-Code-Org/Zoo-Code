@@ -15,8 +15,8 @@
 		"requesty_deep_link_detail": "Això substituirà el proveïdor actiu. Les sol·licituds següents poden enviar el contingut de la teva conversa i espai de treball a:\n{{url}}\n\nContinua només si has sol·licitat aquestes credencials i confies en aquest destí."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code no ha pogut llegir .rooignore a ?{{root}}?. L?acc?s als fitxers queda bloquejat fins que es puguin carregar les regles.",
-		"rooignore_stale": "Zoo Code no ha pogut tornar a carregar .rooignore a ?{{root}}?. Es continuen aplicant les darreres regles carregades correctament.",
+		"rooignore_unavailable": "Zoo Code no ha pogut llegir .rooignore a «{{root}}». L’accés als fitxers queda bloquejat fins que es puguin carregar les regles.",
+		"rooignore_stale": "Zoo Code no ha pogut tornar a carregar .rooignore a «{{root}}». Es continuen aplicant les darreres regles carregades correctament.",
 		"invalid_data_uri": "Format d'URI de dades no vàlid",
 		"error_copying_image": "Error copiant la imatge: {{errorMessage}}",
 		"error_saving_image": "Error desant la imatge: {{errorMessage}}",

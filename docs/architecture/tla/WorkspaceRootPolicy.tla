@@ -1,7 +1,9 @@
 \* Models RooProtectedController and ExecuteCommandTool root selection.
 \* Expect protected writes and relative command arguments to use the target root.
+\* Cost: two roots and two policy operations. Preparation time was not measured.
 \* TLC found five states. Both primary-only configs violated their invariants.
 \* PR #2753: model covers protected patterns and command working directory.
+\* Added 0. Covered 0. Gap 1 for cost reporting, which is outside the state model.
 \* File naming, prompt paths, and command parsing are covered in unit tests.
 ---- MODULE WorkspaceRootPolicy ----
 CONSTANT PrimaryOnly

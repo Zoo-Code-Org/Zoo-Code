@@ -17,11 +17,11 @@ export class FilePreparation {
 		try {
 			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const skipReason = await this.getSkipReason(filePath)
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			if (skipReason !== undefined) {
 				return this.skippedResult(filePath, skipReason)
 			}
 
-			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const fileContent = await dependencies.fileSystem.readFile(Uri.file(filePath))
 			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			const content = Buffer.from(fileContent).toString("utf-8")
@@ -38,9 +38,11 @@ export class FilePreparation {
 				let embeddings: number[][]
 				try {
 					const result = await dependencies.embedder.createEmbeddings(blocks.map((block) => block.content))
+					if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 					embeddingOutcome = "success"
 					embeddings = result.embeddings
 				} catch (error) {
+					if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 					return { path: filePath, status: "local_error", error: error as Error, embeddingOutcome: "failure" }
 				}
 				pointsToUpsert = this.preparePoints(blocks, embeddings)
@@ -54,6 +56,7 @@ export class FilePreparation {
 				...(embeddingOutcome ? { embeddingOutcome } : {}),
 			}
 		} catch (error) {
+			if (signal?.aborted) return this.skippedResult(filePath, "File watcher stopped")
 			return {
 				path: filePath,
 				status: "local_error",

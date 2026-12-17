@@ -1,3 +1,4 @@
+import { deferred } from "../../../../test-utils/deferred"
 import { QdrantClient } from "@qdrant/js-client-rest"
 import { createHash } from "crypto"
 
@@ -1037,6 +1038,30 @@ describe("QdrantVectorStore", () => {
 			mockQdrantClientInstance.getCollection.mockRejectedValueOnce(unavailable)
 			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).rejects.toBe(unavailable)
 			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+		})
+
+		it("waits for acknowledged deletion of every requested file", async () => {
+			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
+			const pending = deferred<void>()
+			mockQdrantClientInstance.delete.mockReturnValueOnce(pending.promise)
+			const completed = vi.fn()
+			const removal = vectorStore.deletePointsByMultipleFilePaths(["src/a.ts", "src/b.ts"]).then(completed)
+			await vi.waitFor(() => expect(mockQdrantClientInstance.delete).toHaveBeenCalledOnce())
+			expect(completed).not.toHaveBeenCalled()
+			expect(mockQdrantClientInstance.delete).toHaveBeenCalledWith(expectedCollectionName, {
+				wait: true,
+				filter: {
+					should: ["a.ts", "b.ts"].map((file) => ({
+						must: [
+							{ key: "pathSegments.0", match: { value: "src" } },
+							{ key: "pathSegments.1", match: { value: file } },
+						],
+					})),
+				},
+			})
+			pending.resolve()
+			await removal
+			expect(completed).toHaveBeenCalledOnce()
 		})
 
 		it("rejects failed point deletion so callers can retain the corresponding cache entries", async () => {

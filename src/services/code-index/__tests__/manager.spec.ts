@@ -1,6 +1,7 @@
 import fs from "fs/promises"
 import { RooIgnoreController } from "../../../core/ignore/RooIgnoreController"
 import { ContextProxy } from "../../../core/config/ContextProxy"
+import { deferred } from "../../../test-utils/deferred"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { CacheManager } from "../cache-manager"
 import { CodeIndexManager } from "../manager"
@@ -515,6 +516,35 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(mockServiceFactoryInstance.createServices).toHaveBeenCalledOnce()
 			expect(manager["_rooIgnoreController"]).toBe(currentController)
 		})
+
+		it.each([false, true])(
+			"discards late search responses from a replaced generation (failure: %s)",
+			async (fails) => {
+				const initializeCache = vi.spyOn(CacheManager.prototype, "initialize").mockResolvedValue(undefined)
+				const start = vi.spyOn(CodeIndexOrchestrator.prototype, "startIndexing").mockResolvedValue(undefined)
+				try {
+					await manager.initialize(new ContextProxy(makeExtensionContext()))
+				} finally {
+					initializeCache.mockRestore()
+					start.mockRestore()
+				}
+				const old = manager["_searchService"]
+				if (!old) throw new Error("Expected installed search service")
+				const matches = [{ id: 1, score: 0.8 }]
+				const pending = deferred<typeof matches>()
+				const oldSearch = vi.spyOn(old, "searchIndex").mockReturnValueOnce(pending.promise)
+				const response = manager.searchIndex("original")
+				expect(oldSearch).toHaveBeenCalledWith("original", undefined)
+				await manager["_recreateServices"]()
+				const current = manager["_searchService"]
+				if (!current || current === old) throw new Error("Expected replacement search service")
+				vi.spyOn(current, "searchIndex").mockResolvedValueOnce(matches)
+				if (fails) pending.reject(new Error("retired search failed"))
+				else pending.resolve(matches)
+				await expect(response).resolves.toEqual([])
+				await expect(manager.searchIndex("current")).resolves.toEqual(matches)
+			},
+		)
 
 		it("rebuilds from the new settings when indexing is re-enabled", async () => {
 			const config = manager["_configManager"]!

@@ -1,18 +1,22 @@
+import path from "node:path"
 import * as vscode from "vscode"
 import { toolNamesSchema } from "@roo-code/types"
 
+import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import type { Task } from "../../task/Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import type { CodeIndexManager } from "../../../services/code-index/manager"
 import type { VectorStoreSearchResult } from "../../../services/code-index/interfaces"
 import type { ToolUse } from "../../../shared/tools"
 import { CodeIndexManagerRegistry } from "../../../services/code-index/code-index-manager-registry"
+import { deferred } from "../../../test-utils/deferred"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { getWorkspacePath } from "../../../utils/path"
 import { formatResponse } from "../../prompts/responses"
 import type { ToolCallbacks } from "../BaseTool"
 import { CodebaseSearchTool, codebaseSearchTool } from "../CodebaseSearchTool"
 
+vi.mock("../../ignore/RooIgnoreController")
 vi.mock("vscode", () => ({ workspace: { asRelativePath: vi.fn() } }))
 vi.mock("../../../utils/path", () => ({ getWorkspacePath: vi.fn() }))
 vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
@@ -62,7 +66,7 @@ describe("CodebaseSearchTool", () => {
 			say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 			ask: vi.fn<Task["ask"]>().mockResolvedValue({ response: "yesButtonClicked" }),
 		}
-		task = taskStub as Task
+		task = { ...taskStub, rooIgnoreController: new RooIgnoreController(taskStub.cwd) } as Task
 		callbacks = {
 			askApproval: vi.fn<ToolCallbacks["askApproval"]>().mockResolvedValue(true),
 			handleError: vi.fn<ToolCallbacks["handleError"]>().mockResolvedValue(undefined),
@@ -95,6 +99,34 @@ describe("CodebaseSearchTool", () => {
 			...overrides,
 		}
 	}
+
+	it("applies current ignore rules before exposing cached snippets to the UI or model", async () => {
+		const pending = deferred<VectorStoreSearchResult[]>()
+		const started = deferred<void>()
+		vi.mocked(manager.searchIndex).mockImplementationOnce(() => {
+			started.resolve()
+			return pending.promise
+		})
+		const execution = tool.execute({ query }, task, callbacks)
+		await started.promise
+		const allowed = path.resolve(task.cwd, "src/visible.ts")
+		vi.spyOn(task.rooIgnoreController!, "validateAccess").mockImplementation((file) => file === allowed)
+		pending.resolve([
+			result({ payload: { filePath: "src/ignored.ts", startLine: 1, endLine: 1, codeChunk: "blocked-content" } }),
+			result({ payload: { filePath: "src/visible.ts", startLine: 1, endLine: 1, codeChunk: "visible-content" } }),
+		])
+		await execution
+		expect(task.rooIgnoreController!.validateAccess).toHaveBeenNthCalledWith(
+			1,
+			path.resolve(task.cwd, "src/ignored.ts"),
+		)
+		expect(task.rooIgnoreController!.validateAccess).toHaveBeenNthCalledWith(2, allowed)
+		for (const target of [task.say, callbacks.pushToolResult]) {
+			const output = JSON.stringify(vi.mocked(target).mock.calls)
+			expect(output).toContain("visible-content")
+			expect(output).not.toMatch(/blocked-content|ignored\.ts/)
+		}
+	})
 
 	it("exports a named tool instance", () => {
 		expect(codebaseSearchTool).toBeInstanceOf(CodebaseSearchTool)

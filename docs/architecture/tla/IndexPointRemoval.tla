@@ -1,22 +1,33 @@
-\* Models QdrantVectorStore.deletePointsByMultipleFilePaths and FileWatcher.
-\* Expect a failed lookup or deletion to preserve the prior cache entry.
-\* TLC found five states. The failure config violated UnknownPointsKeepCache.
-\* PR #2753: vector-store and watcher tests replay missing and failed calls.
+\* Models the Qdrant deletion result and the writer shared by scans and watcher batches.
+\* Expect a failed deletion to keep its hash. Expect a replacement hash to survive old acknowledgments.
+\* Cost: one deletion and one replacement write. Preparation time was not measured.
+\* TLC checked nine states. Both fault configs violated their invariants.
+\* PR #2753: added 1 for late deletion. Direct tests hold deletion while a replacement queues.
+\* Covered 1 for storage failure. Gap 1 for cost reporting, which is outside the state model.
 ---- MODULE IndexPointRemoval ----
 
-CONSTANT IgnoreFailure
-VARIABLES result, hashPresent
-vars == <<result, hashPresent>>
+CONSTANT IgnoreFailure, Overlap
+VARIABLES result, hash, replaced
+vars == <<result, hash, replaced>>
 
-Init == /\ result = "pending" /\ hashPresent = TRUE
+Init == /\ result = "pending" /\ hash = "old" /\ replaced = FALSE
 
 Finish(outcome) ==
     /\ result = "pending"
     /\ result' = outcome
-    /\ hashPresent' = ((outcome \in {"lookupFailed", "deleteFailed"}) /\ ~IgnoreFailure)
+    /\ hash' = IF outcome \in {"missing", "deleted"} \/ IgnoreFailure THEN "none" ELSE hash
+    /\ UNCHANGED replaced
 
-Next == \E outcome \in {"missing", "deleted", "lookupFailed", "deleteFailed"} : Finish(outcome)
+Replace ==
+    /\ ~replaced
+    /\ (result # "pending" \/ Overlap)
+    /\ hash' = "new"
+    /\ replaced' = TRUE
+    /\ UNCHANGED result
+
+Next == Replace \/ (\E outcome \in {"missing", "deleted", "lookupFailed", "deleteFailed"} : Finish(outcome))
 Spec == Init /\ [][Next]_vars
 
-UnknownPointsKeepCache == result \in {"lookupFailed", "deleteFailed"} => hashPresent
+UnknownPointsKeepCache == result \in {"lookupFailed", "deleteFailed"} => hash # "none"
+ReplacementKeepsHash == replaced => hash = "new"
 ====

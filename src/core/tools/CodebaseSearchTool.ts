@@ -1,3 +1,4 @@
+import path from "node:path"
 import * as vscode from "vscode"
 
 import { Task } from "../task/Task"
@@ -101,7 +102,9 @@ export class CodebaseSearchTool extends BaseTool<"codebase_search"> {
 
 			searchResults.forEach((result) => {
 				if (!result.payload) return
-				if (!("filePath" in result.payload)) return
+				if (typeof result.payload.filePath !== "string" || !result.payload.filePath) return
+				if (!task.rooIgnoreController?.validateAccess(path.resolve(workspacePath, result.payload.filePath)))
+					return
 
 				const relativePath = vscode.workspace.asRelativePath(result.payload.filePath, false)
 

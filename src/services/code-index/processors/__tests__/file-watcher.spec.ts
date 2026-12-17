@@ -1,3 +1,4 @@
+import { deferred } from "../../../../test-utils/deferred"
 // npx vitest services/code-index/processors/__tests__/file-watcher.spec.ts
 
 import { createHash } from "crypto"
@@ -244,7 +245,7 @@ describe("FileWatcher", () => {
 					[added.fsPath, { uri: added, type: "create" }],
 				]),
 			)
-			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce()
+			await vi.waitFor(() => expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce())
 			fileWatcher.dispose()
 			await fileWatcher.initialize()
 			finishDeletion()
@@ -260,6 +261,33 @@ describe("FileWatcher", () => {
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledOnce()
 		},
 	)
+
+	it("finishes a retired deletion before the replacement publishes a hash for the same file", async () => {
+		const removed = vscode.Uri.file("/mock/workspace/src/rebuilt.ts")
+		const oldHash = "previous index hash"
+		const currentHash = createHash("sha256").update("test content").digest("hex")
+		const hashes = new Map([[removed.fsPath, oldHash]])
+		mockCacheManager.getHash.mockImplementation((file: string) => hashes.get(file))
+		mockCacheManager.deleteHash.mockImplementation((file: string) => hashes.delete(file))
+		mockCacheManager.updateHash.mockImplementation((file: string, hash: string) => {
+			hashes.set(file, hash)
+		})
+		const deleted = deferred<void>()
+		mockVectorStore.deletePointsByMultipleFilePaths.mockReturnValueOnce(deleted.promise)
+		const old = fileWatcher["processBatch"](new Map([[removed.fsPath, { uri: removed, type: "change" }]]))
+		await vi.waitFor(() => expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledOnce())
+		fileWatcher.dispose()
+		await fileWatcher.initialize()
+		vi.mocked(vscode.workspace.fs.readFile).mockResolvedValue(Buffer.from("test content"))
+		const replacement = fileWatcher["processBatch"](new Map([[removed.fsPath, { uri: removed, type: "create" }]]))
+		await vi.advanceTimersByTimeAsync(0)
+		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+		expect(hashes.get(removed.fsPath)).toBe(oldHash)
+		deleted.resolve()
+		await Promise.all([old, replacement])
+		expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+		expect(hashes.get(removed.fsPath)).toBe(currentHash)
+	})
 
 	it.each([true, false])(
 		"never writes a second segment or retries after disposal (first write succeeds=%s)",

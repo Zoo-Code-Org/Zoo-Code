@@ -72,7 +72,7 @@ describe("getEnvironmentDetails", () => {
 	let mockProvider: any
 	let mockState: any
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks()
 		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [] })
 
@@ -105,7 +105,6 @@ describe("getEnvironmentDetails", () => {
 				cwd: mockCwd,
 				ignoreInstance: {},
 				disposables: [],
-				rooIgnoreContent: "",
 				isPathIgnored: vi.fn(),
 				getIgnoreContent: vi.fn(),
 				updateIgnoreContent: vi.fn(),
@@ -135,7 +134,9 @@ describe("getEnvironmentDetails", () => {
 		;(isToolAllowedForMode as Mock).mockReturnValue(true)
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
-		vi.mocked(arePathsEqual).mockImplementation((left, right) => left === right)
+		const { arePathsEqual: realArePathsEqual } =
+			await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
+		vi.mocked(arePathsEqual).mockImplementation(realArePathsEqual)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -243,9 +244,6 @@ describe("getEnvironmentDetails", () => {
 
 	it("gives the full file budget to a project when Desktop is skipped", async () => {
 		const desktop = path.join(os.homedir(), "Desktop")
-		const { arePathsEqual: realArePathsEqual } =
-			await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
-		vi.mocked(arePathsEqual).mockImplementation(realArePathsEqual)
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {
 			configurable: true,
 			value: [{ uri: { fsPath: desktop } }, { uri: { fsPath: mockCwd } }],

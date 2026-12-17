@@ -112,7 +112,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 		})
 
 		// Initialize tracking variables
-		const observedFiles = new Set(supportedPaths)
+		const eligibleFiles = new Set(supportedPaths)
+		const partialListing = didHitLimit ? new Set(filePaths) : undefined
 		let processedCount = 0
 		let skippedCount = 0
 
@@ -141,6 +142,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 					// Check file size
 					const stats = await stat(filePath)
 					if (stats.size > MAX_FILE_SIZE_BYTES) {
+						eligibleFiles.delete(filePath)
 						skippedCount++ // Skip large files
 						return
 					}
@@ -325,8 +327,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Wait for all batch processing to complete
 		await Promise.all(activeBatchPromises)
 
-		// An incomplete listing cannot establish that an unseen file was removed.
-		if (signal?.aborted || didHitLimit) {
+		if (signal?.aborted) {
 			return {
 				stats: {
 					processed: processedCount,
@@ -339,7 +340,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Handle deleted files
 		const oldHashes = this.cacheManager.getAllHashes()
 		for (const cachedFilePath of Object.keys(oldHashes)) {
-			if (!observedFiles.has(cachedFilePath)) {
+			if (signal?.aborted) break
+			// A capped listing only proves exclusions for paths it saw.
+			if (!eligibleFiles.has(cachedFilePath) && (!partialListing || partialListing.has(cachedFilePath))) {
 				// File was deleted or is no longer supported/indexed
 				if (this.qdrantClient) {
 					try {

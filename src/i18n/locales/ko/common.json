@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "활성 공급자가 대체됩니다. 이후 요청에서 대화 및 작업 영역 콘텐츠가 다음으로 전송될 수 있습니다:\n{{url}}\n\n이 자격 증명을 직접 요청했고 이 대상을 신뢰하는 경우에만 계속하십시오."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code? ?{{root}}?? .rooignore? ?? ?????. ??? ??? ? ?? ??? ?? ???? ?????.",
-		"rooignore_stale": "Zoo Code? ?{{root}}?? .rooignore? ?? ???? ?????. ????? ??? ??? ?? ?????.",
+		"rooignore_unavailable": "Zoo Code가 ‘{{root}}’의 .rooignore를 읽지 못했습니다. 규칙을 불러올 수 있을 때까지 파일 접근이 차단됩니다.",
+		"rooignore_stale": "Zoo Code가 ‘{{root}}’의 .rooignore를 다시 불러오지 못했습니다. 마지막으로 정상 로드된 규칙이 계속 적용됩니다.",
 		"invalid_data_uri": "잘못된 데이터 URI 형식",
 		"error_copying_image": "이미지 복사 중 오류 발생: {{errorMessage}}",
 		"error_saving_image": "이미지 저장 중 오류 발생: {{errorMessage}}",

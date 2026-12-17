@@ -135,24 +135,13 @@ export class CodeIndexManager {
 	public async initialize(contextProxy: ContextProxy): Promise<{ requiresRestart: boolean }> {
 		if (this._disposed) return { requiresRestart: false }
 
-		// 1. ConfigManager Initialization and Configuration Loading
-		if (!this._configManager) {
-			this._configManager = new CodeIndexConfigManager(contextProxy)
-		}
-		// Load configuration once to get current state and restart requirements
-		const configManager = this._configManager
-		const { requiresRestart } = await configManager.loadConfiguration()
+		const configManager = (this._configManager ??= new CodeIndexConfigManager(contextProxy))
+		const requiresRestart = await this.loadConfiguration(configManager)
 		if (this._disposed || this._configManager !== configManager) return { requiresRestart }
-		if (requiresRestart) this._requestedConfigRevision++
 
 		// 2. Check if feature is enabled
 		if (!this.isFeatureEnabled) {
-			if (this._orchestrator) {
-				this._orchestrator.stopIndexing()
-			}
-			if (this._sembleProvider) {
-				this._sembleProvider.stopIndexing()
-			}
+			this.stopIndexing()
 			return { requiresRestart }
 		}
 
@@ -169,14 +158,25 @@ export class CodeIndexManager {
 			return { requiresRestart }
 		}
 
-		if (
-			(!this._serviceFactory && !this._sembleProvider) ||
-			this._requestedConfigRevision !== this._installedConfigRevision
-		) {
+		if ((!this._serviceFactory && !this._sembleProvider) || this.needsRebuild) {
 			await this.recreateAndStartServices(configManager)
 		}
 
 		return { requiresRestart }
+	}
+
+	private get mayIndex(): boolean {
+		return !this._disposed && this.isFeatureEnabled && this.isWorkspaceEnabled
+	}
+
+	private get needsRebuild(): boolean {
+		return this._requestedConfigRevision !== this._installedConfigRevision
+	}
+
+	private async loadConfiguration(configManager: CodeIndexConfigManager): Promise<boolean> {
+		const { requiresRestart } = await configManager.loadConfiguration()
+		if (!this._disposed && this._configManager === configManager && requiresRestart) this._requestedConfigRevision++
+		return requiresRestart
 	}
 
 	private async recreateAndStartServices(configManager: CodeIndexConfigManager): Promise<void> {
@@ -189,13 +189,7 @@ export class CodeIndexManager {
 			})
 		}
 		await this._cacheInitialization
-		if (
-			this._disposed ||
-			this._configManager !== configManager ||
-			!this.isFeatureEnabled ||
-			!this.isWorkspaceEnabled
-		)
-			return
+		if (!this.mayIndex || this._configManager !== configManager) return
 
 		const requestedRevision = this._requestedConfigRevision
 		const recreation = this._recreateServices()
@@ -204,8 +198,7 @@ export class CodeIndexManager {
 			!(await recreation) ||
 			generation !== this._serviceGeneration ||
 			requestedRevision !== this._requestedConfigRevision ||
-			!this.isFeatureEnabled ||
-			!this.isWorkspaceEnabled
+			!this.mayIndex
 		)
 			return
 
@@ -231,11 +224,9 @@ export class CodeIndexManager {
 	 * The indexing will continue asynchronously and progress will be reported through events.
 	 */
 	public async startIndexing(): Promise<void> {
-		if (!this.isFeatureEnabled || !this.isWorkspaceEnabled) {
-			return
-		}
+		if (!this.mayIndex) return
 
-		if (this._configManager && this._requestedConfigRevision !== this._installedConfigRevision) {
+		if (this._configManager && this.needsRebuild) {
 			await this.recreateAndStartServices(this._configManager)
 			return
 		}
@@ -340,10 +331,8 @@ export class CodeIndexManager {
 		this._serviceGeneration++
 		this.stopIndexing()
 		this.disposeIgnoreController()
-		if (this._sembleProvider) {
-			this._sembleProvider.dispose()
-			this._sembleProvider = undefined
-		}
+		this._sembleProvider?.dispose()
+		this._sembleProvider = undefined
 		this._stateManager.dispose()
 	}
 
@@ -366,7 +355,6 @@ export class CodeIndexManager {
 		}
 		this.assertInitialized()
 		await this._orchestrator!.clearIndexData()
-		await this._cacheManager!.clearCacheFile()
 	}
 
 	// --- Private Helpers ---
@@ -382,18 +370,17 @@ export class CodeIndexManager {
 	}
 
 	public async searchIndex(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
-		if (
-			!this.isFeatureEnabled ||
-			!this.isWorkspaceEnabled ||
-			this._requestedConfigRevision !== this._installedConfigRevision
-		) {
-			return []
-		}
-		if (this._sembleProvider) {
-			return this._sembleProvider.searchIndex(query, directoryPrefix)
-		}
+		if (!this.mayIndex || this.needsRebuild) return []
 		this.assertInitialized()
-		return this._searchService!.searchIndex(query, directoryPrefix)
+		const generation = this._serviceGeneration
+		const stillCurrent = () => generation === this._serviceGeneration && this.mayIndex && !this.needsRebuild
+		try {
+			const results = await (this._sembleProvider ?? this._searchService!).searchIndex(query, directoryPrefix)
+			return stillCurrent() ? results : []
+		} catch (error) {
+			if (!stillCurrent()) return []
+			throw error
+		}
 	}
 
 	/**
@@ -406,11 +393,8 @@ export class CodeIndexManager {
 		const isCurrent = () => generation === this._serviceGeneration
 		this._orchestrator?.stopIndexing()
 		this.disposeIgnoreController()
-		// Dispose existing semble provider if switching away
-		if (this._sembleProvider) {
-			this._sembleProvider.dispose()
-			this._sembleProvider = undefined
-		}
+		this._sembleProvider?.dispose()
+		this._sembleProvider = undefined
 		// Clear existing services to ensure clean state
 		this._orchestrator = undefined
 		this._searchService = undefined
@@ -462,7 +446,7 @@ export class CodeIndexManager {
 		this._rooIgnoreController = rooIgnoreController
 		try {
 			await rooIgnoreController.initialize()
-			if (!isCurrent() || this._rooIgnoreController !== rooIgnoreController) return false
+			if (!isCurrent()) return false
 
 			// (Re)Create shared service instances
 			const { embedder, vectorStore, scanner, fileWatcher } = serviceFactory.createServices(
@@ -481,6 +465,7 @@ export class CodeIndexManager {
 				vectorStore,
 				scanner,
 				fileWatcher,
+				isCurrent,
 			)
 
 			// (Re)Initialize search service
@@ -489,6 +474,7 @@ export class CodeIndexManager {
 				this._stateManager,
 				embedder,
 				vectorStore,
+				isCurrent,
 			)
 
 			this._serviceFactory = serviceFactory
@@ -497,7 +483,7 @@ export class CodeIndexManager {
 			return isCurrent()
 		} catch (error) {
 			if (!isCurrent()) return false
-			if (this._rooIgnoreController === rooIgnoreController) this.disposeIgnoreController()
+			this.disposeIgnoreController()
 			throw error
 		}
 	}
@@ -511,25 +497,17 @@ export class CodeIndexManager {
 	public async handleSettingsChange(): Promise<void> {
 		const configManager = this._configManager
 		if (!this._disposed && configManager) {
-			const { requiresRestart } = await configManager.loadConfiguration()
+			await this.loadConfiguration(configManager)
 			if (this._disposed || this._configManager !== configManager) return
-			if (requiresRestart) this._requestedConfigRevision++
-
-			const isFeatureEnabled = this.isFeatureEnabled
-			const isFeatureConfigured = this.isFeatureConfigured
 
 			// If feature is disabled, stop the service (including any active scan)
-			if (!isFeatureEnabled) {
+			if (!this.isFeatureEnabled) {
 				this.stopIndexing()
 				this._stateManager.setSystemState("Standby", "Code indexing is disabled")
 				return
 			}
 
-			if (
-				this._requestedConfigRevision !== this._installedConfigRevision &&
-				isFeatureConfigured &&
-				this.isWorkspaceEnabled
-			) {
+			if (this.needsRebuild && this.isFeatureConfigured && this.isWorkspaceEnabled) {
 				try {
 					await this.recreateAndStartServices(configManager)
 				} catch (error) {

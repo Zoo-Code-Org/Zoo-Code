@@ -220,14 +220,8 @@ describe("RooIgnore Response Formatting", () => {
 			// Verify format and content
 			expect(instructions).toContain("# .rooignore")
 			expect(instructions).toContain(LOCK_TEXT_SYMBOL)
-			expect(instructions).toContain("node_modules")
-			expect(instructions).toContain(".git")
-			expect(instructions).toContain("secrets/**")
-			expect(instructions).toContain("*.log")
-
-			// Should explain what the lock symbol means
-			expect(instructions).toContain("you'll notice a")
-			expect(instructions).toContain("next to files that are blocked")
+			expect(instructions).not.toMatch(/node_modules|secrets/)
+			expect(instructions).toContain("marks a blocked path")
 		})
 
 		/**

@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "Dies ersetzt den aktiven Anbieter. Nachfolgende Anfragen können deine Konversations- und Arbeitsbereichsinhalte senden an:\n{{url}}\n\nFahre nur fort, wenn du diese Zugangsdaten angefordert hast und diesem Ziel vertraust."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code konnte .rooignore in ?{{root}}? nicht lesen. Der Dateizugriff bleibt gesperrt, bis die Regeln geladen werden k?nnen.",
-		"rooignore_stale": "Zoo Code konnte .rooignore in ?{{root}}? nicht neu laden. Die zuletzt erfolgreich geladenen Regeln gelten weiterhin.",
+		"rooignore_unavailable": "Zoo Code konnte .rooignore in „{{root}}“ nicht lesen. Der Dateizugriff bleibt gesperrt, bis die Regeln geladen werden können.",
+		"rooignore_stale": "Zoo Code konnte .rooignore in „{{root}}“ nicht neu laden. Die zuletzt erfolgreich geladenen Regeln gelten weiterhin.",
 		"invalid_data_uri": "Ungültiges Daten-URI-Format",
 		"error_copying_image": "Fehler beim Kopieren des Bildes: {{errorMessage}}",
 		"error_saving_image": "Fehler beim Speichern des Bildes: {{errorMessage}}",

@@ -5,6 +5,7 @@ import { CodeIndexStateManager, IndexingState } from "./state-manager"
 import { IFileWatcher, IVectorStore, BatchProcessingSummary } from "./interfaces"
 import { DirectoryScanner } from "./processors"
 import { CacheManager } from "./cache-manager"
+import { runIndexWrite } from "./index-writer"
 import { CodeIndexScanExecutor } from "./code-index-scan-executor"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
@@ -18,23 +19,43 @@ export class CodeIndexOrchestrator {
 	private _isProcessing: boolean = false
 	private _abortController: AbortController | null = null
 	private readonly scanExecutor: CodeIndexScanExecutor
+	private readonly stateManager: Pick<
+		CodeIndexStateManager,
+		"state" | "setSystemState" | "reportFileQueueProgress" | "reportBlockIndexingProgress"
+	>
 
 	constructor(
 		private readonly configManager: CodeIndexConfigManager,
-		private readonly stateManager: CodeIndexStateManager,
+		stateManager: CodeIndexStateManager,
 		workspacePath: string,
 		private readonly cacheManager: CacheManager,
 		private readonly vectorStore: IVectorStore,
 		scanner: DirectoryScanner,
 		private readonly fileWatcher: IFileWatcher,
+		private readonly ownsState: () => boolean = () => true,
 	) {
-		this.scanExecutor = new CodeIndexScanExecutor(workspacePath, scanner, vectorStore, stateManager)
+		this.stateManager = {
+			get state() {
+				return stateManager.state
+			},
+			setSystemState: (...args) => {
+				if (ownsState()) stateManager.setSystemState(...args)
+			},
+			reportFileQueueProgress: (...args) => {
+				if (ownsState()) stateManager.reportFileQueueProgress(...args)
+			},
+			reportBlockIndexingProgress: (...args) => {
+				if (ownsState() && !this._abortController?.signal.aborted)
+					stateManager.reportBlockIndexingProgress(...args)
+			},
+		}
+		this.scanExecutor = new CodeIndexScanExecutor(workspacePath, scanner, vectorStore, this.stateManager)
 	}
 
 	/**
 	 * Starts the file watcher if not already running.
 	 */
-	private async _startWatcher(): Promise<void> {
+	private async _startWatcher(signal: AbortSignal): Promise<void> {
 		if (!this.configManager.isFeatureConfigured) {
 			throw new Error("Cannot start watcher: Service not configured.")
 		}
@@ -43,6 +64,7 @@ export class CodeIndexOrchestrator {
 
 		try {
 			await this.fileWatcher.initialize()
+			signal.throwIfAborted()
 
 			let circuitBreakerOpen = false
 
@@ -50,7 +72,7 @@ export class CodeIndexOrchestrator {
 				this.fileWatcher.onDidStartBatchProcessing((_filePaths: string[]) => {}),
 				this.fileWatcher.onBatchProgressUpdate(({ processedInBatch, totalInBatch, currentFile }) => {
 					// Final progress can arrive after the trip summary. Keep the failure visible.
-					if (circuitBreakerOpen) return
+					if (!this.ownsState() || signal.aborted || circuitBreakerOpen) return
 					if (totalInBatch > 0 && this.stateManager.state !== "Indexing") {
 						this.stateManager.setSystemState("Indexing", "Processing file changes...")
 					}
@@ -104,6 +126,7 @@ export class CodeIndexOrchestrator {
 	 * Initiates the indexing process (initial scan and starts watcher).
 	 */
 	public async startIndexing(): Promise<void> {
+		if (!this.ownsState()) return
 		// Check if workspace is available first
 		if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
 			this.stateManager.setSystemState("Error", t("embeddings:orchestrator.indexingRequiresWorkspace"))
@@ -132,13 +155,23 @@ export class CodeIndexOrchestrator {
 		this._isProcessing = true
 		this._abortController = new AbortController()
 		const signal = this._abortController.signal
-		this.stateManager.setSystemState("Indexing", "Initializing services...")
+		try {
+			await runIndexWrite(this.cacheManager, () => this.runIndexing(signal))
+		} finally {
+			this._isProcessing = false
+			this._abortController = null
+		}
+	}
 
+	private async runIndexing(signal: AbortSignal): Promise<void> {
 		// Only clean up collections created by this run; existing data must survive failed retries.
 		let clearIndexOnError = false
 
 		try {
+			signal.throwIfAborted()
+			this.stateManager.setSystemState("Indexing", "Initializing services...")
 			const collectionCreated = await this.vectorStore.initialize()
+			signal.throwIfAborted()
 
 			clearIndexOnError = collectionCreated
 
@@ -146,46 +179,33 @@ export class CodeIndexOrchestrator {
 				await this.cacheManager.clearCacheFile()
 			}
 
-			// Check if the collection already has indexed data
-			// If it does, we can skip the full scan and just start the watcher
-			const hasExistingData = await this.vectorStore.hasIndexedData()
-
-			if (hasExistingData && !collectionCreated) {
-				if (!(await this.scanExecutor.runIncrementalScan(signal))) {
-					await this.cacheManager.flush()
-					this.stopWatcher()
-					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
-					return
-				}
-
-				await this._startWatcher()
-
-				// Mark indexing as complete after successful incremental scan
-				await this.vectorStore.markIndexingComplete()
-
-				this.stateManager.setSystemState("Indexed", t("embeddings:orchestrator.fileWatcherStarted"))
-			} else {
-				if (!(await this.scanExecutor.runFullScan(signal))) {
-					await this.cacheManager.flush()
-					this.stopWatcher()
-					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
-					return
-				}
-
-				await this._startWatcher()
-
-				// Mark indexing as complete after successful full scan
-				await this.vectorStore.markIndexingComplete()
-
-				this.stateManager.setSystemState("Indexed", t("embeddings:orchestrator.fileWatcherStarted"))
+			const hasExistingData = !collectionCreated && (await this.vectorStore.hasIndexedData())
+			signal.throwIfAborted()
+			const completed = await (hasExistingData
+				? this.scanExecutor.runIncrementalScan(signal)
+				: this.scanExecutor.runFullScan(signal))
+			if (!completed) {
+				// If this flush fails, cancellation cleanup below retries it.
+				await this.cacheManager.flush()
+				this.stopWatcher()
+				this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+				return
 			}
+			await this._startWatcher(signal)
+			signal.throwIfAborted()
+			await this.vectorStore.markIndexingComplete()
+			signal.throwIfAborted()
+			this.stateManager.setSystemState("Indexed", t("embeddings:orchestrator.fileWatcherStarted"))
 		} catch (error) {
 			// Handle abort gracefully — not an error, just a user-initiated stop
 			if ((error instanceof Error && error.name === "AbortError") || signal.aborted) {
 				console.log("[CodeIndexOrchestrator] Indexing aborted by user.")
-				await this.cacheManager.flush()
-				this.stopWatcher()
-				this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+				try {
+					await this.cacheManager.flush()
+				} finally {
+					this.stopWatcher()
+					this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.indexingStopped"))
+				}
 				return
 			}
 
@@ -225,9 +245,6 @@ export class CodeIndexOrchestrator {
 				}),
 			)
 			this.stopWatcher()
-		} finally {
-			this._isProcessing = false
-			this._abortController = null
 		}
 	}
 
@@ -238,7 +255,6 @@ export class CodeIndexOrchestrator {
 		if (this._abortController) {
 			this.stateManager.setSystemState("Stopping", t("embeddings:orchestrator.indexingStoppedPartial"))
 			this._abortController.abort()
-			this._abortController = null
 		}
 		this.stopWatcher()
 	}
@@ -254,7 +270,6 @@ export class CodeIndexOrchestrator {
 		if (this.stateManager.state !== "Error" && this.stateManager.state !== "Stopping") {
 			this.stateManager.setSystemState("Standby", t("embeddings:orchestrator.fileWatcherStopped"))
 		}
-		this._isProcessing = false
 	}
 
 	/**
@@ -262,10 +277,9 @@ export class CodeIndexOrchestrator {
 	 * and resetting the cache file.
 	 */
 	public async clearIndexData(): Promise<void> {
-		this._isProcessing = true
-
-		try {
-			await this.stopWatcher()
+		this.stopIndexing()
+		await runIndexWrite(this.cacheManager, async () => {
+			if (!this.ownsState()) return
 
 			try {
 				if (this.configManager.isFeatureConfigured) {
@@ -288,9 +302,7 @@ export class CodeIndexOrchestrator {
 			if (this.stateManager.state !== "Error") {
 				this.stateManager.setSystemState("Standby", "Index data cleared successfully.")
 			}
-		} finally {
-			this._isProcessing = false
-		}
+		})
 	}
 
 	/**

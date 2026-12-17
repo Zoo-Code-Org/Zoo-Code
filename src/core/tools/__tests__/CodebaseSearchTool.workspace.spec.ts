@@ -1,5 +1,6 @@
 import * as vscode from "vscode"
 import { toolNamesSchema } from "@roo-code/types"
+import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import type { Task } from "../../task/Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import type { ToolCallbacks } from "../BaseTool"
@@ -10,6 +11,7 @@ import { CodeIndexStateManager } from "../../../services/code-index/state-manage
 import { getWorkspacePath } from "../../../utils/path"
 import { makeExtensionContext, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
 
+vi.mock("../../ignore/RooIgnoreController")
 vi.mock("vscode", () => ({
 	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn(), asRelativePath: vi.fn() },
 	window: { activeTextEditor: undefined },
@@ -81,7 +83,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 			consecutiveMistakeCount: 0,
 			say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 		}
-		task = taskStub as Task
+		task = { ...taskStub, rooIgnoreController: new RooIgnoreController(taskStub.cwd) } as Task
 		callbacks = {
 			askApproval: vi.fn<ToolCallbacks["askApproval"]>().mockResolvedValue(true),
 			handleError: vi.fn<ToolCallbacks["handleError"]>().mockResolvedValue(undefined),

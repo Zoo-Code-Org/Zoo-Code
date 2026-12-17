@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "Ini akan mengganti penyedia aktif. Permintaan berikutnya dapat mengirim konten percakapan dan ruang kerja Anda ke:\n{{url}}\n\nLanjutkan hanya jika Anda meminta kredensial ini dan mempercayai tujuan ini."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code tidak dapat membaca .rooignore di ?{{root}}?. Akses file tetap diblokir hingga aturan dapat dimuat.",
-		"rooignore_stale": "Zoo Code tidak dapat memuat ulang .rooignore di ?{{root}}?. Aturan terakhir yang berhasil dimuat tetap berlaku.",
+		"rooignore_unavailable": "Zoo Code tidak dapat membaca .rooignore di “{{root}}”. Akses file tetap diblokir hingga aturan dapat dimuat.",
+		"rooignore_stale": "Zoo Code tidak dapat memuat ulang .rooignore di “{{root}}”. Aturan terakhir yang berhasil dimuat tetap berlaku.",
 		"invalid_data_uri": "Format data URI tidak valid",
 		"error_copying_image": "Error menyalin gambar: {{errorMessage}}",
 		"error_opening_image": "Error membuka gambar: {{error}}",

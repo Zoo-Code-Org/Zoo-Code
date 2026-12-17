@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "Thao tác này sẽ thay thế nhà cung cấp hiện tại. Các yêu cầu tiếp theo có thể gửi nội dung cuộc trò chuyện và không gian làm việc của bạn đến:\n{{url}}\n\nChỉ tiếp tục nếu bạn đã yêu cầu các thông tin xác thực này và tin tưởng đích đến này."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code kh?ng ??c ???c .rooignore trong ?{{root}}?. Quy?n truy c?p t?p v?n b? ch?n cho ??n khi c? th? t?i c?c quy t?c.",
-		"rooignore_stale": "Zoo Code kh?ng t?i l?i ???c .rooignore trong ?{{root}}?. C?c quy t?c ???c t?i th?nh c?ng g?n nh?t v?n c? hi?u l?c.",
+		"rooignore_unavailable": "Zoo Code không đọc được .rooignore trong “{{root}}”. Quyền truy cập tệp vẫn bị chặn cho đến khi có thể tải các quy tắc.",
+		"rooignore_stale": "Zoo Code không tải lại được .rooignore trong “{{root}}”. Các quy tắc được tải thành công gần nhất vẫn có hiệu lực.",
 		"invalid_data_uri": "Định dạng URI dữ liệu không hợp lệ",
 		"error_copying_image": "Lỗi khi sao chép hình ảnh: {{errorMessage}}",
 		"error_saving_image": "Lỗi khi lưu hình ảnh: {{errorMessage}}",

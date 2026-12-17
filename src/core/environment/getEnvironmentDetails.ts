@@ -227,8 +227,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const maxFiles = maxWorkspaceFiles ?? 200
 		const { showRooIgnoredFiles = false } = state ?? {}
 		const desktop = path.join(os.homedir(), "Desktop")
-		const rootsToList = workspaceRoots.map((root) => !arePathsEqual(root, desktop))
-		const listedRootCount = rootsToList.filter(Boolean).length
+		const listedRootCount = workspaceRoots.filter((root) => !arePathsEqual(root, desktop)).length
 		let listedIndex = 0
 		for (const [index, root] of workspaceRoots.entries()) {
 			const heading =
@@ -238,7 +237,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 						? "Current Workspace Directory"
 						: `Workspace Root ${index + 1}`
 			details += `\n\n# ${heading} (${root.toPosix()}) Files\n`
-			if (!rootsToList[index]) {
+			if (arePathsEqual(root, desktop)) {
 				// Don't access Desktop automatically; it can trigger a permission popup.
 				details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
 				continue

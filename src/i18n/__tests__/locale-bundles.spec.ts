@@ -53,7 +53,12 @@ describe("common locale bundles", () => {
 	it.each(Object.keys(bundles))("%s defines every key this unit adds", (locale) => {
 		for (const key of addedKeys) {
 			expect(bundles[locale].errors[key]).toEqual(expect.any(String))
-			if (key.startsWith("rooignore_")) expect(bundles[locale].errors[key]).toContain("{{root}}")
+			if (key.startsWith("rooignore_")) {
+				const message = bundles[locale].errors[key]
+				expect(message).toContain("{{root}}")
+				expect(message).not.toMatch(/[?\uFFFD]/)
+				if (locale === "hi") expect(message).toMatch(/\p{Script=Devanagari}/u)
+			}
 		}
 	})
 })

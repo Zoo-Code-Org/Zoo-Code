@@ -1,3 +1,4 @@
+import { deferred } from "../../../../test-utils/deferred"
 import { createHash } from "crypto"
 import path from "path"
 import { FileType, Uri } from "vscode"
@@ -105,6 +106,66 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		expect(dependencies.cacheManager.getHash).not.toHaveBeenCalled()
 		expect(dependencies.parser.parseFile).not.toHaveBeenCalled()
 		expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
+	})
+
+	it("performs no file work when already stopped", async () => {
+		const dependencies = setup()
+		const result = await new FilePreparation(dependencies).prepareFile(filePath, AbortSignal.abort())
+		expect(result).toEqual({ path: filePath, status: "skipped", reason: "File watcher stopped" })
+		expect(dependencies.ignoreController.validateAccess).not.toHaveBeenCalled()
+		expect(dependencies.fileSystem.stat).not.toHaveBeenCalled()
+		expect(dependencies.fileSystem.readFile).not.toHaveBeenCalled()
+		expect(dependencies.parser.parseFile).not.toHaveBeenCalled()
+		expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["stat", false],
+		["read", false],
+		["parse", false],
+		["embed", false],
+		["stat", true],
+		["read", true],
+		["parse", true],
+		["embed", true],
+	] as const)("discards work stopped during %s (failure=%s)", async (stage, fails) => {
+		const dependencies = setup()
+		const stop = new AbortController()
+		const reached = deferred<void>()
+		const pending = deferred<void>()
+		const wait = async <T>(value: T): Promise<T> => {
+			reached.resolve()
+			await pending.promise
+			return value
+		}
+		const { stat, readFile } = dependencies.fileSystem
+		const { parseFile } = dependencies.parser
+		const { createEmbeddings } = dependencies.embedder
+		if (stage === "stat")
+			stat.mockImplementationOnce(() => wait({ type: FileType.File, ctime: 0, mtime: 0, size: 100 }))
+		if (stage === "read") readFile.mockImplementationOnce(() => wait(Buffer.from(content)))
+		if (stage === "parse") parseFile.mockImplementationOnce(() => wait([block]))
+		if (stage === "embed") createEmbeddings.mockImplementationOnce(() => wait({ embeddings: [[0.1, 0.2]] }))
+		const settled = vi.fn()
+		const result = new FilePreparation(dependencies).prepareFile(filePath, stop.signal).then((value) => {
+			settled()
+			return value
+		})
+		await Promise.race([
+			reached.promise,
+			result.then(() => {
+				throw new Error("Preparation returned before reaching the selected stage")
+			}),
+		])
+		expect(settled).not.toHaveBeenCalled()
+		stop.abort()
+		if (fails) pending.reject(new Error("late failure"))
+		else pending.resolve()
+		expect(await result).toEqual({ path: filePath, status: "skipped", reason: "File watcher stopped" })
+		const stages = ["stat", "read", "parse", "embed"]
+		const mocks = [stat, readFile, parseFile, createEmbeddings]
+		for (const [index, mock] of mocks.entries())
+			expect(mock).toHaveBeenCalledTimes(index <= stages.indexOf(stage) ? 1 : 0)
 	})
 
 	it("skips oversized files without reading them", async () => {

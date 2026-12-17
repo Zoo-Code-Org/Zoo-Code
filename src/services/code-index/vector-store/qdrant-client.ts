@@ -484,40 +484,51 @@ export class QdrantVectorStore implements IVectorStore {
 			return
 		}
 
-		// Only a confirmed missing collection counts as successful deletion.
-		if (!(await this.getCollectionInfo(true))) return
+		try {
+			// First check if the collection exists
+			const collectionExists = await this.getCollectionInfo(true)
+			if (!collectionExists) {
+				console.warn(
+					`[QdrantVectorStore] Skipping deletion - collection "${this.collectionName}" does not exist`,
+				)
+				return
+			}
 
-		const workspaceRoot = this.workspacePath
+			const workspaceRoot = this.workspacePath
 
-		// Build filters using pathSegments to match the indexed fields
-		const filters = filePaths.map((filePath) => {
-			// IMPORTANT: Use the relative path to match what's stored in upsertPoints
-			// upsertPoints stores the relative filePath, not the absolute path
-			const relativePath = path.isAbsolute(filePath) ? path.relative(workspaceRoot, filePath) : filePath
+			// Build filters using pathSegments to match the indexed fields
+			const filters = filePaths.map((filePath) => {
+				// IMPORTANT: Use the relative path to match what's stored in upsertPoints
+				// upsertPoints stores the relative filePath, not the absolute path
+				const relativePath = path.isAbsolute(filePath) ? path.relative(workspaceRoot, filePath) : filePath
 
-			// Normalize the relative path
-			const normalizedRelativePath = path.normalize(relativePath)
+				// Normalize the relative path
+				const normalizedRelativePath = path.normalize(relativePath)
 
-			// Split the path into segments like we do in upsertPoints
-			const segments = normalizedRelativePath.split(path.sep).filter(Boolean)
+				// Split the path into segments like we do in upsertPoints
+				const segments = normalizedRelativePath.split(path.sep).filter(Boolean)
 
-			// Create a filter that matches all segments of the path
-			// This ensures we only delete points that match the exact file path
-			const mustConditions = segments.map((segment, index) => ({
-				key: `pathSegments.${index}`,
-				match: { value: segment },
-			}))
+				// Create a filter that matches all segments of the path
+				// This ensures we only delete points that match the exact file path
+				const mustConditions = segments.map((segment, index) => ({
+					key: `pathSegments.${index}`,
+					match: { value: segment },
+				}))
 
-			return { must: mustConditions }
-		})
+				return { must: mustConditions }
+			})
 
-		// Use 'should' to match any of the file paths (OR condition)
-		const filter = filters.length === 1 ? filters[0] : { should: filters }
+			// Use 'should' to match any of the file paths (OR condition)
+			const filter = filters.length === 1 ? filters[0] : { should: filters }
 
-		await this.client.delete(this.collectionName, {
-			filter,
-			wait: true,
-		})
+			await this.client.delete(this.collectionName, {
+				filter,
+				wait: true,
+			})
+		} catch (error) {
+			console.error("[QdrantVectorStore] Failed to delete points by file paths:", error)
+			throw error
+		}
 	}
 
 	/**

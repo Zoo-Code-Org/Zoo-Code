@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "Spowoduje to zastąpienie aktywnego dostawcy. Kolejne żądania mogą wysyłać zawartość rozmowy i obszaru roboczego do:\n{{url}}\n\nKontynuuj tylko wtedy, gdy o te poświadczenia poprosiłeś i ufasz temu celowi."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code nie mo?e odczyta? pliku .rooignore w ?{{root}}?. Dost?p do plik?w pozostanie zablokowany do czasu wczytania regu?.",
-		"rooignore_stale": "Zoo Code nie mo?e ponownie wczyta? pliku .rooignore w ?{{root}}?. Nadal obowi?zuj? ostatnie poprawnie wczytane regu?y.",
+		"rooignore_unavailable": "Zoo Code nie może odczytać pliku .rooignore w „{{root}}”. Dostęp do plików pozostanie zablokowany do czasu wczytania reguł.",
+		"rooignore_stale": "Zoo Code nie może ponownie wczytać pliku .rooignore w „{{root}}”. Nadal obowiązują ostatnie poprawnie wczytane reguły.",
 		"invalid_data_uri": "Nieprawidłowy format URI danych",
 		"error_copying_image": "Błąd kopiowania obrazu: {{errorMessage}}",
 		"error_saving_image": "Błąd zapisywania obrazu: {{errorMessage}}",

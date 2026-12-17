@@ -1,3 +1,4 @@
+import { deferred } from "../../../../test-utils/deferred"
 import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
@@ -182,6 +183,57 @@ describe("DirectoryScanner", () => {
 			})
 			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
 			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("cleans confirmed exclusions with a capped listing=%s", async (capped) => {
+			const { listFiles } = await import("../../../glob/list-files")
+			const oversized = "test/oversized.js"
+			const ignored = "test/ignored.js"
+			const unseen = "test/unseen.js"
+			const unreadable = "test/unreadable.js"
+			vi.mocked(listFiles).mockResolvedValueOnce([[oversized, ignored, unreadable], capped])
+			const filter = vi
+				.spyOn(RooIgnoreController.prototype, "filterPaths")
+				.mockReturnValueOnce([oversized, unreadable])
+			vi.mocked(stat).mockImplementation(async (name) => {
+				if (name === unreadable) throw Object.assign(new Error("unreadable"), { code: "EACCES" })
+				return { ...mockStats, size: 2 * 1024 * 1024 }
+			})
+			mockCacheManager.getAllHashes.mockReturnValue(
+				Object.fromEntries([oversized, ignored, unseen, unreadable].map((file) => [file, "old"])),
+			)
+			try {
+				await scanner.scanDirectory("/test")
+				const removed = capped ? [oversized, ignored] : [oversized, ignored, unseen]
+				expect(mockVectorStore.deletePointsByFilePath.mock.calls.flat()).toEqual(removed)
+				expect(mockCacheManager.deleteHash.mock.calls.flat()).toEqual(removed)
+				expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
+			} finally {
+				filter.mockRestore()
+			}
+		})
+
+		it("finishes an acknowledged deletion without issuing another after cancellation", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValueOnce([[], false])
+			const first = "test/deleted-first.js"
+			const second = "test/deleted-second.js"
+			mockCacheManager.getAllHashes.mockReturnValue({ [first]: "first hash", [second]: "second hash" })
+			const deletion = deferred<void>()
+			const sent = deferred<void>()
+			mockVectorStore.deletePointsByFilePath.mockImplementationOnce(() => {
+				sent.resolve()
+				return deletion.promise
+			})
+			const controller = new AbortController()
+			const scan = scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+			await sent.promise
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			controller.abort()
+			deletion.resolve()
+			await scan
+			expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledExactlyOnceWith(first)
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith(first)
 		})
 
 		it("keeps points for a listed file that cannot be read", async () => {

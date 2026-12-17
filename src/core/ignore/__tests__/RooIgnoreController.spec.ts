@@ -1,3 +1,4 @@
+import { deferred } from "../../../test-utils/deferred"
 // npx vitest core/ignore/__tests__/RooIgnoreController.spec.ts
 
 import type { Mock } from "vitest"
@@ -258,14 +259,15 @@ describe("RooIgnoreController", () => {
 			})
 			const multiRoot = new RooIgnoreController(TEST_CWD)
 			mockReadFile.mockImplementation(async (filePath) =>
-				String(filePath).includes("other") ? "private/" : "secrets/",
+				String(filePath).includes("other") ? "private/\n# raw rule comment" : "secrets/",
 			)
 			try {
 				await multiRoot.initialize()
 				expect(multiRoot.validateAccess("/other/project/private/key.txt")).toBe(false)
 				expect(multiRoot.validateAccess("/other/project/secrets/key.txt")).toBe(true)
 				expect(multiRoot.validateAccess("/test/path/secrets/key.txt")).toBe(false)
-				expect(multiRoot.getInstructions()).toContain("/other/project/.rooignore")
+				expect(multiRoot.getInstructions()).toContain("each applicable workspace root")
+				expect(multiRoot.getInstructions()).not.toMatch(/raw rule comment|private\/|secrets\//)
 			} finally {
 				multiRoot.dispose()
 				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
@@ -284,9 +286,6 @@ describe("RooIgnoreController", () => {
 			// Verify file was checked and read
 			expect(mockReadFile).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"), "utf8")
 
-			// Verify content was stored
-			expect(controller.rooIgnoreContent).toBe("node_modules\n.git\nsecrets.json")
-
 			// Test that ignore patterns were applied
 			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
 			expect(controller.validateAccess("src/app.ts")).toBe(true)
@@ -303,9 +302,6 @@ describe("RooIgnoreController", () => {
 
 			// Initialize controller
 			await controller.initialize()
-
-			// Verify no content was stored
-			expect(controller.rooIgnoreContent).toBeUndefined()
 
 			// All files should be accessible
 			expect(controller.validateAccess("node_modules/package.json")).toBe(true)
@@ -557,8 +553,6 @@ describe("RooIgnoreController", () => {
 			// Command with PowerShell parameter style
 			expect(controller.validateCommand("Get-Content -Path secrets/api-keys.json")).toBe("secrets/api-keys.json")
 
-			// Arguments with colons are skipped due to the implementation
-			// Adjust test to match actual implementation which skips arguments with colons
 			expect(controller.validateCommand("Select-String -Path secrets/api-keys.json -Pattern key")).toBe(
 				"secrets/api-keys.json",
 			)
@@ -567,6 +561,14 @@ describe("RooIgnoreController", () => {
 		/**
 		 * Tests validation of non-file-reading commands
 		 */
+		it("checks ignored relative and absolute paths that contain a colon", () => {
+			const relative = "secrets/with:colon.txt"
+			const absolute = path.resolve(TEST_CWD, relative)
+			expect(controller.validateCommand(`cat ${relative}`)).toBe(relative)
+			expect(controller.validateCommand(`cat ${absolute}`)).toBe(absolute)
+			expect(controller.validateCommand("grep match:rule src/app.ts")).toBeUndefined()
+		})
+
 		it("should allow non-file-reading commands", () => {
 			// Commands that don't access files directly
 			expect(controller.validateCommand("ls -la")).toBeUndefined()
@@ -666,9 +668,7 @@ describe("RooIgnoreController", () => {
 			// Verify instruction format
 			expect(instructions).toContain("# .rooignore")
 			expect(instructions).toContain(LOCK_TEXT_SYMBOL)
-			expect(instructions).toContain("node_modules")
-			expect(instructions).toContain(".git")
-			expect(instructions).toContain("secrets/**")
+			expect(instructions).not.toMatch(/node_modules|secrets/)
 		})
 
 		/**
@@ -694,21 +694,13 @@ describe("RooIgnoreController", () => {
 		/**
 		 * Tests proper cleanup of resources
 		 */
-		it("should dispose all registered disposables", () => {
-			// Create spy for dispose methods
-			const disposeSpy = vi.fn()
-
-			// Manually add disposables to test
-			controller["disposables"] = [{ dispose: disposeSpy }, { dispose: disposeSpy }, { dispose: disposeSpy }]
-
-			// Call dispose
+		it("disposes each watch event subscription once", () => {
+			const subscriptions = [mockWatcher.onDidCreate, mockWatcher.onDidChange, mockWatcher.onDidDelete].map(
+				(event) => event.mock.results[0].value,
+			)
 			controller.dispose()
-
-			// Verify all disposables were disposed
-			expect(disposeSpy).toHaveBeenCalledTimes(3)
-
-			// Verify disposables array was cleared
-			expect(controller["disposables"]).toEqual([])
+			controller.dispose()
+			for (const subscription of subscriptions) expect(subscription.dispose).toHaveBeenCalledOnce()
 		})
 	})
 
@@ -722,27 +714,11 @@ describe("RooIgnoreController", () => {
 			await controller.initialize()
 
 			// Verify initial state
-			expect(controller.rooIgnoreContent).toBeUndefined()
 			expect(controller.validateAccess("node_modules/package.json")).toBe(true)
 
-			// Setup for the test
-			mockReadFile.mockRejectedValue(missingIgnore) // Initially no file exists
-
-			// Create and initialize controller with no .rooignore
-			controller = new RooIgnoreController(TEST_CWD)
-			await controller.initialize()
-
-			// Initial state check
-			expect(controller.rooIgnoreContent).toBeUndefined()
-
-			// Now simulate file creation
 			mockReadFile.mockResolvedValue("node_modules")
-
-			// Force reload of .rooignore content manually
+			mockWatcher.onDidCreate.mock.calls[0][0]()
 			await controller.initialize()
-
-			// Now verify content was updated
-			expect(controller.rooIgnoreContent).toBe("node_modules")
 
 			// Verify access validation changed
 			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
@@ -766,9 +742,6 @@ describe("RooIgnoreController", () => {
 			// Instead of relying on the onChange handler, manually reload
 			// This is because the mock watcher doesn't actually trigger the reload in tests
 			await controller.initialize()
-
-			// Verify content was updated
-			expect(controller.rooIgnoreContent).toBe("node_modules\n.git")
 
 			// Verify access validation changed
 			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
@@ -803,6 +776,31 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateAccess("older/item.txt")).toBe(true)
 		})
 
+		it.each([true, false])(
+			"initialization follows a replacement read (initial read finishes first: %s)",
+			async (initialFirst) => {
+				const initial = deferred<string>()
+				const replacement = deferred<string>()
+				mockReadFile.mockReturnValueOnce(initial.promise).mockReturnValueOnce(replacement.promise)
+				const initialized = vi.fn()
+				const ready = controller.initialize().then(initialized)
+				const [changed] = mockWatcher.onDidChange.mock.calls[0]
+				await changed()
+				expect(mockReadFile).toHaveBeenCalledTimes(2)
+				if (initialFirst) initial.resolve("old/")
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(initialized).not.toHaveBeenCalled()
+				expect(controller.hasUnloadedRulesForDirectory(TEST_CWD)).toBe(true)
+				replacement.resolve("new/")
+				await ready
+				initial.resolve("old/")
+				await Promise.resolve()
+				expect(controller.hasUnloadedRulesForDirectory(TEST_CWD)).toBe(false)
+				expect(controller.validateAccess("new/file.txt")).toBe(false)
+				expect(controller.validateAccess("old/file.txt")).toBe(true)
+			},
+		)
+
 		it("should reset when .rooignore is deleted", async () => {
 			// Setup initial state with .rooignore
 			mockReadFile.mockResolvedValue("node_modules")
@@ -817,9 +815,6 @@ describe("RooIgnoreController", () => {
 			// Find and trigger the onDelete handler
 			const onDeleteHandler = mockWatcher.onDidDelete.mock.calls[0][0]
 			await onDeleteHandler()
-
-			// Verify content was reset
-			expect(controller.rooIgnoreContent).toBeUndefined()
 
 			// Verify access validation changed
 			expect(controller.validateAccess("node_modules/package.json")).toBe(true)

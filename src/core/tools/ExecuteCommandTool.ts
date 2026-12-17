@@ -72,12 +72,7 @@ export function formatDcgBlockedMessage(reason?: string, ruleId?: string): strin
 }
 
 export function resolveAgentTimeoutMs(timeoutSeconds: number | null | undefined): number {
-	const requestedAgentTimeout = typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? timeoutSeconds * 1000 : 0
-
-	// In CLI runtime, stdin harnesses expect command lifetime to be governed
-	// solely by commandExecutionTimeout (user setting), not model-provided
-	// background timeouts.
-	return process.env.ROO_CLI_RUNTIME === "1" ? 0 : requestedAgentTimeout
+	return typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? timeoutSeconds * 1000 : 0
 }
 
 async function commandWorkingDirectoryError(workingDirectory: string): Promise<string | undefined> {

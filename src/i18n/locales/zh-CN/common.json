@@ -11,8 +11,8 @@
 		"requesty_deep_link_detail": "这将替换当前启用的提供商。后续请求可能会将您的对话和工作区内容发送到：\n{{url}}\n\n仅当您主动请求了这些凭据并且信任此目标时才继续。"
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code ?????{{root}}??? .rooignore???????????????????????",
-		"rooignore_stale": "Zoo Code ???????{{root}}??? .rooignore???????????????",
+		"rooignore_unavailable": "Zoo Code 无法读取“{{root}}”中的 .rooignore。规则加载成功前，文件访问将被阻止。",
+		"rooignore_stale": "Zoo Code 无法重新加载“{{root}}”中的 .rooignore。上次成功加载的规则仍然有效。",
 		"invalid_mcp_config": "项目MCP配置格式无效",
 		"invalid_mcp_settings_format": "MCP设置JSON格式无效。请确保您的设置遵循正确的JSON格式。",
 		"invalid_mcp_settings_syntax": "MCP设置JSON格式无效。请检查您的设置文件是否有语法错误。",

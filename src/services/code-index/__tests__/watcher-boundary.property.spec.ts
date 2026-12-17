@@ -96,7 +96,7 @@ describe("watcher source-to-state properties", () => {
 		"keeps trips visible and rejects later work for %j",
 		async (history) => {
 			const { watcher, state, orchestrator, prepare } = setup()
-			await orchestrator["_startWatcher"]()
+			await orchestrator["_startWatcher"](new AbortController().signal)
 			let failures = 0
 			let open = false
 			try {
@@ -123,7 +123,7 @@ describe("watcher source-to-state properties", () => {
 					}
 				}
 				// A new subscription resets both the producer and consumer breaker state.
-				await orchestrator["_startWatcher"]()
+				await orchestrator["_startWatcher"](new AbortController().signal)
 				prepare.mockImplementation(async (path) => ({
 					path,
 					status: "local_error",
@@ -165,7 +165,7 @@ describe("watcher failure-source properties", () => {
 			const { watcher, state, orchestrator, prepare, store } = setup()
 			const capture = vi.mocked(TelemetryService.instance.captureEvent)
 			capture.mockClear()
-			await orchestrator["_startWatcher"]()
+			await orchestrator["_startWatcher"](new AbortController().signal)
 			let failures = 0
 			let open = false
 			try {

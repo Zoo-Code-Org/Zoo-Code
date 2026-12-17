@@ -3,7 +3,6 @@ import type OpenAI from "openai"
 const LIST_FILES_DESCRIPTION = `Request to list files and directories within the specified directory. If recursive is true, it will list all files and directories recursively. If recursive is false or not provided, it will only list the top-level contents. Do not use this tool to confirm the existence of files you may have created, as the user will let you know if the files were created successfully or not.
 
 Parameters:
-- path: (required) Directory relative to the task base, or an absolute path inside another open workspace root.
 - recursive: (required) Whether to list files recursively. Use true for recursive listing, false for top-level only.
 
 Example: Listing all files in the current directory (top-level only)

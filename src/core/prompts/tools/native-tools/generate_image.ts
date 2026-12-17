@@ -4,8 +4,6 @@ const GENERATE_IMAGE_DESCRIPTION = `Request to generate or edit an image using A
 
 Parameters:
 - prompt: (required) The text prompt describing what to generate or how to edit the image
-- path: (required) Destination relative to the task base, or an absolute path inside another open workspace root. The tool will automatically add the appropriate image extension if not provided.
-- image: (optional) Input image relative to the task base, or an absolute path inside another open workspace root. Supported formats: PNG, JPG, JPEG, GIF, WEBP.
 
 Example: Generating a sunset image
 { "prompt": "A beautiful sunset over mountains with vibrant orange and purple colors", "path": "images/sunset.png", "image": null }
@@ -18,7 +16,7 @@ Example: Upscaling and enhancing an image
 
 const PROMPT_PARAMETER_DESCRIPTION = `Text description of the image to generate or the edits to apply`
 
-const PATH_PARAMETER_DESCRIPTION = `Destination relative to the task base, or an absolute path inside another open workspace root`
+const PATH_PARAMETER_DESCRIPTION = `Destination relative to the task base, or an absolute path inside another open workspace root. The tool adds the appropriate extension if omitted.`
 
 const IMAGE_PARAMETER_DESCRIPTION = `Optional input image relative to the task base, or an absolute path inside another open workspace root; supports PNG, JPG, JPEG, GIF, and WEBP`
 

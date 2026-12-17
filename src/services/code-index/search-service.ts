@@ -16,6 +16,7 @@ export class CodeIndexSearchService {
 		private readonly stateManager: CodeIndexStateManager,
 		private readonly embedder: IEmbedder,
 		private readonly vectorStore: IVectorStore,
+		private readonly ownsState: () => boolean = () => true,
 	) {}
 
 	/**
@@ -59,7 +60,8 @@ export class CodeIndexSearchService {
 			return results
 		} catch (error) {
 			console.error("[CodeIndexSearchService] Error during search:", error)
-			this.stateManager.setSystemState("Error", `Search failed: ${(error as Error).message}`)
+			if (this.ownsState())
+				this.stateManager.setSystemState("Error", `Search failed: ${(error as Error).message}`)
 
 			// Capture telemetry for the error
 			TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
