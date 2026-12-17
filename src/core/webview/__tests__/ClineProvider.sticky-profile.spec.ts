@@ -397,7 +397,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			})
 
 			// Mock providerSettingsManager.activateProfile
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.anthropic,
@@ -447,7 +447,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 					totalCost: 0,
 				})
 				const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 					name: "new-profile",
 					id: "new-profile-id",
 					apiProvider: providerIdentifiers.anthropic,
@@ -469,7 +469,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		it.each([true, false])(
 			"writes the mode default only when persistModeConfig is %s",
 			async (persistModeConfig) => {
-				vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 					name: "new-profile",
 					id: "new-profile-id",
 					apiProvider: providerIdentifiers.anthropic,
@@ -529,7 +529,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			})
 
 			// Mock providerSettingsManager.activateProfile
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.openrouter,
@@ -572,7 +572,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				return Promise.resolve([])
 			})
 
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.openrouter,
@@ -903,7 +903,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			await provider.addClineToStack(mockTask as any)
 
 			// Mock providerSettingsManager.activateProfile
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.anthropic,
@@ -990,7 +990,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			})
 
 			// Mock providerSettingsManager.activateProfile
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "profile-c",
 				id: "profile-c-id",
 				apiProvider: providerIdentifiers.anthropic,
@@ -1049,7 +1049,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("Save failed"))
 
 			// Mock providerSettingsManager.activateProfile
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
 				name: "new-profile",
 				id: "new-profile-id",
 				apiProvider: providerIdentifiers.anthropic,

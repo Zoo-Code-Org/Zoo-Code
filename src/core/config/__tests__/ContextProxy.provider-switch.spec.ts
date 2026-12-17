@@ -2,7 +2,7 @@ import { z } from "zod"
 import { MimoHandler } from "../../../api/providers/mimo"
 import { NOT_PROVIDED } from "../../../api/providers/constants"
 import { flushMacrotasks } from "../../../test-utils/timers"
-import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
+import { providerIdentifiers, providerSettingsSchema, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy, ProviderSettingsConflictError, SettingsWriteError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
@@ -80,6 +80,28 @@ describe("provider snapshot isolation", () => {
 		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
 		expect(reopened.getProviderSettings()).toMatchObject(original)
 	})
+	it("keeps the local snapshot unchanged when storage writes and then rejects", async () => {
+		const { proxy, context, store, storedSecrets, original, replacement } = await setup()
+		const failure = new Error("acknowledgement lost")
+		store.mockImplementationOnce(async (key, value) => {
+			storedSecrets.set(key, value)
+			throw failure
+		})
+		await expect(proxy.setProviderSettings(replacement, "replacement")).rejects.toBe(failure)
+		expect(proxy.getProviderSettings()).toMatchObject(original)
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		await expect(proxy.updateGlobalState("modelTemperature", 0)).rejects.toBeInstanceOf(
+			ProviderSettingsConflictError,
+		)
+		const fresh = new ContextProxy(context)
+		await fresh.initialize()
+		expect(fresh.getProviderSettings()).toMatchObject(replacement)
+		expect(fresh.getGlobalState("currentApiConfigName")).toBe("replacement")
+		await proxy.initialize()
+		await proxy.updateGlobalState("modelTemperature", 0)
+		expect(proxy.getProviderSettings()).toMatchObject({ ...replacement, modelTemperature: 0 })
+	})
+
 	it("reports a failed active-record reset and keeps the prior complete durable snapshot", async () => {
 		const { proxy, context, store, original } = await setup()
 		const failure = new Error("active record reset failed")
@@ -87,8 +109,10 @@ describe("provider snapshot isolation", () => {
 		await expect(proxy.resetAllState()).rejects.toBe(failure)
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
-		expect(reopened.getProviderSettings()).toMatchObject(original)
-		expect(reopened.getGlobalState("currentApiConfigName")).toBe("original")
+		for (const reader of [proxy, reopened]) {
+			expect(reader.getProviderSettings()).toMatchObject(original)
+			expect(reader.getGlobalState("currentApiConfigName")).toBe("original")
+		}
 	})
 	it("reports every provider field as failed when an independent global write succeeds", async () => {
 		const { proxy, context, store, original, replacement } = await setup()
@@ -139,6 +163,11 @@ describe("provider snapshot isolation", () => {
 			expect(reader.getSecret("openAiApiKey")).toBeUndefined()
 			expect(reader.getProviderSettings().apiProvider).toBeUndefined()
 		}
+		for (const key of [...SECRET_STATE_KEYS, ...GLOBAL_SECRET_KEYS]) {
+			expect(context.secrets.delete).toHaveBeenCalledWith(key)
+		}
+		await expect(proxy.resetAllState()).resolves.toBeUndefined()
+		expect(proxy.getProviderSettings().apiProvider).toBeUndefined()
 	})
 
 	it("publishes no partial profile while persistence is pending", async () => {
@@ -344,6 +373,174 @@ describe("provider snapshot isolation", () => {
 			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(previousRecord)
 		},
 	)
+
+	it.each(
+		[
+			{
+				entry: "updateGlobalState",
+				write: (proxy: ContextProxy) => proxy.updateGlobalState("modelTemperature", 0.25),
+				read: (proxy: ContextProxy) => proxy.getGlobalState("modelTemperature"),
+				expected: 0.25,
+			},
+			{
+				entry: "storeSecret",
+				write: (proxy: ContextProxy) => proxy.storeSecret("openAiApiKey", "edited-key"),
+				read: (proxy: ContextProxy) => proxy.getSecret("openAiApiKey"),
+				expected: "edited-key",
+			},
+			{
+				entry: "setValue",
+				write: (proxy: ContextProxy) => proxy.setValue("modelTemperature", 0.25),
+				read: (proxy: ContextProxy) => proxy.getGlobalState("modelTemperature"),
+				expected: 0.25,
+			},
+			{
+				entry: "setValues",
+				write: (proxy: ContextProxy) => proxy.setValues({ modelTemperature: 0.25 }),
+				read: (proxy: ContextProxy) => proxy.getGlobalState("modelTemperature"),
+				expected: 0.25,
+			},
+		].flatMap((testCase) =>
+			["loaded", "invalid", "unreadable", "stale"].map((status) => ({ ...testCase, status })),
+		),
+	)("enforces the $status guard through $entry", async ({ entry, write, read, expected, status }) => {
+		const { context, storedSecrets, store, replacement } = await setup()
+		if (status === "invalid") storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "invalid")
+		if (status === "unreadable") {
+			let failed = false
+			vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+				if (key === ACTIVE_PROVIDER_SECRET_KEY && !failed) {
+					failed = true
+					throw new Error("keyring unavailable")
+				}
+				return storedSecrets.get(key)
+			})
+		}
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		if (status === "stale") {
+			const other = new ContextProxy(context)
+			await other.initialize()
+			await other.setProviderSettings(replacement, "replacement")
+		}
+		const before = storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		store.mockClear()
+		if (status === "loaded") {
+			await write(proxy)
+			expect(read(proxy)).toBe(expected)
+			expect(store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
+		} else {
+			let failure: unknown
+			try {
+				await write(proxy)
+			} catch (error) {
+				failure = error
+			}
+			if (entry === "setValues") {
+				expect(failure).toBeInstanceOf(SettingsWriteError)
+				if (failure instanceof SettingsWriteError) failure = failure.cause
+			}
+			if (status === "stale") expect(failure).toBeInstanceOf(ProviderSettingsConflictError)
+			else expect(failure).toMatchObject({ message: expect.stringContaining("could not be loaded") })
+			expect(store).not.toHaveBeenCalled()
+			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+		}
+	})
+
+	it("rejects a stale profile operation before its callback can change named storage", async () => {
+		const { proxy, context, replacement } = await setup()
+		const other = new ContextProxy(context)
+		await other.initialize()
+		await other.setProviderSettings(replacement, "replacement")
+		const mutate = vi.fn(async () => {})
+		await expect(proxy.withProviderSettingsMutation(mutate)).rejects.toBeInstanceOf(ProviderSettingsConflictError)
+		expect(mutate).not.toHaveBeenCalled()
+	})
+	it.each(["invalid", "unreadable"])(
+		"blocks automatic named saves after an %s initial load until explicit activation",
+		async (status) => {
+			const { context, storedSecrets, replacement } = await setup()
+			if (status === "invalid") storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "invalid")
+			let failed = false
+			vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+				if (status === "unreadable" && key === ACTIVE_PROVIDER_SECRET_KEY && !failed) {
+					failed = true
+					throw new Error("unavailable")
+				}
+				return storedSecrets.get(key)
+			})
+			const proxy = new ContextProxy(context)
+			await proxy.initialize()
+			const save = vi.fn(async () => {})
+			if (status === "invalid")
+				await expect(proxy.withProviderSettingsMutation(save)).rejects.toThrow("could not be loaded")
+			else
+				await expect(proxy.withProviderSettingsMutation(save)).rejects.toBeInstanceOf(
+					ProviderSettingsConflictError,
+				)
+			expect(save).not.toHaveBeenCalled()
+			if (status === "unreadable") await proxy.initialize()
+			await proxy.withProviderSettingsMutation((commit) => commit(replacement, "selected"), {
+				allowUnloaded: true,
+			})
+			await proxy.withProviderSettingsMutation(save)
+			expect(save).toHaveBeenCalledOnce()
+			expect(proxy.getProviderSettings()).toMatchObject(replacement)
+		},
+	)
+	it("reports an unawaited commit failure and releases the fence only after it settles", async () => {
+		const { proxy, store, replacement } = await setup()
+		const failure = new Error("store failed")
+		store.mockRejectedValueOnce(failure)
+		await expect(
+			proxy.withProviderSettingsMutation(async (commit) => {
+				void commit(replacement, "replacement")
+			}),
+		).rejects.toBe(failure)
+		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
+	})
+	it("preserves the callback error when its pending commit also fails", async () => {
+		const { proxy, store, replacement } = await setup()
+		const primary = new Error("callback failed")
+		store.mockRejectedValueOnce(new Error("commit failed"))
+		await expect(
+			proxy.withProviderSettingsMutation(async (commit) => {
+				void commit(replacement, "replacement")
+				throw primary
+			}),
+		).rejects.toBe(primary)
+		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
+	})
+	it("permits only one active commit in a profile mutation", async () => {
+		const { proxy, replacement } = await setup()
+		await proxy.withProviderSettingsMutation(async (commit) => {
+			await commit(replacement, "replacement")
+			expect(() => commit(replacement, "second")).toThrow("no longer available")
+		})
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("replacement")
+	})
+
+	it("releases the profile fence after a callback fails without committing", async () => {
+		const { proxy, replacement } = await setup()
+		const failure = new Error("named write failed")
+		await expect(
+			proxy.withProviderSettingsMutation(async () => {
+				throw failure
+			}),
+		).rejects.toBe(failure)
+		await expect(
+			proxy.withProviderSettingsMutation((commit) => commit(replacement, "replacement")),
+		).resolves.toBeUndefined()
+		expect(proxy.getProviderSettings()).toMatchObject(replacement)
+	})
+	it("rejects a mutation commit after its callback has returned", async () => {
+		const { proxy, replacement } = await setup()
+		let savedCommit: ((values: typeof replacement, name?: string) => Promise<void>) | undefined
+		await proxy.withProviderSettingsMutation(async (commit) => {
+			savedCommit = commit
+		})
+		expect(() => savedCommit?.(replacement, "late")).toThrow("no longer available")
+	})
 
 	it("repairs an invalid record through a complete profile replacement before accepting patches", async () => {
 		const { context, storedSecrets, replacement } = await setup()

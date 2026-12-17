@@ -58,8 +58,8 @@
    BoundKeyIsSecret -- F2: every bound key name is a secret-state key.
    RequiredKeyValidated -- F3: every provider whose key is required has a
    validator case.
-   LegacyKeyNotLost -- F4: a saved key is always in secret storage or still
-   in the legacy plaintext copy; no state loses the only copy.
+   LegacyKeyNotLost -- F4: a saved key has a bound consumer or remains
+   in the legacy plaintext copy; no state loses the only bound copy.
    SecretSetWhenStoreSucceeds -- F5 adjacent: after a readable secret and a
    store that did not fail, a legacy key is in secret storage.
    ReadFailureBlocksMigration -- F5: a failed secret read leaves the cache
@@ -77,7 +77,7 @@
    IgnoreFailedRead sets MigrationMode = "ignore-failed-read" and must fail
    ReadFailureBlocksMigration only.
 
-   Results (2026-12-08, TLC 1.7.4): base cfg passes with 312 distinct
+   Historical results (2026-12-08, TLC 1.7.4): base cfg passes with 312 distinct
    states. Every variant fails exactly its named invariant. Replay: the
    pre-fix code fails the tests listed in the PR; the fix makes them green.
    Null result: no in-scope sibling provider other than MiMo was found

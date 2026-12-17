@@ -72,6 +72,16 @@ export class ProviderSettingsConflictError extends Error {
 	}
 }
 
+/** An ordinary save must not overwrite provider data that this window could not load. */
+export class ProviderSettingsUnavailableError extends Error {
+	constructor() {
+		super(
+			"Provider settings could not be loaded. Reload this window or select a complete provider profile before saving settings.",
+		)
+		this.name = "ProviderSettingsUnavailableError"
+	}
+}
+
 /** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
 const SECRET_READBACK_TIMEOUT_MS = 5_000
 
@@ -727,38 +737,79 @@ export class ContextProxy {
 		return this.commitProviderSettings(replacement, true)
 	}
 
-	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
-	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
-		// Capture caller intent before waiting for an earlier local write.
-		const patch = pickActiveProviderValues(values)
+	/** Hold the active-record fence before a profile operation changes related storage.
+	 * The callback must use commit for active settings and await every storage write.
+	 * This fence covers only windows that share the same storage directory.
+	 */
+	public withProviderSettingsMutation<T>(
+		operation: (commit: (values: ProviderSettings, name?: string) => Promise<void>) => Promise<T>,
+		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
+	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
 			withProviderSettingsLock(this.originalContext, async () => {
-				if (!replace && !this.canPatchProviderSettings) {
-					throw new Error(
-						"Provider settings could not be loaded. Select a complete provider profile before editing individual settings.",
-					)
+				await this.assertProviderSettingsFresh()
+				const allowUnloaded =
+					!this.canPatchProviderSettings &&
+					(typeof options.allowUnloaded === "function"
+						? await options.allowUnloaded()
+						: options.allowUnloaded)
+				if (!this.canPatchProviderSettings && !allowUnloaded) {
+					throw new ProviderSettingsUnavailableError()
 				}
-				const stored = await this.originalContext.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
-				if (stored !== this.activeProviderRecord) {
-					throw new ProviderSettingsConflictError()
+				let open = true
+				let pending: Promise<void> | undefined
+				try {
+					const result = await operation((values, name) => {
+						if (!open || pending) throw new Error("The provider mutation commit is no longer available.")
+						const replacement = pickActiveProviderValues(values)
+						if (name !== undefined) replacement.currentApiConfigName = name
+						pending = this.commitProviderSettingsUnlocked(replacement, true)
+						return pending
+					})
+					open = false
+					if (pending) await pending
+					return result
+				} finally {
+					open = false
+					// Keep the fence until storage settles without hiding a callback error.
+					if (pending) await Promise.allSettled([pending])
 				}
-				const next: ActiveProviderSettings = replace
-					? {
-							...(this.activeProviderSettings.currentApiConfigName === undefined
-								? {}
-								: { currentApiConfigName: this.activeProviderSettings.currentApiConfigName }),
-							...patch,
-						}
-					: { ...this.activeProviderSettings, ...patch }
-				// A fresh revision detects reset or rotation even if values later become equal.
-				const record = JSON.stringify({ version: 1, revision: randomUUID(), values: next })
-				await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
-				this.activeProviderSettings = next
-				this.activeProviderRecord = record
-				this.canPatchProviderSettings = true
-				await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)
 			}),
 		)
+	}
+
+	private async assertProviderSettingsFresh() {
+		const stored = await this.originalContext.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		if (stored !== this.activeProviderRecord) throw new ProviderSettingsConflictError()
+	}
+
+	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
+	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
+		const patch = pickActiveProviderValues(values)
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, () => this.commitProviderSettingsUnlocked(patch, replace)),
+		)
+	}
+
+	private async commitProviderSettingsUnlocked(patch: ActiveProviderSettings, replace: boolean) {
+		if (!replace && !this.canPatchProviderSettings) {
+			throw new ProviderSettingsUnavailableError()
+		}
+		await this.assertProviderSettingsFresh()
+		const next: ActiveProviderSettings = replace
+			? {
+					...(this.activeProviderSettings.currentApiConfigName === undefined
+						? {}
+						: { currentApiConfigName: this.activeProviderSettings.currentApiConfigName }),
+					...patch,
+				}
+			: { ...this.activeProviderSettings, ...patch }
+		const record = JSON.stringify({ version: 1, revision: randomUUID(), values: next })
+		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		this.activeProviderSettings = next
+		this.activeProviderRecord = record
+		this.canPatchProviderSettings = true
+		await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)
 	}
 
 	/**

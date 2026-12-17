@@ -107,6 +107,8 @@ export async function runProviderCredentialWindows(
 					`--extensions-dir=${scenario.extensions}`,
 					"--no-sandbox",
 					"--disable-gpu",
+					// Small container shared-memory mounts can crash Chromium before a host starts.
+					...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
 					"--disable-gpu-sandbox",
 					"--password-store=basic",
 					"--disable-updates",

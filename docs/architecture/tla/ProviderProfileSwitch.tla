@@ -22,7 +22,7 @@
    key on a keyless endpoint. The initial split-write fix was not cross-window safe.
    Cost: about 40 minutes for the first model, replays, and review ratchet;
    about 15 minutes for the shared-lock, revision, and reset extension.
-   Results: base passes (56208 states). Sabotages fail: key refresh (67),
+   Historical snapshot-only result: base passes (56208 states). Sabotages fail: key refresh (67),
    split writes (302), reset deletion (9), stale patches (71), and ignoring
    revision (141). Early reset release fails (3545). Unloaded patch fails (47). Real three-host E2E
    checks stale rejection and passes.
@@ -63,7 +63,7 @@
    Replay: four real-code tests fail before the ordering change. The failure
    cases preserve prior same-named credentials and unrelated edits. Metadata
    failure is a successful import with a warning. The extended base passes.
-   All nine sabotage configurations fail, including EarlyImport and MetadataFatal.
+   Historical import ratchet: EarlyImport and MetadataFatal both fail.
    Cost: about 15 minutes for this extension, tests, and replay.
    This projection assumes a rejected saved write has no durable effect; ambiguous
    storage acknowledgement and concurrent named-list RMW remain outside its scope.
@@ -77,12 +77,13 @@
    storage can persist a reset. Replay: three real-code failure tests fail before
    the change. New sabotage checks target missing details and both reset guards.
    Cost: about ten minutes for this extension and replay. The base passes and
-   all twelve sabotage configurations fail. The 193 focused failure tests pass.
+   the then-current twelve sabotage configurations fail. Focused failure tests pass.
    Input cloning and local reset ordering are checked by production unit tests;
    this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
 CONSTANTS SaveProfilesEarly, MetadataFatal, ReportPartialImport, ResetStoreFirst, PublishReset
+CONSTANTS FenceBeforeNamedWrite, RejectUnboundProfile
 CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease, RejectUnloaded
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
@@ -100,7 +101,9 @@ VARIABLES resetStage, resetNewerWrite, resetFinishSafe
 resetVars == <<resetStage,resetNewerWrite,resetFinishSafe>>
 VARIABLES importPhase, savedKey, importOutcome, earlierRejected, metadataFailed, importDetailsShown
 importVars == <<importPhase,savedKey,importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
-vars == <<providerVars,resetVars,importVars>>
+VARIABLES mutationStale, mutationFinished, namedMutation, unboundMutation
+mutationVars == <<mutationStale, mutationFinished, namedMutation, unboundMutation>>
+vars == <<providerVars,resetVars,importVars,mutationVars>>
 SameRecord(w) == cached[w].revision = durable.revision
 ProviderInit == /\ resetCleanupBeforeStore = FALSE
         /\ patchUsed = {}
@@ -224,10 +227,28 @@ ImportProtocol == ImportPrepare \/ ActiveReject \/ ActiveAccept \/ SavedCommit \
 PartialImportExplained == (importPhase = "done" /\ importOutcome = "failed" /\ ~earlierRejected) => importDetailsShown
 ImportFailureKeepsSavedKey == earlierRejected => savedKey = "prior"
 MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
-Init == ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE /\ ImportInit
-Next == (ProviderNext /\ UNCHANGED <<resetVars,importVars>>)
-        \/ (ResetProtocol /\ UNCHANGED <<providerVars,importVars>>)
-        \/ (ImportProtocol /\ UNCHANGED <<providerVars,resetVars>>)
+(* Claude final review #2990: stale operations must fail before named writes.
+   Expected: the old save-before-CAS order fails StaleMutationHasNoWrites.
+   This projection checks stale-at-entry behavior; the existing shared-lock
+   projection bounds concurrent active commits. Named-only writers are excluded.
+   Invalid legacy reads use the existing failed-load class (covered).
+   Claude activation ratchet: refuse credentials without an explicit provider.
+   Expected: bypassing the guard fails UnboundProfileNotActivated (1 added).
+   Schema reasons and metadata wording stay outside this model (gap).
+   Real replay: stale activating save/activate/rename/delete/model tests.
+   Cost: about 10 minutes. Base passes; all fourteen sabotage configs fail.
+*)
+MutationInit == /\ mutationStale \in BOOLEAN /\ unboundMutation \in BOOLEAN /\ mutationFinished = FALSE /\ namedMutation = FALSE
+MutateProfile == /\ ~mutationFinished /\ mutationFinished' = TRUE
+                 /\ namedMutation' = (~mutationStale \/ ~FenceBeforeNamedWrite) /\ (~unboundMutation \/ ~RejectUnboundProfile)
+                 /\ UNCHANGED <<mutationStale, unboundMutation>>
+UnboundProfileNotActivated == namedMutation => ~unboundMutation
+StaleMutationHasNoWrites == (mutationFinished /\ mutationStale) => ~namedMutation
+Init == MutationInit /\ ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE /\ ImportInit
+Next == (ProviderNext /\ UNCHANGED <<resetVars,importVars,mutationVars>>)
+        \/ (ResetProtocol /\ UNCHANGED <<providerVars,importVars,mutationVars>>)
+        \/ (ImportProtocol /\ UNCHANGED <<providerVars,resetVars,mutationVars>>)
+        \/ (MutateProfile /\ UNCHANGED <<providerVars,resetVars,importVars>>)
 ResetDoesNotOverwriteLaterWrite == resetFinishSafe
 
 Spec == Init /\ [][Next]_vars

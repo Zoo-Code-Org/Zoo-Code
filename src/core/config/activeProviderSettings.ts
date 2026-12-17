@@ -2,9 +2,13 @@ import type { SecretStorage } from "vscode"
 import { z } from "zod"
 import {
 	PROVIDER_SETTINGS_KEYS,
+	SECRET_STATE_KEYS,
 	providerSettingsSchema,
 	type ProviderSettings,
 	codebaseIndexProviderSchema,
+	isProviderName,
+	isRetiredProvider,
+	retiredProviderIdentifiers,
 	type CodebaseIndexProvider,
 } from "@roo-code/types"
 
@@ -33,8 +37,31 @@ export function isActiveProviderKey(key: string): key is keyof ActiveProviderSet
 	return activeKeys.has(key)
 }
 
+const providerSecretKeys = new Set<string>(SECRET_STATE_KEYS.filter(isActiveProviderKey))
+/** A legacy profile without a provider must not donate a key to the default provider. */
+export function hasUnboundProviderCredentials(values: ProviderSettings): boolean {
+	return (
+		!values.apiProvider &&
+		Object.entries(values).some(
+			([key, value]) => providerSecretKeys.has(key) && typeof value === "string" && value.length > 0,
+		)
+	)
+}
+
 export function pickActiveProviderValues(values: object): ActiveProviderSettings {
 	return structuredClone(Object.fromEntries(Object.entries(values).filter(([key]) => isActiveProviderKey(key))))
+}
+
+/** Inspect raw names so schema drift cannot turn recovery data into an apparently new profile. */
+export async function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+	try {
+		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+		if (raw === undefined) return true
+		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
+		return profiles.success && !Object.hasOwn(profiles.data.apiConfigs, name)
+	} catch {
+		return false
+	}
 }
 
 export type ActiveProviderLoad =
@@ -73,9 +100,18 @@ export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "g
 		if (!profiles.success) return { status: "invalid" }
 		const name = profiles.data.currentApiConfigName
 		const selected = profiles.data.apiConfigs[name]
-		if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return { status: "invalid" }
+		if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return { status: "missing" }
+		// Unknown legacy providers must not donate credentials to the default provider.
+		if (
+			"apiProvider" in selected &&
+			selected.apiProvider !== undefined &&
+			(selected.apiProvider === retiredProviderIdentifiers.roo ||
+				typeof selected.apiProvider !== "string" ||
+				(!isProviderName(selected.apiProvider) && !isRetiredProvider(selected.apiProvider)))
+		)
+			return { status: "invalid" }
 		const values = valuesSchema.safeParse({ ...selected, currentApiConfigName: name })
-		return values.success
+		return values.success && !hasUnboundProviderCredentials(values.data)
 			? { status: "loaded", values: pickActiveProviderValues(values.data) }
 			: { status: "invalid" }
 	} catch {

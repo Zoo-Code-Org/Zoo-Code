@@ -12,6 +12,15 @@
    Real three-host and process-count E2E pass. Owner-only replay fails the
    real process assertion, with an independent test cleanup to prevent leaks.
    The model checks its abstraction.
+   Claude crash diagnosis: Chromium ring-buffer allocation fails before host C
+   starts in a container with 64 MB shared memory. Expected: use temporary
+   files on Linux so all three hosts can start. Runtime allocation is outside
+   this ownership model (1 gap); the real three-host E2E is the replay.
+   Source: Chromium base/base_switches.cc, kDisableDevShmUsage.
+   Failure: a renderer crash prevents the third credential probe from running.
+   Required result: all three distinct hosts complete and cleanup closes them.
+   Cost: about ten minutes for logs, review, source checks, and the replay.
+   The ownership base and sabotage run again for this change.
 *)
 CONSTANT OnlyOwner
 Children == {"a","b","c"}
