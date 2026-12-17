@@ -558,7 +558,7 @@ describe("ExtensionHost", () => {
 				)
 				expect(emitter.listenerCount("message")).toBe(messageListeners)
 				expect(emitter.listenerCount("messageUpdated")).toBe(updateListeners)
-				// A later turn can finish normally, including in stdin-stream mode.
+				// A direct host caller can start another run after handling the rejection.
 				const next = host.runTask("next prompt")
 				emitter.emit("taskCompleted", completion())
 				await expect(next).resolves.toBeUndefined()

@@ -10,7 +10,7 @@
    Failure F4: a rejected URL throws during settings link rendering.
    Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted, RenderSafe,
    InvalidRenderHasNoLink, NoPreviousHandlerUse, NoDraftBalanceQuery,
-   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled, and NoFailureRehydrate.
+   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled, NoFailureRehydrate, and StreamFailureReported.
    Expected: reproduce partial validation and hostname replacement; no new finding.
    Authored after review and initial edits. Parsing is a class oracle; this
    model does not copy WHATWG parsing or claim DNS and redirect protection.
@@ -72,11 +72,24 @@
    Translation completeness is checked by CI separately. Base: 96 inputs, pass;
    all eleven sabotage configurations fail. The 106 host/dispatcher tests pass.
    Cost: about ten minutes for the host-boundary correction and replays.
+   Ratchet round 6 (Claude): stdin EOF can await a task rejection that its catch
+   converts to a resolved promise, then exit successfully (1 added). Expected:
+   propagate fatalStreamError after the final await and before polling an old ask.
+   StreamFail, StreamEof and StreamWaitEnds explore failure before and after EOF.
+   The oracle Bad selects a failing run; successful runs take StreamSuccess.
+   Source: host run rejection; sink: runStdinStreamMode EOF result. Real readline
+   tests replay both event orders and a successful run. The stream is fatal on
+   failure; only direct host callers can start a later turn. The before-EOF
+   failure branch also preserves the original error rather than a later idle-ask
+   error; PreserveEofCause sabotages that guard. The base passes with 104 input
+   cases and 126 states. All thirteen sabotage configurations fail. Both EOF
+   failure orders and the successful-run test pass.
+   Cost: about ten minutes for this extension and the public EOF regression.
 *)
-CONSTANT RetryInvalid, HeadlessSettles, CancelOnFailure
+CONSTANT RetryInvalid, HeadlessSettles, CancelOnFailure, PropagateEofError, PreserveEofCause
 CONSTANTS SharedReject, RewriteCustom, RejectValid, RenderGuard, ConstructorReject, QueryDraftBalance, KeepInvalidLink, BindCustomCallback
-VARIABLE input
-Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry", "headlessRetry"}
+VARIABLES input, streamStage, streamFatal, streamOutcome
+Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry", "headlessRetry", "stdinEof"}
 Classes == {"absent", "official", "custom", "lookalike", "port", "invalid", "scheme", "userinfo"}
 Inputs == [caller : Callers, class : Classes]
 Bad == input.class \in {"invalid", "scheme", "userinfo"}
@@ -93,8 +106,24 @@ RenderOutcome == IF RenderCaller /\ Bad /\ SharedReject
                  ELSE "render"
 RenderSafe == RenderOutcome # "throw"
 InvalidRenderHasNoLink == (RenderCaller /\ Bad) => RenderOutcome = "empty"
-Init == input \in Inputs
-Next == UNCHANGED input
+Init == /\ input \in Inputs
+        /\ streamStage = (IF input.caller = "stdinEof" THEN "open" ELSE "unused")
+        /\ streamFatal = FALSE /\ streamOutcome = "pending"
+StreamFail == /\ input.caller = "stdinEof" /\ Bad /\ ~streamFatal
+              /\ streamStage \in {"open","waiting"} /\ streamFatal' = TRUE
+              /\ UNCHANGED <<input,streamStage,streamOutcome>>
+StreamEof == /\ input.caller = "stdinEof" /\ streamStage = "open"
+             /\ streamStage' = (IF streamFatal THEN "done" ELSE "waiting")
+             /\ streamOutcome' = (IF streamFatal THEN IF PreserveEofCause THEN "error" ELSE "otherError" ELSE "pending")
+             /\ UNCHANGED <<input,streamFatal>>
+StreamWaitEnds == /\ streamStage = "waiting" /\ streamFatal
+                  /\ streamStage' = "done"
+                  /\ streamOutcome' = (IF PropagateEofError THEN "error" ELSE "success")
+                  /\ UNCHANGED <<input,streamFatal>>
+StreamSuccess == /\ input.caller = "stdinEof" /\ ~Bad
+                 /\ streamStage \in {"open","waiting"} /\ streamStage' = "done"
+                 /\ streamOutcome' = "success" /\ UNCHANGED <<input,streamFatal>>
+Next == StreamFail \/ StreamEof \/ StreamWaitEnds \/ StreamSuccess
 InvalidRejected == Bad => Destination = "reject"
 CustomOriginPreserved == (Custom /\ input.caller # "balanceEdit") => Destination = input.class
 ValidAccepted == (~Bad /\ input.caller # "balanceEdit") => Destination # "reject"
@@ -106,5 +135,6 @@ CallbackOriginBound == (input.caller = "oauthCallback" /\ Custom) => CallbackDes
 InvalidRetryRequiresUser == (input.caller = "retry" /\ Bad) => ~RetryInvalid
 NoFailureRehydrate == input.caller = "headlessRetry" => ~CancelOnFailure
 HeadlessErrorSettled == input.caller = "headlessRetry" => HeadlessSettles
-Spec == Init /\ [][Next]_input
+StreamFailureReported == (streamFatal /\ streamStage = "done") => streamOutcome = "error"
+Spec == Init /\ [][Next]_<<input,streamStage,streamFatal,streamOutcome>>
 ====
