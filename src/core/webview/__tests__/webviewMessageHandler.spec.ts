@@ -78,6 +78,7 @@ vi.mock("@roo-code/telemetry", () => ({
 }))
 
 import type { ModelRecord } from "@roo-code/types"
+import type { ProviderSettingsEntry } from "@roo-code/types"
 import * as vsCodeLmProvider from "../../../api/providers/vscode-lm"
 import * as copilotProvider from "../../../api/providers/github-copilot"
 
@@ -131,6 +132,7 @@ const mockClineProvider = {
 	postStateToWebview: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
+	updateZooTaskCredentials: vi.fn(),
 	getTaskWithId: vi.fn(),
 	createTaskWithHistoryItem: vi.fn(),
 	renameTaskWithId: vi.fn(),
@@ -2513,6 +2515,80 @@ describe("webviewMessageHandler - downloadErrorDiagnostics", () => {
 describe("zooCodeSignOut", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+	})
+
+	it("clears the runtime task credentials before a failed profile lookup", async () => {
+		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
+		const runtime = vi.mocked(mockClineProvider.updateZooTaskCredentials)
+		const order: string[] = []
+		vi.mocked(disconnectZooCode).mockImplementationOnce(async () => {
+			order.push("disconnect")
+		})
+		runtime.mockImplementationOnce(() => {
+			order.push("runtime")
+		})
+		Object.defineProperty(mockClineProvider, "providerSettingsManager", {
+			configurable: true,
+			writable: true,
+			value: {
+				listConfig: vi.fn().mockImplementation(async () => {
+					order.push("profiles")
+					throw new Error("profile lookup failed")
+				}),
+			},
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		expect(order).toEqual(["disconnect", "runtime", "profiles"])
+		expect(runtime).toHaveBeenCalledWith({ zooSessionToken: undefined })
+	})
+
+	it("clears the runtime task credentials while profile discovery is pending", async () => {
+		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
+		vi.mocked(disconnectZooCode).mockResolvedValueOnce(undefined)
+		const runtime = vi.mocked(mockClineProvider.updateZooTaskCredentials)
+		let releaseProfiles: (profiles: ProviderSettingsEntry[]) => void = () => {}
+		let listConfigStarted: () => void = () => {}
+		const started = new Promise<void>((resolve) => {
+			listConfigStarted = resolve
+		})
+		const pending = new Promise<ProviderSettingsEntry[]>((resolve) => {
+			releaseProfiles = resolve
+		})
+		const order: string[] = []
+		runtime.mockImplementationOnce(() => {
+			order.push("runtime")
+		})
+		Object.defineProperty(mockClineProvider, "contextProxy", {
+			configurable: true,
+			writable: true,
+			value: {
+				...mockClineProvider.contextProxy,
+				getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.zooGateway }),
+				getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
+			},
+		})
+		Object.defineProperty(mockClineProvider, "providerSettingsManager", {
+			configurable: true,
+			writable: true,
+			value: {
+				listConfig: vi.fn().mockImplementation(() => {
+					order.push("profiles")
+					listConfigStarted()
+					return pending
+				}),
+			},
+		})
+
+		const run = webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		await started
+		releaseProfiles([])
+		await run
+
+		expect(order).toEqual(["runtime", "profiles"])
+		expect(runtime).toHaveBeenCalledWith({ zooSessionToken: undefined })
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
 	it("disconnects Zoo Code and clears tokens from all Zoo Gateway profiles", async () => {

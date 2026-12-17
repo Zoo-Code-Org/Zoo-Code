@@ -8663,7 +8663,216 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
 		})
 
+		const registerZooTask = (apiConfiguration: ProviderSettings) => {
+			const task = {
+				taskId: "zoo-session-task",
+				taskApiConfigName: "Deleted Zoo",
+				apiConfiguration,
+				updateApiConfiguration: vi.fn<(next: ProviderSettings) => void>(),
+				setTaskApiConfigName: vi.fn<(name: string | undefined) => void>(),
+				emit: vi.fn(),
+			}
+			task.updateApiConfiguration.mockImplementation((next) => {
+				task.apiConfiguration = next
+			})
+			// Task double supplies only the fields the credential patch reads.
+			provider["taskRegistry"].push(task as unknown as Task)
+			return task
+		}
+
+		// Partial state double: handleZooCodeCallback reads only apiConfiguration.
+		const zooCallbackState = (apiConfiguration: ProviderSettings = {}) =>
+			({ apiConfiguration }) as unknown as Awaited<ReturnType<ClineProvider["getState"]>>
+
+		describe("updateZooTaskCredentials", () => {
+			it.each([
+				{
+					label: "sign-in credentials",
+					credentials: {
+						zooSessionToken: "new-token",
+						zooGatewayBaseUrl: "https://new.example/api/gateway/v1",
+					},
+					expectedToken: "new-token",
+					expectedBaseUrl: "https://new.example/api/gateway/v1",
+				},
+				{
+					label: "sign-out credentials without a gateway URL",
+					credentials: { zooSessionToken: undefined },
+					expectedToken: undefined,
+					expectedBaseUrl: "https://old.example/api/gateway/v1",
+				},
+			])(
+				"property: patches only credentials for $label and keeps the task model and profile",
+				({ credentials, expectedToken, expectedBaseUrl }) => {
+					const task = registerZooTask({
+						apiProvider: providerIdentifiers.zooGateway,
+						zooGatewayModelId: "anthropic/claude-sonnet-4",
+						zooSessionToken: "old-token",
+						zooGatewayBaseUrl: "https://old.example/api/gateway/v1",
+						rateLimitSeconds: 3,
+					})
+
+					provider.updateZooTaskCredentials(credentials)
+
+					expect(task.apiConfiguration.apiProvider).toBe(providerIdentifiers.zooGateway)
+					expect(task.apiConfiguration.zooGatewayModelId).toBe("anthropic/claude-sonnet-4")
+					expect(task.apiConfiguration.rateLimitSeconds).toBe(3)
+					expect(task.apiConfiguration.zooSessionToken).toBe(expectedToken)
+					expect(task.apiConfiguration.zooGatewayBaseUrl).toBe(expectedBaseUrl)
+					expect(task.taskApiConfigName).toBe("Deleted Zoo")
+					expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+				},
+			)
+
+			it("ignores a task that uses another provider", () => {
+				const configuration: ProviderSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "provider-key",
+					openRouterModelId: "openai/gpt-4",
+				}
+				const task = registerZooTask(configuration)
+
+				provider.updateZooTaskCredentials({
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://new.example/api/gateway/v1",
+				})
+
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(task.apiConfiguration).toBe(configuration)
+				expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+			})
+		})
+
 		describe("handleZooCodeCallback", () => {
+			it("refreshes the current Zoo task before profile discovery fails", async () => {
+				const order: string[] = []
+				const task = registerZooTask({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+					zooSessionToken: "old-token",
+					zooGatewayBaseUrl: "https://old.example/api/gateway/v1",
+				})
+				task.updateApiConfiguration.mockImplementation((next) => {
+					order.push("task")
+					task.apiConfiguration = next
+				})
+				vi.spyOn(provider, "getState").mockResolvedValue(zooCallbackState())
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({ currentApiConfigName: "Deleted Zoo" })
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockImplementation(async () => {
+					order.push("profiles")
+					throw new Error("profile lookup failed")
+				})
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+				await provider.handleZooCodeCallback("new-token")
+
+				expect(order).toEqual(["task", "profiles"])
+				expect(task.apiConfiguration).toEqual({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
+				})
+				expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+			})
+
+			it("updates a Zoo task whose saved profile was deleted", async () => {
+				const task = registerZooTask({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+					zooSessionToken: "old-token",
+				})
+				vi.spyOn(provider, "getState").mockResolvedValue(
+					zooCallbackState({ zooGatewayModelId: "anthropic/claude-sonnet-4" }),
+				)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({ currentApiConfigName: "Deleted Zoo" })
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+				await provider.handleZooCodeCallback("new-token")
+
+				expect(upsertSpy).toHaveBeenCalled()
+				expect(task.apiConfiguration.zooSessionToken).toBe("new-token")
+				expect(task.apiConfiguration.zooGatewayBaseUrl).toBe("https://www.zoocode.dev/api/gateway/v1")
+				expect(task.apiConfiguration.zooGatewayModelId).toBe("anthropic/claude-sonnet-4")
+				expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+			})
+
+			it("updates the runtime task while profile I/O is pending", async () => {
+				const order: string[] = []
+				const task = registerZooTask({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+					zooSessionToken: "old-token",
+				})
+				task.updateApiConfiguration.mockImplementation((next) => {
+					order.push("task")
+					task.apiConfiguration = next
+				})
+				let releaseProfiles: (profiles: ProviderSettingsEntry[]) => void = () => {}
+				let listConfigStarted: () => void = () => {}
+				const started = new Promise<void>((resolve) => {
+					listConfigStarted = resolve
+				})
+				const pending = new Promise<ProviderSettingsEntry[]>((resolve) => {
+					releaseProfiles = resolve
+				})
+				vi.spyOn(provider, "getState").mockResolvedValue(zooCallbackState())
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.anthropic,
+				})
+				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({ currentApiConfigName: "Deleted Zoo" })
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockImplementation(() => {
+					order.push("profiles")
+					listConfigStarted()
+					return pending
+				})
+				vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+				const run = provider.handleZooCodeCallback("new-token")
+				await started
+				releaseProfiles([])
+				await run
+
+				expect(order).toEqual(["task", "profiles"])
+				expect(task.apiConfiguration.zooSessionToken).toBe("new-token")
+			})
+
+			it("leaves another provider task unchanged during sign-in", async () => {
+				const configuration: ProviderSettings = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterApiKey: "provider-key",
+					openRouterModelId: "openai/gpt-4",
+				}
+				const task = registerZooTask(configuration)
+				vi.spyOn(provider, "getState").mockResolvedValue(zooCallbackState())
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.openrouter,
+				})
+				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({ currentApiConfigName: "Deleted Zoo" })
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([])
+				vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+				await provider.handleZooCodeCallback("new-token")
+
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(task.apiConfiguration).toBe(configuration)
+				expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+			})
+
 			it("creates a Zoo Gateway profile when none exists", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },

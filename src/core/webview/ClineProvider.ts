@@ -2664,6 +2664,23 @@ export class ClineProvider
 
 	// Zoo Code Auth
 
+	private static zooCredentialPatch(
+		credentials: Pick<ProviderSettings, "zooSessionToken" | "zooGatewayBaseUrl">,
+	): Pick<ProviderSettings, "zooSessionToken" | "zooGatewayBaseUrl"> {
+		const { zooSessionToken, zooGatewayBaseUrl } = credentials
+		if (zooGatewayBaseUrl === undefined) {
+			return { zooSessionToken }
+		}
+		return { zooSessionToken, zooGatewayBaseUrl }
+	}
+
+	/** Refresh the current Zoo task handler from an auth event before any profile I/O. */
+	updateZooTaskCredentials(credentials: Pick<ProviderSettings, "zooSessionToken" | "zooGatewayBaseUrl">): void {
+		const task = this.getCurrentTask()
+		if (task?.apiConfiguration?.apiProvider !== providerIdentifiers.zooGateway) return
+		task.updateApiConfiguration({ ...task.apiConfiguration, ...ClineProvider.zooCredentialPatch(credentials) })
+	}
+
 	async handleZooCodeCallback(token: string) {
 		// Auth mutation (token storage, subscription check, success toast) was already
 		// performed by handleAuthCallback() in handleUri.ts before this method was called.
@@ -2675,16 +2692,19 @@ export class ClineProvider
 		// Otherwise activate: false — do NOT switch providers mid-conversation. The user
 		// must explicitly select Zoo Gateway in settings if they want to use it.
 		try {
-			const { apiConfiguration } = await this.getState()
-			const currentSettings = this.contextProxy.getProviderSettings()
-			const currentApiConfigName = this.contextProxy.getValues().currentApiConfigName
-
 			// Derive the gateway base URL from ZOO_CODE_BASE_URL so that non-prod environments
 			// (staging, local dev) route completions to the correct backend instead of always
 			// hard-coding production. An already-set value in the profile is NOT preserved here —
 			// it must always align with the auth server the user just authenticated against.
 			const { getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
 			const derivedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+
+			// Refresh the current Zoo task before any saved-profile I/O begins.
+			this.updateZooTaskCredentials({ zooSessionToken: token, zooGatewayBaseUrl: derivedGatewayBaseUrl })
+
+			const { apiConfiguration } = await this.getState()
+			const currentSettings = this.contextProxy.getProviderSettings()
+			const currentApiConfigName = this.contextProxy.getValues().currentApiConfigName
 
 			// Check if Zoo Gateway is the currently active profile by apiProvider identity,
 			// not by profile name (profile names are user-renameable).

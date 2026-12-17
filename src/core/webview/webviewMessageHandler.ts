@@ -3197,6 +3197,9 @@ export const webviewMessageHandler = async (
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
 
+				// Clear the current Zoo task runtime credentials before profile discovery.
+				provider.updateZooTaskCredentials({ zooSessionToken: undefined })
+
 				// Clear zooSessionToken from ALL provider profiles with apiProvider === "zoo-gateway".
 				// Profiles are user-renameable, so we cannot rely on a hardcoded name like "Zoo Gateway".
 				// We must scan all profiles and clear tokens from any that use the zoo-gateway provider.
