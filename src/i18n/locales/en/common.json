@@ -44,8 +44,6 @@
 		"delete_api_config": "Failed to delete api configuration",
 		"list_api_config": "Failed to get list api configuration",
 		"update_server_timeout": "Failed to update server timeout",
-		"hmr_not_running": "Local development server is not running, HMR will not work. Please run 'npm run dev' before launching the extension to enable HMR.",
-		"hmr_probe_timeout": "The local development server did not respond within 5 seconds. Using the built extension UI without HMR.",
 		"retrieve_current_mode": "Error: failed to retrieve current mode from state.",
 		"custom_storage_path_unusable": "Custom storage path \"{{path}}\" is unusable, will use default path",
 		"cannot_access_path": "Cannot access path {{path}}: {{error}}",
@@ -128,7 +126,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "No terminal content selected",
-		"auto_import_failed": "Failed to auto-import ZooCode settings: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "No Roo Code task history was found to import from {{domain}}.",
 			"alreadyImported_one": "All {{count}} Roo Code task history has already been imported into Zoo Code.",
@@ -140,7 +137,6 @@
 		"custom_storage_path_set": "Custom storage path set: {{path}}",
 		"default_storage_path": "Reverted to using default storage path",
 		"settings_imported": "Settings imported successfully.",
-		"auto_import_success": "ZooCode settings automatically imported from {{filename}}",
 		"image_copied_to_clipboard": "Image data URI copied to clipboard",
 		"image_saved": "Image saved to {{path}}",
 		"mode_exported": "Mode '{{mode}}' exported successfully",
