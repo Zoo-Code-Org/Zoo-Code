@@ -40,7 +40,10 @@ export const mistralModels = {
 	},
 	"mistral-medium-latest": {
 		maxTokens: 8192,
-		contextWindow: 131_000,
+		// Medium 3.5 (v26.04) extends the context window to 256K tokens. It is
+		// deprecated since 2026-10-31; Mistral points new integrations to
+		// Mistral Large 4 (mistral-large-latest).
+		contextWindow: 256_000,
 		supportsImages: true,
 		supportsPromptCache: false,
 		inputPrice: 0.4,
@@ -49,7 +52,8 @@ export const mistralModels = {
 	},
 	"codestral-latest": {
 		maxTokens: 8192,
-		contextWindow: 256_000,
+		// Codestral 25.08 deprecated on 2026-11-30 and retires on 2026-12-31.
+		contextWindow: 128_000,
 		supportsImages: false,
 		supportsPromptCache: false,
 		inputPrice: 0.3,
@@ -58,39 +62,53 @@ export const mistralModels = {
 	},
 	"mistral-large-latest": {
 		maxTokens: 8192,
-		contextWindow: 131_000,
-		supportsImages: false,
+		// The alias resolves to Mistral Large 4 (v26.10, GA since 2026-10-05).
+		contextWindow: 1_000_000,
+		supportsImages: true,
 		supportsPromptCache: false,
-		inputPrice: 2.0,
-		outputPrice: 6.0,
-		cacheReadsPrice: 0.2,
+		inputPrice: 0.7,
+		outputPrice: 2.1,
+		cacheReadsPrice: 0.07,
+	},
+	"ministral-14b-latest": {
+		maxTokens: 8192,
+		// Ministral 3 (14B, v25.12).
+		contextWindow: 256_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 0.2,
+		outputPrice: 0.2,
+		cacheReadsPrice: 0.02,
 	},
 	"ministral-8b-latest": {
 		maxTokens: 8192,
-		contextWindow: 131_000,
-		supportsImages: false,
+		// The alias resolves to Ministral 3 (8B, v25.12).
+		contextWindow: 256_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		inputPrice: 0.15,
+		outputPrice: 0.15,
+		cacheReadsPrice: 0.015,
+	},
+	"ministral-3b-latest": {
+		maxTokens: 8192,
+		// The alias resolves to Ministral 3 (3B, v25.12).
+		contextWindow: 256_000,
+		supportsImages: true,
 		supportsPromptCache: false,
 		inputPrice: 0.1,
 		outputPrice: 0.1,
 		cacheReadsPrice: 0.01,
 	},
-	"ministral-3b-latest": {
-		maxTokens: 8192,
-		contextWindow: 131_000,
-		supportsImages: false,
-		supportsPromptCache: false,
-		inputPrice: 0.04,
-		outputPrice: 0.04,
-		cacheReadsPrice: 0.004,
-	},
 	"mistral-small-latest": {
 		maxTokens: 8192,
-		contextWindow: 32_000,
-		supportsImages: false,
+		// The alias resolves to Mistral Small 4 (v26.03).
+		contextWindow: 256_000,
+		supportsImages: true,
 		supportsPromptCache: false,
-		inputPrice: 0.2,
+		inputPrice: 0.15,
 		outputPrice: 0.6,
-		cacheReadsPrice: 0.02,
+		cacheReadsPrice: 0.015,
 	},
 	"pixtral-large-latest": {
 		maxTokens: 8192,
