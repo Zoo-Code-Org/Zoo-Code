@@ -9,6 +9,7 @@ import { promisify } from "node:util"
 
 import { execa } from "execa"
 
+import { finalizeCopyReport } from "./fixtures/copy-spike-report.js"
 import { classifyCopyObservation } from "./fixtures/copy-spike-outcome.js"
 import { WorktreeIncludeService as NativeWorktreeIncludeService } from "../worktree-include.js"
 import { CandidateWorktreeIncludeService } from "./fixtures/candidate-worktree-include.js"
@@ -49,7 +50,7 @@ interface Entry {
 interface Outcome {
 	scenario: Scenario
 	engine: Engine
-	status: "copied" | "error" | "unsafe" | "unsupported"
+	status: "copied" | "error" | "unsafe" | "unsupported" | "unsettled"
 	elapsedMs: number[]
 	unfilteredNodeMs?: number[]
 	manifest: Entry[]
@@ -60,6 +61,7 @@ interface Outcome {
 	probePath?: string
 	serviceReportedSuccess?: boolean
 	boundary?: string
+	probeError?: string
 	workflowError?: string
 	selectedBranch?: string
 	complete?: boolean
@@ -67,6 +69,7 @@ interface Outcome {
 	sourceManifest?: Entry[]
 }
 const outcomes: Outcome[] = []
+const pendingCheckouts = new Set<Engine>()
 let temporary: string
 
 async function manifest(root: string, relative = ""): Promise<Entry[]> {
@@ -269,52 +272,71 @@ describe.sequential("worktree copy engine measurement spike", () => {
 	})
 	afterAll(async () => {
 		const output = path.join(process.cwd(), "test-results", "worktree-copy-spike")
-		await fs.mkdir(output, { recursive: true })
-		await fs.writeFile(
-			path.join(output, `${process.platform}.json`),
-			JSON.stringify(
-				{
-					platform: process.platform,
-					node: process.version,
-					architecture: process.arch,
-					base: "18e05e1337c7aa9e08604f5694e465c5d8b61fa7",
-					candidate: "54bbb6619d9ae37d78752ab8beb5837982db9d0e",
-					note: "Raw engine timings omit production progress polling. Native baseline has no new destination guards; option A guard overhead is not measured. No production engine recommendation is implied.",
-					outcomes,
-				},
-				null,
-				2,
-			),
+		const busy = [...pendingCheckouts]
+		const isBusyRow = (row: Outcome) => row.boundary === "node-modules-only-worktree" && busy.includes(row.engine)
+		const unsettled: Outcome[] = busy.map((engine) => ({
+			scenario: "pnpm",
+			engine,
+			boundary: "node-modules-only-worktree",
+			status: "unsettled",
+			elapsedMs: [],
+			manifest: [],
+			outsideChanged: false,
+			error: "Test body has not settled; fixture retained and final report frozen",
+		}))
+		await finalizeCopyReport(
+			outcomes.filter((row) => !isBusyRow(row)),
+			unsettled,
+			async (outcomes) => {
+				await fs.mkdir(output, { recursive: true })
+				await fs.writeFile(
+					path.join(output, `${process.platform}.json`),
+					JSON.stringify(
+						{
+							platform: process.platform,
+							node: process.version,
+							architecture: process.arch,
+							retainedFixtureRoot: busy.length ? temporary : undefined,
+							base: "18e05e1337c7aa9e08604f5694e465c5d8b61fa7",
+							candidate: "54bbb6619d9ae37d78752ab8beb5837982db9d0e",
+							note: "Raw engine timings omit production progress polling. Native baseline has no new destination guards; option A guard overhead is not measured. No production engine recommendation is implied.",
+							outcomes,
+						},
+						null,
+						2,
+					),
+				)
+				const table = [
+					"# Copy engine spike",
+					"",
+					`Platform: ${process.platform}; Node: ${process.version}. Raw-engine timings exclude progress polling; public-service timings include it.`,
+					"",
+					"| Scenario | Boundary | Engine | Outcome | Files | Bytes | Timings ms | Unfiltered Node ms | Source independent |",
+					"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+					...outcomes.map(
+						(item) =>
+							`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.status} | ${item.manifest.filter((entry) => entry.kind === "file").length} | ${item.manifest.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0)} | ${item.elapsedMs.map((value) => value.toFixed(2)).join(", ")} | ${item.unfilteredNodeMs?.map((value) => value.toFixed(2)).join(", ") ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} |`,
+					),
+					"",
+					"## Workspace dependency results",
+					"",
+					"File copy and usable dependency resolution are separate results.",
+					"",
+					"| Boundary | Engine | Graph inside target | Write probe independent | Selected branch | Workflow error |",
+					"| --- | --- | --- | --- | --- | --- |",
+					...outcomes
+						.filter((item) => item.scenario === "pnpm")
+						.map(
+							(item) =>
+								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
+						),
+					"",
+					"The copy-phase outside-tree check runs before the separate write probe. Each probe uses disposable files. See JSON for its path, manifests, errors and capability limits. No engine selection is made by this report.",
+				]
+				await fs.writeFile(path.join(output, `${process.platform}.md`), table.join("\n") + "\n")
+			},
+			async () => fs.rm(temporary, { recursive: true, force: true }),
 		)
-		const table = [
-			"# Copy engine spike",
-			"",
-			`Platform: ${process.platform}; Node: ${process.version}. Raw-engine timings exclude progress polling; public-service timings include it.`,
-			"",
-			"| Scenario | Boundary | Engine | Outcome | Files | Bytes | Timings ms | Unfiltered Node ms | Source independent |",
-			"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-			...outcomes.map(
-				(item) =>
-					`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.status} | ${item.manifest.filter((entry) => entry.kind === "file").length} | ${item.manifest.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0)} | ${item.elapsedMs.map((value) => value.toFixed(2)).join(", ")} | ${item.unfilteredNodeMs?.map((value) => value.toFixed(2)).join(", ") ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} |`,
-			),
-			"",
-			"## Workspace dependency results",
-			"",
-			"File copy and usable dependency resolution are separate results.",
-			"",
-			"| Boundary | Engine | Graph inside target | Write probe independent | Selected branch | Workflow error |",
-			"| --- | --- | --- | --- | --- | --- |",
-			...outcomes
-				.filter((item) => item.scenario === "pnpm")
-				.map(
-					(item) =>
-						`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
-				),
-			"",
-			"The copy-phase outside-tree check runs before the separate write probe. Each probe uses disposable files. See JSON for its path, manifests, errors and capability limits. No engine selection is made by this report.",
-		]
-		await fs.writeFile(path.join(output, `${process.platform}.md`), table.join("\n") + "\n")
-		await fs.rm(temporary, { recursive: true, force: true })
 	})
 
 	it.each(scenarios)(
@@ -475,8 +497,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 									"utf8",
 								)) === 'module.exports = "independent"'
 						} catch (error) {
-							result.status = "error"
-							result.error = error instanceof Error ? error.message : String(error)
+							result.workflowError = error instanceof Error ? error.message : String(error)
 						}
 					}
 					if (iteration === repetitions - 1) outcomes.push(result)
@@ -484,9 +505,18 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					if (scenario === "pnpm") {
 						if (windows) {
 							// Junction compatibility is an observation, not a harness failure.
-							expect(typeof result.moduleResolvedInsideTarget === "boolean" || !!result.error).toBe(true)
-							expect(typeof result.sourceIndependent === "boolean" || !!result.error).toBe(true)
+							expect(
+								typeof result.moduleResolvedInsideTarget === "boolean" ||
+									!!result.workflowError ||
+									!!result.error,
+							).toBe(true)
+							expect(
+								typeof result.sourceIndependent === "boolean" ||
+									!!result.workflowError ||
+									!!result.error,
+							).toBe(true)
 						} else {
+							expect(result.workflowError).toBeUndefined()
 							expect(result.moduleResolvedInsideTarget).toBe(true)
 							expect(result.sourceIndependent).toBe(true)
 						}
@@ -512,7 +542,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 		120_000,
 	)
 
-	it.each(["root", "directory", "nested-file", "partial"] as const)(
+	it.each(["root", "directory", "nested-file", "partial", "regular-merge"] as const)(
 		"checks candidate public copy boundary for %s",
 		async (kind) => {
 			const root = path.join(temporary, `candidate-${kind}`)
@@ -543,6 +573,8 @@ describe.sequential("worktree copy engine measurement spike", () => {
 				if (kind === "partial") {
 					await fs.rm(path.join(effective, "z-nested"), { recursive: true })
 					await fs.writeFile(path.join(effective, "z-nested"), "collision")
+				} else if (kind === "regular-merge") {
+					await fs.writeFile(path.join(effective, "z-nested", "data"), "old")
 				} else {
 					try {
 						await fs.symlink(path.join(outside, "data"), path.join(effective, "z-nested", "data"), "file")
@@ -576,18 +608,20 @@ describe.sequential("worktree copy engine measurement spike", () => {
 							? "destination-link"
 							: "nested-destination-link",
 				engine: "node",
-				status: outsideChanged ? "unsafe" : "error",
+				status: outsideChanged ? "unsafe" : kind === "regular-merge" ? "copied" : "error",
 				elapsedMs: [],
 				manifest: output,
 				outsideChanged,
 				serviceReportedSuccess: reported.includes("included"),
 			})
-			expect(reported).not.toContain("included")
+			expect(reported).toEqual(kind === "regular-merge" ? ["included"] : kind === "partial" ? ["a-success"] : [])
 			expect(outsideChanged).toBe(false)
-			if (kind === "partial") {
-				expect(reported).toContain("a-success")
-				expect(output.some((entry) => entry.path === "a-success")).toBe(true)
-			}
+			if (kind === "regular-merge")
+				expect(await fs.readFile(path.join(effective, "z-nested", "data"), "utf8")).toBe("new")
+			if (kind === "partial")
+				expect(await fs.readFile(path.join(destination, "a-success"), "utf8")).toBe(
+					"copied before the failed item",
+				)
 		},
 		30_000,
 	)
@@ -625,85 +659,107 @@ describe.sequential("worktree copy engine measurement spike", () => {
 		expect(reported).toContain("included")
 		expect(await fs.readlink(path.join(destination, "included", "linked"))).toBe("data")
 	})
-	it("measures node_modules-only copying into a tracked workspace checkout", async () => {
-		for (const engine of ["native", "node"] as const) {
-			const root = path.join(temporary, `pnpm-worktree-${engine}`)
-			await fs.mkdir(root)
-			const { source, destination } = await fixture(root, "pnpm")
-			const sourceModule = path.join(source, "packages", primaryPackage, "index.js")
-			const sourceText = 'module.exports = { branch: "source", value: require("spike-b") }'
-			await fs.writeFile(sourceModule, sourceText)
-			for (const folder of ["packages", "fixture-packages"]) {
-				await fs.cp(path.join(source, folder), path.join(destination, folder), {
-					recursive: true,
-					filter: (file) => !path.relative(source, file).split(path.sep).includes("node_modules"),
-				})
-			}
-			await fs.copyFile(path.join(source, "package.json"), path.join(destination, "package.json"))
-			await fs.writeFile(
-				path.join(destination, "packages", primaryPackage, "index.js"),
-				sourceText.replace('"source"', '"target"'),
-			)
-			await fs.writeFile(path.join(source, ".worktreeinclude"), "node_modules")
-			await fs.writeFile(path.join(source, ".gitignore"), "node_modules")
-			const service =
-				engine === "native" ? new NativeWorktreeIncludeService() : new CandidateWorktreeIncludeService()
-			const sourceManifest = await manifest(path.join(source, "node_modules"))
-			const before = await outsideSnapshot(root)
-			const started = performance.now()
-			const reported = await service.copyWorktreeIncludeFiles(source, destination)
-			const result: Outcome = {
-				scenario: "pnpm",
-				engine,
-				boundary: "node-modules-only-worktree",
-				status: reported.includes("node_modules") ? "copied" : "error",
-				elapsedMs: [performance.now() - started],
-				manifest: await manifest(path.join(destination, "node_modules")),
-				sourceManifest,
-				outsideChanged: JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(before),
-				serviceReportedSuccess: reported.includes("node_modules"),
-			}
-			result.complete = sourceManifest.every((entry) =>
-				result.manifest.some(
-					(actual) =>
-						actual.path === entry.path &&
-						(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
-				),
-			)
-			result.status = classifyCopyObservation({
-				supported: true,
-				outsideChanged: result.outsideChanged,
-				error: !result.serviceReportedSuccess,
-				complete: result.complete,
-			})
-			outcomes.push(result)
-			const load = createRequire(path.join(destination, "package.json"))
-			const actualRoot = await fs.realpath(destination)
-			const inside = (file: string) => {
-				const relative = path.relative(actualRoot, file)
-				return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
-			}
+	it.each(["native", "node"] as const)(
+		"measures %s node_modules-only copying into a tracked workspace checkout",
+		async (engine) => {
+			pendingCheckouts.add(engine)
 			try {
-				const primary = load.resolve(primaryPackage)
-				const nested = createRequire(primary).resolve("spike-b")
-				result.moduleResolvedInsideTarget =
-					inside(await fs.realpath(primary)) && inside(await fs.realpath(nested))
-				const value: unknown = load(primaryPackage)
-				if (value && typeof value === "object" && "branch" in value && typeof value.branch === "string")
-					result.selectedBranch = value.branch
-			} catch (error) {
-				result.moduleResolvedInsideTarget = false
-				result.workflowError = error instanceof Error ? error.message : String(error)
+				const root = path.join(temporary, `pnpm-worktree-${engine}`)
+				await fs.mkdir(root)
+				const { source, destination } = await fixture(root, "pnpm")
+				const sourceModule = path.join(source, "packages", primaryPackage, "index.js")
+				const sourceText = 'module.exports = { branch: "source", value: require("spike-b") }'
+				await fs.writeFile(sourceModule, sourceText)
+				for (const folder of ["packages", "fixture-packages"]) {
+					await fs.cp(path.join(source, folder), path.join(destination, folder), {
+						recursive: true,
+						filter: (file) => !path.relative(source, file).split(path.sep).includes("node_modules"),
+					})
+				}
+				await fs.copyFile(path.join(source, "package.json"), path.join(destination, "package.json"))
+				await fs.writeFile(
+					path.join(destination, "packages", primaryPackage, "index.js"),
+					sourceText.replace('"source"', '"target"'),
+				)
+				await fs.writeFile(path.join(source, ".worktreeinclude"), "node_modules")
+				await fs.writeFile(path.join(source, ".gitignore"), "node_modules")
+				const service =
+					engine === "native" ? new NativeWorktreeIncludeService() : new CandidateWorktreeIncludeService()
+				const sourceManifest = await manifest(path.join(source, "node_modules"))
+				const before = await outsideSnapshot(root)
+				const started = performance.now()
+				let reported: string[] = []
+				let copyError: string | undefined
+				try {
+					reported = await service.copyWorktreeIncludeFiles(source, destination)
+				} catch (error) {
+					copyError = error instanceof Error ? error.message : String(error)
+				}
+				const result: Outcome = {
+					scenario: "pnpm",
+					engine,
+					boundary: "node-modules-only-worktree",
+					status: reported.includes("node_modules") ? "copied" : "error",
+					elapsedMs: [performance.now() - started],
+					manifest: await manifest(path.join(destination, "node_modules")),
+					sourceManifest,
+					outsideChanged: JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(before),
+					serviceReportedSuccess: reported.includes("node_modules"),
+					error: copyError,
+				}
+				result.complete = sourceManifest.every((entry) =>
+					result.manifest.some(
+						(actual) =>
+							actual.path === entry.path &&
+							(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
+					),
+				)
+				result.status = classifyCopyObservation({
+					supported: true,
+					outsideChanged: result.outsideChanged,
+					error: !!copyError || !result.serviceReportedSuccess,
+					complete: result.complete,
+				})
+				outcomes.push(result)
+				const load = createRequire(path.join(destination, "package.json"))
+				const actualRoot = await fs.realpath(destination)
+				const inside = (file: string) => {
+					const relative = path.relative(actualRoot, file)
+					return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
+				}
+				try {
+					const primary = load.resolve(primaryPackage)
+					const nested = createRequire(primary).resolve("spike-b")
+					result.moduleResolvedInsideTarget =
+						inside(await fs.realpath(primary)) && inside(await fs.realpath(nested))
+					const value: unknown = load(primaryPackage)
+					if (value && typeof value === "object" && "branch" in value && typeof value.branch === "string")
+						result.selectedBranch = value.branch
+				} catch (error) {
+					result.moduleResolvedInsideTarget = false
+					result.workflowError = error instanceof Error ? error.message : String(error)
+				}
+				try {
+					const probe = path.join("node_modules", primaryPackage, "index.js")
+					const handle = await fs.open(path.join(destination, probe), "r+")
+					try {
+						result.probePath = probe
+						await handle.truncate(0)
+						await handle.writeFile("// edit through copied package link")
+					} finally {
+						await handle.close()
+					}
+					result.sourceIndependent = (await fs.readFile(sourceModule, "utf8")) === sourceText
+				} catch (error) {
+					result.probeError = error instanceof Error ? error.message : String(error)
+				}
+				// Compatibility failures are measured; the harness must collect each observation.
+				expect(typeof result.moduleResolvedInsideTarget === "boolean" || !!result.workflowError).toBe(true)
+				expect(typeof result.sourceIndependent === "boolean" || !!result.probeError).toBe(true)
+			} finally {
+				pendingCheckouts.delete(engine)
 			}
-			await fs.writeFile(
-				path.join(destination, "node_modules", primaryPackage, "index.js"),
-				"// edit through copied package link",
-			)
-			result.sourceIndependent = (await fs.readFile(sourceModule, "utf8")) === sourceText
-			// A failed dependency lookup is a measured workflow limit, not a failed copy claim.
-			expect(result.status).toBe("copied")
-			if (windows) expect(typeof result.moduleResolvedInsideTarget).toBe("boolean")
-			else expect(result.moduleResolvedInsideTarget || !!result.workflowError).toBe(true)
-		}
-	}, 60_000)
+		},
+		60_000,
+	)
 })

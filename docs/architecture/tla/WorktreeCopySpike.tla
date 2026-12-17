@@ -19,6 +19,10 @@
    and compatibility assertions. The OS and test runner remain oracles.
    Canonical paths and recorded Boolean outcomes address the real harness.
    Expect no model change; Windows behavior still needs runner evidence. *)
+(* CodeRabbit4970155460/71/81/94/507: added=2, gap=3. Report cleanup
+   and snapshot safety are added in WorktreeCopyReport. Workflow error
+   identity, fixture reach and independent checkout/probes stay gaps.
+   The real report replays and regular-merge case check those boundaries. *)
 CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported, IgnoreIncomplete
 VARIABLE observation
 Init == observation \in Outcomes
