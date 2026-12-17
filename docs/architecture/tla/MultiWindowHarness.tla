@@ -42,7 +42,7 @@
    The model checks its abstraction.
    Claude crash diagnosis: Chromium ring-buffer allocation fails before host C
    starts in a container with 64 MB shared memory. Expected: use temporary
-   files on Linux so all three hosts can start. Runtime allocation is outside
+   files on Linux so all four hosts can start. Runtime allocation is outside
    this ownership model (1 gap); the real three-host E2E is the replay.
    Source: Chromium base/base_switches.cc, kDisableDevShmUsage.
    Failure: a renderer crash prevents the third credential probe from running.

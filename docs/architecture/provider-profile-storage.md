@@ -58,3 +58,5 @@ Stack-wide validation and review are in progress. Do not release these drafts.
 If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
 Reset publishes a new empty record. Unreachable encrypted records can remain in SecretStorage.
 This reset contract guarantees unconfigured live and restarted readers. It does not promise physical erasure of unknown orphan records.
+
+Startup can overlap a pending revision reservation. A mismatched or cached secret record loads no active provider. Writes then require a window reload, including explicit selections. This is a deliberate availability limit: a shared read lock cannot force the VS Code secret cache to refresh. The revision guard must not accept a torn read or silently repair it.
