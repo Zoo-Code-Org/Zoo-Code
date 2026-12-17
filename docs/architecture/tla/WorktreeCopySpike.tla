@@ -12,6 +12,9 @@
    for graph probes, OS placement/privileges, tests, timing, CI and PR shape. *)
 (* The sentinel-only metric gap was fixed with whole-tree hash snapshots.
    It was not a new defect found by this model. No runtime proof is claimed. *)
+(* Codex follow-up at 708fcc4: completeness gap covered by IncompleteIsNotPass.
+   Collision placement is a model gap: the filesystem remains an oracle.
+   Expect the existing model to stay unchanged; real fixtures test both gaps. *)
 CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported, IgnoreIncomplete
 VARIABLE observation
 Init == observation \in Outcomes
