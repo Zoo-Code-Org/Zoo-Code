@@ -2,7 +2,7 @@ import { z } from "zod"
 import { flushMacrotasks } from "../../../test-utils/timers"
 import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
-import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
+import { ContextProxy, ProviderSettingsConflictError, SettingsWriteError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
@@ -76,6 +76,43 @@ describe("provider snapshot isolation", () => {
 		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
 		expect(reopened.getProviderSettings()).toMatchObject(original)
 	})
+	it("reports a failed active-record reset and keeps the prior complete durable snapshot", async () => {
+		const { proxy, context, store, original } = await setup()
+		const failure = new Error("active record reset failed")
+		store.mockRejectedValueOnce(failure)
+		await expect(proxy.resetAllState()).rejects.toBe(failure)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject(original)
+		expect(reopened.getGlobalState("currentApiConfigName")).toBe("original")
+	})
+	it("reports every provider field as failed when an independent global write succeeds", async () => {
+		const { proxy, context, store, original, replacement } = await setup()
+		const failure = new Error("active record write failed")
+		store.mockRejectedValueOnce(failure)
+		let result: unknown
+		try {
+			await proxy.setValues({
+				openAiBaseUrl: replacement.openAiBaseUrl,
+				openAiApiKey: replacement.openAiApiKey,
+				currentApiConfigName: "replacement",
+				language: "fr",
+			})
+		} catch (error) {
+			result = error
+		}
+		expect(result).toBeInstanceOf(SettingsWriteError)
+		expect(result).toMatchObject({
+			failed: ["openAiBaseUrl", "openAiApiKey", "currentApiConfigName"],
+			committed: ["language"],
+			cause: failure,
+		})
+		expect(proxy.getProviderSettings()).toMatchObject(original)
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		expect(proxy.getGlobalState("language")).toBe("fr")
+		expect(context.globalState.update).toHaveBeenCalledWith("language", "fr")
+	})
+
 	it("publishes no partial profile while persistence is pending", async () => {
 		const { proxy, context, store, storedSecrets, original, replacement } = await setup()
 		const blocked = gate()
@@ -318,6 +355,7 @@ describe("provider snapshot isolation", () => {
 		expect(read).toEqual({ "X-Test": "original" })
 		if (read) read["X-Test"] = "mutated"
 		expect(proxy.getProviderSettings().openAiHeaders).toEqual({ "X-Test": "original" })
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
 	})
 	it("holds the shared lock until a failed reset's canonical store settles", async () => {
 		const { proxy: first, context, storedSecrets, store, replacement } = await setup()

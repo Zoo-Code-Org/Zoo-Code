@@ -52,6 +52,8 @@
    from missing storage is allowed; it is not an overwrite (one false alarm).
    Field-only patches abstract the unrelated field value; they cannot change
    the durable endpoint/key/record identity when their base record is stale.
+   CodeRabbit coverage review adds reset rejection and mixed SettingsWriteError
+   metadata tests. Caller error reporting is outside this record model (2 gaps).
    Input cloning and local reset ordering are checked by production unit tests;
    this model abstracts the local mutex rather than repeating its implementation.
 *)
