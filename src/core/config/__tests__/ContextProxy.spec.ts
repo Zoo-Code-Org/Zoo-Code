@@ -213,7 +213,8 @@ describe("ContextProxy", () => {
 
 	describe("getSecret", () => {
 		it("should return value from cache when it exists", async () => {
-			// Manually set a value in the cache
+			// Store a key with its explicit provider.
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.anthropic })
 			await proxy.storeSecret("apiKey", "cached-secret")
 
 			// Should return the cached value
@@ -252,6 +253,7 @@ describe("ContextProxy", () => {
 			const storeSecretSpy = vi.spyOn(proxy, "storeSecret")
 
 			// Test with a known secret key
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
 			await proxy.setValue("openAiApiKey", "test-api-key")
 
 			// Should have called storeSecret
@@ -827,7 +829,10 @@ describe("ContextProxy", () => {
 				expect(proxy.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
 				expect(proxy.getProviderSettings().openAiApiKey).toBe(replacementKey)
 				expect(proxy.getValue("openRouterImageApiKey")).toBe("global-image-key")
-				expect(mockSecrets.store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
+				const reopened = new ContextProxy(mockContext)
+				await reopened.initialize()
+				expect(reopened.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
+				expect(reopened.getProviderSettings().openAiApiKey).toBe(replacementKey)
 			},
 		)
 
@@ -873,6 +878,7 @@ describe("ContextProxy", () => {
 		it("should clear all in-memory caches", async () => {
 			// Setup initial state in caches
 			await proxy.setValues({
+				apiProvider: providerIdentifiers.openai,
 				apiModelId: "gpt-4", // global state
 				openAiApiKey: "test-api-key", // secret
 			})
@@ -917,6 +923,7 @@ describe("ContextProxy", () => {
 
 		it("should delete all secrets", async () => {
 			// Setup initial secrets
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
 			await proxy.storeSecret("apiKey", "test-api-key")
 			await proxy.storeSecret("openAiApiKey", "test-openai-key")
 

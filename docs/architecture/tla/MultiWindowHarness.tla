@@ -9,8 +9,16 @@
    process closes for child counts one, two, and three before cleanup returns.
    Authored after the first helper edit. Cost: about five minutes with replay.
    Results: base passes (25 states); owner-only sabotage fails (20 states).
-   Real three-host and process-count E2E pass. Owner-only replay fails the
+   Real three-host E2E and Node process-count tests pass. Owner-only replay fails the
    real process assertion, with an independent test cleanup to prevent leaks.
+   Review ratchet: process cleanup now runs as a Node test, without VS Code.
+   The three-host test retains the storage boundary. The coordinator consumes
+   every completed result after its wait, so a late file cannot be omitted.
+   Expected: the ownership states remain the same. File publication is a gap
+   in this model; the real three-host test checks all final results.
+   Regular E2E runs now own fresh client user-data storage. Expected: files
+   and encrypted client records start together, without residue from a prior
+   run. Client storage initialization is a gap here; real-host tests replay it.
    The model checks its abstraction.
    Claude crash diagnosis: Chromium ring-buffer allocation fails before host C
    starts in a container with 64 MB shared memory. Expected: use temporary

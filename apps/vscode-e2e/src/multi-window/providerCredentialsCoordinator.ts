@@ -9,7 +9,7 @@ import {
 	removeScenarioWorkspace,
 	preserveScenarioWorkspace,
 } from "../restart/scenarioWorkspace"
-import { readPhaseResult, type PhaseResult } from "../restart/phaseProtocol"
+import { readPhaseResult } from "../restart/phaseProtocol"
 
 /** Launch installed extensions: VS Code rejects concurrent extensionTestsPath launches. */
 export async function runProviderCredentialWindows(
@@ -35,19 +35,22 @@ export async function runProviderCredentialWindows(
 	let failed = false
 	let failure: unknown
 	const cleanupErrors: unknown[] = []
-	const seen = new Map<string, PhaseResult>()
 	const exists = async (file: string) =>
 		fs.access(file).then(
 			() => true,
 			() => false,
 		)
+	async function readResult(role: string) {
+		const result = await readPhaseResult(path.join(scenario.results, role), "verify")
+		if (result.status === "failed") throw new Error(`Window ${role}: ${result.error?.message}`)
+		return result
+	}
+
 	async function waitForFile(file: string) {
 		while (Date.now() < deadline) {
 			for (const role of roles) {
 				if (await exists(path.join(scenario.results, role, "02-verify.json"))) {
-					const result = await readPhaseResult(path.join(scenario.results, role), "verify")
-					seen.set(role, result)
-					if (result.status === "failed") throw new Error(`Window ${role}: ${result.error?.message}`)
+					await readResult(role)
 				}
 			}
 			if (await exists(file)) return
@@ -136,7 +139,9 @@ export async function runProviderCredentialWindows(
 		await waitForFile(path.join(scenario.results, "a", "02-verify.json"))
 		launch("c")
 		await waitForFile(path.join(scenario.results, "c", "02-verify.json"))
-		const results = roles.map((role) => seen.get(role)?.values)
+		// Read the completed files again: the last role can finish after the wait loop scans it.
+		const finalResults = await Promise.all(roles.map(readResult))
+		const results = finalResults.map((result) => result.values)
 		assert.equal(
 			new Set(results.map((result) => result?.hostPid)).size,
 			3,

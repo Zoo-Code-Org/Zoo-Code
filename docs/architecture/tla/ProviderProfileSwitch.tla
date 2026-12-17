@@ -5,7 +5,13 @@
    than another window's record; each one must remain a complete pair.
    SecretStorage replacement is assumed to expose one complete string.
    Each window takes its local mutex, then the shared storage file lock.
+   ProviderRevision refines fresh-record access with delayed SecretStorage
+   visibility and one reserved file epoch. Its reset and provider stores share
+   the same durable record and lock; it closes the old reset-coupling gap.
    Independent saved-profile list edits can lose updates; this is not modeled.
+   Zoo auth maintenance saves only its targeted credential patch before an
+   active-record attempt. It is outside StaleMutationHasNoWrites; a conflict
+   preserves that saved update and reports a partial result.
    ProviderProfileSwitchMC checks the independent safety projections. The full
    product Init/Next remains here for future properties that span tuples.
    Loaded and ReadStatus share hydration expressions. The reset completion
@@ -63,6 +69,11 @@
    Expected: defer the saved-profile commit until active writes succeed. Metadata
    errors after that commit must be warnings rather than failed imports (1 added).
    ImportProtocol is an orthogonal ordering projection, not a whole-import transaction.
+   Review ratchet: import now holds the active-writer fence across a fresh
+   named-map merge and final import. The map contents remain a model gap.
+   The internal read now keeps unbound recovery fields; external export
+   filtering is unchanged. Unit replay uses the real manager, not an export
+   double. The multi-entry recovery map remains a gap in this projection.
    Unrelated global or active writes can remain if the final saved write fails.
    Replay: four real-code tests fail before the ordering change. The failure
    cases preserve prior same-named credentials and unrelated edits. Metadata
@@ -254,6 +265,12 @@ MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
    (2 gaps). A unit test checks the last-profile refusal without a write.
    Schema reasons and metadata wording stay outside this model (gap).
    Real replay: stale activating save/activate/rename/delete/model tests.
+   CodeRabbit ratchet: full replacements share the unbound-input guard
+   (covered). Canonical hydration rejects the same unbound input (covered).
+   Legacy selection now reads its old Memento name to choose one saved pair.
+   The split legacy pointer is a migration gap; direct loader tests replay it.
+   Expected: invalid replacements do not write, and selected legacy pairs stay
+   intact. API and legacy fallback never join fields from different profiles.
    Cost: about 10 minutes. Base passes; all fifteen sabotage configs fail.
 *)
 MutationInit == /\ mutationStale \in BOOLEAN /\ unboundMutation \in BOOLEAN /\ invalidMutation \in BOOLEAN /\ mutationFinished = FALSE /\ namedMutation = FALSE

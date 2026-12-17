@@ -18,7 +18,7 @@ vi.mock("../../../api/providers/utils/timeout-config", () => ({ getApiRequestTim
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
 const recordSchema = z.object({ values: providerSettingsSchema })
 
-async function setup() {
+async function setup(seedActive = true) {
 	const context = makeExtensionContext()
 	const storedSecrets = new Map<string, string>()
 	const store = vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
@@ -36,12 +36,13 @@ async function setup() {
 		openAiApiKey: "old-key",
 	}
 	const replacement = { ...original, openAiBaseUrl: "https://new.example/v1", openAiApiKey: "new-key" }
-	await proxy.setValues({
-		...original,
-		currentApiConfigName: "original",
-		openRouterImageApiKey: "global-key",
-		codeIndexOpenAiKey: "index-key",
-	})
+	if (seedActive)
+		await proxy.setValues({
+			...original,
+			currentApiConfigName: "original",
+			openRouterImageApiKey: "global-key",
+			codeIndexOpenAiKey: "index-key",
+		})
 	return { proxy, context, storedSecrets, store, original, replacement }
 }
 
@@ -76,6 +77,19 @@ describe("provider snapshot isolation", () => {
 			expect(proxy.getSecret("codeIndexOpenAiKey")).toBe("index-key")
 		},
 	)
+	it.each(["replacement", "mutation"])("rejects unbound credentials through %s", async (route) => {
+		const { proxy, original, store } = await setup()
+		store.mockClear()
+		const unbound = { apiKey: "unbound-donor" }
+		await expect(
+			route === "replacement"
+				? proxy.setProviderSettings(unbound, "unbound-profile")
+				: proxy.withProviderSettingsMutation(async (commit) => commit(unbound, "unbound-profile")),
+		).rejects.toThrow(/without a provider/)
+		expect(store).not.toHaveBeenCalled()
+		expect(proxy.getProviderSettings()).toMatchObject(original)
+	})
+
 	it("keeps the old complete profile if a snapshot store fails", async () => {
 		const { proxy, context, store, original, replacement } = await setup()
 		store.mockRejectedValueOnce(new Error("store unavailable"))
@@ -84,7 +98,8 @@ describe("provider snapshot isolation", () => {
 		await reopened.initialize()
 		expect(proxy.getProviderSettings()).toMatchObject(original)
 		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
-		expect(reopened.getProviderSettings()).toMatchObject(original)
+		expect(reopened.getProviderSettings().apiProvider).toBeUndefined()
+		await expect(reopened.updateGlobalState("modelTemperature", 0)).rejects.toThrow("could not be loaded")
 	})
 	it("keeps the local snapshot unchanged when storage writes and then rejects", async () => {
 		const { proxy, context, store, storedSecrets, original, replacement } = await setup()
@@ -115,10 +130,10 @@ describe("provider snapshot isolation", () => {
 		await expect(proxy.resetAllState()).rejects.toBe(failure)
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
-		for (const reader of [proxy, reopened]) {
-			expect(reader.getProviderSettings()).toMatchObject(original)
-			expect(reader.getGlobalState("currentApiConfigName")).toBe("original")
-		}
+		expect(proxy.getProviderSettings()).toMatchObject(original)
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		expect(reopened.getProviderSettings().apiProvider).toBeUndefined()
+		await expect(reopened.updateGlobalState("modelTemperature", 0)).rejects.toThrow("could not be loaded")
 	})
 	it("reports every provider field as failed when an independent global write succeeds", async () => {
 		const { proxy, context, store, original, replacement } = await setup()
@@ -192,7 +207,7 @@ describe("provider snapshot isolation", () => {
 			expect(proxy.getProviderSettings()).toMatchObject(original)
 			const other = new ContextProxy(context)
 			await other.initialize()
-			expect(other.getProviderSettings()).toMatchObject(original)
+			expect(other.getProviderSettings().apiProvider).toBeUndefined()
 		} finally {
 			blocked.release()
 		}
@@ -336,7 +351,7 @@ describe("provider snapshot isolation", () => {
 		},
 	)
 	it("rejects the second legacy window's patch after the first creates the canonical record", async () => {
-		const { context, storedSecrets, original } = await setup()
+		const { context, storedSecrets, original } = await setup(false)
 		storedSecrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
 		storedSecrets.set(
 			LEGACY_PROVIDER_PROFILES_SECRET_KEY,
@@ -480,10 +495,7 @@ describe("provider snapshot isolation", () => {
 			const save = vi.fn(async () => {})
 			if (status === "invalid")
 				await expect(proxy.withProviderSettingsMutation(save)).rejects.toThrow("could not be loaded")
-			else
-				await expect(proxy.withProviderSettingsMutation(save)).rejects.toBeInstanceOf(
-					ProviderSettingsConflictError,
-				)
+			else await expect(proxy.withProviderSettingsMutation(save)).rejects.toBeInstanceOf(ProviderSettingsConflictError)
 			expect(save).not.toHaveBeenCalled()
 			if (status === "unreadable") await proxy.initialize()
 			await proxy.withProviderSettingsMutation((commit) => commit(replacement, "selected"), {
@@ -503,6 +515,7 @@ describe("provider snapshot isolation", () => {
 				void commit(replacement, "replacement")
 			}),
 		).rejects.toBe(failure)
+		await proxy.initialize()
 		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
 	})
 	it("preserves the callback error when its pending commit also fails", async () => {
@@ -515,6 +528,7 @@ describe("provider snapshot isolation", () => {
 				throw primary
 			}),
 		).rejects.toBe(primary)
+		await proxy.initialize()
 		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
 	})
 	it("permits only one active commit in a profile mutation", async () => {
@@ -618,7 +632,7 @@ describe("provider snapshot isolation", () => {
 			[undefined, "different-key", "legacy-key"].map((mimoApiKey) => ({ authority, mimoApiKey })),
 		),
 	)("clears plaintext only with the same key in a complete profile: %j", async ({ authority, mimoApiKey }) => {
-		const { context, storedSecrets } = await setup()
+		const { context, storedSecrets } = await setup(false)
 		const globals = new Map<string, unknown>([["mimoApiKey", "legacy-key"]])
 		vi.mocked(context.globalState.get).mockImplementation((key) => globals.get(key))
 		vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
@@ -717,9 +731,13 @@ describe("provider snapshot isolation", () => {
 		const reset = proxy.resetAllState().then(() => {
 			resetDone = true
 		})
-		await flushMacrotasks()
-		expect(resetDone).toBe(false)
-		backup.release()
+		try {
+			await flushMacrotasks()
+			expect(resetDone).toBe(false)
+		} finally {
+			backup.release()
+			await Promise.allSettled([initialize, reset])
+		}
 		await Promise.all([initialize, reset])
 		expect(globals.get("mimoApiKey")).toBeUndefined()
 		expect(storedSecrets.get("mimoApiKey")).toBeUndefined()

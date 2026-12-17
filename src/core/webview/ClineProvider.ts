@@ -135,8 +135,18 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
-import { ContextProxy, ProviderSettingsConflictError, ProviderSettingsUnavailableError } from "../config/ContextProxy"
-import { hasUnboundProviderCredentials, isNewProviderProfileName } from "../config/activeProviderSettings"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	ProviderSettingsUnavailableError,
+	ProviderProfileWriteError,
+} from "../config/ContextProxy"
+import {
+	hasUnboundProviderCredentials,
+	pickActiveProviderValues,
+	isNewProviderProfileName,
+	assertProviderProfileBound,
+} from "../config/activeProviderSettings"
 import { parseProviderProfileConfig } from "../config/providerProfileValidation"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
@@ -253,6 +263,8 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 		listeners.delete(task)
 	}
 }
+
+type ZooSessionCredentials = Pick<ProviderSettings, "zooSessionToken" | "zooGatewayBaseUrl">
 
 export class ClineProvider
 	extends EventEmitter<TaskProviderEvents>
@@ -1563,6 +1575,8 @@ export class ClineProvider
 			await this.evictCurrentTask()
 		}
 
+		let restoredProfile: { name: string; settings: ProviderSettings } | undefined
+
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
 			// Validate that the mode still exists
@@ -1605,10 +1619,11 @@ export class ClineProvider
 							const hasActualSettings = !!fullProfile.apiProvider
 
 							if (hasActualSettings) {
-								await this.activateProviderProfile(
-									{ name: profile.name },
-									{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
-								)
+								assertProviderProfileBound(fullProfile)
+								restoredProfile = {
+									name: profile.name,
+									settings: pickActiveProviderValues(parseProviderProfileConfig(fullProfile)),
+								}
 							} else {
 								// The task will continue with the current/default configuration.
 							}
@@ -1638,14 +1653,12 @@ export class ClineProvider
 			if (profile?.name) {
 				try {
 					if (profile.apiProvider) {
-						await this.activateProviderProfile(
-							{ name: profile.name },
-							{
-								persistModeConfig: false,
-								persistTaskHistory: false,
-								expectedCurrentTaskId: historyItem.id,
-							},
-						)
+						const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
+						assertProviderProfileBound(fullProfile)
+						restoredProfile = {
+							name: profile.name,
+							settings: pickActiveProviderValues(parseProviderProfileConfig(fullProfile)),
+						}
 					}
 				} catch (error) {
 					// Log the error but continue with task restoration.
@@ -1667,8 +1680,14 @@ export class ClineProvider
 			)
 		}
 
-		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
-			await this.getState()
+		const {
+			apiConfiguration: activeApiConfiguration,
+			enableCheckpoints,
+			checkpointTimeout,
+			experiments,
+			diffFuzzyThreshold,
+		} = await this.getState()
+		const apiConfiguration = restoredProfile?.settings ?? activeApiConfiguration
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1676,7 +1695,7 @@ export class ClineProvider
 			checkpointTimeout,
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			toolRepetitionSoftLimit: apiConfiguration.toolRepetitionSoftLimit,
-			historyItem,
+			historyItem: restoredProfile ? { ...historyItem, apiConfigName: restoredProfile.name } : historyItem,
 			experiments,
 			rootTask: historyItem.rootTask,
 			parentTask: historyItem.parentTask,
@@ -2221,7 +2240,9 @@ export class ClineProvider
 			)
 
 			vscode.window.showErrorMessage(
-				error instanceof ProviderSettingsConflictError || error instanceof ProviderSettingsUnavailableError
+				error instanceof ProviderSettingsConflictError ||
+					error instanceof ProviderSettingsUnavailableError ||
+					error instanceof ProviderProfileWriteError
 					? error.message
 					: t("common:errors.create_api_config"),
 			)
@@ -2329,18 +2350,22 @@ export class ClineProvider
 		const { mode } = await this.getState()
 		const save = async (commit?: (values: ProviderSettings, name?: string) => Promise<void>) => {
 			if (signal.aborted) return undefined
-			this.assertProfileProviderBound(providerSettings)
+			assertProviderProfileBound(providerSettings)
 			// Validate before marking partial writes; the public manager and store also check their boundaries.
 			parseProviderProfileConfig(providerSettings)
 			onWriteStarted?.()
-			const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
-			// After the first write, finish storage updates even if the queue times out.
-			if (commit) {
-				await commit(providerSettings, name)
-				await this.setModeConfig(mode, id)
+			try {
+				const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+				// After the first write, finish storage updates even if the queue times out.
+				if (commit) {
+					await this.setModeConfig(mode, id)
+				}
+				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+				if (commit) await commit(providerSettings, name)
+				return id
+			} catch (error) {
+				throw new ProviderProfileWriteError(error)
 			}
-			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-			return id
 		}
 		const id = activate
 			? await this.contextProxy.withProviderSettingsMutation(save, {
@@ -2426,21 +2451,15 @@ export class ClineProvider
 		)
 	}
 
-	private assertProfileProviderBound(settings: ProviderSettings): void {
-		if (hasUnboundProviderCredentials(settings)) {
-			throw new Error(
-				"This profile has credentials without a provider. Create a profile with an explicit provider before activating it.",
-			)
-		}
-	}
-
 	async renameProviderProfile(oldName: string, newName: string, settings: ProviderSettings): Promise<void> {
 		if (oldName === newName) return
 		await this.enqueueProviderProfileMutation(
 			(signal) =>
-				this.activateProviderProfileUnlocked({ name: newName }, undefined, signal, async () => {
+				this.activateProviderProfileUnlocked({ name: newName }, undefined, signal, async (markWriteStarted) => {
 					const { id } = await this.providerSettingsManager.getProfile({ name: oldName })
-					this.assertProfileProviderBound(settings)
+					assertProviderProfileBound(settings)
+					parseProviderProfileConfig(settings)
+					markWriteStarted()
 					await this.providerSettingsManager.saveConfig(newName, { ...settings, id })
 					await this.providerSettingsManager.deleteConfig(oldName)
 				}),
@@ -2451,20 +2470,23 @@ export class ClineProvider
 	async deleteAndActivateProviderProfile(oldName: string): Promise<void> {
 		await this.enqueueProviderProfileMutation(
 			async (signal) => {
-				let newName: string | undefined
-				for (const entry of await this.providerSettingsManager.listConfig()) {
-					if (entry.name === oldName) continue
-					const profile = await this.providerSettingsManager.getProfile({ name: entry.name })
-					if (!hasUnboundProviderCredentials(profile)) {
-						newName = entry.name
-						break
-					}
-				}
+				const { apiConfigs } = await this.providerSettingsManager.getStoredProfiles()
+				const newName = Object.entries(apiConfigs).find(
+					([name, profile]) => name !== oldName && !hasUnboundProviderCredentials(profile),
+				)?.[0]
 				if (!newName) throw new Error("You cannot delete the last profile")
-				await this.activateProviderProfileUnlocked({ name: newName }, undefined, signal, async () => {
-					this.assertProfileProviderBound(await this.providerSettingsManager.getProfile({ name: newName }))
-					await this.providerSettingsManager.deleteConfig(oldName)
-				})
+				await this.activateProviderProfileUnlocked(
+					{ name: newName },
+					undefined,
+					signal,
+					async (markWriteStarted) => {
+						const fallback = await this.providerSettingsManager.getProfile({ name: newName })
+						assertProviderProfileBound(fallback)
+						parseProviderProfileConfig(fallback)
+						markWriteStarted()
+						await this.providerSettingsManager.deleteConfig(oldName)
+					},
+				)
 			},
 			{ runToCompletion: true },
 		)
@@ -2479,29 +2501,40 @@ export class ClineProvider
 			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
-		prepare?: () => Promise<void>,
+		prepare?: (markWriteStarted: () => void) => Promise<void>,
 	): Promise<void> {
 		const { mode } = await this.getState()
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+		// Cancellable reads must not hold either storage write lock.
+		const candidate = prepare ? undefined : await this.providerSettingsManager.getProfile(args)
+		if (signal?.aborted || skipCurrentTaskRebuild) return
 		const profile = await this.contextProxy.withProviderSettingsMutation(
 			async (commit) => {
 				if (signal?.aborted) return undefined
-				await prepare?.()
-				const { name, id, ...settings } = await this.providerSettingsManager.getProfile(args)
-				this.assertProfileProviderBound(settings)
-				if (!prepare && signal?.aborted) return undefined
-				if (!skipCurrentTaskRebuild) await commit(settings, name)
-				await this.providerSettingsManager.activateProfile(args)
-				if (id && persistModeConfig) await this.setModeConfig(mode, id)
-				if (!skipCurrentTaskRebuild) {
+				let writeStarted = false
+				try {
+					await prepare?.(() => {
+						writeStarted = true
+					})
+					const { name, id, ...settings } = candidate ?? (await this.providerSettingsManager.getProfile(args))
+					assertProviderProfileBound(settings)
+					parseProviderProfileConfig(settings)
+					if (!prepare && signal?.aborted) return undefined
+					writeStarted = true
+					await this.providerSettingsManager.activateProfile(args)
+					if (id && persistModeConfig) await this.setModeConfig(mode, id)
 					await this.contextProxy.setValue(
 						"listApiConfigMeta",
 						await this.providerSettingsManager.listConfig(),
 					)
+					await commit(settings, name)
+					return { name, settings }
+				} catch (error) {
+					if (writeStarted) throw new ProviderProfileWriteError(error)
+					throw error
 				}
-				return { name, settings }
 			},
 			{ allowUnloaded: true },
 		)
@@ -2607,6 +2640,52 @@ export class ClineProvider
 		await this.upsertProviderProfile(currentApiConfigName, newConfiguration)
 	}
 
+	private getZooSessionPatch(credentials: ZooSessionCredentials): ZooSessionCredentials {
+		return {
+			zooSessionToken: credentials.zooSessionToken,
+			...(credentials.zooGatewayBaseUrl === undefined
+				? {}
+				: { zooGatewayBaseUrl: credentials.zooGatewayBaseUrl }),
+		}
+	}
+
+	/** Refresh the current Zoo handler from an auth event before any profile I/O. */
+	updateZooTaskCredentials(credentials: ZooSessionCredentials): void {
+		const task = this.getCurrentTask()
+		if (task?.apiConfiguration.apiProvider !== providerIdentifiers.zooGateway) return
+		task.updateApiConfiguration({ ...task.apiConfiguration, ...this.getZooSessionPatch(credentials) })
+	}
+
+	/** Update Zoo credentials without replacing task settings or profile selection. */
+	async updateProviderProfileCredentials(name: string, credentials: ZooSessionCredentials): Promise<void> {
+		const patch = this.getZooSessionPatch(credentials)
+		await this.enqueueProviderProfileMutation(
+			async () => {
+				const profile = await this.providerSettingsManager.getProfile({ name })
+				if (profile.apiProvider !== providerIdentifiers.zooGateway)
+					throw new Error("The saved profile no longer uses Zoo Gateway.")
+				const settings = { ...profile, ...patch }
+				parseProviderProfileConfig(settings)
+				// Auth maintenance must clear saved tokens even when the active snapshot is stale.
+				await this.providerSettingsManager.saveConfig(name, settings)
+				if (
+					this.contextProxy.getValues().currentApiConfigName === name &&
+					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway
+				) {
+					await this.contextProxy.withProviderSettingsMutation(async (commit) => {
+						const active = this.contextProxy.getProviderSettings()
+						if (
+							this.contextProxy.getValues().currentApiConfigName === name &&
+							active.apiProvider === providerIdentifiers.zooGateway
+						)
+							await commit({ ...active, ...patch }, name)
+					})
+				}
+			},
+			{ runToCompletion: true },
+		)
+	}
+
 	// Zoo Code Auth
 
 	async handleZooCodeCallback(token: string) {
@@ -2615,26 +2694,16 @@ export class ClineProvider
 		// Save the zoo-gateway provider profile with the session token so that
 		// ZooGatewayHandler can authenticate without any manual user input.
 		//
-		// activate: true ONLY if Zoo Gateway is already the active profile — this pushes
-		// the new token to the in-memory handler so the current task picks it up immediately.
-		// Otherwise activate: false — do NOT switch providers mid-conversation. The user
-		// must explicitly select Zoo Gateway in settings if they want to use it.
+		// Refresh the current Zoo task, then maintain saved profiles without changing selection.
+		let profileUpdateFailed = false
 		try {
-			const { apiConfiguration } = await this.getState()
-			const currentSettings = this.contextProxy.getProviderSettings()
-			const currentApiConfigName = this.contextProxy.getValues().currentApiConfigName
-
 			// Derive the gateway base URL from ZOO_CODE_BASE_URL so that non-prod environments
 			// (staging, local dev) route completions to the correct backend instead of always
 			// hard-coding production. An already-set value in the profile is NOT preserved here —
 			// it must always align with the auth server the user just authenticated against.
 			const { getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
 			const derivedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
-
-			// Check if Zoo Gateway is the currently active profile by apiProvider identity,
-			// not by profile name (profile names are user-renameable).
-			const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
-
+			this.updateZooTaskCredentials({ zooSessionToken: token, zooGatewayBaseUrl: derivedGatewayBaseUrl })
 			// Always scan ALL profiles and update every zoo-gateway profile with the new token.
 			// This ensures renamed profiles, duplicate profiles, and inactive profiles all stay
 			// in sync. The model lookup in requestRouterModels uses .find() which returns the
@@ -2643,6 +2712,9 @@ export class ClineProvider
 			const zooProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
 
 			if (zooProfiles.length === 0) {
+				const { apiConfiguration } = await this.getState()
+				const isZooGatewayActive =
+					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway
 				// No existing zoo-gateway profile — create the canonical default.
 				const newConfiguration: ProviderSettings = {
 					apiProvider: providerIdentifiers.zooGateway,
@@ -2657,30 +2729,28 @@ export class ClineProvider
 				// Update every existing zoo-gateway profile with the new token and the
 				// derived base URL so that environment-specific routing stays consistent.
 				for (const entry of zooProfiles) {
-					const isActiveProfile = isZooGatewayActive && entry.name === currentApiConfigName
-					const existing = await this.providerSettingsManager.getProfile({ name: entry.name })
-					const updated: ProviderSettings = {
-						...existing,
-						zooSessionToken: token,
-						zooGatewayBaseUrl: derivedGatewayBaseUrl,
-					}
-					if (isActiveProfile) {
-						// Use upsertProviderProfile with activate: true so the in-memory handler
-						// picks up the new token immediately for the current task.
-						await this.upsertProviderProfile(entry.name, updated, true)
-					} else {
-						// Non-active profiles just need the token saved to disk.
-						await this.providerSettingsManager.saveConfig(entry.name, updated)
+					try {
+						await this.updateProviderProfileCredentials(entry.name, {
+							zooSessionToken: token,
+							zooGatewayBaseUrl: derivedGatewayBaseUrl,
+						})
+					} catch (error) {
+						profileUpdateFailed = true
+						this.log(
+							`[handleZooCodeCallback] Failed to update profile credentials: ${error instanceof Error ? error.message : String(error)}`,
+						)
 					}
 				}
 			}
 		} catch (error) {
+			profileUpdateFailed = true
 			this.log(
 				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${
 					error instanceof Error ? error.message : String(error)
 				}`,
 			)
 		}
+		if (profileUpdateFailed) vscode.window.showErrorMessage(new ProviderProfileWriteError(undefined).message)
 		await this.postStateToWebview()
 		const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
 		postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))

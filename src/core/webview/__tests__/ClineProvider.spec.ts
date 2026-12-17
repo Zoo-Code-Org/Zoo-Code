@@ -6653,6 +6653,7 @@ describe("ClineProvider", () => {
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
 			;(provider as any).providerSettingsManager = {
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				setModeConfig: vi.fn().mockRejectedValue(new Error("Failed to update mode config")),
 				listConfig: vi
 					.fn()
@@ -6678,7 +6679,9 @@ describe("ClineProvider", () => {
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 				expect.stringContaining("Error create new api configuration"),
 			)
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_api_config")
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+				expect.stringContaining("storage may have changed"),
+			)
 		})
 
 		test("handles successful upsertApiConfiguration", async () => {
@@ -9218,6 +9221,20 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 		})
 
 		describe("handleZooCodeCallback", () => {
+			it("refreshes the current Zoo session before a failed profile lookup", async () => {
+				const runtime = vi.spyOn(provider, "updateZooTaskCredentials")
+				let callsBeforeLookup = 0
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockImplementation(async () => {
+					callsBeforeLookup = runtime.mock.calls.length
+					throw new Error("profile lookup failed")
+				})
+				await provider.handleZooCodeCallback("new-token")
+				expect(callsBeforeLookup).toBe(1)
+				expect(runtime).toHaveBeenCalledWith({
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
+				})
+			})
 			it("creates a Zoo Gateway profile when none exists", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
@@ -9249,6 +9266,23 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				)
 			})
 
+			it("continues token updates after one profile fails and reports the partial result", async () => {
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+					{ name: "first-zoo", id: "first-id", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "second-zoo", id: "second-id", apiProvider: providerIdentifiers.zooGateway },
+				])
+				const update = vi
+					.spyOn(provider, "updateProviderProfileCredentials")
+					.mockRejectedValueOnce(new Error("first profile failed"))
+					.mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				await provider.handleZooCodeCallback("new-token")
+				expect(update).toHaveBeenCalledTimes(2)
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+					expect.stringContaining("storage may have changed"),
+				)
+			})
+
 			it("updates every zoo-gateway profile and activates only the active one", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
@@ -9259,7 +9293,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
 					currentApiConfigName: "Zoo Gateway",
 				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				const upsertSpy = vi.spyOn(provider, "updateProviderProfileCredentials").mockResolvedValue(undefined)
 				const saveConfig = vi.fn().mockResolvedValue(undefined)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
@@ -9289,9 +9323,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						zooSessionToken: "new-token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
-					true,
 				)
-				expect(saveConfig).toHaveBeenCalledWith(
+				expect(upsertSpy).toHaveBeenCalledWith(
 					"Backup Zoo",
 					expect.objectContaining({
 						zooSessionToken: "new-token",

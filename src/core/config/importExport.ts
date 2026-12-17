@@ -18,6 +18,11 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { ProviderSettingsManager, providerProfilesSchema } from "./ProviderSettingsManager"
 import { ContextProxy } from "./ContextProxy"
+import {
+	hasUnboundProviderCredentials,
+	assertProviderProfileBound,
+	isActiveProviderKey,
+} from "./activeProviderSettings"
 import { CustomModesManager } from "./CustomModesManager"
 import { downgradeLegacyRooConfig, ROUTER_REMOVAL_IMPORT_WARNING } from "./routerRemoval"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
@@ -185,7 +190,7 @@ async function applySettingsImport(
 	let savedProfilesCommitted = false
 
 	try {
-		const previousProviderProfiles = await providerSettingsManager.export()
+		const previousProviderProfiles = await providerSettingsManager.getStoredProfiles()
 
 		const rawData = JSON.parse(await fs.readFile(filePath, "utf-8"))
 		const { providerProfiles: rawProviderProfiles, globalSettings: rawGlobalSettings } =
@@ -227,8 +232,16 @@ async function applySettingsImport(
 		// 2. Otherwise, fall back to the first valid imported profile
 		// 3. If no valid profiles were imported, keep the previous currentApiConfigName
 		let currentApiConfigName = rawProviderProfiles.currentApiConfigName
-		const validProfileNames = Object.keys(validApiConfigs)
-		if (!validApiConfigs[currentApiConfigName]) {
+		const validProfileNames = Object.keys(validApiConfigs).filter(
+			(name) => !hasUnboundProviderCredentials(validApiConfigs[name]),
+		)
+		if (Object.keys(validApiConfigs).length > 0 && validProfileNames.length === 0) {
+			return {
+				success: false,
+				error: "Imported credentials have no provider. Select an explicit provider before importing them.",
+			}
+		}
+		if (!validProfileNames.includes(currentApiConfigName)) {
 			if (validProfileNames.length > 0) {
 				currentApiConfigName = validProfileNames[0]
 				warnings.push(
@@ -240,7 +253,7 @@ async function applySettingsImport(
 			}
 		}
 
-		const providerProfiles = {
+		let providerProfiles = {
 			currentApiConfigName,
 			apiConfigs: {
 				...previousProviderProfiles.apiConfigs,
@@ -252,63 +265,86 @@ async function applySettingsImport(
 			},
 		}
 
+		const selectedProfile = providerProfiles.apiConfigs[currentApiConfigName]
+		if (selectedProfile && hasUnboundProviderCredentials(selectedProfile)) {
+			return {
+				success: false,
+				error: "Imported credentials have no provider. Select an explicit provider before importing them.",
+			}
+		}
+
 		const { sanitizedGlobalSettings, warnings: globalSettingsWarnings } = sanitizeGlobalSettings(rawGlobalSettings)
 		warnings.push(...globalSettingsWarnings)
 
-		await Promise.all(
-			(sanitizedGlobalSettings.customModes ?? []).map((mode) =>
-				customModesManager.updateCustomMode(mode.slug, mode),
-			),
+		const globalSettingsToPersist: GlobalSettings = Object.fromEntries(
+			Object.entries(sanitizedGlobalSettings).filter(([key]) => !isActiveProviderKey(key)),
 		)
 
-		// OpenAI Compatible settings are now correctly stored in codebaseIndexConfig
-		// They will be imported automatically with the config - no special handling needed
+		// Reject stale imports before any write and hold the fence through the final named write.
+		await contextProxy.withProviderSettingsMutation(
+			async (commit) => {
+				const latest = await providerSettingsManager.getStoredProfiles()
+				providerProfiles = {
+					currentApiConfigName:
+						validProfileNames.length > 0 ? currentApiConfigName : latest.currentApiConfigName,
+					apiConfigs: { ...latest.apiConfigs, ...validApiConfigs },
+					modeApiConfigs: { ...latest.modeApiConfigs, ...rawProviderProfiles.modeApiConfigs },
+				}
+				const name = providerProfiles.currentApiConfigName
+				const currentProvider = providerProfiles.apiConfigs[name]
+				if (currentProvider) assertProviderProfileBound(currentProvider)
+				await Promise.all(
+					(sanitizedGlobalSettings.customModes ?? []).map((mode) =>
+						customModesManager.updateCustomMode(mode.slug, mode),
+					),
+				)
 
-		// Read through the same proxy the write below uses, because extension state
-		// is the store this function writes. Captured before either write so a
-		// partial `setValues` is restored too, not only a failure that follows it.
-		priorStateCopy = {
-			allowedCommands: contextProxy.getValue("allowedCommands"),
-			deniedCommands: contextProxy.getValue("deniedCommands"),
-		}
-		// The configuration half comes first, matching the save's order. With one
-		// order, the two writers cannot interleave into stores that disagree, and a
-		// failure below can undo this half against a fresh read. The helper appends
-		// to this array as each key lands, so the catch below sees a partial write.
-		importedCommandLists = []
-		const normalizedCommandLists = await writeImportedCommandLists(sanitizedGlobalSettings, importedCommandLists)
+				// OpenAI Compatible settings are now correctly stored in codebaseIndexConfig
+				// They will be imported automatically with the config - no special handling needed
 
-		// The restore set names the keys the configuration half landed, not a pair
-		// predicted from the settings. A failure before that write leaves this empty,
-		// so it restores nothing and cannot overwrite a concurrent writer's value with
-		// a snapshot of keys this import never touched.
-		stateCommandListKeys = Object.keys(normalizedCommandLists) as (keyof Pick<
-			GlobalSettings,
-			"allowedCommands" | "deniedCommands"
-		>)[]
+				// Read through the same proxy the write below uses, because extension state
+				// is the store this function writes. Captured before either write so a
+				// partial `setValues` is restored too, not only a failure that follows it.
+				priorStateCopy = {
+					allowedCommands: contextProxy.getValue("allowedCommands"),
+					deniedCommands: contextProxy.getValue("deniedCommands"),
+				}
+				// The configuration half comes first, matching the save's order. With one
+				// order, the two writers cannot interleave into stores that disagree, and a
+				// failure below can undo this half against a fresh read. The helper appends
+				// to this array as each key lands, so the catch below sees a partial write.
+				importedCommandLists = []
+				const normalizedCommandLists = await writeImportedCommandLists(
+					sanitizedGlobalSettings,
+					importedCommandLists,
+				)
 
-		// Both stores receive the same normalized list. The helper sanitizes each key
-		// once and returns the result, so an entry such as `["echo", " "]` lands as
-		// `["echo"]` in the settings file and in the state copy, instead of the two
-		// stores holding lists that differ only by the normalization.
-		const globalSettingsToPersist: GlobalSettings = { ...sanitizedGlobalSettings, ...normalizedCommandLists }
-		// Profile identity is committed with its settings below.
-		delete globalSettingsToPersist.currentApiConfigName
-		await contextProxy.setValues(globalSettingsToPersist)
+				// The restore set names the keys the configuration half landed, not a pair
+				// predicted from the settings. A failure before that write leaves this empty,
+				// so it restores nothing and cannot overwrite a concurrent writer's value with
+				// a snapshot of keys this import never touched.
+				stateCommandListKeys = Object.keys(normalizedCommandLists) as (keyof Pick<
+					GlobalSettings,
+					"allowedCommands" | "deniedCommands"
+				>)[]
 
-		// Set the current provider.
-		const currentProviderName = providerProfiles.currentApiConfigName
-		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
-		if (currentProvider) {
-			await contextProxy.setProviderSettings(currentProvider, currentProviderName)
-			committedActiveProfileName = currentProviderName
-		}
+				// Both stores receive the same normalized list. The helper sanitizes each key
+				// once and returns the result, so an entry such as `["echo", " "]` lands as
+				// `["echo"]` in the settings file and in the state copy, instead of the two
+				// stores holding lists that differ only by the normalization.
+				Object.assign(globalSettingsToPersist, normalizedCommandLists)
+				await contextProxy.setValues(globalSettingsToPersist)
 
-		// A stale active-record conflict must occur before named credentials change.
-		// This is the last critical write. A full-store rollback could overwrite a
-		// newer profile edit from another window.
-		await providerSettingsManager.import(providerProfiles)
-		savedProfilesCommitted = true
+				if (currentProvider) {
+					await commit(currentProvider, name)
+					committedActiveProfileName = name
+				}
+				// No full-store rollback: it could discard another window's saved data.
+				await providerSettingsManager.import(providerProfiles)
+				savedProfilesCommitted = true
+			},
+			{ allowUnloaded: true },
+		)
 
 		try {
 			await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())

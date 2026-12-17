@@ -48,7 +48,8 @@ export async function activate(context: vscode.ExtensionContext) {
 			() => true,
 			() => false,
 		)
-	const wait = async (name: string) => waitFor(() => exists(ready(name)), { timeout: 80_000, interval: 100 })
+	const wait = async (name: string, interval = 100) =>
+		waitFor(() => exists(ready(name)), { timeout: 80_000, interval })
 	let quitting = false
 	const timer = setInterval(() => {
 		void exists(ready("shutdown"))
@@ -111,6 +112,10 @@ export async function activate(context: vscode.ExtensionContext) {
 			await context.globalState.update("shared-sentinel", "fabricated-window-sentinel")
 			await probe("a", "before")
 			await fs.writeFile(ready("a-ready"), "ready")
+			// Check the fence immediately after the other window acknowledges its write.
+			await wait("b-stored", 1)
+			await rejectStaleModelEdit(api)
+			await fs.writeFile(ready("a-fence-verified"), "ready")
 			await wait("b-ready")
 			await refreshGlobalSecrets(api)
 			await rejectStaleModelEdit(api)
@@ -121,6 +126,12 @@ export async function activate(context: vscode.ExtensionContext) {
 			assert.ok(api.getProfiles().includes("window-a-profile"), "Both hosts must share Zoo Code profile storage")
 			assert.equal(await context.secrets.get("shared-sentinel"), "fabricated-window-sentinel")
 			assert.equal(context.globalState.get("shared-sentinel"), "fabricated-window-sentinel")
+			const proxy = getContextProxy(api)
+			const store = proxy["storeSecret"]
+			assert.equal(typeof store, "function")
+			if (typeof store === "function") await Reflect.apply(store, proxy, ["openAiApiKey", "window-a-rotated-key"])
+			await fs.writeFile(ready("b-stored"), "ready")
+			await wait("a-fence-verified")
 			await api.createProfile("window-b-profile", profile("b"), true)
 			await probe("b", "before")
 			await fs.writeFile(ready("b-ready"), "ready")

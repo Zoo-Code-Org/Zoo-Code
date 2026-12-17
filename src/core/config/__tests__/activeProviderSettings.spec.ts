@@ -90,6 +90,32 @@ describe("active provider snapshot loading", () => {
 		})
 	})
 
+	it("uses the legacy API selection to choose one complete saved profile", async () => {
+		const get = vi.fn(async (key: string) =>
+			key === LEGACY_PROVIDER_PROFILES_SECRET_KEY
+				? JSON.stringify({
+						currentApiConfigName: "old",
+						apiConfigs: {
+							old: { ...values, openAiApiKey: "old-key" },
+							selected: { ...values, openAiApiKey: "selected-key" },
+						},
+					})
+				: undefined,
+		)
+		expect(await loadActiveProviderSettings({ get }, "selected")).toMatchObject({
+			status: "loaded",
+			values: { ...values, currentApiConfigName: "selected", openAiApiKey: "selected-key" },
+		})
+	})
+	it("uses the saved selection when the legacy API selection no longer exists", async () => {
+		const get = vi.fn(async (key: string) => (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY ? legacy : undefined))
+		expect(await loadActiveProviderSettings({ get }, "missing")).toMatchObject({ status: "loaded", values })
+	})
+	it("does not accept unbound credentials from the canonical record", async () => {
+		const get = vi.fn(async () => JSON.stringify({ version: 1, values: { apiKey: "unbound" } }))
+		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "invalid" })
+	})
+
 	it("returns an unreadable legacy result without inventing credentials", async () => {
 		const get = vi.fn(async (key: string) => {
 			if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) throw new Error("unreadable")

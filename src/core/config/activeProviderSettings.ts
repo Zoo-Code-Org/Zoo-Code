@@ -12,6 +12,11 @@ import {
 	type CodebaseIndexProvider,
 } from "@roo-code/types"
 
+/** Use one encrypted record per client and host storage domain. */
+export function getActiveProviderSecretKey(namespace: string | undefined): string | null {
+	return namespace === undefined ? null : `${ACTIVE_PROVIDER_SECRET_KEY}_${namespace}`
+}
+
 // Internal records must not enter the settings export or webview secret status.
 export const ACTIVE_PROVIDER_SECRET_KEY = "zoo_active_provider"
 // Keep the existing saved-profile key so upgrades retain stored profiles.
@@ -27,7 +32,7 @@ const activeKeys = new Set<string>([
 	"currentApiConfigName",
 ])
 const valuesSchema = providerSettingsSchema.extend({ currentApiConfigName: z.string().optional() })
-const snapshotSchema = z.object({ version: z.literal(1), values: valuesSchema })
+const snapshotSchema = z.object({ version: z.literal(1), revision: z.string().optional(), values: valuesSchema })
 const legacyProfilesSchema = z.object({
 	currentApiConfigName: z.string(),
 	apiConfigs: z.record(z.string(), z.unknown()),
@@ -62,6 +67,15 @@ export function hasUnboundProviderCredentials(values: ProviderSettings): boolean
 	)
 }
 
+/** Reject a complete profile whose credentials have no explicit consumer. */
+export function assertProviderProfileBound(values: ProviderSettings): void {
+	if (hasUnboundProviderCredentials(values)) {
+		throw new Error(
+			"This profile has credentials without a provider. Select an explicit provider before activating it.",
+		)
+	}
+}
+
 export function pickActiveProviderValues(values: object): ActiveProviderSettings {
 	return structuredClone(Object.fromEntries(Object.entries(values).filter(([key]) => isActiveProviderKey(key))))
 }
@@ -79,22 +93,31 @@ export async function isNewProviderProfileName(storage: Pick<SecretStorage, "get
 }
 
 export type ActiveProviderLoad =
-	| { status: "loaded"; values: ActiveProviderSettings; record?: string }
+	| { status: "loaded"; values: ActiveProviderSettings; record?: string; revision?: string }
 	| { status: "missing" | "invalid" | "unreadable"; record?: string }
 
 /** Read one complete record. Never combine legacy endpoint and key fields. */
-export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "get">): Promise<ActiveProviderLoad> {
+export async function loadActiveProviderSettings(
+	storage: Pick<SecretStorage, "get">,
+	legacySelectedName?: string,
+	activeKey: string | null = ACTIVE_PROVIDER_SECRET_KEY,
+): Promise<ActiveProviderLoad> {
 	let raw: string | undefined
 	try {
-		raw = await storage.get(ACTIVE_PROVIDER_SECRET_KEY)
+		raw = activeKey === null ? undefined : await storage.get(activeKey)
 	} catch {
 		return { status: "unreadable" }
 	}
 	if (raw !== undefined) {
 		try {
 			const result = snapshotSchema.safeParse(JSON.parse(raw))
-			return result.success
-				? { status: "loaded", values: pickActiveProviderValues(result.data.values), record: raw }
+			return result.success && !hasUnboundProviderCredentials(result.data.values)
+				? {
+						status: "loaded",
+						values: pickActiveProviderValues(result.data.values),
+						record: raw,
+						revision: result.data.revision,
+					}
 				: { status: "invalid", record: raw }
 		} catch {
 			return { status: "invalid", record: raw }
@@ -112,7 +135,10 @@ export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "g
 	try {
 		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
 		if (!profiles.success) return { status: "invalid" }
-		const name = profiles.data.currentApiConfigName
+		const name =
+			legacySelectedName !== undefined && Object.hasOwn(profiles.data.apiConfigs, legacySelectedName)
+				? legacySelectedName
+				: profiles.data.currentApiConfigName
 		const selected = profiles.data.apiConfigs[name]
 		if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return { status: "missing" }
 		// Unknown legacy providers must not donate credentials to the default provider.

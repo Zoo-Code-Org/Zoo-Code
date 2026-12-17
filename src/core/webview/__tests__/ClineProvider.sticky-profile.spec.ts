@@ -6,8 +6,8 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
-import type { Task } from "../../task/Task"
-import { ContextProxy } from "../../config/ContextProxy"
+import { Task } from "../../task/Task"
+import { ContextProxy, ProviderSettingsConflictError } from "../../config/ContextProxy"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
@@ -620,14 +620,25 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				{ name: "saved-profile", id: "saved-profile-id", apiProvider: providerIdentifiers.anthropic },
 			])
 
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "saved-profile",
+				id: "saved-profile-id",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "fabricated-history-key",
+			})
+			const mutation = vi
+				.spyOn(provider.contextProxy, "withProviderSettingsMutation")
+				.mockRejectedValue(new ProviderSettingsConflictError())
+
 			// Initialize task with history item
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
-			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
-				{ name: "saved-profile" },
-				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: historyItem.id },
-			)
+			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
+			expect(mutation).not.toHaveBeenCalled()
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration).toMatchObject({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "fabricated-history-key",
+			})
 		})
 
 		it("should not restore an empty task apiConfigName profile from history", async () => {
@@ -753,10 +764,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
-				{ name: "mode-profile" },
-				{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiProvider).toBe(
+				providerIdentifiers.anthropic,
 			)
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].historyItem?.apiConfigName).toBe("mode-profile")
+			expect(historyItem.apiConfigName).toBeUndefined()
 		})
 
 		it("should use current profile if history item has no saved apiConfigName", async () => {
@@ -825,11 +838,22 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				{ name: "task-specific-profile", id: "task-profile-id", apiProvider: providerIdentifiers.openai },
 			])
 
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "task-specific-profile",
+				id: "task-profile-id",
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "fabricated-task-key",
+			})
+
 			// Initialize task with history item
 			await provider.createTaskWithHistoryItem(historyItem)
 
-			// Verify task's apiConfigName was activated LAST (overriding mode-based config)
-			expect(activateCalls[activateCalls.length - 1]).toBe("task-specific-profile")
+			// The task profile overrides its mode without changing shared selection.
+			expect(activateCalls).toEqual([])
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration).toMatchObject({
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "fabricated-task-key",
+			})
 		})
 
 		it("should handle missing provider profile gracefully", async () => {

@@ -1963,6 +1963,29 @@ describe("Cline", () => {
 		})
 	})
 
+	it.each([
+		{ taskProfile: "b", expected: "b-id" },
+		{ taskProfile: undefined, expected: "a-id" },
+		{ taskProfile: "missing", expected: "default" },
+	])("uses the task profile for context management: $taskProfile", ({ taskProfile, expected }) => {
+		const task = new Task({
+			provider: mockProvider,
+			apiConfiguration: mockApiConfig,
+			task: "profile probe",
+			startTask: false,
+		})
+		task.setTaskApiConfigName(taskProfile)
+		expect(
+			task["getCurrentProfileId"]({
+				currentApiConfigName: "a",
+				listApiConfigMeta: [
+					{ name: "a", id: "a-id" },
+					{ name: "b", id: "b-id" },
+				],
+			}),
+		).toBe(expected)
+	})
+
 	describe("updateApiConfiguration", () => {
 		it("refreshes the soft limit but preserves the task-level hard limit when the provider profile changes", () => {
 			const cline = new Task({

@@ -146,6 +146,10 @@ describe("imported command lists survive a later save", () => {
 				stateCopy[key] = value as string[] | undefined
 			}),
 			setProviderSettings: vi.fn().mockResolvedValue(undefined),
+			withProviderSettingsMutation: vi.fn(
+				async (operation: Parameters<ContextProxy["withProviderSettingsMutation"]>[0]) =>
+					operation((values, name) => mockContextProxy.setProviderSettings(values, name)),
+			),
 			getValue: vi.fn((key: string) => state[key]),
 		} as unknown as ContextProxy
 
@@ -162,6 +166,8 @@ describe("imported command lists survive a later save", () => {
 		} as unknown as ProviderSettingsManager
 
 		// The double provides updateCustomMode, the one member the import calls.
+		mockProviderSettingsManager.getStoredProfiles = mockProviderSettingsManager.export
+
 		mockCustomModesManager = {
 			updateCustomMode: vi.fn().mockResolvedValue(undefined),
 		} as unknown as CustomModesManager

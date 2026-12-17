@@ -1,4 +1,5 @@
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
+import { ProviderProfileWriteError } from "../config/ContextProxy"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
@@ -2845,7 +2846,11 @@ export const webviewMessageHandler = async (
 						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
 
-					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
+					vscode.window.showErrorMessage(
+						error instanceof ProviderProfileWriteError
+							? error.message
+							: t("common:errors.rename_api_config"),
+					)
 				}
 			}
 			break
@@ -2857,7 +2862,9 @@ export const webviewMessageHandler = async (
 					provider.log(
 						`Error load api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.load_api_config"))
+					vscode.window.showErrorMessage(
+						error instanceof ProviderProfileWriteError ? error.message : t("common:errors.load_api_config"),
+					)
 				}
 			}
 			break
@@ -2869,7 +2876,9 @@ export const webviewMessageHandler = async (
 					provider.log(
 						`Error load api configuration by ID: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.load_api_config"))
+					vscode.window.showErrorMessage(
+						error instanceof ProviderProfileWriteError ? error.message : t("common:errors.load_api_config"),
+					)
 				}
 			}
 			break
@@ -2892,7 +2901,11 @@ export const webviewMessageHandler = async (
 						`Error delete api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
 
-					vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
+					vscode.window.showErrorMessage(
+						error instanceof ProviderProfileWriteError
+							? error.message
+							: t("common:errors.delete_api_config"),
+					)
 				}
 			}
 			break
@@ -3490,16 +3503,15 @@ export const webviewMessageHandler = async (
 			try {
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
+				provider.updateZooTaskCredentials({ zooSessionToken: undefined })
+
+				let profileUpdateFailed = false
 
 				// Clear zooSessionToken from ALL provider profiles with apiProvider === "zoo-gateway".
 				// Profiles are user-renameable, so we cannot rely on a hardcoded name like "Zoo Gateway".
 				// We must scan all profiles and clear tokens from any that use the zoo-gateway provider.
 				try {
 					const allProfiles = await provider.providerSettingsManager.listConfig()
-					// Check if Zoo Gateway is the currently active profile by apiProvider identity
-					const currentSettings = provider.contextProxy.getProviderSettings()
-					const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
-					const currentApiConfigName = provider.contextProxy.getValues().currentApiConfigName
 
 					for (const entry of allProfiles) {
 						if (entry.apiProvider !== providerIdentifiers.zooGateway) {
@@ -3510,26 +3522,10 @@ export const webviewMessageHandler = async (
 						// for one entry must not abort cleanup of the remaining profiles,
 						// otherwise sign-out would leave later profiles with a stale token.
 						try {
-							const profile = await provider.providerSettingsManager.getProfile({ name: entry.name })
-							const { zooSessionToken: _removed, ...cleanedProfile } = profile
-
-							// If this is the currently active profile, ALWAYS push to the in-memory
-							// handler — even when the persisted profile has already been cleared —
-							// because currentSettings (and therefore the live API handler) may still
-							// carry a stale token from before sign-out. Persisted-only profiles get
-							// rewritten only when they previously had a token to avoid no-op disk writes.
-							const isThisProfileActive = isZooGatewayActive && currentApiConfigName === entry.name
-
-							if (isThisProfileActive) {
-								await provider.upsertProviderProfile(entry.name, cleanedProfile, true)
-								provider.log(
-									`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile and updated in-memory handler`,
-								)
-							} else if (profile.zooSessionToken) {
-								await provider.providerSettingsManager.saveConfig(entry.name, cleanedProfile)
-								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
-							}
+							await provider.updateProviderProfileCredentials(entry.name, { zooSessionToken: undefined })
+							provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
 						} catch (profileError) {
+							profileUpdateFailed = true
 							// Log but continue to the next profile so one failure doesn't
 							// leave other profiles holding a stale token.
 							provider.log(
@@ -3538,12 +3534,15 @@ export const webviewMessageHandler = async (
 						}
 					}
 				} catch (profileError) {
+					profileUpdateFailed = true
 					// listConfig itself failed — nothing to iterate.
 					provider.log(
 						`[zooCodeSignOut] Failed to list profiles for token cleanup: ${profileError instanceof Error ? profileError.message : String(profileError)}`,
 					)
 				}
 
+				if (profileUpdateFailed)
+					vscode.window.showErrorMessage(new ProviderProfileWriteError(undefined).message)
 				await provider.postStateToWebview()
 			} catch (error) {
 				provider.log(

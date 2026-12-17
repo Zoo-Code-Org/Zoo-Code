@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 import { randomUUID } from "node:crypto"
-import { withProviderSettingsLock } from "./providerSettingsLock"
+import { withProviderSettingsLock, readProviderRevision, reserveProviderRevision } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
 
@@ -28,11 +28,12 @@ import { logger } from "../../utils/logging"
 import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import {
-	ACTIVE_PROVIDER_SECRET_KEY,
+	getActiveProviderSecretKey,
 	isActiveProviderKey,
 	loadActiveProviderSettings,
 	pickActiveProviderValues,
 	parseActiveProviderValues,
+	assertProviderProfileBound,
 	type ActiveProviderSettings,
 } from "./activeProviderSettings"
 
@@ -65,10 +66,20 @@ export class SettingsWriteError extends Error {
 	}
 }
 
+/** A cross-store profile write can fail after part of the change was stored. */
+export class ProviderProfileWriteError extends Error {
+	constructor(override readonly cause: unknown) {
+		super("Provider profile storage may have changed. Reload this window before trying again.")
+		this.name = "ProviderProfileWriteError"
+	}
+}
+
 /** A stale edit must not replace another window's saved provider state. */
 export class ProviderSettingsConflictError extends Error {
 	constructor() {
-		super("Provider settings changed in another window. Reload this window and try again.")
+		super(
+			"Provider settings changed in another window, or a previous write did not complete. Reload this window and try again.",
+		)
 		this.name = "ProviderSettingsConflictError"
 	}
 }
@@ -113,6 +124,8 @@ export class ContextProxy {
 	private readonly providerSettingsLock = new Mutex()
 	private activeProviderSettings: ActiveProviderSettings = {}
 	private activeProviderRecord: string | undefined
+	private activeProviderRevision: string | undefined
+	private activeProviderNamespace: string | undefined
 	private canPatchProviderSettings = false
 
 	private stateCache: GlobalState
@@ -178,6 +191,15 @@ export class ContextProxy {
 
 		await Promise.all(promises)
 
+		let revisionReadable = true
+		try {
+			const reservation = await readProviderRevision(this.originalContext)
+			this.activeProviderRevision = reservation?.revision
+			this.activeProviderNamespace = reservation?.namespace
+		} catch {
+			revisionReadable = false
+		}
+
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
 		await this.migrateLegacyPlaintextSecrets(failedSecretReads, providerLockHeld)
 
@@ -196,7 +218,18 @@ export class ContextProxy {
 		// Migration: Clear old default condensing prompt so users get the improved v2 default
 		await this.migrateOldDefaultCondensingPrompt()
 
-		const active = await loadActiveProviderSettings(this.originalContext.secrets)
+		const loadedActive = await loadActiveProviderSettings(
+			this.originalContext.secrets,
+			this.stateCache.currentApiConfigName,
+			getActiveProviderSecretKey(this.activeProviderNamespace),
+		)
+		const active =
+			!revisionReadable ||
+			(this.activeProviderRevision !== undefined &&
+				(loadedActive.status !== "loaded" || loadedActive.revision !== this.activeProviderRevision))
+				? { status: "unreadable" as const, record: loadedActive.record }
+				: loadedActive
+
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
 		this.activeProviderRecord = active.record
 		this.canPatchProviderSettings = active.status === "loaded" || active.status === "missing"
@@ -225,7 +258,11 @@ export class ContextProxy {
 						await this.originalContext.secrets.store(key, plaintextValue)
 						this.secretCache[key] = plaintextValue
 					} else this.secretCache[key] = existing
-					const active = await loadActiveProviderSettings(this.originalContext.secrets)
+					const active = await loadActiveProviderSettings(
+						this.originalContext.secrets,
+						this.stateCache.currentApiConfigName,
+						getActiveProviderSecretKey(this.activeProviderNamespace),
+					)
 					if (
 						active.status === "loaded" &&
 						active.values.apiProvider === providerIdentifiers.mimo &&
@@ -780,8 +817,17 @@ export class ContextProxy {
 	}
 
 	private async assertProviderSettingsFresh() {
-		const stored = await this.originalContext.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
-		if (stored !== this.activeProviderRecord) throw new ProviderSettingsConflictError()
+		const reservation = await readProviderRevision(this.originalContext)
+		if (
+			reservation?.revision !== this.activeProviderRevision ||
+			reservation?.namespace !== this.activeProviderNamespace
+		)
+			throw new ProviderSettingsConflictError()
+		const key = getActiveProviderSecretKey(this.activeProviderNamespace)
+		if (key !== null) {
+			const stored = await this.originalContext.secrets.get(key)
+			if (stored !== this.activeProviderRecord) throw new ProviderSettingsConflictError()
+		}
 	}
 
 	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
@@ -806,12 +852,32 @@ export class ContextProxy {
 				}
 			: { ...this.activeProviderSettings, ...patch }
 		const next = parseActiveProviderValues(candidate)
-		const record = JSON.stringify({ version: 1, revision: randomUUID(), values: next })
-		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		assertProviderProfileBound(next)
+		const revision = randomUUID()
+		const record = JSON.stringify({ version: 1, revision, values: next })
+		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record)
+		this.activeProviderRevision = revision
 		this.activeProviderSettings = next
 		this.activeProviderRecord = record
 		this.canPatchProviderSettings = true
 		await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)
+	}
+
+	private async reserveAndStoreProviderRecord(revision: string, record: string, reset = false): Promise<string> {
+		let namespace = this.activeProviderNamespace
+		if (reset) {
+			try {
+				namespace = (await readProviderRevision(this.originalContext))?.namespace
+			} catch {
+				namespace = undefined
+			}
+		}
+		namespace ??= randomUUID()
+		await reserveProviderRevision(this.originalContext, revision, namespace)
+		const key = getActiveProviderSecretKey(namespace)
+		if (key === null) throw new ProviderSettingsUnavailableError()
+		await this.originalContext.secrets.store(key, record)
+		return namespace
 	}
 
 	/**
@@ -905,8 +971,10 @@ export class ContextProxy {
 	private async resetState() {
 		// Commit the tombstone before deleting recovery data. If storage rejects,
 		// the previous complete configuration and its recovery copies remain.
-		const record = JSON.stringify({ version: 1, revision: randomUUID(), values: {} })
-		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		const revision = randomUUID()
+		const record = JSON.stringify({ version: 1, revision, values: {} })
+		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record, true)
+		this.activeProviderRevision = revision
 		this.activeProviderSettings = {}
 		this.activeProviderRecord = record
 		this.canPatchProviderSettings = true

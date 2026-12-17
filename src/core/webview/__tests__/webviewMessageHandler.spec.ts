@@ -2362,11 +2362,15 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		const proxy = mockClineProvider.contextProxy as unknown as {
 			setValues: (values: Record<string, unknown>) => Promise<void>
 			setProviderSettings: (settings: unknown) => Promise<void>
+			withProviderSettingsMutation: (
+				operation: (commit: (settings: unknown) => Promise<void>) => Promise<unknown>,
+			) => Promise<unknown>
 		}
 		proxy.setValues = vi.fn(async (values) => {
 			Object.assign(stateCopy, values)
 		})
 		proxy.setProviderSettings = vi.fn(async () => undefined)
+		proxy.withProviderSettingsMutation = vi.fn(async (operation) => operation(proxy.setProviderSettings))
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
 
 		;(fs.readFile as unknown as Mock).mockResolvedValue(
@@ -2395,6 +2399,8 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			import: vi.fn(async () => undefined),
 			listConfig: vi.fn(async () => []),
 		}
+		const internalProviderSettings = { ...providerSettings, getStoredProfiles: providerSettings.export }
+
 		const customModes = { updateCustomMode: vi.fn(async () => undefined) }
 
 		const save = webviewMessageHandler(mockClineProvider, {
@@ -2413,7 +2419,7 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 
 		const imported = importSettingsFromPath("/mock/path/settings.json", {
 			// Each double stands in for its real collaborator's public surface only.
-			providerSettingsManager: providerSettings as unknown as ImportOptions["providerSettingsManager"],
+			providerSettingsManager: internalProviderSettings as unknown as ImportOptions["providerSettingsManager"],
 			contextProxy: mockClineProvider.contextProxy,
 			customModesManager: customModes as unknown as ImportOptions["customModesManager"],
 		})
@@ -5962,6 +5968,24 @@ describe("webviewMessageHandler - downloadErrorDiagnostics", () => {
 describe("zooCodeSignOut", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		mockClineProvider.updateZooTaskCredentials = vi.fn()
+	})
+
+	it("clears runtime credentials before a failed profile lookup", async () => {
+		let callsBeforeLookup = 0
+		Object.defineProperty(mockClineProvider, "providerSettingsManager", {
+			configurable: true,
+			writable: true,
+			value: {
+				listConfig: vi.fn().mockImplementation(async () => {
+					callsBeforeLookup = vi.mocked(mockClineProvider.updateZooTaskCredentials).mock.calls.length
+					throw new Error("profile lookup failed")
+				}),
+			},
+		})
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		expect(callsBeforeLookup).toBe(1)
+		expect(mockClineProvider.updateZooTaskCredentials).toHaveBeenCalledWith({ zooSessionToken: undefined })
 	})
 
 	it("disconnects Zoo Code and clears tokens from all Zoo Gateway profiles", async () => {
@@ -5992,7 +6016,7 @@ describe("zooCodeSignOut", () => {
 				}),
 			saveConfig,
 		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
+		mockClineProvider.updateProviderProfileCredentials = upsertProviderProfile
 
 		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
 
@@ -6000,13 +6024,30 @@ describe("zooCodeSignOut", () => {
 		expect(upsertProviderProfile).toHaveBeenCalledWith(
 			"Zoo Gateway",
 			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
 		)
-		expect(saveConfig).toHaveBeenCalledWith(
+		expect(upsertProviderProfile).toHaveBeenCalledWith(
 			"Backup Zoo",
 			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
 		)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+
+	it("continues sign-out cleanup and reports a failed profile update", async () => {
+		Object.defineProperty(mockClineProvider, "providerSettingsManager", {
+			configurable: true,
+			writable: true,
+			value: {
+				listConfig: vi.fn().mockResolvedValue([
+					{ name: "first-zoo", id: "first-id", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "second-zoo", id: "second-id", apiProvider: providerIdentifiers.zooGateway },
+				]),
+			},
+		})
+		const update = vi.fn().mockRejectedValueOnce(new Error("first profile failed")).mockResolvedValue(undefined)
+		mockClineProvider.updateProviderProfileCredentials = update
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		expect(update).toHaveBeenCalledTimes(2)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("storage may have changed"))
 	})
 
 	it("still clears the in-memory handler when the active profile token is already empty on disk", async () => {
@@ -6027,14 +6068,13 @@ describe("zooCodeSignOut", () => {
 			}),
 			saveConfig: vi.fn(),
 		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
+		mockClineProvider.updateProviderProfileCredentials = upsertProviderProfile
 
 		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
 
 		expect(upsertProviderProfile).toHaveBeenCalledWith(
 			"Zoo Gateway",
 			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
 		)
 	})
 })

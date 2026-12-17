@@ -8,6 +8,21 @@ import { waitFor } from "../utils"
 suite("Provider profile credentials", function () {
 	setDefaultSuiteTimeout(this)
 
+	suiteTeardown(async () => {
+		const aimockUrl = process.env.AIMOCK_URL
+		const isRecord = process.env.AIMOCK_RECORD === "true"
+		await globalThis.api.upsertProfile(
+			"default",
+			{
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: aimockUrl && !isRecord ? "mock-key" : process.env.OPENROUTER_API_KEY,
+				openRouterModelId: "openai/gpt-4.1",
+				...(aimockUrl ? { openRouterBaseUrl: `${aimockUrl}/v1` } : {}),
+			},
+			true,
+		)
+	})
+
 	test("does not carry credentials to a different profile endpoint", async () => {
 		const api = globalThis.api
 		const previousProfile = api.getActiveProfile() ?? api.getProfiles()[0]
