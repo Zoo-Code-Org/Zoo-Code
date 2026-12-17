@@ -850,7 +850,13 @@ export class ContextProxy {
 	}
 
 	private async resetState() {
-		// Clear in-memory caches
+		// Commit the tombstone before deleting recovery data. If storage rejects,
+		// the previous complete configuration and its recovery copies remain.
+		const record = JSON.stringify({ version: 1, revision: randomUUID(), values: {} })
+		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		this.activeProviderSettings = {}
+		this.activeProviderRecord = record
+		this.canPatchProviderSettings = true
 		this.stateCache = {}
 		this.secretCache = {}
 
@@ -860,11 +866,6 @@ export class ContextProxy {
 			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
 			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
-			// An empty record prevents reset from reactivating retained legacy profiles.
-			this.originalContext.secrets.store(
-				ACTIVE_PROVIDER_SECRET_KEY,
-				JSON.stringify({ version: 1, revision: randomUUID(), values: {} }),
-			),
 		])
 
 		const failed = results.find((result) => result.status === "rejected")

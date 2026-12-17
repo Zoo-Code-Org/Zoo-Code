@@ -330,10 +330,64 @@ describe("importExport", () => {
 				contextProxy: mockContextProxy,
 				customModesManager: mockCustomModesManager,
 			})
-			expect(result).toEqual({ success: false, error: "profile store failed" })
+			expect(result).toMatchObject({ success: false, error: expect.stringContaining("profile store failed") })
 			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "test")
 			expect(mockProviderSettingsManager.import).toHaveBeenCalledTimes(1)
 			expect(mockProviderSettingsManager.listConfig).not.toHaveBeenCalled()
+		})
+
+		it("reports which active profile changed if the final saved-profile write fails", async () => {
+			const manager = new ProviderSettingsManager(mockExtensionContext)
+			await manager.saveConfig("test", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "prior-saved-key",
+				id: "test-id",
+			})
+			const proxy = new ContextProxy(mockExtensionContext)
+			await proxy.initialize()
+			await proxy.setProviderSettings(
+				{
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://old.example.invalid/v1",
+					openAiApiKey: "prior-active-key",
+				},
+				"prior-active",
+			)
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					providerProfiles: {
+						currentApiConfigName: "test",
+						apiConfigs: {
+							test: {
+								apiProvider: providerIdentifiers.openai,
+								openAiBaseUrl: "https://imported.example.invalid/v1",
+								openAiApiKey: "imported-key",
+								id: "test-id",
+							},
+						},
+					},
+				}),
+			)
+			vi.spyOn(manager, "import").mockRejectedValueOnce(new Error("profile store failed"))
+			const result = await importSettingsFromPath("/mock/path/settings.json", {
+				providerSettingsManager: manager,
+				contextProxy: proxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result).toMatchObject({
+				success: false,
+				error: expect.stringContaining(
+					'Active provider profile "test" changed, but the saved-profile write failed.',
+				),
+			})
+			const fresh = new ContextProxy(mockExtensionContext)
+			await fresh.initialize()
+			expect(fresh.getProviderSettings()).toMatchObject({
+				openAiBaseUrl: "https://imported.example.invalid/v1",
+				openAiApiKey: "imported-key",
+			})
+			expect(fresh.getGlobalState("currentApiConfigName")).toBe("test")
+			expect((await manager.export()).apiConfigs.test.openAiApiKey).toBe("prior-saved-key")
 		})
 
 		it.each(["read", "publish"])(
@@ -456,7 +510,7 @@ describe("importExport", () => {
 				customModesManager: mockCustomModesManager,
 			})
 
-			expect(result).toEqual({ success: false, error: "config store is locked" })
+			expect(result).toMatchObject({ success: false, error: expect.stringContaining("config store is locked") })
 			// The imported lists did reach extension state, so the values asserted
 			// next were written over and had to be put back.
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith(

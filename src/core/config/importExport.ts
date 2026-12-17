@@ -181,6 +181,8 @@ async function applySettingsImport(
 	// nothing rather than a snapshot of keys this import never touched.
 	let stateCommandListKeys: readonly (keyof Pick<GlobalSettings, "allowedCommands" | "deniedCommands">)[] = []
 	let importedCommandLists: ImportedCommandListWrite[] = []
+	let committedActiveProfileName: string | undefined
+	let savedProfilesCommitted = false
 
 	try {
 		const previousProviderProfiles = await providerSettingsManager.export()
@@ -299,12 +301,14 @@ async function applySettingsImport(
 		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
 		if (currentProvider) {
 			await contextProxy.setProviderSettings(currentProvider, currentProviderName)
+			committedActiveProfileName = currentProviderName
 		}
 
 		// A stale active-record conflict must occur before named credentials change.
 		// This is the last critical write. A full-store rollback could overwrite a
 		// newer profile edit from another window.
 		await providerSettingsManager.import(providerProfiles)
+		savedProfilesCommitted = true
 
 		try {
 			await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
@@ -327,6 +331,10 @@ async function applySettingsImport(
 			TelemetryService.instance.captureSchemaValidationError({ schemaName: "ImportExport", error: e })
 		} else if (e instanceof Error) {
 			error = e.message
+		}
+
+		if (committedActiveProfileName !== undefined && !savedProfilesCommitted) {
+			error += `\nActive provider profile ${JSON.stringify(committedActiveProfileName)} changed, but the saved-profile write failed. Global settings can also have changed. Reload this window and check your settings.`
 		}
 
 		if (priorStateCopy) {

@@ -67,11 +67,22 @@
    Cost: about 15 minutes for this extension, tests, and replay.
    This projection assumes a rejected saved write has no durable effect; ambiguous
    storage acknowledgement and concurrent named-list RMW remain outside its scope.
+   CodeRabbit follow-up (#2990): partial active imports need explicit result
+   details (1 added), reset cleanup must follow the tombstone acknowledgement
+   (1 added), and the resetting window must publish the empty snapshot before
+   fallible cleanup (1 added). Expected: an import error names its changed active
+   profile and failed saved write; failed cleanup cannot leave old keys active.
+   Storage acknowledgement failure can leave the prior complete active record;
+   in that case no recovery copy is deleted. This is not a claim that unavailable
+   storage can persist a reset. Replay: three real-code failure tests fail before
+   the change. New sabotage checks target missing details and both reset guards.
+   Cost: about ten minutes for this extension and replay. The base passes and
+   all twelve sabotage configurations fail. The 193 focused failure tests pass.
    Input cloning and local reset ordering are checked by production unit tests;
    this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
-CONSTANTS SaveProfilesEarly, MetadataFatal
+CONSTANTS SaveProfilesEarly, MetadataFatal, ReportPartialImport, ResetStoreFirst, PublishReset
 CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease, RejectUnloaded
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
@@ -83,15 +94,16 @@ Missing == [endpoint |-> "old", key |-> "none", status |-> "missing", revision |
 SameValues(a,b) == a.endpoint = b.endpoint /\ a.key = b.key /\ a.status = b.status
 ResetEmpty == [Empty EXCEPT !.revision = "reset"]
 Safe(p) == p.key = "none" \/ p.key = p.endpoint
-VARIABLES durable, cached, phase, lastRead, resetPending, lastPatchSafe, patchUsed
-providerVars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed>>
+VARIABLES durable, cached, phase, lastRead, resetPending, lastPatchSafe, patchUsed, resetCleanupBeforeStore
+providerVars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed,resetCleanupBeforeStore>>
 VARIABLES resetStage, resetNewerWrite, resetFinishSafe
 resetVars == <<resetStage,resetNewerWrite,resetFinishSafe>>
-VARIABLES importPhase, savedKey, importOutcome, earlierRejected, metadataFailed
-importVars == <<importPhase,savedKey,importOutcome,earlierRejected,metadataFailed>>
+VARIABLES importPhase, savedKey, importOutcome, earlierRejected, metadataFailed, importDetailsShown
+importVars == <<importPhase,savedKey,importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
 vars == <<providerVars,resetVars,importVars>>
 SameRecord(w) == cached[w].revision = durable.revision
-ProviderInit == /\ patchUsed = {}
+ProviderInit == /\ resetCleanupBeforeStore = FALSE
+        /\ patchUsed = {}
         /\ lastPatchSafe = TRUE
         /\ resetPending = FALSE
         /\ durable \in {Old} \cup Errors
@@ -159,7 +171,19 @@ Patch(w) == /\ w \notin patchUsed
                   /\ (Unloaded(w) => durable' = durable))
             /\ patchUsed' = patchUsed \cup {w}
             /\ UNCHANGED <<phase,lastRead,resetPending>>
-ProviderNext == (Step /\ UNCHANGED <<lastPatchSafe,patchUsed>>) \/ (\E w \in Windows: Patch(w))
+ResetCleanupFails(w) ==
+    /\ durable' = ResetEmpty /\ resetPending' = TRUE
+    /\ cached' = (IF PublishReset THEN [cached EXCEPT ![w] = ResetEmpty] ELSE cached)
+    /\ lastRead' = [lastRead EXCEPT ![w] = "reset-partial"]
+    /\ UNCHANGED <<phase,lastPatchSafe,patchUsed,resetCleanupBeforeStore>>
+ResetStoreFails ==
+    /\ resetCleanupBeforeStore' = ~ResetStoreFirst
+    /\ UNCHANGED <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed>>
+ProviderNext == (Step /\ UNCHANGED <<lastPatchSafe,patchUsed,resetCleanupBeforeStore>>)
+    \/ ((\E w \in Windows: Patch(w)) /\ UNCHANGED resetCleanupBeforeStore)
+    \/ (\E w \in Windows: ResetCleanupFails(w)) \/ ResetStoreFails
+ResetStoreFailureKeepsRecovery == ~resetCleanupBeforeStore
+PartialResetUnconfigured == \A w \in Windows: lastRead[w] = "reset-partial" => cached[w].key = "none"
 
 PatchPreservesNewerProvider == lastPatchSafe
 
@@ -178,24 +202,26 @@ ResetStoreSettles == /\ resetStage \in {"held","released"} /\ resetStage' = "don
                      /\ resetFinishSafe' = ~resetNewerWrite /\ UNCHANGED resetNewerWrite
 ResetProtocol == ResetStoreBegin \/ ResetReturnsEarly \/ OtherWindowWrites \/ ResetStoreSettles
 ImportInit == /\ importPhase = "start" /\ savedKey = "prior" /\ importOutcome = "pending"
-              /\ earlierRejected = FALSE /\ metadataFailed = FALSE
+              /\ earlierRejected = FALSE /\ metadataFailed = FALSE /\ importDetailsShown = TRUE
 ImportPrepare == /\ importPhase = "start" /\ importPhase' = "prepared"
                  /\ savedKey' = IF SaveProfilesEarly THEN "new" ELSE savedKey
-                 /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed>>
+                 /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
 ActiveReject == /\ importPhase = "prepared" /\ importPhase' = "done"
                 /\ earlierRejected' = TRUE /\ importOutcome' = "failed"
-                /\ UNCHANGED <<savedKey,metadataFailed>>
+                /\ UNCHANGED <<savedKey,metadataFailed,importDetailsShown>>
 ActiveAccept == /\ importPhase = "prepared" /\ importPhase' = "active"
-                /\ UNCHANGED <<savedKey,importOutcome,earlierRejected,metadataFailed>>
+                /\ UNCHANGED <<savedKey,importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
 SavedCommit == /\ importPhase = "active" /\ importPhase' = "profiles" /\ savedKey' = "new"
-               /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed>>
+               /\ UNCHANGED <<importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
 SavedReject == /\ importPhase = "active" /\ importPhase' = "done" /\ importOutcome' = "failed"
+               /\ importDetailsShown' = ReportPartialImport
                /\ UNCHANGED <<savedKey,earlierRejected,metadataFailed>>
 MetadataFinish == /\ importPhase = "profiles" /\ importPhase' = "done"
                   /\ metadataFailed' \in BOOLEAN
                   /\ importOutcome' = IF metadataFailed' /\ MetadataFatal THEN "failed" ELSE "success"
-                  /\ UNCHANGED <<savedKey,earlierRejected>>
+                  /\ UNCHANGED <<savedKey,earlierRejected,importDetailsShown>>
 ImportProtocol == ImportPrepare \/ ActiveReject \/ ActiveAccept \/ SavedCommit \/ SavedReject \/ MetadataFinish
+PartialImportExplained == (importPhase = "done" /\ importOutcome = "failed" /\ ~earlierRejected) => importDetailsShown
 ImportFailureKeepsSavedKey == earlierRejected => savedKey = "prior"
 MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
 Init == ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE /\ ImportInit

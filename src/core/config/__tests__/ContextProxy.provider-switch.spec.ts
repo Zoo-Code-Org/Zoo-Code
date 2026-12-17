@@ -117,6 +117,30 @@ describe("provider snapshot isolation", () => {
 		expect(context.globalState.update).toHaveBeenCalledWith("language", "fr")
 	})
 
+	it("does not delete recovery data when the reset tombstone cannot be stored", async () => {
+		const { proxy, context, store, storedSecrets } = await setup()
+		storedSecrets.set("mimoApiKey", "legacy-backup")
+		store.mockRejectedValueOnce(new Error("reset unavailable"))
+		vi.mocked(context.secrets.delete).mockClear()
+		vi.mocked(context.globalState.update).mockClear()
+		await expect(proxy.resetAllState()).rejects.toThrow("reset unavailable")
+		expect(context.secrets.delete).not.toHaveBeenCalled()
+		expect(context.globalState.update).not.toHaveBeenCalled()
+		expect(storedSecrets.get("mimoApiKey")).toBe("legacy-backup")
+	})
+
+	it("keeps the durable and local active profile empty when later reset cleanup fails", async () => {
+		const { proxy, context } = await setup()
+		vi.mocked(context.secrets.delete).mockRejectedValueOnce(new Error("legacy cleanup failed"))
+		await expect(proxy.resetAllState()).rejects.toThrow("legacy cleanup failed")
+		const fresh = new ContextProxy(context)
+		await fresh.initialize()
+		for (const reader of [proxy, fresh]) {
+			expect(reader.getSecret("openAiApiKey")).toBeUndefined()
+			expect(reader.getProviderSettings().apiProvider).toBeUndefined()
+		}
+	})
+
 	it("publishes no partial profile while persistence is pending", async () => {
 		const { proxy, context, store, storedSecrets, original, replacement } = await setup()
 		const blocked = gate()
