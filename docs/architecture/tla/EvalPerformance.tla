@@ -7,7 +7,7 @@
 \* Local review: a nonnegative count helper rejected negative percentage deltas. Add ValidMeasurementsAvailable.
 \* Expect: RejectNegative fails for a measured improvement. Result: it fails. The real-code replay failed before the fix.
 \* Base passes in 96 states. Four sabotage variants fail. The signed-delta property test passes after the fix.
-\* Cost: one model and five configs. Time was not measured. Review ratchet: 4 covered, 0 added, 10 gap.
+\* Cost: one model and five configs. Time was not measured. Review ratchet: 5 covered, 0 added, 13 gap.
 \* PR #3066 review 6384520918: covered missing subset data, provider semantics, runtime identity, and zero accounting.
 \* Threads: discussion_r4956765562 and discussion_r4956765571. The measured and compatible oracles cover these rules.
 \* Gaps: workflow expression contexts, regression-evidence coverage, and three test-assertion findings.
@@ -18,6 +18,9 @@
 \* Round two gaps are test strength: schemas, attribution, test-worker cleanup, handoff waiting, and trigger/sampler coverage.
 \* PR #3066 threads: discussion_r4957148677, discussion_r4957148681, discussion_r4957148691, discussion_r4957148701.
 \* Review 6384989050 also requires trigger and sampler code tests; model input oracles cannot inspect those test assertions.
+\* Round three, PR #3066 review 6385318575: 1 covered runtime identity finding, 2 added isolation rules, 3 test-strength gaps.
+\* Threads discussion_r4957421639 and discussion_r4957421649 plus the regression-evidence check require code tests.
+\* ComparableMeansCompatible covers both seed and measurement runtime identities.
 EXTENDS Integers
 CONSTANTS CheckMeasured, CheckFailures, CheckCompatible, RejectNegative
 VARIABLES delta, measured, successes, compatible, failedWork, stage, available, numerator, compared

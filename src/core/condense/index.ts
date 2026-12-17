@@ -414,7 +414,12 @@ export async function summarizeConversation(options: SummarizeConversationOption
 	let cost = 0
 
 	try {
-		options.onCondensationStarted?.()
+		try {
+			const observerResult: unknown = options.onCondensationStarted?.()
+			void Promise.resolve(observerResult).catch(() => console.warn("Condensation observer failed"))
+		} catch {
+			console.warn("Condensation observer failed")
+		}
 		const stream = apiHandler.createMessage(promptToUse, requestMessages, metadata)
 
 		for await (const chunk of stream) {

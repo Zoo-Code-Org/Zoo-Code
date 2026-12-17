@@ -627,6 +627,40 @@ describe("Cline", () => {
 		)
 	})
 
+	it("preserves a saved streaming failure when late zero usage omits its message", async () => {
+		const task = await createTaskWithManualRetries()
+		const inputAccounting = { version: 1, semantics: "inclusive", input: 0, reads: 0, writes: 0 } as const
+		vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+		vi.spyOn(task, "attemptApiRequest")
+			.mockImplementationOnce(async function* () {
+				yield { type: "text", text: "partial" }
+				yield { type: "usage", inputTokens: 0, outputTokens: 0 }
+				const row = task.clineMessages.find((message) => message.say === "api_req_started")
+				if (!row) throw new Error("request row missing")
+				// Model the row saved by abortStream before a detached usage update.
+				row.text = JSON.stringify({
+					...JSON.parse(row.text ?? "{}"),
+					cancelReason: "streaming_failed",
+					streamingFailedMessage: "saved provider failure",
+				})
+				task.didRejectTool = true
+				yield { type: "usage", inputTokens: 0, outputTokens: 0, inputAccounting }
+			})
+			.mockImplementation(() => {
+				throw new Error("stop")
+			})
+		await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+		await vi.waitFor(() =>
+			expect(
+				JSON.parse(task.clineMessages.find((message) => message.say === "api_req_started")?.text ?? "{}"),
+			).toMatchObject({
+				inputAccounting,
+				cancelReason: "streaming_failed",
+				streamingFailedMessage: "saved provider failure",
+			}),
+		)
+	})
+
 	describe("cache-write TTL split in telemetry", () => {
 		it("bills a 1h cache write at the 1h rate when usage is captured after a cancelled stream", async () => {
 			// glm P1: the telemetry cost recompute inside captureUsageData must receive

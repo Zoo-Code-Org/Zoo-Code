@@ -1317,3 +1317,33 @@ it("records collector write failure without losing the correctness result", asyn
 	assert.ok(result.trace.notes.includes("hostPerformanceWriteFailed"))
 	assert.equal(result.trace.hostPerformance, undefined)
 })
+
+for (const fails of [false, true])
+	it(`keeps optional collector preparation outside activation (fails=${fails})`, async () => {
+		registerTestFixture(`collector-activation-${fails}`, {
+			limits: {
+				activationTimeoutMs: 1,
+				taskStartTimeoutMs: 1000,
+				taskRunTimeoutMs: 100,
+				usageDrainMs: 1,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("success")
+		let prepared = false
+		f.runtime.prepareHostPerformance = async () => {
+			await f.runtime.pause(2000)
+			prepared = true
+			if (fails) throw new Error("optional collector failed")
+		}
+		const result = await runAgentFixture(f.runtime, {
+			fixtureName: `collector-activation-${fails}`,
+			credential: CREDENTIAL,
+			observers: { shouldStop: () => true },
+		})
+		assert.equal(prepared, true)
+		assert.equal(result.execution.activated, true)
+		assert.equal(result.execution.taskAccepted, true)
+		assert.notEqual(result.execution.code, "ACTIVATION_FAILED")
+		assert.ok((result.trace.execution.timings.setupMs ?? 0) >= 2000)
+	})

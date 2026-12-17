@@ -62,4 +62,5 @@ Correctness and real provider cache behavior require the coding evaluation lane.
 
 After PR #3066 review, both workloads passed all five stages with a visible
 condensation result. The corrected collector recorded VS Code 1.101.2, Electron
-35.5.1, and Node 22.15.1. This smoke run is separate from the pilot samples.
+35.5.1, and Node 22.15.1. A later smoke run checked that the seed and measurement
+runtimes match. These smoke runs are separate from the pilot samples.

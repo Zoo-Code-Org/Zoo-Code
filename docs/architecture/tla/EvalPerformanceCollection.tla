@@ -1,5 +1,5 @@
 ---- MODULE EvalPerformanceCollection ----
-\* Source: task events and host samples. Sink: terminal measurement in runAgentFixture and createHostSampler.
+\* Source: task events and host samples. Sink: terminal measurement in runAgentFixture, nextHostCollection, and createHostSampler.
 \* Failure: drain, repeated terminals, or foreign events replace a completed measurement.
 \* Invariants: FrozenTerminal and MetadataPreserved. Expect: a removed freeze guard permits a late sample to replace the terminal.
 \* CPU collection and clocks are oracles. Base passes in 8 states. NoFreeze fails. No unexpected defect was found.

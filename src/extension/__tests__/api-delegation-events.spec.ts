@@ -92,3 +92,32 @@ it.each(["manual", "automatic"] as const)("forwards a %s condensation start", (t
 	task.emit(RooCodeEventName.TaskCondensationStarted, "parent-task", "attempt-1", trigger)
 	expect(listener).toHaveBeenCalledExactlyOnceWith("parent-task", "attempt-1", trigger)
 })
+
+it.each(["sync", "async"] as const)("isolates %s condensation listeners and preserves once listeners", async (mode) => {
+	const { api, provider } = setup()
+	const task = Object.assign(new EventEmitter<TaskEvents>(), { taskId: "parent-task" })
+	// The task double supplies the typed event API used by TaskCreated subscriptions.
+	provider.emit(RooCodeEventName.TaskCreated, task as unknown as Task)
+	api.on(
+		RooCodeEventName.TaskCondensationStarted,
+		mode === "sync"
+			? () => {
+					throw new Error("observer")
+				}
+			: async () => {
+					throw new Error("observer")
+				},
+	)
+	const once = vi.fn(),
+		normal = vi.fn()
+	api.once(RooCodeEventName.TaskCondensationStarted, once)
+	api.on(RooCodeEventName.TaskCondensationStarted, normal)
+	for (const id of ["a", "b"])
+		expect(() => task.emit(RooCodeEventName.TaskCondensationStarted, "parent-task", id, "manual")).not.toThrow()
+	await Promise.resolve()
+	expect(once).toHaveBeenCalledExactlyOnceWith("parent-task", "a", "manual")
+	expect(normal.mock.calls).toEqual([
+		["parent-task", "a", "manual"],
+		["parent-task", "b", "manual"],
+	])
+})

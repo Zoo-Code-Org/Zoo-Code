@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { randomUUID } from "node:crypto"
 import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
 import { runBoundedPreparation } from "./coding-compare.ts"
+import { assertOverheadRevisions } from "./performance-validation.ts"
 import { createPerformanceDriver } from "./performance-driver.ts"
 
 const out = process.env.HEAP_BENCHMARK_DIR
@@ -20,11 +21,7 @@ try {
 		base?: unknown
 		candidate?: unknown
 	}
-	if (
-		purpose === "overhead" &&
-		(typeof buildIdentity.base !== "string" || buildIdentity.base !== buildIdentity.candidate)
-	)
-		throw new Error("Overhead calibration requires the same revision on both sides")
+	assertOverheadRevisions(purpose, buildIdentity)
 	await fs.mkdir(path.join(out, "performance-runs"))
 	const generation = randomUUID()
 	await safeWriteJson(path.join(out, "performance-plan.json"), {

@@ -1,6 +1,7 @@
 import fs from "fs/promises"
 import { createHash } from "crypto"
 import { safeWriteJson } from "./safeJson"
+import { assertReplayRuntimeIdentity } from "./runtimeIdentity"
 import { sampleHeap } from "./sampling"
 import { replayEnvironment } from "./environment"
 import { closeSync, openSync, readFileSync, writeSync } from "fs"
@@ -145,6 +146,9 @@ for (const workload of ["repeated", "unique"] satisfies Workload[]) {
 				})
 
 			app = await launch("seed")
+			const seedRuntime = await app.evaluate(({ app }) =>
+				JSON.stringify({ vscode: app.getVersion(), ...process.versions }),
+			)
 			await waitForFile(path.join(temporaryRoot, "seed.ready"))
 			await fs.writeFile(path.join(temporaryRoot, "seed.close"), "close")
 			await app.close()
@@ -188,6 +192,10 @@ for (const workload of ["repeated", "unique"] satisfies Workload[]) {
 					],
 				)
 			app = await launch("measure")
+			const measuredRuntime = await app.evaluate(({ app }) =>
+				JSON.stringify({ vscode: app.getVersion(), ...process.versions }),
+			)
+			if (performanceMode) assertReplayRuntimeIdentity(seedRuntime, measuredRuntime)
 			const page = await app.firstWindow()
 			await app.evaluate(({ BrowserWindow }) =>
 				BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1200, height: 800 }),
@@ -317,9 +325,7 @@ for (const workload of ["repeated", "unique"] satisfies Workload[]) {
 				generation: process.env.HEAP_PERFORMANCE_GENERATION ?? "manual",
 				buildIdentity,
 				samplingEnabled,
-				vscode: await app.evaluate(({ app }) =>
-					JSON.stringify({ vscode: app.getVersion(), ...process.versions }),
-				),
+				vscode: measuredRuntime,
 				target,
 				stages,
 			}

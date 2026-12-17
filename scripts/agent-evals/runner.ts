@@ -45,6 +45,7 @@ export interface FinalWorkspaceSnapshot {
 }
 
 export interface AgentRuntime {
+	prepareHostPerformance?(): Promise<void>
 	readHostPerformance?(): Promise<unknown>
 	launch(workspaceFiles: readonly AgentFixtureWorkspaceFile[]): Promise<AgentHost>
 	connect(): AgentClient
@@ -289,6 +290,11 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 					code = "ACTIVATION_FAILED"
 					stopReason = "activationFailed"
 				} else {
+					try {
+						await runtime.prepareHostPerformance?.()
+					} catch {
+						/* Optional telemetry cannot reject activation. */
+					}
 					if (sessionLost) throw new Error("startup interrupted")
 					const requestId = randomUUID()
 					waiter = createTaskStartWaiter({ requestId, timeoutMs: fixture.limits.taskStartTimeoutMs })

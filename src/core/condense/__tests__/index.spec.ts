@@ -761,66 +761,73 @@ describe("summarizeConversation", () => {
 		expect(onCondensationStarted).not.toHaveBeenCalled()
 	})
 
-	it("should create summary with user role (fresh start model)", async () => {
-		const messages: ApiMessage[] = [
-			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Hi there", ts: 2 },
-			{ role: "user", content: "How are you?", ts: 3 },
-			{ role: "assistant", content: "I'm good", ts: 4 },
-			{ role: "user", content: "What's new?", ts: 5 },
-			{ role: "assistant", content: "Not much", ts: 6 },
-			{ role: "user", content: "Tell me more", ts: 7 },
-		]
+	it.each(["none", "sync", "async"] as const)(
+		"creates a fresh summary with observer result %s",
+		async (observerFailure) => {
+			const messages: ApiMessage[] = [
+				{ role: "user", content: "Hello", ts: 1 },
+				{ role: "assistant", content: "Hi there", ts: 2 },
+				{ role: "user", content: "How are you?", ts: 3 },
+				{ role: "assistant", content: "I'm good", ts: 4 },
+				{ role: "user", content: "What's new?", ts: 5 },
+				{ role: "assistant", content: "Not much", ts: 6 },
+				{ role: "user", content: "Tell me more", ts: 7 },
+			]
 
-		const onCondensationStarted = vi.fn()
-		const result = await summarizeConversation({
-			messages,
-			onCondensationStarted,
-			apiHandler: mockApiHandler,
-			systemPrompt: defaultSystemPrompt,
-			taskId,
-		})
+			const onCondensationStarted = vi.fn(() => {
+				if (observerFailure === "sync") throw new Error("observer failed")
+				if (observerFailure === "async") return Promise.reject(new Error("observer failed"))
+				return undefined
+			})
+			const result = await summarizeConversation({
+				messages,
+				onCondensationStarted,
+				apiHandler: mockApiHandler,
+				systemPrompt: defaultSystemPrompt,
+				taskId,
+			})
 
-		// Check that the API was called correctly
-		expect(mockApiHandler.createMessage).toHaveBeenCalled()
-		expect(onCondensationStarted).toHaveBeenCalledTimes(1)
-		expect(maybeRemoveImageBlocks).toHaveBeenCalled()
+			// Check that the API was called correctly
+			expect(mockApiHandler.createMessage).toHaveBeenCalled()
+			expect(onCondensationStarted).toHaveBeenCalledTimes(1)
+			expect(maybeRemoveImageBlocks).toHaveBeenCalled()
 
-		// Result contains all original messages (tagged) plus summary at end
-		expect(result.messages.length).toBe(messages.length + 1)
+			// Result contains all original messages (tagged) plus summary at end
+			expect(result.messages.length).toBe(messages.length + 1)
 
-		// All original messages should be tagged with condenseParent
-		const summaryMessage = result.messages.find((m) => m.isSummary)
-		expect(summaryMessage).toBeDefined()
-		const condenseId = summaryMessage!.condenseId
-		expect(condenseId).toBeDefined()
-		for (const msg of result.messages.filter((m) => !m.isSummary)) {
-			expect(msg.condenseParent).toBe(condenseId)
-		}
+			// All original messages should be tagged with condenseParent
+			const summaryMessage = result.messages.find((m) => m.isSummary)
+			expect(summaryMessage).toBeDefined()
+			const condenseId = summaryMessage!.condenseId
+			expect(condenseId).toBeDefined()
+			for (const msg of result.messages.filter((m) => !m.isSummary)) {
+				expect(msg.condenseParent).toBe(condenseId)
+			}
 
-		// Summary message is a user message with just text (fresh start model)
-		expect(summaryMessage!.role).toBe("user")
-		expect(Array.isArray(summaryMessage!.content)).toBe(true)
-		const content = summaryMessage!.content as any[]
-		expect(content).toHaveLength(2)
-		expect(content[1]).toEqual({ type: "text", text: STARTUP_READING_NOTE })
-		expect(content[0].type).toBe("text")
-		expect(content[0].text).toContain("## Conversation Summary")
-		expect(content[0].text).toContain("This is a summary")
+			// Summary message is a user message with just text (fresh start model)
+			expect(summaryMessage!.role).toBe("user")
+			expect(Array.isArray(summaryMessage!.content)).toBe(true)
+			const content = summaryMessage!.content as any[]
+			expect(content).toHaveLength(2)
+			expect(content[1]).toEqual({ type: "text", text: STARTUP_READING_NOTE })
+			expect(content[0].type).toBe("text")
+			expect(content[0].text).toContain("## Conversation Summary")
+			expect(content[0].text).toContain("This is a summary")
 
-		// Fresh start: effective API history should contain only the summary
-		const effectiveHistory = getEffectiveApiHistory(result.messages)
-		expect(effectiveHistory).toHaveLength(1)
-		expect(effectiveHistory[0].isSummary).toBe(true)
-		expect(effectiveHistory[0].role).toBe("user")
+			// Fresh start: effective API history should contain only the summary
+			const effectiveHistory = getEffectiveApiHistory(result.messages)
+			expect(effectiveHistory).toHaveLength(1)
+			expect(effectiveHistory[0].isSummary).toBe(true)
+			expect(effectiveHistory[0].role).toBe("user")
 
-		// Check the cost and token counts
-		expect(result.cost).toBe(0.05)
-		expect(result.summary).toBe("This is a summary")
-		// newContextTokens = countTokens(systemPrompt + summaryMessage) - counts actual content, not outputTokens
-		expect(result.newContextTokens).toBe(100) // countTokens mock returns 100
-		expect(result.error).toBeUndefined()
-	})
+			// Check the cost and token counts
+			expect(result.cost).toBe(0.05)
+			expect(result.summary).toBe("This is a summary")
+			// newContextTokens = countTokens(systemPrompt + summaryMessage) - counts actual content, not outputTokens
+			expect(result.newContextTokens).toBe(100) // countTokens mock returns 100
+			expect(result.error).toBeUndefined()
+		},
+	)
 
 	it("should preserve command blocks from first message in summary", async () => {
 		const messages: ApiMessage[] = [

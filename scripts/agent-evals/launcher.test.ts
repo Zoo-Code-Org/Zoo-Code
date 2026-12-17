@@ -1,3 +1,4 @@
+import { IpcClient } from "@roo-code/ipc"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import assert from "node:assert/strict"
@@ -264,4 +265,20 @@ it("does not expose authenticated proxy URLs from downloader failures", async ()
 it("leaves host metrics unavailable when no collector is configured", async () => {
 	const runtime = createHostRuntime({ root: repoRoot, artifactsDir: os.tmpdir() })
 	assert.equal(await runtime.readHostPerformance?.(), undefined)
+})
+
+it("exposes IPC readiness even when the optional collector has no ready marker", async (t) => {
+	t.mock.getter(IpcClient.prototype, "isReady", () => true)
+	const runtime = createHostRuntime({
+		root: repoRoot,
+		artifactsDir: os.tmpdir(),
+		performanceCollector: "absent-collector.cjs",
+	})
+	const client = runtime.connect()
+	try {
+		assert.equal(client.isReady, true)
+	} finally {
+		client.disconnect()
+		t.mock.restoreAll()
+	}
 })

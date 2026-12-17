@@ -18,14 +18,18 @@ export class HostPerformanceWriteError extends Error {
 	}
 }
 
-export async function readHostPerformanceFile(file: string, timeoutMs = 5_000): Promise<unknown> {
+export async function readHostPerformanceFile(
+	file: string,
+	timeoutMs = 5_000,
+	read: (file: string) => Promise<string> = (file) => fs.readFile(file, "utf8"),
+): Promise<unknown> {
 	const deadline = Date.now() + timeoutMs
 	while (true) {
 		try {
-			const status: unknown = JSON.parse(await fs.readFile(`${file}.done`, "utf8"))
+			const status: unknown = JSON.parse(await read(`${file}.done`))
 			if (typeof status !== "object" || status === null || !("ok" in status) || status.ok !== true)
 				throw new HostPerformanceWriteError()
-			return JSON.parse(await fs.readFile(file, "utf8")) as unknown
+			return JSON.parse(await read(file)) as unknown
 		} catch (error) {
 			if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
 			if (Date.now() >= deadline) throw new Error("Host performance handoff timed out")
@@ -34,12 +38,13 @@ export async function readHostPerformanceFile(file: string, timeoutMs = 5_000): 
 	}
 }
 
-// Give the optional collector a bounded startup window. IPC alone can start correctness work.
-export function collectorReadiness(now: () => number, graceMs = 2_000) {
-	let firstReady: number | undefined
-	return (ipcReady: boolean, collectorReady: boolean) => {
-		if (!ipcReady) return false
-		firstReady ??= now()
-		return collectorReady || now() - firstReady >= graceMs
-	}
+// This optional wait runs only after correctness IPC activation has succeeded.
+export async function waitForCollector(
+	ready: () => boolean,
+	now = Date.now,
+	pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+	graceMs = 2_000,
+): Promise<void> {
+	const deadline = now() + graceMs
+	while (!ready() && now() < deadline) await pause(20)
 }

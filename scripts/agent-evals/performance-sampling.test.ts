@@ -36,3 +36,24 @@ it("waits for a pending read and prevents reads after stop", async () => {
 	assert.equal(reads, 1)
 	assert.deepEqual(await sampler.stop(), { peakBytes: 42, samples: 1, intervalMs: 5 })
 })
+
+for (const failure of ["reject", -1, NaN, Infinity] as const)
+	it(`invalidates a valid sampled peak after ${failure}`, async () => {
+		let tick!: () => Promise<void> | undefined
+		let reads = 0
+		const sampler = sampleHeap(
+			async () => {
+				if (reads++ === 0) return 42
+				if (failure === "reject") throw new Error("late rejection")
+				return failure
+			},
+			50,
+			(callback) => {
+				tick = callback
+				return () => {}
+			},
+		)
+		await tick()
+		await tick()
+		assert.deepEqual(await sampler.stop(), { peakBytes: null, samples: 1, intervalMs: 50 })
+	})

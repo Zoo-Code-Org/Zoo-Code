@@ -14,7 +14,7 @@ import type { AgentClient, AgentHost, AgentRuntime, FinalWorkspaceSnapshot } fro
 import type { AgentFixtureWorkspaceFile } from "./contract.ts"
 import { identityUnavailable, measured, type MeasuredString, type TraceRunIdentity } from "./trace.ts"
 
-import { collectorReadiness, readHostPerformanceFile } from "./performance-handoff.ts"
+import { waitForCollector, readHostPerformanceFile } from "./performance-handoff.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -226,13 +226,9 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 		connect(): AgentClient {
 			const socket = path.join(temp ?? "", "ipc.sock")
 			const client = new IpcClient(socket, () => {})
-			const ready = collectorReadiness(options.now ?? Date.now)
 			return {
 				get isReady() {
-					return ready(
-						client.isReady,
-						!options.performanceCollector || existsSync(path.join(temp ?? "", "performance.json.ready")),
-					)
+					return client.isReady
 				},
 				onTaskEvent(listener) {
 					client.on(IpcMessageType.TaskEvent, listener)
@@ -247,6 +243,10 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 					client.disconnect()
 				},
 			}
+		},
+		async prepareHostPerformance() {
+			if (options.performanceCollector)
+				await waitForCollector(() => existsSync(path.join(temp ?? "", "performance.json.ready")))
 		},
 		async readHostPerformance() {
 			if (!temp || !options.performanceCollector) return undefined

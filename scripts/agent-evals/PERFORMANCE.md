@@ -28,6 +28,10 @@ standard errors, requests per correct task, and a token-weighted cache hit ratio
   Attempts remain unavailable when the evaluated revision emits no start event.
   Condensation calls do not emit normal request rows. Runs with condensation
   therefore exclude request and input totals from performance aggregates.
+- Correctness activation uses IPC readiness alone. A separate bounded collector wait
+  is part of setup, after activation and before task dispatch. Missing instrumentation
+  does not cause an activation failure.
+- The replay checks the actual seed and measurement runtime versions before it records a sample.
 - The evaluation host samples its own RSS every 50 ms. It measures user and
   system CPU between task start and the first terminal observation. Results
   include the process ID, scope, interval, and sample count. Shared process work
