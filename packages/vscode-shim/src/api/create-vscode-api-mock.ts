@@ -100,6 +100,7 @@ export function createVSCodeAPIMock(
 	window.setWorkspace(workspace)
 
 	// Environment mock with identity values
+	const onDidChangeTelemetryEnabledEmitter = new EventEmitter<boolean>()
 	const env = {
 		appName: `wrapper|cli|cli|${Package.version}`,
 		appRoot: options?.appRoot || import.meta.dirname,
@@ -110,6 +111,12 @@ export function createVSCodeAPIMock(
 		shell: process.env.SHELL || "/bin/bash",
 		uriScheme: "vscode",
 		uiKind: 1, // Desktop
+		// Mirror VS Code's telemetry env surface: activate() reads the flag
+		// and subscribes to the change event (updateTelemetryState).
+		isTelemetryEnabled: false,
+		onDidChangeTelemetryEnabled: onDidChangeTelemetryEnabledEmitter.event,
+		// Test-only fire handle, same pattern as WindowAPI._onDidChangeVisibleTextEditors.
+		_onDidChangeTelemetryEnabled: onDidChangeTelemetryEnabledEmitter,
 		openExternal: async (uri: Uri): Promise<boolean> => {
 			logs.info(`Would open external URL: ${uri.toString()}`, "VSCode.Env")
 			return true
