@@ -428,6 +428,22 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(mockContext.secrets.store).not.toHaveBeenCalled()
 		})
 
+		test("rejects a fallback that becomes unbound before deletion without changing storage", async () => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.getProfile)
+				.mockResolvedValueOnce({ name: "test-config", id: "test-id", ...settings })
+				.mockResolvedValue({ name: "test-config", id: "test-id", apiKey: "foreign-key" })
+			vi.mocked(mockContext.secrets.store).mockClear()
+			await expect(provider.deleteAndActivateProviderProfile("old-profile")).rejects.toThrow(
+				"credentials without a provider",
+			)
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(manager.deleteConfig).not.toHaveBeenCalled()
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.setModeConfig).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		})
+
 		test("skips an unbound fallback when deleting a profile and activates the next valid profile", async () => {
 			const manager = provider.providerSettingsManager
 			vi.mocked(manager.listConfig).mockResolvedValue([

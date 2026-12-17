@@ -236,6 +236,8 @@ MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
    Expected: bypassing the guard fails UnboundProfileNotActivated (1 added).
    CodeRabbit review at beabf06: rename needs its own public reject test.
    The guard is covered by UnboundProfileNotActivated (1 covered); add the replay.
+   The fallback recheck uses the same unbound guard. Its unit test changes the
+   named-only input between reads; that writer is outside the model (1 gap).
    Last-profile count and message-handler delegation are outside this projection
    (2 gaps). A unit test checks the last-profile refusal without a write.
    Schema reasons and metadata wording stay outside this model (gap).
