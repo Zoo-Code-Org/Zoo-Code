@@ -137,6 +137,17 @@ vitest.mock("../fetchers/modelCache", () => ({
 }))
 
 describe("RequestyHandler", () => {
+	it.each(["https://custom.example:bad/v1", "not-a-url", "ftp://custom.example/v1"])(
+		"rejects %s before constructing an authenticated client",
+		(requestyBaseUrl) => {
+			vi.mocked(OpenAI).mockClear()
+			expect(() => new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })).toThrow(
+				"Invalid Requesty base URL",
+			)
+			expect(OpenAI).not.toHaveBeenCalled()
+		},
+	)
+
 	const mockOptions = makeApiHandlerOptions({
 		requestyApiKey: "test-key",
 		requestyModelId: "coding/claude-4-sonnet",

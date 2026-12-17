@@ -77,59 +77,29 @@ describe("toRequestyServiceUrl", () => {
 		})
 	})
 
-	describe("error handling", () => {
-		it("should fall back to default URL for invalid baseUrl", () => {
-			const result = toRequestyServiceUrl("not-a-valid-url")
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalledWith("Invalid base URL provided, falling back to default")
-		})
-
-		it("should fall back to default URL for malformed URL", () => {
-			const result = toRequestyServiceUrl("ht!tp://[invalid")
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalled()
-		})
-
-		// Regression: the warning logged the raw URL or a regex-redacted copy. A malformed
-		// deep-link baseUrl leaked its credential text to the log before the consent dialog.
+	describe("invalid custom URLs", () => {
 		it.each([
-			"https://user:secret@host:invalid/v1",
-			"https://user:sec/ret@host:invalid/v1",
-			"https:/user:secret@host:invalid/v1",
-			"https:secret@h:bad",
-		])("should not log credential text from the invalid URL %s", (baseUrl) => {
+			"not-a-valid-url",
+			"https://custom.example:bad/v1",
+			"//custom.example/v1",
+			"ftp://custom.example/v1",
+			"https://user:secret@custom.example/v1",
+		])("rejects %s for every service", (baseUrl) => {
+			for (const service of ["router", "api", "app"] as const) {
+				expect(() => toRequestyServiceUrl(baseUrl, service)).toThrow("Invalid Requesty base URL")
+			}
+			expect(console.warn).not.toHaveBeenCalled()
+		})
+		it("rejects an invalid persisted type", () => {
+			// Persisted data can predate the string schema.
+			expect(() => toRequestyServiceUrl(123 as unknown as string)).toThrow("Invalid Requesty base URL")
+		})
+		it.each([null, undefined, "", "  "])("defaults when the custom URL is absent: %s", (baseUrl) => {
 			expect(toRequestyServiceUrl(baseUrl)).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalledTimes(1)
-			expect(String(vi.mocked(console.warn).mock.calls[0])).not.toMatch(/user|secret|sec\/ret/)
-		})
-
-		it("should fall back to default app URL for invalid baseUrl with app service", () => {
-			const result = toRequestyServiceUrl("invalid-url", "app")
-			expect(result).toBe("https://app.requesty.ai/")
-			expect(console.warn).toHaveBeenCalled()
-		})
-
-		it("should handle null baseUrl gracefully", () => {
-			const result = toRequestyServiceUrl(null)
-			expect(result).toBe("https://router.requesty.ai/v1")
-		})
-
-		it("should handle non-string baseUrl gracefully", () => {
-			// Exercise the runtime fallback for a persisted value with an invalid type.
-			const invalidBaseUrl = 123 as unknown as string
-			const result = toRequestyServiceUrl(invalidBaseUrl)
-			expect(result).toBe("https://router.requesty.ai/v1")
 		})
 	})
 
 	describe("edge cases", () => {
-		it("should handle protocol-relative URLs by falling back to default", () => {
-			const result = toRequestyServiceUrl("//custom.requesty.ai/v1")
-			// Protocol-relative URLs are not valid for URL constructor, will fall back
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalled()
-		})
-
 		it("should preserve query parameters", () => {
 			const result = toRequestyServiceUrl("https://custom.requesty.ai/v1?key=value")
 			expect(result).toBe("https://custom.requesty.ai/v1?key=value")
@@ -138,11 +108,6 @@ describe("toRequestyServiceUrl", () => {
 		it("should preserve URL fragments", () => {
 			const result = toRequestyServiceUrl("https://custom.requesty.ai/v1#section")
 			expect(result).toBe("https://custom.requesty.ai/v1#section")
-		})
-
-		it("should handle URLs with authentication", () => {
-			const result = toRequestyServiceUrl("https://user:pass@custom.requesty.ai/v1")
-			expect(result).toBe("https://user:pass@custom.requesty.ai/v1")
 		})
 	})
 })

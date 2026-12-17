@@ -7,26 +7,18 @@ const REQUESTY_SERVICE_HOSTS = {
 	api: "api.requesty.ai",
 }
 
-/**
- * Converts a base URL to a Requesty service URL with proper validation and fallback
- * @param baseUrl Optional custom base URL. Falls back to default if invalid or not provided
- * @param service The service type (router, app, or api). Defaults to 'router'
- * @returns A valid Requesty service URL
- */
+/** Resolve a Requesty service URL. Only an absent or blank URL uses the default. */
 export const toRequestyServiceUrl = (baseUrl?: string | null, service: URLType = "router"): string => {
-	// Handle null, undefined, empty string, or non-string values
-	const urlToUse = baseUrl && typeof baseUrl === "string" && baseUrl.trim() ? baseUrl.trim() : REQUESTY_BASE_URL
-
+	if (baseUrl != null && typeof baseUrl !== "string") throw new Error("Invalid Requesty base URL")
 	let url: URL
 	try {
-		url = new URL(urlToUse)
+		url = new URL(baseUrl?.trim() || REQUESTY_BASE_URL)
 	} catch {
-		// If the provided baseUrl is invalid, fall back to the default
-		if (baseUrl && baseUrl !== REQUESTY_BASE_URL) {
-			// Do not log the value. An untrusted deep-link URL can embed credentials.
-			console.warn("Invalid base URL provided, falling back to default")
-		}
-		url = new URL(REQUESTY_BASE_URL)
+		// Do not include the supplied URL: it can contain credentials.
+		throw new Error("Invalid Requesty base URL")
+	}
+	if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+		throw new Error("Invalid Requesty base URL")
 	}
 
 	if (service !== "router") {

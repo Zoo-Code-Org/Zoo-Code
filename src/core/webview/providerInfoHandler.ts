@@ -103,11 +103,13 @@ async function getOpenRouterModelProviders({ modelId, baseUrl }: ProviderInfoPar
 async function getRequestyKeyInfo({ apiKey, baseUrl }: ProviderInfoParams) {
 	if (!apiKey) return null
 
-	// A malformed custom URL must not fall back to the public API with the custom key.
-	const customBaseUrl = baseUrl?.trim()
-	if (customBaseUrl && !URL.canParse(customBaseUrl)) return null
+	let apiKeyUrl: URL
+	try {
+		apiKeyUrl = new URL("x/apikey", toRequestyServiceUrl(baseUrl, "api"))
+	} catch {
+		return null
+	}
 
-	const apiKeyUrl = new URL("x/apikey", toRequestyServiceUrl(customBaseUrl, "api"))
 	const body = await getJson(apiKeyUrl.toString(), {
 		Authorization: `Bearer ${apiKey}`,
 		"Content-Type": "application/json",
