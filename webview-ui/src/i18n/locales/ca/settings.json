@@ -723,7 +723,8 @@
 			"step2": "2. Autentica't amb el teu compte",
 			"step3": "3. Les credencials OAuth es desaran automàticament",
 			"setupInstructions": "Instruccions de configuració"
-		}
+		},
+		"requestyInvalidBaseUrl": "Introduïu un URL base HTTP o HTTPS vàlid sense nom d'usuari ni contrasenya."
 	},
 	"checkpoints": {
 		"timeout": {

@@ -721,7 +721,8 @@
 			"step2": "2. アカウントで認証",
 			"step3": "3. OAuth 認証情報は自動的に保存されます",
 			"setupInstructions": "セットアップ手順"
-		}
+		},
+		"requestyInvalidBaseUrl": "ユーザー名やパスワードを含まない有効な HTTP または HTTPS のベース URL を入力してください。"
 	},
 	"checkpoints": {
 		"timeout": {

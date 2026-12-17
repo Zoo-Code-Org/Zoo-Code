@@ -723,7 +723,8 @@
 			"step2": "2. Authentifie-toi avec ton compte",
 			"step3": "3. Les identifiants OAuth seront enregistrés automatiquement",
 			"setupInstructions": "Instructions de configuration"
-		}
+		},
+		"requestyInvalidBaseUrl": "Saisissez une URL de base HTTP ou HTTPS valide sans nom d’utilisateur ni mot de passe."
 	},
 	"checkpoints": {
 		"timeout": {

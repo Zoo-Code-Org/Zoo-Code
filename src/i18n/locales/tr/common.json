@@ -118,7 +118,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Roo Code geçmişi içe aktarılamadı: {{error}}"
+		"rooHistoryImport": "Roo Code geçmişi içe aktarılamadı: {{error}}",
+		"invalid_requesty_url": "Requesty temel URL ayarı geçersiz"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Kontrol noktası geri yüklenemedi ve görev durduruldu. Yeniden başlatmak ister misin?",

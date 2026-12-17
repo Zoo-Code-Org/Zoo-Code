@@ -722,7 +722,8 @@
 			"step2": "2. Hesabınla kimlik doğrula",
 			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
 			"setupInstructions": "Kurulum talimatları"
-		}
+		},
+		"requestyInvalidBaseUrl": "Kullanıcı adı veya parola içermeyen geçerli bir HTTP ya da HTTPS temel URL girin."
 	},
 	"checkpoints": {
 		"timeout": {

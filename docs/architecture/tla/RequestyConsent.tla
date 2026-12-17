@@ -4,9 +4,9 @@
 \* Failure: a provider profile is written without the user approving the dialog.
 \* Invariant: NoInstallWithoutConsent.
 \* Result, 2 links: holds in 25 states. Without the approval guard, TLC fails in 2 states.
-\* Not modeled: the visible provider instance. Dialog text is in RequestyDialogHost.tla.
+\* Not modeled: the visible provider instance. Destination rejection is in RequestyDestination.tla.
 \* Cost: TLC runs in under 1 second. Agent time is not measured.
-\* Review: 0 covered, 0 added, 2 gap (the log leak is in UrlRedaction.tla, the host spoof in RequestyDialogHost.tla).
+\* Review: 0 covered, 0 added, 2 gap (destination rejection and safe logging are in RequestyDestination.tla).
 
 CONSTANT Links                      \* the deep links that can arrive
 

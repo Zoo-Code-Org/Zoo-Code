@@ -722,7 +722,8 @@
 			"step2": "2. Melde dich mit deinem Konto an",
 			"step3": "3. Die OAuth-Anmeldedaten werden automatisch gespeichert",
 			"setupInstructions": "Einrichtungsanleitung"
-		}
+		},
+		"requestyInvalidBaseUrl": "Geben Sie eine gültige HTTP- oder HTTPS-Basis-URL ohne Benutzername oder Passwort ein."
 	},
 	"checkpoints": {
 		"timeout": {

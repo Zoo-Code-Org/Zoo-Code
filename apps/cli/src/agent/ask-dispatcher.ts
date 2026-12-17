@@ -505,8 +505,8 @@ export class AskDispatcher {
 		}
 
 		if (this.nonInteractive) {
-			this.outputManager.output("\n[retrying api request]")
-			// Auto-retry in non-interactive mode
+			// The host rejects this run. Cancellation would reopen and resume it.
+			this.outputManager.output("\n[API request needs user action]")
 			return { handled: true }
 		}
 

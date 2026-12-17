@@ -723,7 +723,8 @@
 			"step2": "2. Autentícate con tu cuenta",
 			"step3": "3. Las credenciales OAuth se guardarán automáticamente",
 			"setupInstructions": "Instrucciones de configuración"
-		}
+		},
+		"requestyInvalidBaseUrl": "Introduzca una URL base HTTP o HTTPS válida sin nombre de usuario ni contraseña."
 	},
 	"checkpoints": {
 		"timeout": {

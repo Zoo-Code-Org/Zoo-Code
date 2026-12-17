@@ -71,6 +71,8 @@ These indicate the task has stopped:
 | `auto_approval_max_req_reached` | Auto-approval limit hit     | Continue manually or stop   |
 | `resume_completed_task`         | Viewing completed task      | New task                    |
 
+In non-interactive mode, an `api_req_failed` ask rejects the current run. In stdin-stream mode, this error ends the stream. Automatic backoff for transient errors continues in the extension unless `exitOnError` is set.
+
 ### 3. Resumable Asks → `RESUMABLE` state
 
 | Ask Type      | What It Means             | Response Options  |

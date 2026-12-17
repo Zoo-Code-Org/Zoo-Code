@@ -118,7 +118,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Nie udało się zaimportować historii Roo Code: {{error}}"
+		"rooHistoryImport": "Nie udało się zaimportować historii Roo Code: {{error}}",
+		"invalid_requesty_url": "Nieprawidłowe ustawienie bazowego adresu URL Requesty"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Przywracanie punktu kontrolnego nie powiodło się i zadanie jest zatrzymane. Chcesz je uruchomić ponownie?",

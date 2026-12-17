@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "This will replace the active provider. Subsequent requests can send your conversation and workspace content to:\n{{url}}\n\nContinue only if you requested these credentials and trust this destination."
 	},
 	"errors": {
+		"invalid_requesty_url": "Invalid Requesty base URL setting",
 		"invalid_data_uri": "Invalid data URI format",
 		"error_copying_image": "Error copying image: {{errorMessage}}",
 		"error_opening_image": "Error opening image: {{error}}",

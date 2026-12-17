@@ -76,7 +76,7 @@ Count the "covered", "added" and "gap" results in the header. Count the findings
 
 ## File layout
 
-1. Name each spec after its subsystem. Example: `UrlRedaction.tla`.
+1. Name each spec after its subsystem. Example: `RequestyDestination.tla`.
 2. Name the config that must pass `Spec.cfg`. Name each other config `Spec.Variant.cfg`, for example a sabotage run that must fail.
 3. Keep every module in this folder. TLC finds the modules there.
 4. Put shared operators in `Common.tla`. Extract an operator when a second spec needs it, not before.

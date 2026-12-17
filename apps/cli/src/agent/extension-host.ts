@@ -493,22 +493,32 @@ export class ExtensionHost extends EventEmitter implements ExtensionHostInterfac
 
 				if (messageHandler) {
 					this.client.off("message", messageHandler)
+					this.client.off("messageUpdated", messageHandler)
 				}
 			}
 
-			// When exitOnError is enabled, listen for api_req_retry_delayed messages
-			// (sent by Task.ts during auto-approval retry backoff) and exit immediately.
+			// A complete API failure ask needs user action, so a headless run rejects.
+			// exitOnError also rejects transient retry backoff notifications.
 			let messageHandler: ((msg: ClineMessage) => void) | null = null
 
-			if (this.options.exitOnError) {
+			if (this.options.exitOnError || this.options.nonInteractive) {
 				messageHandler = (msg: ClineMessage) => {
-					if (msg.type === "say" && msg.say === "api_req_retry_delayed") {
+					if (
+						this.options.nonInteractive &&
+						msg.type === "ask" &&
+						msg.ask === "api_req_failed" &&
+						!msg.partial
+					) {
+						cleanup()
+						reject(new Error(msg.text || "API request failed"))
+					} else if (this.options.exitOnError && msg.type === "say" && msg.say === "api_req_retry_delayed") {
 						cleanup()
 						reject(new Error(msg.text?.split("\n")[0] || "API request failed"))
 					}
 				}
 
 				this.client.on("message", messageHandler)
+				this.client.on("messageUpdated", messageHandler)
 			}
 
 			this.client.once("taskCompleted", completeHandler)

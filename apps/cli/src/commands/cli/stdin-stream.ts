@@ -960,6 +960,7 @@ export async function runStdinStreamMode({ host, jsonEmitter, setStreamRequestId
 		}
 
 		if (!shouldShutdown) {
+			if (fatalStreamError) throw fatalStreamError
 			if (activeTaskPromise) {
 				await activeTaskPromise
 			} else if (host.client.hasActiveTask()) {
@@ -968,6 +969,8 @@ export async function runStdinStreamMode({ host, jsonEmitter, setStreamRequestId
 					queueDepth: lastQueueDepth,
 				}))
 			}
+			// The task catch emits an error event and resolves; preserve its fatal result.
+			if (fatalStreamError) throw fatalStreamError
 		}
 	} finally {
 		offClientError()

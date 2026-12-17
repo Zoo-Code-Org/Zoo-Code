@@ -122,7 +122,8 @@
 		"manual_url_auth_failed": "Autenticació manual per URL ha fallat",
 		"manual_url_auth_error": "Autenticació fallida",
 		"mode_import_failed": "Ha fallat la importació del mode: {{error}}",
-		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}"
+		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}",
+		"invalid_requesty_url": "La configuració de l'URL base de Requesty no és vàlida"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Ha fallat la restauració del punt de control i la tasca està aturada. Vols reiniciar-la?",

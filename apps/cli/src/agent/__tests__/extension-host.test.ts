@@ -4,7 +4,7 @@ import { providerIdentifiers } from "@roo-code/types"
 import { EventEmitter } from "events"
 import fs from "fs"
 
-import type { ExtensionMessage, WebviewMessage } from "@roo-code/types"
+import type { ClineMessage, ExtensionMessage, WebviewMessage } from "@roo-code/types"
 import { setRuntimeConfigValues } from "@roo-code/vscode-shim"
 
 import { DEFAULT_FLAGS } from "@/types/index.js"
@@ -519,6 +519,75 @@ describe("ExtensionHost", () => {
 	})
 
 	describe("runTask", () => {
+		const completion = () => ({
+			success: true,
+			stateInfo: {
+				state: AgentLoopState.IDLE,
+				isWaitingForInput: false,
+				isRunning: false,
+				isStreaming: false,
+				requiredAction: "start_task" as const,
+				description: "Task completed",
+			},
+		})
+
+		it.each(["message", "messageUpdated"] as const)(
+			"rejects a headless API failure through %s without cancelling or reopening",
+			async (event) => {
+				const host = createTestHost({ nonInteractive: true, integrationTest: true })
+				host.markWebviewReady()
+				const send = vi.spyOn(host, "emit")
+				const emitter = host.client.getEmitter()
+				const messageListeners = emitter.listenerCount("message")
+				const updateListeners = emitter.listenerCount("messageUpdated")
+				const run = host.runTask("test prompt")
+				const failed = expect(run).rejects.toThrow("Invalid Requesty base URL setting")
+				emitter.emit(event, {
+					ts: 1,
+					type: "ask",
+					ask: "api_req_failed",
+					text: "Invalid Requesty base URL setting",
+				})
+				// The old implementation resolves here instead of rejecting the run.
+				emitter.emit("taskCompleted", completion())
+				await failed
+				expect(send).not.toHaveBeenCalledWith("webviewMessage", expect.objectContaining({ type: "cancelTask" }))
+				expect(send).not.toHaveBeenCalledWith(
+					"webviewMessage",
+					expect.objectContaining({ type: "askResponse" }),
+				)
+				expect(emitter.listenerCount("message")).toBe(messageListeners)
+				expect(emitter.listenerCount("messageUpdated")).toBe(updateListeners)
+				// A direct host caller can start another run after handling the rejection.
+				const next = host.runTask("next prompt")
+				emitter.emit("taskCompleted", completion())
+				await expect(next).resolves.toBeUndefined()
+			},
+		)
+
+		it.each([false, true])(
+			"keeps retry notifications and partial asks nonterminal with headless=%s",
+			async (nonInteractive) => {
+				const host = createTestHost({ nonInteractive, integrationTest: true })
+				host.markWebviewReady()
+				const emitter = host.client.getEmitter()
+				const run = host.runTask("test prompt")
+				const result = expect(run).resolves.toBeUndefined()
+				const partial: ClineMessage = {
+					ts: 1,
+					type: "ask",
+					ask: "api_req_failed",
+					partial: true,
+					text: "Partial error",
+				}
+				emitter.emit("message", partial)
+				emitter.emit("message", { ts: 2, type: "say", say: "api_req_retry_delayed", text: "Retrying" })
+				if (!nonInteractive) emitter.emit("messageUpdated", { ...partial, partial: false })
+				emitter.emit("taskCompleted", completion())
+				await result
+			},
+		)
+
 		it.each([
 			{ nonInteractive: false, autoApprovalEnabled: true, expected: false },
 			{ nonInteractive: false, autoApprovalEnabled: false, expected: false },

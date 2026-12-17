@@ -724,7 +724,8 @@
 			"step2": "2. Uwierzytelnij się swoim kontem",
 			"step3": "3. Poświadczenia OAuth zostaną zapisane automatycznie",
 			"setupInstructions": "Instrukcja konfiguracji"
-		}
+		},
+		"requestyInvalidBaseUrl": "Wprowadź prawidłowy bazowy adres URL HTTP lub HTTPS bez nazwy użytkownika i hasła."
 	},
 	"checkpoints": {
 		"timeout": {

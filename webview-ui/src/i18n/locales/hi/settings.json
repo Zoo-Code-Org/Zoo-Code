@@ -722,7 +722,8 @@
 			"step2": "2. अपने खाते से प्रमाणीकरण करो",
 			"step3": "3. OAuth क्रेडेंशियल्स अपने आप सेव हो जाएँगे",
 			"setupInstructions": "सेटअप निर्देश"
-		}
+		},
+		"requestyInvalidBaseUrl": "उपयोगकर्ता नाम या पासवर्ड के बिना एक मान्य HTTP या HTTPS बेस URL दर्ज करें।"
 	},
 	"checkpoints": {
 		"timeout": {
