@@ -120,7 +120,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Falha ao importar o histórico do Roo Code: {{error}}"
+		"rooHistoryImport": "Falha ao importar o histórico do Roo Code: {{error}}",
+		"invalid_requesty_url": "A configuração da URL base do Requesty é inválida"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "A restauração do ponto de verificação falhou e a tarefa está parada. Quer reiniciá-la?",

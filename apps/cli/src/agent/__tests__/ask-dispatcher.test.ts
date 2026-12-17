@@ -6,6 +6,31 @@ import { OutputManager } from "../output-manager.js"
 import { PromptManager } from "../prompt-manager.js"
 
 describe("command approval display", () => {
+	it.each(["Invalid Requesty base URL setting", "API request failed"])(
+		"settles a headless API failure without waiting for input: %s",
+		async (text) => {
+			vi.spyOn(process.stdout, "write").mockReturnValue(true)
+			const sendMessage = vi.fn()
+			const promptManager = new PromptManager()
+			const prompt = vi.spyOn(promptManager, "promptForYesNo")
+			const dispatcher = new AskDispatcher({
+				outputManager: new OutputManager(),
+				promptManager,
+				sendMessage,
+				nonInteractive: true,
+			})
+			await expect(dispatcher.handleAsk({ ts: 1, type: "ask", ask: "api_req_failed", text })).resolves.toEqual({
+				handled: true,
+				response: "noButtonClicked",
+			})
+			expect(sendMessage.mock.calls).toEqual([
+				[{ type: "cancelTask" }],
+				[{ type: "askResponse", askResponse: "noButtonClicked" }],
+			])
+			expect(prompt).not.toHaveBeenCalled()
+		},
+	)
+
 	afterEach(() => {
 		vi.useRealTimers()
 		vi.restoreAllMocks()

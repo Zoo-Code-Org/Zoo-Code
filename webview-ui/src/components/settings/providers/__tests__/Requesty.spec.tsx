@@ -147,6 +147,23 @@ describe("Requesty", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Refresh failed")
 		fireEvent(
 			window,
+			new MessageEvent("message", { data: { type: "routerModels", routerModels: { requesty: {} } } }),
+		)
+		expect(screen.getByRole("alert")).toHaveTextContent("Refresh failed")
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: {
+					type: "singleRouterModelFetchResponse",
+					values: { provider: providerIdentifiers.litellm },
+					success: false,
+					error: "Unrelated failure",
+				},
+			}),
+		)
+		expect(screen.getByRole("alert")).toHaveTextContent("Refresh failed")
+		fireEvent(
+			window,
 			new MessageEvent("message", {
 				data: { type: "routerModels", routerModels: { requesty: { "valid/model": { contextWindow: 8192 } } } },
 			}),

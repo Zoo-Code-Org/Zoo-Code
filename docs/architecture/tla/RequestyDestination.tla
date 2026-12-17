@@ -10,7 +10,7 @@
    Failure F4: a rejected URL throws during settings link rendering.
    Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted, RenderSafe,
    InvalidRenderHasNoLink, NoPreviousHandlerUse, NoDraftBalanceQuery,
-   CallbackOriginBound, and InvalidRetryRequiresUser.
+   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled.
    Expected: reproduce partial validation and hostname replacement; no new finding.
    Authored after review and initial edits. Parsing is a class oracle; this
    model does not copy WHATWG parsing or claim DNS and redirect protection.
@@ -58,11 +58,21 @@
    Invalid UI reason and refresh-error events are checked in webview tests;
    this model does not represent rendered wording or notification ordering (gap).
    Cost: about 15 minutes for the third ratchet and real-boundary replays.
+   Ratchet round 4 (Claude): headless api_req_failed returns without answering
+   the ask (1 added). Expected: a noninteractive client sends a negative answer
+   and cancels the task rather than waiting forever. This prevents the outer
+   stream loop from retrying after a negative answer. Requesty reaches this gap.
+   Source: Task manual validation ask; sink: AskDispatcher.handleApiFailedRetry.
+   Replay: two headless dispatcher tests fail before the response is sent.
+   Translation completeness and rendered wording are outside this URL model;
+   CI checks locale parity separately. Base: 96 inputs, pass; all ten sabotages
+   fail. CLI dispatcher tests and the locale-parity check pass. Cost: about five
+   minutes for this extension.
 *)
-CONSTANT RetryInvalid
+CONSTANT RetryInvalid, HeadlessSettles
 CONSTANTS SharedReject, RewriteCustom, RejectValid, RenderGuard, ConstructorReject, QueryDraftBalance, KeepInvalidLink, BindCustomCallback
 VARIABLE input
-Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry"}
+Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry", "headlessRetry"}
 Classes == {"absent", "official", "custom", "lookalike", "port", "invalid", "scheme", "userinfo"}
 Inputs == [caller : Callers, class : Classes]
 Bad == input.class \in {"invalid", "scheme", "userinfo"}
@@ -90,5 +100,6 @@ NoDraftBalanceQuery == input.caller = "balanceEdit" => Destination = "reject"
 CallbackDestination == IF input.caller = "oauthCallback" /\ Custom /\ ~BindCustomCallback THEN "official" ELSE Destination
 CallbackOriginBound == (input.caller = "oauthCallback" /\ Custom) => CallbackDestination = input.class
 InvalidRetryRequiresUser == (input.caller = "retry" /\ Bad) => ~RetryInvalid
+HeadlessErrorSettled == input.caller = "headlessRetry" => HeadlessSettles
 Spec == Init /\ [][Next]_input
 ====
