@@ -11,6 +11,7 @@
  * - Backspace at start of line: Merge with previous line
  * - Escape: Clear all lines
  * - Arrow keys: Navigate within and between lines
+ * - Alt/Option+Arrow at the first/last line: Prompt history
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
@@ -36,12 +37,12 @@ export interface MultilineTextInputProps {
 	 */
 	onEscape?: () => void
 	/**
-	 * Called when up arrow is pressed while cursor is on the first line
+	 * Called when Alt/Option+Up is pressed while the cursor is on the first line
 	 * Use this to trigger history navigation
 	 */
 	onUpAtFirstLine?: () => void
 	/**
-	 * Called when down arrow is pressed while cursor is on the last line
+	 * Called when Alt/Option+Down is pressed while the cursor is on the last line
 	 * Use this to trigger history navigation
 	 */
 	onDownAtLastLine?: () => void
@@ -284,7 +285,7 @@ export function MultilineTextInput({
 				return
 			}
 
-			// Arrow up: move cursor up one line, or trigger history if on first line
+			// Arrow up: move cursor up one line; with Alt/Option on the first line, recall history
 			if (key.upArrow) {
 				if (!showCursor) return
 				const lines = currentValue.split("\n")
@@ -297,14 +298,15 @@ export function MultilineTextInput({
 					const newCursorIndex = getIndexFromPosition(currentValue, line - 1, newCol)
 					cursorIndexRef.current = newCursorIndex
 					setCursorIndex(newCursorIndex)
-				} else {
-					// On first line - trigger history navigation callback
+				} else if (key.meta) {
+					// On the first line with Alt/Option: trigger history navigation callback.
+					// A plain Up stays in the draft: pure cursor movement at the edge.
 					onUpAtFirstLine?.()
 				}
 				return
 			}
 
-			// Arrow down: move cursor down one line, or trigger history if on last line
+			// Arrow down: move cursor down one line; with Alt/Option on the last line, recall history
 			if (key.downArrow) {
 				if (!showCursor) return
 				const lines = currentValue.split("\n")
@@ -317,8 +319,9 @@ export function MultilineTextInput({
 					const newCursorIndex = getIndexFromPosition(currentValue, line + 1, newCol)
 					cursorIndexRef.current = newCursorIndex
 					setCursorIndex(newCursorIndex)
-				} else {
-					// On last line - trigger history navigation callback
+				} else if (key.meta) {
+					// On the last line with Alt/Option: trigger history navigation callback.
+					// A plain Down stays in the draft: pure cursor movement at the edge.
 					onDownAtLastLine?.()
 				}
 				return
