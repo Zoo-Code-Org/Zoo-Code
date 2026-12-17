@@ -6,6 +6,7 @@ import {
 	providerSettingsSchema,
 	type ProviderSettings,
 	codebaseIndexProviderSchema,
+	retiredProviderIdentifiers,
 	type CodebaseIndexProvider,
 } from "@roo-code/types"
 
@@ -25,7 +26,6 @@ const activeKeys = new Set<string>([
 ])
 const valuesSchema = providerSettingsSchema.extend({ currentApiConfigName: z.string().optional() })
 const snapshotSchema = z.object({ version: z.literal(1), revision: z.string().optional(), values: valuesSchema })
-
 const legacyProfilesSchema = z.object({
 	currentApiConfigName: z.string(),
 	apiConfigs: z.record(z.string(), z.unknown()),
@@ -119,7 +119,7 @@ export type ActiveProviderLoad =
 /** Read one complete record. Never combine legacy endpoint and key fields. */
 export async function loadActiveProviderSettings(
 	storage: Pick<SecretStorage, "get">,
-	_legacySelectedName?: string,
+	legacySelectedName?: string,
 	activeKey: string | null = ACTIVE_PROVIDER_SECRET_KEY,
 ): Promise<ActiveProviderLoad> {
 	let raw: string | undefined
@@ -144,5 +144,32 @@ export async function loadActiveProviderSettings(
 		}
 	}
 
-	return { status: "missing" }
+	// Legacy profiles already contain each destination and its credentials together.
+	// Do not write during hydration: another window can commit a newer record now.
+	try {
+		raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+	} catch {
+		return { status: "unreadable" }
+	}
+	if (raw === undefined) return { status: "missing" }
+	try {
+		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
+		if (!profiles.success) return { status: "invalid" }
+		const name =
+			legacySelectedName !== undefined && Object.hasOwn(profiles.data.apiConfigs, legacySelectedName)
+				? legacySelectedName
+				: profiles.data.currentApiConfigName
+		if (!Object.hasOwn(profiles.data.apiConfigs, name)) return { status: "missing" }
+		const selected = profiles.data.apiConfigs[name]
+		if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return { status: "invalid" }
+		// The shared schema rejects unknown providers. Roo profiles need explicit migration.
+		if ("apiProvider" in selected && selected.apiProvider === retiredProviderIdentifiers.roo)
+			return { status: "invalid" }
+		const values = valuesSchema.safeParse({ ...selected, currentApiConfigName: name })
+		return values.success && !hasUnboundProviderCredentials(values.data)
+			? { status: "loaded", values: pickActiveProviderValues(values.data) }
+			: { status: "invalid" }
+	} catch {
+		return { status: "invalid" }
+	}
 }
