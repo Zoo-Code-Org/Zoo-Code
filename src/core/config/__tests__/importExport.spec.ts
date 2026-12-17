@@ -20,6 +20,7 @@ import {
 } from "../importExport"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
 import { ContextProxy } from "../ContextProxy"
+import { ACTIVE_PROVIDER_SECRET_KEY } from "../activeProviderSettings"
 import { CustomModesManager } from "../CustomModesManager"
 import { Package } from "../../../shared/package"
 import { flushMacrotasks } from "../../../test-utils/timers"
@@ -224,11 +225,9 @@ describe("importExport", () => {
 		})
 
 		it("waits for each provider-state write before reporting success", async () => {
-			const currentProfileWrite = createDeferred<void>()
 			const providerSettingsWrite = createDeferred<void>()
 			const profileMetadataWrite = createDeferred<void>()
 			mockContextProxy.setValue.mockImplementation((key) => {
-				if (key === "currentApiConfigName") return currentProfileWrite.promise
 				if (key === "listApiConfigMeta") return profileMetadataWrite.promise
 				return Promise.resolve()
 			})
@@ -245,13 +244,9 @@ describe("importExport", () => {
 			})
 
 			await vi.waitFor(() =>
-				expect(mockContextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "test"),
+				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "test"),
 			)
-			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
-			expect(settled).toBe(false)
-
-			currentProfileWrite.resolve()
-			await vi.waitFor(() => expect(mockContextProxy.setProviderSettings).toHaveBeenCalled())
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
 			expect(settled).toBe(false)
 
@@ -266,7 +261,7 @@ describe("importExport", () => {
 		})
 
 		it("reports failure without continuing after a provider-state write rejects", async () => {
-			mockContextProxy.setValue.mockRejectedValueOnce(new Error("current profile write failed"))
+			mockContextProxy.setProviderSettings.mockRejectedValueOnce(new Error("current profile write failed"))
 
 			const result = await importSettingsFromPath("/mock/path/settings.json", {
 				providerSettingsManager: mockProviderSettingsManager,
@@ -275,8 +270,54 @@ describe("importExport", () => {
 			})
 
 			expect(result).toEqual({ success: false, error: "current profile write failed" })
-			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
+		})
+
+		it("retains the complete active profile when the imported snapshot store fails", async () => {
+			const proxy = new ContextProxy(mockExtensionContext)
+			await proxy.initialize()
+			const previous = {
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://previous.example.invalid/v1",
+				openAiApiKey: "previous-key",
+			}
+			await proxy.setProviderSettings(previous, "previous")
+			const store = vi.mocked(mockExtensionContext.secrets.store)
+			const originalStore = store.getMockImplementation()
+			store.mockImplementation(async (key, value) => {
+				if (key === ACTIVE_PROVIDER_SECRET_KEY && value.includes("https://next.example.invalid/v1")) {
+					throw new Error("active record failed")
+				}
+				await originalStore?.(key, value)
+			})
+			;(fs.readFile as Mock).mockResolvedValue(
+				JSON.stringify({
+					providerProfiles: {
+						currentApiConfigName: "next",
+						apiConfigs: {
+							next: {
+								apiProvider: providerIdentifiers.openai,
+								openAiBaseUrl: "https://next.example.invalid/v1",
+								openAiApiKey: "next-key",
+							},
+						},
+					},
+					globalSettings: { currentApiConfigName: "next" },
+				}),
+			)
+			const result = await importSettingsFromPath("/mock/path/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: proxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result).toMatchObject({ success: false })
+			const reopened = new ContextProxy(mockExtensionContext)
+			await reopened.initialize()
+			for (const reader of [proxy, reopened]) {
+				expect(reader.getGlobalState("currentApiConfigName")).toBe("previous")
+				expect(reader.getProviderSettings()).toMatchObject(previous)
+			}
 		})
 
 		it("restores the prior command lists when a failure follows the state write", async () => {
@@ -420,7 +461,7 @@ describe("importExport", () => {
 			})
 
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
-			expect(mockContextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "test")
+			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "test")
 
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test", id: "test-id", apiProvider: providerIdentifiers.openai },
@@ -561,7 +602,7 @@ describe("importExport", () => {
 
 			// Should call setValues with an empty object since globalSettings is missing.
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({})
-			expect(mockContextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "test")
+			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "test")
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test", id: "test-id", apiProvider: providerIdentifiers.openai },
 				{ name: "default", id: "default-id", apiProvider: providerIdentifiers.anthropic },
@@ -1489,7 +1530,7 @@ describe("importExport", () => {
 			})
 
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
-			expect(mockContextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "openai-provider")
+			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.any(Object), "openai-provider")
 		})
 
 		describe("lenient import with invalid providers", () => {
@@ -1949,7 +1990,10 @@ describe("importExport", () => {
 				expect(importedProfiles.currentApiConfigName).toBe("valid-fallback-profile")
 
 				// contextProxy should also be set with the fallback profile name
-				expect(mockContextProxy.setValue).toHaveBeenCalledWith("currentApiConfigName", "valid-fallback-profile")
+				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(
+					expect.any(Object),
+					"valid-fallback-profile",
+				)
 
 				// The invalid profile should NOT be imported
 				expect(importedProfiles.apiConfigs["invalid-current-profile"]).toBeUndefined()

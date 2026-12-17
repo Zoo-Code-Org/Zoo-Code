@@ -21,13 +21,19 @@
    snapshot change. A real VS Code profile E2E also rejects the original stale
    key on a keyless endpoint. The initial split-write fix was not cross-window safe.
    Cost: about 40 minutes for the first model, replays, and its review ratchet.
-   Results: base passes (1118 states). Key refresh fails (57), split writes
+   Results: base passes (1306 states). Key refresh fails (57), split writes
    fail (280), and reset deletion fails (9). Real three-host E2E passes.
    Ratchet: initial spec redundancy removed (1 gap); subtask fixture corruption
    was a saved-profile-list gap (1 gap). User multi-window review adds the shared
    durable record and key-only refresh failures (2 added). Reset must block legacy fallback (1 added).
    Reset history distinguishes a fresh missing record from a deleted record.
    Extended model result: no new failure beyond these known classes.
+   Review: failed-write history contradicted UNCHANGED (1 added); old
+   sabotage configs were not removed from the first commit (1 gap).
+   Import name/content grouping is covered by whole-record commits (1 covered).
+   Explicit endpoint edits can retain local keys. This model does not validate
+   caller intent or cover partial edits (1 gap); concurrent whole records use
+   last-writer-wins, so it does not prove that stale edits cannot be lost.
    Input cloning and local reset ordering are checked by production unit tests;
    this model abstracts the local mutex rather than repeating its implementation.
 *)
@@ -58,7 +64,7 @@ CommitFails(w) == /\ ~SplitWrites /\ phase[w] = "ready"
                   /\ durable' \in {durable,Intent(w)}
                   /\ resetPending' = IF durable' = durable THEN resetPending ELSE FALSE
                   /\ phase' = [phase EXCEPT ![w] = "done"]
-                  /\ UNCHANGED <<cached,lastRead,resetPending>>
+                  /\ UNCHANGED <<cached,lastRead>>
 Clear(w) == /\ SplitWrites /\ phase[w] = "ready" /\ durable \notin Errors
             /\ durable' = [durable EXCEPT !.key = "none"]
             /\ phase' = [phase EXCEPT ![w] = "endpoint"]

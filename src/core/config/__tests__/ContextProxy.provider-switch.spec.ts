@@ -145,6 +145,36 @@ describe("provider snapshot isolation", () => {
 		expect(reopened.getProviderSettings()).toMatchObject(a)
 		expect(reopened.getGlobalState("currentApiConfigName")).toBe("a")
 	})
+	it.each(
+		[false, true].flatMap((reverse) =>
+			[false, true].flatMap((keyA) => [false, true].map((keyB) => ({ reverse, keyA, keyB }))),
+		),
+	)("preserves snapshot provenance across write orders: %j", async ({ reverse, keyA, keyB }) => {
+		const { proxy: first, context } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		const intents = [
+			{
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://a.example/v1",
+				openAiApiKey: keyA ? "a" : undefined,
+			},
+			{
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://b.example/v1",
+				openAiApiKey: keyB ? "b" : undefined,
+			},
+		]
+		const windows = [first, second]
+		const order = reverse ? [1, 0] : [0, 1]
+		for (const index of order) await windows[index].setProviderSettings(intents[index])
+		for (const window of windows) await window.refreshSecrets()
+		for (const index of [0, 1]) expect(windows[index].getProviderSettings()).toMatchObject(intents[index])
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject(intents[order[1]])
+	})
+
 	it("commits provider patches together and preserves omitted fields", async () => {
 		const { proxy, context, replacement } = await setup()
 		await proxy.setValues({ ...replacement, currentApiConfigName: "patched" })
