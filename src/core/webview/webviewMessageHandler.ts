@@ -2914,7 +2914,9 @@ export const webviewMessageHandler = async (
 				}
 
 				try {
-					await provider.providerSettingsManager.deleteConfig(oldName)
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						await provider.providerSettingsManager.deleteConfig(oldName)
+					})
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
 					provider.log(

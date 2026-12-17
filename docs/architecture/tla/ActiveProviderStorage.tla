@@ -11,7 +11,7 @@ Failure: a keyless replacement inherits the previous key.
 Failure: a failed store publishes a new local profile.
 Cost: initial model and finite-domain property test; 14 property cases and 600 focused cases passed; initial TLC used 32 states.
 Initial findings: null result; publication and mixed-credential faults failed in 6 and 24 states.
-Current TLC: base 144 states; early-publication, mixed and partial-named faults fail at 6, 28 and 10 states. The model checks a contract, not implementation correctness.
+Current TLC: base 208 states; early-publication, mixed, partial-named and unavailable faults fail at 6, 32, 10 and 11 states. The model checks a contract, not implementation correctness.
 Reset models the root single-window deletion path. Later layers add the tombstone.
 Review ratchet #3090: covered 2 planned layers, added 2 (whole-profile and named-save rules), gap 0.
 CI ratchet: API.setConfiguration saves the complete active snapshot, not the partial input.

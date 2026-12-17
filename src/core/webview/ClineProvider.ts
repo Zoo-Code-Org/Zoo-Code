@@ -2365,12 +2365,10 @@ export class ClineProvider
 			await this.postStateToWebview()
 			return id
 		}
-		return activate
-			? this.contextProxy.withProviderSettingsMutation(persist, {
-					allowUnloaded: async () =>
-						!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
-				})
-			: persist((values, selectedName) => this.contextProxy.setProviderSettings(values, selectedName))
+		return this.contextProxy.withProviderSettingsMutation(persist, {
+			allowUnloaded: async () =>
+				!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
+		})
 	}
 
 	async deleteProviderProfile(profileToDelete: ProviderSettingsEntry) {
