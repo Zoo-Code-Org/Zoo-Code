@@ -1,16 +1,14 @@
-import { createRequire } from "node:module"
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { downloadAndUnzipVSCode } from "@vscode/test-electron"
+import { build } from "esbuild"
+import { _electron } from "@playwright/test"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, "../..")
 const packageJson = JSON.parse(await readFile(path.join(here, "package.json"), "utf8"))
-const requireFromExtension = createRequire(path.join(root, "src/package.json"))
-const { build } = requireFromExtension("esbuild")
-const { _electron } = createRequire(path.join(root, "webview-ui/package.json"))("@playwright/test")
 const temporary = await mkdtemp(path.join(tmpdir(), "zoo-draft-e2e-"))
 try {
 	const extension = path.join(temporary, "extension")
@@ -27,18 +25,10 @@ try {
 			engines: { vscode: "^1.100.0" },
 		}),
 	)
-	const modulePath = path.join(temporary, "draft.cjs")
 	const testPath = path.join(temporary, "test.cjs")
+
 	await build({
-		entryPoints: [path.join(root, "src/core/webview/worktree/includeDraft.ts")],
-		outfile: modulePath,
-		bundle: true,
-		platform: "node",
-		format: "cjs",
-		external: ["vscode"],
-	})
-	await build({
-		entryPoints: [path.join(here, "src/worktree-draft/index.ts")],
+		entryPoints: [path.join(here, "worktree-draft/index.ts")],
 		outfile: testPath,
 		bundle: true,
 		platform: "node",
@@ -63,14 +53,12 @@ try {
 			`--user-data-dir=${path.join(temporary, "user-data")}`,
 			`--extensions-dir=${path.join(temporary, "extensions")}`,
 		],
-		env: { ...process.env, ZOO_DRAFT_MODULE: modulePath, ZOO_DRAFT_WORKSPACE: workspace, ZOO_DRAFT_READY: ready },
+		env: { ...process.env, ZOO_DRAFT_WORKSPACE: workspace, ZOO_DRAFT_READY: ready },
 		timeout: 60_000,
 	})
 	try {
 		const page = await app.firstWindow()
-		page.on("console", (message) => {
-			if (message.text().includes("PASS:")) console.log(message.text())
-		})
+
 		const waitStage = async (stage) => {
 			const deadline = Date.now() + 60_000
 			while (Date.now() < deadline) {
@@ -95,7 +83,8 @@ try {
 			await input.fill(destination)
 			await input.press("Enter")
 		}
-		await waitStage("done")
+		const result = await waitStage("done")
+		for (const line of result.completed) console.log(line)
 		await writeFile(ready + ".finished", "done")
 		console.log("PASS: real Save As cancellation, explicit path, and save error")
 	} catch (error) {

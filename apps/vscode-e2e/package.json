@@ -2,8 +2,8 @@
 	"name": "@roo-code/vscode-e2e",
 	"private": true,
 	"scripts": {
-		"lint": "eslint src --ext=ts --max-warnings=0",
-		"check-types": "tsc -p tsconfig.esm.json --noEmit",
+		"lint": "eslint src worktree-draft --ext=ts --max-warnings=0",
+		"check-types": "tsc -p tsconfig.esm.json --noEmit && tsc -p worktree-draft/tsconfig.json --noEmit",
 		"format": "prettier --write src",
 		"test:mock-auth": "pnpm --filter @roo-code/types build && tsc -p tsconfig.json && node --test out/mock-auth.spec.js out/mock-auth.property.spec.js",
 		"test:ci": "pnpm -w bundle && pnpm test:run",
@@ -35,6 +35,7 @@
 		"dotenv-cli": "11.0.0",
 		"glob": "11.1.0",
 		"mocha": "11.8.0",
-		"rimraf": "6.0.1"
+		"rimraf": "6.0.1",
+		"esbuild": "0.28.2"
 	}
 }

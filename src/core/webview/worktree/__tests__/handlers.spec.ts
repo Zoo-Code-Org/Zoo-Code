@@ -54,6 +54,7 @@ describe("handleCreateWorktreeInclude", () => {
 		else vi.mocked(vscode.window.showTextDocument).mockRejectedValue(new Error("cannot display"))
 		const result = await handleCreateWorktreeInclude({ cwd, log }, "patterns")
 		expect(result.success).toBe(false)
+		expect(result.message).toContain(`cannot ${step}`)
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(result.message)
 		expect(log).toHaveBeenCalledWith(result.message)
 		expect(vscode.window.showInformationMessage).not.toHaveBeenCalled()

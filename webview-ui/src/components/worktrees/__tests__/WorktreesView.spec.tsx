@@ -23,8 +23,13 @@ function receive(data: unknown) {
 
 describe("worktree include draft action", () => {
 	beforeEach(() => vi.clearAllMocks())
+	afterEach(() => {
+		vi.clearAllTimers()
+		vi.useRealTimers()
+	})
 
 	it("requests a draft with the exact patterns and waits for the host result", () => {
+		vi.useFakeTimers()
 		render(<WorktreesView />)
 		receive({
 			type: "worktreeList",
@@ -44,6 +49,8 @@ describe("worktree include draft action", () => {
 			type: "createWorktreeInclude",
 			worktreeIncludeContent: "node_modules\n.env",
 		})
+		expect(button).toBeDisabled()
+		act(() => vi.advanceTimersByTime(600))
 		expect(button).toBeDisabled()
 		receive({ type: "worktreeResult", success: true, text: "Draft opened" })
 		expect(button).toBeEnabled()

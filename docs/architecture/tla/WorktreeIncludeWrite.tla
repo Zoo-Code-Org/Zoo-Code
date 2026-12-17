@@ -5,15 +5,20 @@
    discard and cancelled Save must not write. Explicit Save As is an oracle. *)
 (* Historical ratchet: two added invariants and three gaps in the old writer
    model. That writer is removed; its races are no longer extension actions. *)
-(* Claude editor review 7c6ea058: covered=0, added=2, gap=4: notice visibility and ordering added;
-   CI caching, lint, polling-test coverage and header metadata stay outside. *)
-(* All six review actions are tracked in tests/config or this header. Save As
+(* Editor review: covered=0, added=2, gap=4 for numbered findings.
+   Notice visibility and ordering were added.
+   CI caching, lint, polling-test coverage and header metadata stay outside.
+   Four low findings are gaps for logs, labels, runner pin and Windows URIs. *)
+(* All ten first-round findings have fixes in tests, config or this header.
+   Follow-up adds one gap for locale key coverage. Save As
    over a user-selected link remains a gap; VS Code owns the explicit write. *)
 (* Simplification: entry kinds did not affect actions, so derive the safety
    property from one written flag. Cost: about 15 minutes for this revision. *)
 (* Results: base 9 states passes; four faults fail. Unit8/UI3/core11 pass.
-   Three real-code faults fail tests. Real Save As cancel/save/error passes.
-   The bounded model checks an abstraction, not the VS Code implementation. *)
+   Four real-code faults fail tests. A restored UI timer also fails tests.
+   Real Save As cancel/save/error passes.
+   No new defect was found by the model. It checks an abstraction.
+   Real editor tests check the VS Code boundary. *)
 CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice
 VARIABLES written, phase, confirmed, notice
 vars == <<written, phase, confirmed, notice>>

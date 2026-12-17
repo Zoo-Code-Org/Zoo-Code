@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Draf dibuka. Periksa pola, lalu gunakan Simpan Sebagai untuk menyimpan {{path}}.",
+	"includeDraftFailed": "Tidak dapat membuka draf penyertaan worktree: {{error}}"
 }

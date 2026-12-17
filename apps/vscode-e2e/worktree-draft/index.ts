@@ -2,18 +2,14 @@ import * as assert from "node:assert/strict"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import * as vscode from "vscode"
-import { pathToFileURL } from "node:url"
+import { openWorktreeIncludeDraft } from "../../../src/core/webview/worktree/includeDraft"
 
 async function runScenario(): Promise<void> {
-	// Load the bundled production helper into the real extension host.
-	const { openWorktreeIncludeDraft }: { openWorktreeIncludeDraft(content: string): Promise<void> } = await import(
-		pathToFileURL(process.env.ZOO_DRAFT_MODULE!).href
-	)
-
 	const root = process.env.ZOO_DRAFT_WORKSPACE!
 	const include = path.join(root, ".worktreeinclude")
 	const target = path.join(root, "target")
 	const content = "# copied patterns\nnode_modules\n.env\n"
+	const completed: string[] = []
 	for (const kind of ["absent", "file", "directory", "link", "dangling"] as const) {
 		await fs.rm(include, { recursive: true, force: true })
 		await fs.rm(target, { force: true })
@@ -30,7 +26,7 @@ async function runScenario(): Promise<void> {
 					"code" in error &&
 					error.code === "EPERM"
 				) {
-					console.log(`UNSUPPORTED: ${kind}: file symlink privilege unavailable`)
+					completed.push(`UNSUPPORTED: ${kind}: file symlink privilege unavailable`)
 					continue
 				}
 				throw error
@@ -51,7 +47,7 @@ async function runScenario(): Promise<void> {
 		if (kind === "link" || kind === "dangling") assert.equal(await fs.readlink(include), target)
 		if (kind === "link") assert.equal(await fs.readFile(target, "utf8"), "private")
 		if (kind === "dangling") await assert.rejects(fs.lstat(target), { code: "ENOENT" })
-		console.log(`PASS: untitled draft/discard preserves ${kind}`)
+		completed.push(`PASS: untitled draft/discard preserves ${kind}`)
 	}
 	// Exercise the real Save As dialog through the companion Electron driver.
 	await fs.rm(include, { recursive: true, force: true })
@@ -61,7 +57,7 @@ async function runScenario(): Promise<void> {
 		.update("simpleDialog.enable", true, vscode.ConfigurationTarget.Global)
 	const ready = process.env.ZOO_DRAFT_READY!
 	const signal = async (stage: string, destination?: string) => {
-		await fs.writeFile(ready, JSON.stringify({ stage, destination }))
+		await fs.writeFile(ready, JSON.stringify({ stage, destination, completed }))
 	}
 	await openWorktreeIncludeDraft(content)
 	const draft = vscode.window.activeTextEditor!.document
@@ -70,12 +66,12 @@ async function runScenario(): Promise<void> {
 	assert.equal(draft.isUntitled, true)
 	assert.equal(draft.getText(), content)
 	await assert.rejects(fs.lstat(include), { code: "ENOENT" })
-	console.log("PASS: cancelling Save As preserves the untitled draft and workspace")
+	completed.push("PASS: cancelling Save As preserves the untitled draft and workspace")
 	await signal("save", include)
 	const saved = await vscode.workspace.saveAs(draft.uri)
 	assert.equal(saved?.fsPath, include)
 	assert.equal(await fs.readFile(include, "utf8"), content)
-	console.log("PASS: explicit Save As writes the chosen include path")
+	completed.push("PASS: explicit Save As writes the chosen include path")
 	await vscode.commands.executeCommand("workbench.action.closeActiveEditor")
 
 	const protectedDirectory = path.join(root, "read-only")
@@ -92,7 +88,7 @@ async function runScenario(): Promise<void> {
 		assert.equal(unsaved.isUntitled, true)
 		assert.equal(unsaved.getText(), content)
 		assert.deepEqual(await fs.readdir(protectedDirectory), [])
-		console.log("PASS: failed Save As preserves the draft contents")
+		completed.push("PASS: failed Save As preserves the draft contents")
 		await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
 	} finally {
 		await fs.chmod(protectedDirectory, 0o755)
