@@ -27,7 +27,7 @@ describe("active provider snapshot loading", () => {
 					? legacy
 					: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "loaded", values })
+		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "loaded", values })
 	})
 	it.each([
 		"",
@@ -36,7 +36,7 @@ describe("active provider snapshot loading", () => {
 		JSON.stringify({ version: 1, values: { apiProvider: "unknown" } }),
 	])("does not fall back from an invalid canonical snapshot: %s", async (canonical) => {
 		const get = vi.fn(async (key: string) => (key === ACTIVE_PROVIDER_SECRET_KEY ? canonical : legacy))
-		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "invalid" })
+		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "invalid" })
 		expect(get).not.toHaveBeenCalledWith(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 	})
 	it("does not fall back from an unreadable canonical record", async () => {

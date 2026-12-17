@@ -1,4 +1,6 @@
 import * as vscode from "vscode"
+import { randomUUID } from "node:crypto"
+import { withProviderSettingsLock } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
 
@@ -61,6 +63,14 @@ export class SettingsWriteError extends Error {
 	}
 }
 
+/** A stale edit must not replace another window's saved provider state. */
+export class ProviderSettingsConflictError extends Error {
+	constructor() {
+		super("Provider settings changed in another window. Reload this window and try again.")
+		this.name = "ProviderSettingsConflictError"
+	}
+}
+
 /** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
 const SECRET_READBACK_TIMEOUT_MS = 5_000
 
@@ -90,6 +100,7 @@ export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
 	private activeProviderSettings: ActiveProviderSettings = {}
+	private activeProviderRecord: string | undefined
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
@@ -174,6 +185,7 @@ export class ContextProxy {
 
 		const active = await loadActiveProviderSettings(this.originalContext.secrets)
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
+		this.activeProviderRecord = active.record
 		if (active.status === "invalid" || active.status === "unreadable") {
 			console.error(`[ContextProxy] Provider settings are ${active.status}; credentials were not loaded`)
 		}
@@ -716,21 +728,27 @@ export class ContextProxy {
 	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
 		// Capture caller intent before waiting for an earlier local write.
 		const patch = pickActiveProviderValues(values)
-		return this.providerSettingsLock.runExclusive(async () => {
-			const next: ActiveProviderSettings = replace
-				? {
-						...(this.activeProviderSettings.currentApiConfigName === undefined
-							? {}
-							: { currentApiConfigName: this.activeProviderSettings.currentApiConfigName }),
-						...patch,
-					}
-				: { ...this.activeProviderSettings, ...patch }
-			await this.originalContext.secrets.store(
-				ACTIVE_PROVIDER_SECRET_KEY,
-				JSON.stringify({ version: 1, values: next }),
-			)
-			this.activeProviderSettings = next
-		})
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, async () => {
+				const stored = await this.originalContext.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+				if (stored !== this.activeProviderRecord) {
+					throw new ProviderSettingsConflictError()
+				}
+				const next: ActiveProviderSettings = replace
+					? {
+							...(this.activeProviderSettings.currentApiConfigName === undefined
+								? {}
+								: { currentApiConfigName: this.activeProviderSettings.currentApiConfigName }),
+							...patch,
+						}
+					: { ...this.activeProviderSettings, ...patch }
+				// A fresh revision detects reset or rotation even if values later become equal.
+				const record = JSON.stringify({ version: 1, revision: randomUUID(), values: next })
+				await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+				this.activeProviderSettings = next
+				this.activeProviderRecord = record
+			}),
+		)
 	}
 
 	/**
@@ -816,7 +834,9 @@ export class ContextProxy {
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
 	public resetAllState() {
-		return this.providerSettingsLock.runExclusive(() => this.resetState())
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, () => this.resetState()),
+		)
 	}
 
 	private async resetState() {
@@ -831,7 +851,10 @@ export class ContextProxy {
 			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			// An empty record prevents reset from reactivating retained legacy profiles.
-			this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, JSON.stringify({ version: 1, values: {} })),
+			this.originalContext.secrets.store(
+				ACTIVE_PROVIDER_SECRET_KEY,
+				JSON.stringify({ version: 1, revision: randomUUID(), values: {} }),
+			),
 		])
 
 		await this.initializeState()

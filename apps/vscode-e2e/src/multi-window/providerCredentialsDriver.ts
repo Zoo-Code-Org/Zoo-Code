@@ -10,15 +10,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null
 }
 
-/** Exercise the real refresh boundary used by CodeIndexConfigManager, without mocking storage. */
-async function refreshGlobalSecrets(api: RooCodeAPI) {
+/** Read the real proxy used by code indexing and settings writes, without replacing its storage. */
+function getContextProxy(api: RooCodeAPI) {
 	const owner: unknown = Reflect.get(api, "sidebarProvider")
 	assert.ok(isRecord(owner))
 	const proxy = owner["contextProxy"]
 	assert.ok(isRecord(proxy))
+	return proxy
+}
+
+async function refreshGlobalSecrets(api: RooCodeAPI) {
+	const proxy = getContextProxy(api)
 	const refresh = proxy["refreshSecrets"]
 	assert.equal(typeof refresh, "function")
 	if (typeof refresh === "function") await Reflect.apply(refresh, proxy, [])
+}
+
+async function rejectStaleModelEdit(api: RooCodeAPI) {
+	const proxy = getContextProxy(api)
+	const update = proxy["updateGlobalState"]
+	assert.equal(typeof update, "function")
+	if (typeof update === "function") {
+		await assert.rejects(async () => Reflect.apply(update, proxy, ["modelTemperature", 0]), /another window/)
+	}
 }
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -99,6 +113,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			await fs.writeFile(ready("a-ready"), "ready")
 			await wait("b-ready")
 			await refreshGlobalSecrets(api)
+			await rejectStaleModelEdit(api)
 			assert.equal(api.getActiveProfile(), "window-a-profile")
 			await probe("a", "after-b-switch")
 			await fs.writeFile(ready("a-verified"), "ready")

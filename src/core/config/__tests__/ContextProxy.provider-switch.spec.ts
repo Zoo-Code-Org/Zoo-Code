@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
-import { ContextProxy } from "../ContextProxy"
+import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
@@ -113,7 +113,7 @@ describe("provider snapshot isolation", () => {
 		expect(first.getSecret("openAiApiKey")).toBe(original.openAiApiKey)
 		expect(second.getProviderSettings()).toMatchObject(replacement)
 	})
-	it("cannot persist a mixed pair when two windows commit in reverse order", async () => {
+	it("rejects a stale complete profile commit across windows", async () => {
 		const { proxy: first, context, store, storedSecrets, replacement } = await setup()
 		const second = new ContextProxy(context)
 		await second.initialize()
@@ -132,18 +132,19 @@ describe("provider snapshot isolation", () => {
 		const b = { ...replacement, openAiBaseUrl: "https://b.example/v1", openAiApiKey: "key-b" }
 		const writing = first.setProviderSettings(a, "a")
 		await blocked.reached
-		try {
-			await second.setProviderSettings(b, "b")
-		} finally {
-			blocked.release()
-		}
+		const secondWriting = second.setProviderSettings(b, "b")
+		const rejected = expect(secondWriting).rejects.toThrow("another window")
+		blocked.release()
+		await rejected
 		await writing
 		expect(first.getProviderSettings()).toMatchObject(a)
-		expect(second.getProviderSettings()).toMatchObject(b)
+		expect(second.getGlobalState("currentApiConfigName")).toBe("original")
+		await second.initialize()
+		await second.setProviderSettings(b, "b")
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
-		expect(reopened.getProviderSettings()).toMatchObject(a)
-		expect(reopened.getGlobalState("currentApiConfigName")).toBe("a")
+		expect(reopened.getProviderSettings()).toMatchObject(b)
+		expect(reopened.getGlobalState("currentApiConfigName")).toBe("b")
 	})
 	it.each(
 		[false, true].flatMap((reverse) =>
@@ -167,12 +168,91 @@ describe("provider snapshot isolation", () => {
 		]
 		const windows = [first, second]
 		const order = reverse ? [1, 0] : [0, 1]
-		for (const index of order) await windows[index].setProviderSettings(intents[index])
+		for (const index of order) {
+			await windows[index].initialize()
+			await windows[index].setProviderSettings(intents[index])
+		}
 		for (const window of windows) await window.refreshSecrets()
 		for (const index of [0, 1]) expect(windows[index].getProviderSettings()).toMatchObject(intents[index])
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
 		expect(reopened.getProviderSettings()).toMatchObject(intents[order[1]])
+	})
+
+	it.each(["rotation", "reset"])("rejects a stale patch after another window's %s", async (change) => {
+		const { proxy: first, context } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		if (change === "rotation") await second.storeSecret("openAiApiKey", "rotated-key")
+		else await second.resetAllState()
+		await expect(first.updateGlobalState("modelTemperature", 0)).rejects.toThrow("another window")
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getSecret("openAiApiKey")).toBe(change === "rotation" ? "rotated-key" : undefined)
+		expect(reopened.getGlobalState("modelTemperature")).toBeUndefined()
+	})
+
+	it("rejects stale edits even when a key changes back to the same value", async () => {
+		const { proxy: first, context, original } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		await second.storeSecret("openAiApiKey", "temporary-key")
+		await second.storeSecret("openAiApiKey", original.openAiApiKey)
+		await expect(first.updateGlobalState("modelTemperature", 0)).rejects.toThrow("another window")
+	})
+	it("accepts only one concurrent patch from a shared revision", async () => {
+		const { proxy: first, context, original } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		const results = await Promise.allSettled([
+			first.updateGlobalState("modelTemperature", 0.2),
+			second.updateGlobalState("modelTemperature", 1),
+		])
+		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+		expect(results.filter((result) => result.status === "rejected")).toHaveLength(1)
+		const rejected = results.find((result) => result.status === "rejected")
+		if (rejected?.status === "rejected") expect(rejected.reason).toBeInstanceOf(ProviderSettingsConflictError)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject(original)
+		expect(reopened.getGlobalState("modelTemperature")).toBe(0.2)
+	})
+	it.each(["missing", "invalid", "unreadable"])(
+		"does not overwrite a %s canonical record with a patch",
+		async (status) => {
+			const { proxy, context, storedSecrets, store, original } = await setup()
+			store.mockClear()
+			if (status === "missing") storedSecrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+			else if (status === "invalid") storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "broken")
+			else
+				vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+					if (key === ACTIVE_PROVIDER_SECRET_KEY) throw new Error("storage unavailable")
+					return storedSecrets.get(key)
+				})
+			await expect(proxy.updateGlobalState("modelTemperature", 0)).rejects.toThrow()
+			expect(store).not.toHaveBeenCalled()
+			expect(proxy.getProviderSettings()).toMatchObject(original)
+		},
+	)
+	it("rejects the second legacy window's patch after the first creates the canonical record", async () => {
+		const { context, storedSecrets, original } = await setup()
+		storedSecrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+		storedSecrets.set(
+			LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+			JSON.stringify({
+				currentApiConfigName: "legacy",
+				apiConfigs: { legacy: original },
+			}),
+		)
+		const first = new ContextProxy(context)
+		const second = new ContextProxy(context)
+		await Promise.all([first.initialize(), second.initialize()])
+		await first.updateGlobalState("modelTemperature", 0.2)
+		await expect(second.updateGlobalState("modelTemperature", 1)).rejects.toThrow("another window")
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getGlobalState("modelTemperature")).toBe(0.2)
+		expect(reopened.getProviderSettings()).toMatchObject(original)
 	})
 
 	it("commits provider patches together and preserves omitted fields", async () => {

@@ -39,10 +39,13 @@ describe("ContextProxy", () => {
 			update: vi.fn().mockResolvedValue(undefined),
 		}
 
-		// Mock secrets
+		// Keep the active record stateful so read/compare/write checks observe prior commits.
+		let activeRecord: string | undefined
 		mockSecrets = {
-			get: vi.fn().mockResolvedValue("test-secret"),
-			store: vi.fn().mockResolvedValue(undefined),
+			get: vi.fn(async (key: string) => (key === ACTIVE_PROVIDER_SECRET_KEY ? activeRecord : "test-secret")),
+			store: vi.fn(async (key: string, value: string) => {
+				if (key === ACTIVE_PROVIDER_SECRET_KEY) activeRecord = value
+			}),
 			delete: vi.fn().mockResolvedValue(undefined),
 		}
 
@@ -95,7 +98,7 @@ describe("ContextProxy", () => {
 		})
 
 		it("should initialize secret cache with all secret keys", () => {
-			expect(mockSecrets.get).toHaveBeenCalledTimes(SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length + 1)
+			expect(mockSecrets.get).toHaveBeenCalledTimes(SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length + 2)
 			for (const key of SECRET_STATE_KEYS) {
 				expect(mockSecrets.get).toHaveBeenCalledWith(key)
 			}
@@ -827,7 +830,6 @@ describe("ContextProxy", () => {
 				openAiApiKey: "original-key",
 			}
 			await proxy.setValues(original)
-			mockSecrets.get.mockResolvedValue("original-key")
 			mockSecrets.store.mockRejectedValue(new Error("Secret storage unavailable"))
 
 			await expect(

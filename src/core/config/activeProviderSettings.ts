@@ -38,7 +38,8 @@ export function pickActiveProviderValues(values: object): ActiveProviderSettings
 }
 
 export type ActiveProviderLoad =
-	{ status: "loaded"; values: ActiveProviderSettings } | { status: "missing" | "invalid" | "unreadable" }
+	| { status: "loaded"; values: ActiveProviderSettings; record?: string }
+	| { status: "missing" | "invalid" | "unreadable"; record?: string }
 
 /** Read one complete record. Never combine legacy endpoint and key fields. */
 export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "get">): Promise<ActiveProviderLoad> {
@@ -52,10 +53,10 @@ export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "g
 		try {
 			const result = snapshotSchema.safeParse(JSON.parse(raw))
 			return result.success
-				? { status: "loaded", values: pickActiveProviderValues(result.data.values) }
-				: { status: "invalid" }
+				? { status: "loaded", values: pickActiveProviderValues(result.data.values), record: raw }
+				: { status: "invalid", record: raw }
 		} catch {
-			return { status: "invalid" }
+			return { status: "invalid", record: raw }
 		}
 	}
 
