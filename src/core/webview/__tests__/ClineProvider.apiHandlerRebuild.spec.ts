@@ -869,7 +869,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 		test("provider profile mutation rejection does not poison later queued mutations", async () => {
 			const firstError = new Error("first profile failed")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
+			const providerSettingsSpy = vi.spyOn(provider.contextProxy, "setProviderSettings")
 
 			provider["providerSettingsManager"].activateProfile = vi
 				.fn()
@@ -883,13 +883,17 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			await expect(provider.activateProviderProfile({ name: "first-profile" })).rejects.toThrow(firstError)
 			await expect(provider.activateProviderProfile({ name: "second-profile" })).resolves.toBeUndefined()
-			expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+			expect(providerSettingsSpy).toHaveBeenCalledWith(
+				expect.objectContaining({ openRouterModelId: "openai/gpt-4.1-mini" }),
+				"second-profile",
+			)
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 		})
 
 		test("timed-out mutations abort before writing state and advance the queue", async () => {
 			vi.useFakeTimers()
 			const logSpy = vi.spyOn(provider, "log")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
+			const providerSettingsSpy = vi.spyOn(provider.contextProxy, "setProviderSettings")
 			let resolveFirst!: () => void
 			const firstActivation = new Promise<void>((resolve) => {
 				resolveFirst = resolve
@@ -929,8 +933,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				await expect(second).resolves.toBeUndefined()
 				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
 				// Aborted first activation wrote nothing; only second profile is set.
-				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
-				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+				expect(providerSettingsSpy).not.toHaveBeenCalledWith(expect.anything(), "first-profile")
+				expect(providerSettingsSpy).toHaveBeenCalledWith(
+					expect.objectContaining({ openRouterModelId: "openai/gpt-4.1-mini" }),
+					"second-profile",
+				)
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 				expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
 			} finally {
 				vi.useRealTimers()
