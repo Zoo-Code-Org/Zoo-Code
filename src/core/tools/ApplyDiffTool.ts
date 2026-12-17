@@ -56,7 +56,7 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 			const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
 
 			if (!accessAllowed) {
-				await task.say("rooignore_error", relPath)
+				await task.say({ type: "rooignore_error", text: relPath })
 				pushToolResult(formatResponse.rooIgnoreError(relPath))
 				return
 			}
@@ -68,7 +68,7 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_diff")
 				const formattedError = `File does not exist at path: ${absolutePath}\n\n<error_details>\nThe specified file could not be found. Please verify the file path and try again.\n</error_details>`
-				await task.say("error", formattedError)
+				await task.say({ type: "error", text: formattedError })
 				task.didToolFailInCurrentTurn = true
 				pushToolResult(formattedError)
 				return
@@ -110,7 +110,7 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 				}
 
 				if (currentCount >= 2) {
-					await task.say("diff_error", formattedError)
+					await task.say({ type: "diff_error", text: formattedError })
 				}
 
 				task.recordToolError("apply_diff", formattedError)

@@ -437,7 +437,7 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 		expect(readFileHandle).not.toHaveBeenCalled()
 
 		// User feedback should have been surfaced to the chat.
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "try a different file", [])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "try a different file", images: [] })
 
 		// And appended to the user message content.
 		const feedbackBlock = (mockTask.userMessageContent as ToolResultBlock[]).find(

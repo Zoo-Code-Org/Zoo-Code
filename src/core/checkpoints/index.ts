@@ -176,15 +176,12 @@ async function checkGitInstallation(
 
 				// Always create the chat message but include the suppress flag in the payload
 				// so the chatview can choose not to render it while keeping it in history.
-				task.say(
-					"checkpoint_saved",
-					to,
-					undefined,
-					undefined,
-					{ from, to, suppressMessage: !!suppressMessage },
-					undefined,
-					{ isNonInteractive: true },
-				).catch((err) => {
+				task.say({
+					type: "checkpoint_saved",
+					text: to,
+					checkpoint: { from, to, suppressMessage: !!suppressMessage },
+					isNonInteractive: true,
+				}).catch((err) => {
 					log("[Task#getCheckpointService] caught unexpected error in say('checkpoint_saved')")
 					console.error(err)
 				})
@@ -276,16 +273,16 @@ export async function checkpointRestore(
 			})
 
 			// Report the deleted API request metrics
-			await task.say(
-				"api_req_deleted",
-				JSON.stringify({
+			await task.say({
+				type: "api_req_deleted",
+				text: JSON.stringify({
 					tokensIn: totalTokensIn,
 					tokensOut: totalTokensOut,
 					cacheWrites: totalCacheWrites,
 					cacheReads: totalCacheReads,
 					cost: totalCost,
 				} satisfies ClineApiReqInfo),
-			)
+			})
 		}
 
 		// The task is already cancelled by the provider beforehand, but we

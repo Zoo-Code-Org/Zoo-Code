@@ -130,7 +130,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(canonicalCommand)
 
 			if (ignoredFileAttemptedToAccess) {
-				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
+				await task.say({ type: "rooignore_error", text: ignoredFileAttemptedToAccess })
 				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
 				return
 			}
@@ -203,7 +203,10 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				// retryable tool_error via the outer catch — never as a policy denial.
 				dcgDecision = await runDcg(binaryPath, canonicalCommand, workingDirectory)
 				if (dcgDecision.decision === "deny") {
-					await task.say("error", formatDcgBlockedMessage(dcgDecision.reason, dcgDecision.ruleId))
+					await task.say({
+						type: "error",
+						text: formatDcgBlockedMessage(dcgDecision.reason, dcgDecision.ruleId),
+					})
 				}
 			}
 
@@ -397,7 +400,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 					pushToolResult(result)
 				} else {
 					// Command was submitted but shell integration lost track of it — show warning.
-					await task.say("shell_integration_warning")
+					await task.say({ type: "shell_integration_warning" })
 
 					if (error instanceof ShellIntegrationError) {
 						pushToolResult(
@@ -527,9 +530,7 @@ export async function executeCommandInTerminal(
 		lastQueuedCommandOutput = text
 		commandOutputSayChain = commandOutputSayChain
 			.then(async () => {
-				await task.say("command_output", text, undefined, partial, undefined, undefined, {
-					isNonInteractive: true,
-				})
+				await task.say({ type: "command_output", text, partial, isNonInteractive: true })
 			})
 			.catch((error) => {
 				console.error("[ExecuteCommandTool] Failed to publish command output:", error)
@@ -697,7 +698,10 @@ export async function executeCommandInTerminal(
 		if (isUserTimedOut) {
 			const status: CommandExecutionStatus = { executionId, status: "timeout" }
 			postCommandExecutionStatus(provider, status)
-			await task.say("error", t("common:errors:command_timeout", { seconds: commandExecutionTimeoutSeconds }))
+			await task.say({
+				type: "error",
+				text: t("common:errors:command_timeout", { seconds: commandExecutionTimeoutSeconds }),
+			})
 			task.didToolFailInCurrentTurn = true
 			return [
 				false,

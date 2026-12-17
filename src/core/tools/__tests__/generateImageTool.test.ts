@@ -211,12 +211,17 @@ describe("generateImageTool", () => {
 			})
 
 			// Check that cline.say was called with image data containing cache-busting parameter
-			expect(mockCline.say).toHaveBeenCalledWith("image", expect.stringMatching(/"imageUri":"[^"]+\?t=\d+"/))
+			expect(mockCline.say).toHaveBeenCalledWith({
+				type: "image",
+				text: expect.stringMatching(/"imageUri":"[^"]+\?t=\d+"/),
+			})
 
 			// Verify the imageUri contains the cache-busting parameter
-			const sayCall = mockCline.say.mock.calls.find((call: any[]) => call[0] === "image")
+			const sayCall = mockCline.say.mock.calls.find(
+				(call: unknown[]) => (call[0] as { type: string }).type === "image",
+			)
 			if (sayCall) {
-				const imageData = JSON.parse(sayCall[1])
+				const imageData = JSON.parse((sayCall[0] as { text: string }).text)
 				expect(imageData.imageUri).toMatch(/\?t=\d+$/)
 				// Handle both Unix and Windows path separators
 				const expectedPath =
@@ -347,7 +352,10 @@ describe("generateImageTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockCline.say).toHaveBeenCalledWith("error", expect.stringContaining("Input image not found"))
+			expect(mockCline.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Input image not found"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Input image not found"))
 		})
 
@@ -375,7 +383,10 @@ describe("generateImageTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockCline.say).toHaveBeenCalledWith("error", expect.stringContaining("Unsupported image format"))
+			expect(mockCline.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Unsupported image format"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Unsupported image format"))
 		})
 	})
@@ -412,7 +423,7 @@ describe("generateImageTool", () => {
 			})
 
 			const expectedMessage = t("tools:generateImage.openRouterApiKeyRequired")
-			expect(mockCline.say).toHaveBeenCalledWith("error", expectedMessage)
+			expect(mockCline.say).toHaveBeenCalledWith({ type: "error", text: expectedMessage })
 			expect(mockPushToolResult).toHaveBeenCalledWith(formatResponse.toolError(expectedMessage))
 			// The tool must stop before asking for approval or generating anything
 			expect(mockAskApproval).not.toHaveBeenCalled()

@@ -175,7 +175,7 @@ describe("ApplyDiffTool failure reporting", () => {
 			expect(mockTask.recordToolError).toHaveBeenLastCalledWith("apply_diff", firstOutput)
 
 			const secondOutput = await runApplyDiff(result, 2)
-			expect(mockTask.say).toHaveBeenCalledWith("diff_error", secondOutput)
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "diff_error", text: secondOutput })
 			expect(secondOutput).toContain("FAILURE-MARKER-1")
 			expect(secondOutput).toContain("FAILURE-MARKER-2")
 		})
@@ -347,7 +347,7 @@ describe("ApplyDiffTool failure reporting", () => {
 		}
 
 		function collectUiAndModelOutputs(output: string): string {
-			const sayText = vi.mocked(mockTask.say).mock.calls.map((call) => String(call[1] ?? ""))
+			const sayText = vi.mocked(mockTask.say).mock.calls.map(([args]) => String(args.text ?? ""))
 			const recordedErrors = vi.mocked(mockTask.recordToolError).mock.calls.map((call) => String(call[1] ?? ""))
 			return [output, ...sayText, ...recordedErrors].join("\n")
 		}
@@ -365,7 +365,7 @@ describe("ApplyDiffTool failure reporting", () => {
 
 			expect(output).toContain("No sufficiently similar match found at line: 2")
 			expect(output).toContain("- Similarity Score:")
-			expect(mockTask.say).toHaveBeenCalledWith("diff_error", output)
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "diff_error", text: output })
 			expectNoSecrets(collectUiAndModelOutputs(output))
 		})
 

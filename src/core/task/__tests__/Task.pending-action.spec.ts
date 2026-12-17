@@ -186,7 +186,7 @@ describe("Task pending action replay", () => {
 
 		await getPendingActionAccess(task).resumePendingTaskAction(createAction)
 
-		expect(task.say).toHaveBeenCalledWith("user_feedback", "No", undefined)
+		expect(task.say).toHaveBeenCalledWith({ type: "user_feedback", text: "No" })
 	})
 
 	it("continues with a textless denial when the user clicks the deny button", async () => {

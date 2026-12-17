@@ -122,7 +122,7 @@ describe("AskFollowupQuestionTool", () => {
 		expect(mockTask.recordToolError).toHaveBeenCalledWith("ask_followup_question")
 		expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		expect(mockTask.sayAndCreateMissingParamError).not.toHaveBeenCalled()
-		expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("must be an array"))
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "error", text: expect.stringContaining("must be an array") })
 		const pushed = (mockCallbacks.pushToolResult as any).mock.calls[0][0]
 		expect(pushed).toContain("must be an array")
 		expect(pushed).not.toContain("Missing value")
@@ -212,7 +212,11 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "I'll go with Approach 1", [])
+		expect(mockTask.say).toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: "I'll go with Approach 1",
+			images: [],
+		})
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			formatResponse.toolResult(`<user_message>\nI'll go with Approach 1\n</user_message>`, []),
 		)
@@ -250,7 +254,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "See image", [validDataUrl])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "See image", images: [validDataUrl] })
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			formatResponse.toolResult("<user_message>\nSee image\n</user_message>", [validDataUrl]),
 		)
@@ -271,7 +275,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "", images: [] })
 	})
 
 	// ===== Error handling tests =====
@@ -408,7 +412,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "See images", [img1, img2])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "See images", images: [img1, img2] })
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			formatResponse.toolResult("<user_message>\nSee images\n</user_message>", [img1, img2]),
 		)
@@ -420,7 +424,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "answer", [])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "answer", images: [] })
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			formatResponse.toolResult("<user_message>\nanswer\n</user_message>", []),
 		)
@@ -432,7 +436,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "", images: [] })
 	})
 
 	it("should increment consecutiveMistakeCount from existing value", async () => {
@@ -516,7 +520,7 @@ describe("AskFollowupQuestionTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [])
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "", images: [] })
 		// pushToolResult should receive normalized empty string, NOT "undefined"
 		const toolResultArg = (mockCallbacks.pushToolResult as any).mock.calls[0][0]
 		expect(toolResultArg).not.toContain("undefined")

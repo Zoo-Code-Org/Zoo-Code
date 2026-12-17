@@ -37,7 +37,7 @@ export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 			task.consecutiveMistakeCount++
 			task.recordToolError("ask_followup_question")
 			task.didToolFailInCurrentTurn = true
-			await task.say("error", message)
+			await task.say({ type: "error", text: message })
 			pushToolResult(formatResponse.toolError(message))
 		}
 
@@ -75,7 +75,7 @@ export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 			task.consecutiveMistakeCount = 0
 			const { text, images, segments } = await task.ask("followup", JSON.stringify(follow_up_json), false)
 			const safeText = text ?? ""
-			await task.say("user_feedback", safeText, images)
+			await task.say({ type: "user_feedback", text: safeText, images })
 			// Only user segments expand. The tool result repeats the text by design.
 			task.userMessageContent.push(...(await task.userInputContent(safeText, segments)))
 			pushToolResult(formatResponse.toolResult(`<user_message>\n${safeText}\n</user_message>`, images))

@@ -49,7 +49,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
 
 		if (!accessAllowed) {
-			await task.say("rooignore_error", relPath)
+			await task.say({ type: "rooignore_error", text: relPath })
 			pushToolResult(formatResponse.rooIgnoreError(relPath))
 			return
 		}

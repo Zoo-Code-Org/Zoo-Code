@@ -291,11 +291,11 @@ describe("Grace Retry Error Handling", () => {
 
 			// First failure: grace retry (silent)
 			if (task.consecutiveNoAssistantMessagesCount >= 2) {
-				await task.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
+				await task.say({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 			}
 
 			// Verify error was NOT called (grace retry on first failure)
-			expect(saySpy).not.toHaveBeenCalledWith("error", "MODEL_NO_ASSISTANT_MESSAGES")
+			expect(saySpy).not.toHaveBeenCalledWith({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 		})
 
 		it("should show error after 2 consecutive failures", async () => {
@@ -315,11 +315,11 @@ describe("Grace Retry Error Handling", () => {
 
 			// Second failure: should show error
 			if (task.consecutiveNoAssistantMessagesCount >= 2) {
-				await task.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
+				await task.say({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 			}
 
 			// Verify error was called (after 2 consecutive failures)
-			expect(saySpy).toHaveBeenCalledWith("error", "MODEL_NO_ASSISTANT_MESSAGES")
+			expect(saySpy).toHaveBeenCalledWith({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 		})
 
 		it("should show error on third consecutive failure", async () => {
@@ -339,11 +339,11 @@ describe("Grace Retry Error Handling", () => {
 
 			// Third failure: should also show error
 			if (task.consecutiveNoAssistantMessagesCount >= 2) {
-				await task.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
+				await task.say({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 			}
 
 			// Verify error was called
-			expect(saySpy).toHaveBeenCalledWith("error", "MODEL_NO_ASSISTANT_MESSAGES")
+			expect(saySpy).toHaveBeenCalledWith({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 		})
 	})
 
@@ -408,11 +408,11 @@ describe("Grace Retry Error Handling", () => {
 			task.consecutiveNoAssistantMessagesCount = 2
 
 			if (task.consecutiveNoAssistantMessagesCount >= 2) {
-				await task.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
+				await task.say({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 			}
 
 			// Verify the exact marker is used
-			expect(saySpy).toHaveBeenCalledWith("error", "MODEL_NO_ASSISTANT_MESSAGES")
+			expect(saySpy).toHaveBeenCalledWith({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 		})
 	})
 

@@ -811,7 +811,7 @@
 	},
 	"core/tools/__tests__/generateImageTool.test.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 9
+			"count": 8
 		}
 	},
 	"core/tools/__tests__/listFilesTool.spec.ts": {

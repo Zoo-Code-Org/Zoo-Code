@@ -180,7 +180,10 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(1)
 			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("invalid JSON argument"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("invalid JSON argument"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith("Tool error: Invalid args for test_server:test_tool")
 		})
 	})
@@ -252,8 +255,12 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
 			expect(mockAskApproval).toHaveBeenCalled()
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Tool executed successfully", [])
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "Tool executed successfully",
+				images: [],
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith("Tool result: Tool executed successfully")
 		})
 
@@ -315,8 +322,12 @@ describe("useMcpToolTool", () => {
 				Object.defineProperty(mockTask, "abort", { value: aborted, configurable: true })
 				expect(isAborted()).toBe(aborted)
 			}
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Browser session started", [])
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "Browser session started",
+				images: [],
+			})
 		})
 
 		it("should handle user rejection", async () => {
@@ -358,7 +369,7 @@ describe("useMcpToolTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockTask.say).not.toHaveBeenCalledWith("mcp_server_request_started")
+			expect(mockTask.say).not.toHaveBeenCalledWith({ type: "mcp_server_request_started" })
 			expect(mockAskApproval).toHaveBeenCalled()
 			expect(mockPushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Tool result:"))
 		})
@@ -453,7 +464,10 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(1)
 			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("does not exist"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("does not exist"),
+			})
 			// Check that the error message contains available tools
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("existing-tool-1"))
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("existing-tool-2"))
@@ -503,7 +517,10 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(1)
 			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("does not exist"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("does not exist"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("No tools available"))
 		})
 
@@ -557,8 +574,12 @@ describe("useMcpToolTool", () => {
 
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
 			expect(mockTask.recordToolError).not.toHaveBeenCalled()
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Tool executed successfully", [])
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "Tool executed successfully",
+				images: [],
+			})
 		})
 
 		it("should reject unknown server names with available servers listed", async () => {
@@ -603,7 +624,10 @@ describe("useMcpToolTool", () => {
 			// Assert
 			expect(mockTask.consecutiveMistakeCount).toBe(1)
 			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("not configured"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("not configured"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("s1"))
 			expect(callToolMock).not.toHaveBeenCalled()
 			expect(mockAskApproval).not.toHaveBeenCalled()
@@ -649,7 +673,10 @@ describe("useMcpToolTool", () => {
 			// Assert
 			expect(mockTask.consecutiveMistakeCount).toBe(1)
 			expect(mockTask.recordToolError).toHaveBeenCalledWith("use_mcp_tool")
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("not configured"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("not configured"),
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("No servers available"))
 			expect(callToolMock).not.toHaveBeenCalled()
 			expect(mockAskApproval).not.toHaveBeenCalled()
@@ -708,7 +735,7 @@ describe("useMcpToolTool", () => {
 			// Tool should be found and executed
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
 			expect(mockTask.recordToolError).not.toHaveBeenCalled()
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
 
 			// The original tool name (with hyphens) should be passed to callTool
 			expect(callToolMock).toHaveBeenCalledWith(
@@ -778,10 +805,12 @@ describe("useMcpToolTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "[1 image(s) received]", [
-				"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
-			])
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "[1 image(s) received]",
+				images: ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"],
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("with 1 image(s)"))
 		})
 
@@ -835,10 +864,12 @@ describe("useMcpToolTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_request_started")
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "Node name: Button", [
-				"data:image/png;base64,base64imagedata",
-			])
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "mcp_server_request_started" })
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "Node name: Button",
+				images: ["data:image/png;base64,base64imagedata"],
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("with 1 image(s)"))
 		})
 
@@ -893,9 +924,11 @@ describe("useMcpToolTool", () => {
 			})
 
 			// Should not double-prefix the data URL
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "[1 image(s) received]", [
-				"data:image/jpeg;base64,/9j/4AAQSkZJRg==",
-			])
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "[1 image(s) received]",
+				images: ["data:image/jpeg;base64,/9j/4AAQSkZJRg=="],
+			})
 		})
 
 		it("should handle multiple images in response", async () => {
@@ -953,10 +986,11 @@ describe("useMcpToolTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockTask.say).toHaveBeenCalledWith("mcp_server_response", "[2 image(s) received]", [
-				"data:image/png;base64,image1data",
-				"data:image/png;base64,image2data",
-			])
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "mcp_server_response",
+				text: "[2 image(s) received]",
+				images: ["data:image/png;base64,image1data", "data:image/png;base64,image2data"],
+			})
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("with 2 image(s)"))
 		})
 	})

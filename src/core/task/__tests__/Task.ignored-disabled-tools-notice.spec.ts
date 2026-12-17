@@ -173,7 +173,7 @@ async function startTaskWithDisabledTools(disabledTools: string[] | undefined, p
 
 	await taskAccess.startTask("example task")
 
-	return saySpy.mock.calls.filter(([type]) => type === "ignored_disabled_tools_warning")
+	return saySpy.mock.calls.filter(([{ type }]) => type === "ignored_disabled_tools_warning")
 }
 
 // Mirrors `startTaskWithDisabledTools` but makes the provider state read
@@ -205,7 +205,7 @@ async function startTaskWithFailingStateRead() {
 	await taskAccess.startTask("example task")
 
 	return {
-		noticeCalls: saySpy.mock.calls.filter(([type]) => type === "ignored_disabled_tools_warning"),
+		noticeCalls: saySpy.mock.calls.filter(([{ type }]) => type === "ignored_disabled_tools_warning"),
 		initiateLoopSpy,
 	}
 }
@@ -255,7 +255,7 @@ async function resumeTaskWithDisabledTools(disabledTools: string[] | undefined) 
 	await taskAccess.resumeTaskFromHistory()
 
 	return {
-		noticeCalls: saySpy.mock.calls.filter(([type]) => type === "ignored_disabled_tools_warning"),
+		noticeCalls: saySpy.mock.calls.filter(([{ type }]) => type === "ignored_disabled_tools_warning"),
 		askSpy,
 		initiateLoopSpy,
 	}
@@ -266,9 +266,9 @@ describe("Task - ignored disabled-tools notice", () => {
 		const noticeCalls = await startTaskWithDisabledTools(["execute_command", "attempt_completion"])
 
 		expect(noticeCalls).toHaveLength(1)
-		const [, text, , , , , options] = noticeCalls[0]
+		const [{ text, isNonInteractive }] = noticeCalls[0]
 		expect(JSON.parse(text as string)).toEqual({ ignoredTools: ["attempt_completion"] })
-		expect(options).toEqual({ isNonInteractive: true })
+		expect(isNonInteractive).toBe(true)
 	})
 
 	it("names a duplicated protocol-tool entry exactly once in the notice payload", async () => {
@@ -282,7 +282,7 @@ describe("Task - ignored disabled-tools notice", () => {
 		])
 
 		expect(noticeCalls).toHaveLength(1)
-		const [, text] = noticeCalls[0]
+		const [{ text }] = noticeCalls[0]
 		expect(JSON.parse(text as string)).toEqual({ ignoredTools: ["attempt_completion"] })
 	})
 
@@ -312,7 +312,7 @@ describe("Task - ignored disabled-tools notice", () => {
 		const noticeCalls = await startTaskWithDisabledTools(["attempt_completion"], ["attempt_completion"])
 
 		expect(noticeCalls).toHaveLength(1)
-		expect(JSON.parse(noticeCalls[0][1] as string)).toEqual({ ignoredTools: ["attempt_completion"] })
+		expect(JSON.parse(noticeCalls[0][0].text as string)).toEqual({ ignoredTools: ["attempt_completion"] })
 	})
 
 	it("stays silent when a task carrying the same disabledTools entry resumes from history", async () => {

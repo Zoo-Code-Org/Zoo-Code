@@ -138,7 +138,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		)
 
 		// Verify error message was shown to user (uses i18n key)
-		expect(mockTask.say).toHaveBeenCalledWith("error", "unknownToolError")
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "error", text: "unknownToolError" })
 	})
 
 	it("should fail fast when tool_use is missing id (legacy/XML-style tool call)", async () => {
@@ -170,7 +170,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		expect(mockTask.recordToolError).toHaveBeenCalledWith("invalid_tool_call", expect.anything())
 
 		// Verify error message was shown to user
-		expect(mockTask.say).toHaveBeenCalledWith("error", expect.anything())
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "error", text: expect.anything() })
 	})
 
 	it("should handle unknown tool without freezing (native tool calling)", async () => {
@@ -215,8 +215,8 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		// A completed non-final block must present the following block through
 		// the same call via the self-recursion, so the message drains without
 		// waiting for another read-stream tick.
-		expect(mockTask.say).toHaveBeenNthCalledWith(1, "text", "first", undefined, false)
-		expect(mockTask.say).toHaveBeenNthCalledWith(2, "text", "second", undefined, false)
+		expect(mockTask.say).toHaveBeenNthCalledWith(1, { type: "text", text: "first", partial: false })
+		expect(mockTask.say).toHaveBeenNthCalledWith(2, { type: "text", text: "second", partial: false })
 		expect(mockTask.currentStreamingContentIndex).toBe(2)
 		expect(mockTask.userMessageContentReady).toBe(true)
 	})
@@ -242,8 +242,8 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
 		expect(mockTask.say).toHaveBeenCalledTimes(2)
-		expect(mockTask.say).toHaveBeenNthCalledWith(1, "text", "streaming", undefined, true)
-		expect(mockTask.say).toHaveBeenNthCalledWith(2, "text", "updated", undefined, true)
+		expect(mockTask.say).toHaveBeenNthCalledWith(1, { type: "text", text: "streaming", partial: true })
+		expect(mockTask.say).toHaveBeenNthCalledWith(2, { type: "text", text: "updated", partial: true })
 		expect(mockTask.pendingWork).toBeNull()
 		expect(mockTask.currentStreamingContentIndex).toBe(0)
 	})
@@ -352,7 +352,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 			"Handle this first",
 			undefined,
 		)
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 	})
 
 	it("acknowledges an empty queued denial instead of stranding its claim", async () => {
@@ -391,7 +395,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 			undefined,
 			undefined,
 		)
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 	})
 
 	it("merges ordinary approval feedback into a native tool result", async () => {
@@ -425,7 +433,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Approved context", undefined)
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "Approved context" })
 		expect(mockTask.userMessageContent).toContainEqual(
 			expect.objectContaining({
 				type: "tool_result",
@@ -467,7 +475,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", ["data:image/png;base64,denied"])
+		expect(mockTask.say).toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: "",
+			images: ["data:image/png;base64,denied"],
+		})
 		expect(continueTool).not.toHaveBeenCalled()
 		expect(mockTask.didRejectTool).toBe(true)
 		expect(mockTask.userMessageContent).toContainEqual(
@@ -562,7 +574,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		expect(mockTask.persistQueuedFeedbackAndAcknowledge).toHaveBeenCalledWith("queued-image-approval", undefined, [
 			"data:image/png;base64,approved",
 		])
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 		expect(
 			mockTask.userMessageContent.filter((item: { type: string }) => item.type === "tool_result"),
 		).toHaveLength(1)
@@ -609,7 +625,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 		)
 
 		expect(executeApprovedTool).not.toHaveBeenCalled()
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 		expect(mockTask.userMessageContent).toEqual([])
 	})
 
@@ -640,7 +660,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 		expect(mockTask.didRejectTool).toBe(true)
 		expect(mockTask.userMessageContent).toContainEqual(
 			expect.objectContaining({
@@ -684,7 +708,11 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 
 		await presentAssistantMessage(mockTask, baseSnapshot)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", ["data:image/png;base64,ordinary-approved"])
+		expect(mockTask.say).toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: "",
+			images: ["data:image/png;base64,ordinary-approved"],
+		})
 		expect(
 			mockTask.userMessageContent.filter((item: { type: string }) => item.type === "tool_result"),
 		).toHaveLength(1)

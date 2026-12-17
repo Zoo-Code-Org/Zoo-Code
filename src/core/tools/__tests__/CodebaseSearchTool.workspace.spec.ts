@@ -113,9 +113,9 @@ describe("CodebaseSearchTool workspace selection", () => {
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
 			expect.stringContaining("File path: /second/src/result.ts"),
 		)
-		expect(task.say).toHaveBeenCalledExactlyOnceWith(
-			"codebase_search_result",
-			JSON.stringify({
+		expect(task.say).toHaveBeenCalledExactlyOnceWith({
+			type: "codebase_search_result",
+			text: JSON.stringify({
 				tool: "codebaseSearch",
 				content: {
 					query: "find match",
@@ -124,7 +124,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 					],
 				},
 			}),
-		)
+		})
 	})
 
 	it.each(["", "   "])("uses the resolved fallback workspace when task cwd is %j", async (cwd) => {
