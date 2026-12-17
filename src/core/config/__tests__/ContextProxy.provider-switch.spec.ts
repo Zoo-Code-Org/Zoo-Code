@@ -256,6 +256,43 @@ describe("provider snapshot isolation", () => {
 		expect(reopened.getProviderSettings()).toMatchObject(original)
 	})
 
+	it.each(["invalid", "unreadable"])(
+		"preserves an initially %s active record when a partial edit is attempted",
+		async (status) => {
+			const { context, storedSecrets, store, original } = await setup()
+			if (status === "invalid")
+				storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, JSON.stringify({ version: 2, values: original }))
+			const previousRecord = storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+			let failedRead = false
+			vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+				if (status === "unreadable" && key === ACTIVE_PROVIDER_SECRET_KEY && !failedRead) {
+					failedRead = true
+					throw new Error("temporary storage failure")
+				}
+				return storedSecrets.get(key)
+			})
+			const proxy = new ContextProxy(context)
+			await proxy.initialize()
+			store.mockClear()
+			await expect(proxy.updateGlobalState("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+			expect(store).not.toHaveBeenCalled()
+			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(previousRecord)
+		},
+	)
+
+	it("repairs an invalid record through a complete profile replacement before accepting patches", async () => {
+		const { context, storedSecrets, replacement } = await setup()
+		storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "invalid record")
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		await proxy.setProviderSettings(replacement, "repaired")
+		await proxy.updateGlobalState("modelTemperature", 0.2)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject({ ...replacement, modelTemperature: 0.2 })
+		expect(reopened.getGlobalState("currentApiConfigName")).toBe("repaired")
+	})
+
 	it("commits provider patches together and preserves omitted fields", async () => {
 		const { proxy, context, replacement } = await setup()
 		await proxy.setValues({ ...replacement, currentApiConfigName: "patched" })

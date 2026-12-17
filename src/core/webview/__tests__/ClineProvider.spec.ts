@@ -5534,6 +5534,7 @@ describe("ClineProvider", () => {
 			await expect(first.providerSettingsManager.getModeConfigId("new-mode")).resolves.toBe("id2")
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
+			await first.contextProxy.initialize()
 			await first.contextProxy.setValue("currentApiConfigName", "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
@@ -5679,6 +5680,7 @@ describe("ClineProvider", () => {
 			setModeConfig: vi.fn(),
 		} as any
 
+		await provider.contextProxy.initialize()
 		await provider.setValue("currentApiConfigName", "current-config")
 
 		// Switch to architect mode

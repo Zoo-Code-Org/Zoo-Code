@@ -101,6 +101,7 @@ export class ContextProxy {
 	private readonly providerSettingsLock = new Mutex()
 	private activeProviderSettings: ActiveProviderSettings = {}
 	private activeProviderRecord: string | undefined
+	private canPatchProviderSettings = false
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
@@ -186,6 +187,7 @@ export class ContextProxy {
 		const active = await loadActiveProviderSettings(this.originalContext.secrets)
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
 		this.activeProviderRecord = active.record
+		this.canPatchProviderSettings = active.status === "loaded" || active.status === "missing"
 		if (active.status === "invalid" || active.status === "unreadable") {
 			console.error(`[ContextProxy] Provider settings are ${active.status}; credentials were not loaded`)
 		}
@@ -730,6 +732,11 @@ export class ContextProxy {
 		const patch = pickActiveProviderValues(values)
 		return this.providerSettingsLock.runExclusive(() =>
 			withProviderSettingsLock(this.originalContext, async () => {
+				if (!replace && !this.canPatchProviderSettings) {
+					throw new Error(
+						"Provider settings could not be loaded. Select a complete provider profile before editing individual settings.",
+					)
+				}
 				const stored = await this.originalContext.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
 				if (stored !== this.activeProviderRecord) {
 					throw new ProviderSettingsConflictError()
@@ -747,6 +754,7 @@ export class ContextProxy {
 				await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
 				this.activeProviderSettings = next
 				this.activeProviderRecord = record
+				this.canPatchProviderSettings = true
 			}),
 		)
 	}

@@ -9,7 +9,7 @@ import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 
 import { logger } from "../../../utils/logging"
 import { ContextProxy, SettingsWriteError } from "../ContextProxy"
-import { ACTIVE_PROVIDER_SECRET_KEY } from "../activeProviderSettings"
+import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -42,7 +42,13 @@ describe("ContextProxy", () => {
 		// Keep the active record stateful so read/compare/write checks observe prior commits.
 		let activeRecord: string | undefined
 		mockSecrets = {
-			get: vi.fn(async (key: string) => (key === ACTIVE_PROVIDER_SECRET_KEY ? activeRecord : "test-secret")),
+			get: vi.fn(async (key: string) =>
+				key === ACTIVE_PROVIDER_SECRET_KEY
+					? activeRecord
+					: key === LEGACY_PROVIDER_PROFILES_SECRET_KEY
+						? undefined
+						: "test-secret",
+			),
 			store: vi.fn(async (key: string, value: string) => {
 				if (key === ACTIVE_PROVIDER_SECRET_KEY) activeRecord = value
 			}),

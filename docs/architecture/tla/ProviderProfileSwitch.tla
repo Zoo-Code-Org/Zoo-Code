@@ -22,9 +22,9 @@
    key on a keyless endpoint. The initial split-write fix was not cross-window safe.
    Cost: about 40 minutes for the first model, replays, and review ratchet;
    about 15 minutes for the shared-lock, revision, and reset extension.
-   Results: base passes (48852 states). Sabotages fail: key refresh (67),
-   split writes (318), reset deletion (9), stale patches (71), and ignoring
-   revision (141). Early reset release fails (3559). Real three-host E2E
+   Results: base passes (56208 states). Sabotages fail: key refresh (67),
+   split writes (302), reset deletion (9), stale patches (71), and ignoring
+   revision (141). Early reset release fails (3545). Unloaded patch fails (47). Real three-host E2E
    checks stale rejection and passes.
    Ratchet: initial spec redundancy removed (1 gap); subtask fixture corruption
    was a saved-profile-list gap (1 gap). User multi-window review adds the shared
@@ -40,6 +40,8 @@
    Adversarial reset review: a rejected sibling releases the lock before a
    pending reset store settles (1 added). ResetProtocol models that lock
    ownership interval separately from the endpoint/key snapshot projection.
+   CodeRabbit failed-load review: a patch over an unloaded record discards
+   its fields (1 added). Expected: only an explicit replacement can repair it.
    Patch abstracts shared-lock read/compare/store as one step. Restore reuses
    the old values with a new identity to expose ABA comparisons. Record identity
    in code uses a fresh revision, so equal values after reset are still stale.
@@ -54,7 +56,7 @@
    this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
-CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease
+CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease, RejectUnloaded
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
 Old == Pair("old","old")
@@ -75,7 +77,7 @@ ProviderInit == /\ patchUsed = {}
         /\ lastPatchSafe = TRUE
         /\ resetPending = FALSE
         /\ durable \in {Old} \cup Errors
-        /\ cached = [w \in Windows |-> IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision] ELSE durable]
+        /\ cached = [w \in Windows |-> IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision, !.status = durable.status] ELSE durable]
         /\ phase = [w \in Windows |-> "ready"]
         /\ lastRead = [w \in Windows |-> IF durable \in Errors THEN durable.status ELSE "valid"]
 Commit(w) == /\ ~SplitWrites /\ phase[w] = "ready" /\ SameRecord(w)
@@ -108,7 +110,7 @@ Refresh(w) == /\ cached' = [cached EXCEPT ![w] =
                   THEN Pair(cached[w].endpoint,durable.key) ELSE cached[w]]
               /\ lastRead' = [lastRead EXCEPT ![w] = "refresh"]
               /\ UNCHANGED <<durable,phase,resetPending>>
-Reload(w) == /\ cached' = [cached EXCEPT ![w] = IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision] ELSE durable]
+Reload(w) == /\ cached' = [cached EXCEPT ![w] = IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision, !.status = durable.status] ELSE durable]
              /\ lastRead' = [lastRead EXCEPT ![w] = IF durable \in Errors THEN durable.status ELSE "valid"]
              /\ UNCHANGED <<durable,phase,resetPending>>
 Legacy(w) == /\ durable = Missing
@@ -127,14 +129,16 @@ Restore(w) == /\ cached[w] = Intent(w) /\ SameRecord(w)
               /\ UNCHANGED <<phase,lastRead>>
 Step == \E w \in Windows: Commit(w) \/ CommitFails(w) \/ Clear(w) \/ Endpoint(w)
         \/ Key(w) \/ Refresh(w) \/ Reload(w) \/ Legacy(w) \/ Reset(w) \/ Restore(w)
-RejectPatch(w) == RejectStalePatches /\
-  (IF IgnoreRevision THEN ~SameValues(cached[w],durable) ELSE ~SameRecord(w))
+Unloaded(w) == cached[w].status \in {"invalid","unreadable"}
+RejectPatch(w) == (RejectUnloaded /\ Unloaded(w)) \/ (RejectStalePatches /\
+  (IF IgnoreRevision THEN ~SameValues(cached[w],durable) ELSE ~SameRecord(w)))
 Patch(w) == /\ w \notin patchUsed
             /\ durable' = IF RejectPatch(w) THEN durable ELSE
                   [cached[w] EXCEPT !.revision = IF w = "a" THEN "patch-a" ELSE "patch-b"]
             /\ cached' = IF RejectPatch(w) THEN cached ELSE [cached EXCEPT ![w] = durable']
-            /\ lastPatchSafe' = (durable \in Errors \/
+            /\ lastPatchSafe' = ((durable \in Errors \/
                   (SameValues(durable',durable) /\ (SameRecord(w) \/ durable' = durable)))
+                  /\ (Unloaded(w) => durable' = durable))
             /\ patchUsed' = patchUsed \cup {w}
             /\ UNCHANGED <<phase,lastRead,resetPending>>
 ProviderNext == (Step /\ UNCHANGED <<lastPatchSafe,patchUsed>>) \/ (\E w \in Windows: Patch(w))
