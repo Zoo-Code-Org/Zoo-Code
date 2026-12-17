@@ -51,8 +51,8 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: 14 finite-domain production cases pass. TLC passes in 32 states.
-The publication and mixed-credential faults fail in 6 and 24 states. This bounded result checks the model only.
+Snapshot: 14 finite-domain production cases pass. TLC passes in 144 states after the named-save CI ratchet.
+The publication, mixed-credential and partial-named-save faults fail in 6, 28 and 10 states. This bounded result checks the model only.
 Stack-wide validation and review are in progress. Do not release these drafts.
 
 If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
