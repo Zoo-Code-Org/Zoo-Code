@@ -61,13 +61,16 @@ export const Requesty = ({
 	)
 
 	const getApiKeyUrl = () => {
-		const callbackUrl = getCallbackUrl(providerIdentifiers.requesty, uriScheme)
-		const baseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl, "app")
-
-		const authUrl = new URL(`oauth/authorize?callback_url=${callbackUrl}`, baseUrl)
-
-		return authUrl.toString()
+		try {
+			const callbackUrl = getCallbackUrl(providerIdentifiers.requesty, uriScheme)
+			const baseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl, "app")
+			return new URL(`oauth/authorize?callback_url=${callbackUrl}`, baseUrl).toString()
+		} catch {
+			// A custom URL can be incomplete while the user edits it.
+			return undefined
+		}
 	}
+	const apiKeyUrl = getApiKeyUrl()
 
 	return (
 		<>
@@ -91,7 +94,9 @@ export const Requesty = ({
 				{t("settings:providers.apiKeyStorageNotice")}
 			</div>
 			<a
-				href={getApiKeyUrl()}
+				href={apiKeyUrl}
+				aria-disabled={apiKeyUrl ? undefined : true}
+				tabIndex={apiKeyUrl ? undefined : -1}
 				target="_blank"
 				rel="noopener noreferrer"
 				className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground shadow hover:bg-primary/90 h-9 rounded-md px-3 w-full"

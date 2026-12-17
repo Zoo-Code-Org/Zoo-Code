@@ -29,6 +29,38 @@ vi.mock("../RequestyBalanceDisplay", () => ({ RequestyBalanceDisplay: () => null
 describe("Requesty", () => {
 	const organizationAllowList: OrganizationAllowList = { allowAll: true, providers: {} }
 
+	it.each([
+		"https://",
+		"not-a-url",
+		"https://custom.example:bad/v1",
+		"ftp://custom.example/v1",
+		"https://user:secret@custom.example/v1",
+	])("keeps settings editable when the custom URL becomes %s", (requestyBaseUrl) => {
+		const props = {
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.requesty,
+				requestyBaseUrl: "https://router.custom.example/v1",
+			},
+			setApiConfigurationField: vi.fn(),
+			refetchRouterModels: vi.fn(),
+			organizationAllowList,
+			uriScheme: "vscode",
+		}
+		const { rerender } = render(<Requesty {...props} />)
+		expect(screen.getByRole("link").getAttribute("href")).toContain("https://router.custom.example/oauth/authorize")
+		rerender(<Requesty {...props} apiConfiguration={{ ...props.apiConfiguration, requestyBaseUrl }} />)
+		expect(screen.queryByRole("link")).toBeNull()
+		expect(screen.getByTestId("refresh-button")).toBeInTheDocument()
+		const action = screen.getByText("settings:providers.getRequestyApiKey").closest("a")
+		expect(action).toHaveAttribute("aria-disabled", "true")
+		expect(action).not.toHaveAttribute("href")
+		rerender(<Requesty {...props} />)
+		expect(screen.getByRole("link")).toHaveAttribute(
+			"href",
+			expect.stringContaining("https://router.custom.example/oauth/authorize"),
+		)
+	})
+
 	it("uses the canonical Requesty identifier for OAuth and model refresh", () => {
 		const postMessage = vi.spyOn(vscode, "postMessage").mockImplementation(() => undefined)
 
