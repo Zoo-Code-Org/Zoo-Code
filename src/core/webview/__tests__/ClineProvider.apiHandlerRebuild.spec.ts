@@ -293,6 +293,93 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		await provider.resolveWebviewView(mockWebviewView)
 	})
 
+	test.each(["invalid", "unreadable"].flatMap((kind) => [false, true].map((newName) => ({ kind, newName }))))(
+		"blocks existing-profile saves after $kind load but accepts a new profile: $newName",
+		async ({ kind, newName }) => {
+			const raw = JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: {
+					default: {
+						id: "saved",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "saved-key",
+					},
+				},
+			})
+			await mockContext.secrets.store("roo_cline_config_api_config", raw)
+			await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+			const get = vi.mocked(mockContext.secrets.get).getMockImplementation()
+			if (!get) throw new Error("Missing storage fixture")
+			if (kind === "unreadable")
+				vi.mocked(mockContext.secrets.get).mockImplementation(async (key) => {
+					if (key === "zoo_active_provider") throw new Error("locked")
+					return get(key)
+				})
+			await provider.contextProxy.initialize()
+			vi.mocked(mockContext.secrets.get).mockImplementation(get)
+			vi.mocked(mockContext.secrets.store).mockClear()
+			vi.mocked(provider.providerSettingsManager.saveConfig).mockClear()
+			const { webviewMessageHandler } = await import("../webviewMessageHandler")
+			await webviewMessageHandler(provider, {
+				type: "upsertApiConfiguration",
+				text: newName ? "new-profile" : "default",
+				apiConfiguration: { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-key" },
+			})
+			if (newName) {
+				expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+					"new-profile",
+					expect.objectContaining({ openRouterApiKey: "new-key" }),
+				)
+				expect(provider.contextProxy.getProviderSettings().openRouterApiKey).toBe("new-key")
+			} else {
+				expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+				expect(mockContext.secrets.store).not.toHaveBeenCalled()
+				expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+			}
+			expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+		},
+	)
+
+	test.each([false, true])("requires explicit selection for unavailable-state recovery: %s", async (explicit) => {
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		await provider.contextProxy.initialize()
+		const manager = provider.providerSettingsManager
+		vi.mocked(manager.activateProfile).mockClear()
+		const selection = provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: explicit })
+		if (explicit) {
+			await expect(selection).resolves.toBeUndefined()
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
+		} else {
+			await expect(selection).rejects.toThrow("could not be loaded")
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+		}
+	})
+
+	test.each(["old", "new"])("checks raw saved names before new-name recovery: %s", async (name) => {
+		const raw = JSON.stringify({
+			currentApiConfigName: "old",
+			apiConfigs: { old: { apiProvider: "unknown", apiKey: "recoverable" } },
+		})
+		await mockContext.secrets.store("roo_cline_config_api_config", raw)
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		await provider.contextProxy.initialize()
+		vi.mocked(provider.providerSettingsManager.saveConfig).mockClear()
+		const id = await provider.upsertProviderProfile(
+			name,
+			{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-key" },
+			true,
+		)
+		if (name === "new") {
+			expect(id).toBe("test-id")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("new")
+		} else {
+			expect(id).toBeUndefined()
+			expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		}
+		expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+	})
+
 	describe("upsertProviderProfile", () => {
 		test("calls updateApiConfiguration when provider/model unchanged but profile settings changed (explicit save)", async () => {
 			// Create a task with the current config
@@ -1251,5 +1338,24 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			release()
 			await Promise.allSettled([adding, deleting])
 		}
+	})
+
+	test("reports an unavailable model save without a false rollback message", async () => {
+		await mockContext.secrets.store(
+			"roo_cline_config_api_config",
+			JSON.stringify({
+				currentApiConfigName: "test-config",
+				apiConfigs: { "test-config": { id: "test-id", apiProvider: providerIdentifiers.openrouter } },
+			}),
+		)
+		await mockContext.secrets.store("zoo_active_provider", "unreadable-record")
+		await provider.contextProxy.initialize()
+		vi.mocked(provider.providerSettingsManager.saveConfig).mockClear()
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
+		await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+			openRouterModelId: "new-model",
+		})
+		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("could not be loaded"))
 	})
 })

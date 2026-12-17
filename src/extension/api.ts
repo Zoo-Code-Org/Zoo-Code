@@ -806,7 +806,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 
-		await this.sidebarProvider.activateProviderProfile({ name })
+		await this.sidebarProvider.activateProviderProfile({ name }, { allowUnloaded: true })
 		return this.getActiveProfile()
 	}
 }

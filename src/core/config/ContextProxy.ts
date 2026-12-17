@@ -736,6 +736,46 @@ export class ContextProxy {
 		return this.commitProviderSettings(replacement, true)
 	}
 
+	/** Hold the active-record fence before a profile operation changes related storage.
+	 * The callback must use commit for active settings and await every storage write.
+	 * This fence covers only windows that share the same storage directory.
+	 */
+	public withProviderSettingsMutation<T>(
+		operation: (commit: (values: ProviderSettings, name?: string) => Promise<void>) => Promise<T>,
+		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
+	): Promise<T> {
+		return this.providerSettingsLock.runExclusive(() =>
+			(async () => {
+				const allowUnloaded =
+					!this.canPatchProviderSettings &&
+					(typeof options.allowUnloaded === "function"
+						? await options.allowUnloaded()
+						: options.allowUnloaded)
+				if (!this.canPatchProviderSettings && !allowUnloaded) {
+					throw new ProviderSettingsUnavailableError()
+				}
+				let open = true
+				let pending: Promise<void> | undefined
+				try {
+					const result = await operation((values, name) => {
+						if (!open || pending) throw new Error("The provider mutation commit is no longer available.")
+						const replacement = pickActiveProviderValues(values)
+						if (name !== undefined) replacement.currentApiConfigName = name
+						pending = this.commitProviderSettingsUnlocked(replacement, true)
+						return pending
+					})
+					open = false
+					if (pending) await pending
+					return result
+				} finally {
+					open = false
+					// Keep the fence until storage settles without hiding a callback error.
+					if (pending) await Promise.allSettled([pending])
+				}
+			})(),
+		)
+	}
+
 	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
 	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
 		const patch = pickActiveProviderValues(values)
