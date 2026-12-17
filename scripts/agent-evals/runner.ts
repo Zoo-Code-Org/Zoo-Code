@@ -382,7 +382,11 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 		// completion message, while a live host can still show it.
 		if (completionMessageSeen && options.holdBeforeTeardownMs && host && !host.exited)
 			await runtime.pause(options.holdBeforeTeardownMs)
-		if (taskSentAt !== undefined && accepted) {
+		if (
+			taskSentAt !== undefined &&
+			accepted &&
+			(code === "COMPLETED" || stopReason === "adapterStopAfterCompletionMessage")
+		) {
 			try {
 				const parsed = hostPerformanceSchema.safeParse(await runtime.readHostPerformance?.())
 				if (parsed.success && parsed.data.taskId === acceptedTaskId) hostPerformance = parsed.data

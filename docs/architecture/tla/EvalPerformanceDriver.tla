@@ -1,50 +1,52 @@
 ---- MODULE EvalPerformanceDriver ----
-\* Sources: dispatch refs, collector readiness, output ownership, and signal deliveries.
-\* Sinks: approved preparation, correctness start, host read, manifest cleanup, and lock release.
-\* PR #3066 review 6384520918: added guards for security, collector handoff, startup, and repeated signals.
-\* Thread discussion_r4956765540: added manifest ownership. Renderer acknowledgement is also a read handoff.
-\* Expect: each removed guard violates its source-to-sink rule. The inputs and writes are oracles.
-\* The model does not inspect workflow expression syntax or prove the actual renderer marker.
-\* Result: base passes in 192 states. All six removed-guard configs fail their matching invariant.
-\* Cost: one model and seven configs. Time was not measured. Review ratchet: 1 covered, 9 added, 0 gap.
-\* PR #3066 discussion_r4957148671: added active work and cleanup signal orders.
-\* Review 6384989050 collector-build failure is covered by CorrectnessIndependent.
-\* Code: buildPerformanceCollector and waitForCollector keep absent instrumentation advisory.
-\* PR #3066 review 6385318575: added subscriber-failure isolation and IPC readiness at the activation deadline.
-\* Start is already IPC-ready. Optional telemetry must not add a grace requirement to correctness activation.
-\* Replay: a throwing observer skipped createMessage before the fix; the fixed callback tests cover sync and async failure.
+\* Sources: approved refs, collector readiness, observer outcome, owned output, and terminal events.
+\* Sinks: preparation, task dispatch, telemetry read, manifest cleanup, and lock release.
+\* Expect: removed guards expose each named failure. I/O and subscriber outcomes are independent oracles.
+\* PR #3066 reviews 6384520918, 6384989050, and 6385318575: 1 covered, 9 added, 0 gap.
+\* Review 6385715100: add an independent observer oracle, preparation ordering, and timeout shutdown ordering.
+\* The preparation-hook finding appears twice in that review. It counts once: 1 covered, 12 added, 0 gap total.
+\* Sources in code: withWorkspaceCapture, runAgentFixture, and API.emitCondensationStarted.
+\* Complete means a controller-accepted terminal; an ignored model message does not complete the task.
+\* Simplify: phase distinguishes closed from escaped. There is no separate cleanup or preparation boolean.
+\* Group immutable inputs and share Move. Keep signals between work and close; do not fuse those boundaries.
+\* Keep observerSucceeded independent of collector. The observer sabotage holds the collector ready.
+\* Guidance: https://learntla.com/topics/optimization.html and https://learntla.com/topics/tips.html
+\* Result: base passes in 480 states. All eight sabotage configs fail. No new defect was found beyond review.
+\* Signal and close projections match the prior model with both guard settings. New preparation states add coverage.
+\* Cost: one model and nine configs. Time was not measured. This model checks safety, not eventual shutdown.
 EXTENDS Naturals
 CONSTANT Guard
-VARIABLES phase, approved, owns, persisted, collector, signals, cleanup
-vars == <<phase, approved, owns, persisted, collector, signals, cleanup>>
-Init == /\ phase = "ready"
+VARIABLES phase, approved, owns, persisted, collector, observerSucceeded, signals
+inputs == <<approved, owns, persisted, collector, observerSucceeded>>
+vars == <<phase, inputs, signals>>
+Active == {"ready", "prepared", "started", "completed", "timed-out", "executed", "read", "removed", "observed", "interrupt", "unprepared-start", "delayed-shutdown"}
+Init == /\ phase = "ready" /\ signals = 0
         /\ approved \in BOOLEAN /\ owns \in BOOLEAN /\ persisted \in BOOLEAN
-        /\ collector \in BOOLEAN /\ signals = 0 /\ cleanup = FALSE
-Execute == /\ phase = "ready" /\ (~Guard \/ approved)
-           /\ phase' = "executed" /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Start == /\ phase = "ready" /\ (collector \/ Guard)
-         /\ phase' = "started" /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Read == /\ phase = "ready" /\ (~Guard \/ persisted)
-        /\ phase' = "read" /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Remove == /\ phase = "ready" /\ (~Guard \/ owns)
-          /\ phase' = "removed" /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Signal == /\ phase \in {"ready", "started", "executed", "read", "removed", "observed", "interrupt", "closing"} /\ signals < 2
-          /\ phase' = IF ~Guard /\ signals = 1 THEN "exited" ELSE IF phase = "closing" THEN "closing" ELSE "interrupt"
-          /\ signals' = signals + 1
-          /\ UNCHANGED <<approved, owns, persisted, collector, cleanup>>
-BeginClose == /\ phase \in {"ready", "started", "executed", "read", "removed", "observed", "interrupt"}
-              /\ phase' = "closing" /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Close == /\ phase = "closing" /\ phase' = "exited" /\ cleanup' = TRUE
-         /\ UNCHANGED <<approved, owns, persisted, collector, signals>>
-ObservationDispatch == /\ phase = "ready" /\ approved /\ (Guard \/ collector)
-                       /\ phase' = "observed"
-                       /\ UNCHANGED <<approved, owns, persisted, collector, signals, cleanup>>
-Next == ObservationDispatch \/ Execute \/ Start \/ Read \/ Remove \/ Signal \/ BeginClose \/ Close
+        /\ collector \in BOOLEAN /\ observerSucceeded \in BOOLEAN
+Move(from, to) == /\ phase \in from /\ phase' = to /\ UNCHANGED <<inputs, signals>>
+Execute == (~Guard \/ approved) /\ Move({"ready"}, "executed")
+Remove == (~Guard \/ owns) /\ Move({"ready"}, "removed")
+Prepare == Move({"ready"}, "prepared")
+Start == /\ (phase = "prepared" \/ (~Guard /\ phase = "ready")) /\ (Guard \/ collector)
+         /\ Move({"ready", "prepared"}, IF phase = "prepared" THEN "started" ELSE "unprepared-start")
+Complete == Move({"started"}, "completed")
+Timeout == Move({"started"}, "timed-out")
+Read == /\ (~Guard \/ persisted) /\ (~Guard \/ phase # "timed-out")
+        /\ Move({"ready", "completed", "timed-out"}, IF phase = "timed-out" THEN "delayed-shutdown" ELSE "read")
+ObservationDispatch == approved /\ (Guard \/ observerSucceeded) /\ Move({"ready"}, "observed")
+AfterSignal(p, n) == IF ~Guard /\ n = 1 THEN "escaped" ELSE IF p = "closing" THEN "closing" ELSE "interrupt"
+Signal == /\ phase \in Active \cup {"closing"} /\ signals < 2
+          /\ phase' = AfterSignal(phase, signals) /\ signals' = signals + 1 /\ UNCHANGED inputs
+BeginClose == Move(Active, "closing")
+Close == Move({"closing"}, "closed")
+Next == Execute \/ Remove \/ Prepare \/ Start \/ Complete \/ Timeout \/ Read \/ ObservationDispatch \/ Signal \/ BeginClose \/ Close
 Spec == Init /\ [][Next]_vars
 ExecutionApproved == phase \in {"executed", "observed"} => approved
 ReadAfterPersistence == phase = "read" => persisted
 CleanupOwned == phase = "removed" => owns
-CorrectnessIndependent == (phase = "ready") => ENABLED Start
-InterruptedCleanup == (phase = "exited" /\ signals > 0) => cleanup
+CorrectnessIndependent == phase = "prepared" => ENABLED Start
+InterruptedCleanup == phase # "escaped"
 ObservationIndependent == (phase = "ready" /\ approved) => ENABLED ObservationDispatch
+PreparationBeforeDispatch == phase # "unprepared-start"
+TimeoutDoesNotWait == phase # "delayed-shutdown"
 ====

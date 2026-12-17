@@ -1234,6 +1234,17 @@ describe("agent fixture controller", () => {
 		registerTestFixture("controller-performance")
 		for (const id of ["root", "foreign"]) {
 			const f = harness("success")
+			f.emit({
+				eventName: RooCodeEventName.Message,
+				payload: [
+					{
+						taskId: "root",
+						action: "created",
+						message: { ts: 1, type: "say", say: "completion_result", text: "done" },
+					},
+				],
+			})
+
 			let monotonic = 0
 			f.runtime.monotonicNow = () => {
 				monotonic += 10
@@ -1346,4 +1357,40 @@ for (const fails of [false, true])
 		assert.equal(result.execution.taskAccepted, true)
 		assert.notEqual(result.execution.code, "ACTIVATION_FAILED")
 		assert.ok((result.trace.execution.timings.setupMs ?? 0) >= 2000)
+	})
+
+for (const completionSeen of [false, true])
+	it(`starts timeout shutdown without reading telemetry (completionSeen=${completionSeen})`, async () => {
+		const name = `timeout-no-telemetry-${completionSeen}`
+		registerTestFixture(name, {
+			limits: {
+				activationTimeoutMs: 100,
+				taskStartTimeoutMs: 100,
+				taskRunTimeoutMs: 100,
+				usageDrainMs: 1,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("success")
+		if (completionSeen)
+			f.emit({
+				eventName: RooCodeEventName.Message,
+				payload: [
+					{
+						taskId: "root",
+						action: "created",
+						message: { ts: 1, type: "say", say: "completion_result", text: "done" },
+					},
+				],
+			})
+		let reads = 0
+		f.runtime.readHostPerformance = async () => {
+			reads++
+			return undefined
+		}
+		const result = await runAgentFixture(f.runtime, { fixtureName: name, credential: CREDENTIAL })
+		assert.equal(result.execution.code, "TASK_RUN_TIMEOUT")
+		assert.equal(reads, 0)
+		assert.equal(result.trace.hostPerformance, undefined)
+		assert.ok(f.commands.some((command) => command.commandName === TaskCommandName.CloseTask))
 	})

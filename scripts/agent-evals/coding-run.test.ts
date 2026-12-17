@@ -130,6 +130,35 @@ describe("coding run orchestration", () => {
 		return dir
 	}
 
+	it("prepares host telemetry through the capture wrapper before task dispatch", async () => {
+		const { runtime } = syntheticRuntime({ finalFiles: [], complete: false })
+		const order: string[] = []
+		runtime.prepareHostPerformance = async function () {
+			assert.equal(this, runtime)
+			order.push("prepare")
+		}
+		const connect = runtime.connect.bind(runtime)
+		runtime.connect = () => {
+			const client = connect()
+			return {
+				...client,
+				sendCommand(command) {
+					if (command.commandName === TaskCommandName.StartNewTask) order.push("dispatch")
+					client.sendCommand(command)
+				},
+			}
+		}
+		await runCodingFixtureOnce({
+			fixtureName: "clamp-range",
+			repIndex: 0,
+			credential: "mock",
+			runtime,
+			gradingRuntime: createLocalSubprocessGradingRuntime(),
+			scratchDir: await scratch(),
+		})
+		assert.deepEqual(order, ["prepare", "dispatch"])
+	})
+
 	it("grades a completed correct run as correct", async () => {
 		const bundle = codingBundle("clamp-range")
 		const { runtime, traces } = syntheticRuntime({
@@ -402,4 +431,13 @@ it("passes frozen fixture tests to the grading runtime after deletion", async ()
 	} finally {
 		await fs.rm(scratch, { recursive: true, force: true })
 	}
+})
+
+it("keeps every launcher capability available through the capture adapter", async () => {
+	const { createHostRuntime } = await import("./launcher.ts")
+	const inner = createHostRuntime({ root: path.resolve("."), artifactsDir: os.tmpdir() })
+	const outer = withWorkspaceCapture(inner).runtime
+	for (const key of Object.keys(inner) as (keyof AgentRuntime)[])
+		if (typeof inner[key] === "function")
+			assert.equal(typeof outer[key], "function", `lost runtime capability: ${key}`)
 })

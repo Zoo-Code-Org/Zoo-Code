@@ -82,7 +82,6 @@ export function withWorkspaceCapture(inner: AgentRuntime): {
 } {
 	let snapshot: FinalWorkspaceSnapshot | undefined
 	// Local binding preserves the narrowing for the optional identity reader.
-	const readIdentity = inner.readIdentity?.bind(inner)
 	const runtime: AgentRuntime = {
 		launch: (files) => inner.launch(files),
 		connect: () => inner.connect(),
@@ -101,7 +100,8 @@ export function withWorkspaceCapture(inner: AgentRuntime): {
 		monotonicNow: inner.monotonicNow?.bind(inner),
 		now: () => inner.now(),
 		pause: (ms) => inner.pause(ms),
-		readIdentity: readIdentity ? () => readIdentity() : undefined,
+		readIdentity: inner.readIdentity?.bind(inner),
+		prepareHostPerformance: inner.prepareHostPerformance?.bind(inner),
 		readHostPerformance: inner.readHostPerformance?.bind(inner),
 		readFinalWorkspace: () =>
 			inner.readFinalWorkspace?.() ?? Promise.reject(new Error("finalWorkspaceUnsupported")),

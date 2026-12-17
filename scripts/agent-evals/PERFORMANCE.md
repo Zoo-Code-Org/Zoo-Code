@@ -137,3 +137,28 @@ directory. Set `PERF_MEASURE_OVERHEAD=1` for `performance-evals:run`. The baseli
 keeps boundary counters but disables periodic sampling. The candidate enables it.
 The report identifies this as instrumentation overhead. It does not claim to
 measure every cost of test hooks, polling, browser metrics, or React profiling.
+
+## Model simplification
+
+The report model derives three outputs from its inputs and phase. It stores six
+variables instead of nine. A temporary reference model checked output equality
+for all 16 guard combinations. Each run checked 96 states. No new defect was found.
+
+The driver model uses phases for preparation and cleanup. Shared actions keep
+state changes in one place. Two reference checks confirmed that signal and close
+transitions retain their prior meaning. The model keeps observer outcome separate
+from collector readiness. It also keeps signals between work and cleanup. The
+base now checks 480 states instead of 192 because it covers preparation, timeout,
+and independent observer outcomes. This increase does not measure product speed.
+
+The collector model keeps its terminal history value to check that samples stop
+changing after completion. Removing that value would remove the freeze check.
+The code also derives interruption status from the existing cleanup promise and
+binds runtime methods directly. The adapter test checks that it forwards each
+runtime capability.
+
+These choices follow the advice to [remove redundant state without hiding event
+orders](https://learntla.com/topics/optimization.html), [check model refactors with
+action properties](https://learntla.com/topics/tips.html), and [retain history
+variables when they support a refinement check](https://lamport.azurewebsites.net/tla/auxiliary/auxiliary.html).
+The reference checks compare models. They do not prove the code correct.

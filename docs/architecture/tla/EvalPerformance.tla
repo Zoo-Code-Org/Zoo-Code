@@ -21,25 +21,25 @@
 \* Round three, PR #3066 review 6385318575: 1 covered runtime identity finding, 2 added isolation rules, 3 test-strength gaps.
 \* Threads discussion_r4957421639 and discussion_r4957421649 plus the regression-evidence check require code tests.
 \* ComparableMeansCompatible covers both seed and measurement runtime identities.
+\* Simplification: derive three sink values instead of storing them. Their values change only with the report phase.
+\* Retained-output equality is checked in a temporary reference model across all 16 guard combinations.
+\* Guidance: https://learntla.com/topics/optimization.html and https://learntla.com/topics/tips.html
+\* Round four, review 6385715100: three distinct findings add independent observer, preparation, and timeout rules in Driver.
 EXTENDS Integers
 CONSTANTS CheckMeasured, CheckFailures, CheckCompatible, RejectNegative
-VARIABLES delta, measured, successes, compatible, failedWork, stage, available, numerator, compared
-vars == <<delta, measured, successes, compatible, failedWork, stage, available, numerator, compared>>
+VARIABLES delta, measured, successes, compatible, failedWork, stage
+vars == <<delta, measured, successes, compatible, failedWork, stage>>
 Init == /\ delta \in (-1)..1
         /\ measured \in BOOLEAN
         /\ successes \in 0..1
         /\ compatible \in BOOLEAN
         /\ failedWork \in 0..1
         /\ stage = "observe"
-        /\ available = FALSE
-        /\ numerator = 0
-        /\ compared = FALSE
-Report == /\ stage = "observe"
-          /\ stage' = "report"
-          /\ available' = ((successes > 0) /\ (~CheckMeasured \/ measured) /\ (~RejectNegative \/ delta >= 0))
-          /\ numerator' = 1 + (IF CheckFailures THEN failedWork ELSE 0)
-          /\ compared' = (~CheckCompatible \/ compatible)
+Report == /\ stage = "observe" /\ stage' = "report"
           /\ UNCHANGED <<delta, measured, successes, compatible, failedWork>>
+available == stage = "report" /\ successes > 0 /\ (~CheckMeasured \/ measured) /\ (~RejectNegative \/ delta >= 0)
+numerator == IF stage = "report" THEN 1 + (IF CheckFailures THEN failedWork ELSE 0) ELSE 0
+compared == stage = "report" /\ (~CheckCompatible \/ compatible)
 Next == Report
 Spec == Init /\ [][Next]_vars
 AvailableMeansMeasured == available => (measured /\ successes > 0)
