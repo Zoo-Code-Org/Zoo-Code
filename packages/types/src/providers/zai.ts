@@ -195,7 +195,7 @@ export const internationalZAiModels = {
 		supportsReasoningEffort: ["disable", "high", "max"],
 		reasoningEffort: "high",
 		preserveReasoning: true,
-		// TODO: Pricing is from GLM-5.1, should update later.
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
 		inputPrice: 1.4,
 		outputPrice: 4.4,
 		cacheWritesPrice: 0,
@@ -217,11 +217,23 @@ export const internationalZAiModels = {
 		cacheWritesPrice: 0,
 		cacheReadsPrice: 0.03,
 	},
+	"glm-5.3-flashx": {
+		...glm53FlashModelInfo,
+		// GLM-5.3-FlashX is the 200 tokens/s variant of GLM-5.3-Flash. It is on
+		// the international API line only; Z.ai does not list it on the Coding
+		// Plan or the mainland catalog yet.
+		inputPrice: 0.37,
+		outputPrice: 1.25,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.075,
+		description:
+			"GLM-5.3-FlashX is the ultra-fast variant of GLM-5.3-Flash with approximately 200 tokens/s inference, the same native multimodal input, 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max).",
+	},
 	"glm-5.4": {
 		...glm53ModelInfo,
 		// GLM-5.4 accepts image, video, text, and file input.
 		supportsImages: true,
-		// TODO: pricing is from GLM-5.3, should update later.
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
 		inputPrice: 1.4,
 		outputPrice: 4.4,
 		cacheWritesPrice: 0,

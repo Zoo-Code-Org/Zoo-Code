@@ -464,6 +464,7 @@ describe("ZAiHandler", () => {
 		it("should expose GLM-5.3 on the international API", () => {
 			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3")
 			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3-flash")
+			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3-flashx")
 			const handlerWithModel = new ZAiHandler({
 				apiModelId: "glm-5.3",
 				zaiApiKey: "test-zai-api-key",
@@ -525,6 +526,7 @@ describe("ZAiHandler", () => {
 		it("should not expose Coding Plan-only models", () => {
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3")
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3-flash")
+			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3-flashx")
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.4")
 		})
 	})

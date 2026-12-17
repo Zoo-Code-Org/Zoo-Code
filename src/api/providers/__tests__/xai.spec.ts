@@ -695,6 +695,50 @@ describe("XAIHandler", () => {
 		)
 	})
 
+	it.each(["grok-4.6", "grok-4.7"])(
+		"should include reasoning effort for %s with default high effort",
+		async (modelId) => {
+			const handler = new XAIHandler({
+				apiModelId: modelId,
+			})
+
+			mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+
+			const stream = handler.createMessage("test prompt", [])
+			await stream.next()
+
+			expect(mockResponsesCreate.mock.calls[0]?.[0]).toEqual(
+				expect.objectContaining({
+					model: modelId,
+					reasoning: expect.objectContaining({
+						effort: "high",
+					}),
+				}),
+			)
+		},
+	)
+
+	it("should accept the xhigh effort level for grok-4.7", async () => {
+		const grok47Handler = new XAIHandler({
+			apiModelId: "grok-4.7",
+			reasoningEffort: "xhigh",
+		})
+
+		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
+
+		const stream = grok47Handler.createMessage("test prompt", [])
+		await stream.next()
+
+		expect(mockResponsesCreate.mock.calls[0]?.[0]).toEqual(
+			expect.objectContaining({
+				model: "grok-4.7",
+				reasoning: expect.objectContaining({
+					effort: "xhigh",
+				}),
+			}),
+		)
+	})
+
 	it("should not include reasoning for non-mini models", async () => {
 		const regularHandler = new XAIHandler({
 			apiModelId: "grok-3",

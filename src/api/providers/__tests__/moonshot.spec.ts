@@ -1,6 +1,6 @@
 import type { Anthropic } from "@anthropic-ai/sdk"
 
-import { moonshotDefaultModelId } from "@roo-code/types"
+import { moonshotDefaultModelId, moonshotModels } from "@roo-code/types"
 
 import type { ApiHandlerOptions } from "../../../shared/api"
 
@@ -74,7 +74,7 @@ describe("MoonshotHandler", () => {
 			expect(model.id).toBe("invalid-model") // Returns provided ID
 			expect(model.info).toBeDefined()
 			// Should have the same structural properties as default model
-			expect(model.info.contextWindow).toBe(handler.getModel().info.contextWindow)
+			expect(model.info.contextWindow).toBe(moonshotModels[moonshotDefaultModelId].contextWindow)
 			expect(model.info.supportsPromptCache).toBe(true)
 			// Unknown models should not send a guessed maxTokens to the API
 			expect(model.info.maxTokens).toBeUndefined()
