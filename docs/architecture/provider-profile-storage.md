@@ -51,6 +51,10 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: 14 finite-domain production cases pass. TLC passes in 18 states.
-The early-publication fault fails in 5 states. This bounded result checks the model only.
+Snapshot: 14 finite-domain production cases pass. TLC passes in 32 states.
+The publication and mixed-credential faults fail in 6 and 24 states. This bounded result checks the model only.
 Stack-wide validation and review are in progress. Do not release these drafts.
+
+If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
+Reset publishes a new empty record. Unreachable encrypted records can remain in SecretStorage.
+This reset contract guarantees unconfigured live and restarted readers. It does not promise physical erasure of unknown orphan records.
