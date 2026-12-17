@@ -4763,11 +4763,15 @@ export const webviewMessageHandler = async (
 					message.worktreeIncludeContent ?? "",
 				)
 
-				await provider.postMessageToWebview({ type: "worktreeResult", success, text })
+				await provider.postMessageToWebview({ type: "worktreeIncludeDraftResult", success, text })
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error)
-				provider.log(`Error creating worktree include: ${errorMessage}`)
-				await provider.postMessageToWebview({ type: "worktreeResult", success: false, text: errorMessage })
+				provider.log(`Error opening worktree include draft: ${errorMessage}`)
+				await provider.postMessageToWebview({
+					type: "worktreeIncludeDraftResult",
+					success: false,
+					text: errorMessage,
+				})
 			}
 
 			break

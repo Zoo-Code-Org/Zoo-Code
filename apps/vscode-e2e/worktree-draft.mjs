@@ -58,6 +58,7 @@ try {
 	})
 	try {
 		const page = await app.firstWindow()
+		page.setDefaultTimeout(30_000)
 
 		const waitStage = async (stage) => {
 			const deadline = Date.now() + 60_000
@@ -77,11 +78,19 @@ try {
 		const input = page.locator(".quick-input-widget input").first()
 		await input.waitFor({ state: "visible" })
 		await input.press("Escape")
-		for (const stage of ["save", "save-error"]) {
+		for (const stage of ["save", "save-live-link", "save-dangling-link", "save-error"]) {
 			const { destination } = await waitStage(stage)
 			await input.waitFor({ state: "visible" })
 			await input.fill(destination)
 			await input.press("Enter")
+			if (stage === "save-live-link" || stage === "save-dangling-link") {
+				await page
+					.getByText(".worktreeinclude already exists. Are you sure you want to overwrite it?", {
+						exact: true,
+					})
+					.waitFor()
+				await input.press("Enter")
+			}
 		}
 		const result = await waitStage("done")
 		for (const line of result.completed) console.log(line)

@@ -52,7 +52,9 @@ describe("worktree include draft action", () => {
 		expect(button).toBeDisabled()
 		act(() => vi.advanceTimersByTime(600))
 		expect(button).toBeDisabled()
-		receive({ type: "worktreeResult", success: true, text: "Draft opened" })
+		receive({ type: "worktreeResult", success: true, text: "Unrelated worktree completed" })
+		expect(button).toBeDisabled()
+		receive({ type: "worktreeIncludeDraftResult", success: true, text: "Draft opened" })
 		expect(button).toBeEnabled()
 		// A prepared draft is not a saved include file.
 		expect(screen.getByText(translations.noIncludeFile)).toBeInTheDocument()
@@ -71,7 +73,7 @@ describe("worktree include draft action", () => {
 		})
 		const button = screen.getByRole("button", { name: "Open draft from .gitignore" })
 		fireEvent.click(button)
-		receive({ type: "worktreeResult", success: false, text: "display failed" })
+		receive({ type: "worktreeIncludeDraftResult", success: false, text: "display failed" })
 		expect(button).toBeEnabled()
 		fireEvent.click(button)
 		expect(

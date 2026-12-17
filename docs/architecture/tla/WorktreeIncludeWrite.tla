@@ -9,36 +9,45 @@
    Notice visibility and ordering were added.
    CI caching, lint, polling-test coverage and header metadata stay outside.
    Four low findings are gaps for logs, labels, runner pin and Windows URIs. *)
-(* All ten first-round findings have fixes in tests, config or this header.
+(* First-round findings have fixes or recorded limitations.
    Follow-up adds one gap for locale key coverage. Save As
    over a user-selected link remains a gap; VS Code owns the explicit write. *)
 (* Simplification: entry kinds did not affect actions, so derive the safety
    property from one written flag. Cost: about 15 minutes for this revision. *)
-(* Results: base 9 states passes; four faults fail. Unit8/UI3/core11 pass.
+(* Results: base 9 states passes; five faults fail. Unit8/UI3/core11 pass.
    Four real-code faults fail tests. A restored UI timer also fails tests.
-   Real Save As cancel/save/error passes.
+   Real Save As cancel/save/error and selected-link cases pass.
    No new defect was found by the model. It checks an abstraction.
    Real editor tests check the VS Code boundary. *)
-CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice
-VARIABLES written, phase, confirmed, notice
-vars == <<written, phase, confirmed, notice>>
-Init == /\ written = FALSE /\ phase = "start" /\ confirmed = FALSE /\ notice = FALSE
+(* Ratchet for CodeRabbit comment7823258850: covered=1, added=1, gap=1.
+   Partial write is covered; response isolation is added; editor Save As is a gap. *)
+(* CodeRabbit comment7823258850: add pending-operation isolation.
+   Expect a shared draft response to complete an unrelated pending operation.
+   Selected-link Save As remains a model gap; real editor tests check it. *)
+CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice, SharedResponse
+VARIABLES written, phase, confirmed, notice, pending
+vars == <<written, phase, confirmed, notice, pending>>
+Init == /\ written = FALSE /\ phase = "start" /\ confirmed = FALSE /\ notice = FALSE /\ pending = TRUE
 Prepare == /\ phase = "start" /\ phase' = "prepared"
-           /\ written' = DirectWrite /\ notice' = EarlyNotice /\ UNCHANGED confirmed
+           /\ written' = DirectWrite /\ notice' = EarlyNotice /\ UNCHANGED <<confirmed, pending>>
 Display == /\ phase = "prepared" /\ phase' \in {"displayed", "failed"}
-           /\ notice' = ~MissingNotice /\ UNCHANGED <<written, confirmed>>
+           /\ notice' = ~MissingNotice /\ UNCHANGED <<written, confirmed, pending>>
 Discard == /\ phase = "displayed" /\ phase' = "closed"
-           /\ UNCHANGED <<written, confirmed, notice>>
+           /\ UNCHANGED <<written, confirmed, notice, pending>>
 CancelSave == /\ phase = "displayed" /\ phase' = "cancelled"
-              /\ UNCHANGED <<written, confirmed, notice>>
+              /\ UNCHANGED <<written, confirmed, notice, pending>>
 ChooseSave == /\ phase = "displayed" /\ phase' = "chosen"
-              /\ confirmed' = TRUE /\ UNCHANGED <<written, notice>>
+              /\ confirmed' = TRUE /\ UNCHANGED <<written, notice, pending>>
 Save == /\ phase = "chosen" /\ phase' \in {"saved", "saveFailed"}
-        /\ written' = (phase' = "saved") /\ UNCHANGED <<confirmed, notice>>
+        /\ written' = (phase' = "saved") /\ UNCHANGED <<confirmed, notice, pending>>
 ImplicitSave == /\ BoundPath /\ phase = "displayed"
                 /\ phase' = "saved" /\ written' = TRUE
-                /\ UNCHANGED <<confirmed, notice>>
-Next == Prepare \/ Display \/ Discard \/ CancelSave \/ ChooseSave \/ Save \/ ImplicitSave
+                /\ UNCHANGED <<confirmed, notice, pending>>
+Respond == /\ phase \notin {"start", "prepared"}
+           /\ pending' = ~SharedResponse
+           /\ UNCHANGED <<written, phase, confirmed, notice>>
+DraftKeepsPendingOperation == pending
+Next == Respond \/ Prepare \/ Display \/ Discard \/ CancelSave \/ ChooseSave \/ Save \/ ImplicitSave
 NoWriteBeforeChoice == ~confirmed => ~written
 NoPrematureNotice == phase \in {"start", "prepared"} => ~notice
 DisplayHasNotice == phase \in {"displayed", "failed"} => notice

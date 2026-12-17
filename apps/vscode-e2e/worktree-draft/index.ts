@@ -74,6 +74,39 @@ async function runScenario(): Promise<void> {
 	completed.push("PASS: explicit Save As writes the chosen include path")
 	await vscode.commands.executeCommand("workbench.action.closeActiveEditor")
 
+	for (const kind of ["live", "dangling"] as const) {
+		await fs.rm(include, { force: true })
+		await fs.rm(target, { force: true })
+		if (kind === "live") await fs.writeFile(target, "private")
+		await fs.symlink(target, include, "file")
+		await openWorktreeIncludeDraft(content)
+		const linkedDraft = vscode.window.activeTextEditor!.document
+		assert.equal(linkedDraft.isUntitled, true)
+		assert.equal(await fs.readlink(include), target)
+		if (kind === "live") assert.equal(await fs.readFile(target, "utf8"), "private")
+		else await assert.rejects(fs.lstat(target), { code: "ENOENT" })
+		await signal(`save-${kind}-link`, include)
+		if (kind === "live") {
+			const savedLink = await vscode.workspace.saveAs(linkedDraft.uri)
+			assert.equal(savedLink?.fsPath, include)
+			assert.equal(await fs.readlink(include), target)
+			assert.equal(await fs.readFile(target, "utf8"), content)
+			completed.push("PASS: confirmed Save As through a live link writes its target and preserves the link")
+			await vscode.commands.executeCommand("workbench.action.closeActiveEditor")
+		} else {
+			await assert.rejects(
+				Promise.resolve(vscode.workspace.saveAs(linkedDraft.uri)),
+				/EntryNotFound|Unable to read file/,
+			)
+			assert.equal(linkedDraft.isUntitled, true)
+			assert.equal(linkedDraft.getText(), content)
+			assert.equal(await fs.readlink(include), target)
+			await assert.rejects(fs.lstat(target), { code: "ENOENT" })
+			completed.push("PASS: confirmed Save As through a dangling link fails and preserves the draft and link")
+			await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor")
+		}
+	}
+
 	const protectedDirectory = path.join(root, "read-only")
 	await fs.mkdir(protectedDirectory)
 	await fs.chmod(protectedDirectory, 0o555)

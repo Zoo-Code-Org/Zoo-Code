@@ -68,6 +68,9 @@ export const WorktreesView = () => {
 					// Refresh list and include status after any worktree operation
 					fetchWorktrees()
 					fetchIncludeStatus()
+					break
+				}
+				case "worktreeIncludeDraftResult": {
 					setIsOpeningDraft(false)
 					break
 				}

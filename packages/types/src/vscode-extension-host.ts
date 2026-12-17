@@ -132,6 +132,7 @@ export interface ExtensionMessage {
 		// Worktree response types
 		| "worktreeList"
 		| "worktreeResult"
+		| "worktreeIncludeDraftResult"
 		| "worktreeCopyProgress"
 		| "branchList"
 		| "worktreeDefaults"

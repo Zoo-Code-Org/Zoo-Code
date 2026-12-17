@@ -1,3 +1,4 @@
+import * as worktreeHandlers from "../worktree/handlers"
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
 import type { Mock } from "vitest"
@@ -6860,3 +6861,24 @@ it.each([null, { mcpServers: { existing: { command: "keep" } }, extra: true }])(
 		}
 	},
 )
+
+describe("worktree draft response isolation", () => {
+	beforeEach(() => vi.clearAllMocks())
+	afterEach(() => vi.restoreAllMocks())
+
+	it.each(["opened", "failed", "rejected"] as const)("routes %s only to the draft control", async (outcome) => {
+		const handler = vi.spyOn(worktreeHandlers, "handleCreateWorktreeInclude")
+		if (outcome === "rejected") handler.mockRejectedValue(new Error("editor failed"))
+		else handler.mockResolvedValue({ success: outcome === "opened", message: "draft result" })
+		await webviewMessageHandler(mockClineProvider, {
+			type: "createWorktreeInclude",
+			worktreeIncludeContent: "dist",
+		})
+		expect(handler).toHaveBeenCalledWith(mockClineProvider, "dist")
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "worktreeIncludeDraftResult",
+			success: outcome === "opened",
+			text: outcome === "rejected" ? "editor failed" : "draft result",
+		})
+	})
+})
