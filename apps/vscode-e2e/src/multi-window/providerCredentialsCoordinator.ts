@@ -2,6 +2,7 @@ import * as assert from "node:assert/strict"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import { spawn } from "node:child_process"
+import { trackOwnedProcess, stopOwnedProcesses, type OwnedProcess } from "./ownedProcesses"
 import { pathToFileURL } from "node:url"
 import {
 	createScenarioWorkspace,
@@ -30,8 +31,10 @@ export async function runProviderCredentialWindows(
 	])
 		delete environment[key]
 	const deadline = Date.now() + 90_000
-	const children: ReturnType<typeof spawn>[] = []
+	const children: OwnedProcess[] = []
 	let failed = false
+	let failure: unknown
+	const cleanupErrors: unknown[] = []
 	const seen = new Map<string, PhaseResult>()
 	const exists = async (file: string) =>
 		fs.access(file).then(
@@ -113,7 +116,7 @@ export async function runProviderCredentialWindows(
 				],
 				{ env: environment, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" },
 			)
-			children.push(child)
+			children.push(trackOwnedProcess(child))
 			child.stdout?.on("data", (data: Buffer) => {
 				void fs.appendFile(ownerLog, data).catch(() => {})
 			})
@@ -144,28 +147,25 @@ export async function runProviderCredentialWindows(
 		)
 	} catch (error) {
 		failed = true
-		throw error
+		failure = error
 	} finally {
-		await fs.writeFile(path.join(scenario.results, "shutdown"), "shutdown")
-		const owner = children[0]
-		if (owner && owner.exitCode === null) {
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(() => {
-					try {
-						if (process.platform !== "win32" && owner.pid) process.kill(-owner.pid, "SIGTERM")
-						else owner.kill()
-					} catch {
-						/* The owned application can already have exited. */
-					}
-					resolve()
-				}, 10_000)
-				owner.once("close", () => {
-					clearTimeout(timer)
-					resolve()
-				})
-			})
+		try {
+			await fs.writeFile(path.join(scenario.results, "shutdown"), "shutdown")
+		} catch (error) {
+			cleanupErrors.push(error)
 		}
-		if (failed) console.error(`Multi-window artifacts: ${await preserveScenarioWorkspace(scenario)}`)
+		try {
+			await stopOwnedProcesses(children)
+		} catch (error) {
+			cleanupErrors.push(error)
+		}
+		if (failed || cleanupErrors.length)
+			console.error(`Multi-window artifacts: ${await preserveScenarioWorkspace(scenario)}`)
 		else await removeScenarioWorkspace(scenario)
 	}
+	if (failed) {
+		if (cleanupErrors.length) console.error("Multi-window cleanup failed:", ...cleanupErrors)
+		throw failure
+	}
+	if (cleanupErrors.length) throw new AggregateError(cleanupErrors, "Could not stop all owned test processes")
 }
