@@ -710,6 +710,159 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("automatic mid-stream retry cap (#764)", () => {
+		async function* failingMidStream(): AsyncGenerator<ApiStreamChunk> {
+			yield { type: "text", text: "partial answer" }
+			throw new Error("stream terminated")
+		}
+
+		it("asks the user at the cap instead of retrying forever", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+
+			const askSpy = vi
+				.spyOn(task, "ask")
+				.mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
+			let calls = 0
+			const attemptApiRequestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls >= 12) {
+					// External stop only. A missing cap must not hang the test.
+					task.requestAbort(false)
+				}
+				return failingMidStream()
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+
+			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("stream terminated"))
+			expect(calls).toBeLessThanOrEqual(4)
+			expect(attemptApiRequestSpy.mock.calls.map(([retryAttempt]) => retryAttempt)).toEqual([0, 1, 2, 3])
+		})
+
+		it("asks the user at the empty-response cap instead of retrying forever (#764)", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+
+			const askSpy = vi
+				.spyOn(task, "ask")
+				.mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
+			// External stop only. A missing cap must not hang the test.
+			let calls = 0
+			const attemptApiRequestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls >= 12) task.requestAbort(false)
+				return asyncStreamFrom<ApiStreamChunk>([])
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+
+			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("no assistant messages"))
+			expect(calls).toBeLessThanOrEqual(4)
+			expect(attemptApiRequestSpy.mock.calls.map(([retryAttempt]) => retryAttempt)).toEqual([0, 1, 2, 3])
+		})
+
+		it("resets the empty-response retry counter when the user confirms (#764)", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+			const saySpy = vi.spyOn(task, "say")
+
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			let calls = 0
+			const attemptApiRequestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls <= 4) return asyncStreamFrom<ApiStreamChunk>([])
+				if (calls === 5) return asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }])
+				throw new Error("stop after user-confirmed retry")
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+
+			expect(attemptApiRequestSpy.mock.calls.slice(0, 6).map(([retryAttempt]) => retryAttempt)).toEqual([
+				0, 1, 2, 3, 1, 0,
+			])
+			expect(saySpy.mock.calls.some((call) => call[0] === "api_req_retried")).toBe(true)
+		})
+
+		it("resets the mid-stream retry counter when the user confirms", async () => {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+			const saySpy = vi.spyOn(task, "say")
+
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			// Capture history at the user-confirmed retry. The saved user turn
+			// must not appear twice (#764).
+			let retryHistory: unknown[] | undefined
+			let calls = 0
+			const attemptApiRequestSpy = vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls <= 4) return failingMidStream()
+				if (calls === 5) {
+					retryHistory = structuredClone(task.apiConversationHistory)
+					return asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }])
+				}
+				throw new Error("stop after user-confirmed retry")
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+
+			expect(attemptApiRequestSpy.mock.calls.slice(0, 6).map(([retryAttempt]) => retryAttempt)).toEqual([
+				0, 1, 2, 3, 1, 0,
+			])
+			expect(saySpy.mock.calls.some((call) => call[0] === "api_req_retried")).toBe(true)
+			const userTurns = (retryHistory ?? []).filter(
+				(message) =>
+					(message as { role: string }).role === "user" &&
+					JSON.stringify((message as { content: unknown }).content).includes("long request"),
+			)
+			expect(userTurns).toHaveLength(1)
+		})
+	})
+
 	/**
 	 * Issue #513 regression coverage. Provider catch blocks capture the failure
 	 * and re-throw, and the retry loop in Task#attemptApiRequest re-enters the
@@ -4635,6 +4788,136 @@ describe("Cline", () => {
 				])
 				expect(mockDelay).toHaveBeenCalledTimes(3)
 				expect(mockDelay).toHaveBeenCalledWith(1000)
+			})
+
+			it("stops automatic first-chunk retries at the cap (#764)", async () => {
+				const cline = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				vi.spyOn(getTaskTestAccess(cline), "getSystemPrompt").mockResolvedValue("mock system prompt")
+				vi.spyOn(cline, "say").mockResolvedValue(undefined)
+				const askSpy = vi
+					.spyOn(cline, "ask")
+					.mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
+				const mockDelay = vi.fn().mockResolvedValue(undefined)
+				vi.spyOn(await import("delay"), "default").mockImplementation(mockDelay)
+
+				const mockError = new Error("API Error")
+				const mockFailedStream = {
+					async *[Symbol.asyncIterator]() {
+						yield* asyncStreamFrom<ApiStreamChunk>([])
+						throw mockError
+					},
+					async next() {
+						throw mockError
+					},
+					async return() {
+						return { done: true, value: undefined }
+					},
+					async throw(e: unknown) {
+						throw e
+					},
+					async [Symbol.asyncDispose]() {},
+				} as AsyncGenerator<ApiStreamChunk>
+
+				// A persistently failing provider. The guard against a runaway loop is
+				// external only: set the task abort flag after many calls so a missing
+				// cap cannot hang the test. The assertion then proves the loop stopped
+				// by itself, before that external stop.
+				const externalStopAt = 12
+				let createMessageCalls = 0
+				let stoppedByAbort = false
+				vi.spyOn(cline.api, "createMessage").mockImplementation(() => {
+					createMessageCalls++
+					if (createMessageCalls >= externalStopAt) {
+						stoppedByAbort = true
+						cline.requestAbort(false)
+					}
+					return mockFailedStream
+				})
+
+				const providerState = await mockProvider.getState()
+				vi.spyOn(mockProvider, "getState").mockResolvedValue({
+					...providerState,
+					apiConfiguration: mockApiConfig,
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 1,
+				})
+
+				const iterator = cline.attemptApiRequest(0)
+				await expect(iterator.next()).rejects.toThrow()
+				expect(stoppedByAbort).toBe(false)
+				expect(createMessageCalls).toBe(4)
+				expect(askSpy).toHaveBeenCalledWith("api_req_failed", "API Error")
+			})
+
+			it("resets the first-chunk retry counter when the user confirms (#764)", async () => {
+				const cline = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				vi.spyOn(getTaskTestAccess(cline), "getSystemPrompt").mockResolvedValue("mock system prompt")
+				const saySpy = vi.spyOn(cline, "say").mockResolvedValue(undefined)
+				vi.spyOn(await import("delay"), "default").mockResolvedValue(undefined)
+
+				const mockError = new Error("API Error")
+				const mockFailedStream = {
+					async *[Symbol.asyncIterator]() {
+						yield* asyncStreamFrom<ApiStreamChunk>([])
+						throw mockError
+					},
+					async next() {
+						throw mockError
+					},
+					async return() {
+						return { done: true, value: undefined }
+					},
+					async throw(e: unknown) {
+						throw e
+					},
+					async [Symbol.asyncDispose]() {},
+				} as AsyncGenerator<ApiStreamChunk>
+				const mockSuccessStream = {
+					async *[Symbol.asyncIterator]() {
+						yield* asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "Success" }])
+					},
+					async next() {
+						return { done: true, value: { type: "text", text: "Success" } }
+					},
+					async return() {
+						return { done: true, value: undefined }
+					},
+					async throw(e: unknown) {
+						throw e
+					},
+					async [Symbol.asyncDispose]() {},
+				} as AsyncGenerator<ApiStreamChunk>
+
+				let createMessageCalls = 0
+				vi.spyOn(cline.api, "createMessage").mockImplementation(() => {
+					createMessageCalls++
+					return createMessageCalls <= 4 ? mockFailedStream : mockSuccessStream
+				})
+				vi.spyOn(cline, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+
+				const providerState = await mockProvider.getState()
+				vi.spyOn(mockProvider, "getState").mockResolvedValue({
+					...providerState,
+					apiConfiguration: mockApiConfig,
+					autoApprovalEnabled: true,
+					requestDelaySeconds: 1,
+				})
+
+				const iterator = cline.attemptApiRequest(0)
+				const first = await iterator.next()
+				expect(first).toEqual({ done: false, value: { type: "text", text: "Success" } })
+				expect(createMessageCalls).toBe(5)
+				expect(saySpy.mock.calls.some((call) => call[0] === "api_req_retried")).toBe(true)
 			})
 
 			it("uses the task rate limit in retry backoff when focused provider state differs", async () => {
