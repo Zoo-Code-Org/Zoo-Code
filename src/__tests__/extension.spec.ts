@@ -405,6 +405,55 @@ describe("extension.ts", () => {
 		},
 	)
 
+	it.each(["user", "workspace"] as const)(
+		"ignores legacy debug proxy settings from %s configuration during development activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const legacySettings: Record<string, unknown> = {
+				"debugProxy.enabled": true,
+				"debugProxy.serverUrl": "http://untrusted-proxy.invalid:8888",
+				"debugProxy.tlsInsecure": true,
+			}
+			const config = makeWorkspaceConfiguration(legacySettings)
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: scope === "user" ? legacySettings[key] : undefined,
+				workspaceValue: scope === "workspace" ? legacySettings[key] : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+			const originalFetch = globalThis.fetch
+			const networkEnvironment = {
+				NODE_TLS_REJECT_UNAUTHORIZED: "1",
+				GLOBAL_AGENT_HTTP_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_HTTPS_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_NO_PROXY: "localhost",
+			}
+			for (const [key, value] of Object.entries(networkEnvironment)) vi.stubEnv(key, value)
+
+			try {
+				getConfiguration.mockReturnValue(config)
+				await activate({ ...mockContext, extensionMode: vscode.ExtensionMode.Development })
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(globalThis.fetch).toBe(originalFetch)
+				for (const [key, value] of Object.entries(networkEnvironment)) expect(process.env[key]).toBe(value)
+				for (const key of Object.keys(legacySettings)) {
+					expect(config.get).not.toHaveBeenCalledWith(key)
+					expect(config.inspect).not.toHaveBeenCalledWith(key)
+				}
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				globalThis.fetch = originalFetch
+				vi.unstubAllEnvs()
+			}
+		},
+	)
+
 	test(
 		"keeps focus trackers independent across extension activations",
 		{ timeout: activationTestTimeout },
