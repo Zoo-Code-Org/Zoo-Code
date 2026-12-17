@@ -109,7 +109,7 @@ Para el desarrollo activo, utiliza la depuración integrada de VSCode:
 
 Presiona `F5` (o ve a **Ejecutar** → **Iniciar depuración**) en VSCode. Esto abrirá una nueva ventana de VSCode con la extensión Zoo Code en ejecución.
 
-- Los cambios en la vista web aparecerán inmediatamente.
+- Cuando termine la compilación de la vista web, ejecuta **Developer: Reload Webviews** para ver los cambios.
 - Los cambios en la extensión principal también se recargarán automáticamente.
 
 ### Instalación automatizada de VSIX

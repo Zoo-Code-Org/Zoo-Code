@@ -47,9 +47,6 @@ docs/_site/
 logs
 *.log
 
-# Vite development
-.vite-port
-
 # Turborepo
 .turbo
 

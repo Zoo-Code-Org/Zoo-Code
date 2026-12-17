@@ -105,7 +105,7 @@ pnpm install
 
 在 VSCode 中按 `F5`（或前往 **執行** → **開始偵錯**）。這將在執行 Zoo Code 擴充功能的新 VSCode 視窗中開啟。
 
-- 對 webview 的變更將立即顯示。
+- webview 建置完成後，執行 **Developer: Reload Webviews** 以查看變更。
 - 對核心擴充功能的變更也將自動熱重載。
 
 ### 自動化 VSIX 安裝
