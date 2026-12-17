@@ -16,6 +16,9 @@
    original PR code and all seven pass after the fix. No new behavior defect.
    Replay: failed replacement store restores old key; delayed endpoint write
    publishes the replacement key early. Both replay on ContextProxy.
+   Extension-host replay: profile-credentials.test switches stored profiles
+   through RooCodeAPI and checks SDK Authorization headers. The baseline sends
+   the source key to the keyless destination; the fix does not.
    Cost: about 12 minutes for the first model and replay.
    Ratchet round 1, PR #2990 local adversarial review: 0 covered, 0 added, 1 gap.
    The reviewer found a redundant success invariant implied by StoredPairMatches.
