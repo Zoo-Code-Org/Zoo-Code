@@ -36,3 +36,5 @@ export * from "./worktree.js"
 export * from "./providers/index.js"
 
 export * from "./utils/looksLikeFilePath.js"
+
+export * from "./performance.js"

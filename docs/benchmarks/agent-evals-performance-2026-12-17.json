@@ -1,0 +1,2613 @@
+{
+	"version": 1,
+	"approvedBaseline": false,
+	"localValidation": true,
+	"sameBuild": {
+		"version": 1,
+		"purpose": "regression",
+		"rows": [
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 533.5713449999985,
+						"heapUsedBytes": 22522308,
+						"rendererPeakHeap": {
+							"peakBytes": 22520036,
+							"samples": 6,
+							"intervalMs": 50
+						},
+						"layoutMs": 33.545,
+						"styleMs": 16.709000000000003,
+						"scriptMs": 240.767,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1165.4767950000005,
+						"heapUsedBytes": 39308168,
+						"rendererPeakHeap": {
+							"peakBytes": 40768592,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 13.869999999999994,
+						"styleMs": 31.504000000000005,
+						"scriptMs": 106.70600000000007,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.2691299999988,
+						"heapUsedBytes": 33474540,
+						"rendererPeakHeap": {
+							"peakBytes": 47297352,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 12.337999999999989,
+						"styleMs": 27.116,
+						"scriptMs": 193.44000000000005,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 73520,
+						"cpuUserMs": 761.225,
+						"cpuSystemMs": 191.102,
+						"peakRssBytes": 369078272,
+						"samples": 25,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 73520,
+						"cpuUserMs": 308.295,
+						"cpuSystemMs": 84.159,
+						"peakRssBytes": 362672128,
+						"samples": 20,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 913.6634239999985,
+						"heapUsedBytes": 36942592,
+						"rendererPeakHeap": {
+							"peakBytes": 40497016,
+							"samples": 14,
+							"intervalMs": 50
+						},
+						"layoutMs": 70.523,
+						"styleMs": 21.375999999999998,
+						"scriptMs": 357.86300000000006,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 385.1113920000007,
+						"heapUsedBytes": 41668012,
+						"rendererPeakHeap": {
+							"peakBytes": 46603908,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 4.029000000000005,
+						"styleMs": 10.237999999999998,
+						"scriptMs": 77.77400000000002,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 73520,
+						"cpuUserMs": 55.371,
+						"cpuSystemMs": 22.07,
+						"peakRssBytes": 287592448,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 73520,
+						"cpuUserMs": 201.88,
+						"cpuSystemMs": 187.331,
+						"peakRssBytes": 323706880,
+						"samples": 17,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 73520,
+						"cpuUserMs": 100.549,
+						"cpuSystemMs": 102.642,
+						"peakRssBytes": 362905600,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 126.34604699999909,
+						"heapUsedBytes": 25128324,
+						"rendererPeakHeap": {
+							"peakBytes": 25131284,
+							"samples": 5,
+							"intervalMs": 50
+						},
+						"layoutMs": 16.108,
+						"styleMs": 10.43,
+						"scriptMs": 116.832,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1165.7660590000014,
+						"heapUsedBytes": 44279324,
+						"rendererPeakHeap": {
+							"peakBytes": 48514044,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 13.288999999999994,
+						"styleMs": 29.195999999999998,
+						"scriptMs": 122.28100000000003,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 868.2878469999996,
+						"heapUsedBytes": 37614728,
+						"rendererPeakHeap": {
+							"peakBytes": 52879892,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 12.25599999999999,
+						"styleMs": 26.211,
+						"scriptMs": 179.64099999999993,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 75924,
+						"cpuUserMs": 1018.827,
+						"cpuSystemMs": 192.056,
+						"peakRssBytes": 377552896,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 75924,
+						"cpuUserMs": 277.846,
+						"cpuSystemMs": 119.132,
+						"peakRssBytes": 353783808,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 716.9932240000016,
+						"heapUsedBytes": 44613280,
+						"rendererPeakHeap": {
+							"peakBytes": 44483516,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 65.138,
+						"styleMs": 18.618000000000002,
+						"scriptMs": 359.29100000000005,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 381.1496619999998,
+						"heapUsedBytes": 51158632,
+						"rendererPeakHeap": {
+							"peakBytes": 51076856,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 5.157000000000009,
+						"styleMs": 11.165000000000001,
+						"scriptMs": 86.07600000000004,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 75924,
+						"cpuUserMs": 10.252,
+						"cpuSystemMs": 0.006,
+						"peakRssBytes": 287420416,
+						"samples": 3,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 75924,
+						"cpuUserMs": 206.698,
+						"cpuSystemMs": 113.793,
+						"peakRssBytes": 333541376,
+						"samples": 15,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 75924,
+						"cpuUserMs": 119.978,
+						"cpuSystemMs": 89.581,
+						"peakRssBytes": 354918400,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 1035.028017999999,
+						"heapUsedBytes": 23488848,
+						"rendererPeakHeap": {
+							"peakBytes": 25012416,
+							"samples": 13,
+							"intervalMs": 50
+						},
+						"layoutMs": 26.337,
+						"styleMs": 15.110999999999999,
+						"scriptMs": 453.39099999999996,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1153.740543,
+						"heapUsedBytes": 39503112,
+						"rendererPeakHeap": {
+							"peakBytes": 42739672,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 11.346000000000009,
+						"styleMs": 29.139,
+						"scriptMs": 105.31999999999996,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 868.5685779999985,
+						"heapUsedBytes": 33514064,
+						"rendererPeakHeap": {
+							"peakBytes": 46351484,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.145000000000001,
+						"styleMs": 25.341,
+						"scriptMs": 151.18299999999996,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 77854,
+						"cpuUserMs": 789.447,
+						"cpuSystemMs": 93.539,
+						"peakRssBytes": 369680384,
+						"samples": 22,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 77854,
+						"cpuUserMs": 276.382,
+						"cpuSystemMs": 49.094,
+						"peakRssBytes": 372441088,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 615.223911000001,
+						"heapUsedBytes": 32982508,
+						"rendererPeakHeap": {
+							"peakBytes": 37612904,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 57.922,
+						"styleMs": 18.096,
+						"scriptMs": 291.48900000000003,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 388.73845000000074,
+						"heapUsedBytes": 46347508,
+						"rendererPeakHeap": {
+							"peakBytes": 46266480,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 5.723999999999993,
+						"styleMs": 10.373000000000006,
+						"scriptMs": 70.58699999999996,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 77854,
+						"cpuUserMs": 52.885,
+						"cpuSystemMs": 10.416,
+						"peakRssBytes": 289222656,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 77854,
+						"cpuUserMs": 205.277,
+						"cpuSystemMs": 93.262,
+						"peakRssBytes": 322740224,
+						"samples": 13,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 77854,
+						"cpuUserMs": 85.679,
+						"cpuSystemMs": 93.99,
+						"peakRssBytes": 370360320,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 400.42639699999927,
+						"heapUsedBytes": 23898532,
+						"rendererPeakHeap": {
+							"peakBytes": 23898532,
+							"samples": 7,
+							"intervalMs": 50
+						},
+						"layoutMs": 17.538999999999998,
+						"styleMs": 8.036,
+						"scriptMs": 111.26899999999999,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1156.637568000002,
+						"heapUsedBytes": 39336388,
+						"rendererPeakHeap": {
+							"peakBytes": 51554292,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.327000000000004,
+						"styleMs": 28.825,
+						"scriptMs": 108.10800000000003,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 870.7499489999973,
+						"heapUsedBytes": 38241776,
+						"rendererPeakHeap": {
+							"peakBytes": 46144044,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.913000000000006,
+						"styleMs": 22.536,
+						"scriptMs": 135.90999999999997,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 80437,
+						"cpuUserMs": 843.779,
+						"cpuSystemMs": 221.88,
+						"peakRssBytes": 366297088,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 80437,
+						"cpuUserMs": 249.96,
+						"cpuSystemMs": 53.488,
+						"peakRssBytes": 350617600,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 562.0498060000027,
+						"heapUsedBytes": 47644112,
+						"rendererPeakHeap": {
+							"peakBytes": 48699040,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 53.528999999999996,
+						"styleMs": 15.264,
+						"scriptMs": 261.93,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 388.8814910000001,
+						"heapUsedBytes": 46139888,
+						"rendererPeakHeap": {
+							"peakBytes": 46057816,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 4.008999999999999,
+						"styleMs": 10.034999999999995,
+						"scriptMs": 60.792999999999985,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 80437,
+						"cpuUserMs": 47.416,
+						"cpuSystemMs": 18.005,
+						"peakRssBytes": 285999104,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 80437,
+						"cpuUserMs": 169.006,
+						"cpuSystemMs": 118.12,
+						"peakRssBytes": 329113600,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 80437,
+						"cpuUserMs": 92.21,
+						"cpuSystemMs": 74.243,
+						"peakRssBytes": 351678464,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 964.3917260000017,
+						"heapUsedBytes": 23457548,
+						"rendererPeakHeap": {
+							"peakBytes": 31638240,
+							"samples": 11,
+							"intervalMs": 50
+						},
+						"layoutMs": 32.819,
+						"styleMs": 14.209,
+						"scriptMs": 460.584,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1138.1672519999993,
+						"heapUsedBytes": 34124868,
+						"rendererPeakHeap": {
+							"peakBytes": 38650400,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 11.783000000000001,
+						"styleMs": 28.438,
+						"scriptMs": 99.11899999999996,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 872.7428259999997,
+						"heapUsedBytes": 34810636,
+						"rendererPeakHeap": {
+							"peakBytes": 40069000,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.31499999999999,
+						"styleMs": 20.316000000000003,
+						"scriptMs": 136.4639999999999,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 87065,
+						"cpuUserMs": 852.495,
+						"cpuSystemMs": 220.574,
+						"peakRssBytes": 378626048,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 87065,
+						"cpuUserMs": 154.295,
+						"cpuSystemMs": 137.887,
+						"peakRssBytes": 361967616,
+						"samples": 20,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 606.2435519999999,
+						"heapUsedBytes": 35467944,
+						"rendererPeakHeap": {
+							"peakBytes": 38606208,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 58.907,
+						"styleMs": 14.815999999999999,
+						"scriptMs": 285.691,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 389.40601199999946,
+						"heapUsedBytes": 35405356,
+						"rendererPeakHeap": {
+							"peakBytes": 40053096,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.5490000000000106,
+						"styleMs": 9.198000000000004,
+						"scriptMs": 63.39899999999999,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 87065,
+						"cpuUserMs": 58.086,
+						"cpuSystemMs": 12.502,
+						"peakRssBytes": 286478336,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 87065,
+						"cpuUserMs": 196.073,
+						"cpuSystemMs": 84.649,
+						"peakRssBytes": 331182080,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 87065,
+						"cpuUserMs": 141.89,
+						"cpuSystemMs": 24.746,
+						"peakRssBytes": 361115648,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 899.2915319999993,
+						"heapUsedBytes": 23647808,
+						"rendererPeakHeap": {
+							"peakBytes": 22920344,
+							"samples": 10,
+							"intervalMs": 50
+						},
+						"layoutMs": 14.328999999999999,
+						"styleMs": 10.927000000000001,
+						"scriptMs": 466.254,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1118.7020479999992,
+						"heapUsedBytes": 53137796,
+						"rendererPeakHeap": {
+							"peakBytes": 57324012,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.244000000000003,
+						"styleMs": 26.006999999999998,
+						"scriptMs": 91.34700000000007,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.5572700000012,
+						"heapUsedBytes": 45300228,
+						"rendererPeakHeap": {
+							"peakBytes": 45023252,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.608999999999993,
+						"styleMs": 22.534,
+						"scriptMs": 148.24000000000004,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 89590,
+						"cpuUserMs": 772.922,
+						"cpuSystemMs": 213.953,
+						"peakRssBytes": 378269696,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 89590,
+						"cpuUserMs": 223.946,
+						"cpuSystemMs": 79.504,
+						"peakRssBytes": 363552768,
+						"samples": 17,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 599.913373000003,
+						"heapUsedBytes": 46653508,
+						"rendererPeakHeap": {
+							"peakBytes": 49129700,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 53.95399999999999,
+						"styleMs": 14.398,
+						"scriptMs": 290.80600000000004,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 387.8605979999993,
+						"heapUsedBytes": 38103124,
+						"rendererPeakHeap": {
+							"peakBytes": 59953744,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.895999999999997,
+						"styleMs": 10.841000000000003,
+						"scriptMs": 71.86999999999999,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 89590,
+						"cpuUserMs": 52.627,
+						"cpuSystemMs": 8.88,
+						"peakRssBytes": 286539776,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 89590,
+						"cpuUserMs": 172.99,
+						"cpuSystemMs": 106.883,
+						"peakRssBytes": 317739008,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 89590,
+						"cpuUserMs": 164.17,
+						"cpuSystemMs": 26.4,
+						"peakRssBytes": 362594304,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 897.1149750000004,
+						"heapUsedBytes": 22931288,
+						"rendererPeakHeap": {
+							"peakBytes": 23931976,
+							"samples": 11,
+							"intervalMs": 50
+						},
+						"layoutMs": 19.352,
+						"styleMs": 15.232000000000001,
+						"scriptMs": 492.968,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1152.0985419999997,
+						"heapUsedBytes": 34362280,
+						"rendererPeakHeap": {
+							"peakBytes": 54416916,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 14.153000000000013,
+						"styleMs": 44.989999999999995,
+						"scriptMs": 95.50999999999999,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.0865119999999,
+						"heapUsedBytes": 33419380,
+						"rendererPeakHeap": {
+							"peakBytes": 41871888,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.109999999999994,
+						"styleMs": 23.30399999999999,
+						"scriptMs": 145.46300000000002,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 82593,
+						"cpuUserMs": 928.713,
+						"cpuSystemMs": 234.562,
+						"peakRssBytes": 368066560,
+						"samples": 24,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 82593,
+						"cpuUserMs": 177.097,
+						"cpuSystemMs": 136.307,
+						"peakRssBytes": 351227904,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 647.9711329999991,
+						"heapUsedBytes": 49437592,
+						"rendererPeakHeap": {
+							"peakBytes": 49433560,
+							"samples": 10,
+							"intervalMs": 50
+						},
+						"layoutMs": 70.144,
+						"styleMs": 18.113999999999997,
+						"scriptMs": 303.594,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 390.783958,
+						"heapUsedBytes": 41868472,
+						"rendererPeakHeap": {
+							"peakBytes": 41787576,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.7679999999999936,
+						"styleMs": 9.012000000000006,
+						"scriptMs": 66.86999999999999,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 82593,
+						"cpuUserMs": 63.258,
+						"cpuSystemMs": 9.345,
+						"peakRssBytes": 286449664,
+						"samples": 11,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 82593,
+						"cpuUserMs": 182.099,
+						"cpuSystemMs": 118.4,
+						"peakRssBytes": 332066816,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 82593,
+						"cpuUserMs": 105.681,
+						"cpuSystemMs": 81.393,
+						"peakRssBytes": 351145984,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 1170.2830689999973,
+						"heapUsedBytes": 21573604,
+						"rendererPeakHeap": {
+							"peakBytes": 24739704,
+							"samples": 14,
+							"intervalMs": 50
+						},
+						"layoutMs": 20.717,
+						"styleMs": 14.507000000000001,
+						"scriptMs": 536.534,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1165.5829650000014,
+						"heapUsedBytes": 38883148,
+						"rendererPeakHeap": {
+							"peakBytes": 57007564,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 11.648999999999992,
+						"styleMs": 29.465,
+						"scriptMs": 111.63299999999998,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.9707490000001,
+						"heapUsedBytes": 37426468,
+						"rendererPeakHeap": {
+							"peakBytes": 46334468,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.696999999999997,
+						"styleMs": 22.140000000000008,
+						"scriptMs": 150.06999999999994,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 84646,
+						"cpuUserMs": 892.839,
+						"cpuSystemMs": 196.919,
+						"peakRssBytes": 378339328,
+						"samples": 25,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 84646,
+						"cpuUserMs": 268.09,
+						"cpuSystemMs": 50.878,
+						"peakRssBytes": 363364352,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 638.6234909999985,
+						"heapUsedBytes": 53817408,
+						"rendererPeakHeap": {
+							"peakBytes": 53625868,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 66.995,
+						"styleMs": 18.087,
+						"scriptMs": 309.11699999999996,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 383.8911200000002,
+						"heapUsedBytes": 40956988,
+						"rendererPeakHeap": {
+							"peakBytes": 45321776,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 4.136000000000001,
+						"styleMs": 9.377999999999997,
+						"scriptMs": 73.72900000000004,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 84646,
+						"cpuUserMs": 66.889,
+						"cpuSystemMs": 9.582,
+						"peakRssBytes": 286662656,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 84646,
+						"cpuUserMs": 207.051,
+						"cpuSystemMs": 116.171,
+						"peakRssBytes": 331194368,
+						"samples": 13,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 84646,
+						"cpuUserMs": 108.002,
+						"cpuSystemMs": 75.891,
+						"peakRssBytes": 365117440,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 2,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 483.5151939999996,
+						"heapUsedBytes": 23819940,
+						"rendererPeakHeap": {
+							"peakBytes": 23819168,
+							"samples": 10,
+							"intervalMs": 50
+						},
+						"layoutMs": 13.185,
+						"styleMs": 8.974,
+						"scriptMs": 172.74200000000002,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1123.3853630000012,
+						"heapUsedBytes": 34330652,
+						"rendererPeakHeap": {
+							"peakBytes": 38789300,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 7.926000000000003,
+						"styleMs": 22.809,
+						"scriptMs": 88.96900000000002,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 870.5108209999999,
+						"heapUsedBytes": 38723888,
+						"rendererPeakHeap": {
+							"peakBytes": 42695532,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.529999999999996,
+						"styleMs": 18.838000000000008,
+						"scriptMs": 125.9119999999999,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 91772,
+						"cpuUserMs": 730.47,
+						"cpuSystemMs": 166.064,
+						"peakRssBytes": 370962432,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 91772,
+						"cpuUserMs": 153.653,
+						"cpuSystemMs": 101.35,
+						"peakRssBytes": 355549184,
+						"samples": 17,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 550.219223,
+						"heapUsedBytes": 35610392,
+						"rendererPeakHeap": {
+							"peakBytes": 38376300,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 51.981,
+						"styleMs": 13.472000000000001,
+						"scriptMs": 253.88999999999996,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 374.24981300000036,
+						"heapUsedBytes": 41275204,
+						"rendererPeakHeap": {
+							"peakBytes": 41194364,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.2049999999999996,
+						"styleMs": 7.781999999999997,
+						"scriptMs": 57.78000000000005,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 91772,
+						"cpuUserMs": 42.274,
+						"cpuSystemMs": 10.401,
+						"peakRssBytes": 289255424,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 91772,
+						"cpuUserMs": 164.513,
+						"cpuSystemMs": 94.715,
+						"peakRssBytes": 333496320,
+						"samples": 10,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 91772,
+						"cpuUserMs": 108.421,
+						"cpuSystemMs": 38.136,
+						"peakRssBytes": 356548608,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 2,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 501.68254700000034,
+						"heapUsedBytes": 23732256,
+						"rendererPeakHeap": {
+							"peakBytes": 24125392,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 15.133000000000001,
+						"styleMs": 9.782,
+						"scriptMs": 171.02399999999997,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1122.2182939999984,
+						"heapUsedBytes": 44454312,
+						"rendererPeakHeap": {
+							"peakBytes": 47062144,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.558999999999997,
+						"styleMs": 23.550999999999995,
+						"scriptMs": 82.09699999999998,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 873.0571489999966,
+						"heapUsedBytes": 35835632,
+						"rendererPeakHeap": {
+							"peakBytes": 51254036,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.597999999999995,
+						"styleMs": 21.898000000000007,
+						"scriptMs": 134.5989999999999,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 93341,
+						"cpuUserMs": 592.148,
+						"cpuSystemMs": 157.918,
+						"peakRssBytes": 371814400,
+						"samples": 22,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 93341,
+						"cpuUserMs": 205.384,
+						"cpuSystemMs": 86.981,
+						"peakRssBytes": 364564480,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 562.6831710000006,
+						"heapUsedBytes": 41351404,
+						"rendererPeakHeap": {
+							"peakBytes": 41526360,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 50.224000000000004,
+						"styleMs": 14.695,
+						"scriptMs": 248.468,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 372.7230439999985,
+						"heapUsedBytes": 51250060,
+						"rendererPeakHeap": {
+							"peakBytes": 51169040,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.172000000000008,
+						"styleMs": 8.805,
+						"scriptMs": 67.71400000000006,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 93341,
+						"cpuUserMs": 55.925,
+						"cpuSystemMs": 1.325,
+						"peakRssBytes": 289353728,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 93341,
+						"cpuUserMs": 203.007,
+						"cpuSystemMs": 65.915,
+						"peakRssBytes": 317321216,
+						"samples": 11,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 93341,
+						"cpuUserMs": 68.612,
+						"cpuSystemMs": 83.533,
+						"peakRssBytes": 361504768,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "repeated",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 2,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 545.9892560000008,
+						"heapUsedBytes": 23379336,
+						"rendererPeakHeap": {
+							"peakBytes": 23148732,
+							"samples": 10,
+							"intervalMs": 50
+						},
+						"layoutMs": 14.234,
+						"styleMs": 12.864,
+						"scriptMs": 451.052,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1119.556442000001,
+						"heapUsedBytes": 43627700,
+						"rendererPeakHeap": {
+							"peakBytes": 47123908,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.64100000000001,
+						"styleMs": 23.759000000000004,
+						"scriptMs": 80.23500000000006,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.823683999999,
+						"heapUsedBytes": 34926636,
+						"rendererPeakHeap": {
+							"peakBytes": 35515096,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.033,
+						"styleMs": 21.549,
+						"scriptMs": 142.14499999999995,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 94838,
+						"cpuUserMs": 765.219,
+						"cpuSystemMs": 181.564,
+						"peakRssBytes": 369852416,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 94838,
+						"cpuUserMs": 186.12,
+						"cpuSystemMs": 112.696,
+						"peakRssBytes": 353935360,
+						"samples": 17,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 559.7465219999995,
+						"heapUsedBytes": 35643536,
+						"rendererPeakHeap": {
+							"peakBytes": 38567256,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 52.671,
+						"styleMs": 15.089000000000002,
+						"scriptMs": 273.818,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 388.0390070000012,
+						"heapUsedBytes": 26789656,
+						"rendererPeakHeap": {
+							"peakBytes": 50079396,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 4.622000000000001,
+						"styleMs": 9.365999999999993,
+						"scriptMs": 65.54499999999996,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 94838,
+						"cpuUserMs": 44.88,
+						"cpuSystemMs": 20.136,
+						"peakRssBytes": 289460224,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 94838,
+						"cpuUserMs": 143.586,
+						"cpuSystemMs": 122.595,
+						"peakRssBytes": 333807616,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 94838,
+						"cpuUserMs": 97.33,
+						"cpuSystemMs": 74.403,
+						"peakRssBytes": 356372480,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "unique",
+				"generation": "1fa5be7d-d78c-42b9-bd95-ffd6c78a8898",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 2,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 456.7918950000021,
+						"heapUsedBytes": 24039360,
+						"rendererPeakHeap": {
+							"peakBytes": 24039360,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 16.221,
+						"styleMs": 10.829,
+						"scriptMs": 172.284,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1120.6070010000003,
+						"heapUsedBytes": 39397940,
+						"rendererPeakHeap": {
+							"peakBytes": 50543264,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 7.961999999999997,
+						"styleMs": 21.876000000000005,
+						"scriptMs": 99.47200000000001,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 870.5735889999996,
+						"heapUsedBytes": 38066196,
+						"rendererPeakHeap": {
+							"peakBytes": 43276632,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.828000000000003,
+						"styleMs": 20.550000000000004,
+						"scriptMs": 131.077,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 96320,
+						"cpuUserMs": 668.62,
+						"cpuSystemMs": 95.457,
+						"peakRssBytes": 378519552,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 96320,
+						"cpuUserMs": 184.322,
+						"cpuSystemMs": 102.652,
+						"peakRssBytes": 369324032,
+						"samples": 19,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 560.6435650000021,
+						"heapUsedBytes": 47087052,
+						"rendererPeakHeap": {
+							"peakBytes": 52035416,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 52.177,
+						"styleMs": 14.783,
+						"scriptMs": 264.992,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 384.82478999999876,
+						"heapUsedBytes": 41737280,
+						"rendererPeakHeap": {
+							"peakBytes": 47156156,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.8419999999999983,
+						"styleMs": 8.281999999999998,
+						"scriptMs": 64.86499999999995,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 96320,
+						"cpuUserMs": 36.809,
+						"cpuSystemMs": 20.359,
+						"peakRssBytes": 290226176,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 96320,
+						"cpuUserMs": 161.85,
+						"cpuSystemMs": 94.991,
+						"peakRssBytes": 330358784,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 96320,
+						"cpuUserMs": 90.268,
+						"cpuSystemMs": 69.044,
+						"peakRssBytes": 369803264,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					}
+				}
+			}
+		],
+		"provenance": {
+			"version": 1,
+			"base": "local-snapshot-91fe005d3f43f946dbc740c958bd62f650c57e5cc26a8035e032c6613f524ad4",
+			"candidate": "local-snapshot-91fe005d3f43f946dbc740c958bd62f650c57e5cc26a8035e032c6613f524ad4",
+			"localValidation": true,
+			"buildMode": "production",
+			"instrumentation": "performance-replay-v1"
+		}
+	},
+	"samplerCalibration": {
+		"version": 1,
+		"purpose": "overhead",
+		"rows": [
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "repeated",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": false,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 891.2852860000003,
+						"heapUsedBytes": 25549044,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 13.972,
+						"styleMs": 11.449000000000002,
+						"scriptMs": 165.71099999999998,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1138.650103,
+						"heapUsedBytes": 34441500,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.719999999999992,
+						"styleMs": 24.856,
+						"scriptMs": 97.26199999999996,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 869.0423449999998,
+						"heapUsedBytes": 41851608,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.992,
+						"styleMs": 22.6,
+						"scriptMs": 134.70099999999996,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 2725,
+						"cpuUserMs": 770.047,
+						"cpuSystemMs": 205.948,
+						"peakRssBytes": 353411072,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 2725,
+						"cpuUserMs": 184.572,
+						"cpuSystemMs": 93.597,
+						"peakRssBytes": 354897920,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 520.7605460000013,
+						"heapUsedBytes": 46439768,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 50.15500000000001,
+						"styleMs": 14.034999999999998,
+						"scriptMs": 247.36799999999997,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 388.7811270000002,
+						"heapUsedBytes": 41350228,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 4.27000000000001,
+						"styleMs": 9.357999999999999,
+						"scriptMs": 63.56099999999998,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 2725,
+						"cpuUserMs": 51.349,
+						"cpuSystemMs": 7.311,
+						"peakRssBytes": 286162944,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 2725,
+						"cpuUserMs": 181.612,
+						"cpuSystemMs": 58.506,
+						"peakRssBytes": 311828480,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 2725,
+						"cpuUserMs": 127.646,
+						"cpuSystemMs": 37.247,
+						"peakRssBytes": 354246656,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "unique",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": false,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 887.4543860000013,
+						"heapUsedBytes": 23935952,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 15.596,
+						"styleMs": 10.975,
+						"scriptMs": 179.16899999999998,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1114.322497000001,
+						"heapUsedBytes": 39546520,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.849999999999998,
+						"styleMs": 24.914,
+						"scriptMs": 87.63199999999993,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 872.3090050000028,
+						"heapUsedBytes": 33921012,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.920999999999998,
+						"styleMs": 21.622000000000003,
+						"scriptMs": 122.06499999999998,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 4089,
+						"cpuUserMs": 739.196,
+						"cpuSystemMs": 185.81,
+						"peakRssBytes": 356696064,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 4089,
+						"cpuUserMs": 196.165,
+						"cpuSystemMs": 75.842,
+						"peakRssBytes": 363180032,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 528.7740709999998,
+						"heapUsedBytes": 47217128,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 49.571000000000005,
+						"styleMs": 14.123999999999999,
+						"scriptMs": 245.515,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 375.26189800000066,
+						"heapUsedBytes": 41130740,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.5469999999999944,
+						"styleMs": 7.952000000000001,
+						"scriptMs": 59.37900000000007,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 4089,
+						"cpuUserMs": 34.122,
+						"cpuSystemMs": 19.07,
+						"peakRssBytes": 295878656,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 4089,
+						"cpuUserMs": 126.091,
+						"cpuSystemMs": 113.682,
+						"peakRssBytes": 320397312,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 4089,
+						"cpuUserMs": 141.05,
+						"cpuSystemMs": 24.433,
+						"peakRssBytes": 362754048,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "repeated",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 520.9134639999993,
+						"heapUsedBytes": 22772836,
+						"rendererPeakHeap": {
+							"peakBytes": 22075812,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 24.604999999999997,
+						"styleMs": 9.714,
+						"scriptMs": 164.16,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1122.6360810000006,
+						"heapUsedBytes": 39227716,
+						"rendererPeakHeap": {
+							"peakBytes": 49036376,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.524999999999991,
+						"styleMs": 24.299,
+						"scriptMs": 91.09099999999998,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 872.9540440000001,
+						"heapUsedBytes": 32888864,
+						"rendererPeakHeap": {
+							"peakBytes": 45249428,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.517999999999997,
+						"styleMs": 19.825999999999997,
+						"scriptMs": 127.72499999999998,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 5532,
+						"cpuUserMs": 784.247,
+						"cpuSystemMs": 142.307,
+						"peakRssBytes": 370724864,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 5532,
+						"cpuUserMs": 157.968,
+						"cpuSystemMs": 95.035,
+						"peakRssBytes": 359448576,
+						"samples": 19,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 555.9808119999998,
+						"heapUsedBytes": 44602840,
+						"rendererPeakHeap": {
+							"peakBytes": 44476508,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 51.51299999999999,
+						"styleMs": 15.943000000000003,
+						"scriptMs": 253.975,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 369.2908260000004,
+						"heapUsedBytes": 45245452,
+						"rendererPeakHeap": {
+							"peakBytes": 45164596,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 2.9620000000000064,
+						"styleMs": 7.710999999999996,
+						"scriptMs": 58.421000000000056,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 5532,
+						"cpuUserMs": 35.135,
+						"cpuSystemMs": 18.858,
+						"peakRssBytes": 286785536,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 5532,
+						"cpuUserMs": 151.925,
+						"cpuSystemMs": 93.181,
+						"peakRssBytes": 323825664,
+						"samples": 10,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 5532,
+						"cpuUserMs": 111.198,
+						"cpuSystemMs": 45.464,
+						"peakRssBytes": 359190528,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "unique",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 0,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 975.129778999999,
+						"heapUsedBytes": 22680440,
+						"rendererPeakHeap": {
+							"peakBytes": 22361772,
+							"samples": 11,
+							"intervalMs": 50
+						},
+						"layoutMs": 20.509,
+						"styleMs": 13.389,
+						"scriptMs": 476.146,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1150.5764820000004,
+						"heapUsedBytes": 34001772,
+						"rendererPeakHeap": {
+							"peakBytes": 56546444,
+							"samples": 24,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.965999999999989,
+						"styleMs": 26.089000000000006,
+						"scriptMs": 91.70200000000006,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.4799570000032,
+						"heapUsedBytes": 36759724,
+						"rendererPeakHeap": {
+							"peakBytes": 43208620,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.713,
+						"styleMs": 20.302,
+						"scriptMs": 130.82000000000005,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 6980,
+						"cpuUserMs": 856.98,
+						"cpuSystemMs": 172.086,
+						"peakRssBytes": 372670464,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 6980,
+						"cpuUserMs": 182.438,
+						"cpuSystemMs": 95.862,
+						"peakRssBytes": 354250752,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 571.7943159999995,
+						"heapUsedBytes": 53815864,
+						"rendererPeakHeap": {
+							"peakBytes": 55533672,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 58.42600000000001,
+						"styleMs": 16.166,
+						"scriptMs": 277.627,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 372.4274609999993,
+						"heapUsedBytes": 41018244,
+						"rendererPeakHeap": {
+							"peakBytes": 40937508,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.6110000000000033,
+						"styleMs": 9.149999999999991,
+						"scriptMs": 62.03399999999992,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 6980,
+						"cpuUserMs": 59.807,
+						"cpuSystemMs": 2.699,
+						"peakRssBytes": 288505856,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 6980,
+						"cpuUserMs": 142.867,
+						"cpuSystemMs": 128.04,
+						"peakRssBytes": 333930496,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 6980,
+						"cpuUserMs": 114.899,
+						"cpuSystemMs": 49.102,
+						"peakRssBytes": 353660928,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "repeated",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": false,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 460.2603820000004,
+						"heapUsedBytes": 23697844,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 28.579,
+						"styleMs": 10.477,
+						"scriptMs": 163.56,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1137.778413,
+						"heapUsedBytes": 39719852,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.834999999999996,
+						"styleMs": 26.092999999999996,
+						"scriptMs": 101.39900000000002,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 871.9017409999997,
+						"heapUsedBytes": 33005344,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.537000000000003,
+						"styleMs": 19.702999999999992,
+						"scriptMs": 122.44800000000001,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 12161,
+						"cpuUserMs": 786.353,
+						"cpuSystemMs": 168.865,
+						"peakRssBytes": 353820672,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 12161,
+						"cpuUserMs": 193.35,
+						"cpuSystemMs": 65.676,
+						"peakRssBytes": 357081088,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 577.4380450000008,
+						"heapUsedBytes": 43927600,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 52.633,
+						"styleMs": 14.988,
+						"scriptMs": 246.46699999999998,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 368.5693110000011,
+						"heapUsedBytes": 41984164,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.4420000000000006,
+						"styleMs": 8.635000000000003,
+						"scriptMs": 60.784999999999975,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 12161,
+						"cpuUserMs": 43.766,
+						"cpuSystemMs": 9.226,
+						"peakRssBytes": 290267136,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 12161,
+						"cpuUserMs": 367.85,
+						"cpuSystemMs": 57.066,
+						"peakRssBytes": 299397120,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 12161,
+						"cpuUserMs": 110.755,
+						"cpuSystemMs": 44.621,
+						"peakRssBytes": 356089856,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "base",
+				"workload": "unique",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": false,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 887.5543749999997,
+						"heapUsedBytes": 24896664,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 15.455,
+						"styleMs": 10.84,
+						"scriptMs": 183.863,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1116.3303129999986,
+						"heapUsedBytes": 41871772,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.488999999999997,
+						"styleMs": 23.069999999999997,
+						"scriptMs": 83.252,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 874.0670540000028,
+						"heapUsedBytes": 40303852,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 9.056000000000008,
+						"styleMs": 20.416000000000004,
+						"scriptMs": 132.86200000000002,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 13565,
+						"cpuUserMs": 799.489,
+						"cpuSystemMs": 140.666,
+						"peakRssBytes": 351297536,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 13565,
+						"cpuUserMs": 231.155,
+						"cpuSystemMs": 38.064,
+						"peakRssBytes": 355348480,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 523.4811980000013,
+						"heapUsedBytes": 48663236,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 55.521,
+						"styleMs": 14.881999999999998,
+						"scriptMs": 257.9320000000001,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 388.42307699999947,
+						"heapUsedBytes": 48683180,
+						"rendererPeakHeap": {
+							"peakBytes": null,
+							"samples": 0,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.511,
+						"styleMs": 9.757000000000001,
+						"scriptMs": 57.49899999999997,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 13565,
+						"cpuUserMs": 40.536,
+						"cpuSystemMs": 18.618,
+						"peakRssBytes": 288030720,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 13565,
+						"cpuUserMs": 126.779,
+						"cpuSystemMs": 124.55,
+						"peakRssBytes": 311865344,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 13565,
+						"cpuUserMs": 109.818,
+						"cpuSystemMs": 40.84,
+						"peakRssBytes": 354926592,
+						"samples": 1,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "repeated",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 453.13812400000097,
+						"heapUsedBytes": 24601108,
+						"rendererPeakHeap": {
+							"peakBytes": 31981924,
+							"samples": 7,
+							"intervalMs": 50
+						},
+						"layoutMs": 16.307,
+						"styleMs": 9.596,
+						"scriptMs": 177.03900000000002,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1118.1627150000004,
+						"heapUsedBytes": 29377896,
+						"rendererPeakHeap": {
+							"peakBytes": 48502120,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.308999999999997,
+						"styleMs": 23.193,
+						"scriptMs": 86.729,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 873.025834,
+						"heapUsedBytes": 32785016,
+						"rendererPeakHeap": {
+							"peakBytes": 36586024,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.483999999999993,
+						"styleMs": 22.601999999999997,
+						"scriptMs": 128.69200000000004,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 8754,
+						"cpuUserMs": 778.817,
+						"cpuSystemMs": 179.212,
+						"peakRssBytes": 382980096,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 8754,
+						"cpuUserMs": 177.693,
+						"cpuSystemMs": 97.891,
+						"peakRssBytes": 376672256,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 479.3036169999996,
+						"heapUsedBytes": 44613292,
+						"rendererPeakHeap": {
+							"peakBytes": 44600988,
+							"samples": 7,
+							"intervalMs": 50
+						},
+						"layoutMs": 49.624,
+						"styleMs": 14.076000000000002,
+						"scriptMs": 235.28000000000003,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 372.28481999999894,
+						"heapUsedBytes": 31567068,
+						"rendererPeakHeap": {
+							"peakBytes": 36794080,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.8760000000000043,
+						"styleMs": 9.338,
+						"scriptMs": 66.08000000000003,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 8754,
+						"cpuUserMs": 55.338,
+						"cpuSystemMs": 2.384,
+						"peakRssBytes": 287621120,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 8754,
+						"cpuUserMs": 186.283,
+						"cpuSystemMs": 52.658,
+						"peakRssBytes": 336216064,
+						"samples": 10,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 8754,
+						"cpuUserMs": 128.03,
+						"cpuSystemMs": 28.658,
+						"peakRssBytes": 374128640,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			},
+			{
+				"mode": "performance-replay-v1",
+				"variant": "candidate",
+				"workload": "unique",
+				"generation": "e4e360f3-2675-4fec-8258-b33e986eb977",
+				"buildIdentity": "ccfa40b71c1cc45c0467e8d07db027be216909deb42bf0fae27c99c4092a8321",
+				"samplingEnabled": true,
+				"repeat": 1,
+				"vscode": "1.100.0",
+				"hardware": {
+					"cpus": "12th Gen Intel(R) Core(TM) i7-12700K",
+					"cores": 20,
+					"memoryBytes": 16637087744,
+					"platform": "linux",
+					"arch": "x64"
+				},
+				"stages": {
+					"empty": {
+						"updateLatencyMs": 466.44118900000103,
+						"heapUsedBytes": 23354176,
+						"rendererPeakHeap": {
+							"peakBytes": 22713016,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 16.627,
+						"styleMs": 8.673,
+						"scriptMs": 165.267,
+						"react": null
+					},
+					"condensed": {
+						"updateLatencyMs": 1121.3231229999983,
+						"heapUsedBytes": 39551516,
+						"rendererPeakHeap": {
+							"peakBytes": 50188980,
+							"samples": 23,
+							"intervalMs": 50
+						},
+						"layoutMs": 8.355,
+						"styleMs": 24.928999999999995,
+						"scriptMs": 83.84399999999998,
+						"react": null
+					},
+					"streamed": {
+						"updateLatencyMs": 869.9905080000026,
+						"heapUsedBytes": 39216616,
+						"rendererPeakHeap": {
+							"peakBytes": 48379400,
+							"samples": 18,
+							"intervalMs": 50
+						},
+						"layoutMs": 10.802000000000007,
+						"styleMs": 20.283999999999995,
+						"scriptMs": 126.98799999999999,
+						"react": null
+					},
+					"condensedHost": {
+						"scope": "extension-host-process",
+						"pid": 10723,
+						"cpuUserMs": 547.201,
+						"cpuSystemMs": 193.79,
+						"peakRssBytes": 378277888,
+						"samples": 23,
+						"sampleIntervalMs": 50
+					},
+					"streamedHost": {
+						"scope": "extension-host-process",
+						"pid": 10723,
+						"cpuUserMs": 200.899,
+						"cpuSystemMs": 72.225,
+						"peakRssBytes": 369303552,
+						"samples": 18,
+						"sampleIntervalMs": 50
+					},
+					"loaded": {
+						"updateLatencyMs": 546.1095690000002,
+						"heapUsedBytes": 48291424,
+						"rendererPeakHeap": {
+							"peakBytes": 48291424,
+							"samples": 8,
+							"intervalMs": 50
+						},
+						"layoutMs": 54.913000000000004,
+						"styleMs": 15.79,
+						"scriptMs": 264.58799999999997,
+						"react": null
+					},
+					"switched": {
+						"updateLatencyMs": 390.1481469999999,
+						"heapUsedBytes": 46430328,
+						"rendererPeakHeap": {
+							"peakBytes": 46432280,
+							"samples": 9,
+							"intervalMs": 50
+						},
+						"layoutMs": 3.4249999999999976,
+						"styleMs": 10.503000000000005,
+						"scriptMs": 61.443000000000026,
+						"react": null
+					},
+					"emptyHost": {
+						"scope": "extension-host-process",
+						"pid": 10723,
+						"cpuUserMs": 41.636,
+						"cpuSystemMs": 18.444,
+						"peakRssBytes": 289271808,
+						"samples": 7,
+						"sampleIntervalMs": 50
+					},
+					"loadedHost": {
+						"scope": "extension-host-process",
+						"pid": 10723,
+						"cpuUserMs": 188.349,
+						"cpuSystemMs": 50.416,
+						"peakRssBytes": 329900032,
+						"samples": 12,
+						"sampleIntervalMs": 50
+					},
+					"switchedHost": {
+						"scope": "extension-host-process",
+						"pid": 10723,
+						"cpuUserMs": 101.706,
+						"cpuSystemMs": 48.167,
+						"peakRssBytes": 370593792,
+						"samples": 9,
+						"sampleIntervalMs": 50
+					}
+				}
+			}
+		],
+		"provenance": {
+			"version": 1,
+			"base": "local-snapshot-91fe005d3f43f946dbc740c958bd62f650c57e5cc26a8035e032c6613f524ad4",
+			"candidate": "local-snapshot-91fe005d3f43f946dbc740c958bd62f650c57e5cc26a8035e032c6613f524ad4",
+			"localValidation": true,
+			"buildMode": "production",
+			"instrumentation": "performance-replay-v1"
+		}
+	}
+}

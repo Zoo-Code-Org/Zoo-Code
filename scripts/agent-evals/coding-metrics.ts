@@ -1,3 +1,14 @@
+import os from "node:os"
+import { digestProjection } from "./trace.ts"
+import {
+	emptyPerformance,
+	observed,
+	unavailable,
+	normalizeInput,
+	sumMeasurements,
+	hostPerformanceSchema,
+	type PerformanceMetrics,
+} from "./performance.ts"
 import type { AgentTrace, Measured } from "./trace.ts"
 import type { GraderVerdict } from "./coding-grader.ts"
 import type { ClassifiedOutcome } from "./coding-outcomes.ts"
@@ -30,6 +41,7 @@ export interface RunCostMetric {
 }
 
 export interface CodingRunMetrics {
+	performance?: PerformanceMetrics
 	fixtureName: string
 	repIndex: number
 	outcome: ClassifiedOutcome
@@ -72,6 +84,7 @@ export function buildRunMetrics(input: {
 	repIndex: number
 	trace?: AgentTrace
 	grading?: GraderVerdict
+	gradingDurationMs?: number
 	outcome: ClassifiedOutcome
 	modelIdentifier: Measured<string>
 	priceTable?: PriceTable
@@ -113,7 +126,54 @@ export function buildRunMetrics(input: {
 		// a configured price stays incomplete.
 		accountingComplete: estimated.available && accounting?.completeness.status === "complete",
 	}
+	const performance = emptyPerformance()
+	if (trace)
+		performance.identity = digestProjection({
+			version: performance.identity,
+			cpu: os.cpus()[0]?.model,
+			cores: os.cpus().length,
+			memory: os.totalmem(),
+			arch: os.arch(),
+			platform: os.platform(),
+			node: trace.run.identity.nodeVersion,
+			vscode: trace.run.identity.vscodeTarget,
+		})
+	for (const name of ["setupMs", "taskStartMs", "usageDrainMs", "teardownMs"] as const) {
+		const value = trace?.execution.timings[name]
+		if (value !== undefined) performance.phases[name] = observed(value)
+	}
+	if (input.gradingDurationMs !== undefined) performance.phases.gradingMs = observed(input.gradingDurationMs)
+	const complete = accounting?.completeness.status === "complete"
+	if (trace?.execution.timings.taskExecutionMs !== undefined)
+		performance.taskMs = observed(trace.execution.timings.taskExecutionMs)
+	if (accounting && complete) {
+		performance.logicalRequests = observed(accounting.requestCount)
+		const normalized = accounting.requests.map((request) => normalizeInput(request.inputAccounting))
+		performance.totalInput = sumMeasurements(normalized.map((row) => row.total))
+		performance.uncachedInput = sumMeasurements(normalized.map((row) => row.uncached))
+		performance.cacheReads = sumMeasurements(normalized.map((row) => row.reads))
+		performance.cacheWrites = sumMeasurements(normalized.map((row) => row.writes))
+		if (accounting.condensationOutcomes) {
+			performance.condensations = observed(accounting.condensationOutcomes.succeeded)
+			performance.condensationFailures = observed(accounting.condensationOutcomes.failed)
+			if (accounting.condensationOutcomes.succeeded + accounting.condensationOutcomes.failed > 0) {
+				performance.logicalRequests = unavailable("condensationRequestsNotInstrumented")
+				performance.totalInput = unavailable("condensationUsageNotInstrumented")
+				performance.uncachedInput = unavailable("condensationUsageNotInstrumented")
+				performance.cacheReads = unavailable("condensationUsageNotInstrumented")
+				performance.cacheWrites = unavailable("condensationUsageNotInstrumented")
+			}
+		}
+	}
+	if (!complete) performance.logicalRequests = unavailable("incompleteEventAccounting")
+	const host = hostPerformanceSchema.safeParse(trace?.hostPerformance)
+	if (host.success) {
+		performance.host = host.data
+		performance.hostCpuMs = observed(host.data.cpuUserMs + host.data.cpuSystemMs)
+		performance.hostPeakRssBytes = observed(host.data.peakRssBytes)
+	}
 	return {
+		performance,
 		fixtureName: input.fixtureName,
 		repIndex: input.repIndex,
 		outcome: input.outcome,

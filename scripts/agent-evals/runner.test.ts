@@ -1230,4 +1230,64 @@ describe("agent fixture controller", () => {
 		assert.deepEqual(holdPauses, [])
 		assert.equal(result.teardown.status, "ok")
 	})
+	it("freezes task timing before drain and rejects foreign host samples", async () => {
+		registerTestFixture("controller-performance")
+		for (const id of ["root", "foreign"]) {
+			const f = harness("success")
+			let monotonic = 0
+			f.runtime.monotonicNow = () => {
+				monotonic += 10
+				return monotonic
+			}
+			f.runtime.readHostPerformance = async () => ({
+				version: 1,
+				taskId: id,
+				scope: "extension-host-process",
+				pid: 42,
+				sampleIntervalMs: 50,
+				samples: 2,
+				cpuUserMs: 1,
+				cpuSystemMs: 1,
+				peakRssBytes: 100,
+				durationMs: 10,
+				terminal: "completionMessage",
+			})
+			const result = await runAgentFixture(f.runtime, {
+				fixtureName: "controller-performance",
+				credential: CREDENTIAL,
+				observers: { shouldStop: () => true },
+			})
+			assert.equal(result.trace.execution.timings.taskExecutionMs, 10)
+			assert.equal(result.trace.hostPerformance !== undefined, id === "root")
+			assert.ok(result.trace.run.durationMs >= 0)
+		}
+	})
+	it("measures the whole timeout when a completion message does not stop the run", async () => {
+		registerTestFixture("controller-timed-completion", {
+			limits: {
+				activationTimeoutMs: 100,
+				taskStartTimeoutMs: 100,
+				taskRunTimeoutMs: 500,
+				usageDrainMs: 100,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("no-events")
+		f.emit({
+			eventName: RooCodeEventName.Message,
+			payload: [
+				{
+					taskId: "root",
+					action: "created",
+					message: { ts: 1, type: "say", say: "completion_result", text: "Done", partial: false },
+				},
+			],
+		})
+		const result = await runAgentFixture(f.runtime, {
+			fixtureName: "controller-timed-completion",
+			credential: CREDENTIAL,
+		})
+		assert.equal(result.execution.code, "TASK_RUN_TIMEOUT")
+		assert.ok(result.trace.execution.timings.taskExecutionMs! >= 500)
+	})
 })

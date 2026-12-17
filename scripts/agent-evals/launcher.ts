@@ -1,6 +1,8 @@
+import { performance } from "node:perf_hooks"
 import { buildDownloaderEnvironment, buildWorktreeEnvironment } from "./coding-trust.ts"
 import { execFile, spawn } from "node:child_process"
 import fs from "node:fs/promises"
+import { existsSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -45,6 +47,7 @@ export interface HostRuntimeOptions {
 	// Optional --extensionTestsPath module. The module's run() must never
 	// settle, because VS Code exits when it does. Off by default.
 	testsPath?: string
+	performanceCollector?: string
 	// Optional bounded status artifact written by the extension test module.
 	testsDiagnosticsPath?: string
 }
@@ -168,7 +171,7 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 				path.join(temp, "userdata"),
 				path.join(temp, "extensions"),
 				extension,
-				options.testsPath,
+				options.testsPath ?? options.performanceCollector,
 			)
 			const child = spawn(
 				process.env.DISPLAY ? executable : "xvfb-run",
@@ -177,6 +180,9 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 					detached: true,
 					env: {
 						...buildChildEnvironment(process.env, isolatedHome, socket),
+						...(options.performanceCollector
+							? { AGENT_EVALS_PERFORMANCE_PATH: path.join(temp, "performance.json") }
+							: {}),
 						...(options.testsDiagnosticsPath
 							? { AGENT_EVALS_TESTS_DIAGNOSTICS_PATH: options.testsDiagnosticsPath }
 							: {}),
@@ -220,7 +226,10 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 			const client = new IpcClient(socket, () => {})
 			return {
 				get isReady() {
-					return client.isReady
+					return (
+						client.isReady &&
+						(!options.performanceCollector || existsSync(path.join(temp ?? "", "performance.json.ready")))
+					)
 				},
 				onTaskEvent(listener) {
 					client.on(IpcMessageType.TaskEvent, listener)
@@ -235,6 +244,10 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 					client.disconnect()
 				},
 			}
+		},
+		async readHostPerformance() {
+			if (!temp || !options.performanceCollector) return undefined
+			return JSON.parse(await fs.readFile(path.join(temp, "performance.json"), "utf8")) as unknown
 		},
 		async cleanup() {
 			if (temp) await fs.rm(temp, { recursive: true, force: true })
@@ -254,6 +267,7 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 				process.removeListener("SIGTERM", listener)
 			}
 		},
+		monotonicNow: options.now ?? (() => performance.now()),
 		now: options.now ?? Date.now,
 		pause: options.pause ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
 		async readIdentity(): Promise<TraceRunIdentity> {

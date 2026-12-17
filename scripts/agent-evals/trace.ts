@@ -1,3 +1,5 @@
+import type { InputAccounting } from "./performance.ts"
+import { inputAccountingSchema } from "./performance.ts"
 import { createHash } from "node:crypto"
 import { RooCodeEventName, taskEventSchema, type TaskEvent } from "@roo-code/types"
 
@@ -62,6 +64,7 @@ export interface AgentEventFlow {
 }
 
 export interface TraceRequestRow {
+	inputAccounting?: InputAccounting
 	index: number
 	ts: number
 	apiProtocol: MeasuredString
@@ -103,6 +106,7 @@ export interface TraceToolSnapshot {
 }
 
 export interface TraceAccounting {
+	condensationOutcomes?: { succeeded: number; failed: number }
 	requests: TraceRequestRow[]
 	requestCount: number
 	requestsMissingUsage: number
@@ -124,6 +128,7 @@ export interface AgentTeardown {
 }
 
 export interface AgentTrace {
+	hostPerformance?: unknown
 	traceSchemaVersion: typeof TRACE_SCHEMA_VERSION
 	kind: typeof TRACE_KIND
 	run: {
@@ -150,9 +155,12 @@ export interface AgentTrace {
 		// was observed. This is model output, not acceptance.
 		completionMessageSeen: boolean
 		timings: {
+			setupMs?: number
 			activationMs?: number
 			taskStartMs?: number
 			taskRunMs?: number
+			// Start command send through terminal observation, before usage drain.
+			taskExecutionMs?: number
 			usageDrainMs?: number
 			teardownMs?: number
 			totalMs: number
@@ -196,6 +204,7 @@ export const digestProjection = (projection: Record<string, unknown>): string =>
 	createHash("sha256").update(stableStringify(projection)).digest("hex")
 
 interface RequestRowState {
+	inputAccounting?: InputAccounting
 	index: number
 	ts: number
 	apiProtocol?: string
@@ -232,6 +241,7 @@ export function createAccountant(nowMs: () => number): {
 	snapshot(inputs: AccountingInputs): TraceAccounting
 } {
 	const rows = new Map<number, RequestRowState>()
+	const condensationOutcomes = new Map<number, "succeeded" | "failed">()
 	let snapshotsObserved = 0
 	let lastUsageSnapshot: CumulativeUsageSnapshot | undefined
 	let lastToolSnapshot: TraceToolSnapshot = {}
@@ -269,6 +279,13 @@ export function createAccountant(nowMs: () => number): {
 				apiReqRetriedMarkers++
 				return
 			}
+			if (
+				message.partial !== true &&
+				(message.say === "condense_context" || message.say === "condense_context_error")
+			) {
+				condensationOutcomes.set(message.ts, message.say === "condense_context" ? "succeeded" : "failed")
+				return
+			}
 			if (message.say !== "api_req_started") return
 			const ts = message.ts
 			const at = nowMs()
@@ -287,6 +304,7 @@ export function createAccountant(nowMs: () => number): {
 				try {
 					const info = JSON.parse(message.text) as {
 						apiProtocol?: string
+						inputAccounting?: unknown
 						tokensIn?: number
 						tokensOut?: number
 						cacheWrites?: number
@@ -295,6 +313,8 @@ export function createAccountant(nowMs: () => number): {
 						cancelReason?: string
 						streamingFailedMessage?: string
 					}
+					const normalized = inputAccountingSchema.safeParse(info.inputAccounting)
+					if (normalized.success) row.inputAccounting = normalized.data
 					if (typeof info.apiProtocol === "string" && info.apiProtocol.length <= MAX_PROTOCOL_CHARS)
 						row.apiProtocol = info.apiProtocol
 					if (typeof info.tokensIn === "number") {
@@ -348,6 +368,7 @@ export function createAccountant(nowMs: () => number): {
 		const requests: TraceRequestRow[] = [...rows.values()]
 			.sort((a, b) => a.index - b.index)
 			.map((row) => ({
+				inputAccounting: row.inputAccounting,
 				index: row.index,
 				ts: row.ts,
 				apiProtocol: measured(row.apiProtocol, "notReported"),
@@ -373,6 +394,10 @@ export function createAccountant(nowMs: () => number): {
 		if (inputs.sessionLost) reasons.push("sessionLost")
 		if (inputs.sessionLostDuringDrain) reasons.push("sessionLostDuringUsageDrain")
 		return {
+			condensationOutcomes: {
+				succeeded: [...condensationOutcomes.values()].filter((value) => value === "succeeded").length,
+				failed: [...condensationOutcomes.values()].filter((value) => value === "failed").length,
+			},
 			requests,
 			requestCount: requests.length,
 			requestsMissingUsage,

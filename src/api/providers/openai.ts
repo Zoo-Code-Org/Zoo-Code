@@ -1,3 +1,4 @@
+import { inputTokenAccounting } from "../transform/input-token-accounting"
 import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI, { AzureOpenAI } from "openai"
 import axios from "axios"
@@ -65,7 +66,7 @@ type OpenAiUsage =
 			completion_tokens?: number
 			cache_creation_input_tokens?: number
 			cache_read_input_tokens?: unknown
-			prompt_tokens_details?: { cached_tokens?: unknown } | null
+			prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown } | null
 	  }
 	| null
 	| undefined
@@ -492,6 +493,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		return {
 			type: "usage",
 			inputTokens,
+			inputAccounting: inputTokenAccounting(
+				// Top-level proxy counters do not establish whether prompt_tokens includes cached input.
+				usage?.cache_read_input_tokens != null ? "unknown" : "inclusive",
+				usage?.prompt_tokens,
+				reportedCacheReadTokens,
+				usage?.cache_creation_input_tokens ?? usage?.prompt_tokens_details?.cache_write_tokens,
+			),
 			outputTokens: usage?.completion_tokens || 0,
 			cacheWriteTokens: usage?.cache_creation_input_tokens || undefined,
 			cacheReadTokens,

@@ -1,3 +1,4 @@
+import { renderPerformance } from "./performance.ts"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
@@ -307,6 +308,13 @@ export function renderReleaseComparison(candidate: EvaluationEvidence, baseline?
 		"Missing or partial accounting is unavailable. Cost includes all attempts and requires complete pricing.",
 		`${candidate.repetitions} attempts per fixture cannot establish statistical significance.`,
 		"",
+	)
+	lines.push(
+		renderPerformance(
+			baseline?.record.evidence.result.runs.map((run) => run.metrics) ?? [],
+			candidate.result.runs.map((run) => run.metrics),
+			baseline !== undefined,
+		),
 	)
 	return lines.join("\n")
 }

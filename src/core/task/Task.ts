@@ -4186,6 +4186,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				let cacheWrite12hTokens = 0
 				let cacheReadTokens = 0
 				let inputTokens = 0
+				let inputAccounting: ClineApiReqInfo["inputAccounting"]
 				let outputTokens = 0
 				let totalCost: number | undefined
 
@@ -4236,6 +4237,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.clineMessages[lastApiReqIndex].text = JSON.stringify({
 						...existingData,
 						tokensIn: costResult.totalInputTokens,
+						inputAccounting,
 						tokensOut: costResult.totalOutputTokens,
 						cacheWrites: cacheWriteTokens,
 						cacheReads: cacheReadTokens,
@@ -4357,6 +4359,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							}
 							case "usage":
 								inputTokens += chunk.inputTokens
+								inputAccounting = chunk.inputAccounting ?? inputAccounting
 								outputTokens += chunk.outputTokens
 								cacheWriteTokens += chunk.cacheWriteTokens ?? 0
 								cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
@@ -4735,6 +4738,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 								if (chunk && chunk.type === "usage") {
 									usageFound = true
+									inputAccounting = chunk.inputAccounting ?? inputAccounting
 									bgInputTokens += chunk.inputTokens
 									bgOutputTokens += chunk.outputTokens
 									bgCacheWriteTokens += chunk.cacheWriteTokens ?? 0
