@@ -104,8 +104,8 @@ export class ProviderSettingsUnavailableError extends Error {
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
-	private activeProviderSettings: ActiveProviderSettings = {}
 	private canPatchProviderSettings = false
+	private activeProviderSettings: ActiveProviderSettings = {}
 
 	public get isProviderSettingsAvailable(): boolean {
 		return this.canPatchProviderSettings
@@ -204,6 +204,7 @@ export class ContextProxy {
 		)
 		const active = loadedActive
 
+		this.canPatchProviderSettings = active.status === "loaded" || active.status === "missing"
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
 		this.canPatchProviderSettings =
 			active.status === "loaded" ||
@@ -814,6 +815,7 @@ export class ContextProxy {
 		assertProviderProfileBound(next)
 		const record = JSON.stringify({ version: 1, values: next })
 		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
+		this.canPatchProviderSettings = true
 		this.activeProviderSettings = next
 		this.canPatchProviderSettings = true
 		await this.migrateLegacyPlaintextSecrets(new Set<string>())

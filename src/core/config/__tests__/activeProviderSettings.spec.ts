@@ -3,6 +3,7 @@ import {
 	ACTIVE_PROVIDER_SECRET_KEY,
 	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 	loadActiveProviderSettings,
+	isNewProviderProfileName,
 } from "../activeProviderSettings"
 
 const values = {
@@ -121,6 +122,43 @@ describe("active provider snapshot loading", () => {
 			return undefined
 		})
 		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "unreadable" })
+	})
+})
+
+describe("raw profile recovery names", () => {
+	it.each([
+		{ raw: undefined, name: "new", allowed: true },
+		{ raw: "invalid", name: "new", allowed: false },
+		{
+			raw: JSON.stringify({
+				currentApiConfigName: "old",
+				apiConfigs: { old: { apiProvider: "unknown", apiKey: "recovery" } },
+			}),
+			name: "old",
+			allowed: false,
+		},
+		{
+			raw: JSON.stringify({
+				currentApiConfigName: "old",
+				apiConfigs: { old: { apiProvider: "unknown", apiKey: "recovery" } },
+			}),
+			name: "new",
+			allowed: true,
+		},
+	])("checks raw names before schema sanitization: $name / $allowed", async ({ raw, name, allowed }) => {
+		expect(await isNewProviderProfileName({ get: vi.fn(async () => raw) }, name)).toBe(allowed)
+	})
+	it("blocks creation if the raw profile store is unreadable", async () => {
+		expect(
+			await isNewProviderProfileName(
+				{
+					get: vi.fn(async () => {
+						throw new Error("unreadable")
+					}),
+				},
+				"new",
+			),
+		).toBe(false)
 	})
 })
 

@@ -505,15 +505,19 @@ describe("importExport", () => {
 			expect(fs.readFile).toHaveBeenCalledWith("/mock/path/settings.json", "utf-8")
 			expect(mockProviderSettingsManager.export).toHaveBeenCalled()
 
-			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith({
-				currentApiConfigName: "test",
-				apiConfigs: {
-					default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
-					test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				{
+					currentApiConfigName: "test",
+					apiConfigs: {
+						default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
+						test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+					},
+					modeApiConfigs: {},
 				},
-				modeApiConfigs: {},
-			})
+				expect.any(Array),
+			)
 
+			expect(mockProviderSettingsManager.import.mock.calls[0]?.[1]).toEqual(["test"])
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
 			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
 
@@ -605,6 +609,7 @@ describe("importExport", () => {
 						explicit: expect.objectContaining({ promptCacheTtl: "5m" }),
 					}),
 				}),
+				expect.any(Array),
 			)
 		})
 
@@ -645,14 +650,17 @@ describe("importExport", () => {
 			expect(result.success).toBe(true)
 			expect(fs.readFile).toHaveBeenCalledWith("/mock/path/settings.json", "utf-8")
 			expect(mockProviderSettingsManager.export).toHaveBeenCalled()
-			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith({
-				currentApiConfigName: "test",
-				apiConfigs: {
-					default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
-					test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				{
+					currentApiConfigName: "test",
+					apiConfigs: {
+						default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
+						test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+					},
+					modeApiConfigs: {},
 				},
-				modeApiConfigs: {},
-			})
+				expect.any(Array),
+			)
 
 			// Should call setValues with an empty object since globalSettings is missing.
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({})
@@ -810,14 +818,17 @@ describe("importExport", () => {
 			expect(vscode.window.showOpenDialog).not.toHaveBeenCalled()
 			expect(fs.readFile).toHaveBeenCalledWith(filePath, "utf-8")
 			expect(result.success).toBe(true)
-			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith({
-				currentApiConfigName: "test",
-				apiConfigs: {
-					default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
-					test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				{
+					currentApiConfigName: "test",
+					apiConfigs: {
+						default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
+						test: { apiProvider: providerIdentifiers.openai, apiKey: "test-key", id: "test-id" },
+					},
+					modeApiConfigs: {},
 				},
-				modeApiConfigs: {},
-			})
+				expect.any(Array),
+			)
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
 		})
 
@@ -1569,19 +1580,22 @@ describe("importExport", () => {
 			expect(fs.readFile).toHaveBeenCalledWith("/mock/path/settings.json", "utf-8")
 			expect(mockProviderSettingsManager.export).toHaveBeenCalled()
 
-			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith({
-				currentApiConfigName: "openai-provider",
-				apiConfigs: {
-					default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
-					"openai-provider": {
-						apiProvider: providerIdentifiers.openai,
-						apiModelId: "gpt-4",
-						apiKey: "test-key",
-						id: "openai-id",
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				{
+					currentApiConfigName: "openai-provider",
+					apiConfigs: {
+						default: { apiProvider: providerIdentifiers.anthropic, id: "default-id" },
+						"openai-provider": {
+							apiProvider: providerIdentifiers.openai,
+							apiModelId: "gpt-4",
+							apiKey: "test-key",
+							id: "openai-id",
+						},
 					},
+					modeApiConfigs: {},
 				},
-				modeApiConfigs: {},
-			})
+				expect.any(Array),
+			)
 
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
 			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "openai-provider")

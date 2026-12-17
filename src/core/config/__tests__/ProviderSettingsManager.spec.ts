@@ -1126,10 +1126,9 @@ describe("ProviderSettingsManager", () => {
 			expect(storedConfig.apiConfigs.valid).toBeDefined()
 			expect(storedConfig.apiConfigs.valid.apiProvider).toBe("anthropic")
 
-			// The config with the unknown provider should have its apiProvider reset to undefined
-			// but still be present (not filtered out entirely)
+			// Keep the raw provider identifier for recovery after a sanitized read.
 			expect(storedConfig.apiConfigs.unknownProvider).toBeDefined()
-			expect(storedConfig.apiConfigs.unknownProvider.apiProvider).toBeUndefined()
+			expect(storedConfig.apiConfigs.unknownProvider.apiProvider).toBe("invalid-removed-provider")
 			expect(storedConfig.apiConfigs.unknownProvider.id).toBe("removed-id")
 		})
 
@@ -1222,13 +1221,13 @@ describe("ProviderSettingsManager", () => {
 
 			// Invalid provider config should be sanitized - kept but apiProvider reset to undefined
 			expect(storedConfig.apiConfigs.invalidProvider).toBeDefined()
-			expect(storedConfig.apiConfigs.invalidProvider.apiProvider).toBeUndefined()
+			expect(storedConfig.apiConfigs.invalidProvider.apiProvider).toBe("x.ai")
 			expect(storedConfig.apiConfigs.invalidProvider.id).toBe("x.ai")
 
 			// Non-object config should be completely removed
-			expect(storedConfig.apiConfigs.anotherInvalid).toBeUndefined()
+			expect(storedConfig.apiConfigs.anotherInvalid).toBe("not an object")
 
-			expect(Object.keys(storedConfig.apiConfigs)).toEqual(["valid", "invalidProvider"])
+			expect(Object.keys(storedConfig.apiConfigs)).toEqual(["valid", "invalidProvider", "anotherInvalid"])
 			expect(storedConfig.currentApiConfigName).toBe("valid")
 		})
 	})

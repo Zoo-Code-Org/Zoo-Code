@@ -438,7 +438,7 @@ export class ProviderSettingsManager {
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, [name])
 				return id
 			})
 		} catch (error) {
@@ -522,7 +522,7 @@ export class ProviderSettingsManager {
 				}
 
 				delete providerProfiles.apiConfigs[name]
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, [name])
 			})
 		} catch (error) {
 			throw new Error(`Failed to delete config: ${error}`)
@@ -654,10 +654,10 @@ export class ProviderSettingsManager {
 		}
 	}
 
-	public async import(providerProfiles: ProviderProfiles) {
+	public async import(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = []) {
 		try {
 			await this.lock(async () => {
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, replacedNames)
 				this.onImport?.({ ...providerProfiles.modeApiConfigs })
 			})
 		} catch (error) {
@@ -767,9 +767,30 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles) {
+	private async store(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = []) {
 		try {
-			await this.context.secrets.store(this.secretsKey, JSON.stringify(providerProfiles, null, 2))
+			// Preserve schema-hidden recovery entries when another profile changes.
+			const raw = await this.context.secrets.get(this.secretsKey)
+			const recovery: Record<string, unknown> = {}
+			if (raw) {
+				const envelope = z.object({ apiConfigs: z.record(z.string(), z.unknown()) }).parse(JSON.parse(raw))
+				for (const [name, config] of Object.entries(envelope.apiConfigs)) {
+					if (replacedNames.includes(name)) continue
+					const parsed = providerSettingsWithIdSchema.safeParse(config)
+					if (!parsed.success) recovery[name] = config
+				}
+			}
+			await this.context.secrets.store(
+				this.secretsKey,
+				JSON.stringify(
+					{
+						...providerProfiles,
+						apiConfigs: { ...providerProfiles.apiConfigs, ...recovery },
+					},
+					null,
+					2,
+				),
+			)
 		} catch (error) {
 			throw new Error(`Failed to write provider profiles to secrets: ${error}`)
 		}
