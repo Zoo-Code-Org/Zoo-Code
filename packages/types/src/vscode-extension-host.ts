@@ -9,7 +9,6 @@ import type { ClineMessage, MentionSegment, QueuedMessage } from "./message.js"
 import type { MarketplaceItem, MarketplaceInstalledMetadata, InstallMarketplaceItemOptions } from "./marketplace.js"
 import type { TodoItem } from "./todo.js"
 import type { CloudUserInfo, CloudOrganizationMembership, OrganizationAllowList, ShareVisibility } from "./cloud.js"
-import type { SerializedCustomToolDefinition } from "./custom-tool.js"
 import type { GitCommit } from "./git.js"
 import type { McpServer, McpToolStatus } from "./mcp.js"
 import { RouterModelsMessageType, type ModelInfo, type ModelRecord, type RouterModels } from "./model.js"
@@ -167,7 +166,6 @@ export interface ExtensionMessage {
 		| "dismissedUpsells"
 		| "organizationSwitchResult"
 		| "interactionRequired"
-		| "customToolsResult"
 		| "modes"
 		| "taskWithAggregatedCosts"
 		| "openAiCodexRateLimits"
@@ -279,7 +277,6 @@ export interface ExtensionMessage {
 	commands?: Command[]
 	queuedMessages?: QueuedMessage[]
 	list?: string[] // For dismissedUpsells
-	tools?: SerializedCustomToolDefinition[] // For customToolsResult
 	skills?: SkillMetadata[] // For skills response
 	rules?: RuleMetadata[] // For rules response
 	pendingChanges?: PendingFileChangeSummary[] // Pending unreviewed AI edits per file
@@ -803,7 +800,6 @@ export interface WebviewMessage {
 		| "openDebugUiHistory"
 		| "downloadErrorDiagnostics"
 		| "requestOpenAiCodexRateLimits"
-		| "refreshCustomTools"
 		| "requestModes"
 		| "switchMode"
 		| "debugSetting"

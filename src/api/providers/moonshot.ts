@@ -39,8 +39,8 @@ export class MoonshotHandler extends OpenAiHandler {
 	/**
 	 * Resolve the ModelInfo for a given Moonshot model ID.
 	 * Unknown IDs (e.g. dynamically fetched future models) keep the configured ID
-	 * but fall back to the default model's structural metadata with pricing stripped
-	 * so cost reporting shows "unknown" instead of charging the default model's rates.
+	 * but use conservative text-only metadata without model-specific parameters
+	 * or prices. Cost reporting shows "unknown" for these models.
 	 */
 	private static resolveModelInfo(modelId: string): ModelInfo {
 		const knownInfo = moonshotModels[modelId as keyof typeof moonshotModels]
@@ -48,14 +48,10 @@ export class MoonshotHandler extends OpenAiHandler {
 			return knownInfo
 		}
 
-		const defaultInfo = moonshotModels[moonshotDefaultModelId]
 		return {
-			...defaultInfo,
-			maxTokens: undefined,
-			inputPrice: undefined,
-			outputPrice: undefined,
-			cacheReadsPrice: undefined,
-			cacheWritesPrice: undefined,
+			contextWindow: 131_072,
+			supportsImages: false,
+			supportsPromptCache: true,
 		}
 	}
 

@@ -181,8 +181,7 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 			"Use this mode when you need to plan, design, or strategize before implementation. Perfect for breaking down complex problems, creating technical specifications, designing system architecture, or brainstorming solutions before coding.",
 		description: "Plan and design before implementation",
 		groups: ["read", ["edit", { fileRegex: "\\.md$", description: "Markdown files only" }], "mcp"],
-		customInstructions:
-			`Start with the request and context already supplied. If they are sufficient, present the plan now. Otherwise, check only facts that could change the plan. Read known paths directly; search when the location is unknown. Batch independent lookups when supported. Stop exploring once you can name the steps and how to verify the result.
+		customInstructions: `Start with the request and context already supplied. If they are sufficient, present the plan now. Otherwise, check only facts that could change the plan. Read known paths directly; search when the location is unknown. Batch independent lookups when supported. Stop exploring once you can name the steps and how to verify the result.
 
 State reasonable assumptions. Ask a focused question only if an unresolved decision would materially change the plan and the available context cannot resolve it.
 

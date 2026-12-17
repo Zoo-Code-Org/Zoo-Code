@@ -8,7 +8,6 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import type { ToolName, ClineAsk, ToolProgressStatus } from "@roo-code/types"
 import { TelemetryEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
-import { customToolRegistry } from "@roo-code/core"
 
 import { t } from "../../i18n"
 
@@ -74,15 +73,7 @@ import { sanitizeToolUseId } from "../../utils/tool-id"
  * Never returns the raw name unless it is a known static tool, so an
  * arbitrary model-supplied string can never become a `toolsUsed` property key.
  */
-export function toTelemetryToolName(
-	toolName: string,
-	isCustomTool: boolean,
-	experiments?: Record<string, boolean>,
-): ToolName {
-	if (isCustomTool) {
-		return "custom_tool"
-	}
-
+export function toTelemetryToolName(toolName: string): ToolName {
 	if (toolName === "mcp_load" || toolName === "load_tools") {
 		return toolName
 	}
@@ -91,7 +82,7 @@ export function toTelemetryToolName(
 		return "use_mcp_tool"
 	}
 
-	if (isValidToolName(toolName, experiments)) {
+	if (isValidToolName(toolName)) {
 		return toolName
 	}
 
@@ -516,7 +507,6 @@ async function tryPresentParallelBatch(
 			slotPushToolResult(formatResponse.toolError(errorString))
 		}
 
-		const isCustomTool = Boolean(stateExperiments?.customTools && customToolRegistry.has(slotBlock.name))
 		try {
 			validateToolUse(
 				slotBlock.name as ToolName,
@@ -531,11 +521,11 @@ async function tryPresentParallelBatch(
 			cline.consecutiveMistakeCount++
 			const errorContent = formatResponse.toolError(error.message)
 			slotPushToolResult(typeof errorContent === "string" ? errorContent : "(validation error)", true)
-			cline.recordToolError(toTelemetryToolName(slotBlock.name, isCustomTool, stateExperiments), error.message)
+			cline.recordToolError(toTelemetryToolName(slotBlock.name), error.message)
 			continue
 		}
 
-		cline.recordToolUsage(toTelemetryToolName(slotBlock.name, isCustomTool, stateExperiments))
+		cline.recordToolUsage(toTelemetryToolName(slotBlock.name))
 
 		const repetitionCheck = cline.toolRepetitionDetector.check(slotBlock)
 		if (repetitionCheck.action === "soft_block") {
@@ -1164,16 +1154,15 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// This avoids executing an invalid tool_use block and prevents duplicate/fragmented
 			// error reporting.
 			if (!block.partial) {
-				const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
-				const isKnownTool = isValidToolName(String(block.name), stateExperiments)
-				if (isKnownTool && !block.nativeArgs && !customTool) {
+				const isKnownTool = isValidToolName(String(block.name))
+				if (isKnownTool && !block.nativeArgs) {
 					const errorMessage =
 						`Invalid tool call for '${block.name}': missing nativeArgs. ` +
 						`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
 
 					cline.consecutiveMistakeCount++
 					try {
-						cline.recordToolError(toTelemetryToolName(block.name, false, stateExperiments), errorMessage)
+						cline.recordToolError(toTelemetryToolName(block.name), errorMessage)
 					} catch {
 						// Best-effort only
 					}
@@ -1356,8 +1345,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				const { resolveToolAlias } = await import("../prompts/tools/filter-tools-for-mode")
 				const includedTools = rawIncludedTools?.map((tool) => resolveToolAlias(tool))
 
-				const isCustomTool = Boolean(stateExperiments?.customTools && customToolRegistry.has(block.name))
-
 				try {
 					// Build requirements through the shared policy module so every entry that
 					// carries disabling weight — non-protocol disabled tools, and every excluded
@@ -1393,10 +1380,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 					// Record a safe failure key. Never key telemetry on the raw,
 					// model-controlled tool name.
-					cline.recordToolError(
-						toTelemetryToolName(block.name, isCustomTool, stateExperiments),
-						error.message,
-					)
+					cline.recordToolError(toTelemetryToolName(block.name), error.message)
 
 					break
 				}
@@ -1406,7 +1390,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// usage, or the attempt would be double-counted. Usage reaches
 				// telemetry as a per-task toolsUsed breakdown on Task Completed
 				// (flushTelemetryInstallment), never as one event per tool call.
-				const recordName = toTelemetryToolName(block.name, isCustomTool, stateExperiments)
+				const recordName = toTelemetryToolName(block.name)
 				cline.recordToolUsage(recordName)
 
 				// Track legacy format usage for read_file tool (for migration monitoring).
@@ -1840,7 +1824,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				default: {
-					// Handle unknown/invalid tool names OR custom tools
+					// Handle unknown/invalid tool names
 					// This is critical for native tool calling where every tool_use MUST have a tool_result
 
 					// CRITICAL: Don't process partial blocks for unknown tools - just let them stream in.
@@ -1850,47 +1834,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						break
 					}
 
-					const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
-
-					if (customTool) {
-						try {
-							let customToolArgs
-
-							if (customTool.parameters) {
-								try {
-									customToolArgs = customTool.parameters.parse(block.nativeArgs || block.params || {})
-								} catch (parseParamsError) {
-									const message = `Custom tool "${block.name}" argument validation failed: ${parseParamsError.message}`
-									console.error(message)
-									cline.consecutiveMistakeCount++
-									await cline.say("error", message)
-									pushToolResult(formatResponse.toolError(message))
-									break
-								}
-							}
-
-							const result = await customTool.execute(customToolArgs, {
-								mode: taskMode,
-								task: cline,
-							})
-
-							console.log(
-								`${customTool.name}.execute(): ${JSON.stringify(customToolArgs)} -> ${JSON.stringify(result)}`,
-							)
-
-							pushToolResult(result)
-							cline.consecutiveMistakeCount = 0
-						} catch (executionError: any) {
-							cline.consecutiveMistakeCount++
-							// Record custom tool error with static name
-							cline.recordToolError("custom_tool", executionError.message)
-							await handleError(`executing custom tool "${block.name}"`, executionError)
-						}
-
-						break
-					}
-
-					// Not a custom tool - handle as unknown tool error
 					const errorMessage = `Unknown tool "${block.name}". This tool does not exist. Please use one of the available tools.`
 					cline.consecutiveMistakeCount++
 					cline.recordToolError("invalid_tool_call", errorMessage)

@@ -55,7 +55,25 @@ type OpenRouterChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParams & {
 	include_reasoning?: boolean
 	// https://openrouter.ai/docs/use-cases/reasoning-tokens
 	reasoning?: OpenRouterReasoningParams
+	// https://openrouter.ai/docs/features/sticky-ratings
+	// Stable session identifier that OpenRouter uses for sticky routing and
+	// prompt-cache affinity across consecutive requests of one task.
+	session_id?: string
 }
+
+// Normalized copy of the static prompt-caching allowlist for the fallback
+// lookup (#2502). Aliases are stripped of their leading `~` and dots in
+// version numbers are replaced with hyphens, so a request id and an allowlist
+// entry match regardless of which spelling each side uses (e.g.
+// `anthropic/claude-3.5-sonnet` vs `anthropic/claude-3-5-sonnet`). Built once
+// at module load; the resolved ModelInfo remains the primary authority.
+function normalizePromptCacheId(id: string): string {
+	return id.replace(/^~/, "").replace(/\./g, "-")
+}
+
+const OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED = new Set(
+	Array.from(OPEN_ROUTER_PROMPT_CACHING_MODELS, normalizePromptCacheId),
+)
 
 // Zod schema for OpenRouter error response structure (for caught exceptions)
 const OpenRouterErrorResponseSchema = z.object({
@@ -129,6 +147,9 @@ interface CompletionUsage {
 	prompt_tokens?: number
 	prompt_tokens_details?: {
 		cached_tokens?: number
+		// OpenRouter reports cache creation separately from cache reads
+		// (https://openrouter.ai/docs/use-cases/usage-accounting).
+		cache_write_tokens?: number
 	}
 	total_tokens?: number
 	cost?: number | null
@@ -278,7 +299,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		]
 
 		// DeepSeek highly recommends using user instead of system role.
-		if (modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning") {
+		const isR1 = modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning"
+		if (isR1) {
+			// R1 format folds the system prompt into the first user message.
 			openAiMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
 		}
 
@@ -334,14 +357,34 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		// https://openrouter.ai/docs/features/prompt-caching
-		// TODO: Add a `promptCacheStratey` field to `ModelInfo`.
-		if (OPEN_ROUTER_PROMPT_CACHING_MODELS.has(modelId)) {
-			if (modelId.startsWith("google")) {
+		// The static allowlist is a compatibility fallback for records cached
+		// before the fetcher started deriving `supportsPromptCache` from the
+		// model's `input_cache_read` pricing. The resolved ModelInfo is the
+		// authority, so new and renamed model ids (e.g.
+		// `anthropic/claude-opus-4.8`) are cacheable without a code change
+		// (#2502). The fallback compares the normalized id (dots and `~`
+		// aliases folded) against the normalized allowlist, so both dot and
+		// hyphen spellings of a version number match in either direction.
+		if (
+			model.info.supportsPromptCache === true ||
+			OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED.has(normalizePromptCacheId(modelId))
+		) {
+			// OpenRouter aliases can be prefixed with `~` (e.g.
+			// `~google/gemini-*-latest`), so the provider prefix must be read
+			// after stripping it, or these ids would fall through to the
+			// Anthropic breaker.
+			const bareModelId = modelId.replace(/^~/, "")
+			if (bareModelId.startsWith("google")) {
 				// Gemini markers keep their default TTL: ADR-0006 scopes the knob to
 				// Anthropic-shaped markers only, and Gemini has no 1h class.
 				addGeminiCacheBreakpoints(systemPrompt, openAiMessages)
-			} else {
+			} else if (!isR1) {
 				// Capability comes from the resolved ModelInfo, never from the id.
+				// R1 is excluded: the Anthropic breaker overwrites messages[0],
+				// which holds the folded system prompt plus the first user turn,
+				// and restoring it re-inserts the system prompt twice (or drops
+				// both when the first user content is a multimodal array).
+				// DeepSeek-recommended user-role folding stays untouched.
 				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
 			}
 		}
@@ -349,6 +392,11 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// https://openrouter.ai/docs/transforms
 		const completionParams: OpenRouterChatCompletionParams = {
 			model: modelId,
+			// OpenRouter recommends a stable `session_id` for agent workflows so
+			// sticky routing pins consecutive turns of one task to the same
+			// endpoint, letting cache affinity form after the first request
+			// instead of only after a detected cache hit (#1277).
+			...(metadata?.taskId && { session_id: metadata.taskId }),
 			...(maxTokens && maxTokens > 0 && { max_tokens: maxTokens }),
 			temperature,
 			top_p: topP,
@@ -573,6 +621,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				inputTokens: lastUsage.prompt_tokens || 0,
 				outputTokens: lastUsage.completion_tokens || 0,
 				cacheReadTokens: extractCacheReadTokens(lastUsage),
+				cacheWriteTokens: lastUsage.prompt_tokens_details?.cache_write_tokens,
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
 				// BYOK inference is billed separately. Other routes include it in cost.
 				totalCost:

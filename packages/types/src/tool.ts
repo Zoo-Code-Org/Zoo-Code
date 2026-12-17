@@ -62,6 +62,7 @@ export const toolNames = [
 	"generate_image",
 	"browser_action",
 	"schedule",
+	// Kept so saved disabledTools and usage stats that name it still parse.
 	"custom_tool",
 	"invalid_tool_call",
 ] as const

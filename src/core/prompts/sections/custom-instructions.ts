@@ -245,6 +245,8 @@ function formatDirectoryContent(files: Array<{ filename: string; content: string
  * Load rule files from global, project-local, and optionally subfolder directories
  * Rules are loaded in order: global first, then project-local, then subfolders (alphabetically)
  *
+ * @internal Exported for focused implementation tests.
+ *
  * @param cwd - Current working directory (project root)
  * @param enableSubfolderRules - Whether to include rules from subdirectories (default: false)
  */

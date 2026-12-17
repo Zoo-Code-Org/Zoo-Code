@@ -985,18 +985,6 @@
 			"name": "Modellinitierte Slash-Befehle aktivieren",
 			"description": "Wenn aktiviert, kann Zoo deine Slash-Befehle ausführen, um Workflows zu starten."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Benutzerdefinierte Tools aktivieren",
-			"description": "Wenn aktiviert, kann Zoo benutzerdefinierte TypeScript/JavaScript-Tools aus dem .roo/tools-Verzeichnis deines Projekts oder ~/.roo/tools für globale Tools laden und verwenden. Hinweis: Diese Tools werden automatisch genehmigt.",
-			"toolsHeader": "Verfügbare benutzerdefinierte Tools",
-			"noTools": "Keine benutzerdefinierten Tools geladen. Füge .ts- oder .js-Dateien zum .roo/tools-Verzeichnis deines Projekts oder ~/.roo/tools für globale Tools hinzu.",
-			"refreshButton": "Aktualisieren",
-			"refreshing": "Aktualisieren...",
-			"refreshSuccess": "Tools erfolgreich aktualisiert",
-			"refreshError": "Fehler beim Aktualisieren der Tools",
-			"toolParameters": "Parameter",
-			"required": "erforderlich"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamische Denkintensität",
 			"description": "Bereitet das set_thinking_effort-Tool für spätere Unterstützung vor: Diese Einstellung speichert nur die Präferenz, das Verhalten pro Anfrage folgt in späterer Arbeit. (experimentell)"

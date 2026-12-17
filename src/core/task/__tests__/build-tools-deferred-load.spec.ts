@@ -14,14 +14,6 @@ vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 	},
 }))
 
-vi.mock("@roo-code/core", () => ({
-	customToolRegistry: {
-		loadFromDirectoriesIfStale: vi.fn(),
-		getAllSerialized: () => [],
-	},
-	formatNative: vi.fn(),
-}))
-
 import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
 
 type ProviderDouble = {

@@ -987,18 +987,6 @@
 			"name": "Włącz polecenia slash inicjowane przez model",
 			"description": "Gdy włączone, Zoo może uruchamiać twoje polecenia slash w celu wykonywania przepływów pracy."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Włącz niestandardowe narzędzia",
-			"description": "Gdy włączone, Zoo może ładować i używać niestandardowych narzędzi TypeScript/JavaScript z katalogu .roo/tools Twojego projektu lub ~/.roo/tools dla narzędzi globalnych. Uwaga: te narzędzia będą automatycznie zatwierdzane.",
-			"toolsHeader": "Dostępne niestandardowe narzędzia",
-			"noTools": "Nie załadowano niestandardowych narzędzi. Dodaj pliki .ts lub .js do katalogu .roo/tools swojego projektu lub ~/.roo/tools dla narzędzi globalnych.",
-			"refreshButton": "Odśwież",
-			"refreshing": "Odświeżanie...",
-			"refreshSuccess": "Narzędzia odświeżone pomyślnie",
-			"refreshError": "Nie udało się odświeżyć narzędzi",
-			"toolParameters": "Parametry",
-			"required": "wymagany"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamiczny wysiłek myślowy",
 			"description": "Przygotowuje narzędzie set_thinking_effort do późniejszego wsparcia: to ustawienie zapisuje tylko preferencję, zachowanie na żądanie pojawi się w kolejnych pracach. (eksperymentalne)"

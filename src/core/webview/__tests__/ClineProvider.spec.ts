@@ -1,6 +1,5 @@
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.spec.ts
 
-import fs from "fs"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { TaskRegistry } from "../../task/TaskRegistry"
@@ -3282,39 +3281,33 @@ describe("ClineProvider", () => {
 	})
 
 	// Provider lookups run in the extension host, so configured endpoints must never reach the CSP.
-	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
-		"%s keeps configured provider endpoints out of the CSP",
-		async (build) => {
-			const state = await provider.getState()
-			vi.spyOn(provider, "getState").mockResolvedValue({
-				...state,
-				apiConfiguration: {
-					...state.apiConfiguration,
-					openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
-					requestyBaseUrl: "https://requesty.example",
-				},
-			})
-			vi.mocked(axios.get).mockResolvedValue({ data: "" })
+	test("keeps configured provider endpoints out of the CSP", async () => {
+		const state = await provider.getState()
+		vi.spyOn(provider, "getState").mockResolvedValue({
+			...state,
+			apiConfiguration: {
+				...state.apiConfiguration,
+				openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
+				requestyBaseUrl: "https://requesty.example",
+			},
+		})
 
-			const html = await provider[build](mockWebviewView.webview)
-			const csp = html.match(
-				/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
-			)?.[1]
+		const html = await provider["getWebviewHtml"](mockWebviewView.webview)
+		const csp = html.match(
+			/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
+		)?.[1]
 
-			expect(csp).toBeDefined()
-			expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
-			if (build === "getHtmlContent") {
-				expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
-			}
-			expect(csp).not.toContain("evil.example")
-			expect(csp).not.toContain("requesty")
-			expect(csp).not.toContain("openrouter")
-			expect(csp?.match(/script-src /g)).toHaveLength(1)
-			expect(html).not.toContain("attack()")
-		},
-	)
+		expect(csp).toBeDefined()
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
+		expect(csp).not.toContain("evil.example")
+		expect(csp).not.toContain("requesty")
+		expect(csp).not.toContain("openrouter")
+		expect(csp?.match(/script-src /g)).toHaveLength(1)
+		expect(html).not.toContain("attack()")
+	})
 
-	test("resolveWebviewView sets up webview correctly in development mode even if local server is not running", async () => {
+	test("resolveWebviewView uses extension assets in development without probing a local server", async () => {
 		const developmentContext = { ...mockContext, extensionMode: vscode.ExtensionMode.Development }
 		provider = new ClineProvider(
 			developmentContext,
@@ -3323,8 +3316,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(developmentContext),
 			new WebviewFocusTracker(),
 		)
-		// The dev-server probe fails, so the HMR path falls back to the production HTML.
-		;(axios.get as any).mockRejectedValueOnce(new Error("Network error"))
+		vi.mocked(axios.get).mockClear()
 
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -3334,6 +3326,15 @@ describe("ClineProvider", () => {
 		})
 
 		expect(mockWebviewView.webview.html).toContain("<!DOCTYPE html>")
+		expect(vscode.Uri.joinPath).toHaveBeenCalledWith(
+			mockContext.extensionUri,
+			"webview-ui",
+			"build",
+			"assets",
+			"index.js",
+		)
+		expect(axios.get).not.toHaveBeenCalled()
+		expect(mockWebviewView.webview.html).not.toMatch(/127\.0\.0\.1|localhost|0\.0\.0\.0|@react-refresh/)
 
 		// Verify Content Security Policy contains the necessary PostHog domains
 		expect(mockWebviewView.webview.html).toContain(
@@ -3347,72 +3348,6 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'nonce-")
 		// Verify wasm-unsafe-eval is present for Shiki syntax highlighting
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
-	})
-
-	test.each([
-		["ECONNABORTED", "errors.hmr_probe_timeout"],
-		["ETIMEDOUT", "errors.hmr_probe_timeout"],
-		["ECONNREFUSED", "errors.hmr_not_running"],
-	])("reports dev-server probe failure %s accurately and falls back to built HTML", async (code, message) => {
-		const { AxiosError } = await vi.importActual<typeof import("axios")>("axios")
-		vi.mocked(axios.get).mockRejectedValueOnce(new AxiosError("probe failed", code))
-
-		const html = await provider["getHMRHtmlContent"](mockWebviewView.webview)
-
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(message)
-		expect(html).toContain("<!DOCTYPE html>")
-		expect(html).not.toContain("/@react-refresh")
-	})
-
-	test("resolveWebviewView builds HMR content against the local dev server when it is reachable", async () => {
-		const originalThemeFixtureProbe = process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		// getHMRHtmlContent prefers an on-disk .vite-port file when one exists, so a
-		// stale dev leftover could silently move the probe (and the HMR URLs) to
-		// another port. Establish the default-port branch for this test by hiding
-		// exactly that file from the existence check; every other path falls
-		// through to the real implementation.
-		const realExistsSync = fs.existsSync
-		const existsSyncSpy = vi
-			.spyOn(fs, "existsSync")
-			.mockImplementation((target) =>
-				path.basename(String(target)) === ".vite-port" ? false : realExistsSync(target),
-			)
-
-		try {
-			provider = new ClineProvider(
-				{ ...mockContext, extensionMode: vscode.ExtensionMode.Development },
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy({ ...mockContext, extensionMode: vscode.ExtensionMode.Development }),
-				new WebviewFocusTracker(),
-			)
-			// The default axios mock resolves, so the dev-server probe succeeds and the
-			// HMR HTML branch (instead of the production fallback) is taken.
-			vi.mocked(axios.get).mockClear()
-			await provider.resolveWebviewView(mockWebviewView)
-
-			// Pin the health-check URL itself: the mock resolves for any URL, so only
-			// this assertion keeps the probe from silently drifting back to
-			// `localhost` (the IPv6 resolution failure this branch fixes).
-			expect(axios.get).toHaveBeenCalledWith("http://127.0.0.1:5173", { timeout: 5_000 })
-
-			const html = mockWebviewView.webview.html
-			// The dev server URL must be baked into the module script tag and CSP directives.
-			expect(html).toContain("http://127.0.0.1:5173/src/index.tsx")
-			expect(html).toContain("ws://127.0.0.1:5173")
-			expect(html).toContain("http://127.0.0.1:5173/@react-refresh")
-		} finally {
-			existsSyncSpy.mockRestore()
-			// Always restore the probe flag (even when an assertion above throws),
-			// so later tests outside the fixture-probe describe block cannot observe
-			// this test's deletion.
-			if (originalThemeFixtureProbe !== undefined) {
-				process.env.ROO_CODE_THEME_FIXTURE_PROBE = originalThemeFixtureProbe
-			} else {
-				delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-			}
-		}
 	})
 
 	test("postMessageToWebview sends message to webview", async () => {
