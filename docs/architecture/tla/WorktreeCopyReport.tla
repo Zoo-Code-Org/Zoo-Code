@@ -4,28 +4,41 @@
 (* Expect late copy completion to change a live report or race with cleanup.
    NoRemoveWhileCopying and PendingSnapshotStaysPending oppose those failures.
    The model checks report ownership, not child-process cancellation. *)
-(* Cost: about 20 minutes. This is a review ratchet, not a new model finding.
+(* Cost: about 40 minutes across the report revisions. This is a review ratchet, not a new model finding.
    Report-write failure is an oracle; both paths must reach cleanup selection. *)
-(* Results: base 14 states passes. Three faults fail. Four helper faults
+(* Results: base 19 states passes. Four faults fail. Four original helper faults
    fail tests. Real failure and unsettled-copy replays preserve both rows
    or retain the fixture. The model found no independent new defect. *)
-CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup
-VARIABLES copying, phase, busyAtSnapshot, removed
-vars == <<copying, phase, busyAtSnapshot, removed>>
+(* Full review6402102371 adds error preservation. Expect cleanup failure
+   to hide a report failure in the old finally path. This is a review ratchet.
+   All test bodies now register. Raw, control and candidate timeout replays pass.
+   Two new helper faults fail tests. No new defect was found by this model. *)
+(* Review6402102371: covered=1, added=1, gap=4. Cleanup order is covered.
+   Error preservation is added. Probe paths, lookup order, prose and caller
+   registration are gaps. Real tests and timeout replays check the callers. *)
+CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup, DropReportError
+VARIABLES copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed
+vars == <<copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>
 Init == /\ copying = TRUE /\ phase = "start"
-        /\ busyAtSnapshot = FALSE /\ removed = FALSE
+        /\ busyAtSnapshot = FALSE /\ removed = FALSE /\ reportFailed = FALSE /\ cleanupFailed = FALSE
 Settle == /\ copying /\ copying' = FALSE
-          /\ UNCHANGED <<phase, busyAtSnapshot, removed>>
+          /\ UNCHANGED <<phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>
 Snapshot == /\ phase = "start" /\ phase' = "snapshot"
-            /\ busyAtSnapshot' = copying /\ UNCHANGED <<copying, removed>>
-WriteReport == /\ phase = "snapshot" /\ phase' \in {"written", "writeFailed"}
-               /\ UNCHANGED <<copying, busyAtSnapshot, removed>>
-Cleanup == /\ phase \in {"written", "writeFailed"} /\ phase' = "closed"
-           /\ removed' = ((~busyAtSnapshot \/ RemoveBusyFixture) /\ (~SkipFailureCleanup \/ phase # "writeFailed"))
-           /\ UNCHANGED <<copying, busyAtSnapshot>>
+            /\ busyAtSnapshot' = copying /\ UNCHANGED <<copying, removed, reportFailed, cleanupFailed>>
+WriteReport == /\ phase = "snapshot" /\ phase' = "emitted"
+               /\ reportFailed' \in BOOLEAN
+               /\ UNCHANGED <<copying, busyAtSnapshot, removed, cleanupFailed>>
+Cleanup == /\ phase = "emitted" /\ phase' = "closed"
+           /\ cleanupFailed' \in (IF busyAtSnapshot THEN {FALSE} ELSE BOOLEAN)
+           /\ removed' = ((~busyAtSnapshot \/ RemoveBusyFixture)
+                /\ (~SkipFailureCleanup \/ ~reportFailed) /\ ~cleanupFailed')
+           /\ UNCHANGED <<copying, busyAtSnapshot, reportFailed>>
+Errors == (IF reportFailed /\ ~(DropReportError /\ cleanupFailed) THEN {"report"} ELSE {})
+          \cup (IF cleanupFailed THEN {"cleanup"} ELSE {})
+ReportFailurePreserved == phase = "closed" /\ reportFailed => "report" \in Errors
 Reported == IF (IF LiveReport THEN copying ELSE busyAtSnapshot) THEN "unsettled" ELSE "copied"
 Next == Settle \/ Snapshot \/ WriteReport \/ Cleanup
-SettledFixtureRemoved == phase = "closed" /\ ~busyAtSnapshot => removed
+SettledFixtureRemoved == phase = "closed" /\ ~busyAtSnapshot /\ ~cleanupFailed => removed
 NoRemoveWhileCopying == copying => ~removed
 PendingSnapshotStaysPending == phase # "start" /\ busyAtSnapshot => Reported = "unsettled"
 ====

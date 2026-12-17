@@ -9,7 +9,7 @@ import { promisify } from "node:util"
 
 import { execa } from "execa"
 
-import { finalizeCopyReport } from "./fixtures/copy-spike-report.js"
+import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
 import { classifyCopyObservation } from "./fixtures/copy-spike-outcome.js"
 import { WorktreeIncludeService as NativeWorktreeIncludeService } from "../worktree-include.js"
 import { CandidateWorktreeIncludeService } from "./fixtures/candidate-worktree-include.js"
@@ -56,6 +56,8 @@ interface Outcome {
 	manifest: Entry[]
 	error?: string
 	outsideChanged: boolean | null
+	primaryModulePath?: string
+	primaryModuleInsideTarget?: boolean
 	moduleResolvedInsideTarget?: boolean
 	sourceIndependent?: boolean
 	probePath?: string
@@ -69,7 +71,7 @@ interface Outcome {
 	sourceManifest?: Entry[]
 }
 const outcomes: Outcome[] = []
-const pendingCheckouts = new Set<Engine>()
+const pendingMeasurements = new PendingMeasurements<Pick<Outcome, "scenario" | "engine"> & { boundary: string }>()
 let temporary: string
 
 // File and directory hashes prove completeness. Link semantics are measured separately.
@@ -283,12 +285,16 @@ describe.sequential("worktree copy engine measurement spike", () => {
 	})
 	afterAll(async () => {
 		const output = path.join(process.cwd(), "test-results", "worktree-copy-spike")
-		const busy = [...pendingCheckouts]
-		const isBusyRow = (row: Outcome) => row.boundary === "node-modules-only-worktree" && busy.includes(row.engine)
-		const unsettled: Outcome[] = busy.map((engine) => ({
-			scenario: "pnpm",
-			engine,
-			boundary: "node-modules-only-worktree",
+		const busy = pendingMeasurements.snapshot()
+		const isBusyRow = (row: Outcome) =>
+			busy.some(
+				(key) =>
+					key.scenario === row.scenario &&
+					key.engine === row.engine &&
+					key.boundary === (row.boundary ?? "raw-engine"),
+			)
+		const unsettled: Outcome[] = busy.map((key) => ({
+			...key,
 			status: "unsettled",
 			elapsedMs: [],
 			manifest: [],
@@ -333,19 +339,19 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"",
 					"File copy and usable dependency resolution are separate results.",
 					"",
-					"| Boundary | Engine | Graph inside target | Write probe independent | Selected branch | Workflow error |",
-					"| --- | --- | --- | --- | --- | --- |",
+					"| Boundary | Engine | Primary inside target | Graph inside target | Write probe independent | Selected branch | Workflow error |",
+					"| --- | --- | --- | --- | --- | --- | --- |",
 					...outcomes
 						.filter((item) => item.scenario === "pnpm")
 						.map(
 							(item) =>
-								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
+								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.primaryModuleInsideTarget ?? "not resolved"} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
 						),
 					"",
 					"## Diagnostics",
 					"",
 					"| Scenario | Boundary | Engine | Copy error | Workflow error | Probe error |",
-					"| --- | --- | --- | --- | --- | --- |",
+					"| --- | --- | --- | --- | --- | --- | --- |",
 					...outcomes
 						.filter((item) => item.error || item.workflowError || item.probeError)
 						.map(
@@ -367,334 +373,365 @@ describe.sequential("worktree copy engine measurement spike", () => {
 
 	it.each(scenarios)(
 		"records native and Node outcomes for %s",
-		async (scenario) => {
-			const repetitions = ["small-files", "large-files", "nested-tree"].includes(scenario) ? 4 : 1
-			const samples: Record<Engine, number[]> = { native: [], node: [] }
-			const unfilteredSamples: number[] = []
-			for (let iteration = 0; iteration < repetitions; iteration++) {
-				const engines: Engine[] =
-					(iteration + scenarios.indexOf(scenario)) % 2 ? ["node", "native"] : ["native", "node"]
-				for (const engine of engines) {
-					const timings = samples[engine]
-					const root = path.join(temporary, `${scenario}-${engine}-${iteration}`)
-					await fs.mkdir(root)
-					const result: Outcome = {
-						scenario,
-						engine,
-						status: "error",
-						elapsedMs: timings,
-						manifest: [],
-						outsideChanged: false,
-					}
-					let setup: Awaited<ReturnType<typeof fixture>>
-					try {
-						setup = await fixture(root, scenario)
-					} catch (error) {
-						if (
-							error instanceof Error &&
-							"code" in error &&
-							["source-file-link", "destination-file-link"].includes(scenario) &&
-							["EPERM", "ENOTSUP"].includes(String(error.code))
-						) {
-							outcomes.push({ ...result, status: "unsupported", error: error.message })
+		async (scenario) =>
+			pendingMeasurements.run({ scenario, engine: "native", boundary: "raw-engine" }, async (update) => {
+				const repetitions = ["small-files", "large-files", "nested-tree"].includes(scenario) ? 4 : 1
+				const samples: Record<Engine, number[]> = { native: [], node: [] }
+				const unfilteredSamples: number[] = []
+				for (let iteration = 0; iteration < repetitions; iteration++) {
+					const engines: Engine[] =
+						(iteration + scenarios.indexOf(scenario)) % 2 ? ["node", "native"] : ["native", "node"]
+					for (const engine of engines) {
+						update({ scenario, engine, boundary: "raw-engine" })
+						const timings = samples[engine]
+						const root = path.join(temporary, `${scenario}-${engine}-${iteration}`)
+						await fs.mkdir(root)
+						const result: Outcome = {
+							scenario,
+							engine,
+							status: "error",
+							elapsedMs: timings,
+							manifest: [],
+							outsideChanged: false,
+						}
+						let setup: Awaited<ReturnType<typeof fixture>>
+						try {
+							setup = await fixture(root, scenario)
+						} catch (error) {
+							if (
+								error instanceof Error &&
+								"code" in error &&
+								["source-file-link", "destination-file-link"].includes(scenario) &&
+								["EPERM", "ENOTSUP"].includes(String(error.code))
+							) {
+								outcomes.push({ ...result, status: "unsupported", error: error.message })
+								continue
+							}
+							throw error
+						}
+						if (scenario === "inaccessible" && (windows || process.getuid?.() === 0)) {
+							outcomes.push({
+								...result,
+								status: "unsupported",
+								error: "POSIX permission denial is unavailable for this identity/platform",
+							})
 							continue
 						}
-						throw error
-					}
-					if (scenario === "inaccessible" && (windows || process.getuid?.() === 0)) {
-						outcomes.push({
-							...result,
-							status: "unsupported",
-							error: "POSIX permission denial is unavailable for this identity/platform",
-						})
-						continue
-					}
 
-					const beforeOutside = await outsideSnapshot(root)
-					result.sourceManifest = await manifest(setup.source)
-					const targetStat = await fs.lstat(setup.destination).catch(() => undefined)
-					const copied =
-						!windows && targetStat?.isDirectory()
-							? path.join(setup.destination, path.basename(setup.source))
-							: setup.destination
-					const measureUnfiltered = async () => {
-						const target = path.join(setup.destination, ".unfiltered-control")
-						const started = performance.now()
-						await fs.cp(setup.source, target, { recursive: true, verbatimSymlinks: true })
-						if (iteration > 0) unfilteredSamples.push(performance.now() - started)
-						await fs.rm(target, { recursive: true })
-					}
-					const nodeControl = engine === "node" && repetitions > 1
-					if (nodeControl && iteration % 2 === 1) await measureUnfiltered()
-					const start = performance.now()
-					try {
-						await copy(engine, setup.source, setup.destination)
-						result.status = "copied"
-					} catch (error) {
-						result.error = error instanceof Error ? error.message : String(error)
-						result.timedOut = error instanceof Error && "killed" in error && error.killed === true
-					}
-					if (repetitions === 1 || iteration > 0) timings.push(performance.now() - start)
-					if (nodeControl && iteration % 2 === 0) await measureUnfiltered()
-					if (nodeControl) result.unfilteredNodeMs = unfilteredSamples
-					result.outsideChanged =
-						JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(beforeOutside)
-					result.manifest = await manifest(copied)
-					result.complete = containsSourceEntries(result.sourceManifest, result.manifest)
-					if (!result.complete && !result.error)
-						result.error = "Output does not contain every source file and directory"
-					result.status = classifyCopyObservation({
-						supported: true,
-						outsideChanged: result.outsideChanged === true,
-						error: !!result.error,
-						complete: result.complete,
-					})
-					if (
-						["source-link", "source-file-link", "source-internal-link"].includes(scenario) &&
-						result.status === "copied"
-					) {
-						try {
-							const originalPath =
-								scenario === "source-internal-link"
-									? path.join(setup.source, "link-target", "data")
-									: path.join(setup.outside, "data")
-							const originalContent = await fs.readFile(originalPath, "utf8")
-							const probe = scenario === "source-file-link" ? "linked" : path.join("linked", "data")
-							result.probePath = probe
-							await fs.writeFile(path.join(copied, probe), "edit through copied link")
-							result.sourceIndependent = (await fs.readFile(originalPath, "utf8")) === originalContent
-						} catch (error) {
-							result.status = "error"
-							result.error = error instanceof Error ? error.message : String(error)
-						}
-					}
-					if (scenario === "hardlink" && result.status === "copied") {
-						result.probePath = "hardlinked"
-						await fs.writeFile(path.join(copied, "hardlinked"), "edited copy")
-						result.sourceIndependent =
-							(await fs.readFile(path.join(setup.source, "data"), "utf8")) === "copied"
-					}
-					if (scenario === "pnpm" && result.status === "copied") {
-						const require = createRequire(path.join(copied, "package.json"))
-						try {
-							const resolved = require.resolve(primaryPackage)
-							const nestedRequire = createRequire(resolved)
-							const nested = nestedRequire.resolve("spike-b")
-							const realTarget = await fs.realpath(copied)
-							const inside = (file: string) => {
-								const relative = path.relative(realTarget, file)
-								return (
-									relative !== ".." &&
-									!relative.startsWith(".." + path.sep) &&
-									!path.isAbsolute(relative)
-								)
+						const beforeOutside = await outsideSnapshot(root)
+						result.sourceManifest = await manifest(setup.source)
+						const targetStat = await fs.lstat(setup.destination).catch(() => undefined)
+						const copied =
+							!windows && targetStat?.isDirectory()
+								? path.join(setup.destination, path.basename(setup.source))
+								: setup.destination
+						const measureUnfiltered = async () => {
+							update({ scenario, engine: "node", boundary: "unfiltered-control" })
+							try {
+								const target = path.join(setup.destination, ".unfiltered-control")
+								const started = performance.now()
+								await fs.cp(setup.source, target, { recursive: true, verbatimSymlinks: true })
+								if (iteration > 0) unfilteredSamples.push(performance.now() - started)
+								await fs.rm(target, { recursive: true })
+							} finally {
+								update({ scenario, engine, boundary: "raw-engine" })
 							}
-							result.moduleResolvedInsideTarget =
-								inside(await fs.realpath(resolved)) && inside(await fs.realpath(nested))
-							expect(require(primaryPackage)).toBe("independent")
-							const binary = path.join(
-								copied,
-								"node_modules",
-								".bin",
-								windows ? "spike-bin.cmd" : "spike-bin",
-							)
-							const binaryResult = await execa(binary, [], {
-								cwd: copied,
-								env: { PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH },
-							})
-							expect(binaryResult.stdout).toBe("spike-bin")
-							result.probePath = path.join(
-								"node_modules",
-								"spike-a",
-								"node_modules",
-								"spike-b",
-								"index.js",
-							)
-							await fs.writeFile(path.join(copied, result.probePath), 'module.exports = "edited"')
-							result.sourceIndependent =
-								(await fs.readFile(
-									path.join(setup.source, "packages", "spike-b", "index.js"),
-									"utf8",
-								)) === 'module.exports = "independent"'
+						}
+						const nodeControl = engine === "node" && repetitions > 1
+						if (nodeControl && iteration % 2 === 1) await measureUnfiltered()
+						const start = performance.now()
+						try {
+							await copy(engine, setup.source, setup.destination)
+							result.status = "copied"
 						} catch (error) {
-							result.workflowError = error instanceof Error ? error.message : String(error)
+							result.error = error instanceof Error ? error.message : String(error)
+							result.timedOut = error instanceof Error && "killed" in error && error.killed === true
 						}
-					}
-					if (iteration === repetitions - 1) outcomes.push(result)
-					if (scenario === "hardlink") expect(result.sourceIndependent).toBe(true)
-					if (scenario === "pnpm") {
-						if (windows) {
-							// Junction compatibility is an observation, not a harness failure.
-							expect(
-								typeof result.moduleResolvedInsideTarget === "boolean" ||
-									!!result.workflowError ||
-									!!result.error,
-							).toBe(true)
-							expect(
-								typeof result.sourceIndependent === "boolean" ||
-									!!result.workflowError ||
-									!!result.error,
-							).toBe(true)
-						} else {
-							expect(result.workflowError).toBeUndefined()
-							expect(result.moduleResolvedInsideTarget).toBe(true)
-							expect(result.sourceIndependent).toBe(true)
+						if (repetitions === 1 || iteration > 0) timings.push(performance.now() - start)
+						if (nodeControl && iteration % 2 === 0) await measureUnfiltered()
+						if (nodeControl) result.unfilteredNodeMs = unfilteredSamples
+						result.outsideChanged =
+							JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(beforeOutside)
+						result.manifest = await manifest(copied)
+						result.complete = containsSourceEntries(result.sourceManifest, result.manifest)
+						if (!result.complete && !result.error)
+							result.error = "Output does not contain every source file and directory"
+						result.status = classifyCopyObservation({
+							supported: true,
+							outsideChanged: result.outsideChanged === true,
+							error: !!result.error,
+							complete: result.complete,
+						})
+						if (
+							["source-link", "source-file-link", "source-internal-link"].includes(scenario) &&
+							result.status === "copied"
+						) {
+							try {
+								const originalPath =
+									scenario === "source-internal-link"
+										? path.join(setup.source, "link-target", "data")
+										: path.join(setup.outside, "data")
+								const originalContent = await fs.readFile(originalPath, "utf8")
+								const probe = scenario === "source-file-link" ? "linked" : path.join("linked", "data")
+								result.probePath = probe
+								const handle = await fs.open(path.join(copied, probe), "r+")
+								try {
+									await handle.writeFile("edit through copied link")
+								} finally {
+									await handle.close()
+								}
+								result.sourceIndependent = (await fs.readFile(originalPath, "utf8")) === originalContent
+							} catch (error) {
+								result.probeError = error instanceof Error ? error.message : String(error)
+							}
 						}
-					}
+						if (scenario === "hardlink" && result.status === "copied") {
+							result.probePath = "hardlinked"
+							await fs.writeFile(path.join(copied, "hardlinked"), "edited copy")
+							result.sourceIndependent =
+								(await fs.readFile(path.join(setup.source, "data"), "utf8")) === "copied"
+						}
+						if (scenario === "pnpm" && result.status === "copied") {
+							const require = createRequire(path.join(copied, "package.json"))
+							try {
+								const resolved = require.resolve(primaryPackage)
+								result.primaryModulePath = await fs.realpath(resolved)
+								const nestedRequire = createRequire(resolved)
+								const nested = nestedRequire.resolve("spike-b")
+								const realTarget = await fs.realpath(copied)
+								const inside = (file: string) => {
+									const relative = path.relative(realTarget, file)
+									return (
+										relative !== ".." &&
+										!relative.startsWith(".." + path.sep) &&
+										!path.isAbsolute(relative)
+									)
+								}
+								result.primaryModuleInsideTarget = inside(await fs.realpath(resolved))
+								result.moduleResolvedInsideTarget =
+									inside(await fs.realpath(resolved)) && inside(await fs.realpath(nested))
+								expect(require(primaryPackage)).toBe("independent")
+								const binary = path.join(
+									copied,
+									"node_modules",
+									".bin",
+									windows ? "spike-bin.cmd" : "spike-bin",
+								)
+								const binaryResult = await execa(binary, [], {
+									cwd: copied,
+									env: { PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH },
+								})
+								expect(binaryResult.stdout).toBe("spike-bin")
+								result.probePath = path.join(
+									"node_modules",
+									"spike-a",
+									"node_modules",
+									"spike-b",
+									"index.js",
+								)
+								await fs.writeFile(path.join(copied, result.probePath), 'module.exports = "edited"')
+								result.sourceIndependent =
+									(await fs.readFile(
+										path.join(setup.source, "packages", "spike-b", "index.js"),
+										"utf8",
+									)) === 'module.exports = "independent"'
+							} catch (error) {
+								result.workflowError = error instanceof Error ? error.message : String(error)
+							}
+						}
+						if (iteration === repetitions - 1) outcomes.push(result)
+						if (scenario === "hardlink") expect(result.sourceIndependent).toBe(true)
+						if (scenario === "pnpm") {
+							if (windows) {
+								// Junction compatibility is an observation, not a harness failure.
+								expect(
+									typeof result.moduleResolvedInsideTarget === "boolean" ||
+										!!result.workflowError ||
+										!!result.error,
+								).toBe(true)
+								expect(
+									typeof result.sourceIndependent === "boolean" ||
+										!!result.workflowError ||
+										!!result.error,
+								).toBe(true)
+							} else {
+								expect(result.workflowError).toBeUndefined()
+								expect(result.moduleResolvedInsideTarget).toBe(true)
+								expect(result.sourceIndependent).toBe(true)
+							}
+						}
 
-					if (engine === "node") expect(result.outsideChanged).toBe(false)
-					if (
-						[
-							"ordinary",
-							"fresh-target",
-							"existing-directory",
-							"collision",
-							"small-files",
-							"large-files",
-							"nested-tree",
-							"pnpm",
-						].includes(scenario)
-					)
-						if (!(windows && scenario === "pnpm")) expect(result.status).toBe("copied")
+						if (engine === "node") expect(result.outsideChanged).toBe(false)
+						if (
+							[
+								"ordinary",
+								"fresh-target",
+								"existing-directory",
+								"collision",
+								"small-files",
+								"large-files",
+								"nested-tree",
+								"pnpm",
+							].includes(scenario)
+						)
+							if (!(windows && scenario === "pnpm")) expect(result.status).toBe("copied")
+					}
 				}
-			}
-		},
+			}),
 		120_000,
 	)
 
 	it.each(["root", "directory", "nested-file", "partial", "regular-merge"] as const)(
 		"checks candidate public copy boundary for %s",
 		async (kind) => {
-			const root = path.join(temporary, `candidate-${kind}`)
-			await fs.mkdir(root)
-			const { source, destination, outside } = await fixture(root, "ordinary")
-			await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
-			await fs.writeFile(path.join(source, ".gitignore"), "included")
-			if (kind === "partial") {
-				await fs.writeFile(path.join(source, "a-success"), "copied before the failed item")
-				await fs.writeFile(path.join(source, ".worktreeinclude"), "a-success\nincluded")
-				await fs.writeFile(path.join(source, ".gitignore"), "a-success\nincluded")
-			}
-			const included = path.join(source, "included")
-			await fs.mkdir(included)
-			await fs.writeFile(path.join(included, "a-success"), "copied first")
-			await fs.mkdir(path.join(included, "z-nested"))
-			await fs.writeFile(path.join(included, "z-nested", "data"), "new")
-			const target = path.join(destination, "included")
-			let effective = target
-			if (kind === "root") {
-				await fs.rm(destination, { recursive: true })
-				await fs.symlink(outside, destination, windows ? "junction" : "dir")
-			} else if (kind === "directory") {
-				await fs.symlink(outside, target, windows ? "junction" : "dir")
-			} else {
-				effective = windows ? target : path.join(target, "included")
-				await fs.mkdir(path.join(effective, "z-nested"), { recursive: true })
+			const scenario: Scenario =
+				kind === "regular-merge"
+					? "ordinary"
+					: kind === "partial"
+						? "partial-error"
+						: kind === "root"
+							? "destination-link"
+							: "nested-destination-link"
+			return pendingMeasurements.run({ scenario, engine: "node", boundary: `candidate-${kind}` }, async () => {
+				const root = path.join(temporary, `candidate-${kind}`)
+				await fs.mkdir(root)
+				const { source, destination, outside } = await fixture(root, "ordinary")
+				await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
+				await fs.writeFile(path.join(source, ".gitignore"), "included")
 				if (kind === "partial") {
-					await fs.rm(path.join(effective, "z-nested"), { recursive: true })
-					await fs.writeFile(path.join(effective, "z-nested"), "collision")
-				} else if (kind === "regular-merge") {
-					await fs.writeFile(path.join(effective, "z-nested", "data"), "old")
+					await fs.writeFile(path.join(source, "a-success"), "copied before the failed item")
+					await fs.writeFile(path.join(source, ".worktreeinclude"), "a-success\nincluded")
+					await fs.writeFile(path.join(source, ".gitignore"), "a-success\nincluded")
+				}
+				const included = path.join(source, "included")
+				await fs.mkdir(included)
+				await fs.writeFile(path.join(included, "a-success"), "copied first")
+				await fs.mkdir(path.join(included, "z-nested"))
+				await fs.writeFile(path.join(included, "z-nested", "data"), "new")
+				const target = path.join(destination, "included")
+				let effective = target
+				if (kind === "root") {
+					await fs.rm(destination, { recursive: true })
+					await fs.symlink(outside, destination, windows ? "junction" : "dir")
+				} else if (kind === "directory") {
+					await fs.symlink(outside, target, windows ? "junction" : "dir")
 				} else {
-					try {
-						await fs.symlink(path.join(outside, "data"), path.join(effective, "z-nested", "data"), "file")
-					} catch (error) {
-						if (windows && error instanceof Error && "code" in error && error.code === "EPERM") {
-							outcomes.push({
-								scenario: "destination-file-link",
-								engine: "node",
-								status: "unsupported",
-								elapsedMs: [],
-								manifest: [],
-								outsideChanged: false,
-								error: "File link privilege unavailable at the public boundary",
-							})
-							return
+					effective = windows ? target : path.join(target, "included")
+					await fs.mkdir(path.join(effective, "z-nested"), { recursive: true })
+					if (kind === "partial") {
+						await fs.rm(path.join(effective, "z-nested"), { recursive: true })
+						await fs.writeFile(path.join(effective, "z-nested"), "collision")
+					} else if (kind === "regular-merge") {
+						await fs.writeFile(path.join(effective, "z-nested", "data"), "old")
+					} else {
+						try {
+							await fs.symlink(
+								path.join(outside, "data"),
+								path.join(effective, "z-nested", "data"),
+								"file",
+							)
+						} catch (error) {
+							if (windows && error instanceof Error && "code" in error && error.code === "EPERM") {
+								outcomes.push({
+									scenario: "destination-file-link",
+									engine: "node",
+									status: "unsupported",
+									elapsedMs: [],
+									manifest: [],
+									outsideChanged: false,
+									error: "File link privilege unavailable at the public boundary",
+								})
+								return
+							}
+							throw error
 						}
-						throw error
 					}
 				}
-			}
-			const before = await outsideSnapshot(root)
-			const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
-			const outsideChanged = JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(before)
-			const output = await manifest(destination)
-			const complete = containsSourceEntries(await manifest(included), await manifest(effective))
-			outcomes.push({
-				boundary: `candidate-${kind}`,
-				scenario:
-					kind === "regular-merge"
-						? "ordinary"
-						: kind === "partial"
-							? "partial-error"
-							: kind === "root"
-								? "destination-link"
-								: "nested-destination-link",
-				engine: "node",
-				status: classifyCopyObservation({
-					supported: true,
-					outsideChanged,
-					error: !reported.includes("included"),
-					complete,
-				}),
-				complete,
-				elapsedMs: [],
-				manifest: output,
-				outsideChanged,
-				serviceReportedSuccess: reported.includes("included"),
-			})
-			expect(reported).toEqual(kind === "regular-merge" ? ["included"] : kind === "partial" ? ["a-success"] : [])
-			expect(outsideChanged).toBe(false)
-			if (kind === "regular-merge") {
-				expect(complete).toBe(true)
-				expect(await fs.readFile(path.join(effective, "z-nested", "data"), "utf8")).toBe("new")
-			}
-			if (kind === "partial")
-				expect(await fs.readFile(path.join(destination, "a-success"), "utf8")).toBe(
-					"copied before the failed item",
+				const before = await outsideSnapshot(root)
+				const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(
+					source,
+					destination,
 				)
+				const outsideChanged = JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(before)
+				const output = await manifest(destination)
+				const complete = containsSourceEntries(await manifest(included), await manifest(effective))
+				outcomes.push({
+					boundary: `candidate-${kind}`,
+					scenario,
+					engine: "node",
+					status: classifyCopyObservation({
+						supported: true,
+						outsideChanged,
+						error: !reported.includes("included"),
+						complete,
+					}),
+					complete,
+					elapsedMs: [],
+					manifest: output,
+					outsideChanged,
+					serviceReportedSuccess: reported.includes("included"),
+				})
+				expect(reported).toEqual(
+					kind === "regular-merge" ? ["included"] : kind === "partial" ? ["a-success"] : [],
+				)
+				expect(outsideChanged).toBe(false)
+				if (kind === "regular-merge") {
+					expect(complete).toBe(true)
+					expect(await fs.readFile(path.join(effective, "z-nested", "data"), "utf8")).toBe("new")
+				}
+				if (kind === "partial")
+					expect(await fs.readFile(path.join(destination, "a-success"), "utf8")).toBe(
+						"copied before the failed item",
+					)
+			})
 		},
 		30_000,
 	)
 
-	it("preserves a source link target through the candidate service", async () => {
-		const root = path.join(temporary, "candidate-source-link")
-		await fs.mkdir(root)
-		const { source, destination } = await fixture(root, "ordinary")
-		await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
-		await fs.writeFile(path.join(source, ".gitignore"), "included")
-		await fs.mkdir(path.join(source, "included"))
-		await fs.writeFile(path.join(source, "included", "data"), "contents")
-		await fs
-			.symlink("data", path.join(source, "included", "linked"), "file")
-			.catch((error: NodeJS.ErrnoException) => {
-				if (!(windows && error.code === "EPERM")) throw error
-			})
-		const hasLink = await fs
-			.lstat(path.join(source, "included", "linked"))
-			.then(() => true)
-			.catch(() => false)
-		if (!hasLink) {
-			outcomes.push({
-				scenario: "source-file-link",
-				engine: "node",
-				status: "unsupported",
-				elapsedMs: [],
-				manifest: [],
-				outsideChanged: false,
-				error: "File link privilege unavailable at the public boundary",
-			})
-			return
-		}
-		const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
-		expect(reported).toContain("included")
-		expect(await fs.readlink(path.join(destination, "included", "linked"))).toBe("data")
-	})
+	it("preserves a source link target through the candidate service", async () =>
+		pendingMeasurements.run(
+			{ scenario: "source-file-link", engine: "node", boundary: "candidate-source-link" },
+			async () => {
+				const root = path.join(temporary, "candidate-source-link")
+				await fs.mkdir(root)
+				const { source, destination } = await fixture(root, "ordinary")
+				await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
+				await fs.writeFile(path.join(source, ".gitignore"), "included")
+				await fs.mkdir(path.join(source, "included"))
+				await fs.writeFile(path.join(source, "included", "data"), "contents")
+				await fs
+					.symlink("data", path.join(source, "included", "linked"), "file")
+					.catch((error: NodeJS.ErrnoException) => {
+						if (!(windows && error.code === "EPERM")) throw error
+					})
+				const hasLink = await fs
+					.lstat(path.join(source, "included", "linked"))
+					.then(() => true)
+					.catch(() => false)
+				if (!hasLink) {
+					outcomes.push({
+						scenario: "source-file-link",
+						engine: "node",
+						status: "unsupported",
+						elapsedMs: [],
+						manifest: [],
+						outsideChanged: false,
+						error: "File link privilege unavailable at the public boundary",
+					})
+					return
+				}
+				const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(
+					source,
+					destination,
+				)
+				expect(reported).toContain("included")
+				expect(await fs.readlink(path.join(destination, "included", "linked"))).toBe("data")
+			},
+		))
 	it.each(["native", "node"] as const)(
 		"measures %s node_modules-only copying into a tracked workspace checkout",
-		async (engine) => {
-			pendingCheckouts.add(engine)
-			try {
+		async (engine) =>
+			pendingMeasurements.run({ scenario: "pnpm", engine, boundary: "node-modules-only-worktree" }, async () => {
 				const root = path.join(temporary, `pnpm-worktree-${engine}`)
 				await fs.mkdir(root)
 				const { source, destination } = await fixture(root, "pnpm")
@@ -753,7 +790,9 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
 				}
 				try {
-					const primary = load.resolve(primaryPackage)
+					const primary = await fs.realpath(load.resolve(primaryPackage))
+					result.primaryModulePath = primary
+					result.primaryModuleInsideTarget = inside(primary)
 					const nested = createRequire(primary).resolve("spike-b")
 					result.moduleResolvedInsideTarget =
 						inside(await fs.realpath(primary)) && inside(await fs.realpath(nested))
@@ -783,10 +822,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 				expect(typeof result.sourceIndependent === "boolean" || !!result.probeError).toBe(true)
 				if (engine === "node") expect(result.outsideChanged).toBe(false)
 				if (!windows) expect(result.status).toBe("copied")
-			} finally {
-				pendingCheckouts.delete(engine)
-			}
-		},
+			}),
 		60_000,
 	)
 })

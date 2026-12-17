@@ -1,4 +1,4 @@
-import { finalizeCopyReport } from "./fixtures/copy-spike-report.js"
+import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
 
 describe("copy report finalization", () => {
 	it.each([false, true])("keeps a stable snapshot when unsettled=%s", async (unsettled) => {
@@ -10,6 +10,7 @@ describe("copy report finalization", () => {
 			pending,
 			async (snapshot) => {
 				await Promise.resolve()
+				expect(cleanup).not.toHaveBeenCalled()
 				rows[0]!.nested.push("late mutation")
 				rows.push({ status: "error", nested: [] })
 				pending.length = 0
@@ -30,11 +31,88 @@ describe("copy report finalization", () => {
 				[],
 				unsettled ? ["unsettled"] : [],
 				async () => {
+					await Promise.resolve()
+					expect(cleanup).not.toHaveBeenCalled()
 					throw new Error("report failed")
 				},
 				cleanup,
 			),
 		).rejects.toThrow("report failed")
 		expect(cleanup).toHaveBeenCalledTimes(unsettled ? 0 : 1)
+	})
+})
+
+describe("copy report failures", () => {
+	it.each(
+		[false, true].flatMap((pending) =>
+			[false, true].flatMap((reportFails) =>
+				[false, true].map((cleanupFails) => ({ pending, reportFails, cleanupFails })),
+			),
+		),
+	)("preserves error identities: %j", async ({ pending, reportFails, cleanupFails }) => {
+		const reportError = new Error("report output failed")
+		const cleanupError = new Error("fixture cleanup failed")
+		const cleanup = vi.fn(async () => {
+			if (cleanupFails) throw cleanupError
+		})
+		const result = finalizeCopyReport(
+			[],
+			pending ? ["unsettled"] : [],
+			async () => {
+				await Promise.resolve()
+				expect(cleanup).not.toHaveBeenCalled()
+				if (reportFails) throw reportError
+			},
+			cleanup,
+		)
+		if (reportFails && cleanupFails && !pending) {
+			await expect(result).rejects.toBeInstanceOf(AggregateError)
+			await expect(result).rejects.toMatchObject({ errors: [reportError, cleanupError] })
+		} else if (reportFails) await expect(result).rejects.toBe(reportError)
+		else if (cleanupFails && !pending) await expect(result).rejects.toBe(cleanupError)
+		else await expect(result).resolves.toBeUndefined()
+		expect(cleanup).toHaveBeenCalledTimes(pending ? 0 : 1)
+	})
+})
+
+describe("pending measurement ownership", () => {
+	it("keeps overlapping bodies separate and snapshots their current stage", async () => {
+		const pending = new PendingMeasurements<{ engine: string; boundary: string }>()
+		let finishFirst!: () => void
+		let finishSecond!: () => void
+		const firstGate = new Promise<void>((resolve) => {
+			finishFirst = resolve
+		})
+		const secondGate = new Promise<void>((resolve) => {
+			finishSecond = resolve
+		})
+		const initial = { engine: "native", boundary: "raw-engine" }
+		const first = pending.run(initial, async (update) => {
+			update({ engine: "node", boundary: "unfiltered-control" })
+			await firstGate
+		})
+		const second = pending.run(initial, async () => {
+			await secondGate
+		})
+		const snapshot = pending.snapshot()
+		expect(snapshot).toEqual([{ engine: "node", boundary: "unfiltered-control" }, initial])
+		snapshot[0]!.engine = "changed"
+		expect(pending.snapshot()[0]!.engine).toBe("node")
+		finishFirst()
+		await first
+		expect(pending.snapshot()).toEqual([initial])
+		finishSecond()
+		await second
+		expect(pending.snapshot()).toEqual([])
+	})
+
+	it("releases failed bodies", async () => {
+		const pending = new PendingMeasurements<string>()
+		await expect(
+			pending.run("case", async () => {
+				throw new Error("failed")
+			}),
+		).rejects.toThrow("failed")
+		expect(pending.snapshot()).toEqual([])
 	})
 })
