@@ -1,3 +1,4 @@
+import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest core/webview/__tests__/ClineProvider.apiHandlerRebuild.spec.ts
 
@@ -291,6 +292,68 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 
 		await provider.resolveWebviewView(mockWebviewView)
+	})
+
+	test.each(["invalid", "unreadable"].flatMap((kind) => ["save", "rename"].map((entry) => ({ kind, entry }))))(
+		"preserves real saved profiles for $entry after $kind load",
+		async ({ kind, entry }) => {
+			const manager = new ProviderSettingsManager(mockContext)
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			await manager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "saved-key",
+			})
+			const raw = await mockContext.secrets.get("roo_cline_config_api_config")
+			await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+			const get = vi.mocked(mockContext.secrets.get).getMockImplementation()
+			if (!get) throw new Error("Missing storage fixture")
+			if (kind === "unreadable")
+				vi.mocked(mockContext.secrets.get).mockImplementation(async (key) => {
+					if (key === "zoo_active_provider") throw new Error("locked")
+					return get(key)
+				})
+			await provider.contextProxy.initialize()
+			vi.mocked(mockContext.secrets.get).mockImplementation(get)
+			const save = vi.spyOn(manager, "saveConfig")
+			const remove = vi.spyOn(manager, "deleteConfig")
+			vi.mocked(mockContext.secrets.store).mockClear()
+			const { webviewMessageHandler } = await import("../webviewMessageHandler")
+			await webviewMessageHandler(provider, {
+				type: entry === "save" ? "saveApiConfiguration" : "renameApiConfiguration",
+				text: "default",
+				values: { oldName: "default", newName: "work" },
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			})
+			expect(save).not.toHaveBeenCalled()
+			expect(remove).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+			expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+			expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+		},
+	)
+
+	test.each(["save", "rename"] as const)("accepts a loaded profile %s through the real store", async (entry) => {
+		const manager = new ProviderSettingsManager(mockContext)
+		Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+		await manager.saveConfig("default", {
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "saved-key",
+		})
+		await provider.contextProxy.setProviderSettings(
+			{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "saved-key" },
+			"default",
+		)
+		const { webviewMessageHandler } = await import("../webviewMessageHandler")
+		await webviewMessageHandler(provider, {
+			type: entry === "save" ? "saveApiConfiguration" : "renameApiConfiguration",
+			text: "default",
+			values: { oldName: "default", newName: "work" },
+			apiConfiguration: { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "changed-key" },
+		})
+		expect((await manager.getProfile({ name: entry === "save" ? "default" : "work" })).openRouterApiKey).toBe(
+			"changed-key",
+		)
+		if (entry === "rename") expect(await manager.hasConfig("default")).toBe(false)
 	})
 
 	test.each(["invalid", "unreadable"].flatMap((kind) => [false, true].map((newName) => ({ kind, newName }))))(

@@ -2799,9 +2799,13 @@ export const webviewMessageHandler = async (
 		case "saveApiConfiguration":
 			if (message.text && message.apiConfiguration) {
 				try {
-					await provider.providerSettingsManager.saveConfig(message.text, message.apiConfiguration)
-					const listApiConfig = await provider.providerSettingsManager.listConfig()
-					await updateGlobalState("listApiConfigMeta", listApiConfig)
+					const name = message.text
+					const configuration = message.apiConfiguration
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						await provider.providerSettingsManager.saveConfig(name, configuration)
+						const listApiConfig = await provider.providerSettingsManager.listConfig()
+						await updateGlobalState("listApiConfigMeta", listApiConfig)
+					})
 				} catch (error) {
 					provider.log(
 						`Error save api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2838,14 +2842,17 @@ export const webviewMessageHandler = async (
 						break
 					}
 
-					// Load the old configuration to get its ID.
-					const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
+					const configuration = message.apiConfiguration
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						// Load the old configuration to get its ID.
+						const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
 
-					// Create a new configuration with the new name and old ID.
-					await provider.providerSettingsManager.saveConfig(newName, { ...message.apiConfiguration, id })
+						// Create a new configuration with the new name and old ID.
+						await provider.providerSettingsManager.saveConfig(newName, { ...configuration, id })
 
-					// Delete the old configuration.
-					await provider.providerSettingsManager.deleteConfig(oldName)
+						// Delete the old configuration.
+						await provider.providerSettingsManager.deleteConfig(oldName)
+					})
 
 					// Re-activate to update the global settings related to the
 					// currently activated provider profile.
