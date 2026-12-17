@@ -23,6 +23,12 @@
    Ratchet round 1, PR #2990 local adversarial review: 0 covered, 0 added, 1 gap.
    The reviewer found a redundant success invariant implied by StoredPairMatches.
    Removed it. Spec redundancy is a quality gap, not a modeled runtime failure.
+   CI review, PR #2990: 0 covered, 0 added, 1 gap. A subtask fixture overwrote
+   its saved source profile with a secret-free getConfiguration result.
+   The model excludes saved profile records and raw setConfiguration writes.
+   The fixture now targets a temporary profile and reactivates the intact source.
+   Replay: the full subtask suite failed three resume cases before this fixture
+   fix. All 12 pass afterward; the cases also pass in isolation.
 *)
 EXTENDS Naturals
 CONSTANTS ClearReplacedKey, WaitForEndpoint

@@ -748,10 +748,14 @@ suite("Roo Code Subtasks", function () {
 			openRouterModelId: "openai/gpt-4.1-mini",
 		}
 		const priorConfiguration = api.getConfiguration()
-		const priorActiveProfile = api.getActiveProfile()
+		const priorActiveProfile = api.getActiveProfile() ?? api.getProfiles()[0]
+		assert.ok(priorActiveProfile, "The harness must have a saved profile to restore")
 		const parentProfileId = await api.upsertProfile("subtask-parent-profile", parentProfile, true)
 		const childProfileId = await api.upsertProfile("subtask-child-profile", childProfile, false)
+		// setConfiguration replaces a saved profile. Keep the original profile intact.
 		await api.setConfiguration({
+			...parentProfile,
+			currentApiConfigName: "subtask-parent-profile",
 			modeApiConfigs: {
 				code: parentProfileId!,
 				ask: childProfileId!,
@@ -823,10 +827,10 @@ suite("Roo Code Subtasks", function () {
 			)
 		} finally {
 			api.off(RooCodeEventName.Message, messageHandler)
-			await api.setConfiguration(priorConfiguration)
-			if (priorActiveProfile) {
-				await api.setActiveProfile(priorActiveProfile)
-			}
+			// getConfiguration omits secrets. Restore globals through the temporary profile,
+			// then activate the original saved profile with its credentials intact.
+			await api.setConfiguration({ ...priorConfiguration, currentApiConfigName: "subtask-parent-profile" })
+			await api.setActiveProfile(priorActiveProfile)
 			await api.deleteProfile("subtask-child-profile").catch(() => {})
 			await api.deleteProfile("subtask-parent-profile").catch(() => {})
 			while (api.getCurrentTaskStack().length > 0) {
