@@ -15,6 +15,10 @@
 (* Codex follow-up at 708fcc4: completeness gap covered by IncompleteIsNotPass.
    Collision placement is a model gap: the filesystem remains an oracle.
    Expect the existing model to stay unchanged; real fixtures test both gaps. *)
+(* Claude follow-up at 696149c: two model gaps cover Windows path identity
+   and compatibility assertions. The OS and test runner remain oracles.
+   Canonical paths and recorded Boolean outcomes address the real harness.
+   Expect no model change; Windows behavior still needs runner evidence. *)
 CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported, IgnoreIncomplete
 VARIABLE observation
 Init == observation \in Outcomes
