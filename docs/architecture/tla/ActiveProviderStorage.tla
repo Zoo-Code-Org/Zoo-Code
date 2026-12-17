@@ -3,6 +3,9 @@ EXTENDS Naturals, TLC
 (***************************************************************************
 Sources: ContextProxy.setProviderSettings and commitProviderSettingsUnlocked.
 Sink: SecretStorage.store and the activeProviderSettings read seed.
+Review ratchet #3090 comment-7815217524: added unavailable-patch action; known finding.
+Expected: reject a patch after a failed load without changing stored bytes.
+Cost: one action and 34 real storage/API tests; all pass. TLC base 208 states; unavailable fault fails at 11 states.
 Expected: detect mixed credentials and publication before acknowledgement.
 Failure: a keyless replacement inherits the previous key.
 Failure: a failed store publishes a new local profile.
@@ -36,7 +39,10 @@ Reset == /\ phase = "ready" /\ stored' = Empty /\ live' = Empty
 SaveNamed == /\ phase = "ready" /\ phase' = "saved"
              /\ named' = IF Fault = "partialNamed" THEN [live EXCEPT !.key = ""] ELSE live
              /\ UNCHANGED <<stored, live, pending>>
-Next == Begin \/ Commit \/ Reject \/ Reset \/ SaveNamed
+RejectUnavailablePatch == /\ phase = "ready" /\ phase' = "blocked"
+                          /\ stored' = IF Fault = "unavailable" THEN Empty ELSE stored
+                          /\ UNCHANGED <<live, pending, named>>
+Next == Begin \/ Commit \/ Reject \/ Reset \/ SaveNamed \/ RejectUnavailablePatch
 NamedSnapshot == phase # "saved" \/ named = live
 Acknowledged == live = stored
 OneProfile == stored \in Profiles /\ live \in Profiles

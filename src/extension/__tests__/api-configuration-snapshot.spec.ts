@@ -191,3 +191,27 @@ it.each([false, true])("changes a cleared target only when the active state is l
 		expect(await context.secrets.get("zoo_active_provider")).toBe("invalid")
 	}
 })
+
+it.each(["invalid", "unreadable"] as const)("does not save a partial profile after an %s load", async (kind) => {
+	const { api, manager, proxy, context } = await setup(
+		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" },
+		"work",
+	)
+	const get = vi.mocked(context.secrets.get).getMockImplementation()
+	if (!get) throw new Error("Missing secret storage fixture")
+	const raw = "raw-recovery-data"
+	await context.secrets.store("zoo_active_provider", raw)
+	if (kind === "unreadable")
+		vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+			if (key === "zoo_active_provider") throw new Error("locked")
+			return get(key)
+		})
+	await proxy.initialize()
+	const save = vi.spyOn(manager, "saveConfig")
+	vi.mocked(context.secrets.store).mockClear()
+	await expect(api.setConfiguration({ apiModelId: "changed" })).rejects.toThrow("could not be loaded")
+	expect(save).not.toHaveBeenCalled()
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	vi.mocked(context.secrets.get).mockImplementation(get)
+	expect(await context.secrets.get("zoo_active_provider")).toBe(raw)
+})

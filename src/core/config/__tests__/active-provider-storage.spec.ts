@@ -12,6 +12,9 @@ async function setup() {
 	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
 		secrets.set(key, value)
 	})
+	vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+		secrets.delete(key)
+	})
 	const proxy = new ContextProxy(context)
 	await proxy.initialize()
 	return { proxy, context, secrets }
@@ -92,4 +95,47 @@ describe("active provider snapshot contract", () => {
 			expect((await loadActiveProviderSettings(context.secrets)).status).toBe("invalid")
 		},
 	)
+})
+
+it.each(["invalid", "unreadable"] as const)("blocks partial writes after an %s load", async (kind) => {
+	const { context, secrets } = await setup()
+	const raw = "raw-recovery-data"
+	secrets.set(ACTIVE_PROVIDER_SECRET_KEY, raw)
+	if (kind === "unreadable") {
+		vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+			if (key === ACTIVE_PROVIDER_SECRET_KEY) throw new Error("locked")
+			return secrets.get(key)
+		})
+	}
+	const fresh = new ContextProxy(context)
+	await fresh.initialize()
+	expect(fresh.isProviderSettingsAvailable).toBe(false)
+	vi.mocked(context.secrets.store).mockClear()
+	await expect(fresh.setValues({ modelTemperature: 0 })).rejects.toThrow("could not be loaded")
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(raw)
+})
+
+it("clears the active snapshot on reset and on a fresh read", async () => {
+	const { proxy, context, secrets } = await setup()
+	await proxy.setProviderSettings(profiles[0], "work")
+	await proxy.resetAllState()
+	expect(context.secrets.delete).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY)
+	expect(secrets.has(ACTIVE_PROVIDER_SECRET_KEY)).toBe(false)
+	const fresh = new ContextProxy(context)
+	await fresh.initialize()
+	expect(fresh.getProviderSettings().apiProvider).toBeUndefined()
+	expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
+})
+
+it("refreshes global secrets without importing a provider key alone", async () => {
+	const { proxy, context, secrets } = await setup()
+	await proxy.setProviderSettings(profiles[0], "work")
+	secrets.set("openAiApiKey", "other-window-key")
+	secrets.set("openRouterImageApiKey", "fresh-image-key")
+	vi.mocked(context.secrets.get).mockClear()
+	await proxy.refreshSecrets()
+	expect(context.secrets.get).not.toHaveBeenCalledWith("openAiApiKey")
+	expect(proxy.getProviderSettings()).toMatchObject(profiles[0])
+	expect(proxy.getSecret("openRouterImageApiKey")).toBe("fresh-image-key")
 })

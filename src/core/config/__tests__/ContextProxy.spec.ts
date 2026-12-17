@@ -1,7 +1,3 @@
-vi.mock("../activeProviderSettings", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../activeProviderSettings")>()
-	return { ...actual, getActiveProviderSecretKey: () => actual.ACTIVE_PROVIDER_SECRET_KEY }
-})
 // npx vitest core/config/__tests__/ContextProxy.spec.ts
 
 import * as vscode from "vscode"

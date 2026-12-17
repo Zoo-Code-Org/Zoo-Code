@@ -88,6 +88,16 @@ const globalSettingsExportSchema = globalSettingsSchema.omit({
 	workspaceCommandListsEnabled: true,
 })
 
+/** An ordinary save must preserve provider data that this window could not load. */
+export class ProviderSettingsUnavailableError extends Error {
+	constructor() {
+		super(
+			"Provider settings could not be loaded. Reload this window or select a complete provider profile before saving settings.",
+		)
+		this.name = "ProviderSettingsUnavailableError"
+	}
+}
+
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
@@ -733,6 +743,7 @@ export class ContextProxy {
 	}
 
 	private async commitProviderSettingsUnlocked(patch: ActiveProviderSettings, replace: boolean) {
+		if (!replace && !this.canPatchProviderSettings) throw new ProviderSettingsUnavailableError()
 		const candidate: ActiveProviderSettings = replace
 			? {
 					...(this.activeProviderSettings.currentApiConfigName === undefined
