@@ -8,17 +8,16 @@
 (* Ratchet: one covered, three added; gaps are invalid-template I/O,
    special object keys, and nested formats. Tests cover the first two gaps. *)
 (* Cost: about 30 minutes of model work. Eight TLC configs are run by hand.
-   Expected result: 256 states pass; seven fault configs fail. *)
-(* No new production defect found. Test additions cover the review gaps. *)
+   Observed: 256 states pass; seven fault configs fail.
+   MC extraction adds about two minutes; the same input cases are retained. *)
+(* No new production defect found. Follow-up: 28 installer tests pass.
+   Nested-format compatibility remains a gap pending catalog retirement. *)
 EXTENDS Integers
-CONSTANTS ParseFirst, SinglePass, LiteralReplacement, PreserveKeys, SelectFirst, LiteralKeys, OverrideWins
+CONSTANTS ParseFirst, SinglePass, LiteralReplacement, PreserveKeys, SelectFirst, LiteralKeys, OverrideWins, Inputs, MethodIndices
 VARIABLE input
-Indexes == {-1, 0, 1, 99}
-Init == input \in [payload : {"plain", "syntax", "replacement", "placeholder"},
-                  selected : Indexes, override : Indexes,
-                  key : {"plain", "regexMeta"}, templateKey : BOOLEAN]
+Init == input \in Inputs
 Next == UNCHANGED input
-Valid(i) == i \in {0, 1}
+Valid(i) == i \in MethodIndices
 InitialMethod == IF Valid(input.selected) THEN input.selected ELSE 0
 ChosenMethod == IF Valid(input.override) /\ (OverrideWins \/ ~Valid(input.selected))
                 THEN input.override ELSE InitialMethod
@@ -42,7 +41,7 @@ ParameterKeyMatchedLiterally == Output.matchedKey = input.key
 KeysUnchanged == Output.key = "templateKey"
 SelectedMethodProcessed == Output.substitutedMethod = Output.method
 MethodPrecedence == Output.method =
-    IF input.override \in {0, 1} THEN input.override
-    ELSE IF input.selected \in {0, 1} THEN input.selected ELSE 0
+    IF input.override \in MethodIndices THEN input.override
+    ELSE IF input.selected \in MethodIndices THEN input.selected ELSE 0
 Spec == Init /\ [][Next]_input
 ====
