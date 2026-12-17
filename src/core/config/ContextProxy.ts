@@ -139,6 +139,9 @@ export class ContextProxy {
 	}
 
 	private async initializeState() {
+		this.canPatchProviderSettings = false
+		this.activeProviderSettings = {}
+		this.activeProviderNamespace = undefined
 		for (const key of GLOBAL_STATE_KEYS) {
 			try {
 				// Revert to original assignment
@@ -182,7 +185,12 @@ export class ContextProxy {
 
 		await Promise.all(promises)
 
-		this.activeProviderNamespace = (await readProviderRevision(this.originalContext))?.namespace
+		let revisionReadable = true
+		try {
+			this.activeProviderNamespace = (await readProviderRevision(this.originalContext))?.namespace
+		} catch {
+			revisionReadable = false
+		}
 
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
 		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
@@ -207,9 +215,8 @@ export class ContextProxy {
 			this.stateCache.currentApiConfigName,
 			getActiveProviderSecretKey(this.activeProviderNamespace),
 		)
-		const active = loadedActive
+		const active = revisionReadable ? loadedActive : ({ status: "unreadable" } as const)
 
-		this.canPatchProviderSettings = active.status === "loaded" || active.status === "missing"
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
 		this.canPatchProviderSettings =
 			active.status === "loaded" ||
@@ -916,7 +923,10 @@ export class ContextProxy {
 	 */
 	public resetAllState() {
 		return this.providerSettingsLock.runExclusive(async () => {
-			const activeKey = getActiveProviderSecretKey(this.activeProviderNamespace)
+			const namespace = this.activeProviderNamespace
+			this.canPatchProviderSettings = false
+			this.activeProviderNamespace = undefined
+			const activeKey = getActiveProviderSecretKey(namespace)
 			if (activeKey !== null) await this.originalContext.secrets.delete(activeKey)
 			await this.originalContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 			// Clear in-memory caches
@@ -932,6 +942,8 @@ export class ContextProxy {
 				...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			])
 
+			// Reset repairs damaged metadata before reloading the cleared domain.
+			await reserveProviderRevision(this.originalContext, randomUUID(), namespace ?? randomUUID())
 			await this.initializeState()
 		})
 	}

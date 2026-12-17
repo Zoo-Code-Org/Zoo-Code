@@ -1,5 +1,9 @@
 ---- MODULE ProviderStorageDomain ----
-(* PR #2990 ratchet. Source: a client can share SecretStorage across hosts.
+(* Review ratchet #3094 comment-7815223501: added namespaced reset invariant.
+   Expected: skipping the domain secret deletion keeps credentials after reset.
+   Damaged metadata is an I/O oracle; real-file tests check initialization and reset.
+   Cost: one action and one domain set; this models the known review finding.
+   PR #2990 ratchet. Source: a client can share SecretStorage across hosts.
    Sink: each host reloads the active record protected by its own file lock.
    Failure: one host overwrites a global secret while another keeps its old
    file revision, so the other host cannot reload its acknowledged profile.
@@ -16,25 +20,31 @@
    They replay the API/storage boundary, not a real WSL or SSH runtime.
    Cost: about 20 minutes for source checks, model, and real-file tests.
 *)
-CONSTANT ScopedKey
+CONSTANTS ScopedKey, ResetDeletes
 Domains == {"local-client-a","remote-client-a","remote-client-b"}
 Keys == Domains \cup {"global"}
 Key(d) == IF ScopedKey THEN d ELSE "global"
-VARIABLES files, secrets, written, reloaded, reloadSafe
-vars == <<files,secrets,written,reloaded,reloadSafe>>
+VARIABLES files, secrets, written, reloaded, reloadSafe, resetDomains
+vars == <<files,secrets,written,reloaded,reloadSafe,resetDomains>>
 Init == /\ files = [d \in Domains |-> "initial"]
         /\ secrets = [k \in Keys |-> "initial"]
-        /\ written = {} /\ reloaded = {} /\ reloadSafe = TRUE
+        /\ written = {} /\ reloaded = {} /\ reloadSafe = TRUE /\ resetDomains = {}
 Write(d) == /\ d \notin written
             /\ files' = [files EXCEPT ![d] = d]
             /\ secrets' = [secrets EXCEPT ![Key(d)] = d]
             /\ written' = written \cup {d}
-            /\ UNCHANGED <<reloaded,reloadSafe>>
+            /\ UNCHANGED <<reloaded,reloadSafe,resetDomains>>
 Reload(d) == /\ written = Domains /\ d \notin reloaded
              /\ reloaded' = reloaded \cup {d}
              /\ reloadSafe' = (reloadSafe /\ secrets[Key(d)] = files[d])
-             /\ UNCHANGED <<files,secrets,written>>
-Next == \E d \in Domains : Write(d) \/ Reload(d)
+             /\ UNCHANGED <<files,secrets,written,resetDomains>>
+Reset(d) == /\ written = Domains /\ d \notin resetDomains
+            /\ resetDomains' = resetDomains \cup {d}
+            /\ files' = [files EXCEPT ![d] = "initial"]
+            /\ secrets' = IF ResetDeletes THEN [secrets EXCEPT ![Key(d)] = "initial"] ELSE secrets
+            /\ UNCHANGED <<written,reloaded,reloadSafe>>
+ResetRemovesCredentials == \A d \in resetDomains : secrets[Key(d)] = "initial"
+Next == \E d \in Domains : Write(d) \/ Reload(d) \/ Reset(d)
 OwnAcknowledgedRecordReloads == reloadSafe
 Spec == Init /\ [][Next]_vars
 ====

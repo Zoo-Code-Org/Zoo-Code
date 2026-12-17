@@ -4,6 +4,8 @@ import * as path from "node:path"
 import { providerIdentifiers } from "@roo-code/types"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
+import { getProviderRevisionPath } from "../providerSettingsLock"
+import { getActiveProviderSecretKey } from "../activeProviderSettings"
 
 vi.unmock("../activeProviderSettings")
 vi.unmock("../providerSettingsLock")
@@ -77,6 +79,69 @@ it("keeps clients on one host root independent when their SecretStorage differs"
 		expect(freshB.getSecret("openAiApiKey")).toBe("client-b-key")
 	} finally {
 		identity.mockRestore()
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
+
+it.each(["saved", "missing", "damaged"] as const)("resets the real storage domain with %s metadata", async (kind) => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-reset-"))
+	const secrets = new Map<string, string>([["unrelated-secret", "keep"]])
+	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+	vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+		secrets.set(key, value)
+	})
+	vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+		secrets.delete(key)
+	})
+	try {
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		let key: string | null = null
+		if (kind !== "missing") {
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			const metadata: unknown = JSON.parse(await fs.readFile(getProviderRevisionPath(context), "utf8"))
+			if (
+				typeof metadata !== "object" ||
+				metadata === null ||
+				!("namespace" in metadata) ||
+				typeof metadata.namespace !== "string"
+			)
+				throw new Error("Missing namespace fixture")
+			key = getActiveProviderSecretKey(metadata.namespace)
+			if (kind === "damaged") await fs.writeFile(getProviderRevisionPath(context), "damaged-json")
+		}
+		await proxy.resetAllState()
+		if (key !== null) {
+			expect(context.secrets.delete).toHaveBeenCalledWith(key)
+			expect(secrets.has(key)).toBe(false)
+		} else expect(getActiveProviderSecretKey(undefined)).toBeNull()
+		expect(context.secrets.delete).not.toHaveBeenCalledWith("unrelated-secret")
+		expect(secrets.get("unrelated-secret")).toBe("keep")
+		const fresh = new ContextProxy(context)
+		await fresh.initialize()
+		expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
+		expect(fresh.getProviderSettings().apiProvider).toBeUndefined()
+		if (fresh.isProviderSettingsAvailable) await fresh.setValue("modelTemperature", 0)
+		else await expect(fresh.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
+
+it("keeps activation available but rejects partial saves with damaged revision metadata", async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-damaged-"))
+	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+	try {
+		await fs.writeFile(getProviderRevisionPath(context), "damaged-json")
+		const proxy = new ContextProxy(context)
+		await expect(proxy.initialize()).resolves.toBeUndefined()
+		expect(proxy.isProviderSettingsAvailable).toBe(false)
+		vi.mocked(context.secrets.store).mockClear()
+		await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		expect(context.secrets.store).not.toHaveBeenCalled()
+	} finally {
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })
