@@ -9,11 +9,25 @@ describe.skipIf(process.platform !== "linux")("Festival speech input", () => {
 		vi.restoreAllMocks()
 	})
 
-	it.each([
-		["Café\nNext line", "Café\nNext line"],
-		['File "notes" and C:\\new\\', String.raw`File \"notes\" and C:\\new\\`],
-		['A backslash before a quote: \\"', String.raw`A backslash before a quote: \\\"`],
-	])("keeps %j inside the Festival string literal", async (text, expectedLiteral) => {
+	it.each(
+		[
+			["Café\nNext line", "Café\nNext line"],
+			['File "notes" and C:\\new\\', String.raw`File \"notes\" and C:\\new\\`],
+			['A backslash before a quote: \\"', String.raw`A backslash before a quote: \\\"`],
+			["Control \u0000 text", "Control \u0000 text"],
+			["a".repeat(6000) + ' (literal "text")', "a".repeat(6000) + String.raw` (literal \"text\")`],
+		].map(([text, expectedLiteral], index) => ({
+			name: [
+				"Unicode and newline",
+				"quotes and backslashes",
+				"backslash before quote",
+				"NUL bytes",
+				"long text with quotes",
+			][index],
+			text,
+			expectedLiteral,
+		})),
+	)("keeps $name inside the Festival string literal", async ({ text, expectedLiteral }) => {
 		let input = ""
 		const stdin = new Duplex({
 			read: () => undefined,
@@ -32,5 +46,29 @@ describe.skipIf(process.platform !== "linux")("Festival speech input", () => {
 
 		expect(spawn).toHaveBeenCalledWith("festival", ["--pipe"], {})
 		expect(input.slice(input.indexOf("(SayText "))).toBe(`(SayText "${expectedLiteral}")`)
+	})
+})
+
+describe("Other speech platforms", () => {
+	afterEach(() => {
+		setTtsEnabled(false)
+		vi.restoreAllMocks()
+	})
+
+	it.each(["darwin", "win32"])("keeps original text on %s", async (platform) => {
+		const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!
+		const say: {
+			speak(text: string, voice?: string, speed?: number, callback?: (error?: string) => void): void
+		} = require("say")
+		const speak = vi.spyOn(say, "speak").mockImplementation((_text, _voice, _speed, callback) => callback?.())
+		const text = 'File "notes" and C:\\new\\'
+		try {
+			Object.defineProperty(process, "platform", { value: platform })
+			setTtsEnabled(true)
+			await playTts(text)
+			expect(speak).toHaveBeenCalledWith(text, undefined, 1, expect.any(Function))
+		} finally {
+			Object.defineProperty(process, "platform", descriptor)
+		}
 	})
 })
