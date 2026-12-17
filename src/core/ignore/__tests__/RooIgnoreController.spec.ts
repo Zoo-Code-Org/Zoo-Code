@@ -361,7 +361,9 @@ describe("RooIgnoreController", () => {
 			}
 		})
 
-		it("recovers after an exhausted retry window when access is attempted again", async () => {
+		it.each([false, true])("recovers after an exhausted retry window (index retry: %s)", async (indexRetry) => {
+			controller.dispose()
+			controller = new RooIgnoreController(path.resolve(TEST_CWD, indexRetry ? "index-retry" : "tool-retry"))
 			vi.useFakeTimers()
 			mockReadFile.mockRejectedValue(new Error("Test file read error"))
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -374,8 +376,10 @@ describe("RooIgnoreController", () => {
 				expect(controller.validateAccess("public.txt")).toBe(false)
 				mockReadFile.mockResolvedValue("private/")
 				await vi.advanceTimersByTimeAsync(1500)
-				expect(controller.validateAccess("public.txt")).toBe(false)
+				if (indexRetry) expect(controller.hasUnloadedRulesForDirectory("public.txt")).toBe(true)
+				else expect(controller.validateAccess("public.txt")).toBe(false)
 				await vi.advanceTimersByTimeAsync(0)
+				expect(controller.hasUnloadedRulesForDirectory("public.txt")).toBe(false)
 				expect(controller.validateAccess("public.txt")).toBe(true)
 				expect(controller.validateAccess("private/file.txt")).toBe(false)
 			} finally {

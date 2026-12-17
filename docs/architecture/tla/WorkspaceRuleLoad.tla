@@ -4,9 +4,9 @@
 \* TLC checked ten states. The stale config violated the readiness invariant.
 \* PR #2753 r4968578732: added 1 for replacement requests. Tests replay both completion orders.
 \* Covered 0. Gap 1 for prompt text, which is checked at the prompt boundary in tests.
+\* PR #2753 review 6400944930: moved fault overrides into the MC module.
 ---- MODULE WorkspaceRuleLoad ----
 EXTENDS Integers
-CONSTANT IgnoreReplacement
 VARIABLES newest, completed, rules, ready
 vars == <<newest, completed, rules, ready>>
 
@@ -23,9 +23,11 @@ Finish(request) ==
     /\ rules' = IF request = newest THEN request ELSE rules
     /\ UNCHANGED <<newest, ready>>
 
+LatestReadFinished == newest \in completed
+
 Ready ==
     /\ ~ready
-    /\ (newest \in completed \/ (IgnoreReplacement /\ 1 \in completed))
+    /\ LatestReadFinished
     /\ ready' = TRUE
     /\ UNCHANGED <<newest, completed, rules>>
 

@@ -13,7 +13,7 @@ import { makeExtensionContext, makeTextDocument, makeTextEditor, makeUri } from 
 
 vi.mock("../../ignore/RooIgnoreController")
 vi.mock("vscode", () => ({
-	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn(), asRelativePath: vi.fn() },
+	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn() },
 	window: { activeTextEditor: undefined },
 	Uri: { file: vi.fn() },
 }))
@@ -70,9 +70,6 @@ describe("CodebaseSearchTool workspace selection", () => {
 			value: makeTextEditor({ document: makeTextDocument({ uri: makeUri("/first/editor.ts") }) }),
 		})
 		vi.mocked(vscode.workspace.getWorkspaceFolder).mockReturnValue(first)
-		vi.mocked(vscode.workspace.asRelativePath).mockImplementation((value) =>
-			typeof value === "string" ? value : value.fsPath,
-		)
 		vi.mocked(vscode.Uri.file).mockImplementation((value) => makeUri(value))
 		vi.mocked(getWorkspacePath).mockReturnValue(first.uri.fsPath)
 		// Only the provider context and task members consumed by this tool are needed.
@@ -113,7 +110,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 		expect(editorManager.searchIndex).not.toHaveBeenCalled()
 		expect(getWorkspacePath).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining("File path: /second/src/result.ts"),
+			expect.stringContaining("File path: src/result.ts"),
 		)
 		expect(task.say).toHaveBeenCalledExactlyOnceWith(
 			"codebase_search_result",
@@ -121,9 +118,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 				tool: "codebaseSearch",
 				content: {
 					query: "find match",
-					results: [
-						{ filePath: "/second/src/result.ts", score: 0.9, startLine: 2, endLine: 4, codeChunk: "match" },
-					],
+					results: [{ filePath: "src/result.ts", score: 0.9, startLine: 2, endLine: 4, codeChunk: "match" }],
 				},
 			}),
 		)
@@ -143,7 +138,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 		expect(editorManager.searchIndex).not.toHaveBeenCalled()
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining("File path: /second/src/result.ts"),
+			expect.stringContaining("File path: src/result.ts"),
 		)
 	})
 

@@ -272,6 +272,14 @@ describe("getRulesSection", () => {
 		expect(result).not.toContain("All file paths must be relative to this directory")
 	})
 
+	it("identifies the open workspace even when the task base is outside it", () => {
+		const result = getRulesSection(cwd, settings, policyFor(["read"]), ["/other/project"])
+		expect(result).toContain("Workspace roots: /other/project")
+		expect(result).toContain("absolute path within another listed root")
+		const sameRoot = getRulesSection(cwd, settings, policyFor(["read"]), [cwd + "/"])
+		expect(sameRoot).toContain("All file paths must be relative to this directory")
+	})
+
 	it("includes standard rules", () => {
 		const result = getRulesSection(cwd, settings, policyFor(["read", "edit", "command"]))
 

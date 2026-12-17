@@ -1,5 +1,4 @@
 import path from "node:path"
-import * as vscode from "vscode"
 
 import { Task } from "../task/Task"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
@@ -103,13 +102,14 @@ export class CodebaseSearchTool extends BaseTool<"codebase_search"> {
 			searchResults.forEach((result) => {
 				if (!result.payload) return
 				if (typeof result.payload.filePath !== "string" || !result.payload.filePath) return
-				if (!task.rooIgnoreController?.validateAccess(path.resolve(workspacePath, result.payload.filePath)))
+				const absolute = path.resolve(workspacePath, result.payload.filePath)
+				const relative = path.relative(workspacePath, absolute)
+				if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
 					return
-
-				const relativePath = vscode.workspace.asRelativePath(result.payload.filePath, false)
+				if (!task.rooIgnoreController?.validateAccess(absolute)) return
 
 				jsonResult.results.push({
-					filePath: relativePath,
+					filePath: relative.split(path.sep).join("/"),
 					score: result.score,
 					startLine: result.payload.startLine,
 					endLine: result.payload.endLine,

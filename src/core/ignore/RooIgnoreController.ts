@@ -138,10 +138,14 @@ export class RooIgnoreController {
 		const pending = [...this.roots].filter(([, state]) => state.rules === undefined)
 		if (pending.length === 0) return false
 		const target = this.resolveThroughExistingParent(path.resolve(this.cwd, directory))
-		return pending.some(([root]) => {
+		let unavailable = false
+		for (const [root, state] of pending) {
 			const canonical = this.resolveThroughExistingParent(path.resolve(root))
-			return this.contains(canonical, target) || this.contains(target, canonical)
-		})
+			if (!this.contains(canonical, target) && !this.contains(target, canonical)) continue
+			this.retryFailedRead(root, state)
+			unavailable = true
+		}
+		return unavailable
 	}
 
 	private contains(parent: string, child: string): boolean {
@@ -162,6 +166,10 @@ export class RooIgnoreController {
 		}
 	}
 
+	private retryFailedRead(root: string, state: RootRules): void {
+		if (state.retryAt !== undefined && Date.now() >= state.retryAt && !state.load) this.loadRooIgnore(root)
+	}
+
 	/**
 	 * Check if a file should be accessible to the LLM
 	 * Automatically resolves symlinks
@@ -177,7 +185,7 @@ export class RooIgnoreController {
 			for (const [root, state] of active) {
 				const canonical = this.resolveThroughExistingParent(path.resolve(root))
 				if (!this.contains(canonical, target)) continue
-				if (state.retryAt !== undefined && Date.now() >= state.retryAt && !state.load) this.loadRooIgnore(root)
+				this.retryFailedRead(root, state)
 				const relative = path.relative(canonical, target)
 				if (state.rules === undefined || (relative && state.rules?.ignores(relative.toPosix()))) return false
 			}

@@ -1,6 +1,7 @@
 import type { SystemPromptSettings } from "../types"
 
 import { getShell } from "../../../utils/shell"
+import { arePathsEqual } from "../../../utils/path"
 
 import type { EffectiveToolPolicy } from "../tools/effective-tool-policy"
 
@@ -96,10 +97,9 @@ export function getRulesSection(
 
 	rules.push(`The project base directory is: ${cwd.toPosix()}`)
 
-	const filePathRule =
-		workspaceRoots.length > 1
-			? `Workspace roots: ${workspaceRoots.map((root) => root.toPosix()).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
-			: "All file paths must be relative to this directory."
+	const filePathRule = workspaceRoots.some((root) => !arePathsEqual(root, cwd))
+		? `Workspace roots: ${workspaceRoots.map((root) => root.toPosix()).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
+		: "All file paths must be relative to this directory."
 	const commandDirectoryNote = hasExecuteCommand
 		? " However, commands may change directories in terminals, so respect working directory specified by the response to execute_command."
 		: ""
