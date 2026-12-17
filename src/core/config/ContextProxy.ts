@@ -24,6 +24,13 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { logger } from "../../utils/logging"
 import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import {
+	ACTIVE_PROVIDER_SECRET_KEY,
+	isActiveProviderKey,
+	loadActiveProviderSettings,
+	pickActiveProviderValues,
+	type ActiveProviderSettings,
+} from "./activeProviderSettings"
 
 type GlobalStateKey = keyof GlobalState
 type SecretStateKey = keyof SecretState
@@ -82,6 +89,7 @@ const globalSettingsExportSchema = globalSettingsSchema.omit({
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
+	private activeProviderSettings: ActiveProviderSettings = {}
 
 	private stateCache: GlobalState
 	private secretCache: SecretState
@@ -98,7 +106,11 @@ export class ContextProxy {
 		return this._isInitialized
 	}
 
-	public async initialize() {
+	public initialize() {
+		return this.providerSettingsLock.runExclusive(() => this.initializeState())
+	}
+
+	private async initializeState() {
 		for (const key of GLOBAL_STATE_KEYS) {
 			try {
 				// Revert to original assignment
@@ -160,6 +172,11 @@ export class ContextProxy {
 		// Migration: Clear old default condensing prompt so users get the improved v2 default
 		await this.migrateOldDefaultCondensingPrompt()
 
+		const active = await loadActiveProviderSettings(this.originalContext.secrets)
+		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
+		if (active.status === "invalid" || active.status === "unreadable") {
+			console.error(`[ContextProxy] Provider settings are ${active.status}; credentials were not loaded`)
+		}
 		this._isInitialized = true
 	}
 
@@ -450,6 +467,11 @@ export class ContextProxy {
 	getGlobalState<K extends GlobalStateKey>(key: K): GlobalState[K]
 	getGlobalState<K extends GlobalStateKey>(key: K, defaultValue: GlobalState[K]): GlobalState[K]
 	getGlobalState<K extends GlobalStateKey>(key: K, defaultValue?: GlobalState[K]): GlobalState[K] {
+		if (isActiveProviderKey(key)) {
+			const value = structuredClone(this.activeProviderSettings[key]) as GlobalState[K]
+			return value !== undefined ? value : defaultValue
+		}
+
 		if (isPassThroughStateKey(key)) {
 			const value = this.originalContext.globalState.get<GlobalState[K]>(key)
 			return value === undefined || value === null ? defaultValue : value
@@ -469,6 +491,8 @@ export class ContextProxy {
 	private readonly secretWriteCount = new Map<string, number>()
 
 	updateGlobalState<K extends GlobalStateKey>(key: K, value: GlobalState[K]) {
+		if (isActiveProviderKey(key)) return this.commitProviderSettings({ [key]: value })
+
 		if (isPassThroughStateKey(key)) {
 			return this.originalContext.globalState.update(key, value)
 		}
@@ -507,10 +531,12 @@ export class ContextProxy {
 	 */
 
 	getSecret(key: SecretStateKey) {
+		if (isActiveProviderKey(key)) return this.activeProviderSettings[key]
 		return this.secretCache[key]
 	}
 
 	storeSecret(key: SecretStateKey, value?: string) {
+		if (isActiveProviderKey(key)) return this.commitProviderSettings({ [key]: value })
 		// Update cache.
 		const owner = {}
 		this.secretWriteOwner.set(key, owner)
@@ -567,8 +593,10 @@ export class ContextProxy {
 	 * This is useful when you need to ensure the cache has the latest values
 	 */
 	async refreshSecrets(): Promise<void> {
+		// Provider fields belong to this window's complete snapshot. A key-only refresh
+		// could import another window's key without its destination.
 		const promises = [
-			...SECRET_STATE_KEYS.map(async (key) => {
+			...SECRET_STATE_KEYS.filter((key) => !isActiveProviderKey(key)).map(async (key) => {
 				try {
 					await this.refreshSecret(key)
 				} catch (error) {
@@ -677,33 +705,31 @@ export class ContextProxy {
 		return sanitizedValues
 	}
 
-	public async setProviderSettings(values: ProviderSettings) {
+	public setProviderSettings(values: ProviderSettings, currentApiConfigName?: string) {
+		const replacement = pickActiveProviderValues(values)
+		if (replacement.openAiHeaders !== undefined) replacement.openAiHeaders ||= {}
+		if (currentApiConfigName !== undefined) replacement.currentApiConfigName = currentApiConfigName
+		return this.commitProviderSettings(replacement, true)
+	}
+
+	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
+	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
+		// Capture caller intent before waiting for an earlier local write.
+		const patch = pickActiveProviderValues(values)
 		return this.providerSettingsLock.runExclusive(async () => {
-			// Remove every old profile credential before changing destinations, including
-			// keys that have replacements. A failed replacement must not restore an old key.
-			const profileSecrets = PROVIDER_SETTINGS_KEYS.filter(isSecretStateKey)
-			await this.setValues(Object.fromEntries(profileSecrets.map((key) => [key, undefined])))
-
-			const replacedSettings = PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
-				.filter((key) => this.stateCache[key] !== undefined)
-				.map((key) => [key, undefined])
-			const suppliedSettings = Object.fromEntries(
-				Object.entries(values).filter(([key]) => !isSecretStateKey(key)),
+			const next: ActiveProviderSettings = replace
+				? {
+						...(this.activeProviderSettings.currentApiConfigName === undefined
+							? {}
+							: { currentApiConfigName: this.activeProviderSettings.currentApiConfigName }),
+						...patch,
+					}
+				: { ...this.activeProviderSettings, ...patch }
+			await this.originalContext.secrets.store(
+				ACTIVE_PROVIDER_SECRET_KEY,
+				JSON.stringify({ version: 1, values: next }),
 			)
-
-			await this.setValues({
-				...Object.fromEntries(replacedSettings),
-				...suppliedSettings,
-				// Keep empty headers as an object for serialization through IPC.
-				...(values.openAiHeaders !== undefined ? { openAiHeaders: values.openAiHeaders || {} } : {}),
-			})
-			// Wait for destinations to reach storage before installing replacement keys.
-			// A failed switch can leave an unconfigured profile; it must never reuse old credentials.
-			await this.setValues(
-				Object.fromEntries(
-					profileSecrets.filter((key) => values[key] !== undefined).map((key) => [key, values[key]]),
-				),
-			)
+			this.activeProviderSettings = next
 		})
 	}
 
@@ -732,35 +758,35 @@ export class ContextProxy {
 	}
 
 	/**
-	 * Writes every value at once. This is not a transaction, for any setting: each key is stored on its own, and the
-	 * stores that completed are not undone. If any store rejects, every store is still awaited (the call stays pending
-	 * until the last one has settled) and then rejects with a `SettingsWriteError` that says which keys were stored and
-	 * which were not. A failed store has already read its key back into the cache (see `updateGlobalState` and
-	 * `storeSecret`; best effort for global state, whose Memento may keep the attempted value). Callers that need more than this, such as a
-	 * rollback, must provide it themselves.
+	 * Provider fields share one atomic record. Other settings remain independent writes.
+	 * All writes settle before rejection; SettingsWriteError reports the stored and failed keys.
+	 * A failed provider write retains the last complete local snapshot. Other failed writes
+	 * use the per-key read-back rules in updateGlobalState and storeSecret.
 	 */
+
 	public async setValues(values: RooCodeSettings) {
 		const entries = Object.entries(values) as [RooCodeSettingsKey, unknown][]
-		const results = await Promise.allSettled(entries.map(([key, value]) => this.setValue(key, value)))
-
+		const providerEntries = entries.filter(([key]) => isActiveProviderKey(key))
+		const providerWrite = providerEntries.length
+			? this.commitProviderSettings(pickActiveProviderValues(Object.fromEntries(providerEntries)))
+			: Promise.resolve()
+		const results = await Promise.allSettled(
+			entries.map(([key, value]) =>
+				isActiveProviderKey(key) ? providerWrite : this.setValue(key, value as RooCodeSettings[typeof key]),
+			),
+		)
 		const committed: string[] = []
 		const failed: string[] = []
 		let cause: unknown
-		let hasCause = false
 		for (const [index, [key]] of entries.entries()) {
 			const result = results[index]
-			if (result.status === "fulfilled") {
-				committed.push(key)
-				continue
+			if (result.status === "fulfilled") committed.push(key)
+			else {
+				if (failed.length === 0) cause = result.reason
+				failed.push(key)
 			}
-			// The first failure is the cause, even when it was rejected without a reason.
-			if (!hasCause) {
-				cause = result.reason
-				hasCause = true
-			}
-			failed.push(key)
 		}
-		if (failed.length > 0) throw new SettingsWriteError(committed, failed, cause)
+		if (failed.length) throw new SettingsWriteError(committed, failed, cause)
 	}
 
 	/**
@@ -789,7 +815,11 @@ export class ContextProxy {
 	 * This clears all data from both the in-memory caches and the VSCode storage.
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
-	public async resetAllState() {
+	public resetAllState() {
+		return this.providerSettingsLock.runExclusive(() => this.resetState())
+	}
+
+	private async resetState() {
 		// Clear in-memory caches
 		this.stateCache = {}
 		this.secretCache = {}
@@ -800,9 +830,11 @@ export class ContextProxy {
 			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
 			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
 			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
+			// An empty record prevents reset from reactivating retained legacy profiles.
+			this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, JSON.stringify({ version: 1, values: {} })),
 		])
 
-		await this.initialize()
+		await this.initializeState()
 	}
 
 	private static _instance: ContextProxy | null = null

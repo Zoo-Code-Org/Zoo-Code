@@ -1,70 +1,101 @@
 ---- MODULE ProviderProfileSwitch ----
-(* PR #2990. Source: ContextProxy.setProviderSettings replacement profile.
-   Sinks: getProviderSettings cache reads and initialize after a restart.
-   Related: ProviderSecretGate models key classification and migration, not switches.
-   Failure F1: a cached or stored old key accompanies a new destination.
-   Failure F2: a replacement key reaches storage before its destination does.
-   Invariants: CachePairMatches and StoredPairMatches are their opposites.
-   Expected: reproduce both ordering failures; find no new failure in the fixed order.
-   Authored after the code review and initial edit; no claim of blind prediction.
-   The I/O result is an oracle. Each write can fail; endpoint failure can keep
-   either durable endpoint. Two serialized switches exercise re-entry after failure.
-   Scope: one endpoint and secret field. Global secrets are outside the switch.
-   Direct setValues writers and credentials in headers are outside this model.
-   Base: 59 states, pass. EarlyKey: 15 states, StoredPairMatches fails.
-   KeepReplacedKey: 8 states, CachePairMatches fails. Four tests fail on the
-   original PR code and all seven pass after the fix. No new behavior defect.
-   Replay: failed replacement store restores old key; delayed endpoint write
-   publishes the replacement key early. Both replay on ContextProxy.
-   Extension-host replay: profile-credentials.test switches stored profiles
-   through RooCodeAPI and checks SDK Authorization headers. The baseline sends
-   the source key to the keyless destination; the fix does not.
-   Cost: about 12 minutes for the first model and replay.
-   Ratchet round 1, PR #2990 local adversarial review: 0 covered, 0 added, 1 gap.
-   The reviewer found a redundant success invariant implied by StoredPairMatches.
-   Removed it. Spec redundancy is a quality gap, not a modeled runtime failure.
-   CI review, PR #2990: 0 covered, 0 added, 1 gap. A subtask fixture overwrote
-   its saved source profile with a secret-free getConfiguration result.
-   The model excludes saved profile records and raw setConfiguration writes.
-   The fixture now targets a temporary profile and reactivates the intact source.
-   Replay: the full subtask suite failed three resume cases before this fixture
-   fix. All 12 pass afterward; the cases also pass in isolation.
+(* PR #2990. Sources: complete profile replacements and local provider patches.
+   Sinks: ContextProxy provider getters, refreshSecrets, and initialize.
+   Authority: one SecretStorage active record. Local snapshots may be older
+   than another window's record; each one must remain a complete pair.
+   SecretStorage replacement is assumed to expose one complete string.
+   Each window serializes its writes and reset through its local mutex.
+   Independent saved-profile list edits can lose updates; this is not modeled.
+   Code-index credentials are global and outside the active LLM snapshot.
+
+   Failures: split cross-window writes persist endpoint B with key A; key-only
+   refresh imports B's key into A's endpoint; invalid reads reuse credentials.
+   Invariants: StoredPairSafe, CachedPairSafe, and FailedLoadUnconfigured.
+   Expected: replay the two observed cross-window failures. The whole-record
+   design should pass. Parsing and I/O results are class oracles, not parsers.
+   Inputs use two windows and one key per endpoint. A missing canonical record
+   can bootstrap only from a complete saved profile, never split legacy fields.
+   This extends the earlier retrospective single-window ordering model.
+
+   Replay: two real ContextProxy instances reproduce both failures before the
+   snapshot change. A real VS Code profile E2E also rejects the original stale
+   key on a keyless endpoint. The initial split-write fix was not cross-window safe.
+   Cost: about 40 minutes for the first model, replays, and its review ratchet.
+   Results: base passes (1118 states). Key refresh fails (57), split writes
+   fail (280), and reset deletion fails (9). Real three-host E2E passes.
+   Ratchet: initial spec redundancy removed (1 gap); subtask fixture corruption
+   was a saved-profile-list gap (1 gap). User multi-window review adds the shared
+   durable record and key-only refresh failures (2 added). Reset must block legacy fallback (1 added).
+   Reset history distinguishes a fresh missing record from a deleted record.
+   Extended model result: no new failure beyond these known classes.
+   Input cloning and local reset ordering are checked by production unit tests;
+   this model abstracts the local mutex rather than repeating its implementation.
 *)
 EXTENDS Naturals
-CONSTANTS ClearReplacedKey, WaitForEndpoint
-VARIABLES ce, de, ck, dk, target, phase, turns
-vars == <<ce, de, ck, dk, target, phase, turns>>
-Endpoints == {"old", "a", "b"}
-Init == /\ ce = "old" /\ de = "old" /\ ck = "old" /\ dk = "old"
-        /\ target = "a" /\ phase = "idle" /\ turns = 0
-Start == /\ phase = "idle" /\ turns < 2
-         /\ target' \in {"a", "b"} /\ turns' = turns + 1
-         /\ phase' = "clear" /\ UNCHANGED <<ce, de, ck, dk>>
-Clear == /\ phase = "clear"
-         /\ ck' = IF ClearReplacedKey THEN "none" ELSE ck
-         /\ dk' = IF ClearReplacedKey THEN "none" ELSE dk
-         /\ phase' = "endpoint" /\ UNCHANGED <<ce, de, target, turns>>
-ClearFails == /\ phase = "clear" /\ phase' = "idle"
-              /\ UNCHANGED <<ce, de, ck, dk, target, turns>>
-BeginEndpoint == /\ phase = "endpoint" /\ ce' = target
-                 /\ phase' = "endpointPending"
-                 /\ UNCHANGED <<de, ck, dk, target, turns>>
-EndpointDone == /\ phase = "endpointPending" /\ de' = target
-                /\ phase' = "key" /\ UNCHANGED <<ce, ck, dk, target, turns>>
-EndpointFails == /\ phase = "endpointPending" /\ ce' \in {de, target}
-                 /\ de' = ce' /\ phase' = "idle"
-                 /\ UNCHANGED <<ck, dk, target, turns>>
-BeginKey == /\ phase = "key" /\ ck' = target /\ phase' = "keyPending"
-            /\ UNCHANGED <<ce, de, dk, target, turns>>
-KeyDone == /\ phase = "keyPending" /\ dk' = target /\ phase' = "idle"
-           /\ UNCHANGED <<ce, de, ck, target, turns>>
-KeyFails == /\ phase = "keyPending" /\ ck' = dk /\ phase' = "idle"
-            /\ UNCHANGED <<ce, de, dk, target, turns>>
-EarlyKey == /\ ~WaitForEndpoint /\ phase = "endpointPending"
-            /\ dk' = target /\ UNCHANGED <<ce, de, ck, target, phase, turns>>
-Next == Start \/ Clear \/ ClearFails \/ BeginEndpoint \/ EndpointDone
-        \/ EndpointFails \/ BeginKey \/ KeyDone \/ KeyFails \/ EarlyKey
-CachePairMatches == ck = "none" \/ ck = ce
-StoredPairMatches == dk = "none" \/ dk = de
+CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes
+Windows == {"a", "b"}
+Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid"]
+Old == Pair("old","old")
+Empty == Pair("old","none")
+Intent(w) == Pair(w,w)
+Errors == {[endpoint |-> "old", key |-> "none", status |-> s] : s \in {"missing","invalid","unreadable"}}
+Missing == [endpoint |-> "old", key |-> "none", status |-> "missing"]
+Safe(p) == p.key = "none" \/ p.key = p.endpoint
+VARIABLES durable, cached, phase, lastRead, resetPending
+vars == <<durable,cached,phase,lastRead,resetPending>>
+Init == /\ resetPending = FALSE
+        /\ durable \in {Old} \cup Errors
+        /\ cached = [w \in Windows |-> IF durable \in Errors THEN Empty ELSE durable]
+        /\ phase = [w \in Windows |-> "ready"]
+        /\ lastRead = [w \in Windows |-> IF durable \in Errors THEN durable.status ELSE "valid"]
+Commit(w) == /\ ~SplitWrites /\ phase[w] = "ready"
+             /\ durable' = Intent(w)
+             /\ resetPending' = FALSE
+             /\ cached' = [cached EXCEPT ![w] = Intent(w)]
+             /\ phase' = [phase EXCEPT ![w] = "done"]
+             /\ lastRead' = [lastRead EXCEPT ![w] = "commit"]
+CommitFails(w) == /\ ~SplitWrites /\ phase[w] = "ready"
+                  /\ durable' \in {durable,Intent(w)}
+                  /\ resetPending' = IF durable' = durable THEN resetPending ELSE FALSE
+                  /\ phase' = [phase EXCEPT ![w] = "done"]
+                  /\ UNCHANGED <<cached,lastRead,resetPending>>
+Clear(w) == /\ SplitWrites /\ phase[w] = "ready" /\ durable \notin Errors
+            /\ durable' = [durable EXCEPT !.key = "none"]
+            /\ phase' = [phase EXCEPT ![w] = "endpoint"]
+            /\ UNCHANGED <<cached,lastRead,resetPending>>
+Endpoint(w) == /\ SplitWrites /\ phase[w] = "endpoint"
+               /\ durable' = IF durable \in Errors THEN Pair(w,"none") ELSE [durable EXCEPT !.endpoint = w]
+               /\ phase' = [phase EXCEPT ![w] = "key"]
+               /\ UNCHANGED <<cached,lastRead,resetPending>>
+Key(w) == /\ SplitWrites /\ phase[w] = "key"
+          /\ durable' = IF durable \in Errors THEN Pair("old",w) ELSE [durable EXCEPT !.key = w]
+          /\ cached' = [cached EXCEPT ![w] = Intent(w)]
+          /\ phase' = [phase EXCEPT ![w] = "done"]
+          /\ lastRead' = [lastRead EXCEPT ![w] = "commit"]
+          /\ UNCHANGED resetPending
+Refresh(w) == /\ cached' = [cached EXCEPT ![w] =
+                  IF KeyOnlyRefresh /\ durable \notin Errors
+                  THEN Pair(cached[w].endpoint,durable.key) ELSE cached[w]]
+              /\ lastRead' = [lastRead EXCEPT ![w] = "refresh"]
+              /\ UNCHANGED <<durable,phase,resetPending>>
+Reload(w) == /\ cached' = [cached EXCEPT ![w] = IF durable \in Errors THEN Empty ELSE durable]
+             /\ lastRead' = [lastRead EXCEPT ![w] = IF durable \in Errors THEN durable.status ELSE "valid"]
+             /\ UNCHANGED <<durable,phase,resetPending>>
+Legacy(w) == /\ durable = Missing
+             /\ \E picked \in {Old,Empty,Intent(w)}: cached' = [cached EXCEPT ![w] = picked]
+             /\ lastRead' = [lastRead EXCEPT ![w] = "legacy"]
+             /\ UNCHANGED <<durable,phase,resetPending>>
+Reset(w) == /\ durable' = IF ResetDeletes THEN Missing ELSE Empty
+            /\ resetPending' = TRUE
+            /\ cached' = [cached EXCEPT ![w] = Empty]
+            /\ lastRead' = [lastRead EXCEPT ![w] = "reset"]
+            /\ UNCHANGED phase
+Next == \E w \in Windows: Commit(w) \/ CommitFails(w) \/ Clear(w) \/ Endpoint(w)
+        \/ Key(w) \/ Refresh(w) \/ Reload(w) \/ Legacy(w) \/ Reset(w)
+StoredPairSafe == IF durable \in Errors THEN TRUE ELSE Safe(durable)
+CachedPairSafe == \A w \in Windows: Safe(cached[w])
+FailedLoadUnconfigured == \A w \in Windows:
+  lastRead[w] \in {"invalid","unreadable"} => cached[w].key = "none"
+NoResetFallback == resetPending => durable # Missing
 Spec == Init /\ [][Next]_vars
 ====

@@ -1,0 +1,171 @@
+import * as assert from "node:assert/strict"
+import * as fs from "node:fs/promises"
+import * as path from "node:path"
+import { spawn } from "node:child_process"
+import { pathToFileURL } from "node:url"
+import {
+	createScenarioWorkspace,
+	removeScenarioWorkspace,
+	preserveScenarioWorkspace,
+} from "../restart/scenarioWorkspace"
+import { readPhaseResult, type PhaseResult } from "../restart/phaseProtocol"
+
+/** Launch installed extensions: VS Code rejects concurrent extensionTestsPath launches. */
+export async function runProviderCredentialWindows(
+	executable: string,
+	extensionPath: string,
+	extensionVersion: string,
+) {
+	const scenario = await createScenarioWorkspace()
+	const driver = path.join(scenario.extensions, "zoo-code-test.provider-window-driver")
+	const ownerLog = path.join(scenario.results, "application.log")
+	const roles = ["a", "b", "c"] as const
+	const environment = { ...process.env }
+	for (const key of [
+		"VSCODE_IPC_HOOK_CLI",
+		"VSCODE_CWD",
+		"VSCODE_PID",
+		"VSCODE_AMD_ENTRYPOINT",
+		"ELECTRON_RUN_AS_NODE",
+	])
+		delete environment[key]
+	const deadline = Date.now() + 90_000
+	const children: ReturnType<typeof spawn>[] = []
+	let failed = false
+	const seen = new Map<string, PhaseResult>()
+	const exists = async (file: string) =>
+		fs.access(file).then(
+			() => true,
+			() => false,
+		)
+	async function waitForFile(file: string) {
+		while (Date.now() < deadline) {
+			for (const role of roles) {
+				if (await exists(path.join(scenario.results, role, "02-verify.json"))) {
+					const result = await readPhaseResult(path.join(scenario.results, role), "verify")
+					seen.set(role, result)
+					if (result.status === "failed") throw new Error(`Window ${role}: ${result.error?.message}`)
+				}
+			}
+			if (await exists(file)) return
+			await new Promise((resolve) => setTimeout(resolve, 100))
+		}
+		throw new Error(`Timed out waiting for ${path.basename(file)}`)
+	}
+	const location = (directory: string) => ({
+		$mid: 1,
+		scheme: "file",
+		path: decodeURIComponent(pathToFileURL(directory).pathname),
+	})
+	try {
+		await fs.mkdir(driver, { recursive: true })
+		for (const role of roles) await fs.mkdir(path.join(scenario.root, role))
+		// These JSON files are disposable test fixtures in the owned scenario directory.
+		await fs.writeFile(
+			path.join(driver, "package.json"),
+			JSON.stringify({
+				name: "provider-window-driver",
+				publisher: "zoo-code-test",
+				version: "0.0.1",
+				engines: { vscode: "^1.100.0" },
+				main: "./extension.cjs",
+				activationEvents: ["onStartupFinished"],
+				extensionDependencies: ["ZooCodeOrganization.zoo-code"],
+			}),
+		)
+		await fs.writeFile(
+			path.join(driver, "extension.cjs"),
+			`module.exports=require(${JSON.stringify(path.join(__dirname, "providerCredentialsDriver.js"))});`,
+		)
+		await fs.writeFile(
+			path.join(scenario.extensions, "extensions.json"),
+			JSON.stringify([
+				{
+					identifier: { id: "zoo-code-test.provider-window-driver" },
+					version: "0.0.1",
+					location: location(driver),
+					metadata: { isApplicationScoped: true },
+				},
+				{
+					identifier: { id: "ZooCodeOrganization.zoo-code" },
+					version: extensionVersion,
+					location: location(extensionPath),
+					metadata: { isApplicationScoped: true },
+				},
+			]),
+		)
+		function launch(role: string) {
+			const child = spawn(
+				executable,
+				[
+					path.join(scenario.root, role),
+					"--new-window",
+					`--user-data-dir=${scenario.userData}`,
+					`--extensions-dir=${scenario.extensions}`,
+					"--no-sandbox",
+					"--disable-gpu",
+					"--disable-gpu-sandbox",
+					"--password-store=basic",
+					"--disable-updates",
+					"--skip-welcome",
+					"--skip-release-notes",
+					"--disable-workspace-trust",
+				],
+				{ env: environment, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" },
+			)
+			children.push(child)
+			child.stdout?.on("data", (data: Buffer) => {
+				void fs.appendFile(ownerLog, data).catch(() => {})
+			})
+			child.stderr?.on("data", (data: Buffer) => {
+				void fs.appendFile(ownerLog, data).catch(() => {})
+			})
+			child.on("error", (error) => {
+				void fs.appendFile(ownerLog, String(error)).catch(() => {})
+			})
+		}
+		launch("a")
+		await waitForFile(path.join(scenario.results, "a-ready"))
+		launch("b")
+		await waitForFile(path.join(scenario.results, "b", "02-verify.json"))
+		await waitForFile(path.join(scenario.results, "a", "02-verify.json"))
+		launch("c")
+		await waitForFile(path.join(scenario.results, "c", "02-verify.json"))
+		const results = roles.map((role) => seen.get(role)?.values)
+		assert.equal(
+			new Set(results.map((result) => result?.hostPid)).size,
+			3,
+			"The probes must run in separate extension hosts",
+		)
+		assert.equal(
+			new Set(results.map((result) => result?.globalStorage)).size,
+			1,
+			"The windows must share the same VS Code profile",
+		)
+	} catch (error) {
+		failed = true
+		throw error
+	} finally {
+		await fs.writeFile(path.join(scenario.results, "shutdown"), "shutdown")
+		const owner = children[0]
+		if (owner && owner.exitCode === null) {
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(() => {
+					try {
+						if (process.platform !== "win32" && owner.pid) process.kill(-owner.pid, "SIGTERM")
+						else owner.kill()
+					} catch {
+						/* The owned application can already have exited. */
+					}
+					resolve()
+				}, 10_000)
+				owner.once("close", () => {
+					clearTimeout(timer)
+					resolve()
+				})
+			})
+		}
+		if (failed) console.error(`Multi-window artifacts: ${await preserveScenarioWorkspace(scenario)}`)
+		else await removeScenarioWorkspace(scenario)
+	}
+}

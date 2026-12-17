@@ -1,153 +1,200 @@
-import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+import { z } from "zod"
+import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
+import { ACTIVE_PROVIDER_SECRET_KEY, PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
+const recordSchema = z.object({ values: providerSettingsSchema })
 
 async function setup() {
 	const context = makeExtensionContext()
 	const storedSecrets = new Map<string, string>()
-	const storedState = new Map<string, unknown>()
-	vi.mocked(context.globalState.get).mockImplementation((key) => storedState.get(key))
 	const store = vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
 		storedSecrets.set(key, value)
 	})
-	const remove = vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+	vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
 		storedSecrets.delete(key)
 	})
 	vi.mocked(context.secrets.get).mockImplementation(async (key) => storedSecrets.get(key))
-	const update = vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
-		if (value === undefined) storedState.delete(key)
-		else storedState.set(key, value)
-	})
 	const proxy = new ContextProxy(context)
 	await proxy.initialize()
-	await proxy.setValues({
+	const original = {
 		apiProvider: providerIdentifiers.openai,
 		openAiBaseUrl: "https://old.example/v1",
 		openAiApiKey: "old-key",
-		openRouterImageApiKey: "global-key",
-	})
-	const replacement = {
-		apiProvider: providerIdentifiers.openai,
-		openAiBaseUrl: "https://new.example/v1",
-		openAiApiKey: "new-key",
 	}
-	return { proxy, context, storedSecrets, storedState, store, remove, update, replacement }
+	const replacement = { ...original, openAiBaseUrl: "https://new.example/v1", openAiApiKey: "new-key" }
+	await proxy.setValues({
+		...original,
+		currentApiConfigName: "original",
+		openRouterImageApiKey: "global-key",
+		codeIndexOpenAiKey: "index-key",
+	})
+	return { proxy, context, storedSecrets, store, original, replacement }
 }
 
-describe("provider credential switch ordering", () => {
+function gate() {
+	let release = () => {}
+	let entered = () => {}
+	const reached = new Promise<void>((resolve) => {
+		entered = resolve
+	})
+	const pending = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	return { release: () => release(), entered: () => entered(), reached, pending }
+}
+
+describe("provider snapshot isolation", () => {
 	it.each([undefined, "new-key"])(
-		"never carries the old key into the replacement profile: %s",
+		"replaces a profile without inheriting omitted credentials: %s",
 		async (openAiApiKey) => {
-			const { proxy, replacement, storedSecrets } = await setup()
-			await proxy.setProviderSettings({ ...replacement, openAiApiKey })
-			expect(proxy.getProviderSettings()).toMatchObject({
-				openAiBaseUrl: replacement.openAiBaseUrl,
-				openAiApiKey,
-			})
-			expect(storedSecrets.get("openAiApiKey")).toBe(openAiApiKey)
+			const { proxy, context, replacement } = await setup()
+			await proxy.setProviderSettings({ ...replacement, openAiApiKey }, "replacement")
+			const reopened = new ContextProxy(context)
+			await reopened.initialize()
+			for (const reader of [proxy, reopened]) {
+				expect(reader.getProviderSettings()).toMatchObject({
+					openAiBaseUrl: replacement.openAiBaseUrl,
+					openAiApiKey,
+				})
+				expect(reader.getGlobalState("currentApiConfigName")).toBe("replacement")
+			}
 			expect(proxy.getSecret("openRouterImageApiKey")).toBe("global-key")
+			expect(proxy.getSecret("codeIndexOpenAiKey")).toBe("index-key")
 		},
 	)
-	it("does not restore the old key after a replacement store fails", async () => {
-		const { proxy, context, replacement, storedSecrets, store } = await setup()
+	it("keeps the old complete profile if a snapshot store fails", async () => {
+		const { proxy, context, store, original, replacement } = await setup()
+		store.mockRejectedValueOnce(new Error("store unavailable"))
+		await expect(proxy.setProviderSettings(replacement, "replacement")).rejects.toThrow("store unavailable")
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(proxy.getProviderSettings()).toMatchObject(original)
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		expect(reopened.getProviderSettings()).toMatchObject(original)
+	})
+	it("publishes no partial profile while persistence is pending", async () => {
+		const { proxy, context, store, storedSecrets, original, replacement } = await setup()
+		const blocked = gate()
 		store.mockImplementation(async (key, value) => {
-			if (key === "openAiApiKey") throw new Error("store unavailable")
+			if (key === ACTIVE_PROVIDER_SECRET_KEY) {
+				blocked.entered()
+				await blocked.pending
+			}
 			storedSecrets.set(key, value)
 		})
-		await expect(proxy.setProviderSettings(replacement)).rejects.toThrow()
-		expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
-		expect(storedSecrets.has("openAiApiKey")).toBe(false)
-		expect(proxy.getSecret("openRouterImageApiKey")).toBe("global-key")
-		const restarted = new ContextProxy(context)
-		await restarted.initialize()
-		expect(restarted.getProviderSettings().openAiApiKey).toBeUndefined()
-	})
-	it("keeps the old destination if deleting a replaced key fails", async () => {
-		const { proxy, replacement, remove, store } = await setup()
-		store.mockClear()
-		remove.mockImplementation(async (key) => {
-			if (key === "openAiApiKey") throw new Error("delete unavailable")
-		})
-		await expect(proxy.setProviderSettings(replacement)).rejects.toThrow()
-		expect(proxy.getProviderSettings()).toMatchObject({
-			openAiBaseUrl: "https://old.example/v1",
-			openAiApiKey: "old-key",
-		})
-		expect(store).not.toHaveBeenCalled()
-	})
-	it("does not install replacement keys when a destination write fails", async () => {
-		const { proxy, replacement, update, store } = await setup()
-		store.mockClear()
-		update.mockImplementation(async (key) => {
-			if (key === "openAiBaseUrl") throw new Error("state unavailable")
-		})
-		await expect(proxy.setProviderSettings(replacement)).rejects.toThrow()
-		expect(store).not.toHaveBeenCalled()
-		expect(proxy.getSecret("openAiApiKey")).toBeUndefined()
-	})
-	it("waits for the destination write before publishing a replacement key", async () => {
-		const { proxy, replacement, update, storedSecrets } = await setup()
-		let release: (() => void) | undefined
-		let reached: (() => void) | undefined
-		const entered = new Promise<void>((resolve) => {
-			reached = resolve
-		})
-		const blocked = new Promise<void>((resolve) => {
-			release = resolve
-		})
-		update.mockImplementation(async (key) => {
-			if (key === "openAiBaseUrl") {
-				reached?.()
-				await blocked
-			}
-		})
-		const switching = proxy.setProviderSettings(replacement)
-		await entered
+		const switching = proxy.setProviderSettings(replacement, "replacement")
+		await blocked.reached
 		try {
-			expect(proxy.getSecret("openAiApiKey")).toBeUndefined()
-			expect(storedSecrets.has("openAiApiKey")).toBe(false)
+			expect(proxy.getProviderSettings()).toMatchObject(original)
+			const other = new ContextProxy(context)
+			await other.initialize()
+			expect(other.getProviderSettings()).toMatchObject(original)
 		} finally {
-			release?.()
+			blocked.release()
 		}
 		await switching
 		expect(proxy.getProviderSettings()).toMatchObject(replacement)
 	})
-	it("serializes two profile switches while a key store is delayed", async () => {
-		const { proxy, replacement, store, storedSecrets } = await setup()
-		let release: (() => void) | undefined
-		let reached: (() => void) | undefined
-		const entered = new Promise<void>((resolve) => {
-			reached = resolve
-		})
-		const blocked = new Promise<void>((resolve) => {
-			release = resolve
-		})
+	it("keeps each window's snapshot when another window switches and secrets refresh", async () => {
+		const { proxy: first, context, original, replacement } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		await second.setProviderSettings(replacement, "replacement")
+		await second.storeSecret("codeIndexOpenAiKey", "updated-global-index-key")
+		await first.refreshSecrets()
+		expect(first.getSecret("codeIndexOpenAiKey")).toBe("updated-global-index-key")
+		expect(first.getProviderSettings()).toMatchObject(original)
+		expect(first.getValues()).toMatchObject(original)
+		expect(first.getGlobalState("openAiBaseUrl")).toBe(original.openAiBaseUrl)
+		expect(first.getValue("openAiApiKey")).toBe(original.openAiApiKey)
+		expect(first.getSecret("openAiApiKey")).toBe(original.openAiApiKey)
+		expect(second.getProviderSettings()).toMatchObject(replacement)
+	})
+	it("cannot persist a mixed pair when two windows commit in reverse order", async () => {
+		const { proxy: first, context, store, storedSecrets, replacement } = await setup()
+		const second = new ContextProxy(context)
+		await second.initialize()
+		const blocked = gate()
 		store.mockImplementation(async (key, value) => {
-			if (key === "openAiApiKey" && value === "new-key") {
-				reached?.()
-				await blocked
+			if (
+				key === ACTIVE_PROVIDER_SECRET_KEY &&
+				recordSchema.parse(JSON.parse(value)).values.openAiApiKey === "key-a"
+			) {
+				blocked.entered()
+				await blocked.pending
 			}
 			storedSecrets.set(key, value)
 		})
-		const first = proxy.setProviderSettings(replacement)
-		await entered
-		const second = proxy.setProviderSettings({
-			...replacement,
-			openAiBaseUrl: "https://third.example/v1",
-			openAiApiKey: "third-key",
-		})
+		const a = { ...replacement, openAiBaseUrl: "https://a.example/v1", openAiApiKey: "key-a" }
+		const b = { ...replacement, openAiBaseUrl: "https://b.example/v1", openAiApiKey: "key-b" }
+		const writing = first.setProviderSettings(a, "a")
+		await blocked.reached
 		try {
-			expect(proxy.getProviderSettings()).toMatchObject(replacement)
+			await second.setProviderSettings(b, "b")
 		} finally {
-			release?.()
+			blocked.release()
 		}
-		await Promise.all([first, second])
-		expect(proxy.getProviderSettings()).toMatchObject({
-			openAiBaseUrl: "https://third.example/v1",
-			openAiApiKey: "third-key",
+		await writing
+		expect(first.getProviderSettings()).toMatchObject(a)
+		expect(second.getProviderSettings()).toMatchObject(b)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject(a)
+		expect(reopened.getGlobalState("currentApiConfigName")).toBe("a")
+	})
+	it("commits provider patches together and preserves omitted fields", async () => {
+		const { proxy, context, replacement } = await setup()
+		await proxy.setValues({ ...replacement, currentApiConfigName: "patched" })
+		await proxy.setValue("openAiApiKey", "rotated-key")
+		await proxy.updateGlobalState("modelTemperature", 0)
+		await proxy.storeSecret("openAiApiKey", "final-key")
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings()).toMatchObject({
+			...replacement,
+			modelTemperature: 0,
+			openAiApiKey: "final-key",
 		})
-		expect(storedSecrets.get("openAiApiKey")).toBe("third-key")
+		expect(reopened.getGlobalState("currentApiConfigName")).toBe("patched")
+	})
+	it("owns submitted objects and never returns mutable snapshot references", async () => {
+		const { proxy, replacement } = await setup()
+		const values = { ...replacement, openAiHeaders: { "X-Test": "original" } }
+		const pending = proxy.setProviderSettings(values)
+		values.openAiHeaders["X-Test"] = "changed"
+		await pending
+		const read = proxy.getGlobalState("openAiHeaders")
+		expect(read).toEqual({ "X-Test": "original" })
+		if (read) read["X-Test"] = "mutated"
+		expect(proxy.getProviderSettings().openAiHeaders).toEqual({ "X-Test": "original" })
+	})
+	it("does not resurrect a pending snapshot after reset", async () => {
+		const { proxy, context, store, storedSecrets, replacement } = await setup()
+		const blocked = gate()
+		store.mockImplementation(async (key, value) => {
+			if (key === ACTIVE_PROVIDER_SECRET_KEY) {
+				blocked.entered()
+				await blocked.pending
+			}
+			storedSecrets.set(key, value)
+		})
+		const writing = proxy.setProviderSettings(replacement)
+		await blocked.reached
+		storedSecrets.set(
+			PROVIDER_PROFILES_SECRET_KEY,
+			JSON.stringify({ currentApiConfigName: "legacy", apiConfigs: { legacy: replacement } }),
+		)
+		const reset = proxy.resetAllState()
+		blocked.release()
+		await Promise.all([writing, reset])
+		expect(recordSchema.parse(JSON.parse(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY) ?? "null")).values).toEqual(
+			{},
+		)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(reopened.getProviderSettings().openAiApiKey).toBeUndefined()
 	})
 })

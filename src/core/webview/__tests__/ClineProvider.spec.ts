@@ -5431,7 +5431,7 @@ describe("ClineProvider", () => {
 		// Should load the saved config for architect mode
 		expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "test-config" })
-		expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+		expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 	})
 
 	it("prefers this window's mode profile over one another window saved in shared storage", async () => {
@@ -6269,7 +6269,7 @@ describe("ClineProvider", () => {
 			// Verify saved config was loaded
 			expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 			expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "saved-config" })
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "saved-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("saved-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6707,7 +6707,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6759,7 +6759,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 		})
 
 		test("handles successful saveApiConfiguration", async () => {

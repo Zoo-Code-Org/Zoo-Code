@@ -1,0 +1,82 @@
+import type { SecretStorage } from "vscode"
+import { z } from "zod"
+import {
+	PROVIDER_SETTINGS_KEYS,
+	providerSettingsSchema,
+	type ProviderSettings,
+	codebaseIndexProviderSchema,
+	type CodebaseIndexProvider,
+} from "@roo-code/types"
+
+// Internal records must not enter the settings export or webview secret status.
+export const ACTIVE_PROVIDER_SECRET_KEY = "roo_cline_active_provider"
+export const PROVIDER_PROFILES_SECRET_KEY = "roo_cline_config_api_config"
+
+export type ActiveProviderSettings = Omit<ProviderSettings, keyof CodebaseIndexProvider> & {
+	currentApiConfigName?: string
+}
+// Indexing credentials belong to the global index configuration, not an LLM profile.
+const indexKeys = new Set<string>(codebaseIndexProviderSchema.keyof().options)
+const activeKeys = new Set<string>([
+	...PROVIDER_SETTINGS_KEYS.filter((key) => !indexKeys.has(key)),
+	"currentApiConfigName",
+])
+const valuesSchema = providerSettingsSchema.extend({ currentApiConfigName: z.string().optional() })
+const snapshotSchema = z.object({ version: z.literal(1), values: valuesSchema })
+const legacyProfilesSchema = z.object({
+	currentApiConfigName: z.string(),
+	apiConfigs: z.record(z.string(), z.unknown()),
+})
+
+export function isActiveProviderKey(key: string): key is keyof ActiveProviderSettings {
+	return activeKeys.has(key)
+}
+
+export function pickActiveProviderValues(values: object): ActiveProviderSettings {
+	return structuredClone(Object.fromEntries(Object.entries(values).filter(([key]) => isActiveProviderKey(key))))
+}
+
+export type ActiveProviderLoad =
+	{ status: "loaded"; values: ActiveProviderSettings } | { status: "missing" | "invalid" | "unreadable" }
+
+/** Read one complete record. Never combine legacy endpoint and key fields. */
+export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "get">): Promise<ActiveProviderLoad> {
+	let raw: string | undefined
+	try {
+		raw = await storage.get(ACTIVE_PROVIDER_SECRET_KEY)
+	} catch {
+		return { status: "unreadable" }
+	}
+	if (raw !== undefined) {
+		try {
+			const result = snapshotSchema.safeParse(JSON.parse(raw))
+			return result.success
+				? { status: "loaded", values: pickActiveProviderValues(result.data.values) }
+				: { status: "invalid" }
+		} catch {
+			return { status: "invalid" }
+		}
+	}
+
+	// Legacy profiles already contain each destination and its credentials together.
+	// Do not write during hydration: another window can commit a newer record now.
+	try {
+		raw = await storage.get(PROVIDER_PROFILES_SECRET_KEY)
+	} catch {
+		return { status: "unreadable" }
+	}
+	if (raw === undefined) return { status: "missing" }
+	try {
+		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
+		if (!profiles.success) return { status: "invalid" }
+		const name = profiles.data.currentApiConfigName
+		const selected = profiles.data.apiConfigs[name]
+		if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return { status: "invalid" }
+		const values = valuesSchema.safeParse({ ...selected, currentApiConfigName: name })
+		return values.success
+			? { status: "loaded", values: pickActiveProviderValues(values.data) }
+			: { status: "invalid" }
+	} catch {
+		return { status: "invalid" }
+	}
+}
