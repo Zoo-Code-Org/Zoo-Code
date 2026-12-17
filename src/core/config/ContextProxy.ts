@@ -679,18 +679,16 @@ export class ContextProxy {
 
 	public async setProviderSettings(values: ProviderSettings) {
 		return this.providerSettingsLock.runExclusive(async () => {
-			// Profiles replace the active settings. Clear omitted credentials before
-			// publishing a new endpoint so a failed deletion cannot pair it with an old key.
-			const omittedSecrets = PROVIDER_SETTINGS_KEYS.filter(isSecretStateKey).filter(
-				(key) => values[key] === undefined,
-			)
-			await this.setValues(Object.fromEntries(omittedSecrets.map((key) => [key, undefined])))
+			// Remove every old profile credential before changing destinations, including
+			// keys that have replacements. A failed replacement must not restore an old key.
+			const profileSecrets = PROVIDER_SETTINGS_KEYS.filter(isSecretStateKey)
+			await this.setValues(Object.fromEntries(profileSecrets.map((key) => [key, undefined])))
 
 			const replacedSettings = PROVIDER_SETTINGS_KEYS.filter((key) => !isSecretStateKey(key))
 				.filter((key) => this.stateCache[key] !== undefined)
 				.map((key) => [key, undefined])
 			const suppliedSettings = Object.fromEntries(
-				Object.entries(values).filter(([key, value]) => !isSecretStateKey(key) || value !== undefined),
+				Object.entries(values).filter(([key]) => !isSecretStateKey(key)),
 			)
 
 			await this.setValues({
@@ -699,6 +697,13 @@ export class ContextProxy {
 				// Keep empty headers as an object for serialization through IPC.
 				...(values.openAiHeaders !== undefined ? { openAiHeaders: values.openAiHeaders || {} } : {}),
 			})
+			// Wait for destinations to reach storage before installing replacement keys.
+			// A failed switch can leave an unconfigured profile; it must never reuse old credentials.
+			await this.setValues(
+				Object.fromEntries(
+					profileSecrets.filter((key) => values[key] !== undefined).map((key) => [key, values[key]]),
+				),
+			)
 		})
 	}
 
