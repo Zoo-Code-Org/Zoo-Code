@@ -28,58 +28,25 @@ describe("worktree include draft action", () => {
 		vi.useRealTimers()
 	})
 
-	it("requests a draft with the exact patterns and waits for the host result", () => {
-		vi.useFakeTimers()
-		render(<WorktreesView />)
-		receive({
-			type: "worktreeList",
-			worktrees: [],
-			isGitRepo: true,
-			isMultiRoot: false,
-			isSubfolder: false,
-			gitRootPath: "/workspace",
-		})
-		receive({
-			type: "worktreeIncludeStatus",
-			worktreeIncludeStatus: { exists: false, hasGitignore: true, gitignoreContent: "node_modules\n.env" },
-		})
-		const button = screen.getByRole("button", { name: "Open draft from .gitignore" })
-		fireEvent.click(button)
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "createWorktreeInclude",
-			worktreeIncludeContent: "node_modules\n.env",
-		})
-		expect(button).toBeDisabled()
-		act(() => vi.advanceTimersByTime(600))
-		expect(button).toBeDisabled()
-		receive({ type: "worktreeResult", success: true, text: "Unrelated worktree completed" })
-		expect(button).toBeDisabled()
-		receive({ type: "worktreeIncludeDraftResult", success: true, text: "Draft opened" })
-		expect(button).toBeEnabled()
-		// A prepared draft is not a saved include file.
-		expect(screen.getByText(translations.noIncludeFile)).toBeInTheDocument()
-		expect(screen.queryByText(translations.includeFileExists)).not.toBeInTheDocument()
-		receive({ type: "worktreeIncludeStatus", worktreeIncludeStatus: { exists: true, hasGitignore: true } })
-		expect(screen.getByText(translations.includeFileExists)).toBeInTheDocument()
-		expect(screen.queryByRole("button", { name: "Open draft from .gitignore" })).not.toBeInTheDocument()
-	})
-
-	it("allows retry after the host cannot open the draft", () => {
+	it("requests an editor command from metadata without waiting for a reply", () => {
 		render(<WorktreesView />)
 		receive({ type: "worktreeList", worktrees: [], isGitRepo: true })
-		receive({
-			type: "worktreeIncludeStatus",
-			worktreeIncludeStatus: { exists: false, hasGitignore: true, gitignoreContent: "dist" },
-		})
+		receive({ type: "worktreeIncludeStatus", worktreeIncludeStatus: { exists: false, hasGitignore: true } })
 		const button = screen.getByRole("button", { name: "Open draft from .gitignore" })
 		fireEvent.click(button)
-		receive({ type: "worktreeIncludeDraftResult", success: false, text: "display failed" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "createWorktreeInclude" })
 		expect(button).toBeEnabled()
 		fireEvent.click(button)
 		expect(
 			vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "createWorktreeInclude"),
 		).toHaveLength(2)
+		// A draft command is not a saved include file.
+		expect(screen.getByText(translations.noIncludeFile)).toBeInTheDocument()
+		receive({ type: "worktreeIncludeStatus", worktreeIncludeStatus: { exists: true, hasGitignore: true } })
+		expect(screen.getByText(translations.includeFileExists)).toBeInTheDocument()
+		expect(screen.queryByRole("button", { name: "Open draft from .gitignore" })).not.toBeInTheDocument()
 	})
+
 	it("polls saved include status and stops after unmount", () => {
 		vi.useFakeTimers()
 		try {

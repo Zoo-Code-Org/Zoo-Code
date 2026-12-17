@@ -4758,22 +4758,12 @@ export const webviewMessageHandler = async (
 
 		case "createWorktreeInclude": {
 			try {
-				const { success, message: text } = await handleCreateWorktreeInclude(
-					provider,
-					message.worktreeIncludeContent ?? "",
-				)
-
-				await provider.postMessageToWebview({ type: "worktreeIncludeDraftResult", success, text })
+				await handleCreateWorktreeInclude(provider)
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error)
 				provider.log(`Error opening worktree include draft: ${errorMessage}`)
-				await provider.postMessageToWebview({
-					type: "worktreeIncludeDraftResult",
-					success: false,
-					text: errorMessage,
-				})
+				void vscode.window.showErrorMessage(errorMessage)
 			}
-
 			break
 		}
 

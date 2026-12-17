@@ -8,6 +8,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as os from "os"
+import * as fs from "fs/promises"
 
 import type {
 	WorktreeResult,
@@ -237,9 +238,11 @@ export async function handleGetWorktreeDefaults(_provider: ClineProvider): Promi
 	}
 }
 
-export async function handleGetWorktreeIncludeStatus(provider: ClineProvider): Promise<WorktreeIncludeStatus> {
+export async function handleGetWorktreeIncludeStatus(
+	provider: Pick<ClineProvider, "cwd">,
+): Promise<WorktreeIncludeStatus> {
 	const cwd = provider.cwd
-	return worktreeIncludeService.getStatus(cwd)
+	return worktreeIncludeService.getStatus(cwd, { includeGitignoreContent: false })
 }
 
 export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, branch: string): Promise<boolean> {
@@ -249,9 +252,9 @@ export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, 
 
 export async function handleCreateWorktreeInclude(
 	provider: Pick<ClineProvider, "cwd" | "log">,
-	content: string,
 ): Promise<WorktreeResult> {
 	try {
+		const content = await fs.readFile(path.join(provider.cwd, ".gitignore"), "utf-8")
 		await openWorktreeIncludeDraft(content)
 		const message = t("worktrees:includeDraftOpened", { path: path.join(provider.cwd, ".worktreeinclude") })
 		void vscode.window.showInformationMessage(message)

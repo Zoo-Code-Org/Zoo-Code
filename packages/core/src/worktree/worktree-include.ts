@@ -37,6 +37,7 @@ const execFileAsync = promisify(execFile)
  * All methods are platform-agnostic and don't depend on VSCode APIs.
  */
 export class WorktreeIncludeService {
+	private readonly pendingStatuses = new Map<string, Promise<WorktreeIncludeStatus>>()
 	/**
 	 * Check if .worktreeinclude exists in a directory
 	 */
@@ -69,7 +70,22 @@ export class WorktreeIncludeService {
 	/**
 	 * Get the status of .worktreeinclude and .gitignore
 	 */
-	async getStatus(dir: string): Promise<WorktreeIncludeStatus> {
+	async getStatus(dir: string, options: { includeGitignoreContent?: boolean } = {}): Promise<WorktreeIncludeStatus> {
+		const includeContent = options.includeGitignoreContent ?? true
+		const key = `${dir}\0${includeContent}`
+		let pending = this.pendingStatuses.get(key)
+		if (!pending) {
+			pending = this.readStatus(dir, includeContent)
+			this.pendingStatuses.set(key, pending)
+		}
+		try {
+			return { ...(await pending) }
+		} finally {
+			if (this.pendingStatuses.get(key) === pending) this.pendingStatuses.delete(key)
+		}
+	}
+
+	private async readStatus(dir: string, includeContent: boolean): Promise<WorktreeIncludeStatus> {
 		const worktreeIncludePath = path.join(dir, ".worktreeinclude")
 		const gitignorePath = path.join(dir, ".gitignore")
 
@@ -85,8 +101,12 @@ export class WorktreeIncludeService {
 		}
 
 		try {
-			gitignoreContent = await fs.readFile(gitignorePath, "utf-8")
-			hasGitignore = true
+			if (includeContent) {
+				gitignoreContent = await fs.readFile(gitignorePath, "utf-8")
+				hasGitignore = true
+			} else {
+				hasGitignore = (await fs.stat(gitignorePath)).isFile()
+			}
 		} catch {
 			hasGitignore = false
 		}

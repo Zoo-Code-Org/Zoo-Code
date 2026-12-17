@@ -28,7 +28,6 @@ export const WorktreesView = () => {
 
 	// Worktree include status
 	const [includeStatus, setIncludeStatus] = useState<WorktreeIncludeStatus | null>(null)
-	const [isOpeningDraft, setIsOpeningDraft] = useState(false)
 
 	// Modals
 	const [showCreateModal, setShowCreateModal] = useState(false)
@@ -70,10 +69,6 @@ export const WorktreesView = () => {
 					fetchIncludeStatus()
 					break
 				}
-				case "worktreeIncludeDraftResult": {
-					setIsOpeningDraft(false)
-					break
-				}
 			}
 		}
 
@@ -96,12 +91,8 @@ export const WorktreesView = () => {
 
 	// Prepare an editor draft. Saving it is a separate user action.
 	const handleCreateWorktreeInclude = useCallback(() => {
-		if (!includeStatus?.gitignoreContent) return
-		setIsOpeningDraft(true)
-		vscode.postMessage({
-			type: "createWorktreeInclude",
-			worktreeIncludeContent: includeStatus.gitignoreContent,
-		})
+		if (!includeStatus?.hasGitignore) return
+		vscode.postMessage({ type: "createWorktreeInclude" })
 	}, [includeStatus])
 
 	// Handle switch worktree
@@ -286,11 +277,7 @@ export const WorktreesView = () => {
 							<>
 								<span>{t("worktrees:noIncludeFile")}</span>
 								{includeStatus.hasGitignore && (
-									<Button
-										variant="secondary"
-										size="sm"
-										onClick={handleCreateWorktreeInclude}
-										disabled={isOpeningDraft}>
+									<Button variant="secondary" size="sm" onClick={handleCreateWorktreeInclude}>
 										{t("worktrees:createFromGitignore")}
 									</Button>
 								)}

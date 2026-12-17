@@ -1,6 +1,6 @@
 ---- MODULE WorktreeIncludeWrite ----
 (* PR #2987: handleCreateWorktreeInclude calls openWorktreeIncludeDraft.
-   Source: patterns. Sink: unbound openTextDocument, then showTextDocument. *)
+   Source: current gitignore patterns read by the host. Sink: unbound openTextDocument, then showTextDocument. *)
 (* First expectations preceded this implementation. Prepare, display, error,
    discard and cancelled Save must not write. Explicit Save As is an oracle. *)
 (* Historical ratchet: two added invariants and three gaps in the old writer
@@ -24,6 +24,10 @@
 (* CodeRabbit comment7823258850: add pending-operation isolation.
    Expect a shared draft response to complete an unrelated pending operation.
    Selected-link Save As remains a model gap; real editor tests check it. *)
+(* Review6402101757: the draft command uses native editor feedback,
+   with no reply or busy state. This removes lost/stale reply recovery.
+   Background metadata is checked in WorktreeIncludeStatus.
+   Expect the write model to stay unchanged; no new model finding is claimed. *)
 CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice, SharedResponse
 VARIABLES written, phase, confirmed, notice, pending
 vars == <<written, phase, confirmed, notice, pending>>
