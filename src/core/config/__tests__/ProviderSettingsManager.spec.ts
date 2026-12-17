@@ -1055,6 +1055,24 @@ describe("ProviderSettingsManager", () => {
 			})
 		})
 
+		it("does not persist an activation that fails validation", async () => {
+			await providerSettingsManager.saveConfig("test", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "prohibited-model",
+				id: "test-id",
+			})
+			mockSecrets.get.mockResolvedValue(mockSecrets.store.mock.lastCall?.[1])
+			mockSecrets.store.mockClear()
+			const error = new Error("Profile prohibited")
+			const validate = vi.fn(() => {
+				throw error
+			})
+
+			await expect(providerSettingsManager.activateProfile({ id: "test-id" }, validate)).rejects.toBe(error)
+			expect(validate).toHaveBeenCalledWith(expect.objectContaining({ openRouterModelId: "prohibited-model" }))
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+		})
+
 		it("should throw error when config does not exist", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({

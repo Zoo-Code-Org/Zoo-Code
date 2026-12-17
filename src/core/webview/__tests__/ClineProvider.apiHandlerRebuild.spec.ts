@@ -4,6 +4,7 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
+import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 import { getModelId, RooCodeEventName } from "@roo-code/types"
 
@@ -139,6 +140,7 @@ vi.mock("@roo-code/cloud", () => ({
 		get instance() {
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				getAllowList: () => ({ allowAll: true, providers: {} }),
 			}
 		},
 	},
@@ -290,6 +292,30 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 
 		await provider.resolveWebviewView(mockWebviewView)
+	})
+
+	test.each([true, false])("checks policy when saving a profile (activate: %s)", async (activate) => {
+		const instance = CloudService.instance
+		const cloud = vi.spyOn(CloudService, "instance", "get").mockReturnValue(instance)
+		vi.spyOn(instance, "getAllowList").mockReturnValue({ allowAll: false, providers: {} })
+
+		try {
+			const manager = provider["providerSettingsManager"]
+			const id = await provider.upsertProviderProfile(
+				"test-config",
+				defaultTaskOptions.apiConfiguration,
+				activate,
+			)
+			if (activate) {
+				expect(id).toBeUndefined()
+				expect(manager.saveConfig).not.toHaveBeenCalled()
+			} else {
+				expect(id).toBeDefined()
+				expect(manager.saveConfig).toHaveBeenCalledOnce()
+			}
+		} finally {
+			cloud.mockRestore()
+		}
 	})
 
 	describe("upsertProviderProfile", () => {
@@ -825,6 +851,28 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 	})
 
 	describe("activateProviderProfile", () => {
+		test("blocks activation of a saved profile excluded by the current policy", async () => {
+			const instance = CloudService.instance
+			const cloud = vi.spyOn(CloudService, "instance", "get").mockReturnValue(instance)
+			vi.spyOn(instance, "getAllowList").mockReturnValue({ allowAll: false, providers: {} })
+			const manager = provider["providerSettingsManager"]
+			const profile = await manager.getProfile({ name: "test-config" })
+			const activated = vi.fn()
+
+			vi.mocked(manager.activateProfile).mockImplementation(async (_args, validate) => {
+				validate?.(profile)
+				activated()
+				return profile
+			})
+
+			try {
+				await expect(provider.activateProviderProfile({ name: "test-config" })).rejects.toThrow()
+				expect(activated).not.toHaveBeenCalled()
+			} finally {
+				cloud.mockRestore()
+			}
+		})
+
 		test("serializes provider profile mutations without interleaving", async () => {
 			const events: string[] = []
 			let resolveFirst!: () => void
@@ -1015,7 +1063,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "ask-profile")
 			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
 			expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.ModeChanged, "ask")
-			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith({ name: "ask-profile" })
+			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith(
+				{ name: "ask-profile" },
+				expect.any(Function),
+			)
 		})
 
 		test("calls updateApiConfiguration when provider/model unchanged but settings differ (explicit profile switch)", async () => {

@@ -3,8 +3,9 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 
 import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
+import { CloudService } from "@roo-code/cloud"
 import type { HistoryItem } from "@roo-code/types"
-import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
+import { ORGANIZATION_ALLOW_ALL, providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { ContextProxy } from "../../config/ContextProxy"
@@ -240,7 +241,7 @@ vi.mock("@roo-code/cloud", () => ({
 		get instance() {
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
-				getAllowList: vi.fn().mockResolvedValue("*"),
+				getAllowList: vi.fn().mockReturnValue(ORGANIZATION_ALLOW_ALL),
 				getUserInfo: vi.fn().mockReturnValue(null),
 				canShareTask: vi.fn().mockResolvedValue(false),
 				canSharePublicly: vi.fn().mockResolvedValue(false),
@@ -886,6 +887,26 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(state.currentApiConfigName).toBeUndefined()
 			expect(state.apiConfiguration).toEqual(activeTask.apiConfiguration)
 			expect(state.currentTaskId).toBe(activeTask.taskId)
+		})
+
+		it("rejects history restoration when the effective fallback profile is prohibited", async () => {
+			const instance = CloudService.instance
+			const cloud = vi.spyOn(CloudService, "instance", "get").mockReturnValue(instance)
+			vi.mocked(instance.getAllowList).mockReturnValue({ allowAll: false, providers: {} })
+
+			try {
+				await expect(
+					provider.createTaskWithHistoryItem(
+						createHistoryItem({ id: "blocked-history", task: "Blocked history" }),
+						{
+							startTask: false,
+						},
+					),
+				).rejects.toThrow("errors.violated_organization_allowlist")
+				expect(vi.mocked(Task)).not.toHaveBeenCalled()
+			} finally {
+				cloud.mockRestore()
+			}
 		})
 
 		it("passes the profile's tool repetition limits to the Task when resuming from history", async () => {

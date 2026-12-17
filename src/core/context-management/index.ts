@@ -4,7 +4,13 @@ import crypto from "crypto"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { ApiHandler, ApiHandlerCreateMessageMetadata } from "../../api"
-import { MAX_CONDENSE_THRESHOLD, MIN_CONDENSE_THRESHOLD, summarizeConversation, SummarizeResponse } from "../condense"
+import {
+	MAX_CONDENSE_THRESHOLD,
+	MIN_CONDENSE_THRESHOLD,
+	summarizeConversation,
+	SummarizeResponse,
+	type SummarizeConversationOptions,
+} from "../condense"
 import { ApiMessage } from "../task-persistence/apiMessages"
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "@roo-code/types"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
@@ -34,7 +40,7 @@ export const TOKEN_BUFFER_PERCENTAGE = 0.1
  */
 export async function estimateTokenCount(
 	content: Array<Anthropic.Messages.ContentBlockParam>,
-	apiHandler: ApiHandler,
+	apiHandler: Pick<ApiHandler, "countTokens">,
 ): Promise<number> {
 	if (!content || content.length === 0) return 0
 	return apiHandler.countTokens(content)
@@ -264,7 +270,7 @@ export type ContextManagementOptions = {
 	totalTokens: number
 	contextWindow: number
 	maxTokens?: number | null
-	apiHandler: ApiHandler
+	apiHandler: SummarizeConversationOptions["apiHandler"]
 	autoCondenseContext: boolean
 	autoCondenseContextPercent: number
 	systemPrompt: string

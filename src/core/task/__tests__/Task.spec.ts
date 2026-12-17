@@ -29,6 +29,9 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import { ProfileValidator } from "../../../shared/ProfileValidator"
+import { OrganizationAllowListViolationError } from "../../../utils/errors"
+
 import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
@@ -760,6 +763,49 @@ describe("Cline", () => {
 			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
 			return task
 		}
+
+		it("blocks dispatch if policy changes while preparing a request", async () => {
+			const task = await createAutoApprovedTask()
+			const validate = vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValue(true)
+			const createMessage = vi.spyOn(task.api, "createMessage")
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockImplementation(async () => {
+				validate.mockReturnValue(false)
+				return "mock system prompt"
+			})
+
+			try {
+				await expect(task.attemptApiRequest(0).next()).rejects.toBeInstanceOf(
+					OrganizationAllowListViolationError,
+				)
+				expect(validate).toHaveBeenCalledWith(mockApiConfig, expect.anything())
+				expect(createMessage).not.toHaveBeenCalled()
+			} finally {
+				validate.mockRestore()
+			}
+		})
+
+		it("rechecks the retained handler before sending context for summarization or token counting", async () => {
+			const task = await createAutoApprovedTask()
+			const validate = vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValue(true)
+			const api = task["getContextManagementApi"]()
+			const createMessage = vi.spyOn(task.api, "createMessage")
+			const countTokens = vi.spyOn(task.api, "countTokens").mockResolvedValue(1)
+			const content = [{ type: "text" as const, text: "task context" }]
+
+			try {
+				expect(api.getModel()).toEqual(task.api.getModel())
+				await expect(api.countTokens(content)).resolves.toBe(1)
+				validate.mockReturnValue(false)
+				expect(() => api.countTokens(content)).toThrow(OrganizationAllowListViolationError)
+				expect(() => api.createMessage("Summarize", [{ role: "user", content }])).toThrow(
+					OrganizationAllowListViolationError,
+				)
+				expect(countTokens).toHaveBeenCalledOnce()
+				expect(createMessage).not.toHaveBeenCalled()
+			} finally {
+				validate.mockRestore()
+			}
+		})
 
 		it("captures one exception across retries with a simulated provider capture contract", async () => {
 			const task = await createAutoApprovedTask()
