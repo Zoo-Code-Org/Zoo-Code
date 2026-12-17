@@ -11,7 +11,11 @@ import * as theme from "../theme.js"
 
 import MetricsDisplay from "./MetricsDisplay.js"
 
-interface HeaderProps extends ExtensionHostOptions {
+export interface HeaderProps extends Omit<ExtensionHostOptions, "provider" | "reasoningEffort"> {
+	/** Display values; the extension-reported profile wins over CLI flags. */
+	provider: string
+	model: string
+	reasoningEffort?: string
 	version: string
 	tokenUsage?: TokenUsage | null
 	contextWindow?: number

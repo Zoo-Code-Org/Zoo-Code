@@ -41,6 +41,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 		setCurrentMode,
 		setTokenUsage,
 		setRouterModels,
+		setApiConfiguration,
 		setTaskHistory,
 		currentTodos,
 		setTodos,
@@ -315,6 +316,15 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 					setCurrentMode(newMode)
 				}
 
+				// Track the extension-reported API configuration so the
+				// header can show the active profile instead of the CLI
+				// flag defaults.
+				const newApiConfiguration = state.apiConfiguration
+
+				if (newApiConfiguration) {
+					setApiConfiguration(newApiConfiguration)
+				}
+
 				// Extract and update task history from state
 				const newTaskHistory = state.taskHistory
 
@@ -397,6 +407,7 @@ export function useMessageHandlers({ nonInteractive }: UseMessageHandlersOptions
 			setCurrentMode,
 			setTokenUsage,
 			setRouterModels,
+			setApiConfiguration,
 			setTaskHistory,
 		],
 	)

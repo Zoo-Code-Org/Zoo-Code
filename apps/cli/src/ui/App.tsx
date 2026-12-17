@@ -11,6 +11,7 @@ import { getContextWindow } from "@/lib/utils/context-window.js"
 import * as theme from "./theme.js"
 import { useCLIStore } from "./store.js"
 import { useUIStateStore } from "./stores/uiStateStore.js"
+import { resolveHeaderIdentity } from "./headerIdentity.js"
 
 // Import extracted hooks.
 import {
@@ -126,6 +127,10 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	const contextWindow = useMemo(() => {
 		return getContextWindow(routerModels, apiConfiguration)
 	}, [routerModels, apiConfiguration])
+
+	// The header shows the extension-reported profile over the CLI flag
+	// defaults, per field.
+	const headerIdentity = resolveHeaderIdentity(extensionHostOptions, apiConfiguration)
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const autocompleteRef = useRef<AutocompleteInputHandle<any>>(null)
@@ -463,6 +468,9 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 			<Box flexShrink={0}>
 				<Header
 					{...extensionHostOptions}
+					provider={headerIdentity.provider}
+					model={headerIdentity.model}
+					reasoningEffort={headerIdentity.reasoningEffort}
 					mode={currentMode || mode}
 					version={version}
 					tokenUsage={tokenUsage}
