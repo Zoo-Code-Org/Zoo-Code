@@ -10,7 +10,8 @@
    Failure F4: a rejected URL throws during settings link rendering.
    Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted, RenderSafe,
    InvalidRenderHasNoLink, NoPreviousHandlerUse, NoDraftBalanceQuery,
-   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled, NoFailureRehydrate, and StreamFailureReported.
+   CallbackOriginBound, InvalidRetryRequiresUser, HeadlessErrorSettled,
+   NoFailureRehydrate, and StreamFailureReported.
    Expected: reproduce partial validation and hostname replacement; no new finding.
    Authored after review and initial edits. Parsing is a class oracle; this
    model does not copy WHATWG parsing or claim DNS and redirect protection.
