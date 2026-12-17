@@ -133,9 +133,19 @@ describe("coding run orchestration", () => {
 	it("prepares host telemetry through the capture wrapper before task dispatch", async () => {
 		const { runtime } = syntheticRuntime({ finalFiles: [], complete: false })
 		const order: string[] = []
+		let release!: () => void
+		let entered!: () => void
+		const preparing = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const pending = new Promise<void>((resolve) => {
+			release = resolve
+		})
 		runtime.prepareHostPerformance = async function () {
 			assert.equal(this, runtime)
 			order.push("prepare")
+			entered()
+			await pending
 		}
 		const connect = runtime.connect.bind(runtime)
 		runtime.connect = () => {
@@ -148,7 +158,7 @@ describe("coding run orchestration", () => {
 				},
 			}
 		}
-		await runCodingFixtureOnce({
+		const running = runCodingFixtureOnce({
 			fixtureName: "clamp-range",
 			repIndex: 0,
 			credential: "mock",
@@ -156,6 +166,14 @@ describe("coding run orchestration", () => {
 			gradingRuntime: createLocalSubprocessGradingRuntime(),
 			scratchDir: await scratch(),
 		})
+		await preparing
+		try {
+			await new Promise((resolve) => setImmediate(resolve))
+			assert.deepEqual(order, ["prepare"])
+		} finally {
+			release()
+		}
+		await running
 		assert.deepEqual(order, ["prepare", "dispatch"])
 	})
 

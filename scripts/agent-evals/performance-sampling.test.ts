@@ -57,3 +57,33 @@ for (const failure of ["reject", -1, NaN, Infinity] as const)
 		await tick()
 		assert.deepEqual(await sampler.stop(), { peakBytes: null, samples: 1, intervalMs: 50 })
 	})
+
+it("coalesces ticks while the first read is pending", async () => {
+	let tick!: () => Promise<void> | undefined
+	let release!: (value: number) => void
+	let reads = 0
+	let cancelled = false
+	const sampler = sampleHeap(
+		() => {
+			reads++
+			return new Promise<number>((resolve) => {
+				release = resolve
+			})
+		},
+		50,
+		(callback) => {
+			tick = callback
+			return () => {
+				cancelled = true
+			}
+		},
+	)
+	const pendingTicks = [tick(), tick(), tick()]
+	assert.equal(reads, 1)
+	release(73)
+	await Promise.all(pendingTicks)
+	assert.deepEqual(await sampler.stop(), { peakBytes: 73, samples: 1, intervalMs: 50 })
+	assert.equal(cancelled, true)
+	await tick()
+	assert.equal(reads, 1)
+})

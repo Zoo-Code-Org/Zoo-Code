@@ -1342,16 +1342,37 @@ for (const fails of [false, true])
 		})
 		const f = harness("success")
 		let prepared = false
+		let release!: () => void
+		let entered!: () => void
+		const preparing = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const pending = new Promise<void>((resolve) => {
+			release = resolve
+		})
 		f.runtime.prepareHostPerformance = async () => {
+			entered()
+			await pending
 			await f.runtime.pause(2000)
 			prepared = true
 			if (fails) throw new Error("optional collector failed")
 		}
-		const result = await runAgentFixture(f.runtime, {
+		const running = runAgentFixture(f.runtime, {
 			fixtureName: `collector-activation-${fails}`,
 			credential: CREDENTIAL,
 			observers: { shouldStop: () => true },
 		})
+		await preparing
+		try {
+			await new Promise((resolve) => setImmediate(resolve))
+			assert.equal(
+				f.commands.some((command) => command.commandName === TaskCommandName.StartNewTask),
+				false,
+			)
+		} finally {
+			release()
+		}
+		const result = await running
 		assert.equal(prepared, true)
 		assert.equal(result.execution.activated, true)
 		assert.equal(result.execution.taskAccepted, true)

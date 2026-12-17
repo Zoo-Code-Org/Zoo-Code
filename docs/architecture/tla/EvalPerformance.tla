@@ -7,7 +7,7 @@
 \* Local review: a nonnegative count helper rejected negative percentage deltas. Add ValidMeasurementsAvailable.
 \* Expect: RejectNegative fails for a measured improvement. Result: it fails. The real-code replay failed before the fix.
 \* Base passes in 96 states. Four sabotage variants fail. The signed-delta property test passes after the fix.
-\* Cost: one model and five configs. Time was not measured. Review ratchet: 5 covered, 0 added, 13 gap.
+\* Cost: one model and five configs. Time was not measured. Review ratchet: 5 covered, 0 added, 17 gap.
 \* PR #3066 review 6384520918: covered missing subset data, provider semantics, runtime identity, and zero accounting.
 \* Threads: discussion_r4956765562 and discussion_r4956765571. The measured and compatible oracles cover these rules.
 \* Gaps: workflow expression contexts, regression-evidence coverage, and three test-assertion findings.
@@ -25,6 +25,9 @@
 \* Retained-output equality is checked in a temporary reference model across all 16 guard combinations.
 \* Guidance: https://learntla.com/topics/optimization.html and https://learntla.com/topics/tips.html
 \* Round four, review 6385715100: three distinct findings add independent observer, preparation, and timeout rules in Driver.
+\* Round five, review 6386088074: four test-strength gaps. Models cannot inspect pending-call assertions or code test coverage.
+\* Thread discussion_r4958060827 covers await tests; the review also requests plan, launcher-read, and overlapping-tick tests.
+\* The plan rules have a separate model. Removing await, ready, or pending guards makes the new code tests fail.
 EXTENDS Integers
 CONSTANTS CheckMeasured, CheckFailures, CheckCompatible, RejectNegative
 VARIABLES delta, measured, successes, compatible, failedWork, stage

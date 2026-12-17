@@ -6,12 +6,9 @@ import { safeWriteJson } from "../../src/utils/safeWriteJson.ts"
 import { runBoundedPreparation } from "./coding-compare.ts"
 import { assertOverheadRevisions } from "./performance-validation.ts"
 import { createPerformanceDriver } from "./performance-driver.ts"
+import { performanceRunOptions, performanceRunEnvironment } from "./performance-run-plan.ts"
 
-const out = process.env.HEAP_BENCHMARK_DIR
-const purpose = process.env.PERF_MEASURE_OVERHEAD === "1" ? "overhead" : "regression"
-const repetitions = Number(process.env.HEAP_REPEATS ?? 5)
-if (!out || !Number.isSafeInteger(repetitions) || repetitions < 2 || repetitions > 100)
-	throw new Error("Set HEAP_BENCHMARK_DIR and HEAP_REPEATS from 2 to 100")
+const { out, purpose, repetitions } = performanceRunOptions(process.env)
 const driver = await createPerformanceDriver(out)
 const { guard } = driver
 
@@ -32,20 +29,13 @@ try {
 		workloads: ["repeated", "unique"],
 	})
 	for (let index = 0; index < repetitions; index++) {
-		for (const variant of index % 2 ? ["candidate", "base"] : ["base", "candidate"]) {
-			const environment = [
-				`HEAP_BENCHMARK_DIR=${path.resolve(out)}`,
-				"HEAP_REPEATS=1",
-				`ZOO_PERFORMANCE_SAMPLING=${purpose === "overhead" && variant === "base" ? "0" : "1"}`,
-				`HEAP_REPEAT_OFFSET=${index}`,
-				`HEAP_PERFORMANCE_GENERATION=${generation}`,
-				`HEAP_RUN_GROUP=${index}-${variant}`,
-				...(process.env.DISPLAY ? [`DISPLAY=${process.env.DISPLAY}`] : []),
-				...(process.env.XAUTHORITY ? [`XAUTHORITY=${process.env.XAUTHORITY}`] : []),
-				...(process.env.HEAP_VSCODE_EXECUTABLE
-					? [`HEAP_VSCODE_EXECUTABLE=${process.env.HEAP_VSCODE_EXECUTABLE}`]
-					: []),
-			]
+		for (const { variant, environment } of performanceRunEnvironment(
+			out,
+			purpose,
+			index,
+			generation,
+			process.env,
+		)) {
 			await runBoundedPreparation(
 				guard,
 				driver.isInterrupted,

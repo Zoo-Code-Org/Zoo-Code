@@ -162,3 +162,8 @@ orders](https://learntla.com/topics/optimization.html), [check model refactors w
 action properties](https://learntla.com/topics/tips.html), and [retain history
 variables when they support a refinement check](https://lamport.azurewebsites.net/tla/auxiliary/auxiliary.html).
 The reference checks compare models. They do not prove the code correct.
+
+The replay driver uses a pure helper for repetition validation, alternating order,
+and sampling settings. Its property tests cover all supported counts. Separate
+tests hold preparation and sample reads pending. Removing the await, collector
+ready check, or pending-read guard makes the tests fail.
