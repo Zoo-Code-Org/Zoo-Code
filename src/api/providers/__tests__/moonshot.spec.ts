@@ -1,6 +1,7 @@
+import { Stream } from "openai/streaming"
 import type { Anthropic } from "@anthropic-ai/sdk"
 
-import { moonshotDefaultModelId, moonshotModels } from "@roo-code/types"
+import { moonshotDefaultModelId } from "@roo-code/types"
 
 import type { ApiHandlerOptions } from "../../../shared/api"
 
@@ -54,6 +55,23 @@ describe("MoonshotHandler", () => {
 		})
 	})
 
+	it.each([
+		{ modelId: "kimi-k3.1-pro", effort: "max", maxTokens: 131_072 },
+		{ modelId: "kimi-k3.1-pro-highspeed", effort: "max", maxTokens: 131_072 },
+		{ modelId: "kimi-future", effort: undefined, maxTokens: undefined },
+	])("sends the request contract for $modelId", async ({ modelId, effort, maxTokens }) => {
+		const selected = new MoonshotHandler({ ...mockOptions, apiModelId: modelId })
+		const create = vi.spyOn(selected["client"].chat.completions, "create")
+		create.mockResolvedValueOnce(Stream.fromSSEResponse(new Response("data: [DONE]\n\n"), new AbortController()))
+
+		for await (const chunk of selected.createMessage("system", [])) {
+			void chunk
+		}
+
+		expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ model: modelId, max_tokens: maxTokens }))
+		expect(create.mock.calls[0]?.[0].reasoning_effort).toBe(effort)
+	})
+
 	describe("getModel", () => {
 		it("should return model info for valid model ID", () => {
 			const model = handler.getModel()
@@ -65,7 +83,7 @@ describe("MoonshotHandler", () => {
 			expect(model.info.supportsPromptCache).toBe(true)
 		})
 
-		it("should return provided model ID with default model info if model does not exist", () => {
+		it("should keep an unknown model ID with conservative metadata", () => {
 			const handlerWithInvalidModel = new MoonshotHandler({
 				...mockOptions,
 				apiModelId: "invalid-model",
@@ -73,8 +91,13 @@ describe("MoonshotHandler", () => {
 			const model = handlerWithInvalidModel.getModel()
 			expect(model.id).toBe("invalid-model") // Returns provided ID
 			expect(model.info).toBeDefined()
-			// Should have the same structural properties as default model
-			expect(model.info.contextWindow).toBe(moonshotModels[moonshotDefaultModelId].contextWindow)
+			expect(model.info.contextWindow).toBe(131_072)
+			expect(model.info.supportsImages).toBe(false)
+			expect(model.info.supportsReasoningEffort).toBeUndefined()
+			expect(model.info.reasoningEffort).toBeUndefined()
+			expect(model.info.preserveReasoning).toBeUndefined()
+			expect(model.info.defaultTemperature).toBeUndefined()
+			expect(model.info.cacheWritesPrice1h).toBeUndefined()
 			expect(model.info.supportsPromptCache).toBe(true)
 			// Unknown models should not send a guessed maxTokens to the API
 			expect(model.info.maxTokens).toBeUndefined()

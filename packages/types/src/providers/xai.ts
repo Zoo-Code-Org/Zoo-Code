@@ -26,6 +26,13 @@ export const xaiModels = {
 		outputPrice: 6.0,
 		cacheWritesPrice: 0.5,
 		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 199_999,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+		},
 		description:
 			"xAI's flagship Grok 4.7 model with 500K ctx, configurable reasoning (low/medium/high/xhigh), and agentic tool calling. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
 		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
@@ -44,6 +51,13 @@ export const xaiModels = {
 		outputPrice: 6.0,
 		cacheWritesPrice: 0.5,
 		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 199_999,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+		},
 		description:
 			"xAI's Grok 4.6 model with 500K ctx, configurable reasoning (low/medium/high/xhigh), and agentic tool calling. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
 		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
@@ -61,7 +75,7 @@ export const xaiModels = {
 		cacheWritesPrice: 0.5,
 		cacheReadsPrice: 0.5,
 		description:
-			"xAI's flagship Grok 4.5 model with 500K context, configurable reasoning (low/medium/high), and agentic tool calling via Responses API.",
+			"xAI's Grok 4.5 model with 500K context, configurable reasoning (low/medium/high), and agentic tool calling via Responses API.",
 		supportsReasoningEffort: ["low", "medium", "high"],
 		reasoningEffort: "high",
 		includedTools: ["search_replace"],

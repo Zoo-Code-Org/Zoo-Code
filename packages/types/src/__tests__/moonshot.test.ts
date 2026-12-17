@@ -90,6 +90,8 @@ describe("moonshot registry", () => {
 			expect(info.supportsPromptCache).toBe(true)
 			expect(info.supportsReasoningEffort).toEqual(["low", "high", "max"])
 			expect(info.reasoningEffort).toBe("max")
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.defaultTemperature).toBe(1.0)
 			expect(info.inputPrice).toBe(4.0)
 			expect(info.outputPrice).toBe(20.0)
 			expect(info.cacheWritesPrice).toBe(4.0)

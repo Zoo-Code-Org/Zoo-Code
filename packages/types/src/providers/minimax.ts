@@ -14,7 +14,7 @@ import {
 // https://platform.minimax.io/docs/guides/pricing-paygo
 // https://platform.minimax.io/docs/m-plan/intro
 export type MinimaxModelId = keyof typeof minimaxModels
-export const minimaxDefaultModelId: MinimaxModelId = "MiniMax-M4"
+export const minimaxDefaultModelId: MinimaxModelId = "MiniMax-M3"
 
 export const minimaxModels = {
 	"MiniMax-M4": {
@@ -30,7 +30,7 @@ export const minimaxModels = {
 		cacheWritesPrice: 0.8,
 		cacheReadsPrice: 0.05,
 		description:
-			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M token context window, and always-on interleaved thinking with tunable thinking depth, built for long-horizon agent and coding tasks. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using M Plan, usage is billed per request, not per token.",
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M token context window, and always-on interleaved thinking, built for long-horizon agent and coding tasks. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using M Plan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M4-Highspeed": {
 		maxTokens: 16_384,
@@ -45,7 +45,7 @@ export const minimaxModels = {
 		cacheWritesPrice: 1.6,
 		cacheReadsPrice: 0.1,
 		description:
-			"MiniMax M4 Highspeed, the high-speed version of MiniMax M4 with the same performance and approximately 2-3x the output speed. Pay-as-you-go only. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using M Plan, usage is billed per request, not per token.",
+			"MiniMax M4 Highspeed, the high-speed version of MiniMax M4 with the same performance and approximately 2-3x the output speed. Pay-as-you-go only. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo.",
 	},
 	"MiniMax-M3.1-Flash": {
 		maxTokens: 16_384,
@@ -60,7 +60,7 @@ export const minimaxModels = {
 		cacheWritesPrice: 0.15,
 		cacheReadsPrice: 0.015,
 		description:
-			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window, image and video input, and always-on thinking with tunable thinking depth (effort low to max, default max). See pricing at https://platform.minimax.io/docs/guides/pricing-paygo.",
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window, image and video input, and always-on thinking. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo.",
 	},
 	"MiniMax-M3": {
 		maxTokens: 16_384,

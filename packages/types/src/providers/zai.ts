@@ -601,6 +601,9 @@ export const zaiApiLineConfigs = {
 } satisfies Record<ZaiApiLine, { name: string; baseUrl: string; isChina: boolean }>
 
 export function getZAiModels(apiLine: ZaiApiLine = "international_coding"): Record<string, ModelInfo> {
+	if (apiLine === "international_coding") {
+		return Object.fromEntries(Object.entries(internationalZAiModels).filter(([id]) => id !== "glm-5.3-flashx"))
+	}
 	const isChina = zaiApiLineConfigs[apiLine].isChina
 	const regionalModels = isChina ? mainlandZAiModels : internationalZAiModels
 	return isChina && apiLine.endsWith("_coding")

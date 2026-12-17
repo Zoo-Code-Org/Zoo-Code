@@ -718,20 +718,20 @@ describe("XAIHandler", () => {
 		},
 	)
 
-	it("should accept the xhigh effort level for grok-4.7", async () => {
-		const grok47Handler = new XAIHandler({
-			apiModelId: "grok-4.7",
+	it.each(["grok-4.7", "grok-4.6"])("should accept the xhigh effort level for %s", async (modelId) => {
+		const selectedHandler = new XAIHandler({
+			apiModelId: modelId,
 			reasoningEffort: "xhigh",
 		})
 
 		mockResponsesCreate.mockResolvedValueOnce(asyncStreamFrom([]))
 
-		const stream = grok47Handler.createMessage("test prompt", [])
+		const stream = selectedHandler.createMessage("test prompt", [])
 		await stream.next()
 
 		expect(mockResponsesCreate.mock.calls[0]?.[0]).toEqual(
 			expect.objectContaining({
-				model: "grok-4.7",
+				model: modelId,
 				reasoning: expect.objectContaining({
 					effort: "xhigh",
 				}),

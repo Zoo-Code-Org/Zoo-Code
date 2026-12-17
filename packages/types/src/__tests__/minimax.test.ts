@@ -49,7 +49,7 @@ describe("minimax registry", () => {
 	})
 
 	describe("MiniMax-M3.1-Flash", () => {
-		it("exposes the multimodal 1M context flash tier with tunable thinking", () => {
+		it("exposes the multimodal 1M context flash tier with reasoning preservation", () => {
 			const info = minimaxModels["MiniMax-M3.1-Flash"]
 			expect(info).toBeDefined()
 			expect(info.maxTokens).toBe(16_384)
@@ -66,7 +66,7 @@ describe("minimax registry", () => {
 
 	describe("defaults", () => {
 		it("the default model id is a curated registry entry", () => {
-			expect(minimaxDefaultModelId).toBe("MiniMax-M4")
+			expect(minimaxDefaultModelId).toBe("MiniMax-M3")
 			expect(minimaxModels[minimaxDefaultModelId]).toBeDefined()
 		})
 	})
