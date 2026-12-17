@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useId, useState } from "react"
 import { VSCodeCheckbox, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 
 import {
 	type ProviderSettings,
+	type ExtensionMessage,
 	type OrganizationAllowList,
 	type RouterModels,
 	requestyDefaultModelId,
@@ -48,6 +49,33 @@ export const Requesty = ({
 		savedConfiguration?.apiProvider === providerIdentifiers.requesty &&
 		apiConfiguration.requestyBaseUrl === savedConfiguration.requestyBaseUrl &&
 		apiConfiguration.requestyApiKey === savedConfiguration.requestyApiKey
+
+	const [refreshError, setRefreshError] = useState<string>()
+	const urlErrorId = useId()
+	useEffect(() => {
+		setRefreshError(undefined)
+	}, [apiConfiguration.requestyBaseUrl, apiConfiguration.requestyApiKey])
+	useEffect(() => {
+		const handleMessage = (event: MessageEvent<ExtensionMessage>) => {
+			const message = event.data
+			if (
+				message.type === RouterModelsMessageType.singleRouterModelFetchResponse &&
+				message.values?.provider === providerIdentifiers.requesty
+			) {
+				setRefreshError(
+					message.success ? undefined : message.error || t("settings:providers.refreshModels.error"),
+				)
+			} else if (
+				message.type === RouterModelsMessageType.routerModels &&
+				message.routerModels?.requesty &&
+				Object.keys(message.routerModels.requesty).length > 0
+			) {
+				setRefreshError(undefined)
+			}
+		}
+		window.addEventListener("message", handleMessage)
+		return () => window.removeEventListener("message", handleMessage)
+	}, [t])
 
 	const [requestyEndpointSelected, setRequestyEndpointSelected] = useState(!!apiConfiguration.requestyBaseUrl)
 
@@ -109,16 +137,23 @@ export const Requesty = ({
 					href={apiKeyUrl}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-vscode-button-background text-vscode-button-foreground shadow hover:bg-vscode-button-background/90 h-9 rounded-md px-3 w-full no-underline">
+					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring bg-vscode-button-background text-vscode-button-foreground shadow hover:bg-vscode-button-background/90 h-9 rounded-md px-3 w-full no-underline">
 					{t("settings:providers.getRequestyApiKey")}
 				</a>
 			) : (
 				<button
 					type="button"
 					disabled
+					aria-describedby={urlErrorId}
 					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium rounded-md px-3 h-9 w-full bg-vscode-button-background text-vscode-button-foreground shadow opacity-50">
 					{t("settings:providers.getRequestyApiKey")}
 				</button>
+			)}
+
+			{(!apiKeyUrl || refreshError) && (
+				<div id={urlErrorId} role="alert" className="text-sm text-vscode-errorForeground">
+					{!apiKeyUrl ? t("settings:providers.requestyInvalidBaseUrl") : refreshError}
+				</div>
 			)}
 
 			<VSCodeCheckbox
@@ -148,6 +183,7 @@ export const Requesty = ({
 			<Button
 				variant="outline"
 				onClick={() => {
+					setRefreshError(undefined)
 					vscode.postMessage({
 						type: RouterModelsMessageType.requestRouterModels,
 						values: { provider: providerIdentifiers.requesty, refresh: true },

@@ -7530,6 +7530,28 @@ describe("Cline", () => {
 				requestModelInfo: { contextWindow: 200_000, maxTokens: 4096, supportsPromptCache: true },
 			})
 
+			it("requires user action for an invalid Requesty URL even with auto-approval", async () => {
+				const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+				task.updateApiConfiguration({
+					apiProvider: providerIdentifiers.requesty,
+					requestyBaseUrl: "https://",
+					requestyApiKey: "custom-key",
+				})
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi
+					.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+					.mockRejectedValue(new Error("Unexpected automatic retry"))
+				try {
+					await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+						"API request failed",
+					)
+					expect(ask).toHaveBeenCalledWith("api_req_failed", "Invalid Requesty base URL setting")
+					expect(backoff).not.toHaveBeenCalled()
+				} finally {
+					await task.dispose()
+				}
+			})
+
 			it("forwards the caller's options to the context-window retry recursion", async () => {
 				const task = await createRetryForwardingTask()
 				vi.spyOn(getTaskTestAccess(task), "handleContextWindowExceededError").mockResolvedValue(undefined)

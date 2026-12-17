@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 
-import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../shared/utils/requesty"
+import { toRequestyServiceUrl } from "../shared/utils/requesty"
 
 import { getRouterUnavailableSignInMessage } from "../core/config/routerRemoval"
 import { ClineProvider } from "../core/webview/ClineProvider"
@@ -60,7 +60,7 @@ export const handleUri = async (uri: vscode.Uri) => {
 				try {
 					destination = new URL(toRequestyServiceUrl(baseUrl))
 				} catch {
-					await vscode.window.showErrorMessage(new InvalidRequestyUrlError().message)
+					await vscode.window.showErrorMessage(t("common:errors.invalid_requesty_url"))
 					return
 				}
 				const approve = t("common:answers.activate_requesty")

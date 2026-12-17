@@ -13,6 +13,14 @@
 \* Review: 0 covered, 1 added (bot thread on the redaction regex, PR 2408), 0 gap.
 \* The first version was written after the bot thread. It is not an independent first pass.
 
+\* Ratchet round 3 (#3041 Claude): modelCache refresh logs the raw cache key,
+\* which includes baseUrl. Userinfo can parse successfully but still be rejected.
+\* Expected: log an irreversible filename token, never the raw key. RawCache
+\* sabotage returns the input, even for parsed URLs. Fixed is a policy oracle.
+\* Replay: real webview refresh/cache tests reject username/password URLs and
+\* assert that logs omit the supplied URL and credentials. Four real-cache tests
+\* fail before the logging fix. Fixed passes; RawCache and Regex sabotage fail.
+\* Cost: about five minutes for the cache-log extension and real replay.
 EXTENDS Naturals, Sequences
 
 CONSTANTS Alphabet, MaxLen, Variant   \* Variant is "Regex" or "Fixed"
@@ -46,7 +54,7 @@ RedactRegex(s) ==
              j == Max(AtPos(s, i))
          IN SubSeq(s, 1, i-1) \o <<"/", "/">> \o SubSeq(s, j+1, Len(s))
 
-LogMsg(s) == IF Variant = "Regex" THEN RedactRegex(s) ELSE <<"m">>
+LogMsg(s) == IF Variant = "RawCache" THEN s ELSE IF Variant = "Regex" THEN RedactRegex(s) ELSE <<"m">>
 
 TypeOK == in \in Inputs /\ parses \in BOOLEAN
 
@@ -54,8 +62,8 @@ Init == in \in Inputs /\ parses \in BOOLEAN
 Next == UNCHANGED <<in, parses>>
 Spec == Init /\ [][Next]_<<in, parses>>
 
-\* Safety: when the parse fails, the log line holds no credential text.
+\* Safety: resolver or cache errors must not put credential text in a log.
 NoSecretInLog ==
-    ~parses => \A p \in 1..Len(LogMsg(in)) : LogMsg(in)[p] # "S"
+    \A p \in 1..Len(LogMsg(in)) : LogMsg(in)[p] # "S"
 
 ====

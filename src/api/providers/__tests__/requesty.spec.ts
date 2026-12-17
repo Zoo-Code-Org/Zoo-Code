@@ -144,6 +144,7 @@ describe("RequestyHandler", () => {
 			vi.mocked(getModels).mockClear()
 			const handler = new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })
 			expect(handler.getModel()).toBeDefined()
+			await expect(handler.ensureModelFetched()).rejects.toThrow("Invalid Requesty base URL setting")
 			await expect(handler.fetchModel()).rejects.toThrow("Invalid Requesty base URL")
 			await expect(
 				handler.fetchModels({
@@ -158,6 +159,21 @@ describe("RequestyHandler", () => {
 			expect(OpenAI).not.toHaveBeenCalled()
 		},
 	)
+
+	it("keeps the constructed URL and key pair when the caller mutates its options", async () => {
+		const options = { requestyBaseUrl: "https://original.example.invalid/v1", requestyApiKey: "original-key" }
+		const handler = new RequestyHandler(options)
+		options.requestyBaseUrl = "https://changed.example.invalid/v1"
+		options.requestyApiKey = "changed-key"
+		await handler.fetchModel()
+		expect(getModels).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseUrl: "https://original.example.invalid/v1", apiKey: "original-key" }),
+			handler,
+		)
+		expect(OpenAI).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseURL: "https://original.example.invalid/v1", apiKey: "original-key" }),
+		)
+	})
 
 	const mockOptions = makeApiHandlerOptions({
 		requestyApiKey: "test-key",

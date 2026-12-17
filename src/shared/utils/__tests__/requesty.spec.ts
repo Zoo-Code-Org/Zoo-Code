@@ -79,9 +79,12 @@ describe("toRequestyServiceUrl", () => {
 
 	it.each(
 		["http", "https"].flatMap((protocol) =>
-			["router.custom.example", "custom.example", "router.requesty.ai.evil.example"].flatMap((host) =>
-				["", ":8443"].map((port) => `${protocol}://${host}${port}/v1?mode=private`),
-			),
+			[
+				"router.custom.example",
+				"custom.example",
+				"router.requesty.ai.evil.example",
+				"evil-router.requesty.ai",
+			].flatMap((host) => ["", ":8443"].map((port) => `${protocol}://${host}${port}/v1?mode=private`)),
 		),
 	)("preserves custom origin for every service: %s", (baseUrl) => {
 		for (const service of ["router", "api", "app"] as const) {
@@ -97,6 +100,7 @@ describe("toRequestyServiceUrl", () => {
 			"ftp://custom.example/v1",
 			"https://user:secret@custom.example/v1",
 			"https://:secret@custom.example/v1",
+			"https://username-only@custom.example/v1",
 			"https://user:secret@custom.example:bad/v1",
 			"https://user:secret@/v1",
 		])("rejects %s for every service", (baseUrl) => {
@@ -114,7 +118,7 @@ describe("toRequestyServiceUrl", () => {
 		})
 		it("rejects an invalid persisted type", () => {
 			// Persisted data can predate the string schema.
-			expect(() => toRequestyServiceUrl(123 as unknown as string)).toThrow("Invalid Requesty base URL")
+			expect(() => toRequestyServiceUrl(123 as unknown as string)).toThrowError(new InvalidRequestyUrlError())
 		})
 		it.each([null, undefined, "", "  "])("defaults when the custom URL is absent: %s", (baseUrl) => {
 			expect(toRequestyServiceUrl(baseUrl)).toBe("https://router.requesty.ai/v1")

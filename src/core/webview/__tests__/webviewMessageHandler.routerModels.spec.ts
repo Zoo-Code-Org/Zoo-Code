@@ -1,5 +1,5 @@
 import axios from "axios"
-import { buildApiHandler, type ApiHandler } from "../../../api"
+import { buildApiHandler } from "../../../api"
 import type { GetModelsOptions } from "../../../shared/api"
 import { RequestyHandler } from "../../../api/providers/requesty"
 
@@ -149,22 +149,28 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 
 	it.each([
 		{ baseUrl: "https://custom.example:bad/v1", valid: false },
+		{ baseUrl: "https://username-only@custom.example/v1", valid: false },
+		{ baseUrl: "https://:password-only@custom.example/v1", valid: false },
 		{ baseUrl: "https://router.custom.example/v1", valid: true },
 	])("replies to a Requesty refresh with the real handler: $baseUrl", async ({ baseUrl, valid }) => {
 		const factory = vi.mocked(buildApiHandler)
 		const originalFactory = factory.getMockImplementation()
+		const originalGetModels = getModelsMock.getMockImplementation()
+		const originalFlushModels = flushModelsMock.getMockImplementation()
 		if (!originalFactory) throw new Error("Missing handler factory")
-		let requesty: RequestyHandler | undefined
+		const requesty = new RequestyHandler({ requestyBaseUrl: baseUrl, requestyApiKey: "custom-key" })
+		const actualCache = await vi.importActual<typeof import("../../../api/providers/fetchers/modelCache")>(
+			"../../../api/providers/fetchers/modelCache",
+		)
+		const log = vi.spyOn(console, "error").mockImplementation(() => {})
+		const options: GetModelsOptions = { provider: providerIdentifiers.requesty, baseUrl, apiKey: "custom-key" }
 		factory.mockImplementation((configuration) => {
 			if (configuration.apiProvider !== providerIdentifiers.requesty) throw new Error("Unexpected provider")
-			requesty ??= new RequestyHandler(configuration)
 			handlersByProvider.set(providerIdentifiers.requesty, requesty)
 			return requesty
 		})
-		getModelsMock.mockImplementation(async (options: GetModelsOptions, handler: ApiHandler) => {
-			if (!(handler instanceof RequestyHandler)) throw new Error("Unexpected handler")
-			return handler.fetchModels(options)
-		})
+		getModelsMock.mockImplementation(actualCache.getModels)
+		flushModelsMock.mockImplementation(actualCache.flushModels)
 		vi.mocked(axios.get).mockResolvedValue({
 			data: {
 				data: [
@@ -188,6 +194,22 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 			},
 		})
 		try {
+			if (valid) {
+				vi.mocked(axios.get).mockResolvedValueOnce({
+					data: {
+						data: [
+							{
+								id: "stale/model",
+								context_window: 8192,
+								max_output_tokens: 4096,
+								input_price: "0",
+								output_price: "0",
+							},
+						],
+					},
+				})
+				expect(await actualCache.getModels(options, requesty)).toHaveProperty("stale/model")
+			}
 			await webviewMessageHandler(mockProvider, {
 				type: RouterModelsMessageType.requestRouterModels,
 				values: { provider: providerIdentifiers.requesty, refresh: true },
@@ -215,7 +237,17 @@ describe("webviewMessageHandler - requestRouterModels provider filter", () => {
 					}),
 				)
 			}
+			const logged = log.mock.calls.map((call) => call.map(String).join(" ")).join("\n")
+			expect(logged).not.toContain(baseUrl)
+			expect(logged).not.toContain("username-only")
+			expect(logged).not.toContain("password-only")
 		} finally {
+			await actualCache.flushModels(options, requesty, false)
+			log.mockRestore()
+			if (originalGetModels) getModelsMock.mockImplementation(originalGetModels)
+			else getModelsMock.mockReset()
+			if (originalFlushModels) flushModelsMock.mockImplementation(originalFlushModels)
+			else flushModelsMock.mockReset()
 			factory.mockImplementation(originalFactory)
 		}
 	})

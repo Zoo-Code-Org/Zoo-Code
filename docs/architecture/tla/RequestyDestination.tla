@@ -8,8 +8,9 @@
    Failure F2: a custom hostname is rewritten to a different origin.
    Failure F3: a valid configured destination is rejected.
    Failure F4: a rejected URL throws during settings link rendering.
-   Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted,
-   RenderSafe, and InvalidRenderHasNoLink.
+   Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted, RenderSafe,
+   InvalidRenderHasNoLink, NoPreviousHandlerUse, NoDraftBalanceQuery,
+   CallbackOriginBound, and InvalidRetryRequiresUser.
    Expected: reproduce partial validation and hostname replacement; no new finding.
    Authored after review and initial edits. Parsing is a class oracle; this
    model does not copy WHATWG parsing or claim DNS and redirect protection.
@@ -25,7 +26,7 @@
    The first model did not express render failure. Extended base: 48 inputs,
    pass. UncaughtRender fails RenderSafe. Ten real-resolver render tests fail
    before the catch and all 14 webview tests pass after it.
-   Claude round 2: constructor rejection leaves the old task handler active
+   Ratchet round 2 (Claude): constructor rejection leaves the old task handler active
    and prevents new-task and refresh completion (1 added). Expected: an inert
    handler replaces the old one, then rejects before cache, SDK, or network.
    Draft balance queries can send keys to partial hostnames (1 added).
@@ -38,14 +39,30 @@
    Invalid rendered controls must not retain a working link (1 added).
    The first invariant was written before these edits. The old constructor
    fails the real Task.updateApiConfiguration and three direct handler tests.
-   Extended base: 80 inputs, pass. All eight sabotage configurations fail.
+   Historical round-2 base: 80 inputs, pass. Eight sabotage configurations fail.
    The real refresh replay also rejects before posting a reply on the old handler.
    Property tests check custom origins across schemes, ports, and hostnames.
    Cost: about 20 additional minutes for the extensions, replays, and checks.
+   Failure F5: invalid settings keep the previous handler active.
+   Failure F6: a draft destination triggers an authenticated balance query.
+   Failure F7: the supplied custom callback omits its destination.
+   Failure F8: auto-approval retries a fixed invalid URL without user action.
+   Ratchet round 3 (Claude): retry classification added; expected invalid
+   configuration to enter the manual error path. Real cache refresh replay
+   and log assertions cover the cache boundary; UrlRedaction models the log.
+   These are decision-table policy oracles, not production-code refinement.
+   Property tests exercise each boundary; sabotage flags test model sensitivity.
+   Extended base: 88 inputs, pass; all nine sabotage configurations fail.
+   InvalidRetryRequiresUser maps to the real Task.attemptApiRequest test: the
+   old branch reaches automatic backoff; the fix asks for user action instead.
+   Invalid UI reason and refresh-error events are checked in webview tests;
+   this model does not represent rendered wording or notification ordering (gap).
+   Cost: about 15 minutes for the third ratchet and real-boundary replays.
 *)
+CONSTANT RetryInvalid
 CONSTANTS SharedReject, RewriteCustom, RejectValid, RenderGuard, ConstructorReject, QueryDraftBalance, KeepInvalidLink, BindCustomCallback
 VARIABLE input
-Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback"}
+Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry"}
 Classes == {"absent", "official", "custom", "lookalike", "port", "invalid", "scheme", "userinfo"}
 Inputs == [caller : Callers, class : Classes]
 Bad == input.class \in {"invalid", "scheme", "userinfo"}
@@ -72,5 +89,6 @@ NoPreviousHandlerUse == (input.caller = "taskSwitch" /\ Bad) => TaskDestination 
 NoDraftBalanceQuery == input.caller = "balanceEdit" => Destination = "reject"
 CallbackDestination == IF input.caller = "oauthCallback" /\ Custom /\ ~BindCustomCallback THEN "official" ELSE Destination
 CallbackOriginBound == (input.caller = "oauthCallback" /\ Custom) => CallbackDestination = input.class
+InvalidRetryRequiresUser == (input.caller = "retry" /\ Bad) => ~RetryInvalid
 Spec == Init /\ [][Next]_input
 ====

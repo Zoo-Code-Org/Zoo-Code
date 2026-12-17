@@ -60,6 +60,7 @@ describe("Requesty", () => {
 		expect(screen.getByTestId("refresh-button")).toBeInTheDocument()
 		const action = screen.getByRole("button", { name: "settings:providers.getRequestyApiKey" })
 		expect(action).toBeDisabled()
+		expect(screen.getByRole("alert")).toHaveTextContent("settings:providers.requestyInvalidBaseUrl")
 		rerender(<Requesty {...props} />)
 		expect(screen.getByRole("link")).toHaveAttribute(
 			"href",
@@ -123,6 +124,36 @@ describe("Requesty", () => {
 		},
 	)
 
+	it("shows refresh errors and clears them after a successful refresh", () => {
+		render(
+			<Requesty
+				apiConfiguration={{ apiProvider: providerIdentifiers.requesty }}
+				setApiConfigurationField={vi.fn()}
+				refetchRouterModels={vi.fn()}
+				organizationAllowList={organizationAllowList}
+			/>,
+		)
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: {
+					type: "singleRouterModelFetchResponse",
+					values: { provider: providerIdentifiers.requesty },
+					success: false,
+					error: "Refresh failed",
+				},
+			}),
+		)
+		expect(screen.getByRole("alert")).toHaveTextContent("Refresh failed")
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: { type: "routerModels", routerModels: { requesty: { "valid/model": { contextWindow: 8192 } } } },
+			}),
+		)
+		expect(screen.queryByRole("alert")).toBeNull()
+	})
+
 	it("uses the canonical Requesty identifier for OAuth and model refresh", () => {
 		const postMessage = vi.spyOn(vscode, "postMessage").mockImplementation(() => undefined)
 
@@ -142,6 +173,7 @@ describe("Requesty", () => {
 		expect(new URL(href).origin).toBe("https://app.requesty.ai")
 		const callbackUrl = new URL(href).searchParams.get("callback_url")
 		expect(callbackUrl).not.toBeNull()
+		expect(new URL(callbackUrl!).searchParams.has("baseUrl")).toBe(false)
 		expect(new URL(callbackUrl!).pathname).toMatch(new RegExp(`/${providerIdentifiers.requesty}$`))
 
 		fireEvent.click(screen.getByTestId("refresh-button"))
