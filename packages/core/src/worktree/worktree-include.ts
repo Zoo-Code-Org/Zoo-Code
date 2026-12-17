@@ -98,18 +98,6 @@ export class WorktreeIncludeService {
 		}
 	}
 
-	/** Create .worktreeinclude without replacing an existing entry. */
-	async createWorktreeInclude(dir: string, content: string): Promise<void> {
-		const includePath = path.join(dir, ".worktreeinclude")
-		// Reject existing links before the platform-specific exclusive open.
-		const existing = await fs.lstat(includePath).catch((error: NodeJS.ErrnoException) => {
-			if (error.code !== "ENOENT") throw error
-			return undefined
-		})
-		if (existing) throw new Error(".worktreeinclude already exists")
-		await fs.writeFile(includePath, content, { encoding: "utf-8", flag: "wx" })
-	}
-
 	/**
 	 * Copy files matching .worktreeinclude patterns from source to target.
 	 * Only copies files that are ALSO in .gitignore (to avoid copying tracked files).

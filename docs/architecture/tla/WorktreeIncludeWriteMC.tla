@@ -1,7 +1,4 @@
 ---- MODULE WorktreeIncludeWriteMC ----
-(* Two creators are enough to expose a lost exclusive-create guard. *)
+(* No entry-kind bound is needed: the extension does not select a path. *)
 EXTENDS WorktreeIncludeWrite
-BoundedActors == {1, 2}
-BoundedPlatforms == {"posix", "windows"}
-BoundedKinds == {"absent", "file", "directory", "dangling"}
 ====

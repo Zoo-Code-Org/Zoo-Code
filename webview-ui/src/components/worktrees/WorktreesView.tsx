@@ -28,7 +28,7 @@ export const WorktreesView = () => {
 
 	// Worktree include status
 	const [includeStatus, setIncludeStatus] = useState<WorktreeIncludeStatus | null>(null)
-	const [isCreatingInclude, setIsCreatingInclude] = useState(false)
+	const [isOpeningDraft, setIsOpeningDraft] = useState(false)
 
 	// Modals
 	const [showCreateModal, setShowCreateModal] = useState(false)
@@ -61,16 +61,14 @@ export const WorktreesView = () => {
 					break
 				}
 				case "worktreeIncludeStatus": {
-					console.log("[WorktreesView] Received worktreeIncludeStatus:", message)
 					setIncludeStatus(message.worktreeIncludeStatus)
 					break
 				}
 				case "worktreeResult": {
-					console.log("[WorktreesView] Received worktreeResult:", message)
 					// Refresh list and include status after any worktree operation
 					fetchWorktrees()
 					fetchIncludeStatus()
-					setIsCreatingInclude(false)
+					setIsOpeningDraft(false)
 					break
 				}
 			}
@@ -86,32 +84,22 @@ export const WorktreesView = () => {
 		fetchIncludeStatus()
 
 		// Poll every 3 seconds for updates
-		const interval = setInterval(fetchWorktrees, 3000)
+		const interval = setInterval(() => {
+			fetchWorktrees()
+			fetchIncludeStatus()
+		}, 3000)
 		return () => clearInterval(interval)
 	}, [fetchWorktrees, fetchIncludeStatus])
 
-	// Handle create worktree include file
+	// Prepare an editor draft. Saving it is a separate user action.
 	const handleCreateWorktreeInclude = useCallback(() => {
-		console.log("[WorktreesView] handleCreateWorktreeInclude called, includeStatus:", includeStatus)
-		if (!includeStatus?.gitignoreContent) {
-			console.log("[WorktreesView] No gitignoreContent, returning early")
-			return
-		}
-		setIsCreatingInclude(true)
-		console.log(
-			"[WorktreesView] Sending createWorktreeInclude with content length:",
-			includeStatus.gitignoreContent.length,
-		)
+		if (!includeStatus?.gitignoreContent) return
+		setIsOpeningDraft(true)
 		vscode.postMessage({
 			type: "createWorktreeInclude",
 			worktreeIncludeContent: includeStatus.gitignoreContent,
-		} as const)
-		// Refresh status after a short delay
-		setTimeout(() => {
-			fetchIncludeStatus()
-			setIsCreatingInclude(false)
-		}, 500)
-	}, [includeStatus, fetchIncludeStatus])
+		})
+	}, [includeStatus])
 
 	// Handle switch worktree
 	const handleSwitchWorktree = useCallback((worktreePath: string, newWindow: boolean) => {
@@ -299,7 +287,7 @@ export const WorktreesView = () => {
 										variant="secondary"
 										size="sm"
 										onClick={handleCreateWorktreeInclude}
-										disabled={isCreatingInclude}>
+										disabled={isOpeningDraft}>
 										{t("worktrees:createFromGitignore")}
 									</Button>
 								)}

@@ -19,6 +19,8 @@ import type {
 import { worktreeService, worktreeIncludeService, type CopyProgressCallback } from "@roo-code/core"
 
 import type { ClineProvider } from "../ClineProvider"
+import { openWorktreeIncludeDraft } from "./includeDraft"
+import { t } from "../../../i18n"
 
 /**
  * Generate a random alphanumeric suffix for branch/folder names.
@@ -245,31 +247,21 @@ export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, 
 	return worktreeIncludeService.branchHasWorktreeInclude(cwd, branch)
 }
 
-export async function handleCreateWorktreeInclude(provider: ClineProvider, content: string): Promise<WorktreeResult> {
-	const cwd = provider.cwd
-
+export async function handleCreateWorktreeInclude(
+	provider: Pick<ClineProvider, "cwd" | "log">,
+	content: string,
+): Promise<WorktreeResult> {
 	try {
-		await worktreeIncludeService.createWorktreeInclude(cwd, content)
-
-		// Open the file in the editor for easy editing
-		try {
-			const filePath = path.join(cwd, ".worktreeinclude")
-			const document = await vscode.workspace.openTextDocument(filePath)
-			await vscode.window.showTextDocument(document)
-		} catch {
-			// Opening the file in editor is a convenience feature - don't fail the operation
-		}
-
-		return {
-			success: true,
-			message: ".worktreeinclude file created",
-		}
+		await openWorktreeIncludeDraft(content)
+		const message = t("worktrees:includeDraftOpened", { path: path.join(provider.cwd, ".worktreeinclude") })
+		void vscode.window.showInformationMessage(message)
+		return { success: true, message }
 	} catch (error) {
 		const errorMessage = error instanceof Error ? error.message : String(error)
-		return {
-			success: false,
-			message: `Failed to create .worktreeinclude: ${errorMessage}`,
-		}
+		const message = t("worktrees:includeDraftFailed", { error: errorMessage })
+		provider.log(message)
+		void vscode.window.showErrorMessage(message)
+		return { success: false, message }
 	}
 }
 

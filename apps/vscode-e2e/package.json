@@ -9,6 +9,7 @@
 		"test:ci": "pnpm -w bundle && pnpm test:run",
 		"test:ci:mock": "pnpm -w bundle && USE_MOCK=true pnpm test:run",
 		"test:record": "AIMOCK_RECORD=true pnpm test:ci",
+		"test:worktree-draft": "node worktree-draft.mjs",
 		"test:run": "rimraf out && tsc -p tsconfig.json && dotenv -e .env.local -- node ./out/runTest.js",
 		"themes:build": "pnpm -w bundle && rimraf out && tsc -p tsconfig.json",
 		"themes:update": "pnpm themes:build && node ./out/theme-fixtures/generate.js update",
