@@ -6,12 +6,13 @@ export default defineConfig({
 		environment: "node",
 		watch: false,
 		include: ["src/**/*.integration.spec.ts"],
-		exclude: configDefaults.exclude,
+		exclude: [...configDefaults.exclude, "**/copy-engine-spike.integration.spec.ts"],
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "lcov"],
 			reportsDirectory: "coverage/integration",
 			exclude: [
+				"src/worktree/__tests__/fixtures/**",
 				"coverage/**",
 				"**/*.config.*",
 				"**/*.test.ts",

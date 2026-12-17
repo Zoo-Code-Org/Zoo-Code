@@ -239,15 +239,6 @@ jobs:
             - name: Run core integration tests
               if: ${{ !matrix.collect-coverage }}
               run: pnpm turbo run test:integration --filter="@roo-code/core" --log-order grouped --output-logs new-only
-            - name: Measure copy engines on this runner
-              run: pnpm --dir packages/core exec vitest run --config vitest.integration.config.ts src/worktree/__tests__/copy-engine-spike.integration.spec.ts
-            - name: Upload copy engine spike report
-              if: always()
-              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-              with:
-                  name: worktree-copy-spike-${{ matrix.name }}
-                  path: packages/core/test-results/worktree-copy-spike/
-                  if-no-files-found: warn
 
             - name: Verify extension coverage reports
               if: matrix.collect-coverage
@@ -342,3 +333,13 @@ jobs:
                       packages/core/coverage/unit/lcov.info
                       packages/core/coverage/integration/lcov.info
                   retention-days: 7
+
+            - name: Measure copy engines on this runner
+              run: pnpm --dir packages/core test:copy-spike
+            - name: Upload copy engine spike report
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: worktree-copy-spike-${{ matrix.name }}
+                  path: packages/core/test-results/worktree-copy-spike/
+                  if-no-files-found: warn

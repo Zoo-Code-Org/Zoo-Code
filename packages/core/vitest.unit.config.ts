@@ -11,6 +11,7 @@ export default defineConfig({
 			reporter: ["text", "lcov"],
 			reportsDirectory: "coverage/unit",
 			exclude: [
+				"src/worktree/__tests__/fixtures/**",
 				"coverage/**",
 				"**/*.config.*",
 				"**/*.test.ts",

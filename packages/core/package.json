@@ -17,7 +17,8 @@
 		"test:coverage": "pnpm test:coverage:unit && pnpm test:coverage:integration",
 		"test:coverage:unit": "vitest run --config vitest.unit.config.ts --coverage",
 		"test:coverage:integration": "vitest run --config vitest.integration.config.ts --coverage",
-		"clean": "rimraf .turbo"
+		"clean": "rimraf .turbo",
+		"test:copy-spike": "vitest run --config vitest.copy-spike.config.ts"
 	},
 	"dependencies": {
 		"@roo-code/types": "workspace:^",

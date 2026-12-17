@@ -9,18 +9,22 @@ import { promisify } from "node:util"
 
 import { execa } from "execa"
 
-import { WorktreeIncludeService } from "../worktree-include.js"
+import { classifyCopyObservation } from "./fixtures/copy-spike-outcome.js"
+import { CandidateWorktreeIncludeService } from "./fixtures/candidate-worktree-include.js"
 
 const execute = promisify(execFile)
 const windows = process.platform === "win32"
+const primaryPackage = "spike-a"
 type Engine = "native" | "node"
 type Scenario = (typeof scenarios)[number]
 const scenarios = [
 	"ordinary",
+	"hardlink",
 	"fresh-target",
 	"existing-directory",
 	"collision",
 	"source-link",
+	"source-internal-link",
 	"source-file-link",
 	"dangling-source",
 	"destination-link",
@@ -31,6 +35,7 @@ const scenarios = [
 	"pnpm",
 	"small-files",
 	"large-files",
+	"nested-tree",
 ] as const
 interface Entry {
 	path: string
@@ -38,24 +43,38 @@ interface Entry {
 	bytes?: number
 	link?: string
 	hash?: string
+	hardlinkCount?: number
 }
 interface Outcome {
 	scenario: Scenario
 	engine: Engine
 	status: "copied" | "error" | "unsafe" | "unsupported"
 	elapsedMs: number[]
+	unfilteredNodeMs?: number[]
 	manifest: Entry[]
 	error?: string
 	outsideChanged: boolean
 	moduleResolvedInsideTarget?: boolean
 	sourceIndependent?: boolean
 	serviceReportedSuccess?: boolean
+	boundary?: string
+	complete?: boolean
+	timedOut?: boolean
+	sourceManifest?: Entry[]
 }
 const outcomes: Outcome[] = []
 let temporary: string
 
 async function manifest(root: string, relative = ""): Promise<Entry[]> {
 	const entries: Entry[] = []
+	if (!relative) {
+		const stat = await fs.lstat(root).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error
+			return undefined
+		})
+		if (!stat) return entries
+		if (stat.isSymbolicLink()) return [{ path: ".", kind: "link", link: await fs.readlink(root) }]
+	}
 	const names = await fs.readdir(path.join(root, relative)).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error
 		return []
@@ -73,9 +92,14 @@ async function manifest(root: string, relative = ""): Promise<Entry[]> {
 				path: child,
 				kind: "file",
 				bytes: stat.size,
-				hash: createHash("sha256")
-					.update(await fs.readFile(full))
-					.digest("hex"),
+				hardlinkCount: stat.nlink,
+				hash: await fs
+					.readFile(full)
+					.then((contents) => createHash("sha256").update(contents).digest("hex"))
+					.catch((error: NodeJS.ErrnoException) => {
+						if (error.code !== "EACCES") throw error
+						return "unreadable:EACCES"
+					}),
 			})
 	}
 	return entries
@@ -87,12 +111,17 @@ async function checkDestination(destination: string) {
 		return undefined
 	})
 	if (stat?.isSymbolicLink()) throw new Error("Destination link")
+	return stat
 }
 
 // Raw engine options match the proposal at 54bbb6619d9a. Timing omits progress polling.
 async function copy(engine: Engine, source: string, destination: string) {
 	if (engine === "node") {
-		await fs.cp(source, destination, {
+		await checkDestination(path.dirname(destination))
+		const target = await checkDestination(destination)
+		const directoryTarget =
+			!windows && target?.isDirectory() ? path.join(destination, path.basename(source)) : destination
+		await fs.cp(source, directoryTarget, {
 			recursive: true,
 			verbatimSymlinks: true,
 			filter: async (_source, target) => {
@@ -126,6 +155,7 @@ async function fixture(root: string, scenario: Scenario) {
 	await fs.writeFile(path.join(outside, "data"), "original")
 	await fs.writeFile(path.join(source, "data"), "copied")
 	const linkType = windows ? "junction" : "dir"
+	if (scenario === "hardlink") await fs.link(path.join(source, "data"), path.join(source, "hardlinked"))
 	if (scenario === "fresh-target") await fs.rm(destination, { recursive: true })
 	if (scenario === "source-file-link")
 		await fs.symlink(path.join(outside, "data"), path.join(source, "linked"), "file")
@@ -136,6 +166,11 @@ async function fixture(root: string, scenario: Scenario) {
 	}
 	if (scenario === "existing-directory") await fs.mkdir(path.join(destination, "source"))
 	if (scenario === "collision") await fs.writeFile(path.join(destination, "data"), "old")
+	if (scenario === "source-internal-link") {
+		await fs.mkdir(path.join(source, "link-target"))
+		await fs.writeFile(path.join(source, "link-target", "data"), "inside source")
+		await fs.symlink(path.join(source, "link-target"), path.join(source, "linked"), linkType)
+	}
 	if (scenario === "source-link") await fs.symlink(outside, path.join(source, "linked"), linkType)
 	if (scenario === "dangling-source")
 		await fs.symlink(path.join(root, "missing"), path.join(source, "linked"), linkType)
@@ -163,10 +198,21 @@ async function fixture(root: string, scenario: Scenario) {
 	if (scenario === "large-files")
 		for (let index = 0; index < 3; index++)
 			await fs.writeFile(path.join(source, `large-${index}`), Buffer.alloc(2 * 1024 * 1024, index))
+	if (scenario === "nested-tree") {
+		for (let directory = 0; directory < 10; directory++) {
+			const nested = path.join(source, "packages", `package-${directory}`, "lib")
+			await fs.mkdir(nested, { recursive: true })
+			for (let index = 0; index < 50; index++)
+				await fs.writeFile(path.join(nested, `file-${index}`), Buffer.alloc(1024, index))
+		}
+	}
 	if (scenario === "pnpm") {
 		await fs.writeFile(
 			path.join(source, "package.json"),
-			JSON.stringify({ private: true, dependencies: { "spike-a": "workspace:*" } }),
+			JSON.stringify({
+				private: true,
+				dependencies: { "spike-a": "workspace:*", "spike-bin": "file:fixture-packages/spike-bin" },
+			}),
 		)
 		await fs.writeFile(path.join(source, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
 		for (const name of ["spike-a", "spike-b"]) {
@@ -186,6 +232,14 @@ async function fixture(root: string, scenario: Scenario) {
 				name === "spike-a" ? 'module.exports = require("spike-b")' : 'module.exports = "independent"',
 			)
 		}
+		const binaryPackage = path.join(source, "fixture-packages", "spike-bin")
+		await fs.mkdir(binaryPackage, { recursive: true })
+		await fs.writeFile(
+			path.join(binaryPackage, "package.json"),
+			JSON.stringify({ name: "spike-bin", version: "1.0.0", bin: { "spike-bin": "cli.js" } }),
+		)
+		await fs.writeFile(path.join(binaryPackage, "cli.js"), '#!/usr/bin/env node\nconsole.log("spike-bin")\n')
+		await fs.chmod(path.join(binaryPackage, "cli.js"), 0o755)
 		await execa("pnpm", ["install", "--offline", "--ignore-scripts"], {
 			cwd: source,
 			timeout: 30_000,
@@ -223,11 +277,11 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			"",
 			`Platform: ${process.platform}; Node: ${process.version}. Timings exclude progress polling.`,
 			"",
-			"| Scenario | Engine | Outcome | Files | Bytes | Timings ms | Source independent |",
-			"| --- | --- | --- | --- | --- | --- | --- |",
+			"| Scenario | Boundary | Engine | Outcome | Files | Bytes | Timings ms | Unfiltered Node ms | Source independent |",
+			"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
 			...outcomes.map(
 				(item) =>
-					`| ${item.scenario} | ${item.engine} | ${item.status} | ${item.manifest.filter((entry) => entry.kind === "file").length} | ${item.manifest.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0)} | ${item.elapsedMs.map((value) => value.toFixed(2)).join(", ")} | ${item.sourceIndependent ?? "not measured"} |`,
+					`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.status} | ${item.manifest.filter((entry) => entry.kind === "file").length} | ${item.manifest.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0)} | ${item.elapsedMs.map((value) => value.toFixed(2)).join(", ")} | ${item.unfilteredNodeMs?.map((value) => value.toFixed(2)).join(", ") ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} |`,
 			),
 			"",
 			"See JSON for manifests, errors and unsupported capabilities. No engine selection is made by this report.",
@@ -239,11 +293,14 @@ describe.sequential("worktree copy engine measurement spike", () => {
 	it.each(scenarios)(
 		"records native and Node outcomes for %s",
 		async (scenario) => {
-			for (const engine of ["native", "node"] as const) {
-				const timings: number[] = []
-				// Warm-up plus three measurements for performance scenarios; one observation otherwise.
-				const repetitions = scenario === "small-files" || scenario === "large-files" ? 4 : 1
-				for (let iteration = 0; iteration < repetitions; iteration++) {
+			const repetitions = ["small-files", "large-files", "nested-tree"].includes(scenario) ? 4 : 1
+			const samples: Record<Engine, number[]> = { native: [], node: [] }
+			const unfilteredSamples: number[] = []
+			for (let iteration = 0; iteration < repetitions; iteration++) {
+				const engines: Engine[] =
+					(iteration + scenarios.indexOf(scenario)) % 2 ? ["node", "native"] : ["native", "node"]
+				for (const engine of engines) {
+					const timings = samples[engine]
 					const root = path.join(temporary, `${scenario}-${engine}-${iteration}`)
 					await fs.mkdir(root)
 					const result: Outcome = {
@@ -261,6 +318,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						if (
 							error instanceof Error &&
 							"code" in error &&
+							["source-file-link", "destination-file-link"].includes(scenario) &&
 							["EPERM", "ENOTSUP"].includes(String(error.code))
 						) {
 							outcomes.push({ ...result, status: "unsupported", error: error.message })
@@ -276,35 +334,103 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						})
 						continue
 					}
-					const beforeOutside = await manifest(setup.outside)
+					const outsideSnapshot = async () =>
+						(await manifest(root)).filter(
+							(entry) => entry.path !== "target" && !entry.path.startsWith("target" + path.sep),
+						)
+					const beforeOutside = await outsideSnapshot()
+					result.sourceManifest = await manifest(setup.source)
+					const targetStat = await fs.lstat(setup.destination).catch(() => undefined)
+					const copied =
+						!windows && targetStat?.isDirectory()
+							? path.join(setup.destination, path.basename(setup.source))
+							: setup.destination
+					const measureUnfiltered = async () => {
+						const target = path.join(setup.destination, ".unfiltered-control")
+						const started = performance.now()
+						await fs.cp(setup.source, target, { recursive: true, verbatimSymlinks: true })
+						if (iteration > 0) unfilteredSamples.push(performance.now() - started)
+						await fs.rm(target, { recursive: true })
+					}
+					const nodeControl = engine === "node" && repetitions > 1
+					if (nodeControl && iteration % 2 === 1) await measureUnfiltered()
 					const start = performance.now()
 					try {
 						await copy(engine, setup.source, setup.destination)
 						result.status = "copied"
 					} catch (error) {
 						result.error = error instanceof Error ? error.message : String(error)
+						result.timedOut = error instanceof Error && "killed" in error && error.killed === true
 					}
 					if (repetitions === 1 || iteration > 0) timings.push(performance.now() - start)
-					result.outsideChanged =
-						JSON.stringify(await manifest(setup.outside)) !== JSON.stringify(beforeOutside)
-					if (result.outsideChanged) result.status = "unsafe"
-					result.manifest = await manifest(setup.destination)
-					if (["source-link", "source-file-link"].includes(scenario) && result.status === "copied") {
-						const copied =
-							engine === "native" && !windows ? path.join(setup.destination, "source") : setup.destination
-						const resolved = await fs.realpath(path.join(copied, "linked"))
-						result.sourceIndependent = resolved.startsWith(setup.destination + path.sep)
+					if (nodeControl && iteration % 2 === 0) await measureUnfiltered()
+					if (nodeControl) result.unfilteredNodeMs = unfilteredSamples
+					result.outsideChanged = JSON.stringify(await outsideSnapshot()) !== JSON.stringify(beforeOutside)
+					result.manifest = await manifest(copied)
+					result.complete = result.sourceManifest.every((entry) =>
+						result.manifest.some(
+							(actual) =>
+								actual.path === entry.path &&
+								(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
+						),
+					)
+					if (!result.complete && !result.error)
+						result.error = "Output does not contain every source file and directory"
+					result.status = classifyCopyObservation({
+						supported: true,
+						outsideChanged: result.outsideChanged,
+						error: !!result.error,
+						complete: result.complete,
+					})
+					if (
+						["source-link", "source-file-link", "source-internal-link"].includes(scenario) &&
+						result.status === "copied"
+					) {
+						try {
+							const resolved = await fs.realpath(path.join(copied, "linked"))
+							const relative = path.relative(await fs.realpath(copied), resolved)
+							result.sourceIndependent =
+								relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
+						} catch (error) {
+							result.status = "error"
+							result.error = error instanceof Error ? error.message : String(error)
+						}
+					}
+					if (scenario === "hardlink" && result.status === "copied") {
+						await fs.writeFile(path.join(copied, "hardlinked"), "edited copy")
+						result.sourceIndependent =
+							(await fs.readFile(path.join(setup.source, "data"), "utf8")) === "copied"
 					}
 					if (scenario === "pnpm" && result.status === "copied") {
-						const copied =
-							engine === "native" && !windows ? path.join(setup.destination, "source") : setup.destination
 						const require = createRequire(path.join(copied, "package.json"))
 						try {
-							const resolved = require.resolve("spike-a")
-							result.moduleResolvedInsideTarget = resolved.startsWith(copied + path.sep)
-							expect(require("spike-a")).toBe("independent")
+							const resolved = require.resolve(primaryPackage)
+							const nestedRequire = createRequire(resolved)
+							const nested = nestedRequire.resolve("spike-b")
+							const realTarget = await fs.realpath(copied)
+							const inside = (file: string) => {
+								const relative = path.relative(realTarget, file)
+								return (
+									relative !== ".." &&
+									!relative.startsWith(".." + path.sep) &&
+									!path.isAbsolute(relative)
+								)
+							}
+							result.moduleResolvedInsideTarget = inside(resolved) && inside(nested)
+							expect(require(primaryPackage)).toBe("independent")
+							const binary = path.join(
+								copied,
+								"node_modules",
+								".bin",
+								windows ? "spike-bin.cmd" : "spike-bin",
+							)
+							const binaryResult = await execa(binary, [], {
+								cwd: copied,
+								env: { PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH },
+							})
+							expect(binaryResult.stdout).toBe("spike-bin")
 							await fs.writeFile(
-								path.join(copied, "packages", "spike-b", "index.js"),
+								path.join(copied, "node_modules", "spike-a", "node_modules", "spike-b", "index.js"),
 								'module.exports = "edited"',
 							)
 							result.sourceIndependent =
@@ -318,6 +444,12 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						}
 					}
 					if (iteration === repetitions - 1) outcomes.push(result)
+					if (scenario === "hardlink") expect(result.sourceIndependent).toBe(true)
+					if (scenario === "pnpm") {
+						expect(result.moduleResolvedInsideTarget).toBe(true)
+						expect(result.sourceIndependent).toBe(true)
+					}
+
 					if (engine === "node") expect(result.outsideChanged).toBe(false)
 					if (
 						[
@@ -327,6 +459,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 							"collision",
 							"small-files",
 							"large-files",
+							"nested-tree",
 							"pnpm",
 						].includes(scenario)
 					)
@@ -343,7 +476,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 		const { source, destination, outside } = await fixture(root, "nested-destination-link")
 		await fs.writeFile(path.join(source, ".worktreeinclude"), "child")
 		await fs.writeFile(path.join(source, ".gitignore"), "child")
-		const reported = await new WorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
+		const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
 		const outsideChanged = (await fs.readFile(path.join(outside, "data"), "utf8")) !== "original"
 		outcomes.push({
 			scenario: "nested-destination-link",
@@ -353,8 +486,122 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			manifest: await manifest(destination),
 			outsideChanged,
 			serviceReportedSuccess: reported.includes("child"),
+			boundary: "candidate-root-rejection",
 		})
 		expect(reported).not.toContain("child")
 		expect(outsideChanged).toBe(false)
+	})
+	it.each(["root", "directory", "nested-file", "partial"] as const)(
+		"checks candidate public copy boundary for %s",
+		async (kind) => {
+			const root = path.join(temporary, `candidate-${kind}`)
+			await fs.mkdir(root)
+			const { source, destination, outside } = await fixture(root, "ordinary")
+			await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
+			await fs.writeFile(path.join(source, ".gitignore"), "included")
+			if (kind === "partial") {
+				await fs.writeFile(path.join(source, "a-success"), "copied before the failed item")
+				await fs.writeFile(path.join(source, ".worktreeinclude"), "a-success\nincluded")
+				await fs.writeFile(path.join(source, ".gitignore"), "a-success\nincluded")
+			}
+			const included = path.join(source, "included")
+			await fs.mkdir(included)
+			await fs.writeFile(path.join(included, "a-success"), "copied first")
+			await fs.mkdir(path.join(included, "z-nested"))
+			await fs.writeFile(path.join(included, "z-nested", "data"), "new")
+			const target = path.join(destination, "included")
+			let effective = target
+			if (kind === "root") {
+				await fs.rm(destination, { recursive: true })
+				await fs.symlink(outside, destination, windows ? "junction" : "dir")
+			} else if (kind === "directory") {
+				await fs.symlink(outside, target, windows ? "junction" : "dir")
+			} else {
+				effective = windows ? target : path.join(target, "included")
+				await fs.mkdir(path.join(effective, "z-nested"), { recursive: true })
+				if (kind === "partial") {
+					await fs.rm(path.join(effective, "z-nested"), { recursive: true })
+					await fs.writeFile(path.join(effective, "z-nested"), "collision")
+				} else {
+					try {
+						await fs.symlink(path.join(outside, "data"), path.join(effective, "z-nested", "data"), "file")
+					} catch (error) {
+						if (windows && error instanceof Error && "code" in error && error.code === "EPERM") {
+							outcomes.push({
+								scenario: "destination-file-link",
+								engine: "node",
+								status: "unsupported",
+								elapsedMs: [],
+								manifest: [],
+								outsideChanged: false,
+								error: "File link privilege unavailable at the public boundary",
+							})
+							return
+						}
+						throw error
+					}
+				}
+			}
+			const before = await manifest(outside)
+			const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
+			const outsideChanged = JSON.stringify(await manifest(outside)) !== JSON.stringify(before)
+			const output = await manifest(destination)
+			outcomes.push({
+				boundary: `candidate-${kind}`,
+				scenario:
+					kind === "partial"
+						? "partial-error"
+						: kind === "root"
+							? "destination-link"
+							: "nested-destination-link",
+				engine: "node",
+				status: outsideChanged ? "unsafe" : "error",
+				elapsedMs: [],
+				manifest: output,
+				outsideChanged,
+				serviceReportedSuccess: reported.includes("included"),
+			})
+			expect(reported).not.toContain("included")
+			expect(outsideChanged).toBe(false)
+			if (kind === "partial") {
+				expect(reported).toContain("a-success")
+				expect(output.some((entry) => entry.path === "a-success")).toBe(true)
+			}
+		},
+		30_000,
+	)
+
+	it("preserves a source link target through the candidate service", async () => {
+		const root = path.join(temporary, "candidate-source-link")
+		await fs.mkdir(root)
+		const { source, destination } = await fixture(root, "ordinary")
+		await fs.writeFile(path.join(source, ".worktreeinclude"), "included")
+		await fs.writeFile(path.join(source, ".gitignore"), "included")
+		await fs.mkdir(path.join(source, "included"))
+		await fs.writeFile(path.join(source, "included", "data"), "contents")
+		await fs
+			.symlink("data", path.join(source, "included", "linked"), "file")
+			.catch((error: NodeJS.ErrnoException) => {
+				if (!(windows && error.code === "EPERM")) throw error
+			})
+		const hasLink = await fs
+			.lstat(path.join(source, "included", "linked"))
+			.then(() => true)
+			.catch(() => false)
+		if (!hasLink) {
+			outcomes.push({
+				scenario: "source-file-link",
+				engine: "node",
+				status: "unsupported",
+				elapsedMs: [],
+				manifest: [],
+				outsideChanged: false,
+				error: "File link privilege unavailable at the public boundary",
+			})
+			return
+		}
+		const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
+		expect(reported).toContain("included")
+		expect(await fs.readlink(path.join(destination, "included", "linked"))).toBe("data")
 	})
 })

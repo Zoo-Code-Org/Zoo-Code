@@ -78,7 +78,7 @@
 			"project": ["src/**/*.ts!", "!src/roomodes-schema.ts!"]
 		},
 		"packages/core": {
-			"project": ["src/**/*.ts!"],
+			"project": ["src/**/*.ts!", "!src/worktree/__tests__/fixtures/**!"],
 			"ignoreDependencies": ["esbuild"]
 		},
 		"packages/vscode-shim": {

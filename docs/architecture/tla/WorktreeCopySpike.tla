@@ -3,18 +3,23 @@
    Expect unsupported, failed and outside-write cases to stay distinct. *)
 (* Source: real copy fixtures. Sink: copy-engine-spike integration outcomes.
    Filesystem behavior is an oracle; this model cannot prove containment. *)
-(* Cost: about 10 minutes. Base: 8 states pass; two faults fail.
-   Linux tests: 16 pass. No production engine choice is part of this model.
-   Windows links and module resolution require real runner evidence.
-   Ratchet: covered=0, added=1 (outside-tree comparison), gap=0.
-   A sentinel-only metric missed new outside files; manifests now detect them. *)
-CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported
+(* Cost: about 25 minutes including the report-classification ratchet.
+   Base: 16 states pass. Three faults fail. Classifier properties: 16 pass.
+   Seven actual-code sabotage checks fail tests and restore their inputs. *)
+(* Reported file completeness was added after PR #2988 spike review finding 5.
+   The classifier uses the same four Boolean observations as this model. *)
+(* Ratchet: added=1 for completeness. Ten numbered findings are model gaps
+   for graph probes, OS placement/privileges, tests, timing, CI and PR shape. *)
+(* The sentinel-only metric gap was fixed with whole-tree hash snapshots.
+   It was not a new defect found by this model. No runtime proof is claimed. *)
+CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported, IgnoreIncomplete
 VARIABLE observation
 Init == observation \in Outcomes
 Next == UNCHANGED observation
 Reported == IF ~observation.supported /\ ~IgnoreUnsupported THEN "unsupported"
             ELSE IF observation.outside /\ ~IgnoreOutside THEN "unsafe"
-            ELSE IF observation.error THEN "error" ELSE "copied"
+            ELSE IF observation.error \/ (~observation.complete /\ ~IgnoreIncomplete) THEN "error" ELSE "copied"
 UnsupportedIsNotPass == ~observation.supported => Reported # "copied"
 OutsideIsNotPass == observation.outside => Reported # "copied"
+IncompleteIsNotPass == ~observation.complete => Reported # "copied"
 ====
