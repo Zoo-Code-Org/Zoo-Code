@@ -1784,6 +1784,61 @@ describe("Cline", () => {
 			expect(captureTaskRestarted).toHaveBeenCalledWith("history-task")
 		})
 
+		it("keeps the root task object when its id matches the computed root task id", () => {
+			const root = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: root,
+				rootTask: root,
+				taskNumber: 2,
+			})
+
+			expect(child.parentTask).toBe(root)
+			expect(child.parentTaskId).toBe(root.taskId)
+			expect(child.rootTask).toBe(root)
+			expect(child.rootTaskId).toBe(root.taskId)
+			expect(child.taskNumber).toBe(2)
+		})
+
+		it("inherits the parent root task id when no root task object is supplied", () => {
+			const root = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: root,
+				rootTask: root,
+				taskNumber: 2,
+			})
+			const grandchild = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "grandchild task",
+				startTask: false,
+				parentTask: child,
+				taskNumber: 3,
+			})
+
+			expect(grandchild.parentTaskId).toBe(child.taskId)
+			expect(grandchild.rootTaskId).toBe(root.taskId)
+		})
+
 		it("should always have diff strategy defined", async () => {
 			const cline = new Task({
 				provider: mockProvider,
