@@ -106,6 +106,47 @@ describe("WorktreeIncludeService", () => {
 			expect(fileContent).toBe(newContent)
 		})
 
+		it("leaves no temporary directory after a successful replacement", async () => {
+			await fs.writeFile(path.join(tempDir, ".worktreeinclude"), "old")
+			await service.createWorktreeInclude(tempDir, "new")
+			expect(await fs.readdir(tempDir)).toEqual([".worktreeinclude"])
+		})
+
+		it("does not write through a second hard link", async () => {
+			const includePath = path.join(tempDir, ".worktreeinclude")
+			const other = path.join(tempDir, "other")
+			await fs.writeFile(includePath, "old")
+			await fs.link(includePath, other)
+			await service.createWorktreeInclude(tempDir, "new")
+			expect(await fs.readFile(includePath, "utf8")).toBe("new")
+			expect(await fs.readFile(other, "utf8")).toBe("old")
+		})
+
+		it("removes the temporary directory when the write fails", async () => {
+			// Pass an invalid runtime value to make the real write fail after mkdtemp.
+			const invalidContent = 1 as unknown as string
+			await expect(service.createWorktreeInclude(tempDir, invalidContent)).rejects.toThrow()
+			expect(await fs.readdir(tempDir)).toEqual([])
+		})
+
+		it("rejects a directory without leaving a temporary directory", async () => {
+			await fs.mkdir(path.join(tempDir, ".worktreeinclude"))
+			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow("not a regular file")
+			expect((await fs.lstat(path.join(tempDir, ".worktreeinclude"))).isDirectory()).toBe(true)
+			expect(await fs.readdir(tempDir)).toEqual([".worktreeinclude"])
+		})
+
+		it.skipIf(process.platform === "win32")("leaves an existing symlink target unchanged", async () => {
+			const target = path.join(tempDir, "target")
+			const includePath = path.join(tempDir, ".worktreeinclude")
+			await fs.writeFile(target, "private")
+			await fs.symlink(target, includePath, "file")
+			await expect(service.createWorktreeInclude(tempDir, "new")).rejects.toThrow("not a regular file")
+			expect(await fs.readFile(target, "utf8")).toBe("private")
+			expect(await fs.readlink(includePath)).toBe(target)
+			expect((await fs.readdir(tempDir)).sort()).toEqual([".worktreeinclude", "target"])
+		})
+
 		// Creating file symlinks can require extra privileges on Windows.
 		it.skipIf(process.platform === "win32")("should reject a dangling .worktreeinclude symlink", async () => {
 			const includePath = path.join(tempDir, ".worktreeinclude")
