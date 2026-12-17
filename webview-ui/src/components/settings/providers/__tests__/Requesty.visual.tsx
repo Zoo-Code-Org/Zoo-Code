@@ -14,9 +14,17 @@ for (const theme of visualThemes) {
 					"href",
 					/^https:\/\/app\.requesty\.ai\/oauth\/authorize/,
 				)
-			await component.evaluate(async () => {
+			const iconFont = await component.locator(".codicon-refresh").evaluate(async (icon) => {
+				const style = getComputedStyle(icon, "::before")
+				const glyph = style.content.replace(/^["']|["']$/g, "")
+				const faces = await document.fonts.load(style.font, glyph)
 				await document.fonts.ready
+				return (
+					faces.some((face) => face.family.replace(/["']/g, "") === "codicon" && face.status === "loaded") &&
+					document.fonts.check(style.font, glyph)
+				)
 			})
+			expect(iconFont).toBe(true)
 			await expect(component).toHaveScreenshot(
 				`requesty-${invalid ? "invalid" : "default"}-settings-${theme.name}.png`,
 			)
