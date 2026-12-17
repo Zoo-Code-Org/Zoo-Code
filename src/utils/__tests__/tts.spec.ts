@@ -3,6 +3,32 @@ import { Duplex, PassThrough } from "node:stream"
 
 import { playTts, setTtsEnabled } from "../tts"
 
+const alphabet = ["a", '"', "\\", "\n", "\u0000", "😀"]
+const generatedTexts = alphabet.flatMap((first) => [
+	first,
+	...alphabet.flatMap((second) => [first + second, ...alphabet.map((third) => first + second + third)]),
+])
+
+async function captureFestivalInput(text: string) {
+	let input = ""
+	const stdin = new Duplex({
+		read: () => undefined,
+		write(chunk: Buffer, _encoding, callback) {
+			input += chunk.toString("utf8")
+			callback()
+		},
+	})
+	const stderr = new PassThrough()
+	const child = Object.assign(new childProcess.ChildProcess(), { stdin, stderr })
+	stdin.once("finish", () => child.emit("exit", 0, null))
+	const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
+
+	setTtsEnabled(true)
+	await playTts(text)
+
+	return { input, spawn }
+}
+
 describe.skipIf(process.platform !== "linux")("Festival speech input", () => {
 	afterEach(() => {
 		setTtsEnabled(false)
@@ -28,24 +54,18 @@ describe.skipIf(process.platform !== "linux")("Festival speech input", () => {
 			expectedLiteral,
 		})),
 	)("keeps $name inside the Festival string literal", async ({ text, expectedLiteral }) => {
-		let input = ""
-		const stdin = new Duplex({
-			read: () => undefined,
-			write(chunk: Buffer, _encoding, callback) {
-				input += chunk.toString("utf8")
-				callback()
-			},
-		})
-		const stderr = new PassThrough()
-		const child = Object.assign(new childProcess.ChildProcess(), { stdin, stderr })
-		stdin.once("finish", () => child.emit("exit", 0, null))
-		const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
-
-		setTtsEnabled(true)
-		await playTts(text)
-
+		const { input, spawn } = await captureFestivalInput(text)
 		expect(spawn).toHaveBeenCalledWith("festival", ["--pipe"], {})
 		expect(input.slice(input.indexOf("(SayText "))).toBe(`(SayText "${expectedLiteral}")`)
+	})
+	it("keeps generated speech inside one Festival string and preserves its value", async () => {
+		for (const text of generatedTexts) {
+			const { input } = await captureFestivalInput(text)
+			const expression = input.slice(input.indexOf("(SayText "))
+			expect(expression).toMatch(/^\(SayText "(?:[^"\\]|\\["\\])*"\)$/u)
+			const literal = expression.slice('(SayText "'.length, -2)
+			expect(literal.replace(/\\(["\\])/gu, "$1")).toBe(text)
+		}
 	})
 })
 
@@ -61,12 +81,15 @@ describe("Other speech platforms", () => {
 			speak(text: string, voice?: string, speed?: number, callback?: (error?: string) => void): void
 		} = require("say")
 		const speak = vi.spyOn(say, "speak").mockImplementation((_text, _voice, _speed, callback) => callback?.())
-		const text = 'File "notes" and C:\\new\\'
+
 		try {
 			Object.defineProperty(process, "platform", { value: platform })
 			setTtsEnabled(true)
-			await playTts(text)
-			expect(speak).toHaveBeenCalledWith(text, undefined, 1, expect.any(Function))
+			for (const text of generatedTexts) {
+				speak.mockClear()
+				await playTts(text)
+				expect(speak).toHaveBeenCalledWith(text, undefined, 1, expect.any(Function))
+			}
 		} finally {
 			Object.defineProperty(process, "platform", descriptor)
 		}

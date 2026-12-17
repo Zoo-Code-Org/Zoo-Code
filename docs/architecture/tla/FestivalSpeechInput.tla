@@ -5,10 +5,11 @@
    Added input cases and tests. Runtime code has no new reported defect. *)
 (* Symbolic reader contract, not a parser or proof of native Festival behavior.
    Long input and control characters have byte-level tests, not model tokens. *)
-(* Ratchet: zero covered, two added (platform and escape guards), two gaps
-   (native execution and generated property tests). Table-driven tests pass. *)
-(* Cost: about 15 minutes of model work. Five TLC configs run by hand.
-   Result: 12 states pass and four fault configs fail. *)
+(* Ratchet: zero covered, two added (platform and escape guards), one gap
+   (native Festival execution). Eight public tests pass. *)
+(* Cost: about 20 minutes. Five TLC configs run by hand. *)
+(* Result: 12 states pass and four fault configs fail. Generated tests use 258 texts
+   per platform and fail for each of two code faults. *)
 EXTENDS Sequences
 CONSTANTS EscapeQuotes, EscapeSlashes, LinuxOnly
 VARIABLE input
