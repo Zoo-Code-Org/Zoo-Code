@@ -569,6 +569,41 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("performance input accounting", () => {
+		it.each([
+			{ outputTokens: 0, background: false },
+			{ outputTokens: 1, background: false },
+			{ outputTokens: 0, background: true },
+			{ outputTokens: 1, background: true },
+		])(
+			"persists zero input with $outputTokens output (background=$background)",
+			async ({ outputTokens, background }) => {
+				const task = await createTaskWithManualRetries()
+				const inputAccounting = { version: 1, semantics: "inclusive", input: 0, reads: 0, writes: 0 } as const
+				vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+				vi.spyOn(task, "attemptApiRequest")
+					.mockImplementationOnce(async function* () {
+						if (background) {
+							yield { type: "text", text: "response" }
+							task.didRejectTool = true
+							yield { type: "text", text: "buffered" }
+						}
+						yield { type: "usage", inputTokens: 0, outputTokens: 0, inputAccounting }
+						yield { type: "usage", inputTokens: 0, outputTokens }
+						if (!background) yield { type: "text", text: "response" }
+					})
+					.mockImplementation(() => {
+						throw new Error("stop after accounting")
+					})
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+				await vi.waitFor(() => {
+					const request = task.clineMessages.find((message) => message.say === "api_req_started")
+					expect(JSON.parse(request?.text ?? "{}")).toMatchObject({ inputAccounting })
+				})
+			},
+		)
+	})
+
 	describe("cache-write TTL split in telemetry", () => {
 		it("bills a 1h cache write at the 1h rate when usage is captured after a cancelled stream", async () => {
 			// glm P1: the telemetry cost recompute inside captureUsageData must receive

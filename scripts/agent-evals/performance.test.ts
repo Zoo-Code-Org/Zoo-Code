@@ -148,3 +148,27 @@ it("ValidMeasurementsAvailable: keeps negative improvement percentages available
 	assert.equal(percent.available, true)
 	if (percent.available) assert.ok(percent.value < 0)
 })
+
+it("withholds an incomplete both-correct aggregate but ignores missing excluded failures", () => {
+	const a = [run(0, true, 1), run(1, true, 1), run(2, false, 1)]
+	const b = [run(0, true, 1), run(1, true, 1), run(2, false, 1)]
+	for (const row of a) row.performance!.hostCpuMs = observed(10)
+	b[0]!.performance!.hostCpuMs = observed(5)
+	const delta = () => comparePerformance(a, b, true).deltas.find((row) => row.metric === "hostCpuMs")!
+	assert.equal(delta().bothCorrect.meanDelta, undefined)
+	b[1]!.performance!.hostCpuMs = observed(5)
+	assert.equal(delta().bothCorrect.meanDelta, -5)
+	assert.equal(delta().meanDelta, undefined)
+})
+
+it("pairs distinct fixtures that share repetition numbers", () => {
+	const a = run(0, true, 1),
+		b = run(0, true, 2),
+		c = run(0, true, 12),
+		d = run(0, true, 21)
+	b.fixtureName = c.fixtureName = "other"
+	assert.deepEqual(comparePerformance([a, b], [c, d], true).deltas[0]!.pairs, [
+		{ baseline: 101, candidate: 121, delta: 20 },
+		{ baseline: 102, candidate: 112, delta: 10 },
+	])
+})

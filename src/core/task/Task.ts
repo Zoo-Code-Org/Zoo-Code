@@ -2835,6 +2835,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			error,
 			condenseId,
 		} = await summarizeConversation({
+			onCondensationStarted: () =>
+				this.emit(RooCodeEventName.TaskCondensationStarted, this.taskId, crypto.randomUUID(), "manual"),
 			messages: this.apiConversationHistory,
 			apiHandler: this.api,
 			systemPrompt,
@@ -4642,6 +4644,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							_status: "completed" | "cancelled" = "completed",
 						) => {
 							if (
+								inputAccounting !== undefined ||
 								tokens.input > 0 ||
 								tokens.output > 0 ||
 								tokens.cacheWrite > 0 ||
@@ -4752,6 +4755,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// Only stream consumption controls history readiness. Usage reporting stays independent.
 							const reportUsage = async () => {
 								if (
+									inputAccounting === undefined &&
 									!usageFound &&
 									bgInputTokens <= 0 &&
 									bgOutputTokens <= 0 &&
@@ -5723,6 +5727,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Force aggressive truncation by keeping only 75% of the conversation history
 			const truncateResult = await manageContext({
+				onCondensationStarted: () =>
+					this.emit(RooCodeEventName.TaskCondensationStarted, this.taskId, crypto.randomUUID(), "automatic"),
 				messages: this.apiConversationHistory,
 				totalTokens: contextTokens || 0,
 				maxTokens,
@@ -6000,6 +6006,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (this.abort || this.abandoned) return
 
 				const truncateResult = await manageContext({
+					onCondensationStarted: () =>
+						this.emit(
+							RooCodeEventName.TaskCondensationStarted,
+							this.taskId,
+							crypto.randomUUID(),
+							"automatic",
+						),
 					messages: this.apiConversationHistory,
 					totalTokens: contextTokens,
 					maxTokens,

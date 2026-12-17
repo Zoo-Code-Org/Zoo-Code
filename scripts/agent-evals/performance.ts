@@ -56,6 +56,9 @@ export function emptyPerformance(): PerformanceMetrics {
 		uncachedInput: unavailable("inputAccountingNotReported"),
 		cacheReads: unavailable("inputAccountingNotReported"),
 		cacheWrites: unavailable("inputAccountingNotReported"),
+		condensationAttempts: unavailable("condensationStartNotReported"),
+		condensationManual: unavailable("condensationStartNotReported"),
+		condensationAutomatic: unavailable("condensationStartNotReported"),
 		condensations: unavailable("condensationEventsNotReported"),
 		condensationFailures: unavailable("condensationEventsNotReported"),
 		hostCpuMs: unavailable("hostCollectorNotReported"),
@@ -81,6 +84,9 @@ export const metricNames = [
 	"taskMs",
 	"logicalRequests",
 	"uncachedInput",
+	"condensationAttempts",
+	"condensationManual",
+	"condensationAutomatic",
 	"condensations",
 	"condensationFailures",
 	"hostCpuMs",
@@ -141,6 +147,11 @@ export function comparePerformance(
 			pairs.map(({ candidate: b }) => read(b)),
 		)
 		const complete = comparable && diff.pairs.length === baseline.length
+		const correctDiff = pairedNumericDiffs(
+			bothCorrect.map(({ baseline: a }) => read(a)),
+			bothCorrect.map(({ candidate: b }) => read(b)),
+		)
+		const correctComplete = comparable && correctDiff.pairs.length === bothCorrect.length
 		const sideMean = (runs: readonly CodingRunMetrics[]) => {
 			const total = sumMeasurements(
 				runs.map((run) => run.performance?.[metric] ?? unavailable("historicalMetricMissing")),
@@ -162,10 +173,11 @@ export function comparePerformance(
 				complete && meanBase > 0 && diff.meanDelta !== undefined
 					? observedDelta((100 * diff.meanDelta) / meanBase)
 					: unavailable("zeroBaselineOrMissingPairs"),
-			bothCorrect: pairedNumericDiffs(
-				bothCorrect.map(({ baseline: a }) => read(a)),
-				bothCorrect.map(({ candidate: b }) => read(b)),
-			),
+			bothCorrect: {
+				...correctDiff,
+				meanDelta: correctComplete ? correctDiff.meanDelta : undefined,
+				standardError: correctComplete ? correctDiff.standardError : undefined,
+			},
 		}
 	})
 	return {

@@ -1291,3 +1291,29 @@ describe("agent fixture controller", () => {
 		assert.ok(result.trace.execution.timings.taskExecutionMs! >= 500)
 	})
 })
+
+it("records collector write failure without losing the correctness result", async () => {
+	registerTestFixture("collector-write-failure")
+	const f = harness("success", {
+		onPause: (count) => {
+			if (count === 1)
+				f.emit({
+					eventName: RooCodeEventName.TaskCompleted,
+					payload: [
+						"root",
+						{ totalTokensIn: 7, totalTokensOut: 3, totalCost: 0, contextTokens: 9 },
+						{},
+						{ isSubtask: false },
+					],
+				})
+		},
+	})
+	const { HostPerformanceWriteError } = await import("./performance-handoff.ts")
+	f.runtime.readHostPerformance = async () => {
+		throw new HostPerformanceWriteError()
+	}
+	const result = await runAgentFixture(f.runtime, { fixtureName: "collector-write-failure", credential: CREDENTIAL })
+	assert.equal(result.execution.code, "COMPLETED")
+	assert.ok(result.trace.notes.includes("hostPerformanceWriteFailed"))
+	assert.equal(result.trace.hostPerformance, undefined)
+})

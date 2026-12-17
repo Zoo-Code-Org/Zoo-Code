@@ -300,6 +300,7 @@ export type SummarizeResponse = {
 }
 
 export type SummarizeConversationOptions = {
+	onCondensationStarted?: () => void
 	messages: ApiMessage[]
 	apiHandler: ApiHandler
 	systemPrompt: string
@@ -413,6 +414,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 	let cost = 0
 
 	try {
+		options.onCondensationStarted?.()
 		const stream = apiHandler.createMessage(promptToUse, requestMessages, metadata)
 
 		for await (const chunk of stream) {

@@ -102,3 +102,36 @@ describe("replay comparisons", () => {
 		assert.match(renderReplayReport(report), /instrumentation overhead/)
 	})
 })
+
+it("pairs interleaved workload samples within each workload", () => {
+	const rows = samples().flatMap((row) => {
+		const unique = structuredClone(row)
+		unique.workload = "unique"
+		unique.stages.loadedHost.cpuUserMs = row.variant === "base" ? 20 : 40
+		return [row, unique]
+	})
+	const report = compareReplaySamples(rows, { ...plan, workloads: ["repeated", "unique"] })
+	assert.deepEqual(
+		report.comparisons
+			.filter((row) => row.stage === "loaded" && row.metric === "cpuUserMs")
+			.map((row) => ({ workload: row.workload, pairs: row.pairs, delta: row.meanDelta })),
+		[
+			{
+				workload: "repeated",
+				pairs: [
+					{ baseline: 1, candidate: 11, delta: 10 },
+					{ baseline: 1, candidate: 11, delta: 10 },
+				],
+				delta: 10,
+			},
+			{
+				workload: "unique",
+				pairs: [
+					{ baseline: 20, candidate: 40, delta: 20 },
+					{ baseline: 20, candidate: 40, delta: 20 },
+				],
+				delta: 20,
+			},
+		],
+	)
+})

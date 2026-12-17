@@ -106,7 +106,7 @@ export interface TraceToolSnapshot {
 }
 
 export interface TraceAccounting {
-	condensationOutcomes?: { succeeded: number; failed: number }
+	condensationOutcomes?: { succeeded: number; failed: number; attempts?: number; manual?: number; automatic?: number }
 	requests: TraceRequestRow[]
 	requestCount: number
 	requestsMissingUsage: number
@@ -241,6 +241,7 @@ export function createAccountant(nowMs: () => number): {
 	snapshot(inputs: AccountingInputs): TraceAccounting
 } {
 	const rows = new Map<number, RequestRowState>()
+	const condensationAttempts = new Map<string, "manual" | "automatic">()
 	const condensationOutcomes = new Map<number, "succeeded" | "failed">()
 	let snapshotsObserved = 0
 	let lastUsageSnapshot: CumulativeUsageSnapshot | undefined
@@ -271,6 +272,9 @@ export function createAccountant(nowMs: () => number): {
 	})
 
 	const observe = (event: TaskEvent): void => {
+		if (event.eventName === RooCodeEventName.TaskCondensationStarted) {
+			condensationAttempts.set(event.payload[1], event.payload[2])
+		}
 		if (event.eventName === RooCodeEventName.Message) {
 			const entry = event.payload[0]
 			const message = entry.message
@@ -395,6 +399,13 @@ export function createAccountant(nowMs: () => number): {
 		if (inputs.sessionLostDuringDrain) reasons.push("sessionLostDuringUsageDrain")
 		return {
 			condensationOutcomes: {
+				attempts: condensationAttempts.size || undefined,
+				manual: condensationAttempts.size
+					? [...condensationAttempts.values()].filter((value) => value === "manual").length
+					: undefined,
+				automatic: condensationAttempts.size
+					? [...condensationAttempts.values()].filter((value) => value === "automatic").length
+					: undefined,
 				succeeded: [...condensationOutcomes.values()].filter((value) => value === "succeeded").length,
 				failed: [...condensationOutcomes.values()].filter((value) => value === "failed").length,
 			},

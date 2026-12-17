@@ -260,3 +260,8 @@ it("does not expose authenticated proxy URLs from downloader failures", async ()
 		await fs.rm(dir, { recursive: true, force: true })
 	}
 })
+
+it("leaves host metrics unavailable when no collector is configured", async () => {
+	const runtime = createHostRuntime({ root: repoRoot, artifactsDir: os.tmpdir() })
+	assert.equal(await runtime.readHostPerformance?.(), undefined)
+})

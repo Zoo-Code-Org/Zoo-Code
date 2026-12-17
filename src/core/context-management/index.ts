@@ -260,6 +260,7 @@ export function willManageContext({
  */
 
 export type ContextManagementOptions = {
+	onCondensationStarted?: () => void
 	messages: ApiMessage[]
 	totalTokens: number
 	contextWindow: number
@@ -303,6 +304,7 @@ export type ContextManagementResult = SummarizeResponse & {
  * @returns {Promise<ApiMessage[]>} The original, condensed, or truncated conversation messages.
  */
 export async function manageContext({
+	onCondensationStarted,
 	messages,
 	totalTokens,
 	contextWindow,
@@ -373,6 +375,7 @@ export async function manageContext({
 		if (contextPercent >= effectiveThreshold || prevContextTokens > allowedTokens) {
 			// Attempt to intelligently condense the context
 			const result = await summarizeConversation({
+				onCondensationStarted,
 				messages,
 				apiHandler,
 				systemPrompt,

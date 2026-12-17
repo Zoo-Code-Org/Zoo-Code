@@ -245,7 +245,7 @@ for (const workload of ["repeated", "unique"] satisfies Workload[]) {
 					await content.getByRole("button", { name: "Intelligently condense context", exact: true }).click()
 				}
 				await waitForFile(path.join(temporaryRoot, `${stage}.ready`))
-				if (stage !== "empty" && stage !== "condensed") {
+				if (stage !== "empty") {
 					await expect(
 						content
 							.getByText(
@@ -317,7 +317,9 @@ for (const workload of ["repeated", "unique"] satisfies Workload[]) {
 				generation: process.env.HEAP_PERFORMANCE_GENERATION ?? "manual",
 				buildIdentity,
 				samplingEnabled,
-				vscode: packageJson.devDependencies["@types/vscode"],
+				vscode: await app.evaluate(({ app }) =>
+					JSON.stringify({ vscode: app.getVersion(), ...process.versions }),
+				),
 				target,
 				stages,
 			}

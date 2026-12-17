@@ -154,9 +154,18 @@ export function buildRunMetrics(input: {
 		performance.cacheReads = sumMeasurements(normalized.map((row) => row.reads))
 		performance.cacheWrites = sumMeasurements(normalized.map((row) => row.writes))
 		if (accounting.condensationOutcomes) {
+			const counts = accounting.condensationOutcomes
+			performance.condensationAttempts =
+				counts.attempts === undefined ? unavailable("condensationStartNotReported") : observed(counts.attempts)
+			performance.condensationManual =
+				counts.manual === undefined ? unavailable("condensationStartNotReported") : observed(counts.manual)
+			performance.condensationAutomatic =
+				counts.automatic === undefined
+					? unavailable("condensationStartNotReported")
+					: observed(counts.automatic)
 			performance.condensations = observed(accounting.condensationOutcomes.succeeded)
 			performance.condensationFailures = observed(accounting.condensationOutcomes.failed)
-			if (accounting.condensationOutcomes.succeeded + accounting.condensationOutcomes.failed > 0) {
+			if ((counts.attempts ?? 0) + counts.succeeded + counts.failed > 0) {
 				performance.logicalRequests = unavailable("condensationRequestsNotInstrumented")
 				performance.totalInput = unavailable("condensationUsageNotInstrumented")
 				performance.uncachedInput = unavailable("condensationUsageNotInstrumented")

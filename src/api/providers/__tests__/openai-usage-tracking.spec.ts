@@ -386,7 +386,7 @@ describe("OpenAiHandler with usage tracking fix", () => {
 						reported === 0 || expected !== undefined
 							? {
 									version: 1,
-									semantics: reported == null ? "inclusive" : "unknown",
+									semantics: "unknown",
 									input: 100,
 									reads: expected ?? 0,
 									writes: 7,

@@ -18,5 +18,18 @@ it("accepts only main dispatches and keeps replay free of provider secrets", () 
 	}
 	assert.deepEqual(workflow.permissions, { contents: "read" })
 	assert.equal(JSON.stringify(workflow).includes("secrets."), false)
-	assert.equal(workflow.jobs.replay.steps[0].with["persist-credentials"], false)
+	assert.equal(
+		workflow.jobs.replay.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with[
+			"persist-credentials"
+		],
+		false,
+	)
+})
+
+it("uses a reviewed trust file and resolves runner paths in a step", () => {
+	assert.equal(workflow.jobs.replay.env.TRUST_FILE, "scripts/agent-evals/performance-approved-commits.json")
+	assert.equal(JSON.stringify(workflow.jobs.replay.env).includes("runner."), false)
+	const gate = workflow.jobs.replay.steps.find((step) => step.name === "Validate approved inputs").run
+	assert.match(gate, /assertCommitsApproved/)
+	assert.doesNotMatch(gate, /safeWriteJson|writeFile|approvedCommits:/)
 })

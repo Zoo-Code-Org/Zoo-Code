@@ -14,6 +14,8 @@ import type { AgentClient, AgentHost, AgentRuntime, FinalWorkspaceSnapshot } fro
 import type { AgentFixtureWorkspaceFile } from "./contract.ts"
 import { identityUnavailable, measured, type MeasuredString, type TraceRunIdentity } from "./trace.ts"
 
+import { collectorReadiness, readHostPerformanceFile } from "./performance-handoff.ts"
+
 const execFileAsync = promisify(execFile)
 
 export const downloadVSCodeIsolated = async (
@@ -224,11 +226,12 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 		connect(): AgentClient {
 			const socket = path.join(temp ?? "", "ipc.sock")
 			const client = new IpcClient(socket, () => {})
+			const ready = collectorReadiness(options.now ?? Date.now)
 			return {
 				get isReady() {
-					return (
-						client.isReady &&
-						(!options.performanceCollector || existsSync(path.join(temp ?? "", "performance.json.ready")))
+					return ready(
+						client.isReady,
+						!options.performanceCollector || existsSync(path.join(temp ?? "", "performance.json.ready")),
 					)
 				},
 				onTaskEvent(listener) {
@@ -247,7 +250,8 @@ export function createHostRuntime(options: HostRuntimeOptions): AgentRuntime {
 		},
 		async readHostPerformance() {
 			if (!temp || !options.performanceCollector) return undefined
-			return JSON.parse(await fs.readFile(path.join(temp, "performance.json"), "utf8")) as unknown
+			if (!existsSync(path.join(temp, "performance.json.ready"))) return undefined
+			return readHostPerformanceFile(path.join(temp, "performance.json"))
 		},
 		async cleanup() {
 			if (temp) await fs.rm(temp, { recursive: true, force: true })

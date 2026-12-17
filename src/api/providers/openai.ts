@@ -495,7 +495,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			inputTokens,
 			inputAccounting: inputTokenAccounting(
 				// Top-level proxy counters do not establish whether prompt_tokens includes cached input.
-				usage?.cache_read_input_tokens != null ? "unknown" : "inclusive",
+				usage?.cache_read_input_tokens != null || usage?.cache_creation_input_tokens != null
+					? "unknown"
+					: "inclusive",
 				usage?.prompt_tokens,
 				reportedCacheReadTokens,
 				usage?.cache_creation_input_tokens ?? usage?.prompt_tokens_details?.cache_write_tokens,

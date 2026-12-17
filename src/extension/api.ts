@@ -573,6 +573,10 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 
 			// Task Analytics
 
+			task.on(RooCodeEventName.TaskCondensationStarted, (taskId, attemptId, trigger) => {
+				this.emit(RooCodeEventName.TaskCondensationStarted, taskId, attemptId, trigger)
+			})
+
 			task.on(RooCodeEventName.TaskToolFailed, (taskId, tool, error) => {
 				this.emit(RooCodeEventName.TaskToolFailed, taskId, tool, error)
 			})

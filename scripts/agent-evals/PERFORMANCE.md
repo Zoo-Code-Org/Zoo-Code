@@ -24,7 +24,8 @@ standard errors, requests per correct task, and a token-weighted cache hit ratio
   It is not an average of request ratios. A zero denominator is unavailable.
   Reported zero stays distinct from an absent field.
 - Condensation success and failure counts use final messages, deduplicated by
-  identity. Attempt counts and automatic/manual attribution remain unavailable.
+  identity. Start events count unique attempts and identify automatic or manual triggers.
+  Attempts remain unavailable when the evaluated revision emits no start event.
   Condensation calls do not emit normal request rows. Runs with condensation
   therefore exclude request and input totals from performance aggregates.
 - The evaluation host samples its own RSS every 50 ms. It measures user and
@@ -65,7 +66,9 @@ Do not mix these build modes. Measure profiling overhead separately.
 
 ## Commands
 
-Use full approved commit SHAs and the existing trust policy format. Use a fresh
+The manual CI workflow reads `performance-approved-commits.json` from reviewed main.
+Add approved SHAs through review before dispatch. Dispatch inputs cannot grant approval.
+For local runs, use full approved commit SHAs and the existing trust policy format. Use a fresh
 absolute output directory for each comparison.
 
 ```sh

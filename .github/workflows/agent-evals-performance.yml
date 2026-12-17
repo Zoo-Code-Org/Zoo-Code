@@ -25,11 +25,12 @@ jobs:
         runs-on: ubuntu-24.04
         timeout-minutes: 120
         env:
-            HEAP_BENCHMARK_DIR: ${{ runner.temp }}/performance-replay
-            TRUST_FILE: ${{ runner.temp }}/performance-trust.json
+            TRUST_FILE: scripts/agent-evals/performance-approved-commits.json
             PERF_BASE_REF: ${{ inputs.baseline }}
             PERF_CANDIDATE_REF: ${{ inputs.candidate }}
         steps:
+            - name: Set runner paths
+              run: echo "HEAP_BENCHMARK_DIR=$RUNNER_TEMP/performance-replay" >> "$GITHUB_ENV"
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
@@ -40,10 +41,10 @@ jobs:
             - name: Validate approved inputs
               run: |
                   node --import tsx --input-type=module -e '
-                    import { safeWriteJson } from "./src/utils/safeWriteJson.ts";
+                    import { loadTrustPolicy, assertCommitsApproved } from "./scripts/agent-evals/coding-trust.ts";
                     const commits = [process.env.PERF_BASE_REF, process.env.PERF_CANDIDATE_REF];
                     if (commits.some((sha) => !/^[0-9a-f]{40}$/.test(sha ?? ""))) throw new Error("Use full commit SHAs");
-                    await safeWriteJson(process.env.TRUST_FILE, { version: 1, approvedCommits: commits });
+                    assertCommitsApproved(await loadTrustPolicy(process.env.TRUST_FILE), commits);
                   '
             - name: Install display dependencies
               run: sudo apt-get update && sudo apt-get install -y xvfb libasound2t64

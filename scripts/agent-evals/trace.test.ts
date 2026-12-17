@@ -252,7 +252,38 @@ describe("performance event observations", () => {
 			malformedEvents: 0,
 			foreignTaskEvents: 0,
 		})
-		assert.deepEqual(result.condensationOutcomes, { succeeded: 1, failed: 1 })
+		assert.deepEqual(result.condensationOutcomes, {
+			succeeded: 1,
+			failed: 1,
+			attempts: undefined,
+			manual: undefined,
+			automatic: undefined,
+		})
 		assert.deepEqual(result.requests[0]!.inputAccounting, inputAccounting)
 	})
+})
+
+it("UniqueAttempts: replays condensation starts without duplicate attempts", () => {
+	for (const ids of [["a"], ["a", "a"], ["a", "b", "a"]]) {
+		const accountant = fresh()
+		for (const id of ids)
+			accountant.observe({
+				eventName: RooCodeEventName.TaskCondensationStarted,
+				payload: ["root", id, id === "a" ? "manual" : "automatic"],
+			})
+		const counts = accountant.snapshot({
+			accepted: true,
+			sessionLost: false,
+			bufferOverflow: false,
+			malformedEvents: 0,
+			foreignTaskEvents: 0,
+		}).condensationOutcomes
+		assert.deepEqual(counts, {
+			succeeded: 0,
+			failed: 0,
+			attempts: new Set(ids).size,
+			manual: 1,
+			automatic: ids.includes("b") ? 1 : 0,
+		})
+	}
 })

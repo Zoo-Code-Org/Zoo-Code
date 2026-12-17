@@ -17,8 +17,20 @@ describe("inputTokenAccounting", () => {
 	})
 	it("validates inclusive totals and keeps exclusive cache counts separate", () => {
 		expect(inputTokenAccounting("inclusive", 10, 8, 3)).toBeUndefined()
-		expect(inputTokenAccounting("exclusive", 10, 8, 3)).toBeDefined()
-		expect(inputTokenAccounting("inclusive", 10, 8, 2)).toBeDefined()
+		expect(inputTokenAccounting("exclusive", 10, 8, 3)).toEqual({
+			version: 1,
+			semantics: "exclusive",
+			input: 10,
+			reads: 8,
+			writes: 3,
+		})
+		expect(inputTokenAccounting("inclusive", 10, 8, 2)).toEqual({
+			version: 1,
+			semantics: "inclusive",
+			input: 10,
+			reads: 8,
+			writes: 2,
+		})
 		expect(inputTokenAccounting("exclusive", Number.MAX_SAFE_INTEGER, 1, 0)).toBeUndefined()
 	})
 })

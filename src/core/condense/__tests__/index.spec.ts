@@ -744,8 +744,10 @@ describe("summarizeConversation", () => {
 	it("should not summarize when there are not enough messages", async () => {
 		const messages: ApiMessage[] = [{ role: "user", content: "Hello", ts: 1 }]
 
+		const onCondensationStarted = vi.fn()
 		const result = await summarizeConversation({
 			messages,
+			onCondensationStarted,
 			apiHandler: mockApiHandler,
 			systemPrompt: defaultSystemPrompt,
 			taskId,
@@ -756,6 +758,7 @@ describe("summarizeConversation", () => {
 		expect(result.newContextTokens).toBeUndefined()
 		expect(result.error).toBeTruthy() // Error should be set for not enough messages
 		expect(mockApiHandler.createMessage).not.toHaveBeenCalled()
+		expect(onCondensationStarted).not.toHaveBeenCalled()
 	})
 
 	it("should create summary with user role (fresh start model)", async () => {
@@ -769,8 +772,10 @@ describe("summarizeConversation", () => {
 			{ role: "user", content: "Tell me more", ts: 7 },
 		]
 
+		const onCondensationStarted = vi.fn()
 		const result = await summarizeConversation({
 			messages,
+			onCondensationStarted,
 			apiHandler: mockApiHandler,
 			systemPrompt: defaultSystemPrompt,
 			taskId,
@@ -778,6 +783,7 @@ describe("summarizeConversation", () => {
 
 		// Check that the API was called correctly
 		expect(mockApiHandler.createMessage).toHaveBeenCalled()
+		expect(onCondensationStarted).toHaveBeenCalledTimes(1)
 		expect(maybeRemoveImageBlocks).toHaveBeenCalled()
 
 		// Result contains all original messages (tagged) plus summary at end

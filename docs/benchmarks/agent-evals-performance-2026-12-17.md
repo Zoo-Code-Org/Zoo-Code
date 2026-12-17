@@ -8,8 +8,11 @@ is in the record. The source checkout contained uncommitted implementation work.
 These records are local calibration evidence. They are not approved baselines.
 All provider responses came from a local mock.
 
-The runner used Linux x64, VS Code 1.100.0, and an Intel i7-12700K with 20 logical
-cores. Each session used fresh storage. The driver alternated side order. The
+The runner used Linux x64 and an Intel i7-12700K with 20 logical cores.
+The pilot recorded the configured VS Code target, 1.100.0, instead of the actual
+override runtime. That runtime identity was not captured. These historical rows
+cannot establish runtime compatibility. The corrected harness records the actual
+VS Code, Electron, and Node versions. Each session used fresh storage. The driver alternated side order. The
 first part overlapped repository tests on the development machine. This activity
 limits the timing conclusions.
 
@@ -54,3 +57,9 @@ No automatic performance gate is enabled.
 The pilot also verified the complete-generation reader, paired JSON and Markdown
 reports, context condensation, task switching, streaming, and storage cleanup.
 Correctness and real provider cache behavior require the coding evaluation lane.
+
+## Review validation
+
+After PR #3066 review, both workloads passed all five stages with a visible
+condensation result. The corrected collector recorded VS Code 1.101.2, Electron
+35.5.1, and Node 22.15.1. This smoke run is separate from the pilot samples.

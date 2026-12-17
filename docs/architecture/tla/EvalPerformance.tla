@@ -7,7 +7,14 @@
 \* Local review: a nonnegative count helper rejected negative percentage deltas. Add ValidMeasurementsAvailable.
 \* Expect: RejectNegative fails for a measured improvement. Result: it fails. The real-code replay failed before the fix.
 \* Base passes in 96 states. Four sabotage variants fail. The signed-delta property test passes after the fix.
-\* Cost: one model and five configs. Time was not measured. Review ratchet: 0 covered, 0 added, 0 gap.
+\* Cost: one model and five configs. Time was not measured. Review ratchet: 4 covered, 0 added, 5 gap.
+\* PR #3066 review 6384520918: covered missing subset data, provider semantics, runtime identity, and zero accounting.
+\* Threads: discussion_r4956765562 and discussion_r4956765571. The measured and compatible oracles cover these rules.
+\* Gaps: workflow expression contexts, regression-evidence coverage, and three test-assertion findings.
+\* Threads: discussion_r4956765514, discussion_r4956765552, discussion_r4956765557, discussion_r4956765581.
+\* A runtime value model cannot inspect workflow syntax or test assertion strength; focused code tests cover these gaps.
+\* Driver and event-sequence findings are counted in EvalPerformanceDriver and EvalPerformanceAttempts.
+\* Round total across four models: 4 covered, 8 added, 5 gaps. All 17 findings have an entry.
 EXTENDS Integers
 CONSTANTS CheckMeasured, CheckFailures, CheckCompatible, RejectNegative
 VARIABLES delta, measured, successes, compatible, failedWork, stage, available, numerator, compared

@@ -149,6 +149,7 @@ describe("coding run orchestration", () => {
 		})
 		assert.equal(record.outcome.outcome, "correct")
 		assert.equal(record.executionCode, "COMPLETED")
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, true)
 		assert.equal(record.grading?.kind, "passed")
 		assert.equal(record.graderImageDigest, "sha256:run-image")
 		assert.equal(record.metrics.outcome.outcome, "correct")
@@ -187,6 +188,7 @@ describe("coding run orchestration", () => {
 		})
 		assert.equal(record.outcome.outcome, "timed-out")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 		assert.equal(record.executionCode, "TASK_RUN_TIMEOUT")
 	})
 
@@ -245,6 +247,7 @@ describe("coding run orchestration", () => {
 		assert.equal(record.outcome.outcome, "infrastructure-failure")
 		assert.equal(record.outcome.reason, "finalWorkspaceUnavailable")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 	})
 
 	it("never rereads the workspace once a snapshot is captured", async () => {
@@ -317,6 +320,7 @@ describe("coding run orchestration", () => {
 			assert.equal(record.outcome.outcome, "infrastructure-failure")
 			assert.equal(record.outcome.reason, "finalWorkspaceTruncated")
 			assert.equal(record.grading, undefined)
+			assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 			assert.equal(record.finalWorkspaceTruncated, true)
 		},
 	)
@@ -360,6 +364,7 @@ describe("coding run orchestration", () => {
 		assert.equal(record.executionCode, "TASK_RUN_TIMEOUT")
 		assert.equal(record.outcome.outcome, "timed-out")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 		assert.equal(record.trace?.execution.stopReason, "runTimeout")
 		assert.equal(record.trace?.execution.completionMessageSeen, false)
 	})

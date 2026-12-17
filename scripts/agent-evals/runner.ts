@@ -1,3 +1,4 @@
+import { HostPerformanceWriteError } from "./performance-handoff.ts"
 import { hostPerformanceSchema } from "./performance.ts"
 import { randomUUID } from "node:crypto"
 import { RooCodeEventName, TaskCommandName, taskEventSchema, type TaskCommand, type TaskEvent } from "@roo-code/types"
@@ -154,6 +155,7 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 	let host: AgentHost | undefined
 	let client: AgentClient | undefined
 	let waiter: TaskStartWaiter | undefined
+	let hostPerformanceWriteFailed = false
 	let hostPerformance: unknown
 	let teardown: AgentTeardown = {
 		status: "ok",
@@ -378,7 +380,8 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 			try {
 				const parsed = hostPerformanceSchema.safeParse(await runtime.readHostPerformance?.())
 				if (parsed.success && parsed.data.taskId === acceptedTaskId) hostPerformance = parsed.data
-			} catch {
+			} catch (error) {
+				hostPerformanceWriteFailed = error instanceof HostPerformanceWriteError
 				/* Missing collector stays unavailable. */
 			}
 		}
@@ -461,7 +464,7 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 		eventFlow: flow,
 		accounting,
 		teardown,
-		notes: TRACE_NOTES,
+		notes: hostPerformanceWriteFailed ? [...TRACE_NOTES, "hostPerformanceWriteFailed"] : TRACE_NOTES,
 	}
 	await runtime.writeArtifact("trace.json", trace)
 	return {
