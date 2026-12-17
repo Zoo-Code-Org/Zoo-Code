@@ -87,6 +87,42 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		expect(afterNames).toContain("load_tools")
 	})
 
+	it("defers duplicate edit tools even when model includes them, and attaches them on demand", async () => {
+		const attached = new Set<string>()
+		const task = makeTaskDouble(attached)
+		const modelInfo: ModelInfo = {
+			contextWindow: 128000,
+			supportsPromptCache: false,
+			includedTools: ["apply_diff", "write_to_file", "apply_patch", "edit", "edit_file", "search_replace"],
+		}
+		const build = () =>
+			buildNativeToolsArrayWithRestrictions({
+				task,
+				provider: makeProvider(),
+				cwd: "/workspace",
+				mode: "code",
+				customModes: [],
+				experiments: {},
+				apiConfiguration: undefined,
+				modelInfo,
+			})
+
+		const beforeNames = toolNames((await build()).tools)
+		expect(beforeNames).toContain("apply_diff")
+		expect(beforeNames).toContain("write_to_file")
+		expect(beforeNames).toContain("apply_patch")
+		expect(beforeNames).not.toContain("edit")
+		expect(beforeNames).not.toContain("edit_file")
+		expect(beforeNames).not.toContain("search_replace")
+		expect(beforeNames).toContain("load_tools")
+
+		attached.add("edit")
+		const attachedNames = toolNames((await build()).tools)
+		expect(attachedNames).toContain("edit")
+		expect(attachedNames).not.toContain("edit_file")
+		expect(attachedNames).not.toContain("search_replace")
+	})
+
 	it("keeps eager delegation tools available and respects modelInfo.includedTools and disabledTools", async () => {
 		const task = makeTaskDouble()
 		const modelInfo: ModelInfo = {

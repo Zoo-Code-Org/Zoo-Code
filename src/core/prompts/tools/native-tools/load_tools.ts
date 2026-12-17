@@ -1,6 +1,9 @@
 import type OpenAI from "openai"
 
-const LOAD_TOOLS_DESCRIPTION = `Load deferred built-in tools for this task (available from your next request): render_widget, schedule, memory_save, new_task, run_subagents, skill. Pass exact tool names or search keywords.`
+import { DEFERRED_BUILTIN_TOOL_CATALOG } from "../../../../shared/tools"
+
+const deferredToolNames = DEFERRED_BUILTIN_TOOL_CATALOG.map((entry) => entry.name).join(", ")
+const LOAD_TOOLS_DESCRIPTION = `Load deferred built-in tools for this task (available from your next request): ${deferredToolNames}. Pass exact tool names or search keywords.`
 
 export default {
 	type: "function",

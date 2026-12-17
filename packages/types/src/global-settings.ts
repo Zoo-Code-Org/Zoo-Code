@@ -131,6 +131,17 @@ export const TERMINAL_PREVIEW_BYTES: Record<TerminalOutputPreviewSize, number> =
  * visibility and context window conservation for most use cases.
  */
 export const DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE: TerminalOutputPreviewSize = "medium"
+/**
+ * Default percentage of the context window at which automatic condensation runs.
+ * 40% keeps long sessions compact on large-window models while leaving room for the current task.
+ */
+export const DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT = 40
+
+/**
+ * Default maximum number of workspace files listed in environment details.
+ * Pass 0 to disable automatic file listing.
+ */
+export const DEFAULT_MAX_WORKSPACE_FILES = 100
 
 /**
  * Minimum checkpoint timeout in seconds.

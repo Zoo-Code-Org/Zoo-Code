@@ -27,6 +27,8 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
+	DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_MAX_WORKSPACE_FILES,
 	DEFAULT_BROWSER_SETTINGS,
 	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 } from "@roo-code/types"
@@ -303,7 +305,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	browserViewportSize: DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 	customModes: [],
 	maxOpenTabsContext: 20,
-	maxWorkspaceFiles: 200,
+	maxWorkspaceFiles: DEFAULT_MAX_WORKSPACE_FILES,
 	cwd: "",
 	telemetrySetting: "unset",
 	showRooIgnoredFiles: true, // Default to showing .rooignore'd files with lock symbol (current behavior).
@@ -330,7 +332,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	organizationAllowList: ORGANIZATION_ALLOW_ALL,
 	organizationSettingsVersion: -1,
 	autoCondenseContext: true,
-	autoCondenseContextPercent: 100,
+	autoCondenseContextPercent: DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 	profileThresholds: {},
 	codebaseIndexConfig: {
 		codebaseIndexEnabled: true,

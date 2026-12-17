@@ -3,5 +3,5 @@ export function markdownFormattingSection(): string {
 
 MARKDOWN RULES
 
-ALL responses MUST show ANY \`language construct\` OR filename reference as clickable, exactly as [\`filename OR language.declaration()\`](relative/file/path.ext:line); line is required for \`syntax\` and optional for filename links. This applies to ALL markdown responses and ALSO those in attempt_completion`
+Render every \`language construct\` or filename reference as a clickable link, e.g. [\`file.ts:12\`](relative/file/path.ext:12), in all responses including attempt_completion.`
 }

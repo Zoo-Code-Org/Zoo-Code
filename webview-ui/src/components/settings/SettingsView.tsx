@@ -43,6 +43,7 @@ import {
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
 	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 	ImageGenerationProvider,
+	DEFAULT_MAX_WORKSPACE_FILES,
 } from "@roo-code/types"
 
 import { vscode } from "@src/utils/vscode"
@@ -793,7 +794,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					"mcp.dynamicLoad.searchTurns": cachedState["mcp.dynamicLoad.searchTurns"],
 					"mcp.dynamicLoad.searchK": cachedState["mcp.dynamicLoad.searchK"],
 					maxOpenTabsContext: Math.min(Math.max(0, maxOpenTabsContext ?? 20), 500),
-					maxWorkspaceFiles: Math.min(Math.max(0, maxWorkspaceFiles ?? 200), 500),
+					maxWorkspaceFiles: Math.min(Math.max(0, maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES), 500),
 					showRooIgnoredFiles: showRooIgnoredFiles ?? true,
 					enableSubfolderRules: enableSubfolderRules ?? false,
 					maxImageFileSize: maxImageFileSize ?? 5,
@@ -1403,7 +1404,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 								autoCondenseContextPercent={autoCondenseContextPercent}
 								listApiConfigMeta={listApiConfigMeta ?? []}
 								maxOpenTabsContext={maxOpenTabsContext}
-								maxWorkspaceFiles={maxWorkspaceFiles ?? 200}
+								maxWorkspaceFiles={maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES}
 								showRooIgnoredFiles={showRooIgnoredFiles}
 								enableSubfolderRules={enableSubfolderRules}
 								maxImageFileSize={maxImageFileSize}

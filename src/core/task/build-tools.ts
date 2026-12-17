@@ -6,7 +6,7 @@ import { DEFAULT_BROWSER_SETTINGS, resolveMcpDynamicLoadSettings, type McpDynami
 import type { ClineProvider } from "../webview/ClineProvider"
 import type { Task } from "./Task"
 import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
-import { DEFERRED_BUILTIN_TOOLS } from "../../shared/tools"
+import { DEFERRED_BUILTIN_TOOLS, FORCE_DEFERRED_BUILTIN_TOOL_NAMES } from "../../shared/tools"
 import { getModeBySlug, defaultModeSlug } from "../../shared/modes"
 
 import { getNativeTools, getMcpServerTools } from "../prompts/tools/native-tools"
@@ -184,7 +184,10 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 			if (!DEFERRED_BUILTIN_TOOLS.has(canonical)) {
 				return false
 			}
-			if (explicitlyIncluded.has(canonical) || attachedBuiltins.has(canonical)) {
+			if (attachedBuiltins.has(canonical)) {
+				return false
+			}
+			if (explicitlyIncluded.has(canonical) && !FORCE_DEFERRED_BUILTIN_TOOL_NAMES.has(canonical)) {
 				return false
 			}
 			return true

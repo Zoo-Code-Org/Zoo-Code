@@ -3,7 +3,7 @@ import React from "react"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { VSCodeCheckbox, VSCodeTextArea } from "@vscode/webview-ui-toolkit/react"
 import { ListChevronsDownUp } from "lucide-react"
-import { DEFAULT_DIFF_FUZZY_THRESHOLD } from "@roo-code/types"
+import { DEFAULT_DIFF_FUZZY_THRESHOLD, DEFAULT_MAX_WORKSPACE_FILES } from "@roo-code/types"
 
 import { supportPrompt } from "@roo/support-prompt"
 
@@ -180,11 +180,11 @@ export const ContextManagementSettings = ({
 							min={0}
 							max={500}
 							step={1}
-							value={[maxWorkspaceFiles ?? 200]}
+							value={[maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES]}
 							onValueChange={([value]) => setCachedStateField("maxWorkspaceFiles", value)}
 							data-testid="workspace-files-limit-slider"
 						/>
-						<span className="w-10">{maxWorkspaceFiles ?? 200}</span>
+						<span className="w-10">{maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES}</span>
 					</div>
 					<div className="text-vscode-descriptionForeground text-sm mt-1">
 						{t("settings:contextManagement.workspaceFiles.description")}

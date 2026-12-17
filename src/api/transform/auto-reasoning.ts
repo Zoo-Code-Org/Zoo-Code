@@ -19,7 +19,7 @@ export interface AutoReasoningInput {
 const DEEP_MODES = new Set(["architect", "debug", "orchestrator"])
 
 const COMPLEX_TASK_RE =
-	/(?:^|[^\p{L}\p{N}_])(plan|architect\w*|design|debug\w*|diagnos\w*|investigat\w*|refactor\w*|optimi[sz]\w*|migrat\w*|security|subagent\w*|race\s+condition|memory\s+leak|stack\s*trace|why\s+(?:does|is|are|did)|почин\w*|баг\w*|ошибк\w*|план\w*|архитектур\w*|спроект\w*|дебаг\w*|отлад\w*|разобра\w*|разбер\w*|почему|оптимиз\w*|рефактор\w*|миграц\w*|падает|зависа\w*|утечк\w*)(?=$|[^\p{L}\p{N}_])/iu
+	/(?:^|[^\p{L}\p{N}_])(plan[\p{L}\p{N}_]*|architect[\p{L}\p{N}_]*|design|debug[\p{L}\p{N}_]*|diagnos[\p{L}\p{N}_]*|investigat[\p{L}\p{N}_]*|refactor[\p{L}\p{N}_]*|optimi[sz][\p{L}\p{N}_]*|migrat[\p{L}\p{N}_]*|security|subagent[\p{L}\p{N}_]*|race\s+condition|memory\s+leak|stack\s*trace|why\s+(?:does|is|are|did)|почин[\p{L}\p{N}_]*|баг[\p{L}\p{N}_]*|ошибк[\p{L}\p{N}_]*|план[\p{L}\p{N}_]*|архитектур[\p{L}\p{N}_]*|спроект[\p{L}\p{N}_]*|дебаг[\p{L}\p{N}_]*|отлад[\p{L}\p{N}_]*|разобра[\p{L}\p{N}_]*|разбер[\p{L}\p{N}_]*|почему|оптимиз[\p{L}\p{N}_]*|рефактор[\p{L}\p{N}_]*|миграц[\p{L}\p{N}_]*|падает|зависа[\p{L}\p{N}_]*|утечк[\p{L}\p{N}_]*)(?=$|[^\p{L}\p{N}_])/iu
 
 const TOOL_ERROR_RE =
 	/(?:"status"\s*:\s*"error"|The tool execution failed|HTTP Status:\s*[45]\d\d|exit\s+code\s*:?\s*[1-9]\d*|Command failed|Traceback \(most recent call last\):|^Error\s+executing\b)/im

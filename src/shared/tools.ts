@@ -431,9 +431,31 @@ export const DEFERRED_BUILTIN_TOOL_CATALOG: readonly DeferredBuiltinToolEntry[] 
 		summary: "Load specialized skill instructions on demand by skill name.",
 		keywords: ["skill", "skills", "playbook", "instructions", "workflow"],
 	},
+	{
+		name: "edit",
+		summary: "Edit an existing file by replacing an exact old_string with new_string; supports replace_all.",
+		keywords: ["edit", "replace", "modify", "old_string", "new_string", "replace_all"],
+	},
+	{
+		name: "edit_file",
+		summary: "Edit a file with exact replacements and an optional expected replacement count.",
+		keywords: ["edit_file", "replace", "expected_replacements", "modify"],
+	},
+	{
+		name: "search_replace",
+		summary: "Replace an exact search string in an existing file with new text.",
+		keywords: ["search_replace", "replace", "search", "modify"],
+	},
 ] as const
 
 export const DEFERRED_BUILTIN_TOOLS = new Set<string>(DEFERRED_BUILTIN_TOOL_CATALOG.map((entry) => entry.name))
+
+/**
+ * Deferred tools that stay hidden from the initial tool list even when a model
+ * profile explicitly includes them. Duplicate edit implementations belong
+ * behind `load_tools` to keep the model's tool choice unambiguous.
+ */
+export const FORCE_DEFERRED_BUILTIN_TOOL_NAMES = new Set<string>(["edit", "edit_file", "search_replace"])
 
 /**
  * Central registry of tool aliases.

@@ -4,6 +4,7 @@ import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
 import { PendingChangesManager } from "../../integrations/editor/PendingChangesManager"
+import { DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT, DEFAULT_MAX_WORKSPACE_FILES } from "@roo-code/types"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
@@ -3362,7 +3363,7 @@ export class ClineProvider
 			allowedMaxRequests,
 			allowedMaxCost,
 			autoCondenseContext: autoCondenseContext ?? true,
-			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
+			autoCondenseContextPercent: autoCondenseContextPercent ?? DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
@@ -3425,7 +3426,7 @@ export class ClineProvider
 			experiments: experiments ?? experimentDefault,
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			maxOpenTabsContext: maxOpenTabsContext ?? 20,
-			maxWorkspaceFiles: maxWorkspaceFiles ?? 200,
+			maxWorkspaceFiles: maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES,
 			cwd,
 			disabledTools,
 			telemetrySetting,
@@ -3699,7 +3700,7 @@ export class ClineProvider
 			allowedMaxRequests: stateValues.allowedMaxRequests,
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
-			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
+			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
 			// Composed from the global and workspace layers, scoped to the window's first
 			// folder. Display shows exactly these values. Enforcement re-composes the pair
@@ -3762,7 +3763,7 @@ export class ClineProvider
 			autoApprovalEnabled: approvalPolicy.autoApprovalEnabled,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
-			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
+			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES,
 			disabledTools: stateValues.disabledTools,
 			telemetrySetting: stateValues.telemetrySetting || "unset",
 			showRooIgnoredFiles: stateValues.showRooIgnoredFiles ?? false,

@@ -110,6 +110,23 @@ describe("resolveAdaptiveReasoningEffort", () => {
 		).toBe("high")
 	})
 
+	it.each([
+		"Исправь ошибку в модуле",
+		"Нужна оптимизация запросов",
+		"Помоги с архитектурой сервиса",
+		"Сделай рефакторинга старых функций",
+		"Разбери миграции базы",
+	])("escalates to high for Russian inflected complexity keyword: %s", (content) => {
+		expect(
+			resolveAdaptiveReasoningEffort({
+				apiConfiguration: {},
+				modelInfo: modelWithLevels,
+				mode: "auto",
+				messages: [{ role: "user", content }],
+			}),
+		).toBe("high")
+	})
+
 	it("clamps adaptive selection to levels accepted by the model", () => {
 		expect(
 			resolveAdaptiveReasoningEffort({
