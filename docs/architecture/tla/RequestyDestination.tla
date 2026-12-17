@@ -10,7 +10,7 @@
    Failure F4: a rejected URL throws during settings link rendering.
    Invariants: InvalidRejected, CustomOriginPreserved, ValidAccepted, RenderSafe,
    InvalidRenderHasNoLink, NoPreviousHandlerUse, NoDraftBalanceQuery,
-   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled.
+   CallbackOriginBound, InvalidRetryRequiresUser, and HeadlessErrorSettled, and NoFailureRehydrate.
    Expected: reproduce partial validation and hostname replacement; no new finding.
    Authored after review and initial edits. Parsing is a class oracle; this
    model does not copy WHATWG parsing or claim DNS and redirect protection.
@@ -58,18 +58,22 @@
    Invalid UI reason and refresh-error events are checked in webview tests;
    this model does not represent rendered wording or notification ordering (gap).
    Cost: about 15 minutes for the third ratchet and real-boundary replays.
-   Ratchet round 4 (Claude): headless api_req_failed returns without answering
-   the ask (1 added). Expected: a noninteractive client sends a negative answer
-   and cancels the task rather than waiting forever. This prevents the outer
-   stream loop from retrying after a negative answer. Requesty reaches this gap.
-   Source: Task manual validation ask; sink: AskDispatcher.handleApiFailedRetry.
-   Replay: two headless dispatcher tests fail before the response is sent.
-   Translation completeness and rendered wording are outside this URL model;
-   CI checks locale parity separately. Base: 96 inputs, pass; all ten sabotages
-   fail. CLI dispatcher tests and the locale-parity check pass. Cost: about five
-   minutes for this extension.
+   Ratchet round 4 (Claude): the headless host waits forever on api_req_failed.
+   The first fix sent cancelTask and a negative answer. CLI dispatcher tests
+   passed but did not cover completion. Claude round 5 traced cancel rehydrate
+   and automatic resume: this can loop. The initial policy oracle missed that
+   boundary (1 gap). NoFailureRehydrate now forbids cancellation on failure
+   (1 added). HeadlessSettles means rejecting the host run, not answering an ask.
+   Source: Task manual validation ask; sink: ExtensionHost.waitForTaskCompletion.
+   Expected: the run rejects without cancel or reopen; transient retries and
+   interactive asks retain their existing behavior. Two public host-run tests
+   fail before the change. They cover new and updated messages, listener cleanup,
+   and a later successful turn. This table does not model cancellation liveness.
+   Translation completeness is checked by CI separately. Base: 96 inputs, pass;
+   all eleven sabotage configurations fail. The 106 host/dispatcher tests pass.
+   Cost: about ten minutes for the host-boundary correction and replays.
 *)
-CONSTANT RetryInvalid, HeadlessSettles
+CONSTANT RetryInvalid, HeadlessSettles, CancelOnFailure
 CONSTANTS SharedReject, RewriteCustom, RejectValid, RenderGuard, ConstructorReject, QueryDraftBalance, KeepInvalidLink, BindCustomCallback
 VARIABLE input
 Callers == {"keyInfo", "models", "completion", "deepLink", "oauthLink", "balanceLink", "taskSwitch", "refresh", "balanceEdit", "oauthCallback", "retry", "headlessRetry"}
@@ -100,6 +104,7 @@ NoDraftBalanceQuery == input.caller = "balanceEdit" => Destination = "reject"
 CallbackDestination == IF input.caller = "oauthCallback" /\ Custom /\ ~BindCustomCallback THEN "official" ELSE Destination
 CallbackOriginBound == (input.caller = "oauthCallback" /\ Custom) => CallbackDestination = input.class
 InvalidRetryRequiresUser == (input.caller = "retry" /\ Bad) => ~RetryInvalid
+NoFailureRehydrate == input.caller = "headlessRetry" => ~CancelOnFailure
 HeadlessErrorSettled == input.caller = "headlessRetry" => HeadlessSettles
 Spec == Init /\ [][Next]_input
 ====

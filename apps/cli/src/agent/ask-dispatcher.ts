@@ -505,11 +505,9 @@ export class AskDispatcher {
 		}
 
 		if (this.nonInteractive) {
-			// Automatic retries run in the extension. An ask still needs an answer.
-			this.outputManager.output("\n[API request needs user action; stopping]")
-			this.sendMessage({ type: "cancelTask" })
-			this.sendApprovalResponse(false)
-			return { handled: true, response: "noButtonClicked" }
+			// The host rejects this run. Cancellation would reopen and resume it.
+			this.outputManager.output("\n[API request needs user action]")
+			return { handled: true }
 		}
 
 		try {
