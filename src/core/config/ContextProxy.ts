@@ -29,6 +29,7 @@ import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import {
 	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+	ACTIVE_PROVIDER_SECRET_KEY,
 	getActiveProviderSecretKey,
 	isActiveProviderKey,
 	loadActiveProviderSettings,
@@ -141,7 +142,6 @@ export class ContextProxy {
 	private async initializeState() {
 		this.canPatchProviderSettings = false
 		this.activeProviderSettings = {}
-		this.activeProviderNamespace = undefined
 		for (const key of GLOBAL_STATE_KEYS) {
 			try {
 				// Revert to original assignment
@@ -825,7 +825,10 @@ export class ContextProxy {
 			: { ...this.activeProviderSettings, ...patch }
 		const next = parseActiveProviderValues(candidate)
 		assertProviderProfileBound(next)
-		const namespace = this.activeProviderNamespace ?? randomUUID()
+		const namespace =
+			(await readProviderRevision(this.originalContext))?.namespace ??
+			this.activeProviderNamespace ??
+			randomUUID()
 		const revision = randomUUID()
 		const record = JSON.stringify({ version: 1, revision, values: next })
 		await reserveProviderRevision(this.originalContext, revision, namespace)
@@ -923,11 +926,17 @@ export class ContextProxy {
 	 */
 	public resetAllState() {
 		return this.providerSettingsLock.runExclusive(async () => {
-			const namespace = this.activeProviderNamespace
 			this.canPatchProviderSettings = false
-			this.activeProviderNamespace = undefined
+			let namespace = this.activeProviderNamespace
+			try {
+				namespace = (await readProviderRevision(this.originalContext))?.namespace ?? namespace
+			} catch {
+				// Retain the known namespace when metadata needs repair.
+			}
+			this.activeProviderNamespace = namespace
 			const activeKey = getActiveProviderSecretKey(namespace)
 			if (activeKey !== null) await this.originalContext.secrets.delete(activeKey)
+			await this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
 			await this.originalContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 			// Clear in-memory caches
 			this.stateCache = {}

@@ -5,8 +5,9 @@ import { providerIdentifiers } from "@roo-code/types"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
 import { getProviderRevisionPath } from "../providerSettingsLock"
-import { getActiveProviderSecretKey } from "../activeProviderSettings"
+import { ACTIVE_PROVIDER_SECRET_KEY, getActiveProviderSecretKey } from "../activeProviderSettings"
 
+vi.mock("node:fs/promises", { spy: true })
 vi.unmock("../activeProviderSettings")
 vi.unmock("../providerSettingsLock")
 vi.mock("vscode", () => ({
@@ -85,7 +86,10 @@ it("keeps clients on one host root independent when their SecretStorage differs"
 
 it.each(["saved", "missing", "damaged"] as const)("resets the real storage domain with %s metadata", async (kind) => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-reset-"))
-	const secrets = new Map<string, string>([["unrelated-secret", "keep"]])
+	const secrets = new Map<string, string>([
+		["unrelated-secret", "keep"],
+		[ACTIVE_PROVIDER_SECRET_KEY, "old-global-key"],
+	])
 	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
 	vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
 	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
@@ -118,12 +122,13 @@ it.each(["saved", "missing", "damaged"] as const)("resets the real storage domai
 		} else expect(getActiveProviderSecretKey(undefined)).toBeNull()
 		expect(context.secrets.delete).not.toHaveBeenCalledWith("unrelated-secret")
 		expect(secrets.get("unrelated-secret")).toBe("keep")
+		expect(secrets.has(ACTIVE_PROVIDER_SECRET_KEY)).toBe(false)
 		const fresh = new ContextProxy(context)
 		await fresh.initialize()
 		expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
 		expect(fresh.getProviderSettings().apiProvider).toBeUndefined()
-		if (fresh.isProviderSettingsAvailable) await fresh.setValue("modelTemperature", 0)
-		else await expect(fresh.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		expect(fresh.isProviderSettingsAvailable).toBe(true)
+		await fresh.setValue("modelTemperature", 0)
 		expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
 	} finally {
 		await fs.rm(root, { recursive: true, force: true })
@@ -139,9 +144,71 @@ it("keeps activation available but rejects partial saves with damaged revision m
 		await expect(proxy.initialize()).resolves.toBeUndefined()
 		expect(proxy.isProviderSettingsAvailable).toBe(false)
 		vi.mocked(context.secrets.store).mockClear()
-		await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		if (proxy.isProviderSettingsAvailable) expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
+		else await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
 		expect(context.secrets.store).not.toHaveBeenCalled()
 	} finally {
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })
+
+it.each(["delete-retry", "read-reset", "read-replacement"] as const)(
+	"retains the credential domain through %s",
+	async (kind) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-retry-"))
+		const secrets = new Map<string, string>()
+		const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+		vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+		vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+			secrets.set(key, value)
+		})
+		vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+			secrets.delete(key)
+		})
+		try {
+			let proxy = new ContextProxy(context)
+			await proxy.initialize()
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			const key = [...secrets.keys()].find((name) => name.startsWith("zoo_active_provider_"))
+			if (!key) throw new Error("Missing saved domain")
+			if (kind === "delete-retry") {
+				vi.mocked(context.secrets.delete).mockRejectedValueOnce(new Error("locked"))
+				await expect(proxy.resetAllState()).rejects.toThrow()
+				if (proxy.isProviderSettingsAvailable) expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
+				else await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+			} else {
+				proxy = new ContextProxy(context)
+				const read = vi
+					.spyOn(fs, "readFile")
+					.mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
+				try {
+					await proxy.initialize()
+				} finally {
+					read.mockRestore()
+				}
+				expect(proxy.isProviderSettingsAvailable).toBe(false)
+			}
+			if (kind === "read-replacement") {
+				const replacement = { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }
+				const [result] = await Promise.allSettled([proxy.setProviderSettings(replacement)])
+				if (result.status === "rejected") {
+					expect(result.reason).toBeInstanceOf(Error)
+					expect(secrets.get(key)).toContain("old-key")
+					await proxy.initialize()
+					await proxy.setProviderSettings(replacement)
+				}
+				expect([...secrets.keys()].filter((name) => name.startsWith("zoo_active_provider_"))).toEqual([key])
+				expect(secrets.get(key)).toContain("new-key")
+			} else {
+				await proxy.resetAllState()
+				for (const [storedKey, raw] of secrets)
+					if (storedKey.startsWith("zoo_active_provider_")) expect(raw).not.toContain("old-key")
+				const fresh = new ContextProxy(context)
+				await fresh.initialize()
+				expect(fresh.getProviderSettings().openAiApiKey).toBeUndefined()
+			}
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	},
+)
