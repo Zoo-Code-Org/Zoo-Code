@@ -2,7 +2,13 @@ import { z } from "zod"
 import { MimoHandler } from "../../../api/providers/mimo"
 import { NOT_PROVIDED } from "../../../api/providers/constants"
 import { flushMacrotasks } from "../../../test-utils/timers"
-import { providerIdentifiers, providerSettingsSchema, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	providerSettingsSchema,
+	SECRET_STATE_KEYS,
+	GLOBAL_SECRET_KEYS,
+	type RooCodeSettings,
+} from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy, ProviderSettingsConflictError, SettingsWriteError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
@@ -540,6 +546,58 @@ describe("provider snapshot isolation", () => {
 			savedCommit = commit
 		})
 		expect(() => savedCommit?.(replacement, "late")).toThrow("no longer available")
+	})
+
+	it.each(
+		[
+			{ entry: "setValues", write: (proxy: ContextProxy, values: RooCodeSettings) => proxy.setValues(values) },
+			{
+				entry: "replacement",
+				write: (proxy: ContextProxy, values: RooCodeSettings) =>
+					proxy.setProviderSettings(values, "replacement"),
+			},
+			{
+				entry: "locked commit",
+				write: (proxy: ContextProxy, values: RooCodeSettings) =>
+					proxy.withProviderSettingsMutation((commit) => commit(values, "replacement")),
+			},
+			{
+				entry: "updateGlobalState",
+				write: (proxy: ContextProxy, values: RooCodeSettings) =>
+					proxy.updateGlobalState("apiProvider", values.apiProvider),
+			},
+			{
+				entry: "setValue",
+				write: (proxy: ContextProxy, values: RooCodeSettings) =>
+					proxy.setValue("apiProvider", values.apiProvider),
+			},
+			{
+				entry: "storeSecret",
+				write: (proxy: ContextProxy, values: RooCodeSettings) =>
+					proxy.storeSecret("openAiApiKey", values.openAiApiKey),
+			},
+		].flatMap((testCase) => [true, false].map((invalid) => ({ ...testCase, invalid }))),
+	)("validates records before $entry writes with invalid=$invalid", async ({ write, invalid }) => {
+		const { proxy, context, storedSecrets, store, original } = await setup()
+		const before = storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		// JavaScript callers can bypass the public TypeScript types.
+		const values = (
+			invalid ? { apiProvider: "not-a-provider", openAiApiKey: 42 } : { ...original, openAiApiKey: "new-key" }
+		) as RooCodeSettings
+		store.mockClear()
+		if (invalid) {
+			await expect(write(proxy, values)).rejects.toThrow("Provider settings are invalid")
+			expect(store).not.toHaveBeenCalled()
+			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+			expect(proxy.getProviderSettings()).toMatchObject(original)
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		} else {
+			await expect(write(proxy, values)).resolves.toBeUndefined()
+			expect(store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
+		}
+		const fresh = new ContextProxy(context)
+		await fresh.initialize()
+		expect(fresh.getProviderSettings()).toEqual(proxy.getProviderSettings())
 	})
 
 	it("repairs an invalid record through a complete profile replacement before accepting patches", async () => {

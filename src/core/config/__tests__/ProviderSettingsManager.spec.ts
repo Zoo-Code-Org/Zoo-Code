@@ -640,6 +640,23 @@ describe("ProviderSettingsManager", () => {
 	})
 
 	describe("SaveConfig", () => {
+		it("rejects invalid fields before reading or writing profile storage", async () => {
+			await providerSettingsManager.initialize()
+			mockSecrets.get.mockClear()
+			mockSecrets.store.mockClear()
+			// The cast permits invalid JavaScript input that the TypeScript setting type cannot express.
+			const config = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "key",
+				openAiApiKey: 42,
+			} as unknown as ProviderSettings
+			await expect(providerSettingsManager.saveConfig("invalid", config)).rejects.toThrow(
+				"Provider settings are invalid",
+			)
+			expect(mockSecrets.get).not.toHaveBeenCalled()
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+		})
+
 		it("should save new config", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({

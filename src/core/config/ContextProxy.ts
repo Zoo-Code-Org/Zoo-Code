@@ -32,6 +32,7 @@ import {
 	isActiveProviderKey,
 	loadActiveProviderSettings,
 	pickActiveProviderValues,
+	parseActiveProviderValues,
 	type ActiveProviderSettings,
 } from "./activeProviderSettings"
 
@@ -796,7 +797,7 @@ export class ContextProxy {
 			throw new ProviderSettingsUnavailableError()
 		}
 		await this.assertProviderSettingsFresh()
-		const next: ActiveProviderSettings = replace
+		const candidate: ActiveProviderSettings = replace
 			? {
 					...(this.activeProviderSettings.currentApiConfigName === undefined
 						? {}
@@ -804,6 +805,7 @@ export class ContextProxy {
 					...patch,
 				}
 			: { ...this.activeProviderSettings, ...patch }
+		const next = parseActiveProviderValues(candidate)
 		const record = JSON.stringify({ version: 1, revision: randomUUID(), values: next })
 		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
 		this.activeProviderSettings = next

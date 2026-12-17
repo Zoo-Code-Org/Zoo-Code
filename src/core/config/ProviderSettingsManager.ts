@@ -22,6 +22,7 @@ import { buildApiHandler } from "../../api"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
+import { parseProviderProfileConfig } from "./providerProfileValidation"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -421,22 +422,12 @@ export class ProviderSettingsManager {
 	 */
 	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
 		try {
+			const filteredConfig = parseProviderProfileConfig(config)
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 				// Preserve the existing ID if this is an update to an existing config.
 				const existingId = providerProfiles.apiConfigs[name]?.id
-				const id = config.id || existingId || this.generateId()
-				const normalizedConfig = downgradeLegacyRooConfig(config as Record<string, unknown>)
-					.config as ProviderSettingsWithId
-
-				// For active providers, filter out settings from other providers.
-				// For retired providers, preserve full profile fields (including legacy
-				// provider-specific keys) to avoid data loss — passthrough() keeps
-				// unknown keys that strict parse() would strip.
-				const filteredConfig =
-					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
-						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
-						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
+				const id = filteredConfig.id || existingId || this.generateId()
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
 				await this.store(providerProfiles)
 				return id

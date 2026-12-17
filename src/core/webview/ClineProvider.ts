@@ -137,6 +137,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 
 import { ContextProxy, ProviderSettingsConflictError, ProviderSettingsUnavailableError } from "../config/ContextProxy"
 import { hasUnboundProviderCredentials, isNewProviderProfileName } from "../config/activeProviderSettings"
+import { parseProviderProfileConfig } from "../config/providerProfileValidation"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
@@ -2326,13 +2327,15 @@ export class ClineProvider
 		onWriteStarted?: () => void,
 	): Promise<string | undefined> {
 		const { mode } = await this.getState()
-		const save = async (commit: (values: ProviderSettings, name?: string) => Promise<void>) => {
+		const save = async (commit?: (values: ProviderSettings, name?: string) => Promise<void>) => {
 			if (signal.aborted) return undefined
 			this.assertProfileProviderBound(providerSettings)
+			// Validate before marking partial writes; the public manager and store also check their boundaries.
+			parseProviderProfileConfig(providerSettings)
 			onWriteStarted?.()
 			const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
 			// After the first write, finish storage updates even if the queue times out.
-			if (activate) {
+			if (commit) {
 				await commit(providerSettings, name)
 				await this.setModeConfig(mode, id)
 			}
@@ -2345,7 +2348,7 @@ export class ClineProvider
 					allowUnloaded: async () =>
 						!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
 				})
-			: await save((values, profileName) => this.contextProxy.setProviderSettings(values, profileName))
+			: await save()
 		if (signal.aborted || id === undefined) return id
 		if (activate) {
 			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })

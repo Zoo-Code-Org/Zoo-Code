@@ -33,6 +33,20 @@ const legacyProfilesSchema = z.object({
 	apiConfigs: z.record(z.string(), z.unknown()),
 })
 
+export class InvalidProviderSettingsError extends Error {
+	constructor() {
+		super("Provider settings are invalid. Select a valid provider profile before saving.")
+		this.name = "InvalidProviderSettingsError"
+	}
+}
+
+/** Use the hydration schema before a candidate can replace the active record. */
+export function parseActiveProviderValues(values: unknown): ActiveProviderSettings {
+	const result = valuesSchema.safeParse(values)
+	if (!result.success) throw new InvalidProviderSettingsError()
+	return pickActiveProviderValues(result.data)
+}
+
 export function isActiveProviderKey(key: string): key is keyof ActiveProviderSettings {
 	return activeKeys.has(key)
 }

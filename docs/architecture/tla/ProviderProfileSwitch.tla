@@ -6,6 +6,10 @@
    SecretStorage replacement is assumed to expose one complete string.
    Each window takes its local mutex, then the shared storage file lock.
    Independent saved-profile list edits can lose updates; this is not modeled.
+   ProviderProfileSwitchMC checks the independent safety projections. The full
+   product Init/Next remains here for future properties that span tuples.
+   Loaded and ReadStatus share hydration expressions. The reset completion
+   invariant reads the existing stage and writer flag instead of derived state.
    Code-index credentials are global and outside the active LLM snapshot.
 
    Failures: split cross-window writes persist endpoint B with key A; key-only
@@ -83,7 +87,7 @@
 *)
 EXTENDS Naturals
 CONSTANTS SaveProfilesEarly, MetadataFatal, ReportPartialImport, ResetStoreFirst, PublishReset
-CONSTANTS FenceBeforeNamedWrite, RejectUnboundProfile
+CONSTANTS FenceBeforeNamedWrite, RejectUnboundProfile, ValidateProfileWrites
 CONSTANTS SplitWrites, KeyOnlyRefresh, ResetDeletes, RejectStalePatches, IgnoreRevision, ResetEarlyRelease, RejectUnloaded
 Windows == {"a", "b"}
 Pair(e,k) == [endpoint |-> e, key |-> k, status |-> "valid", revision |-> e]
@@ -97,22 +101,24 @@ ResetEmpty == [Empty EXCEPT !.revision = "reset"]
 Safe(p) == p.key = "none" \/ p.key = p.endpoint
 VARIABLES durable, cached, phase, lastRead, resetPending, lastPatchSafe, patchUsed, resetCleanupBeforeStore
 providerVars == <<durable,cached,phase,lastRead,resetPending,lastPatchSafe,patchUsed,resetCleanupBeforeStore>>
-VARIABLES resetStage, resetNewerWrite, resetFinishSafe
-resetVars == <<resetStage,resetNewerWrite,resetFinishSafe>>
+VARIABLES resetStage, resetNewerWrite
+resetVars == <<resetStage,resetNewerWrite>>
 VARIABLES importPhase, savedKey, importOutcome, earlierRejected, metadataFailed, importDetailsShown
 importVars == <<importPhase,savedKey,importOutcome,earlierRejected,metadataFailed,importDetailsShown>>
-VARIABLES mutationStale, mutationFinished, namedMutation, unboundMutation
-mutationVars == <<mutationStale, mutationFinished, namedMutation, unboundMutation>>
+VARIABLES mutationStale, mutationFinished, namedMutation, unboundMutation, invalidMutation
+mutationVars == <<mutationStale, mutationFinished, namedMutation, unboundMutation, invalidMutation>>
 vars == <<providerVars,resetVars,importVars,mutationVars>>
 SameRecord(w) == cached[w].revision = durable.revision
+Loaded(d) == IF d \in Errors THEN [Empty EXCEPT !.revision = d.revision, !.status = d.status] ELSE d
+ReadStatus(d) == IF d \in Errors THEN d.status ELSE "valid"
 ProviderInit == /\ resetCleanupBeforeStore = FALSE
         /\ patchUsed = {}
         /\ lastPatchSafe = TRUE
         /\ resetPending = FALSE
         /\ durable \in {Old} \cup Errors
-        /\ cached = [w \in Windows |-> IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision, !.status = durable.status] ELSE durable]
+        /\ cached = [w \in Windows |-> Loaded(durable)]
         /\ phase = [w \in Windows |-> "ready"]
-        /\ lastRead = [w \in Windows |-> IF durable \in Errors THEN durable.status ELSE "valid"]
+        /\ lastRead = [w \in Windows |-> ReadStatus(durable)]
 Commit(w) == /\ ~SplitWrites /\ phase[w] = "ready" /\ SameRecord(w)
              /\ durable' = Intent(w)
              /\ resetPending' = FALSE
@@ -143,8 +149,8 @@ Refresh(w) == /\ cached' = [cached EXCEPT ![w] =
                   THEN Pair(cached[w].endpoint,durable.key) ELSE cached[w]]
               /\ lastRead' = [lastRead EXCEPT ![w] = "refresh"]
               /\ UNCHANGED <<durable,phase,resetPending>>
-Reload(w) == /\ cached' = [cached EXCEPT ![w] = IF durable \in Errors THEN [Empty EXCEPT !.revision = durable.revision, !.status = durable.status] ELSE durable]
-             /\ lastRead' = [lastRead EXCEPT ![w] = IF durable \in Errors THEN durable.status ELSE "valid"]
+Reload(w) == /\ cached' = [cached EXCEPT ![w] = Loaded(durable)]
+             /\ lastRead' = [lastRead EXCEPT ![w] = ReadStatus(durable)]
              /\ UNCHANGED <<durable,phase,resetPending>>
 Legacy(w) == /\ durable = Missing
              /\ \E picked \in {Old,Empty,Intent(w)}: cached' = [cached EXCEPT ![w] = [picked EXCEPT !.revision = durable.revision]]
@@ -196,13 +202,13 @@ FailedLoadUnconfigured == \A w \in Windows:
   lastRead[w] \in {"invalid","unreadable"} => cached[w].key = "none"
 NoResetFallback == resetPending => durable # Missing
 ResetStoreBegin == /\ resetStage = "idle" /\ resetStage' = "held"
-                   /\ UNCHANGED <<resetNewerWrite,resetFinishSafe>>
+                   /\ UNCHANGED resetNewerWrite
 ResetReturnsEarly == /\ ResetEarlyRelease /\ resetStage = "held" /\ resetStage' = "released"
-                     /\ UNCHANGED <<resetNewerWrite,resetFinishSafe>>
+                     /\ UNCHANGED resetNewerWrite
 OtherWindowWrites == /\ resetStage = "released" /\ resetNewerWrite' = TRUE
-                     /\ UNCHANGED <<resetStage,resetFinishSafe>>
+                     /\ UNCHANGED resetStage
 ResetStoreSettles == /\ resetStage \in {"held","released"} /\ resetStage' = "done"
-                     /\ resetFinishSafe' = ~resetNewerWrite /\ UNCHANGED resetNewerWrite
+                     /\ UNCHANGED resetNewerWrite
 ResetProtocol == ResetStoreBegin \/ ResetReturnsEarly \/ OtherWindowWrites \/ ResetStoreSettles
 ImportInit == /\ importPhase = "start" /\ savedKey = "prior" /\ importOutcome = "pending"
               /\ earlierRejected = FALSE /\ metadataFailed = FALSE /\ importDetailsShown = TRUE
@@ -238,24 +244,36 @@ MetadataFailureIsWarning == metadataFailed => importOutcome = "success"
    The guard is covered by UnboundProfileNotActivated (1 covered); add the replay.
    The fallback recheck uses the same unbound guard. Its unit test changes the
    named-only input between reads; that writer is outside the model (1 gap).
+   CodeRabbit write-integrity review: invalid input can poison the strict active
+   record and disappear from the active view after restart (1 added).
+   Expected: validate before any store; UnvalidatedWrite fails ValidProfileStored.
+   Schema validity is an oracle. The same production schema reads and writes.
+   Public ContextProxy and API tests replay the failure before the fix.
+   Independent global writes in setValues remain outside this projection (gap).
    Last-profile count and message-handler delegation are outside this projection
    (2 gaps). A unit test checks the last-profile refusal without a write.
    Schema reasons and metadata wording stay outside this model (gap).
    Real replay: stale activating save/activate/rename/delete/model tests.
-   Cost: about 10 minutes. Base passes; all fourteen sabotage configs fail.
+   Cost: about 10 minutes. Base passes; all fifteen sabotage configs fail.
 *)
-MutationInit == /\ mutationStale \in BOOLEAN /\ unboundMutation \in BOOLEAN /\ mutationFinished = FALSE /\ namedMutation = FALSE
-MutateProfile == /\ ~mutationFinished /\ mutationFinished' = TRUE
-                 /\ namedMutation' = (~mutationStale \/ ~FenceBeforeNamedWrite) /\ (~unboundMutation \/ ~RejectUnboundProfile)
-                 /\ UNCHANGED <<mutationStale, unboundMutation>>
+MutationInit == /\ mutationStale \in BOOLEAN /\ unboundMutation \in BOOLEAN /\ invalidMutation \in BOOLEAN /\ mutationFinished = FALSE /\ namedMutation = FALSE
+(* Rejected unbound or invalid inputs stutter; only admissible inputs finish.
+   Keep guards separate from equality so operator precedence is explicit. *)
+MutateProfile == /\ ~mutationFinished
+                 /\ (~unboundMutation \/ ~RejectUnboundProfile)
+                 /\ (~invalidMutation \/ ~ValidateProfileWrites)
+                 /\ mutationFinished' = TRUE
+                 /\ namedMutation' = (~mutationStale \/ ~FenceBeforeNamedWrite)
+                 /\ UNCHANGED <<mutationStale, unboundMutation, invalidMutation>>
+ValidProfileStored == namedMutation => ~invalidMutation
 UnboundProfileNotActivated == namedMutation => ~unboundMutation
 StaleMutationHasNoWrites == (mutationFinished /\ mutationStale) => ~namedMutation
-Init == MutationInit /\ ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ resetFinishSafe = TRUE /\ ImportInit
+Init == MutationInit /\ ProviderInit /\ resetStage = "idle" /\ resetNewerWrite = FALSE /\ ImportInit
 Next == (ProviderNext /\ UNCHANGED <<resetVars,importVars,mutationVars>>)
         \/ (ResetProtocol /\ UNCHANGED <<providerVars,importVars,mutationVars>>)
         \/ (ImportProtocol /\ UNCHANGED <<providerVars,resetVars,mutationVars>>)
         \/ (MutateProfile /\ UNCHANGED <<providerVars,resetVars,importVars>>)
-ResetDoesNotOverwriteLaterWrite == resetFinishSafe
+ResetDoesNotOverwriteLaterWrite == resetStage = "done" => ~resetNewerWrite
 
 Spec == Init /\ [][Next]_vars
 ====

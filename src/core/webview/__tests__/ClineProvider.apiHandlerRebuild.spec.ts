@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, RooCodeEventName, type ProviderSettings } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
@@ -372,6 +372,24 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(provider.providerSettingsManager.setModeConfig).not.toHaveBeenCalled()
 			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
 		})
+
+		test.each([true, false])(
+			"rejects invalid profile fields before an activating=%s save changes storage",
+			async (activate) => {
+				// The cast permits invalid JavaScript input that the TypeScript setting type cannot express.
+				const config = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "key",
+					openAiApiKey: 42,
+				} as unknown as ProviderSettings
+				vi.mocked(mockContext.secrets.store).mockClear()
+				await provider.upsertProviderProfile("invalid-profile", config, activate)
+				const manager = provider.providerSettingsManager
+				expect(manager.saveConfig).not.toHaveBeenCalled()
+				expect(manager.setModeConfig).not.toHaveBeenCalled()
+				expect(mockContext.secrets.store).not.toHaveBeenCalled()
+			},
+		)
 
 		test.each(["activate", "delete", "rename"])(
 			"refuses unbound credentials before %s can change storage",
