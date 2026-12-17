@@ -72,6 +72,41 @@ test("keeps the ErrorRow details dialog and footer controls inside a short windo
 	expect(containment.controlsContained).toBe(true)
 	expect(containment.controlsInsideViewport).toBe(true)
 	expect(containment.controlCount).toBeGreaterThan(0)
+
+	// The details area is an independently scrollable region. At the short
+	// window height its long error body overflows, so the area must expose
+	// scrolling to the user rather than clipping the final error line.
+	const detailsArea = dialog.locator("pre").first().locator("xpath=..")
+	const scrollability = await detailsArea.evaluate((scrollable) => {
+		const style = getComputedStyle(scrollable)
+		return {
+			overflowY: style.overflowY,
+			overflows: scrollable.scrollHeight > scrollable.clientHeight,
+		}
+	})
+	expect(["auto", "scroll"]).toContain(scrollability.overflowY)
+	expect(scrollability.overflows).toBe(true)
+
+	// Scroll with the mouse wheel (a real user gesture, not a scripted
+	// scrollTop set). The wheel scroll settles asynchronously, so retry the
+	// reachability check until the final error line lands in the visible area.
+	await detailsArea.hover()
+	await page.mouse.wheel(0, 10000)
+	await expect
+		.poll(() =>
+			detailsArea.evaluate((scrollable) => {
+				const pre = scrollable.querySelector("pre")
+				if (!pre) return false
+				const range = document.createRange()
+				range.selectNodeContents(pre)
+				const lines = Array.from(range.getClientRects())
+				const lastLine = lines[lines.length - 1]
+				if (!lastLine) return false
+				const containerRect = scrollable.getBoundingClientRect()
+				return lastLine.bottom <= containerRect.bottom + 1 && lastLine.top >= containerRect.top - 1
+			}),
+		)
+		.toBe(true)
 })
 
 test("keeps the ErrorRow details dialog and controls inside the 320px reflow width with WCAG text spacing", async ({
