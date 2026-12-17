@@ -3194,11 +3194,12 @@ export const webviewMessageHandler = async (
 		}
 		case "zooCodeSignOut": {
 			try {
+				// Clear the current Zoo task runtime credentials before profile discovery.
+				// This runs before the revoke call so a failed revoke cannot keep a stale token.
+				provider.updateZooTaskCredentials({ zooSessionToken: undefined })
+
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
-
-				// Clear the current Zoo task runtime credentials before profile discovery.
-				provider.updateZooTaskCredentials({ zooSessionToken: undefined })
 
 				// Clear zooSessionToken from ALL provider profiles with apiProvider === "zoo-gateway".
 				// Profiles are user-renameable, so we cannot rely on a hardcoded name like "Zoo Gateway".

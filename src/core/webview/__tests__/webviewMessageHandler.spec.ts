@@ -2540,8 +2540,25 @@ describe("zooCodeSignOut", () => {
 
 		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
 
-		expect(order).toEqual(["disconnect", "runtime", "profiles"])
+		expect(order).toEqual(["runtime", "disconnect", "profiles"])
 		expect(runtime).toHaveBeenCalledWith({ zooSessionToken: undefined })
+	})
+
+	it("clears the runtime task credentials when the sign-out revoke call fails", async () => {
+		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
+		vi.mocked(disconnectZooCode).mockRejectedValueOnce(new Error("revoke failed"))
+		const runtime = vi.mocked(mockClineProvider.updateZooTaskCredentials)
+		const listConfig = vi.fn().mockResolvedValue([])
+		Object.defineProperty(mockClineProvider, "providerSettingsManager", {
+			configurable: true,
+			writable: true,
+			value: { listConfig },
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+
+		expect(runtime).toHaveBeenCalledWith({ zooSessionToken: undefined })
+		expect(listConfig).not.toHaveBeenCalled()
 	})
 
 	it("clears the runtime task credentials while profile discovery is pending", async () => {

@@ -8771,7 +8771,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				await provider.handleZooCodeCallback("new-token")
 
 				expect(order).toEqual(["task", "profiles"])
-				expect(task.apiConfiguration).toEqual({
+				expect(task.apiConfiguration).toStrictEqual({
 					apiProvider: providerIdentifiers.zooGateway,
 					zooGatewayModelId: "anthropic/claude-sonnet-4",
 					zooSessionToken: "new-token",
