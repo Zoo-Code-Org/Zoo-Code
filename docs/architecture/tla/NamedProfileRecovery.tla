@@ -1,26 +1,34 @@
 ---------------------- MODULE NamedProfileRecovery ----------------------
 EXTENDS TLC
 (***************************************************************************
+Review ratchet #3093 comment-7815221913: added migration persistence, covered explicit cloud update/delete.
+Known finding; expected a raw overlay to lose a migration while retaining its completion flag.
+Cost: one action, one boolean and real migration/cloud regression tests.
 Source: ProviderSettingsManager.import and explicit replacedNames.
 Sink: ProviderSettingsManager.store writes the raw saved-profile map.
 Failure: retained raw data overrides an explicitly imported repair.
 Failure: a repair removes an unrelated schema-hidden recovery entry.
 Expected after Claude review #3093: each explicit target wins, other raw entries stay.
 Schema validity and store acknowledgement are oracles. This models one write.
-TLC: 12 states; restore-target and drop-other faults fail at 9 and 5 states. Review ratchet: covered 0, added 1, gap 0.
+TLC: 16 states; restore-target, drop-other and lost-migration faults fail at 11, 5 and 7 states. Review ratchet: covered 0, added 1, gap 0.
+Cost: one finite write model and two production import cases; no new model finding.
 ***************************************************************************)
 CONSTANT Fault
-VARIABLES explicit, requested, stored, phase
-vars == <<explicit, requested, stored, phase>>
+VARIABLES explicit, requested, stored, phase, migrated
+vars == <<explicit, requested, stored, phase, migrated>>
 Raw == [target |-> "hidden", other |-> "hidden"]
 Init == /\ explicit \in BOOLEAN /\ requested \in {"valid", "removed"}
-        /\ stored = Raw /\ phase = "ready"
+        /\ stored = Raw /\ phase = "ready" /\ migrated = FALSE
 Write == /\ phase = "ready" /\ phase' = "stored"
          /\ stored' = [target |-> IF explicit /\ Fault # "restoreTarget" THEN requested ELSE Raw.target,
                         other |-> IF Fault = "dropOther" THEN "missing" ELSE Raw.other]
-         /\ UNCHANGED <<explicit, requested>>
-Reject == /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<explicit, requested, stored>>
-Next == Write \/ Reject
+         /\ UNCHANGED <<explicit, requested, migrated>>
+Reject == /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<explicit, requested, stored, migrated>>
+Migrate == /\ phase = "ready" /\ phase' = "migrated"
+           /\ migrated' = (Fault # "lostMigration")
+           /\ UNCHANGED <<explicit, requested, stored>>
+MigrationPersists == phase # "migrated" \/ migrated
+Next == Write \/ Reject \/ Migrate
 ExplicitTargetWins == phase # "stored" \/ ~explicit \/ stored.target = requested
 OtherRecoveryStays == stored.other = Raw.other
 NoSilentRepair == phase # "stored" \/ explicit \/ stored.target = Raw.target

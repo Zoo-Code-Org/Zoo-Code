@@ -218,7 +218,7 @@ export class ProviderSettingsManager {
 				}
 
 				if (isDirty) {
-					await this.store(providerProfiles)
+					await this.store(providerProfiles, [], true)
 				}
 			})
 		} catch (error) {
@@ -767,7 +767,7 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = []) {
+	private async store(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = [], migrate = false) {
 		try {
 			// Preserve schema-hidden recovery entries when another profile changes.
 			const raw = await this.context.secrets.get(this.secretsKey)
@@ -777,7 +777,22 @@ export class ProviderSettingsManager {
 				for (const [name, config] of Object.entries(envelope.apiConfigs)) {
 					if (replacedNames.includes(name)) continue
 					const parsed = providerSettingsWithIdSchema.safeParse(config)
-					if (!parsed.success) recovery[name] = config
+					if (!parsed.success) {
+						const loaded = providerSettingsWithIdSchema.safeParse(this.sanitizeProviderConfig(config))
+						const next = providerProfiles.apiConfigs[name]
+						if (migrate && loaded.success && next) {
+							// Keep recovery-only fields and apply changes to the sanitized view.
+							const preserved = z.record(z.string(), z.unknown()).parse(config)
+							const previous: Record<string, unknown> = loaded.data
+							const updated: Record<string, unknown> = next
+							for (const key of new Set([...Object.keys(previous), ...Object.keys(updated)])) {
+								if (deepEqual(previous[key], updated[key])) continue
+								if (Object.hasOwn(updated, key)) preserved[key] = updated[key]
+								else delete preserved[key]
+							}
+							recovery[name] = preserved
+						} else recovery[name] = config
+					}
 				}
 			}
 			await this.context.secrets.store(
@@ -987,8 +1002,8 @@ export class ProviderSettingsManager {
 				// Step 7: Update cloudProfileIds
 				providerProfiles.cloudProfileIds = Array.from(newCloudIds)
 
-				// Save the updated profiles
-				await this.store(providerProfiles)
+				// Save explicit cloud updates and deletions without restoring their recovery copies.
+				await this.store(providerProfiles, changedProfiles)
 
 				return {
 					hasChanges: changedProfiles.length > 0,

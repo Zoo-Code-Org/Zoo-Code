@@ -1,5 +1,9 @@
 import { flushMacrotasks } from "../../../test-utils/timers"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
+import { API } from "../../../extension/api"
+import { makeClineProviderFactory } from "../../../test-utils/provider"
+import { webviewMessageHandler } from "../webviewMessageHandler"
+vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest core/webview/__tests__/ClineProvider.apiHandlerRebuild.spec.ts
 
@@ -521,6 +525,36 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect((await manager.getProfile({ name: "default" })).openRouterApiKey).toBe("saved-key")
 				expect((await manager.getProfile({ name: "new-profile" })).openRouterApiKey).toBe("new-key")
 			} else expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+		},
+	)
+
+	test.each(["name", "id", "api"].flatMap((entry) => [false, true].map((complete) => ({ entry, complete }))))(
+		"recovers through $entry only with a complete profile: $complete",
+		async ({ entry, complete }) => {
+			await provider.contextProxy.setValue("listApiConfigMeta", [{ name: "test-config", id: "test-id" }])
+			await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+			await provider.contextProxy.initialize()
+			const profile = {
+				name: "test-config",
+				id: "test-id",
+				...(complete ? { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "recovered-key" } : {}),
+			}
+			vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue(profile)
+			vi.mocked(provider.providerSettingsManager.activateProfile).mockResolvedValue(profile)
+			if (entry === "api") {
+				const api = new API(mockOutputChannel, provider, makeClineProviderFactory())
+				if (complete) await expect(api.setActiveProfile("test-config")).resolves.toBe("test-config")
+				else await expect(api.setActiveProfile("test-config")).rejects.toThrow("could not be loaded")
+			} else {
+				await webviewMessageHandler(provider, {
+					type: entry === "name" ? "loadApiConfiguration" : "loadApiConfigurationById",
+					text: entry === "name" ? "test-config" : "test-id",
+				})
+			}
+			if (complete) {
+				expect(provider.contextProxy.getProviderSettings().openRouterApiKey).toBe("recovered-key")
+				expect(await mockContext.secrets.get("zoo_active_provider")).not.toBe("raw-recovery")
+			} else expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
 		},
 	)
 
