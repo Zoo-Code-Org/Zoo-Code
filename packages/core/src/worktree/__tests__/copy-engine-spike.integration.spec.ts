@@ -55,7 +55,7 @@ interface Outcome {
 	unfilteredNodeMs?: number[]
 	manifest: Entry[]
 	error?: string
-	outsideChanged: boolean
+	outsideChanged: boolean | null
 	moduleResolvedInsideTarget?: boolean
 	sourceIndependent?: boolean
 	probePath?: string
@@ -71,6 +71,17 @@ interface Outcome {
 const outcomes: Outcome[] = []
 const pendingCheckouts = new Set<Engine>()
 let temporary: string
+
+// File and directory hashes prove completeness. Link semantics are measured separately.
+function containsSourceEntries(source: Entry[], output: Entry[]): boolean {
+	return source.every((entry) =>
+		output.some(
+			(actual) =>
+				actual.path === entry.path &&
+				(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
+		),
+	)
+}
 
 async function manifest(root: string, relative = ""): Promise<Entry[]> {
 	const entries: Entry[] = []
@@ -281,7 +292,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			status: "unsettled",
 			elapsedMs: [],
 			manifest: [],
-			outsideChanged: false,
+			outsideChanged: null,
 			error: "Test body has not settled; fixture retained and final report frozen",
 		}))
 		await finalizeCopyReport(
@@ -331,13 +342,28 @@ describe.sequential("worktree copy engine measurement spike", () => {
 								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
 						),
 					"",
+					"## Diagnostics",
+					"",
+					"| Scenario | Boundary | Engine | Copy error | Workflow error | Probe error |",
+					"| --- | --- | --- | --- | --- | --- |",
+					...outcomes
+						.filter((item) => item.error || item.workflowError || item.probeError)
+						.map(
+							(item) =>
+								`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.error?.split("\n")[0] ?? "none"} | ${item.workflowError?.split("\n")[0] ?? "none"} | ${item.probeError?.split("\n")[0] ?? "none"} |`,
+						),
+					"",
+					busy.length
+						? `Unsettled work retains fixture: ${temporary}`
+						: "All checkout bodies settled before report output.",
+					"",
 					"The copy-phase outside-tree check runs before the separate write probe. Each probe uses disposable files. See JSON for its path, manifests, errors and capability limits. No engine selection is made by this report.",
 				]
 				await fs.writeFile(path.join(output, `${process.platform}.md`), table.join("\n") + "\n")
 			},
 			async () => fs.rm(temporary, { recursive: true, force: true }),
 		)
-	})
+	}, 60_000)
 
 	it.each(scenarios)(
 		"records native and Node outcomes for %s",
@@ -414,18 +440,12 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					result.outsideChanged =
 						JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(beforeOutside)
 					result.manifest = await manifest(copied)
-					result.complete = result.sourceManifest.every((entry) =>
-						result.manifest.some(
-							(actual) =>
-								actual.path === entry.path &&
-								(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
-						),
-					)
+					result.complete = containsSourceEntries(result.sourceManifest, result.manifest)
 					if (!result.complete && !result.error)
 						result.error = "Output does not contain every source file and directory"
 					result.status = classifyCopyObservation({
 						supported: true,
-						outsideChanged: result.outsideChanged,
+						outsideChanged: result.outsideChanged === true,
 						error: !!result.error,
 						complete: result.complete,
 					})
@@ -599,16 +619,25 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			const reported = await new CandidateWorktreeIncludeService().copyWorktreeIncludeFiles(source, destination)
 			const outsideChanged = JSON.stringify(await outsideSnapshot(root)) !== JSON.stringify(before)
 			const output = await manifest(destination)
+			const complete = containsSourceEntries(await manifest(included), await manifest(effective))
 			outcomes.push({
 				boundary: `candidate-${kind}`,
 				scenario:
-					kind === "partial"
-						? "partial-error"
-						: kind === "root"
-							? "destination-link"
-							: "nested-destination-link",
+					kind === "regular-merge"
+						? "ordinary"
+						: kind === "partial"
+							? "partial-error"
+							: kind === "root"
+								? "destination-link"
+								: "nested-destination-link",
 				engine: "node",
-				status: outsideChanged ? "unsafe" : kind === "regular-merge" ? "copied" : "error",
+				status: classifyCopyObservation({
+					supported: true,
+					outsideChanged,
+					error: !reported.includes("included"),
+					complete,
+				}),
+				complete,
 				elapsedMs: [],
 				manifest: output,
 				outsideChanged,
@@ -616,8 +645,10 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			})
 			expect(reported).toEqual(kind === "regular-merge" ? ["included"] : kind === "partial" ? ["a-success"] : [])
 			expect(outsideChanged).toBe(false)
-			if (kind === "regular-merge")
+			if (kind === "regular-merge") {
+				expect(complete).toBe(true)
 				expect(await fs.readFile(path.join(effective, "z-nested", "data"), "utf8")).toBe("new")
+			}
 			if (kind === "partial")
 				expect(await fs.readFile(path.join(destination, "a-success"), "utf8")).toBe(
 					"copied before the failed item",
@@ -707,16 +738,10 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					serviceReportedSuccess: reported.includes("node_modules"),
 					error: copyError,
 				}
-				result.complete = sourceManifest.every((entry) =>
-					result.manifest.some(
-						(actual) =>
-							actual.path === entry.path &&
-							(entry.kind === "link" || (actual.kind === entry.kind && actual.hash === entry.hash)),
-					),
-				)
+				result.complete = containsSourceEntries(sourceManifest, result.manifest)
 				result.status = classifyCopyObservation({
 					supported: true,
-					outsideChanged: result.outsideChanged,
+					outsideChanged: result.outsideChanged === true,
 					error: !!copyError || !result.serviceReportedSuccess,
 					complete: result.complete,
 				})
@@ -756,6 +781,8 @@ describe.sequential("worktree copy engine measurement spike", () => {
 				// Compatibility failures are measured; the harness must collect each observation.
 				expect(typeof result.moduleResolvedInsideTarget === "boolean" || !!result.workflowError).toBe(true)
 				expect(typeof result.sourceIndependent === "boolean" || !!result.probeError).toBe(true)
+				if (engine === "node") expect(result.outsideChanged).toBe(false)
+				if (!windows) expect(result.status).toBe("copied")
 			} finally {
 				pendingCheckouts.delete(engine)
 			}

@@ -23,6 +23,9 @@
    and snapshot safety are added in WorktreeCopyReport. Workflow error
    identity, fixture reach and independent checkout/probes stay gaps.
    The real report replays and regular-merge case check those boundaries. *)
+(* Claude at ad7ceed7d: Linux public-copy success must remain an assertion.
+   This is a model gap: the model does not select test assertions. Real
+   no-op and outside-write regressions must fail while keeping both rows. *)
 CONSTANTS Outcomes, IgnoreOutside, IgnoreUnsupported, IgnoreIncomplete
 VARIABLE observation
 Init == observation \in Outcomes
