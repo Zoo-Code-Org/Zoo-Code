@@ -679,7 +679,6 @@ export const webviewMessageHandler = async (
 						if (!(await provider.providerSettingsManager.hasConfig(currentConfigName))) {
 							// Current config name not valid, get first config in list.
 							const name = listApiConfig[0]?.name
-							await updateGlobalState("currentApiConfigName", name)
 
 							if (name) {
 								await provider.activateProviderProfile({ name })

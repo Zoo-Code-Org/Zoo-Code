@@ -2343,9 +2343,8 @@ export class ClineProvider
 			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
 			const activationResults = await Promise.allSettled([
 				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.updateGlobalState("currentApiConfigName", name),
 				this.setModeConfig(mode, id),
-				this.contextProxy.setProviderSettings(providerSettings),
+				this.contextProxy.setProviderSettings(providerSettings, name),
 			])
 			const failedActivation = activationResults.find(
 				(result): result is PromiseRejectedResult => result.status === "rejected",
@@ -2385,11 +2384,10 @@ export class ClineProvider
 
 		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 
-		await this.contextProxy.setValues({
-			...globalSettings,
-			currentApiConfigName: profileToActivate,
-			listApiConfigMeta: entries,
-		})
+		if (profileToDelete.name === globalSettings.currentApiConfigName) {
+			await this.activateProviderProfile({ name: profileToActivate })
+		}
+		await this.updateGlobalState("listApiConfigMeta", entries)
 
 		await this.postStateToWebview()
 	}
@@ -2461,8 +2459,7 @@ export class ClineProvider
 			// See `upsertProviderProfile` for a description of what this is doing.
 			await Promise.all([
 				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.contextProxy.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
+				this.contextProxy.setProviderSettings(providerSettings, name),
 			])
 		}
 
