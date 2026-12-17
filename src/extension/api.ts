@@ -1,3 +1,9 @@
+import deepEqual from "fast-deep-equal"
+import {
+	isActiveProviderKey,
+	pickActiveProviderValues,
+	isNewProviderProfileName,
+} from "../core/config/activeProviderSettings"
 import { EventEmitter } from "events"
 import fs from "fs/promises"
 import * as path from "path"
@@ -652,18 +658,54 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	}
 
 	/**
-	 * Stores the settings, then the API profile and the mode profiles. The settings are written with
-	 * `ContextProxy.setValues`, which is not a transaction (see there): if a setting cannot be stored, this rejects
-	 * with a `SettingsWriteError` that lists the keys that were stored and the keys that were not (the cache of the
-	 * failed keys has been read back from storage), the stored settings stay, and nothing after the settings is
-	 * written. Invalid values of the display settings are dropped and logged first.
+	 * Store global settings, requested provider changes, and mode mappings.
+	 * A name change starts from the target profile. Other provider patches use the active snapshot.
+	 * Global-only updates do not write named profiles. A settings failure prevents later profile writes.
+	 * ContextProxy.setValues is not a transaction; acknowledged global values can remain after a later failure.
 	 */
 	public async setConfiguration(allValues: RooCodeSettings) {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
-		await this.sidebarProvider.contextProxy.setValues(values)
-		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
+		const proxy = this.sidebarProvider.contextProxy
+		const manager = this.sidebarProvider.providerSettingsManager
+		const profilePatch = pickActiveProviderValues(values)
+		const changesProfile = Object.keys(profilePatch).some((key) => key !== "currentApiConfigName")
+		const targetName = values.currentApiConfigName
+		if (targetName !== undefined && targetName !== (proxy.getGlobalState("currentApiConfigName") || "default")) {
+			const exists = await manager.hasConfig(targetName)
+			if (
+				!exists &&
+				(profilePatch.apiProvider === undefined ||
+					!(await isNewProviderProfileName(this.sidebarProvider.context.secrets, targetName)))
+			) {
+				throw new Error(`Provider profile '${targetName}' could not be loaded`)
+			}
+			const target: ProviderSettings = exists ? await manager.getProfile({ name: targetName }) : {}
+			if (
+				!proxy.isProviderSettingsAvailable &&
+				exists &&
+				Object.entries(profilePatch).some(
+					([key, value]) =>
+						key !== "currentApiConfigName" && !deepEqual(value, target[key as keyof ProviderSettings]),
+				)
+			) {
+				throw new Error(`Provider profile '${targetName}' could not be loaded without changing recovery data`)
+			}
+			const seed =
+				profilePatch.apiProvider !== undefined && profilePatch.apiProvider !== target.apiProvider ? {} : target
+			const globals = Object.fromEntries(Object.entries(values).filter(([key]) => !isActiveProviderKey(key)))
+			await proxy.setValues(globals)
+			await proxy.setProviderSettings({ ...pickActiveProviderValues(seed), ...profilePatch }, targetName)
+		} else {
+			await proxy.setValues(values)
+		}
+		if (changesProfile) {
+			await manager.saveConfig(
+				proxy.getGlobalState("currentApiConfigName") || "default",
+				pickActiveProviderValues(proxy.getProviderSettings()),
+			)
+		}
 		if (values.modeApiConfigs) {
 			await Promise.all(
 				Object.entries(values.modeApiConfigs).map(([mode, configId]) =>

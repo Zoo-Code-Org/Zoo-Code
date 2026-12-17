@@ -2382,11 +2382,10 @@ export class ClineProvider
 			throw new Error("You cannot delete the last profile")
 		}
 
-		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
-
 		if (profileToDelete.name === globalSettings.currentApiConfigName) {
 			await this.activateProviderProfile({ name: profileToActivate })
 		}
+		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
 		await this.updateGlobalState("listApiConfigMeta", entries)
 
 		await this.postStateToWebview()

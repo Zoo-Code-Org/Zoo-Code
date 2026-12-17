@@ -26,6 +26,11 @@ const activeKeys = new Set<string>([
 const valuesSchema = providerSettingsSchema.extend({ currentApiConfigName: z.string().optional() })
 const snapshotSchema = z.object({ version: z.literal(1), revision: z.string().optional(), values: valuesSchema })
 
+const legacyProfilesSchema = z.object({
+	currentApiConfigName: z.string(),
+	apiConfigs: z.record(z.string(), z.unknown()),
+})
+
 export class InvalidProviderSettingsError extends Error {
 	constructor() {
 		super("Provider settings are invalid. Select a valid provider profile before saving.")
@@ -66,6 +71,18 @@ export function assertProviderProfileBound(values: ProviderSettings): void {
 
 export function pickActiveProviderValues(values: object): ActiveProviderSettings {
 	return structuredClone(Object.fromEntries(Object.entries(values).filter(([key]) => isActiveProviderKey(key))))
+}
+
+/** Inspect raw names so schema drift cannot turn recovery data into an apparently new profile. */
+export async function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+	try {
+		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+		if (raw === undefined) return true
+		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
+		return profiles.success && !Object.hasOwn(profiles.data.apiConfigs, name)
+	} catch {
+		return false
+	}
 }
 
 export type ActiveProviderLoad =

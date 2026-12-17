@@ -847,6 +847,7 @@ describe("ClineProvider Task History Synchronization", () => {
 
 	describe("task history includes all workspaces", () => {
 		it("uses the default profile name when no task is active and no profile is saved", async () => {
+			await provider.contextProxy.initialize()
 			await provider["updateGlobalState"]("currentApiConfigName", undefined)
 
 			const state = await provider.getStateToPostToWebview()

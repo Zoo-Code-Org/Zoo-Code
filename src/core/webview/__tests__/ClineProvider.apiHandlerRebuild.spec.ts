@@ -239,6 +239,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
 		provider["initialModeConfigIds"] = Promise.resolve({})
 
@@ -777,8 +778,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				events.push("activation:failed")
 				throw new Error("activation failed")
 			})
-			vi.spyOn(provider.contextProxy, "setProviderSettings").mockImplementationOnce(async () => {
+			const originalStore = mockContext.secrets.store.bind(mockContext.secrets)
+			vi.spyOn(mockContext.secrets, "store").mockImplementationOnce(async (key, value) => {
 				await contextWrite
+				await originalStore(key, value)
 				events.push("context:written")
 			})
 			vi.mocked(manager.saveConfig).mockImplementation(async (_name, config) => {
@@ -857,8 +860,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const first = provider.activateProviderProfile({ name: "first-profile" })
 			const second = provider.activateProviderProfile({ name: "second-profile" })
 
-			await Promise.resolve()
-			expect(events).toEqual(["first:start"])
+			await vi.waitFor(() => expect(events).toEqual(["first:start"]))
 
 			resolveFirst()
 			await first
@@ -869,7 +871,6 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 		test("provider profile mutation rejection does not poison later queued mutations", async () => {
 			const firstError = new Error("first profile failed")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 
 			provider["providerSettingsManager"].activateProfile = vi
 				.fn()
@@ -883,7 +884,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			await expect(provider.activateProviderProfile({ name: "first-profile" })).rejects.toThrow(firstError)
 			await expect(provider.activateProviderProfile({ name: "second-profile" })).resolves.toBeUndefined()
-			expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 		})
 
 		test("timed-out mutations abort before writing state and advance the queue", async () => {
@@ -930,7 +931,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
 				// Aborted first activation wrote nothing; only second profile is set.
 				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
-				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 				expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
 			} finally {
 				vi.useRealTimers()
@@ -1208,5 +1209,47 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(getModelId({ apiProvider: providerIdentifiers.anthropic })).toBeUndefined()
 			expect(getModelId({})).toBeUndefined()
 		})
+	})
+	test("keeps a queued profile addition when deleting the active profile", async () => {
+		const manager = provider.providerSettingsManager
+		const entries = [
+			{ name: "a", id: "a-id", apiProvider: providerIdentifiers.openrouter },
+			{ name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter },
+		]
+		await provider.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "a")
+		await provider.contextProxy.setValue("listApiConfigMeta", [...entries])
+		let release = () => {}
+		let entered = () => {}
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const reached = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		vi.mocked(manager.listConfig).mockImplementation(async () => [...entries])
+		vi.mocked(manager.saveConfig).mockImplementationOnce(async () => {
+			entered()
+			await gate
+			entries.push({ name: "b", id: "b-id", apiProvider: providerIdentifiers.openrouter })
+			return "b-id"
+		})
+		const candidate = { name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter }
+		vi.mocked(manager.getProfile).mockResolvedValue(candidate)
+		vi.mocked(manager.activateProfile).mockResolvedValue(candidate)
+		const adding = provider.upsertProviderProfile("b", { apiProvider: providerIdentifiers.openrouter }, false)
+		let deleting: Promise<void> | undefined
+		try {
+			await reached
+			deleting = provider.deleteProviderProfile(entries[0])
+			release()
+			await Promise.all([adding, deleting])
+			expect(provider.contextProxy.getGlobalState("listApiConfigMeta")?.map(({ name }) => name)).toEqual([
+				"c",
+				"b",
+			])
+		} finally {
+			release()
+			await Promise.allSettled([adding, deleting])
+		}
 	})
 })

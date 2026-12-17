@@ -831,20 +831,24 @@ export class ContextProxy {
 	 * This clears all data from both the in-memory caches and the VSCode storage.
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
-	public async resetAllState() {
-		// Clear in-memory caches
-		this.stateCache = {}
-		this.secretCache = {}
+	public resetAllState() {
+		return this.providerSettingsLock.runExclusive(async () => {
+			await this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+			// Clear in-memory caches
+			this.stateCache = {}
+			this.secretCache = {}
+			this.activeProviderSettings = {}
 
-		await Promise.all([
-			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
-			// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
-			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
-			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
-			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
-		])
+			await Promise.all([
+				...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
+				// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
+				...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
+				...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
+				...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
+			])
 
-		await this.initialize()
+			await this.initializeState()
+		})
 	}
 
 	private static _instance: ContextProxy | null = null
