@@ -3,8 +3,6 @@
 	"ignore": [
 		"apps/vscode-e2e/**",
 		"scripts/**",
-		"packages/core/src/custom-tools/__tests__/fixtures/**",
-		"packages/core/src/custom-tools/__tests__/fixtures-override/**",
 		"src/integrations/misc/__tests__/performance/**",
 		"src/integrations/terminal/__tests__/setupTerminalTests.ts",
 		"src/services/tree-sitter/__tests__/helpers.ts"
@@ -35,7 +33,6 @@
 				"@types/node-cache",
 				"@types/vscode",
 				"@vscode/ripgrep",
-				"esbuild-wasm",
 				"tree-sitter-wasms",
 				"vscode-material-icons"
 			]
@@ -64,10 +61,6 @@
 				"monocart-reporter"
 			]
 		},
-		"apps/cli": {
-			"project": ["src/**/*.ts!", "src/**/*.tsx!"],
-			"ignoreDependencies": ["@vscode/ripgrep"]
-		},
 		"apps/vscode-nightly": {
 			"ignore": ["esbuild.mjs"]
 		},
@@ -78,11 +71,7 @@
 			"project": ["src/**/*.ts!", "!src/roomodes-schema.ts!"]
 		},
 		"packages/core": {
-			"project": ["src/**/*.ts!", "!src/worktree/__tests__/fixtures/**!"],
-			"ignoreDependencies": ["esbuild"]
-		},
-		"packages/vscode-shim": {
-			"project": ["src/**/*.ts!"]
+			"project": ["src/**/*.ts!", "!src/worktree/__tests__/fixtures/**!"]
 		},
 		"packages/cloud": {
 			"project": ["src/**/*.ts!"],

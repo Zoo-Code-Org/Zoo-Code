@@ -47,9 +47,6 @@ docs/_site/
 logs
 *.log
 
-# Vite development
-.vite-port
-
 # Turborepo
 .turbo
 
@@ -63,8 +60,6 @@ qdrant_storage/
 
 # Architect plans
 plans/
-
-roo-cli-*.tar.gz*
 
 # Disposable copy spike reports
 packages/core/test-results/worktree-copy-spike/

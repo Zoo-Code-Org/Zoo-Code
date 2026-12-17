@@ -116,7 +116,6 @@ describe("executeCommandTool", () => {
 	let mockHandleError: any
 	let mockPushToolResult: any
 	let mockToolUse: ToolUse<"execute_command">
-	const originalCliRuntime = process.env.ROO_CLI_RUNTIME
 
 	beforeEach(() => {
 		// Reset mocks
@@ -187,7 +186,6 @@ describe("executeCommandTool", () => {
 	})
 
 	afterEach(() => {
-		process.env.ROO_CLI_RUNTIME = originalCliRuntime
 		vitest.useRealTimers()
 	})
 
@@ -1300,14 +1298,12 @@ describe("executeCommandTool", () => {
 			expect(mockOptions.commandExecutionTimeout).toBeDefined()
 		})
 
-		it("should ignore model timeout in CLI runtime", () => {
-			process.env.ROO_CLI_RUNTIME = "1"
-			expect(executeCommandModule.resolveAgentTimeoutMs(30)).toBe(0)
+		it("should honor the model timeout", () => {
+			expect(executeCommandModule.resolveAgentTimeoutMs(30)).toBe(30_000)
 		})
 
-		it("should honor model timeout outside CLI runtime", () => {
-			delete process.env.ROO_CLI_RUNTIME
-			expect(executeCommandModule.resolveAgentTimeoutMs(30)).toBe(30_000)
+		it.each([0, -5, null, undefined])("should disable the model timeout for %s", (timeoutSeconds) => {
+			expect(executeCommandModule.resolveAgentTimeoutMs(timeoutSeconds)).toBe(0)
 		})
 	})
 
