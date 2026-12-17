@@ -39,6 +39,7 @@ describe("opencode-go registry", () => {
 		"deepseek-v4-pro",
 		"deepseek-v4-flash",
 		"deepseek-v4.1-flash",
+		"deepseek-v4.1-flash-fast",
 		"omen-alpha",
 		"grok-4.5",
 	]
