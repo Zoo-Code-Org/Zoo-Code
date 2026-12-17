@@ -17,7 +17,9 @@
    Replay: failed replacement store restores old key; delayed endpoint write
    publishes the replacement key early. Both replay on ContextProxy.
    Cost: about 12 minutes for the first model and replay.
-   Ratchet round 1: pending adversarial review.
+   Ratchet round 1, PR #2990 local adversarial review: 0 covered, 0 added, 1 gap.
+   The reviewer found a redundant success invariant implied by StoredPairMatches.
+   Removed it. Spec redundancy is a quality gap, not a modeled runtime failure.
 *)
 EXTENDS Naturals
 CONSTANTS ClearReplacedKey, WaitForEndpoint
@@ -55,6 +57,5 @@ Next == Start \/ Clear \/ ClearFails \/ BeginEndpoint \/ EndpointDone
         \/ EndpointFails \/ BeginKey \/ KeyDone \/ KeyFails \/ EarlyKey
 CachePairMatches == ck = "none" \/ ck = ce
 StoredPairMatches == dk = "none" \/ dk = de
-SuccessfulSwitchConfigured == (phase = "idle" /\ dk = target) => de = target
 Spec == Init /\ [][Next]_vars
 ====
