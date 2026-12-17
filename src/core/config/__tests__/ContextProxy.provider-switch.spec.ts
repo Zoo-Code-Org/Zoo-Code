@@ -1,9 +1,13 @@
 import { z } from "zod"
+import { MimoHandler } from "../../../api/providers/mimo"
+import { NOT_PROVIDED } from "../../../api/providers/constants"
 import { flushMacrotasks } from "../../../test-utils/timers"
 import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy, ProviderSettingsConflictError, SettingsWriteError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
+
+vi.mock("../../../api/providers/utils/timeout-config", () => ({ getApiRequestTimeout: () => 300000 }))
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
 const recordSchema = z.object({ values: providerSettingsSchema })
@@ -328,6 +332,122 @@ describe("provider snapshot isolation", () => {
 		await reopened.initialize()
 		expect(reopened.getProviderSettings()).toMatchObject({ ...replacement, modelTemperature: 0.2 })
 		expect(reopened.getGlobalState("currentApiConfigName")).toBe("repaired")
+	})
+
+	it.each(
+		["canonical", "legacy"].flatMap((authority) =>
+			[undefined, "different-key", "legacy-key"].map((mimoApiKey) => ({ authority, mimoApiKey })),
+		),
+	)("clears plaintext only with the same key in a complete profile: %j", async ({ authority, mimoApiKey }) => {
+		const { context, storedSecrets } = await setup()
+		const globals = new Map<string, unknown>([["mimoApiKey", "legacy-key"]])
+		vi.mocked(context.globalState.get).mockImplementation((key) => globals.get(key))
+		vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
+			globals.set(key, value)
+		})
+		const values = {
+			apiProvider: providerIdentifiers.mimo,
+			mimoBaseUrl: "https://token-plan-cn.xiaomimimo.com/v1",
+			mimoApiKey,
+		}
+		if (authority === "canonical")
+			storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, JSON.stringify({ version: 1, values }))
+		else {
+			storedSecrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+			storedSecrets.set(
+				LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+				JSON.stringify({ currentApiConfigName: "legacy", apiConfigs: { legacy: values } }),
+			)
+		}
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		expect(proxy.getSecret("mimoApiKey")).toBe(mimoApiKey)
+		expect(globals.get("mimoApiKey")).toBe(mimoApiKey === "legacy-key" ? undefined : "legacy-key")
+		expect(storedSecrets.get("mimoApiKey")).toBe("legacy-key")
+		const handler = new MimoHandler(proxy.getProviderSettings())
+		expect(handler["client"].apiKey).toBe(mimoApiKey ?? NOT_PROVIDED)
+		expect(handler["client"].baseURL).toBe("https://token-plan-cn.xiaomimimo.com/v1")
+	})
+	it("completes plaintext cleanup after an explicit complete MiMo profile save", async () => {
+		const { context, storedSecrets } = await setup()
+		const globals = new Map<string, unknown>([["mimoApiKey", "legacy-key"]])
+		vi.mocked(context.globalState.get).mockImplementation((key) => globals.get(key))
+		vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
+			globals.set(key, value)
+		})
+		storedSecrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		expect(proxy.getSecret("mimoApiKey")).toBeUndefined()
+		expect(globals.get("mimoApiKey")).toBe("legacy-key")
+		await proxy.setProviderSettings(
+			{
+				apiProvider: providerIdentifiers.mimo,
+				mimoBaseUrl: "https://token-plan-sgp.xiaomimimo.com/v1",
+				mimoApiKey: "legacy-key",
+			},
+			"confirmed",
+		)
+		expect(globals.get("mimoApiKey")).toBeUndefined()
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		const handler = new MimoHandler(reopened.getProviderSettings())
+		expect(handler["client"].apiKey).toBe("legacy-key")
+		expect(handler["client"].baseURL).toBe("https://token-plan-sgp.xiaomimimo.com/v1")
+	})
+
+	it("retains the recovery key when another provider has an inactive MiMo field", async () => {
+		const { context, storedSecrets } = await setup()
+		const globals = new Map<string, unknown>([["mimoApiKey", "legacy-key"]])
+		vi.mocked(context.globalState.get).mockImplementation((key) => globals.get(key))
+		vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
+			globals.set(key, value)
+		})
+		storedSecrets.set(
+			ACTIVE_PROVIDER_SECRET_KEY,
+			JSON.stringify({
+				version: 1,
+				values: { apiProvider: providerIdentifiers.openai, mimoApiKey: "legacy-key" },
+			}),
+		)
+		const reopened = new ContextProxy(context)
+		await reopened.initialize()
+		expect(globals.get("mimoApiKey")).toBe("legacy-key")
+		expect(storedSecrets.get("mimoApiKey")).toBe("legacy-key")
+	})
+
+	it("waits for an in-flight legacy backup before reset clears every recovery copy", async () => {
+		const { proxy, context, storedSecrets, store } = await setup()
+		const globals = new Map<string, unknown>([["mimoApiKey", "legacy-key"]])
+		vi.mocked(context.globalState.get).mockImplementation((key) => globals.get(key))
+		vi.mocked(context.globalState.update).mockImplementation(async (key, value) => {
+			globals.set(key, value)
+		})
+		const backup = gate()
+		store.mockImplementation(async (key, value) => {
+			if (key === "mimoApiKey") {
+				backup.entered()
+				await backup.pending
+			}
+			storedSecrets.set(key, value)
+		})
+		const reopened = new ContextProxy(context)
+		const initialize = reopened.initialize()
+		await backup.reached
+		let resetDone = false
+		const reset = proxy.resetAllState().then(() => {
+			resetDone = true
+		})
+		await flushMacrotasks()
+		expect(resetDone).toBe(false)
+		backup.release()
+		await Promise.all([initialize, reset])
+		expect(globals.get("mimoApiKey")).toBeUndefined()
+		expect(storedSecrets.get("mimoApiKey")).toBeUndefined()
+		const finalReader = new ContextProxy(context)
+		await finalReader.initialize()
+		expect(finalReader.getSecret("mimoApiKey")).toBeUndefined()
+		expect(finalReader.getProviderSettings().apiProvider).toBeUndefined()
 	})
 
 	it("commits provider patches together and preserves omitted fields", async () => {

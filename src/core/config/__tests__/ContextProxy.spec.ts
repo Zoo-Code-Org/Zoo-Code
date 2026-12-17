@@ -119,12 +119,14 @@ describe("ContextProxy", () => {
 			// Manually set a value in the cache
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
+			const readsBeforeGet = mockGlobalState.get.mock.calls.length
+
 			// Should return the cached value
 			const result = proxy.getGlobalState("apiProvider")
 			expect(result).toBe("deepseek")
 
-			// Original context should be called once during updateGlobalState (+4 for migration checks)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4) // From initialization + migration checks
+			// Reading a cached provider value does not read Memento again.
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(readsBeforeGet)
 		})
 
 		it("should handle default values correctly", async () => {
@@ -1027,7 +1029,7 @@ describe("ContextProxy", () => {
 	})
 
 	describe("legacy plaintext secret migration", () => {
-		it("moves a plaintext MiMo API key into secret storage and clears the plaintext copy", async () => {
+		it("backs up an unbound plaintext MiMo key without deleting the recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -1037,13 +1039,13 @@ describe("ContextProxy", () => {
 			const proxyWithLegacyKey = new ContextProxy(mockContext)
 			await proxyWithLegacyKey.initialize()
 
-			// The plaintext value is stored as a secret, then the plaintext copy is deleted.
+			// An encrypted backup alone is not an authoritative destination/key pair.
 			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
 			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBeUndefined()
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
-		it("keeps an existing MiMo secret and discards the stale plaintext copy", async () => {
+		it("keeps an existing MiMo secret and the unbound plaintext recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -1058,7 +1060,7 @@ describe("ContextProxy", () => {
 			expect(mockSecrets.store).not.toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
 			// Keep the legacy copy as backup; do not bind it to an independently loaded endpoint.
 			expect(proxyWithExistingSecret.getSecret("mimoApiKey")).toBeUndefined()
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
 		it("does not write when no legacy key exists", async () => {

@@ -10,6 +10,7 @@ import {
 	SECRET_STATE_KEYS,
 	GLOBAL_STATE_KEYS,
 	GLOBAL_SECRET_KEYS,
+	providerIdentifiers,
 	type ProviderSettings,
 	type GlobalSettings,
 	type SecretState,
@@ -122,7 +123,7 @@ export class ContextProxy {
 		return this.providerSettingsLock.runExclusive(() => this.initializeState())
 	}
 
-	private async initializeState() {
+	private async initializeState(providerLockHeld = false) {
 		for (const key of GLOBAL_STATE_KEYS) {
 			try {
 				// Revert to original assignment
@@ -167,7 +168,7 @@ export class ContextProxy {
 		await Promise.all(promises)
 
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
-		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
+		await this.migrateLegacyPlaintextSecrets(failedSecretReads, providerLockHeld)
 
 		// Migration: Check for old nested image generation settings and migrate them
 		await this.migrateImageGenerationSettings()
@@ -195,43 +196,43 @@ export class ContextProxy {
 	}
 
 	/**
-	 * Moves each legacy plaintext secret into secret storage.
-	 *
-	 * A key listed in LEGACY_PLAINTEXT_SECRET_KEYS was stored in plaintext
-	 * global state before it became a secret-state key. The secret value wins
-	 * when both exist. The plaintext copy is deleted only after the secret is
-	 * stored, so a failed write keeps the only copy. A key whose secret read
-	 * failed is skipped: the plaintext value must not overwrite an unreadable
-	 * secret.
-	 *
-	 * Invariants LegacyKeyNotLost and ReadFailureBlocksMigration
-	 * (docs/architecture/tla/ProviderSecretGate.tla) pin this path.
+	 * Back up legacy plaintext keys without guessing their destination.
+	 * Clear a recovery copy only when a complete authoritative MiMo profile
+	 * contains the same key. Failed reads or writes preserve the plaintext.
+	 * ProviderSecretGate models retention and the ban on orphan-key binding.
 	 */
-	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>) {
+	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>, providerLockHeld = false) {
 		for (const key of LEGACY_PLAINTEXT_SECRET_KEYS) {
-			if (failedSecretReads.has(key)) {
-				continue
-			}
-
+			if (failedSecretReads.has(key)) continue
 			try {
-				const plaintextValue = this.originalContext.globalState.get<string>(key)
-
-				if (!plaintextValue) {
-					continue
+				const migrate = async () => {
+					const plaintextValue = this.originalContext.globalState.get<unknown>(key)
+					if (typeof plaintextValue !== "string" || !plaintextValue) return
+					// Read under the shared lock; another window may have stored a backup.
+					const existing = await this.originalContext.secrets.get(key)
+					if (!existing) {
+						await this.originalContext.secrets.store(key, plaintextValue)
+						this.secretCache[key] = plaintextValue
+					} else this.secretCache[key] = existing
+					const active = await loadActiveProviderSettings(this.originalContext.secrets)
+					if (
+						active.status === "loaded" &&
+						active.values.apiProvider === providerIdentifiers.mimo &&
+						active.values[key] === plaintextValue &&
+						this.originalContext.globalState.get(key) === plaintextValue
+					) {
+						await this.originalContext.globalState.update(key, undefined)
+					}
 				}
-
-				if (!this.secretCache[key]) {
-					await this.originalContext.secrets.store(key, plaintextValue)
-					this.secretCache[key] = plaintextValue
+				if (providerLockHeld) await migrate()
+				else {
+					const plaintext = this.originalContext.globalState.get<unknown>(key)
+					if (typeof plaintext !== "string" || !plaintext) continue
+					await withProviderSettingsLock(this.originalContext, migrate)
 				}
-
-				await this.originalContext.globalState.update(key, undefined)
 			} catch (error) {
-				// The logger is a no-op outside tests; keep the diagnostic visible in the extension host log.
 				console.error(
-					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${
-						error instanceof Error ? error.message : String(error)
-					}`,
+					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${error instanceof Error ? error.message : String(error)}`,
 				)
 			}
 		}
@@ -755,6 +756,7 @@ export class ContextProxy {
 				this.activeProviderSettings = next
 				this.activeProviderRecord = record
 				this.canPatchProviderSettings = true
+				await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)
 			}),
 		)
 	}
@@ -868,7 +870,7 @@ export class ContextProxy {
 		const failed = results.find((result) => result.status === "rejected")
 		if (failed?.status === "rejected") throw failed.reason
 
-		await this.initializeState()
+		await this.initializeState(true)
 	}
 
 	private static _instance: ContextProxy | null = null

@@ -100,6 +100,23 @@
    LegacyKeySurvives), plaintext, storeFailed, and the ClearedOnFailure cfg.
    gap -- noop logger sink (r4841735006): a logging sink, not a state
    invariant; the fix is pinned by the failure-path unit tests.
+   Ratchet (PR #2990, CodeRabbit persistence review): 0 covered, 2 added, 0 gap.
+   hasKey now denotes the standalone encrypted backup. boundKey denotes the
+   same key in a complete active or saved profile. Only MiMo has legacy plaintext.
+   Failure: cleanup deletes the recovery copy before any authoritative reader
+   can use that key. Never infer a binding from split legacy URL/key fields.
+   LegacyKeyNotLost now requires a bound consumer or retained plaintext.
+   NoOrphanBinding forbids injecting a key into a keyless profile.
+   Expected: reproduce premature cleanup; keep both copies until a complete
+   profile has the same key. An explicit profile save can complete cleanup.
+   Reads, backup writes, and cleanup share the provider storage lock.
+   Parser outcomes and matching-key authority are input oracles.
+   Replay: six migration tests fail on the old cleanup. Matching-profile tests
+   construct the real MiMo handler and inspect its configured key and base URL.
+   Cost: about ten minutes for this extension and replay. Base: 302 states, pass.
+   All eight sabotage configurations fail. ClearUnbound fails retention;
+   InjectOrphan fails provenance. The 112 focused real-code tests pass, including
+   a blocked backup followed by reset, which clears both recovery copies.
 *)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -108,10 +125,11 @@ CONSTANTS CheckedSecretKeys
 CONSTANT  SecretRouteKeys
 CONSTANT  ValidatorCases
 CONSTANT  RequiredKeyProviders
+CONSTANT ClearUnbound, InjectOrphan
 CONSTANT  MigrationMode        \* "store-then-clear" | "none" | "clear-on-failure" | "ignore-failed-read"
 
-VARIABLES provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase
-vars == <<provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase>>
+VARIABLES provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase, boundKey, originalBound
+vars == <<provider, hasKey, hadKey, plaintext, readFailed, storeFailed, phase, boundKey, originalBound>>
 
 (* Contract truth: the key field each provider's settings UI binds. *)
 KeyOf(p) ==
@@ -145,7 +163,8 @@ KeyOf(p) ==
 Init ==
     /\ provider \in Providers
     /\ phase = "pre"
-    /\ hadKey \in BOOLEAN
+    /\ boundKey \in BOOLEAN /\ originalBound = boundKey
+    /\ hadKey \in IF provider = "mimo" THEN BOOLEAN ELSE {FALSE}
     /\ plaintext = IF hadKey THEN "present" ELSE "cleared"
     /\ hasKey \in BOOLEAN
     /\ readFailed \in BOOLEAN
@@ -165,7 +184,7 @@ SkipStep ==
 
 StoreThenClearStep ==
     \/ (/\ hasKey' = TRUE
-        /\ plaintext' = "cleared"
+        /\ plaintext' = IF boundKey \/ ClearUnbound THEN "cleared" ELSE "present"
         /\ storeFailed' = FALSE)
     \/ (/\ hasKey' = hasKey
         /\ plaintext' = "present"
@@ -178,7 +197,7 @@ ClearWithoutStoreStep ==
 
 OverwriteFromUnreadSecret ==
     /\ hasKey' = TRUE
-    /\ plaintext' = "cleared"
+    /\ plaintext' = IF boundKey THEN "cleared" ELSE "present"
     /\ storeFailed' = FALSE
 
 (* initialize: a plaintext key moves to secret storage before the readers run. *)
@@ -186,6 +205,8 @@ Migrate ==
     /\ phase = "pre"
     /\ phase' = "post"
     /\ provider' = provider
+    /\ originalBound' = originalBound
+    /\ boundKey' = IF InjectOrphan /\ plaintext = "present" /\ ~readFailed THEN TRUE ELSE boundKey
     /\ hadKey' = hadKey
     /\ readFailed' = readFailed
     /\ IF plaintext = "cleared"
@@ -210,9 +231,10 @@ TypeOK ==
     /\ readFailed \in BOOLEAN
     /\ storeFailed \in BOOLEAN
     /\ phase \in {"pre", "post"}
+    /\ boundKey \in BOOLEAN /\ originalBound \in BOOLEAN
 
 (* F1 opposite: a profile with its bound key set counts as configured. *)
-ConfiguredKeyPassesGate == hasKey => KeyOf(provider) \in CheckedSecretKeys
+ConfiguredKeyPassesGate == boundKey => KeyOf(provider) \in CheckedSecretKeys
 
 (* F2 opposite: every bound key name routes through secret storage. *)
 BoundKeyIsSecret == KeyOf(provider) \in SecretRouteKeys
@@ -222,7 +244,8 @@ RequiredKeyValidated ==
     (provider \in RequiredKeyProviders) => (provider \in ValidatorCases)
 
 (* F4 opposite: a saved key never exists in neither store. *)
-LegacyKeyNotLost == hadKey => (hasKey \/ plaintext = "present")
+LegacyKeyNotLost == hadKey => (boundKey \/ plaintext = "present")
+NoOrphanBinding == boundKey => originalBound
 
 (* F5 adjacent: a readable profile with a store that did not fail has its key. *)
 SecretSetWhenStoreSucceeds ==
