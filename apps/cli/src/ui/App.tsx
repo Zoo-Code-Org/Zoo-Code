@@ -28,6 +28,7 @@ import {
 
 // Import extracted utilities.
 import { getView } from "./utils/index.js"
+import { isRenderableChatMessage } from "./utils/chat-display.js"
 
 // Import components.
 import Header from "./components/Header.js"
@@ -246,9 +247,10 @@ function AppInner({ createExtensionHost, ...extensionHostOptions }: TUIAppProps)
 	// Determine if we should show the approval prompt (Y/N) instead of text input
 	const showApprovalPrompt = pendingAsk && pendingAsk.type !== "followup"
 
-	// Display all messages including partial (streaming) ones
+	// Display all messages including partial (streaming) ones, minus the
+	// ghost bubbles of auto-answered empty completion twins (issue 2819).
 	const displayMessages = useMemo(() => {
-		return messages
+		return messages.filter(isRenderableChatMessage)
 	}, [messages])
 
 	// Scroll to bottom when new messages arrive (if auto-scroll is enabled)
