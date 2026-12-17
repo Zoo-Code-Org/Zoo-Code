@@ -21,7 +21,7 @@ import { Mode, modes } from "../../shared/modes"
 import { buildApiHandler } from "../../api"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
-import { PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -675,7 +675,7 @@ export class ProviderSettingsManager {
 	}
 
 	private get secretsKey() {
-		return PROVIDER_PROFILES_SECRET_KEY
+		return LEGACY_PROVIDER_PROFILES_SECRET_KEY
 	}
 
 	private async load(): Promise<ProviderProfiles> {

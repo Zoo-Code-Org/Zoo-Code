@@ -2,7 +2,7 @@ import { z } from "zod"
 import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
-import { ACTIVE_PROVIDER_SECRET_KEY, PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
+import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
 const recordSchema = z.object({ values: providerSettingsSchema })
@@ -214,7 +214,7 @@ describe("provider snapshot isolation", () => {
 		const writing = proxy.setProviderSettings(replacement)
 		await blocked.reached
 		storedSecrets.set(
-			PROVIDER_PROFILES_SECRET_KEY,
+			LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 			JSON.stringify({ currentApiConfigName: "legacy", apiConfigs: { legacy: replacement } }),
 		)
 		const reset = proxy.resetAllState()

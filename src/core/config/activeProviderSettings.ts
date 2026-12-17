@@ -9,8 +9,9 @@ import {
 } from "@roo-code/types"
 
 // Internal records must not enter the settings export or webview secret status.
-export const ACTIVE_PROVIDER_SECRET_KEY = "roo_cline_active_provider"
-export const PROVIDER_PROFILES_SECRET_KEY = "roo_cline_config_api_config"
+export const ACTIVE_PROVIDER_SECRET_KEY = "zoo_active_provider"
+// Keep the existing saved-profile key so upgrades retain stored profiles.
+export const LEGACY_PROVIDER_PROFILES_SECRET_KEY = "roo_cline_config_api_config"
 
 export type ActiveProviderSettings = Omit<ProviderSettings, keyof CodebaseIndexProvider> & {
 	currentApiConfigName?: string
@@ -61,7 +62,7 @@ export async function loadActiveProviderSettings(storage: Pick<SecretStorage, "g
 	// Legacy profiles already contain each destination and its credentials together.
 	// Do not write during hydration: another window can commit a newer record now.
 	try {
-		raw = await storage.get(PROVIDER_PROFILES_SECRET_KEY)
+		raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 	} catch {
 		return { status: "unreadable" }
 	}

@@ -1,7 +1,7 @@
 import { providerIdentifiers } from "@roo-code/types"
 import {
 	ACTIVE_PROVIDER_SECRET_KEY,
-	PROVIDER_PROFILES_SECRET_KEY,
+	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 	loadActiveProviderSettings,
 } from "../activeProviderSettings"
 
@@ -23,7 +23,7 @@ describe("active provider snapshot loading", () => {
 				? key === ACTIVE_PROVIDER_SECRET_KEY
 					? JSON.stringify({ version: 1, values })
 					: undefined
-				: key === PROVIDER_PROFILES_SECRET_KEY
+				: key === "roo_cline_config_api_config"
 					? legacy
 					: undefined,
 		)
@@ -37,7 +37,7 @@ describe("active provider snapshot loading", () => {
 	])("does not fall back from an invalid canonical snapshot: %s", async (canonical) => {
 		const get = vi.fn(async (key: string) => (key === ACTIVE_PROVIDER_SECRET_KEY ? canonical : legacy))
 		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "invalid" })
-		expect(get).not.toHaveBeenCalledWith(PROVIDER_PROFILES_SECRET_KEY)
+		expect(get).not.toHaveBeenCalledWith(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 	})
 	it("does not fall back from an unreadable canonical record", async () => {
 		const get = vi.fn(async () => {
@@ -49,7 +49,9 @@ describe("active provider snapshot loading", () => {
 	it.each([undefined, "broken", JSON.stringify({ currentApiConfigName: "missing", apiConfigs: {} })])(
 		"keeps missing or invalid legacy data unconfigured: %s",
 		async (legacyValue) => {
-			const get = vi.fn(async (key: string) => (key === PROVIDER_PROFILES_SECRET_KEY ? legacyValue : undefined))
+			const get = vi.fn(async (key: string) =>
+				key === LEGACY_PROVIDER_PROFILES_SECRET_KEY ? legacyValue : undefined,
+			)
 			expect(await loadActiveProviderSettings({ get })).toEqual({
 				status: legacyValue === undefined ? "missing" : "invalid",
 			})
@@ -57,7 +59,7 @@ describe("active provider snapshot loading", () => {
 	)
 	it("returns an unreadable legacy result without inventing credentials", async () => {
 		const get = vi.fn(async (key: string) => {
-			if (key === PROVIDER_PROFILES_SECRET_KEY) throw new Error("unreadable")
+			if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) throw new Error("unreadable")
 			return undefined
 		})
 		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "unreadable" })
