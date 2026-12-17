@@ -51,8 +51,8 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: 14 finite-domain production cases pass. TLC passes in 144 states after the named-save CI ratchet.
-The publication, mixed-credential and partial-named-save faults fail in 6, 28 and 10 states. This bounded result checks the model only.
+Snapshot: TLC passes in 208 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 6, 32, 10 and 11 states. The recovery model passes in 42 states. The namespace model passes in 688 states. All fault configs fail. These bounded results check the models only.
+The pre-merge repair passes 1,018 focused production tests in 25 suites. Individual PR-prefix regressions also pass.
 Stack-wide validation and review are in progress. Do not release these drafts.
 
 If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
@@ -60,3 +60,5 @@ Reset publishes a new empty record. Unreachable encrypted records can remain in 
 This reset contract guarantees unconfigured live and restarted readers. It does not promise physical erasure of unknown orphan records.
 
 Startup can overlap a pending revision reservation. A mismatched or cached secret record loads no active provider. Ordinary saves are blocked. If a later revision or secret read differs from the startup read, explicit selections also require a window reload. If both reads stay the same, an explicit complete selection can replace the record as recovery. This is a deliberate availability limit: a shared read lock cannot force the VS Code secret cache to refresh. The revision guard must not accept a torn read or silently repair it.
+
+Revision reads distinguish invalid content from failed I/O. Reset can repair invalid content. Failed I/O stops reset before it can replace an unknown domain. Profile mutations check metadata before supporting writes. Named saves, rename, delete and inactive API saves use the same availability gate.
