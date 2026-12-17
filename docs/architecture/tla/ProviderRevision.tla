@@ -1,4 +1,6 @@
 ---- MODULE ProviderRevision ----
+(* Windows can rename a directory out of the target path during replacement.
+   The failure replay injects the writer rejection, not a directory fixture. *)
 (* PR #2990 ratchet: SecretStorage can lag after an acknowledged store.
    Source: ContextProxy full replacement, patch, and reset. Sink: encrypted
    active record and named writes inside withProviderSettingsMutation.

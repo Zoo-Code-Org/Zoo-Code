@@ -7,6 +7,7 @@ import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, getActiveProviderSecretKey } from "../activeProviderSettings"
 
 import { getProviderRevisionPath } from "../providerSettingsLock"
+import * as jsonWriter from "../../../utils/safeWriteJson"
 
 vi.unmock("../activeProviderSettings")
 vi.unmock("../providerSettingsLock")
@@ -168,13 +169,19 @@ it("does not store a reset record when reserving its revision fails", async () =
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-reservation-failure-"))
 	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
 	vi.mocked(context.secrets.get).mockResolvedValue(undefined)
+	let reservation: ReturnType<typeof vi.spyOn> | undefined
 	try {
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
-		await fs.mkdir(getProviderRevisionPath(context))
+		reservation = vi.spyOn(jsonWriter, "safeWriteJson").mockRejectedValueOnce(new Error("revision write failed"))
 		await expect(proxy.resetAllState()).rejects.toThrow()
 		expect(context.secrets.store).not.toHaveBeenCalled()
+		expect(reservation).toHaveBeenCalledWith(
+			getProviderRevisionPath(context),
+			expect.objectContaining({ version: 1 }),
+		)
 	} finally {
+		reservation?.mockRestore()
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })

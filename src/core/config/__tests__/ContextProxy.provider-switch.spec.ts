@@ -495,7 +495,10 @@ describe("provider snapshot isolation", () => {
 			const save = vi.fn(async () => {})
 			if (status === "invalid")
 				await expect(proxy.withProviderSettingsMutation(save)).rejects.toThrow("could not be loaded")
-			else await expect(proxy.withProviderSettingsMutation(save)).rejects.toBeInstanceOf(ProviderSettingsConflictError)
+			else
+				await expect(proxy.withProviderSettingsMutation(save)).rejects.toBeInstanceOf(
+					ProviderSettingsConflictError,
+				)
 			expect(save).not.toHaveBeenCalled()
 			if (status === "unreadable") await proxy.initialize()
 			await proxy.withProviderSettingsMutation((commit) => commit(replacement, "selected"), {

@@ -19,6 +19,18 @@
    Regular E2E runs now own fresh client user-data storage. Expected: files
    and encrypted client records start together, without residue from a prior
    run. Client storage initialization is a gap here; real-host tests replay it.
+   VS Code 1.100 StorageMainService.getStorageOptions disables application
+   storage when extensionTestsPath is set. Expected: an installed restart
+   driver uses real storage, like the multi-window driver. The verify phase
+   asserts the restored provider before configuring anything. This is a model
+   gap; the real two-process restart test is the replay.
+   Restart CI has no OS keyring. Expected: mock-only Linux launches select
+   the basic test backend so the second process can read stored mock keys.
+   Encryption-backend availability is a gap; the real restart E2E replays it.
+   Claude adds a deadline for a driver that never activates or finishes.
+   Process ownership is covered; timer expiry is an oracle in this model.
+   A real Node child replays expiry and checks the process has closed.
+   The installed driver always requests quit in finally.
    The model checks its abstraction.
    Claude crash diagnosis: Chromium ring-buffer allocation fails before host C
    starts in a container with 64 MB shared memory. Expected: use temporary

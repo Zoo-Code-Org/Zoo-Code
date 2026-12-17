@@ -2508,7 +2508,7 @@ export class ClineProvider
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 		// Cancellable reads must not hold either storage write lock.
-		const candidate = prepare ? undefined : await this.providerSettingsManager.getProfile(args)
+		if (!prepare) await this.providerSettingsManager.getProfile(args)
 		if (signal?.aborted || skipCurrentTaskRebuild) return
 		const profile = await this.contextProxy.withProviderSettingsMutation(
 			async (commit) => {
@@ -2518,7 +2518,8 @@ export class ClineProvider
 					await prepare?.(() => {
 						writeStarted = true
 					})
-					const { name, id, ...settings } = candidate ?? (await this.providerSettingsManager.getProfile(args))
+					// Re-read after taking the fence; the cancellable read may be stale.
+					const { name, id, ...settings } = await this.providerSettingsManager.getProfile(args)
 					assertProviderProfileBound(settings)
 					parseProviderProfileConfig(settings)
 					if (!prepare && signal?.aborted) return undefined
