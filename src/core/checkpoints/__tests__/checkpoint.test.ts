@@ -3,6 +3,7 @@ import { checkpointSave, checkpointRestore, checkpointDiff, getCheckpointService
 import { MessageManager } from "../../message-manager"
 import { RepoPerTaskCheckpointService } from "../../../services/checkpoints"
 import type { ClineMessage } from "@roo-code/types"
+import { consolidateTokenUsage } from "@roo-code/core"
 import { Task } from "../../task/Task"
 import * as vscode from "vscode"
 
@@ -244,20 +245,8 @@ describe("Checkpoint functionality", () => {
 
 		let overwriteCalls: ClineMessage[][] = []
 
-		// Saved total as the metrics reader (consolidateTokenUsage) computes it:
-		// api_req_started cost plus api_req_deleted carried cost.
-		const savedCost = (messages: ClineMessage[]) =>
-			messages.reduce((total, message) => {
-				if (
-					message.type === "say" &&
-					(message.say === "api_req_started" || message.say === "api_req_deleted") &&
-					message.text
-				) {
-					const { cost } = JSON.parse(message.text) as { cost?: number }
-					return total + (typeof cost === "number" ? cost : 0)
-				}
-				return total
-			}, 0)
+		// Saved total read with the production metrics reader.
+		const savedCost = (messages: ClineMessage[]) => consolidateTokenUsage(messages).totalCost
 
 		it("records the rewound cost in an api_req_deleted record for the metrics reader", async () => {
 			mockTask.clineMessages = [

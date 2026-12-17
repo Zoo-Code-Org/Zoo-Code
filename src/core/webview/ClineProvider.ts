@@ -1747,7 +1747,15 @@ export class ClineProvider
 						// api_req_deleted records stay: they carry the cost of
 						// requests an earlier checkpoint restore rewound
 						// (PR #2861 thread 4921719194).
-						await task.overwriteClineMessages(sliceKeepingCarriedCost(task.clineMessages, messageIndex))
+						const persisted = await task.overwriteClineMessages(
+							sliceKeepingCarriedCost(task.clineMessages, messageIndex),
+						)
+						if (persisted === false) {
+							this.log(
+								"[createTaskWithHistoryItem] failed to persist the pending edit rewind; edit aborted",
+							)
+							return
+						}
 
 						if (apiConversationHistoryIndex !== -1) {
 							await task.overwriteApiConversationHistory(

@@ -430,4 +430,20 @@ describe("checkpointRestoreHandler", () => {
 		await vi.advanceTimersByTimeAsync(100)
 		expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledWith([fixture.task.clineMessages[0], record])
 	})
+
+	it("aborts the pending edit and does not write API history when the cline write fails", async () => {
+		vi.useFakeTimers()
+		fixture.taskDouble.overwriteClineMessages = vi.fn<Task["overwriteClineMessages"]>(async () => false)
+		await handleCheckpointRestoreOperation({
+			...fixture.config,
+			operation: "edit",
+			editData: { editedContent: "Accepted edit", images: [], apiConversationHistoryIndex: 0 },
+		})
+		await ClineProvider.prototype.createTaskWithHistoryItem.call(fixture.provider, fixture.historyItem, {
+			startTask: false,
+		})
+		await vi.advanceTimersByTimeAsync(100)
+		expect(fixture.taskDouble.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		expect(fixture.taskDouble.handleWebviewAskResponse).not.toHaveBeenCalled()
+	})
 })
