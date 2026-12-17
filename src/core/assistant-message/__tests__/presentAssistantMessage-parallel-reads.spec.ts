@@ -189,6 +189,52 @@ describe("presentAssistantMessage parallel read-only batching", () => {
 		expect(mockTask.userMessageContentReady).toBe(true)
 	})
 
+	it("serializes direct task.ask calls from read_file tools in a parallel batch", async () => {
+		let activeAsks = 0
+		let maxActiveAsks = 0
+		const askedPaths: string[] = []
+		mockTask.ask.mockImplementation(async (_type: string, message: string) => {
+			activeAsks++
+			maxActiveAsks = Math.max(maxActiveAsks, activeAsks)
+			askedPaths.push((JSON.parse(message) as { path: string }).path)
+			await new Promise((resolve) => setTimeout(resolve, 5))
+			activeAsks--
+			return { response: "yesButtonClicked" }
+		})
+		mockReadFileHandle.mockImplementation(async (task: Task, block: ToolUse, callbacks: ToolCallbacks) => {
+			const path = (block.nativeArgs as { path?: string } | undefined)?.path
+			const { response } = await task.ask("tool", JSON.stringify({ path }))
+			callbacks.pushToolResult(response === "yesButtonClicked" ? `file:${path}` : "denied")
+		})
+		mockTask.assistantMessageContent = [
+			{
+				type: "tool_use",
+				id: "call_a",
+				name: "read_file",
+				params: {},
+				nativeArgs: { path: "a.ts" },
+				partial: false,
+			},
+			{
+				type: "tool_use",
+				id: "call_b",
+				name: "read_file",
+				params: {},
+				nativeArgs: { path: "b.ts" },
+				partial: false,
+			},
+		]
+
+		await presentAssistantMessage(mockTask as unknown as Task, snapshot)
+
+		expect(maxActiveAsks).toBe(1)
+		expect(askedPaths).toEqual(["a.ts", "b.ts"])
+		expect(mockTask.userMessageContent).toEqual([
+			{ type: "tool_result", tool_use_id: "call_a", content: "file:a.ts" },
+			{ type: "tool_result", tool_use_id: "call_b", content: "file:b.ts" },
+		])
+	})
+
 	it("skips checkpointSave for read_only subagents and deduplicates prewarmed checkpoints across streaming", async () => {
 		mockRunSubagentsHandle.mockImplementation(async (_task: Task, _block: ToolUse, callbacks: ToolCallbacks) => {
 			callbacks.pushToolResult("subagents done")

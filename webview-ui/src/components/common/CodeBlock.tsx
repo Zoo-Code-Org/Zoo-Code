@@ -82,7 +82,7 @@ const CodeBlockButton = styled.button`
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	opacity: 0.7;
+	opacity: 1;
 	border-radius: 4px;
 	height: 22px;
 	width: 22px;
@@ -359,6 +359,38 @@ const CodeBlock = memo(
 			setWindowShade((prev) => !prev)
 		}, [])
 
+		useEffect(() => {
+			const codeBlock = codeBlockRef.current
+			if (!codeBlock) {
+				return
+			}
+
+			const updatePartiallyVisible = () => {
+				const scrollContainer = document.querySelector('[data-virtuoso-scroller="true"]')
+				if (!scrollContainer) {
+					codeBlock.setAttribute("data-partially-visible", "true")
+					return
+				}
+				const rectCodeBlock = codeBlock.getBoundingClientRect()
+				const scrollRect = scrollContainer.getBoundingClientRect()
+				const copyButtonEdge = 48
+				const isPartiallyVisible =
+					rectCodeBlock.top < scrollRect.bottom - copyButtonEdge &&
+					rectCodeBlock.bottom >= scrollRect.top + copyButtonEdge
+				codeBlock.setAttribute("data-partially-visible", isPartiallyVisible ? "true" : "false")
+			}
+
+			const scrollContainer = document.querySelector('[data-virtuoso-scroller="true"]')
+			scrollContainer?.addEventListener("scroll", updatePartiallyVisible)
+			window.addEventListener("resize", updatePartiallyVisible)
+			updatePartiallyVisible()
+
+			return () => {
+				scrollContainer?.removeEventListener("scroll", updatePartiallyVisible)
+				window.removeEventListener("resize", updatePartiallyVisible)
+			}
+		}, [])
+
 		if (source?.length === 0) {
 			return null
 		}
@@ -368,15 +400,13 @@ const CodeBlock = memo(
 				<CodeBlockHeader>
 					<CodeBlockLanguage>{currentLanguage}</CodeBlockLanguage>
 					<CodeBlockActions>
-						{showCollapseButton && (
-							<StandardTooltip
-								content={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
-								side="top">
+						{showCollapseButton && !windowShade && (
+							<StandardTooltip content={t(`chat:codeblock.tooltips.collapse`)} side="top">
 								<CodeBlockButton
 									type="button"
-									aria-label={t(`chat:codeblock.tooltips.${windowShade ? "expand" : "collapse"}`)}
+									aria-label={t(`chat:codeblock.tooltips.collapse`)}
 									onClick={toggleWindowShade}>
-									{windowShade ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+									<ChevronUp size={14} />
 								</CodeBlockButton>
 							</StandardTooltip>
 						)}
@@ -409,16 +439,19 @@ const CodeBlock = memo(
 					highlightedCode={highlightedCode ?? plainFallback}
 				/>
 				{showCollapseButton && windowShade && (
-					<div
-						className="pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center pb-1.5"
-						style={{
-							background: `linear-gradient(to top, ${CODE_BLOCK_BG_COLOR} 25%, transparent 100%)`,
-						}}>
+					<div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center pb-1.5">
+						<div
+							aria-hidden="true"
+							className="absolute inset-0"
+							style={{
+								background: `linear-gradient(to top, ${CODE_BLOCK_BG_COLOR} 25%, transparent 100%)`,
+							}}
+						/>
 						<button
 							type="button"
 							onClick={toggleWindowShade}
 							aria-label={t("chat:codeblock.tooltips.expand")}
-							className="pointer-events-auto inline-flex h-6 items-center gap-1 rounded-full border border-vscode-panel-border bg-vscode-editor-background/95 px-2.5 text-[11px] font-medium text-vscode-foreground shadow-sm hover:bg-vscode-list-hoverBackground cursor-pointer">
+							className="relative pointer-events-auto inline-flex h-6 items-center gap-1 rounded-full border border-vscode-panel-border bg-vscode-editor-background/95 px-2.5 text-[11px] font-medium text-vscode-foreground shadow-sm hover:bg-vscode-list-hoverBackground cursor-pointer">
 							<ChevronDown size={13} aria-hidden="true" />
 							<span>{t("chat:codeblock.tooltips.expand")}</span>
 						</button>

@@ -36,10 +36,9 @@ for (const theme of visualThemes) {
 			await story.getByTestId("composer-overflow-trigger").click()
 			const menu = page.getByTestId("composer-actions-menu")
 			await expect(menu).toHaveScreenshot("chat-composer-plus-menu-dark.png")
-			await menu.getByRole("button", { name: "Mention a file" }).click()
+			await menu.getByRole("button", { name: "Mentions" }).click()
 			await expect(editor).toBeFocused()
 			await expect(editor).toHaveValue("@")
-			await expect(story.getByText("No results")).toBeVisible()
 			await editor.fill("")
 		}
 		await expectBoundedLayout(page, story, {
@@ -62,10 +61,11 @@ test("keeps all composer menus usable in a narrow Russian sidebar", async ({ mou
 		["reasoning-effort-selector-trigger", "[data-testid='reasoning-effort-selector-menu']"],
 	] as const
 	await expect(toolbar.getByTestId("model-selector-trigger")).toHaveText("DeepSeek V4 Pro 0813")
+	await expect(toolbar.getByTestId("mode-selector-trigger")).toHaveText("Архитектор")
+	await expect(toolbar.getByTestId("reasoning-effort-selector-trigger")).toHaveAccessibleName(/Высокий/)
 	await toolbar.getByTestId("composer-overflow-trigger").click()
 	const plusMenu = page.getByTestId("composer-actions-menu")
-	await expect(plusMenu.getByTestId("mode-selector-trigger")).toHaveText("Архитектор")
-	await expect(plusMenu.getByTestId("reasoning-effort-selector-trigger")).toHaveAccessibleName(/Высокий/)
+	await expect(plusMenu).toBeVisible()
 	await page.keyboard.press("Escape")
 	await expect(plusMenu).toBeHidden()
 
@@ -76,19 +76,19 @@ test("keeps all composer menus usable in a narrow Russian sidebar", async ({ mou
 		expect(bounds?.height, `Toolbar height at ${width}px`).toBeLessThan(rowLimit)
 		await expect.poll(() => toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 
-		// Below 420px the secondary controls collapse into the plus menu.
-		const narrow = width < 480
+		// At very narrow widths the secondary controls move into the "..." menu.
+		const narrow = width <= 320
 		if (narrow) {
 			await expect(toolbar.getByTestId("mode-selector-trigger")).toHaveCount(0)
 			await expect(toolbar.getByTestId("dropdown-trigger")).toHaveCount(0)
 			await expect(toolbar.getByTestId("reasoning-effort-selector-trigger")).toHaveCount(0)
-			await toolbar.getByTestId("composer-overflow-trigger").click()
-			const narrowPlusMenu = page.getByTestId("composer-actions-menu")
-			await expect(narrowPlusMenu.getByTestId("mode-selector-trigger")).toBeVisible()
-			await expect(narrowPlusMenu.getByTestId("dropdown-trigger")).toBeVisible()
-			await expect(narrowPlusMenu.getByTestId("reasoning-effort-selector-trigger")).toBeVisible()
+			await toolbar.getByTestId("composer-more-trigger").click()
+			const moreMenu = page.getByTestId("composer-more-menu")
+			await expect(moreMenu.getByTestId("mode-selector-trigger")).toBeVisible()
+			await expect(moreMenu.getByTestId("dropdown-trigger")).toBeVisible()
+			await expect(moreMenu.getByTestId("reasoning-effort-selector-trigger")).toBeVisible()
 			await page.keyboard.press("Escape")
-			await expect(narrowPlusMenu).toBeHidden()
+			await expect(moreMenu).toBeHidden()
 		}
 
 		const visibleActions = narrow

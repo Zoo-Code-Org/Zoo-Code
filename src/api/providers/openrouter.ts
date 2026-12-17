@@ -182,7 +182,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 	async fetchModels(_options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
 		const fetchOpts: [] | [{ signal: AbortSignal }] = signal ? [{ signal }] : []
-		return getOpenRouterModels(undefined, ...fetchOpts)
+		return getOpenRouterModels(this.options, ...fetchOpts)
 	}
 
 	/**

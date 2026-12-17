@@ -156,7 +156,8 @@ function computeComposerToolbarLayout({
 	}
 
 	const modelAvailableWidth = composerWidth - chromeWidth - (hasOverflow ? ICON_SLOT : 0)
-	const compactModel = modelAvailableWidth < 68
+	const modelLabelWidth = Math.max(90, Math.ceil(modelLabel.length * 7.6) + 56)
+	const compactModel = modelAvailableWidth < modelLabelWidth
 
 	let showMode = false
 	if (hasMode && remaining >= ICON_SLOT) {

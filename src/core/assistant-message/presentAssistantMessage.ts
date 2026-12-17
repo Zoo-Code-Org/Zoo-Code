@@ -168,6 +168,22 @@ function getWriteTargetKey(cline: Task, block: AssistantMessageContent | undefin
 	return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved
 }
 
+function createReadOnlyToolTask(cline: Task, runSerializedApproval: <T>(fn: () => Promise<T>) => Promise<T>): Task {
+	return new Proxy(cline, {
+		get(target, prop) {
+			if (prop === "ask" || prop === "say") {
+				const method = target[prop] as (...args: unknown[]) => Promise<unknown>
+				return (...args: unknown[]) => runSerializedApproval(() => method.apply(target, args))
+			}
+			const value = Reflect.get(target, prop, target)
+			return typeof value === "function" ? value.bind(target) : value
+		},
+		set(target, prop, value) {
+			return Reflect.set(target, prop, value, target)
+		},
+	})
+}
+
 function createWriteSlotTask(cline: Task, forceDirectSave: boolean): Task {
 	const slotDiffViewProvider = new DiffViewProvider(cline.cwd || ".", cline)
 	const wrappedProviderRef =
@@ -575,7 +591,10 @@ async function tryPresentParallelBatch(
 			const slotTask = createWriteSlotTask(cline, forceDirectSave)
 			workerPromises.push(executeWriteToolBlock(slotTask, slotBlock, slotCallbacks).then(() => {}))
 		} else {
-			workerPromises.push(executeReadOnlyToolBlock(cline, slotBlock, slotCallbacks).then(() => {}))
+			// ReadFileTool calls task.ask directly; serializing it here keeps parallel
+			// reads from superseding each other's approval prompts.
+			const slotTask = createReadOnlyToolTask(cline, runSerializedApproval)
+			workerPromises.push(executeReadOnlyToolBlock(slotTask, slotBlock, slotCallbacks).then(() => {}))
 		}
 	}
 

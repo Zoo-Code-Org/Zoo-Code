@@ -359,11 +359,11 @@ export const AutoApproveDropdown = ({
 						<div className="flex items-center justify-between gap-2 border-t border-vscode-dropdown-border/60 px-3 py-1.5 text-[11px] text-vscode-descriptionForeground">
 							<span
 								className={cn(
-									"flex min-w-0 items-center gap-1 truncate",
+									"flex min-w-0 items-center gap-1",
 									(hasAnyOutsideEnabled || !cwd) && "text-vscode-editorWarning-foreground",
 								)}>
 								{(hasAnyOutsideEnabled || !cwd) && <AlertTriangle className="size-3 shrink-0" />}
-								<span className="min-w-0 truncate">
+								<span className="min-w-0 break-words">
 									{hasAnyOutsideEnabled
 										? t("chat:autoApprove.outsideScopeRisky")
 										: !cwd

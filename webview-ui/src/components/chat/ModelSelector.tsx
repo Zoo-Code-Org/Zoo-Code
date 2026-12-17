@@ -458,7 +458,7 @@ export const ModelSelector = ({
 					<ModelIcon modelId={modelId} displayName={modelInfo?.displayName} provider={provider} />
 					<div className="flex-1 min-w-0 flex flex-col gap-0.5">
 						<div className="flex items-center justify-between gap-2 min-w-0">
-							<span data-testid="model-selector-name" className="min-w-0 truncate">
+							<span data-testid="model-selector-name" className="min-w-0 break-words">
 								{modelInfo?.displayName ?? modelId}
 							</span>
 							{modelInfo && (
@@ -477,7 +477,7 @@ export const ModelSelector = ({
 							)}
 						</div>
 						{parts.length > 0 && (
-							<div className="min-w-0 truncate text-[11px] leading-tight text-vscode-descriptionForeground opacity-75">
+							<div className="min-w-0 break-words text-[11px] leading-tight text-vscode-descriptionForeground opacity-75">
 								{parts.join(" · ")}
 							</div>
 						)}
