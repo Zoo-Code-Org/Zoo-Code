@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Concept geopend. Controleer de patronen en gebruik Opslaan als om {{path}} op te slaan.",
+	"includeDraftFailed": "Kan het concept voor worktree-opname niet openen: {{error}}"
 }

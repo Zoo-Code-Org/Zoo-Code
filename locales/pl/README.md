@@ -107,7 +107,7 @@ Do aktywnego programowania użyj wbudowanego debugowania VSCode:
 
 Naciśnij `F5` (lub przejdź do **Uruchom** → **Rozpocznij debugowanie**) w VSCode. Otworzy to nowe okno VSCode z uruchomionym rozszerzeniem Zoo Code.
 
-- Zmiany w widoku internetowym pojawią się natychmiast.
+- Po zakończeniu kompilacji widoku internetowego uruchom **Developer: Reload Webviews**, aby zobaczyć zmiany.
 - Zmiany w rdzeniu rozszerzenia również zostaną automatycznie przeładowane na gorąco.
 
 ### Zautomatyzowana instalacja VSIX

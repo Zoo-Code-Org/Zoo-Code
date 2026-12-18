@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 
 type StoryProps = Record<string, unknown>
 type Story = (props: StoryProps) => React.ReactNode | Promise<React.ReactNode>
@@ -12,6 +12,78 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"requesty-invalid-settings": async ({ invalid = true }) => {
+		const [{ AppProviders }, { Requesty }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Requesty"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.requesty,
+			requestyBaseUrl: invalid === true ? "https://" : undefined,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div className="w-[480px] max-w-full p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<Requesty
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						refetchRouterModels={() => undefined}
+						organizationAllowList={{ allowAll: true, providers: {} }}
+						uriScheme="vscode"
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+
+	"worktree-include-draft": async () => {
+		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/worktrees/WorktreesView"),
+		])
+		function Scene() {
+			useEffect(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeList",
+							worktrees: [],
+							isGitRepo: true,
+							isMultiRoot: false,
+							isSubfolder: false,
+							gitRootPath: "/workspace",
+						},
+					}),
+				)
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeIncludeStatus",
+							worktreeIncludeStatus: {
+								exists: false,
+								hasGitignore: true,
+								gitignoreContent: "node_modules\n.env",
+							},
+						},
+					}),
+				)
+			}, [])
+			return (
+				<div
+					data-testid="worktree-draft-story"
+					className="w-[380px] h-[520px] bg-vscode-editor-background text-vscode-foreground">
+					<WorktreesView />
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Scene />
+			</AppProviders>
+		)
+	},
+
 	"bedrock-routing": async ({ global = false, customArn = false }) => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),

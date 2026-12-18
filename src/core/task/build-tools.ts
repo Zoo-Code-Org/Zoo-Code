@@ -1,15 +1,11 @@
-import path from "path"
-
 import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
 import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
-import { customToolRegistry, formatNative } from "@roo-code/core"
 
 import type { ClineProvider } from "../webview/ClineProvider"
 import type { Task } from "./Task"
 import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
-import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
 import { getModeBySlug, defaultModeSlug } from "../../shared/modes"
 
 import { getNativeTools, getMcpServerTools } from "../prompts/tools/native-tools"
@@ -180,27 +176,14 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	const partial = gated && filteredMcpTools.length < totalScoped
 	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null, gated)
 
-	// Add custom tools if they are available and the experiment is enabled.
-	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []
-
-	if (experiments?.customTools) {
-		const toolDirs = getRooDirectoriesForCwd(cwd).map((dir) => path.join(dir, "tools"))
-		await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
-		const customTools = customToolRegistry.getAllSerialized()
-
-		if (customTools.length > 0) {
-			nativeCustomTools = customTools.map(formatNative)
-		}
-	}
-
 	// Combine filtered tools (for backward compatibility and for allowedFunctionNames)
-	const filteredTools = [...filteredNativeTools, ...filteredMcpTools, ...nativeCustomTools]
+	const filteredTools = [...filteredNativeTools, ...filteredMcpTools]
 
 	// If includeAllToolsWithRestrictions is true, return ALL tools but provide
 	// allowed names based on mode filtering
 	if (includeAllToolsWithRestrictions) {
-		// Combine ALL tools (unfiltered native + all MCP + custom)
-		const allTools = [...nativeTools, ...advertisedMcpTools, ...nativeCustomTools]
+		// Combine ALL tools (unfiltered native + all MCP)
+		const allTools = [...nativeTools, ...advertisedMcpTools]
 
 		// Extract names of tools that are allowed based on mode filtering.
 		// Resolve any alias names to canonical names to ensure consistency with allTools
