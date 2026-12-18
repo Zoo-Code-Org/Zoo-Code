@@ -1,6 +1,11 @@
 ---------------------- MODULE NamedProfileRecovery ----------------------
 EXTENDS TLC
 (***************************************************************************
+Review #3093 loaded-state collision: an implicit create cannot replace a hidden raw name.
+Review ratchet: generated cloud conflict names are covered by the hidden-target rule.
+One real generated-name collision rejects without a storage write.
+Expected: the hidden-save fault violates NoSilentRepair. Visible targets and explicit imports are authorization oracles.
+Cost: one fault and four real regressions; known finding. Base stays 16 states; hidden-save fault fails in 5.
 Review ratchet #3093 comment-7815221913: added migration persistence, covered explicit cloud update/delete.
 Known finding; expected a raw overlay to lose a migration while retaining its completion flag.
 Cost: one action, one boolean and real migration/cloud regression tests.
@@ -20,7 +25,7 @@ Raw == [target |-> "hidden", other |-> "hidden"]
 Init == /\ explicit \in BOOLEAN /\ requested \in {"valid", "removed"}
         /\ stored = Raw /\ phase = "ready" /\ migrated = FALSE
 Write == /\ phase = "ready" /\ phase' = "stored"
-         /\ stored' = [target |-> IF explicit /\ Fault # "restoreTarget" THEN requested ELSE Raw.target,
+         /\ stored' = [target |-> IF (explicit /\ Fault # "restoreTarget") \/ Fault = "hiddenSave" THEN requested ELSE Raw.target,
                         other |-> IF Fault = "dropOther" THEN "missing" ELSE Raw.other]
          /\ UNCHANGED <<explicit, requested, migrated>>
 Reject == /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<explicit, requested, stored, migrated>>

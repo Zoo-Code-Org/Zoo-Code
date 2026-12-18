@@ -331,6 +331,42 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "listApiConfig" }))
 	})
 
+	test("rejects a loaded-state rename into a hidden saved name", async () => {
+		const manager = new ProviderSettingsManager(mockContext)
+		Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+		const source = { id: "source-id", apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "source-key" }
+		await manager.saveConfig("source", source)
+		await mockContext.secrets.store(
+			"roo_cline_config_api_config",
+			JSON.stringify({
+				currentApiConfigName: "source",
+				apiConfigs: {
+					source,
+					work: {
+						id: "hidden-id",
+						apiProvider: providerIdentifiers.openai,
+						openAiBaseUrl: 42,
+						openAiApiKey: "recovery-key",
+					},
+				},
+			}),
+		)
+		await manager.initialize()
+		await provider.contextProxy.setProviderSettings(source, "source")
+		expect(provider.contextProxy.isProviderSettingsAvailable).toBe(true)
+		const before = await mockContext.secrets.get("roo_cline_config_api_config")
+		vi.mocked(mockContext.secrets.store).mockClear()
+		const { webviewMessageHandler } = await import("../webviewMessageHandler")
+		await webviewMessageHandler(provider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "source", newName: "work" },
+			apiConfiguration: source,
+		})
+		expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(before)
+		expect(await manager.hasConfig("source")).toBe(true)
+	})
+
 	test.each([false, true].flatMap((placeholder) => ["save", "rename"].map((entry) => ({ placeholder, entry }))))(
 		"keeps non-current legacy data for $entry with placeholder $placeholder",
 		async ({ placeholder, entry }) => {

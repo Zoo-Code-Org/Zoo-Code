@@ -113,3 +113,44 @@ it.each(["unreadable", "json", "envelope"] as const)(
 		expect(context.secrets.store).not.toHaveBeenCalled()
 	},
 )
+
+it.each(["save", "cloud-create", "cloud-rename", "cloud-relocate"] as const)(
+	"rejects a hidden-name collision during %s",
+	async (operation) => {
+		const context = makeExtensionContext()
+		let raw = JSON.stringify({
+			currentApiConfigName: "source",
+			cloudProfileIds: ["cloud-id"],
+			apiConfigs: {
+				source: { id: "source-id", apiProvider: providerIdentifiers.openai, openAiApiKey: "source-key" },
+				cloud: { id: "cloud-id", apiProvider: providerIdentifiers.openai },
+				...(operation === "cloud-relocate"
+					? { work: { id: "local-id", apiProvider: providerIdentifiers.openai, openAiApiKey: "local-key" } }
+					: {}),
+				[operation === "cloud-relocate" ? "work_local" : "work"]: {
+					id: "hidden-id",
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: 42,
+					openAiApiKey: "recovery-key",
+				},
+			},
+		})
+		vi.mocked(context.secrets.get).mockImplementation(async () => raw)
+		vi.mocked(context.secrets.store).mockImplementation(async (_key, value) => {
+			raw = value
+		})
+		const manager = new ProviderSettingsManager(context)
+		await manager.initialize()
+		const before = raw
+		vi.mocked(context.secrets.store).mockClear()
+		const next = {
+			id: operation === "cloud-create" ? "new-cloud-id" : "cloud-id",
+			apiProvider: providerIdentifiers.openai,
+		}
+		const writing =
+			operation === "save" ? manager.saveConfig("work", next) : manager.syncCloudProfiles({ work: next })
+		await expect(writing).rejects.toThrow("saved profile name is not available")
+		expect(context.secrets.store).not.toHaveBeenCalled()
+		expect(raw).toBe(before)
+	},
+)

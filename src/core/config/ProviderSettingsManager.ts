@@ -423,6 +423,7 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const visibleNames = new Set(Object.keys(providerProfiles.apiConfigs))
 				// Preserve the existing ID if this is an update to an existing config.
 				const existingId = providerProfiles.apiConfigs[name]?.id
 				const id = config.id || existingId || this.generateId()
@@ -438,7 +439,7 @@ export class ProviderSettingsManager {
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
-				await this.store(providerProfiles, [name])
+				await this.store(providerProfiles, [name], false, visibleNames)
 				return id
 			})
 		} catch (error) {
@@ -767,7 +768,12 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = [], migrate = false) {
+	private async store(
+		providerProfiles: ProviderProfiles,
+		replacedNames: readonly string[] = [],
+		migrate = false,
+		visibleNames?: ReadonlySet<string>,
+	) {
 		try {
 			// Preserve schema-hidden recovery entries when another profile changes.
 			const raw = await this.context.secrets.get(this.secretsKey)
@@ -775,7 +781,18 @@ export class ProviderSettingsManager {
 			if (raw) {
 				const envelope = z.object({ apiConfigs: z.record(z.string(), z.unknown()) }).parse(JSON.parse(raw))
 				for (const [name, config] of Object.entries(envelope.apiConfigs)) {
-					if (replacedNames.includes(name)) continue
+					if (replacedNames.includes(name)) {
+						if (
+							visibleNames &&
+							!visibleNames.has(name) &&
+							Object.hasOwn(providerProfiles.apiConfigs, name)
+						) {
+							throw new Error(
+								"The saved profile name is not available. Import the recovery profile to replace it.",
+							)
+						}
+						continue
+					}
 					const parsed = providerSettingsWithIdSchema.safeParse(config)
 					if (!parsed.success) {
 						const loaded = providerSettingsWithIdSchema.safeParse(this.sanitizeProviderConfig(config))
@@ -840,6 +857,7 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const visibleNames = new Set(Object.keys(providerProfiles.apiConfigs))
 				const changedProfiles: string[] = []
 				const existingNames = new Set(Object.keys(providerProfiles.apiConfigs))
 
@@ -1003,7 +1021,7 @@ export class ProviderSettingsManager {
 				providerProfiles.cloudProfileIds = Array.from(newCloudIds)
 
 				// Save explicit cloud updates and deletions without restoring their recovery copies.
-				await this.store(providerProfiles, changedProfiles)
+				await this.store(providerProfiles, changedProfiles, false, visibleNames)
 
 				return {
 					hasChanges: changedProfiles.length > 0,
