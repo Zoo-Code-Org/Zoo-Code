@@ -544,6 +544,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "mcp_server_request_started":
 						case "mcp_server_response":
+							// The extension API can approve the request without a local button click.
+							if (clineAskRef.current === "use_mcp_server") {
+								clearApprovalButtons()
+							}
+							break
 						case "completion_result":
 							break
 					}

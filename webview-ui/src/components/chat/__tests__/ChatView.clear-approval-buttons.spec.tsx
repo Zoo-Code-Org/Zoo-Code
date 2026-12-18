@@ -217,6 +217,29 @@ describe("ChatView approval button behavior", () => {
 		] as const
 		const queued = () => vi.mocked(vscode.postMessage).mock.calls.find(([m]) => m.type === "queueMessage")?.[0]
 
+		it("queues a draft after command output ends while the task loop is active", async () => {
+			const ref = React.createRef<ChatViewRef>()
+			renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
+			const messages: ClineMessage[] = [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "api_req_started", ts: 2, text: '{"cost":1}' },
+				{ type: "ask", ask: "command_output", ts: 3, text: "Running" },
+			]
+			await act(async () => hydrateState(messages, true))
+			await screen.findByText("chat:proceedWhileRunning.title")
+			await act(async () =>
+				hydrateState([...messages, { type: "say", say: "command_output", ts: 4, text: "Done" }], true),
+			)
+			await screen.findByLabelText("chat:stop.title")
+			expect(screen.queryByText("chat:proceedWhileRunning.title")).toBeNull()
+
+			const text = "Run the tests"
+			fireEvent.input(screen.getByRole("textbox"), { target: { value: text } })
+			await act(async () => ref.current!.acceptInput())
+			expect(queued()).toEqual({ type: "queueMessage", text, images: [], segments: [{ text, source: "user" }] })
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		})
+
 		it.each(fills)("the enqueue button sends $label text with its source", async ({ fill, value, source }) => {
 			renderChatView()
 			await act(async () => hydrateState(streaming()))
@@ -591,6 +614,20 @@ describe("ChatView approval button behavior", () => {
 		await waitFor(() => expect(active()).toEqual([]))
 		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
 	})
+
+	it.each(["mcp_server_request_started", "mcp_server_response"])(
+		"clears MCP approval controls when an external approval leads to %s",
+		async (say) => {
+			renderChatView()
+			const messages = askMessages("use_mcp_server")
+			await act(async () => hydrateState(messages, true, "a", 2))
+			await screen.findByText("chat:approve.title")
+			await act(async () => hydrateState([...messages, { type: "say", say, ts: 3 }], true, "a", 2))
+			await screen.findByLabelText("chat:stop.title")
+			expect(screen.queryByText("chat:approve.title")).toBeNull()
+			expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+		},
+	)
 
 	it.each(["mcp_server_request_started", "mcp_server_response"])(
 		"keeps a pending command approval usable after %s",
