@@ -124,6 +124,8 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 	protected git?: SimpleGit
 	protected readonly log: (message: string) => void
 	protected shadowGitConfigWorktree?: string
+	// A start fills this list. Sibling repository directories need one pattern each.
+	protected siblingRepoPatterns: string[] = []
 
 	public get baseHash() {
 		return this._baseHash
@@ -249,7 +251,7 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 	// .gitignore.
 	protected async writeExcludeFile() {
 		await fs.mkdir(path.join(this.dotGitDir, "info"), { recursive: true })
-		const patterns = await getExcludePatterns(this.workspaceDir)
+		const patterns = await getExcludePatterns(this.workspaceDir, this.siblingRepoPatterns)
 		await fs.writeFile(path.join(this.dotGitDir, "info", "exclude"), patterns.join("\n"))
 	}
 
@@ -270,37 +272,46 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 
 			const gitPaths = await executeRipgrep({ args, workspacePath: this.workspaceDir })
 
-			// Filter to only include nested git directories (not the root .git).
-			// Since we're searching for HEAD files, we expect type to be "file"
-			const nestedGitPaths = gitPaths.filter(({ type, path: filePath }) => {
-				// Check if it's a file and is a nested .git/HEAD (not at root)
-				if (type !== "file") return false
+			// Keep each non-root repository directory. A root repository has no name part.
+			const repoDirs = gitPaths
+				.filter(({ type, path: filePath }) => {
+					if (type !== "file") return false
+					const normalizedPath = filePath.replace(/\\/g, "/")
+					return normalizedPath.includes(".git/HEAD") && !normalizedPath.startsWith(".git/")
+				})
+				.map(({ path: filePath }) => path.dirname(path.dirname(filePath.replace(/\\/g, "/"))))
+				.filter((repoDir) => repoDir !== "." && repoDir !== "")
+				.sort((a, b) => a.split("/").length - b.split("/").length)
 
-				// Ensure it's a .git/HEAD file and not the root one
-				const normalizedPath = filePath.replace(/\\/g, "/")
-				return (
-					normalizedPath.includes(".git/HEAD") &&
-					!normalizedPath.startsWith(".git/") &&
-					normalizedPath !== ".git/HEAD"
-				)
-			})
+			// A repository is nested when a repository sits above it in the workspace.
+			// The workspace root repository counts as an ancestor for each other repository.
+			// A sibling repository has no repository ancestor. It does not disable checkpoints.
+			const hasRootRepo = await fileExistsAtPath(path.join(this.workspaceDir, ".git", "HEAD"))
 
-			if (nestedGitPaths.length > 0) {
-				// Get the first nested git repository path
-				// Remove .git/HEAD from the path to get the repository directory
-				const headPath = nestedGitPaths[0].path
+			if (!hasRootRepo && repoDirs.length > 0) {
+				// With no root repository, the shallowest repository is a sibling.
+				// A deeper repository under it is nested.
+				this.siblingRepoPatterns = repoDirs
+					.filter(
+						(repoDir) => !repoDirs.some((other) => other !== repoDir && repoDir.startsWith(`${other}/`)),
+					)
+					.map((repoDir) => `${repoDir.replace(/\\/g, "/")}/`)
+			} else if (hasRootRepo) {
+				this.siblingRepoPatterns = []
+			}
 
-				// Use path module to properly extract the repository directory
-				// The HEAD file is at .git/HEAD, so we need to go up two directories
-				const gitDir = path.dirname(headPath) // removes HEAD, gives us .git
-				const repoDir = path.dirname(gitDir) // removes .git, gives us the repo directory
+			const nestedRepoDir =
+				hasRootRepo && repoDirs.length > 0
+					? repoDirs[0]
+					: repoDirs.find((repoDir) =>
+							repoDirs.some((other) => other !== repoDir && repoDir.startsWith(`${other}/`)),
+						)
 
-				const absolutePath = path.join(this.workspaceDir, repoDir)
-
+			if (nestedRepoDir) {
 				this.log(
-					`[${this.constructor.name}#getNestedGitRepository] found ${nestedGitPaths.length} nested git repositories, first at: ${repoDir}`,
+					`[${this.constructor.name}#getNestedGitRepository] found nested git repository at: ${nestedRepoDir}`,
 				)
-				return absolutePath
+				return path.join(this.workspaceDir, nestedRepoDir)
 			}
 
 			return null
