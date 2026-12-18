@@ -17,6 +17,7 @@
 		"test:coverage:unit": "vitest run --config vitest.unit.config.ts --coverage",
 		"test:coverage:integration": "vitest run --config vitest.integration.config.ts --coverage",
 		"clean": "rimraf .turbo",
+		"test:native-guard-cost": "vitest run --config vitest.native-guard-cost.config.ts",
 		"test:copy-spike": "vitest run --config vitest.copy-spike.config.ts"
 	},
 	"dependencies": {

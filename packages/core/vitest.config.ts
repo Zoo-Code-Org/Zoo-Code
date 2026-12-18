@@ -3,7 +3,11 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
 	test: {
 		globals: true,
-		exclude: ["**/node_modules/**", "**/copy-engine-spike.integration.spec.ts"],
+		exclude: [
+			"**/node_modules/**",
+			"**/copy-engine-spike.integration.spec.ts",
+			"**/native-guard-cost.integration.spec.ts",
+		],
 		environment: "node",
 		watch: false,
 		coverage: {

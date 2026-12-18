@@ -6,7 +6,11 @@ export default defineConfig({
 		environment: "node",
 		watch: false,
 		include: ["src/**/*.integration.spec.ts"],
-		exclude: [...configDefaults.exclude, "**/copy-engine-spike.integration.spec.ts"],
+		exclude: [
+			...configDefaults.exclude,
+			"**/copy-engine-spike.integration.spec.ts",
+			"**/native-guard-cost.integration.spec.ts",
+		],
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "lcov"],

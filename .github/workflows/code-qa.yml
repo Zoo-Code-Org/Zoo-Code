@@ -332,8 +332,8 @@ jobs:
                       packages/core/coverage/integration/lcov.info
                   retention-days: 7
 
-    copy-engine-spike:
-        name: copy-engine-spike (${{ matrix.os }})
+    native-copy-guard:
+        name: native-copy-guard (${{ matrix.os }})
         runs-on: ${{ matrix.os }}
         strategy:
             fail-fast: false
@@ -348,12 +348,12 @@ jobs:
               uses: ./.github/actions/setup-node-pnpm
               with:
                   install-args: "--frozen-lockfile"
-            - name: Measure copy engines on this runner
-              run: pnpm --dir packages/core test:copy-spike
-            - name: Upload copy engine spike report
+            - name: Measure the destination guard on this runner
+              run: pnpm --dir packages/core test:native-guard-cost
+            - name: Upload the destination guard report
               if: always()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: worktree-copy-spike-${{ matrix.os }}
-                  path: packages/core/test-results/worktree-copy-spike/
+                  name: native-guard-cost-${{ matrix.os }}
+                  path: packages/core/test-results/native-guard-cost/
                   if-no-files-found: warn
