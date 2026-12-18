@@ -136,13 +136,12 @@ export class TaskHistoryStore {
 
 			// 3. Repair delegation inconsistencies left by a previous crash
 			await this.reconcileDelegationState(persistedActiveIds)
-
-			// 4. Start fs.watch for cross-instance reactivity
-			this.startWatcher()
-
-			// 5. Start periodic reconciliation as a defensive fallback
-			this.startPeriodicReconciliation()
 		} finally {
+			// Start observing storage even if the initial scan failed. Repair runs only after
+			// a successful initial scan, so a read failure cannot look like missing children.
+			this.startWatcher()
+			this.startPeriodicReconciliation()
+
 			// Mark initialization as complete so callers awaiting `initialized` can proceed
 			this.resolveInitialized()
 		}
@@ -345,8 +344,9 @@ export class TaskHistoryStore {
 			let dirEntries: string[]
 			try {
 				dirEntries = await fs.readdir(tasksDir)
-			} catch {
-				return // tasks dir doesn't exist yet
+			} catch (error) {
+				if (getErrorCode(error) === "ENOENT") return
+				throw error
 			}
 
 			// Filter out hidden and reserved names
@@ -397,8 +397,11 @@ export class TaskHistoryStore {
 						if (Date.now() - lockStat.mtimeMs < LOCK_STALE_MS) {
 							liveIds.add(taskId)
 						}
-					} catch {
-						// No lock file — file is genuinely absent
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") {
+							liveIds.add(taskId)
+							console.warn("[TaskHistoryStore] Failed to read task history lock:", error)
+						}
 					}
 				}
 			}
