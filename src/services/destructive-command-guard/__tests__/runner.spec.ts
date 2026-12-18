@@ -79,6 +79,43 @@ describe("runDcg", () => {
 		}
 	})
 
+	// Invariant NoDetectionTimeout (docs/architecture/tla/DcgRunner.tla): the argv must
+	// carry the explicit --agent zoo override so DCG never spends its budget on
+	// machine-bound agent auto-detection and dies as a timeout tool error.
+	it("spawns DCG with the explicit agent override ahead of the command", async () => {
+		const child = createChild()
+		useChild(child)
+
+		const result = runDcg("/dcg", "echo test", "/workspace")
+		emitResult(child, { schema_version: 1, decision: "allow" }, 0)
+
+		await expect(result).resolves.toEqual({ decision: "allow" })
+		expect(mockSpawn).toHaveBeenCalledWith(
+			"/dcg",
+			["test", "--format", "json", "--no-color", "--agent", "zoo", "echo test"],
+			expect.objectContaining({ cwd: "/workspace" }),
+		)
+	})
+
+	it.each([
+		["echo test", "plain command"],
+		["rm -rf /", "destructive command"],
+		["git push --force origin main", "command with flags"],
+		["docker run --rm -it alpine sh -c 'echo hi'", "quoted nested command"],
+	])("keeps the override ahead of every command shape %#", async (command) => {
+		const child = createChild()
+		useChild(child)
+
+		const result = runDcg("/dcg", command, "/workspace")
+		emitResult(child, { schema_version: 1, decision: "allow" }, 0)
+
+		await expect(result).resolves.toEqual({ decision: "allow" })
+		const args = mockSpawn.mock.calls[0][1]
+		expect(args.slice(0, 6)).toEqual(["test", "--format", "json", "--no-color", "--agent", "zoo"])
+		expect(args).toHaveLength(7)
+		expect(args[6]).toBe(command)
+	})
+
 	it("passes only the environment variables DCG requires", async () => {
 		const child = createChild()
 		useChild(child)
