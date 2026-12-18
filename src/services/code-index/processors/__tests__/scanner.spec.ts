@@ -1,7 +1,13 @@
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
+import { createHash } from "crypto"
 import { DirectoryScanner } from "../scanner"
+import { ProviderPacerRegistry } from "../../provider-pacer"
 import { stat } from "fs/promises"
+
+vi.mock("../../../../i18n", () => ({
+	t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key),
+}))
 
 // Mock TelemetryService
 vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
@@ -68,6 +74,8 @@ vi.mock("../../../glob/list-files", () => ({
 }))
 
 describe("DirectoryScanner", () => {
+	afterEach(() => vi.useRealTimers())
+
 	let scanner: DirectoryScanner
 	let mockEmbedder: any
 	let mockVectorStore: any
@@ -80,6 +88,7 @@ describe("DirectoryScanner", () => {
 		mockEmbedder = {
 			createEmbeddings: vi.fn().mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] }),
 			embedderInfo: { name: "mock-embedder", dimensions: 384 },
+			rateLimitScope: "openai:1",
 		}
 		mockVectorStore = {
 			upsertPoints: vi.fn().mockResolvedValue(undefined),
@@ -218,6 +227,179 @@ describe("DirectoryScanner", () => {
 			await scanner.scanDirectory("/test")
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalled()
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalled()
+		})
+
+		it.each([1, 100])("passes the scan signal to the pacer and retries a 429 (threshold %s)", async (threshold) => {
+			const controller = new AbortController()
+			const pacers = new ProviderPacerRegistry()
+			const run = vi.spyOn(pacers.get("openai:1"), "run")
+			const pacedScanner = new DirectoryScanner(
+				mockEmbedder,
+				mockVectorStore,
+				mockCodeParser,
+				mockCacheManager,
+				mockIgnoreInstance,
+				threshold,
+				pacers,
+			)
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+			mockCodeParser.parseFile.mockResolvedValue([
+				{ file_path: "test/file1.js", content: "c", start_line: 1, end_line: 2, segmentHash: "s" },
+			])
+			mockEmbedder.createEmbeddings
+				.mockRejectedValueOnce(Object.assign(new Error("limited"), { status: 429, retryAfterMs: 5000 }))
+				.mockResolvedValueOnce({ embeddings: [[0.5]] })
+
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+			await vi.advanceTimersByTimeAsync(4999)
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			await vi.advanceTimersByTimeAsync(1)
+			const result = await pending
+
+			expect(run).toHaveBeenCalledWith(undefined, controller.signal, expect.any(Function))
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(2)
+			expect(result.totalBlockCount).toBe(1)
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledExactlyOnceWith([
+				{
+					id: expect.any(String),
+					vector: [0.5],
+					payload: expect.objectContaining({ codeChunk: "c", startLine: 1, endLine: 2, segmentHash: "s" }),
+				},
+			])
+		})
+
+		const createRetryScanner = async (threshold: number) => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+			mockCodeParser.parseFile.mockResolvedValue([
+				{ file_path: "test/file1.js", content: "c", start_line: 1, end_line: 2, segmentHash: "s" },
+			])
+			mockCacheManager.getHash.mockReturnValue("old-hash")
+			return new DirectoryScanner(
+				mockEmbedder,
+				mockVectorStore,
+				mockCodeParser,
+				mockCacheManager,
+				mockIgnoreInstance,
+				threshold,
+				new ProviderPacerRegistry(),
+			)
+		}
+
+		// Matches the scanner's hash of the mocked vscode.workspace.fs.readFile content.
+		const newFileHash = createHash("sha256").update("test content").digest("hex")
+
+		const expectBatchError = (onError: ReturnType<typeof vi.fn>, cause: string) => {
+			expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(Error))
+			expect(onError.mock.calls[0][0].message).toBe(
+				`embeddings:scanner.failedToProcessBatchWithError ${JSON.stringify({ maxRetries: 3, errorMessage: cause })}`,
+			)
+		}
+
+		it("reports an error and keeps the cached hash when batch retries run out", async () => {
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockRejectedValue(new Error("down"))
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			expectBatchError(onError, "down")
+		})
+
+		it("keeps the cached hash when the point deletion fails", async () => {
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValue(new Error("store down"))
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			expectBatchError(onError, "Failed to delete points for 1 files. Workspace: . store down")
+		})
+
+		it("stores the new hash when a batch retry succeeds", async () => {
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings
+				.mockRejectedValueOnce(new Error("down"))
+				.mockResolvedValueOnce({ embeddings: [[0.5]] })
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", expect.any(String))
+			expect(mockCacheManager.updateHash.mock.calls[0][1]).not.toBe("old-hash")
+			expect(onError).not.toHaveBeenCalled()
+		})
+
+		// Only threshold 100 can reach a deletion, so only it exercises the deletion order.
+		it.each([1, 100])(
+			"stops during the paced wait without an error and keeps the old points and hash (threshold %s)",
+			async (threshold) => {
+				const controller = new AbortController()
+				const onError = vi.fn()
+				const pacedScanner = await createRetryScanner(threshold)
+				mockEmbedder.createEmbeddings.mockRejectedValue(
+					Object.assign(new Error("limited"), { status: 429, retryAfterMs: 60_000 }),
+				)
+				vi.useFakeTimers()
+				const pending = pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
+				await vi.advanceTimersByTimeAsync(10)
+				controller.abort()
+				await vi.advanceTimersByTimeAsync(10_000)
+				await pending
+				expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
+				expect(onError).not.toHaveBeenCalled()
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+				expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+				expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			},
+		)
+
+		it("upserts the points and stores the new hash when stopped after the deletion", async () => {
+			const controller = new AbortController()
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
+			mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async () => controller.abort())
+			await pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledWith(["test/file1.js"])
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", newFileHash)
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+			expect(onError).not.toHaveBeenCalled()
+		})
+
+		it("retries the upsert with the same embeddings when stopped after a failed upsert", async () => {
+			const controller = new AbortController()
+			const onError = vi.fn()
+			const pacedScanner = await createRetryScanner(100)
+			mockEmbedder.createEmbeddings.mockResolvedValue({ embeddings: [[0.5]] })
+			mockVectorStore.upsertPoints.mockImplementationOnce(async () => {
+				controller.abort()
+				throw new Error("upsert down")
+			})
+			vi.useFakeTimers()
+			const pending = pacedScanner.scanDirectory("/test", onError, undefined, undefined, controller.signal)
+			await vi.advanceTimersByTimeAsync(600_000)
+			await pending
+			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2)
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith("test/file1.js", newFileHash)
+			expect(onError).not.toHaveBeenCalled()
 		})
 
 		it("should clean up a threshold-triggered batch", async () => {
