@@ -8,7 +8,7 @@ import { ApiStream } from "../transform/stream"
 import { convertToR1Format } from "../transform/r1-format"
 import { getModelParams } from "../transform/model-params"
 import { calculateApiCostOpenAI } from "../../shared/cost"
-import { handleProviderError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleProviderError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
 import { OpenAiHandler } from "./openai"
@@ -110,7 +110,7 @@ export class MimoHandler extends OpenAiHandler {
 		let lastUsage: OpenAI.CompletionUsage | undefined
 		const activeToolCallIds = new Set<string>()
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, "MiMo")) {
 			const delta = chunk.choices?.[0]?.delta ?? {}
 			const finishReason = chunk.choices?.[0]?.finish_reason
 			const sanitizedDelta = delta.tool_calls

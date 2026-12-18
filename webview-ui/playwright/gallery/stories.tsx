@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 
 type StoryProps = Record<string, unknown>
 type Story = (props: StoryProps) => React.ReactNode | Promise<React.ReactNode>
@@ -12,6 +12,114 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"requesty-invalid-settings": async ({ invalid = true }) => {
+		const [{ AppProviders }, { Requesty }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Requesty"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.requesty,
+			requestyBaseUrl: invalid === true ? "https://" : undefined,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div className="w-[480px] max-w-full p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<Requesty
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						refetchRouterModels={() => undefined}
+						organizationAllowList={{ allowAll: true, providers: {} }}
+						uriScheme="vscode"
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+
+	"worktree-include-draft": async () => {
+		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/worktrees/WorktreesView"),
+		])
+		function Scene() {
+			useEffect(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeList",
+							worktrees: [],
+							isGitRepo: true,
+							isMultiRoot: false,
+							isSubfolder: false,
+							gitRootPath: "/workspace",
+						},
+					}),
+				)
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeIncludeStatus",
+							worktreeIncludeStatus: {
+								exists: false,
+								hasGitignore: true,
+								gitignoreContent: "node_modules\n.env",
+							},
+						},
+					}),
+				)
+			}, [])
+			return (
+				<div
+					data-testid="worktree-draft-story"
+					className="w-[380px] h-[520px] bg-vscode-editor-background text-vscode-foreground">
+					<WorktreesView />
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Scene />
+			</AppProviders>
+		)
+	},
+
+	"bedrock-routing": async ({ global = false, customArn = false }) => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		function Routing() {
+			const [config, setConfig] = useState<import("@roo-code/types").ProviderSettings>({
+				apiProvider: providerIdentifiers.bedrock,
+				apiModelId: customArn === true ? "custom-arn" : "anthropic.claude-sonnet-4-5-20250929-v1:0",
+				awsRegion: "eu-west-3",
+				awsUseProfile: true,
+				awsProfile: "default",
+				awsUseCrossRegionInference: true,
+				awsUseGlobalInference: global === true,
+			})
+			return (
+				<div className="w-[480px] p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={config}
+						setApiConfigurationField={(field, value) =>
+							setConfig((previous) => ({ ...previous, [field]: value }))
+						}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Routing />
+			</AppProviders>
+		)
+	},
 	"litellm-reasoning-settings": async () => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
@@ -156,6 +264,7 @@ export const stories: Record<string, Story> = {
 						setApiConfigurationField={(field, value) =>
 							setConfig((previous) => ({ ...previous, [field]: value }))
 						}
+						organizationAllowList={undefined}
 					/>
 				</div>
 			)
@@ -291,6 +400,27 @@ export const stories: Record<string, Story> = {
 				}}>
 				<div className="h-[640px] w-[480px] max-w-full bg-vscode-editor-background">
 					<HistoryView onDone={() => undefined} />
+				</div>
+			</AppProviders>
+		)
+	},
+	"dynamic-tools-status": async () => {
+		const [{ AppProviders }, { DynamicToolsStatus }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/DynamicToolsStatus"),
+		])
+		const mcpToolStatus: import("@roo-code/types").McpToolStatus = {
+			attachedToolNames: [
+				"mcp--github--create_pull_request",
+				"mcp--github--list_issues",
+				"mcp--analytics_warehouse--query_monthly_active_users_by_region_and_plan",
+			],
+			totalScoped: 305,
+		}
+		return (
+			<AppProviders initialState={{ mcpToolStatus }}>
+				<div className="w-[360px] py-1 bg-vscode-editor-background">
+					<DynamicToolsStatus />
 				</div>
 			</AppProviders>
 		)
@@ -572,6 +702,30 @@ export const stories: Record<string, Story> = {
 		const { ExperimentalSettingsStory } =
 			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
 		return <ExperimentalSettingsStory />
+	},
+	"mcp-dynamic-load-settings": async () => {
+		const [{ AppProviders }, { McpDynamicLoadSettings }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/mcp/McpDynamicLoadSettings"),
+		])
+		function Settings() {
+			const [values, setValues] = useState({})
+			return (
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="mcp-dynamic-load-settings-story">
+					<McpDynamicLoadSettings
+						values={values}
+						setValue={(key, value) => setValues((previous) => ({ ...previous, [key]: value }))}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Settings />
+			</AppProviders>
+		)
 	},
 	"ui-settings-long-locale": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")

@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Brouillon ouvert. Vérifiez les motifs, puis utilisez Enregistrer sous pour enregistrer {{path}}.",
+	"includeDraftFailed": "Impossible d’ouvrir le brouillon d’inclusion du worktree : {{error}}"
 }

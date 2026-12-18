@@ -46,13 +46,11 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 - **Workflow terminal dan pengeditan yang lebih andal** — perbaikan untuk terminal yang selesai terlalu dini, race condition status task, pengelolaan konteks, pengeditan diff, dan penggunaan tool khusus provider.
 - **Kontrol lebih besar atas workspace kamu** — pengelolaan rules, pembatasan MCP per mode, kontrol path multi-root, opsi reasoning model, dan tindakan untuk meninjau perubahan saat selesai.
 
-## Yang baru di Zoo Code v3.98.2
+## Yang baru di Zoo Code v3.102.0
 
-- 💫Coba Zoo Pass dengan GLM-5.3-Flash tanpa batas gratis hingga 1 Desember dengan saldo berapa pun di akun Zoo Gateway kamu.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Model: Gunakan Gemini 3.8 Flash dan model baru Gemini 4 Carbon, Hydrogen, dan Neon. Atur tingkat berpikir xhigh di Gemini.
-- 🌐 API Responses: Aktifkan dukungan API Responses untuk penyedia yang kompatibel dengan OpenAI. Penalaran dengan penggunaan tool berfungsi di endpoint yang memerlukannya.
-- 🔧 Perbaikan: Permintaan Gemini di Vertex tidak lagi berakhir pada giliran model. Signature berpikir Gemini tetap utuh melalui LiteLLM. Tugas Ollama memadat pada batas konteks yang dikonfigurasi.
+- 🤖 Model baru: Gunakan GPT-6.3 Astra pada penyedia OpenAI dan OpenAI - ChatGPT Plus/Pro (Codex). Menambahkan MiniMax M4 dengan jendela konteks 1M. Menambahkan Claude Fable 5.2 pada penyedia Anthropic.
+- 💻 Inline Terminal: Pilih shell yang digunakan Inline Terminal di Pengaturan → Features → Terminal. Nilai kosong kembali ke shell bawaan VS Code.
+- 🧰 Tool MCP: Zoo Code memeringkat tool MCP sesuai tugas saat ini dan hanya mengirim kecocokan terbaik saat sebuah server mengekspos banyak tool. Pilihan peringkat tetap tersimpan antar giliran.
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 
@@ -110,7 +108,7 @@ Untuk pengembangan aktif, gunakan debugging bawaan VSCode:
 
 Tekan `F5` (atau buka **Run** → **Start Debugging**) di VSCode. Ini akan membuka jendela VSCode baru dengan ekstensi Zoo Code berjalan.
 
-- Perubahan pada webview akan segera muncul.
+- Setelah build webview selesai, jalankan **Developer: Reload Webviews** untuk melihat perubahan.
 - Perubahan pada ekstensi inti juga akan di-hot reload secara otomatis.
 
 ### Instalasi VSIX Otomatis

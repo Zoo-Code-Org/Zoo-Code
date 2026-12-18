@@ -2,6 +2,8 @@
 
 import { SimpleInstaller } from "../SimpleInstaller"
 import * as fs from "fs/promises"
+import { existsSync } from "fs"
+import { safeWriteJson } from "../../../utils/safeWriteJson"
 import * as yaml from "yaml"
 import * as vscode from "vscode"
 import * as os from "os"
@@ -10,11 +12,36 @@ import type { CustomModesManager } from "../../../core/config/CustomModesManager
 import * as path from "path"
 import { fileExistsAtPath } from "../../../utils/fs"
 
+vi.mock("fs", () => ({ existsSync: vi.fn() }))
+
 vi.mock("fs/promises", () => ({
+	access: vi.fn(),
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
 	mkdir: vi.fn(),
 	rm: vi.fn(),
+}))
+// Keep filesystem assertions while applying the lock-held merge to the latest read.
+vi.mock("../../../utils/safeWriteJson", () => ({
+	SKIP_JSON_WRITE: Symbol.for("skip-json-write-test"),
+	safeWriteJson: vi.fn(
+		async (
+			filePath: string,
+			data: unknown,
+			options?: import("../../../utils/safeWriteJson").SafeWriteJsonOptions,
+		) => {
+			let existing: unknown = null
+			try {
+				existing = JSON.parse(await fs.readFile(filePath, "utf-8"))
+			} catch (error: unknown) {
+				const missing = error && typeof error === "object" && "code" in error && error.code === "ENOENT"
+				if (!(error instanceof SyntaxError) && !missing) throw error
+			}
+			const merged = options?.merge ? options.merge(existing, data) : data
+			if (merged !== Symbol.for("skip-json-write-test"))
+				await fs.writeFile(filePath, JSON.stringify(merged), "utf-8")
+		},
+	),
 }))
 vi.mock("os")
 vi.mock("vscode", () => ({
@@ -47,6 +74,8 @@ describe("SimpleInstaller", () => {
 		} as any
 		installer = new SimpleInstaller(mockContext, mockCustomModesManager)
 		vi.clearAllMocks()
+		mockFs.readFile.mockReset()
+		vi.mocked(existsSync).mockReturnValue(false)
 
 		// Mock mkdir to always succeed
 		mockFs.mkdir.mockResolvedValue(undefined as any)
@@ -151,6 +180,61 @@ describe("SimpleInstaller", () => {
 			}),
 		}
 
+		// Invariant: McpSettingsWriters.KeepToggle. Each writer uses the locked settings value.
+		it.each(["install", "remove"])("keeps a sibling toggle during %s", async (writer) => {
+			const before = {
+				mcpServers: { sibling: { command: "node", disabled: false }, "test-mcp": { command: "node" } },
+			}
+			const latest = { mcpServers: { ...before.mcpServers, sibling: { command: "node", disabled: true } } }
+			mockFs.readFile.mockResolvedValue(JSON.stringify(before))
+			const write = vi.mocked(safeWriteJson).getMockImplementation()!
+			vi.mocked(safeWriteJson).mockImplementationOnce(async (...args) => {
+				mockFs.readFile.mockResolvedValue(JSON.stringify(latest))
+				await write(...args)
+			})
+			if (writer === "install") await installer.installItem(mockMcpItem, { target: "project" })
+			else await installer.removeItem(mockMcpItem, { target: "project" })
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.calls[0][1]))
+			expect(written).toMatchObject({ mcpServers: { sibling: { disabled: true } } })
+			if (writer === "remove") expect(written).not.toHaveProperty("mcpServers.test-mcp")
+		})
+
+		it.each([null, undefined])("installs with an empty mcpServers value %s", async (mcpServers) => {
+			mockFs.readFile.mockResolvedValue(JSON.stringify({ custom: true, mcpServers }))
+			await installer.installItem(mockMcpItem, { target: "project" })
+			expect(JSON.parse(String(mockFs.writeFile.mock.calls[0][1]))).toMatchObject({
+				custom: true,
+				mcpServers: { "test-mcp": { command: "test-server" } },
+			})
+		})
+
+		it.each(["permission", "malformed", "missing", "absent"])("handles removal with %s settings", async (input) => {
+			if (input === "permission")
+				mockFs.readFile.mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }))
+			else if (input === "missing")
+				mockFs.access.mockRejectedValueOnce(Object.assign(new Error("missing"), { code: "ENOENT" }))
+			else mockFs.readFile.mockResolvedValue(input === "malformed" ? "{" : JSON.stringify({ mcpServers: {} }))
+			const removing = installer.removeItem(mockMcpItem, { target: "project" })
+			if (input === "permission" || input === "malformed") await expect(removing).rejects.toThrow()
+			else await removing
+			expect(mockFs.writeFile).not.toHaveBeenCalled()
+		})
+
+		// Invariant: McpSettingsWriters.RemovedStays. A deleted document cannot restore old siblings.
+		it("does not restore an old snapshot when settings disappear before the lock", async () => {
+			mockFs.readFile.mockResolvedValue(JSON.stringify({ mcpServers: { old: { command: "node" } } }))
+			const write = vi.mocked(safeWriteJson).getMockImplementation()!
+			vi.mocked(safeWriteJson).mockImplementationOnce(async (...args) => {
+				mockFs.readFile.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
+				await write(...args)
+			})
+			await installer.installItem(mockMcpItem, { target: "project" })
+			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.calls[0][1]))
+			expect(written).toMatchObject({ mcpServers: { "test-mcp": { command: "test-server" } } })
+			expect(written).not.toHaveProperty("mcpServers.old")
+			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
+		})
+
 		it("should install MCP when mcp.json file does not exist", async () => {
 			const notFoundError = new Error("File not found") as any
 			notFoundError.code = "ENOENT"
@@ -172,6 +256,7 @@ describe("SimpleInstaller", () => {
 			const invalidJson = '{ "mcpServers": { invalid json'
 
 			mockFs.readFile.mockResolvedValueOnce(invalidJson)
+			vi.mocked(existsSync).mockReturnValue(true)
 
 			await expect(installer.installItem(mockMcpItem, { target: "project" })).rejects.toThrow(
 				"Cannot install MCP server: The .roo/mcp.json file contains invalid JSON",

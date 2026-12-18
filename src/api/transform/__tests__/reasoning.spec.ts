@@ -555,6 +555,43 @@ describe("reasoning.ts", () => {
 
 			expect(result).toEqual({ type: "enabled", budget_tokens: 1000 })
 		})
+
+		// Fable 5.2 enforces the thinking prefix check with a 400 error, so every
+		// selection maps to adaptive thinking with the documented drop_block
+		// stopgap. The reasoning toggle only controls thinking text display.
+		it.each(
+			[true, false, undefined].flatMap((enabled) =>
+				[undefined, 1024, 32768].map((budget) => ({ enabled, budget })),
+			),
+		)("maps Claude Fable 5.2 enabled=$enabled budget=$budget", ({ enabled, budget }) => {
+			const result = getAnthropicProviderReasoning({
+				modelId: "claude-fable-5-2",
+				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
+				reasoningBudget: budget,
+				settings: { enableReasoningEffort: enabled },
+			})
+
+			expect(result).toEqual(
+				enabled
+					? {
+							type: "adaptive",
+							display: "summarized",
+							block_binding: { prefix_mismatch_behavior: "drop_block" },
+						}
+					: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+			)
+		})
+
+		it("does not add the Fable 5.2 block binding to Claude Fable 5.1", () => {
+			expect(
+				getAnthropicProviderReasoning({
+					modelId: "claude-fable-5-1",
+					model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
+					reasoningBudget: undefined,
+					settings: { enableReasoningEffort: true },
+				}),
+			).toEqual({ type: "adaptive", display: "summarized" })
+		})
 	})
 
 	describe("getOpenAiReasoning", () => {

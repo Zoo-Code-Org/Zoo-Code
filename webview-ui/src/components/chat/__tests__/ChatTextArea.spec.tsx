@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from "react"
 import { providerIdentifiers } from "@roo-code/types"
 import { defaultModeSlug } from "@roo/modes"
 
@@ -7,6 +8,19 @@ import { vscode } from "@src/utils/vscode"
 import * as pathMentions from "@src/utils/path-mentions"
 
 import { ChatTextArea } from "../ChatTextArea"
+
+const { captureKeyDown } = vi.hoisted(() => ({ captureKeyDown: vi.fn() }))
+
+vi.mock("react-textarea-autosize", async (importOriginal) => {
+	const { default: Textarea } = await importOriginal<typeof import("react-textarea-autosize")>()
+	const { createElement, forwardRef } = await import("react")
+	return {
+		default: forwardRef<HTMLTextAreaElement, ComponentProps<typeof Textarea>>((props, ref) => {
+			captureKeyDown(props.onKeyDown)
+			return createElement(Textarea, { ...props, ref })
+		}),
+	}
+})
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
@@ -74,6 +88,43 @@ describe("ChatTextArea", () => {
 			taskHistory: [],
 			cwd: "/test/workspace",
 		})
+	})
+
+	it("keeps the textarea key handler stable while using the latest send callback", () => {
+		const first = vi.fn()
+		const latest = vi.fn()
+		const { rerender } = render(<ChatTextArea {...defaultProps} inputValue="first" onSend={first} />)
+		const keyDown = captureKeyDown.mock.lastCall?.[0]
+
+		rerender(<ChatTextArea {...defaultProps} inputValue="updated" onSend={latest} />)
+
+		expect(keyDown).toBeDefined()
+		expect(captureKeyDown.mock.lastCall?.[0]).toBe(keyDown)
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(first).not.toHaveBeenCalled()
+		expect(latest).toHaveBeenCalledTimes(1)
+	})
+
+	it("cancels editing on Escape after composition ends", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+		const textarea = screen.getByRole("textbox")
+		expect(fireEvent.keyDown(textarea, { key: "Escape", isComposing: true })).toBe(true)
+		expect(cancel).not.toHaveBeenCalled()
+		expect(fireEvent.keyDown(textarea, { key: "Escape" })).toBe(false)
+		expect(cancel).toHaveBeenCalledTimes(1)
+	})
+
+	it("leaves Escape alone outside edit mode", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} onCancel={cancel} />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(true)
+		expect(cancel).not.toHaveBeenCalled()
+	})
+
+	it("handles Escape in edit mode without an onCancel callback", () => {
+		render(<ChatTextArea {...defaultProps} isEditMode />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(false)
 	})
 
 	it.each([false, true])("only autofocuses the mounted input when this document has focus=%s", (hasFocus) => {
@@ -1135,6 +1186,42 @@ describe("ChatTextArea", () => {
 				cwd: "/test/workspace",
 				commands: mockCommands,
 			})
+		})
+
+		it("moves through slash menu entries and inserts a command without sending", () => {
+			const send = vi.fn()
+			function Composer() {
+				const [inputValue, setInputValue] = useState("")
+				return (
+					<ChatTextArea
+						{...defaultProps}
+						inputValue={inputValue}
+						setInputValue={setInputValue}
+						onSend={send}
+					/>
+				)
+			}
+			render(<Composer />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestCommands" })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+			fireEvent.keyDown(textarea, { key: "ArrowDown" })
+			fireEvent.keyDown(textarea, { key: "Enter" })
+			expect(textarea).toHaveValue("/deploy ")
+			expect(send).not.toHaveBeenCalled()
+		})
+
+		it("cancels an edit with Escape while the slash menu is open", () => {
+			const cancel = vi.fn()
+			render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+
+			fireEvent.keyDown(textarea, { key: "Escape" })
+
+			expect(cancel).toHaveBeenCalledTimes(1)
 		})
 
 		it("should highlight valid slash commands", () => {

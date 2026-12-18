@@ -301,12 +301,11 @@
 		"title": "Zoo Code {{version}} uitgebracht",
 		"support": "Steun Zoo Code door ons een ster te geven op <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nieuw in Zoo Code v3.98.2",
-			"highlight0": "💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modellen: Gebruik Gemini 3.8 Flash en de nieuwe modellen Gemini 4 Carbon, Hydrogen en Neon. Stel xhigh-denkniveaus in voor Gemini.",
-			"highlight2": "🌐 Responses API: Zet Responses API-ondersteuning aan voor OpenAI Compatible-providers. Redeneren met toolgebruik werkt op endpoints die dit vereisen.",
-			"highlight3": "🔧 Oplossingen: Vertex Gemini-verzoeken eindigen niet langer op een modelbeurt. Gemini-thought-signatures blijven via LiteLLM intact. Ollama-taken condenseren op de ingestelde contextlimiet."
+			"heading": "Nieuw in Zoo Code v3.102.0",
+			"highlight0": "🤖 Nieuwe modellen: Gebruik GPT-6.3 Astra bij de providers OpenAI en OpenAI - ChatGPT Plus/Pro (Codex). MiniMax M4 is nieuw met een contextvenster van 1M. Claude Fable 5.2 is nieuw bij de provider Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Kies de shell die de Inline Terminal gebruikt in Instellingen → Features → Terminal. Een lege waarde valt terug op de standaardshell van VS Code.",
+			"highlight2": "🧰 MCP-tools: Zoo Code rangschikt MCP-tools op basis van de huidige taak en stuurt alleen de beste matches mee wanneer een server veel tools aanbiedt. De rangschikte selecties blijven tussen beurten bestaan."
 		}
 	},
 	"reasoning": {
@@ -475,14 +474,8 @@
 			"confirm": "Verwijderen"
 		}
 	},
-	"tooManyTools": {
-		"title": "Te veel tools ingeschakeld",
-		"toolsPart_one": "{{count}} tool",
-		"toolsPart_other": "{{count}} tools",
-		"serversPart_one": "{{count}} MCP server",
-		"serversPart_other": "{{count}} MCP servers",
-		"messageTemplate": "Je hebt {{tools}} ingeschakeld via {{servers}}. Zoveel tools kunnen het model verwarren en tot fouten leiden. Probeer dit onder {{threshold}} te houden.",
-		"openMcpSettings": "MCP-instellingen openen"
+	"dynamicToolsStatus": {
+		"summary": "MCP-tools toegevoegd in deze beurt: {{attached}} van {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Uitgeschakelde tool genegeerd",

@@ -137,6 +137,44 @@ vitest.mock("../fetchers/modelCache", () => ({
 }))
 
 describe("RequestyHandler", () => {
+	it.each(["https://custom.example:bad/v1", "not-a-url", "ftp://custom.example/v1"])(
+		"keeps an invalid %s handler inert before cache or authenticated client access",
+		async (requestyBaseUrl) => {
+			vi.mocked(OpenAI).mockClear()
+			vi.mocked(getModels).mockClear()
+			const handler = new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })
+			expect(handler.getModel()).toBeDefined()
+			await expect(handler.ensureModelFetched()).rejects.toThrow("Invalid Requesty base URL setting")
+			await expect(handler.fetchModel()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(
+				handler.fetchModels({
+					provider: providerIdentifiers.requesty,
+					baseUrl: requestyBaseUrl,
+					apiKey: "custom-key",
+				}),
+			).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.createMessage("system", []).next()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.completePrompt("prompt")).rejects.toThrow("Invalid Requesty base URL")
+			expect(getModels).not.toHaveBeenCalled()
+			expect(OpenAI).not.toHaveBeenCalled()
+		},
+	)
+
+	it("keeps the constructed URL and key pair when the caller mutates its options", async () => {
+		const options = { requestyBaseUrl: "https://original.example.invalid/v1", requestyApiKey: "original-key" }
+		const handler = new RequestyHandler(options)
+		options.requestyBaseUrl = "https://changed.example.invalid/v1"
+		options.requestyApiKey = "changed-key"
+		await handler.fetchModel()
+		expect(getModels).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseUrl: "https://original.example.invalid/v1", apiKey: "original-key" }),
+			handler,
+		)
+		expect(OpenAI).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseURL: "https://original.example.invalid/v1", apiKey: "original-key" }),
+		)
+	})
+
 	const mockOptions = makeApiHandlerOptions({
 		requestyApiKey: "test-key",
 		requestyModelId: "coding/claude-4-sonnet",
@@ -215,6 +253,23 @@ describe("RequestyHandler", () => {
 					description: "Claude 4 Sonnet",
 				},
 			})
+		})
+	})
+
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = new RequestyHandler(mockOptions).createMessage("instructions", [])
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		await expect(stream.next()).rejects.toMatchObject({
+			message:
+				"Requesty completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+			cause: error,
 		})
 	})
 

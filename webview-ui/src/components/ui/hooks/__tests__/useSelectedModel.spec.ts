@@ -2478,7 +2478,7 @@ describe("useSelectedModel", () => {
 					requesty: {},
 					litellm: {},
 					moonshot: {
-						"kimi-k2-0905-preview": routerModelInfo,
+						[moonshotDefaultModelId]: routerModelInfo,
 					},
 				},
 				isLoading: false,

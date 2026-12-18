@@ -778,6 +778,262 @@ describe("SettingsView - Allowed Commands", () => {
 		)
 	})
 
+	it("sends the lists displayed at open as the save baseline, unmoved by an in-flight list edit", () => {
+		// The save path tells "user deleted this" from "the file gained this" with the
+		// baseline. The payload therefore carries what the dialog displayed before this
+		// save. It carries neither the submitted list nor the committed value.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		// An in-flight addition lands in the edit buffer only.
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					// The global layer the dialog showed beside those lists.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "npm test"] }),
+			}),
+		)
+	})
+
+	it("sends only the workspace layer's share of the displayed lists, not the global entries", () => {
+		// The dialog shows the merged pair plus the global layer it was composed from.
+		// A global entry appears in both, so it is not workspace-layer display state.
+		// The save needs the difference, and the payload carries it per key.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git", "docker"],
+				deniedCommands: ["rm -rf"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: ["rm -rf"],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: expect.objectContaining({
+					allowedCommands: ["git", "docker"],
+					deniedCommands: ["rm -rf"],
+					// "git" is the global entry the merged list carries too.
+					workspaceAllowedCommands: ["docker"],
+					workspaceDeniedCommands: [],
+				}),
+			}),
+		)
+	})
+
+	it("carries the gate displayed as on in the save baseline", () => {
+		// The save path compares this flag against the gate at write time. With it on,
+		// baseline entries are known state, so a gate flip cannot
+		// reclassify a shown entry as a new global promotion.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		// A dirty list edit enables the save button.
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// The request id marks the save the host must answer, which is the save whose
+		// settle reads the edit tracking. The gate reaches the host through the
+		// baseline's third slot alone.
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				requestId: expect.any(String),
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.not.objectContaining({
+					workspaceCommandListsEnabled: expect.anything(),
+				}),
+			}),
+		)
+	})
+
+	it("keeps the stamped gate paired with held-back lists when the gate flips during a buffered edit", async () => {
+		// An external post flips the gate during a list edit. The lists are held back,
+		// so the baseline must keep the gate they were displayed under. Posting the
+		// flipped gate would reclassify a shown entry as a new global promotion.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		await act(async () => {
+			mockPostMessage({
+				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			})
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					// The gate flipped during the held-back edit, but the lists and the
+					// global layer they were displayed beside are the stamped ones.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+			}),
+		)
+	})
+
+	it("sends the merged gate with the merged lists when no list edit is in flight", async () => {
+		// With no in-flight edit the merge adopts the posted lists and the gate, so
+		// the baseline describes the new state.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
+		})
+
+		await act(async () => {
+			mockPostMessage({
+				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			})
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		// A non-list edit makes the save button live without claiming ownership of the lists.
+		const content = screen.getByTestId("settings-content")
+		fireEvent.click(within(content).getByTestId("always-allow-execute-toggle"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git", "curl"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git", "curl"],
+					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "curl"] }),
+			}),
+		)
+	})
+
+	it("carries the gate displayed as off in the save baseline without persisting it", () => {
+		// The dialog shows the host's gate but never writes it, so the flag reaches
+		// the save path through the baseline only, not the settings payload.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: false,
+					// With the gate off the workspace layer was not on screen, and the merged
+					// list equals the global layer, so the derived share is empty.
+					workspaceAllowedCommands: [],
+					workspaceDeniedCommands: [],
+					// The global layer itself is still posted, and it holds the entry.
+					globalAllowedCommands: ["git"],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.not.objectContaining({ workspaceCommandListsEnabled: expect.anything() }),
+			}),
+		)
+	})
+
 	it("removes command from the list", () => {
 		// Render once and get the activateTab helper
 		const { activateTab, getSettingsContent } = renderSettingsView()
@@ -1293,6 +1549,55 @@ describe("SettingsView - promptCacheTtl save round trip", () => {
 		fireEvent.click(screen.getByTestId("save-button"))
 
 		expect(posted()?.apiConfiguration?.promptCacheTtl).toBe("1h")
+	})
+})
+
+describe("SettingsView - Inline Terminal shell save round trip", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	// The Inline Terminal shell field renders only while the Inline Terminal is enabled.
+	const renderTerminalSection = (state: Record<string, unknown> = {}) =>
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="terminal" />, {
+			state: { terminalShellIntegrationDisabled: true, ...state },
+		})
+
+	const savedSettings = () => {
+		const save = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map((call) => call[0])
+			.filter((message) => message.type === "updateSettings")
+			.at(-1)
+		return save?.updatedSettings as Record<string, unknown>
+	}
+
+	const shellInput = () =>
+		within(screen.getByTestId("settings-content")).getByTestId("terminal-execa-shell-path-input")
+
+	it("saves an empty string when the field was never set, so JSON.stringify cannot drop it", () => {
+		renderTerminalSection()
+
+		// Toggle an unrelated setting so the Save button becomes available.
+		fireEvent.click(
+			within(screen.getByTestId("settings-content")).getByTestId("terminal-collapse-command-output-checkbox"),
+		)
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// An omitted key keeps the path already stored in the host, so the payload must carry "".
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
+	})
+
+	it("saves a typed path, then clears the saved path with an empty string", () => {
+		renderTerminalSection({ execaShellPath: "/bin/bash" })
+		expect(shellInput()).toHaveValue("/bin/bash")
+
+		fireEvent.change(shellInput(), { target: { value: "/usr/bin/zsh" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "/usr/bin/zsh")
+
+		// Clearing the field must persist "", not omit the key.
+		fireEvent.change(shellInput(), { target: { value: "" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
 	})
 })
 
