@@ -11,6 +11,7 @@ import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
+import { versionTokenOfStat } from "../../utils/versionToken"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
@@ -85,10 +86,31 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
-			// Process each hunk
+			// Process each hunk. The read also captures the on-disk version for the
+			// guarded publish (ReadFileTool contract: stat before and after the
+			// read, keep the token only when the on-disk version is unchanged between
+			// the two stats). Without it, the in-place modify publish is an unobserved
+			// write and the composed chat-diff default rejects it ("File already
+			// exists ... and was not read before this write") even though this tool
+			// just read the exact content the patch was applied to. Tokens are held in
+			// a local map keyed by absolute path and observed only at the guarded
+			// publish that consumes them: observing at read time would leave them in
+			// the task-wide registry through a failed patch, a rejection, and the
+			// diff-view branch, where a later write_to_file could spend one on an
+			// unrelated overwrite.
+			const readTokens = new Map<string, string>()
 			const readFile = async (filePath: string): Promise<string> => {
 				const absolutePath = path.resolve(task.cwd, filePath)
-				return await fs.readFile(absolutePath, "utf8")
+				const preReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
+				const content: string = await fs.readFile(absolutePath, "utf8")
+				const postReadStats = await fs.stat(absolutePath, { bigint: true }).catch(() => undefined)
+				if (preReadStats && postReadStats) {
+					const preReadToken = versionTokenOfStat(preReadStats)
+					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						readTokens.set(absolutePath, preReadToken)
+					}
+				}
+				return content
 			}
 
 			let changes: ApplyPatchFileChange[]
@@ -126,7 +148,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					await this.handleDeleteFile(absolutePath, relPath, task, callbacks, isWriteProtected)
 				} else if (change.type === "update") {
 					// Update file
-					await this.handleUpdateFile(change, absolutePath, relPath, task, callbacks, isWriteProtected)
+					await this.handleUpdateFile(
+						change,
+						absolutePath,
+						relPath,
+						task,
+						callbacks,
+						isWriteProtected,
+						readTokens,
+					)
 				}
 			}
 
@@ -214,7 +244,16 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		// Save the changes
 		if (isPreventFocusDisruptionEnabled) {
-			await task.diffViewProvider.saveDirectly(relPath, newContent, true, diagnosticsEnabled, writeDelayMs)
+			// Guarded publish: the patch supplies the complete new content, so create-guard
+			// semantics apply (an unobserved existing target is rejected, not overwritten).
+			await task.diffViewProvider.saveDirectly(
+				relPath,
+				newContent,
+				true,
+				diagnosticsEnabled,
+				writeDelayMs,
+				"create",
+			)
 		} else {
 			await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
 		}
@@ -293,6 +332,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task: Task,
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
+		readTokens: Map<string, string>,
 	): Promise<void> {
 		const { askApproval, pushToolResult } = callbacks
 
@@ -408,12 +448,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {
+				// The move destination is published with the complete new content.
 				await task.diffViewProvider.saveDirectly(
 					change.movePath,
 					newContent,
 					false,
 					diagnosticsEnabled,
 					writeDelayMs,
+					"create",
 				)
 			} else {
 				// Write to new path and delete old file
@@ -433,7 +475,34 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		} else {
 			// Save changes to the same file
 			if (isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.saveDirectly(relPath, newContent, false, diagnosticsEnabled, writeDelayMs)
+				// Guarded publish: the patched file content is complete, so create-guard
+				// semantics apply (stale observed versions are rejected with a re-read
+				// hint). The hunk read's token is observed here, at the guarded publish
+				// that consumes it, so a failed patch, a rejection, and the diff-view
+				// branch leave no token in the task-wide registry.
+				const readToken = readTokens.get(absolutePath)
+				if (readToken === undefined && task.observationRegistry.has(absolutePath)) {
+					// This hunk read straddled a write (or one of its stats failed), so it left no token of
+					// its own, yet an earlier read left this path observed. The create-style publish below
+					// would then CAS against that other read's token - guardedWrite trusts the entry it finds,
+					// so nothing stops content this tool never verified from landing. Fail closed the way
+					// apply_diff does. With nothing observed the patch still runs and the guard's own
+					// remediation answers, which is what the stat-failure rows lock.
+					throw new Error(
+						`The file ${relPath} changed while it was being read for this patch, so nothing was saved. Read the file again and reapply the patch against the current content.`,
+					)
+				}
+				if (readToken !== undefined) {
+					task.observationRegistry.observe(absolutePath, readToken)
+				}
+				await task.diffViewProvider.saveDirectly(
+					relPath,
+					newContent,
+					false,
+					diagnosticsEnabled,
+					writeDelayMs,
+					"create",
+				)
 			} else {
 				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
 			}

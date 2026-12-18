@@ -17,6 +17,7 @@ import type { ReadFileParams, ReadFileMode, ReadFileToolParams, FileEntry, LineR
 import { isLegacyReadFileParams, type ClineSayTool } from "@roo-code/types"
 
 import { Task } from "../task/Task"
+import { versionTokenOfStat } from "../../utils/versionToken"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -66,6 +67,33 @@ interface FileResult {
 	feedbackImages?: string[]
 	// Store the original entry for mode processing
 	entry?: InternalFileEntry
+}
+
+/**
+ * Whether the ranges a reader reported together span every line of the file.
+ *
+ * A range list that skips a line, or a selection the reader stopped short, leaves the
+ * model holding part of the file, and the observation must not claim it holds all of
+ * it. Ranges are 1-based and inclusive, as the readers report them. An empty file is
+ * covered by any selection: there is nothing there to withhold.
+ */
+function readCoversWholeFile(includedRanges: [number, number][], totalLines: number): boolean {
+	if (totalLines === 0) {
+		return true
+	}
+
+	let coveredThrough = 0
+	for (const [start, end] of [...includedRanges].sort((a, b) => a[0] - b[0])) {
+		if (start > coveredThrough + 1) {
+			return false
+		}
+		coveredThrough = Math.max(coveredThrough, end)
+		if (coveredThrough >= totalLines) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // ─── Tool Implementation ──────────────────────────────────────────────────────
@@ -216,14 +244,33 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read text file content with lossy UTF-8 conversion
 					// Reading as Buffer first allows graceful handling of non-UTF8 bytes
 					// (they become U+FFFD replacement characters instead of throwing)
+					// A2 (epic #1375): capture the on-disk token before the read so a mutation
+					// landing mid-read is detected by the post-read stat below.
+					const preReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
 					const buffer = await fs.readFile(fullPath)
 					const fileContent = buffer.toString("utf-8")
-					const result = this.processTextFile(fileContent, entry)
+					const processed = this.processTextFile(fileContent, entry)
 
 					await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
 
+					// A2 (plan #33 / epic #1375): record the observed on-disk version for the future write guard,
+					// together with whether this read handed over the whole file (completeness comes from
+					// the mode processing above, not from a guess at the caller's parameters).
+					// The token is captured before AND after the read; the target is observed only
+					// when both match — a mutation between the two stats means the content the model
+					// received is not the on-disk state, and observing it would let a later write
+					// match a token the model never saw. A stat failure leaves the target
+					// unobserved and never fails the read.
+					const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
+					if (preReadStats && postReadStats) {
+						const preReadToken = versionTokenOfStat(preReadStats)
+						if (preReadToken === versionTokenOfStat(postReadStats)) {
+							task.observationRegistry.observe(fullPath, preReadToken, processed.complete)
+						}
+					}
+
 					updateFileResult(relPath, {
-						nativeContent: `File: ${relPath}\n${result}`,
+						nativeContent: `File: ${relPath}\n${processed.output}`,
 					})
 				} catch (error) {
 					const errorMsg = error instanceof Error ? error.message : String(error)
@@ -267,8 +314,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 	/**
 	 * Process a text file according to the requested mode.
+	 *
+	 * The second field says whether the view handed to the model is the whole file. A slice,
+	 * an indentation block, or a read the line limit cut short gives only part of it, and
+	 * the read's observation has to carry that: a partial view authorizes targeted edits
+	 * on what the model saw, not a full-file replacement.
 	 */
-	private processTextFile(content: string, entry: InternalFileEntry): string {
+	private processTextFile(content: string, entry: InternalFileEntry): { output: string; complete: boolean } {
 		const mode = entry.mode || "slice"
 
 		if (mode === "indentation") {
@@ -301,7 +353,10 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				output += `\n\nIncluded ranges: ${rangeStr} (total: ${result.totalLines} lines)`
 			}
 
-			return output
+			return {
+				output,
+				complete: !result.wasTruncated && readCoversWholeFile(result.includedRanges, result.totalLines),
+			}
 		}
 
 		// Slice mode (default): simple offset/limit reading
@@ -328,7 +383,10 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			output = "Note: File is empty"
 		}
 
-		return output
+		return {
+			output,
+			complete: !result.wasTruncated && readCoversWholeFile(result.includedRanges, result.totalLines),
+		}
 	}
 
 	/**
@@ -775,13 +833,21 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				}
 
 				// Read text file
+				// A2 (epic #1375): capture the on-disk token before the read so a mutation
+				// landing mid-read is detected by the post-read stat below.
+				const preReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
 				const rawContent = await fs.readFile(fullPath, "utf8")
 
 				// Handle line ranges if specified
 				let content: string
+				// Whether this read handed over the whole file, recorded with the observation below:
+				// a line range that leaves lines out, or a default read the line limit cut short,
+				// authorizes targeted edits but not a full-file replacement.
+				let readIsComplete: boolean
 				if (entry.lineRanges && entry.lineRanges.length > 0) {
 					const lines = rawContent.split("\n")
 					const selectedLines: string[] = []
+					const coveredRanges: [number, number][] = []
 
 					for (const range of entry.lineRanges) {
 						// Convert to 0-based index, ranges are 1-based inclusive
@@ -791,12 +857,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 						for (let i = startIdx; i <= endIdx; i++) {
 							selectedLines.push(`${i + 1} | ${lines[i]}`)
 						}
+						coveredRanges.push([startIdx + 1, endIdx + 1])
 					}
 					content = selectedLines.join("\n")
+					readIsComplete = readCoversWholeFile(coveredRanges, lines.length)
 				} else {
 					// Read with default limits using slice mode
 					const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
 					content = result.content
+					readIsComplete =
+						!result.wasTruncated && readCoversWholeFile(result.includedRanges, result.totalLines)
 					if (result.wasTruncated) {
 						content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
 					}
@@ -806,6 +876,19 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
+
+				// A2 (plan #33 / epic #1375): mirror the native path — record the observed
+				// on-disk version and this read's completeness so legacy-format reads also feed
+				// the future write guard. Observe only when the pre-read and post-read tokens
+				// match (a mutation between them means the returned content is not the on-disk
+				// state). A stat failure leaves the target unobserved and never fails the read.
+				const postReadStats = await fs.stat(fullPath, { bigint: true }).catch(() => undefined)
+				if (preReadStats && postReadStats) {
+					const preReadToken = versionTokenOfStat(preReadStats)
+					if (preReadToken === versionTokenOfStat(postReadStats)) {
+						task.observationRegistry.observe(fullPath, preReadToken, readIsComplete)
+					}
+				}
 			} catch (error) {
 				const errorMsg = error instanceof Error ? error.message : String(error)
 				results.push(`File: ${relPath}\nError: ${errorMsg}`)
