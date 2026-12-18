@@ -241,7 +241,7 @@ function getLayerScopedCommandDecisionDetailed(
 		return { decision: "auto_approve" }
 	}
 
-	const { commands: subCommands, parseError } = parseCommand(command)
+	const { commands: subCommands, parseError, hasUnparsedSubstitution } = parseCommand(command)
 	if (parseError !== null) {
 		return { decision: "malformed_command", offendingCommand: command, parseError: parseError.message }
 	}
@@ -259,6 +259,10 @@ function getLayerScopedCommandDecisionDetailed(
 			effective.denied.find((pattern) => pattern.toLowerCase() === lowerMatch) ?? lowerMatch ?? undefined
 
 		return { decision: "auto_deny", offendingCommand, matchedPattern }
+	}
+
+	if (hasUnparsedSubstitution) {
+		return { decision: "ask_user", hasUnparsedSubstitution }
 	}
 
 	if (containsDangerousSubstitution(command)) {
@@ -473,7 +477,7 @@ export async function checkAutoApproval({
 					: { allowed: state.allowedCommands || [], denied: state.deniedCommands || [] }
 
 			// Layered composition takes the per-layer split. The fallback pair keeps the flat matcher.
-			const { decision, offendingCommand, matchedPattern, parseError } =
+			const { decision, offendingCommand, matchedPattern, parseError, hasUnparsedSubstitution } =
 				"globalAllow" in effectiveLists
 					? getLayerScopedCommandDecisionDetailed(text, effectiveLists)
 					: getCommandDecisionDetailed(text, effectiveLists.allowed, effectiveLists.denied)
@@ -506,7 +510,7 @@ export async function checkAutoApproval({
 					return { decision: "ask" }
 				}
 
-				if (containsDangerousSubstitution(text)) {
+				if (hasUnparsedSubstitution || containsDangerousSubstitution(text)) {
 					// The substitution check runs chain-wide, so the full command
 					// is the offending one; the list classifier reports no single
 					// offending sub-command when it defers to this branch.

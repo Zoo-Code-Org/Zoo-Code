@@ -151,9 +151,8 @@ export function isShadowedByAnyEntry(entry: string, shadowing: string[]): boolea
  * lone carriage return, and a glob word inside a re-scanned substitution
  * payload also produce this outcome. No approval may use a partial
  * decomposition of the command.
- * The parser does not extract substitutions inside double quotes, so an
- * unbalanced delimiter there does not qualify. This is a parser
- * limitation: a shell still expands `$(...)` inside double quotes.
+ * The parser flags possible substitutions inside double quotes separately.
+ * They require explicit approval because the command list omits them.
  */
 export type CommandDecision = "auto_approve" | "auto_deny" | "ask_user" | "malformed_command"
 
@@ -243,6 +242,8 @@ export interface CommandDecisionDetail {
 	matchedPattern?: string
 	/** Human-readable shell syntax error, for `malformed_command` decisions. */
 	parseError?: string
+	/** The parsed command list omits a possible executable substitution. */
+	hasUnparsedSubstitution?: true
 }
 
 /**
@@ -271,7 +272,7 @@ export function getCommandDecisionDetailed(
 	// a raw NUL byte, substitution nesting that is too deep, and the shell
 	// tokenizer rejecting the masked command. In that case parseCommand
 	// returns a non-null parseError.
-	const { commands: subCommands, parseError } = parseCommand(command)
+	const { commands: subCommands, parseError, hasUnparsedSubstitution } = parseCommand(command)
 
 	// Reject commands whose structure the parser cannot fully account for.
 	// The shell reports a parse error for such input. In a compound command
@@ -302,6 +303,10 @@ export function getCommandDecisionDetailed(
 			(deniedCommands || []).find((pattern) => pattern.toLowerCase() === lowerMatch) ?? lowerMatch ?? undefined
 
 		return { decision: "auto_deny", offendingCommand, matchedPattern }
+	}
+
+	if (hasUnparsedSubstitution) {
+		return { decision: "ask_user", hasUnparsedSubstitution }
 	}
 
 	// Require explicit user approval for dangerous patterns

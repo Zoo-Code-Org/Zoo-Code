@@ -1445,6 +1445,17 @@ it("checkAutoApproval command: never auto-approves an allowed command containing
 	})
 })
 
+it("checkAutoApproval command: applies the manual approval requirement in the layered policy", async () => {
+	vi.clearAllMocks()
+	const state = layeredState(["echo"])
+	const text = 'echo "$(printf hi)"'
+
+	expect(await checkAutoApproval({ state, ask: "command", text })).toEqual({ decision: "ask" })
+	expect(
+		await checkAutoApproval({ state: { ...state, alwaysDenyUnapprovedCommands: true }, ask: "command", text }),
+	).toEqual({ decision: "deny", autoDeny: { kind: "dangerous_substitution", command: text } })
+})
+
 it("checkAutoApproval command: reports the denied pattern in the case the user stored", async () => {
 	vi.clearAllMocks()
 	// Matching ignores case. The reported pattern must be the stored entry, not
