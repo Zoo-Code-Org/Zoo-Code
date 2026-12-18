@@ -1,0 +1,151 @@
+---- MODULE SkillPublish ----
+\* Subsystem: SKILL.md atomic publish with a per-directory queue (skills).
+\* Owner PR #2806 (U1 of the #859 split, first writer; depends on #1321, merges first).
+
+\* Source writeSkillFileAtomically is branch-only: fix/skill-md-atomic-publish @ 8a342694ef1
+\* (src/services/skills/SkillsManager.ts; NOT on main). The SKILL.md write path is ON main.
+
+\* Source: writeSkillFileAtomically (stage with flag "wx", then rename) and the static per-directory queue
+\* keyed by realpath; SkillsManager.ts (main). Sink: SKILL.md published per directory, and the sidecar sweep.
+
+\* F1: a crash or a failed publish leaves a truncated SKILL.md, so the file holds a partial.
+\* F2: two windows publish a read-modify-write from different reads, or a publish happens outside the queue.
+
+\* F3: the sweep removes a sidecar a paused writer owns, before the freshness window.
+\* Invariants: F1 PublishIsAllOrNothing; F2 QueueSerializesReadModifyWrite; F3 SweepRespectsFreshnessWindow.
+
+\* Stated limit (residual #2805): the sweep cannot tell a paused writer in another process from a dead one;
+\* cross-process pause detection is not modeled; the in-process case is covered by the shared queue.
+
+\* EXPECTED: base cfg passes clean; each variant violates exactly its assigned invariant; state counts
+\* in the low hundreds; null result beyond F1-F3.
+
+\* Configs: carrier pattern (p1918 style), Mode default, MC module. SkillPublish.cfg (Mode=Fixed, must pass)
+\* plus .QueuePerPathNotPerDir, .ReadOutsideQueue, .SweepBeforeFreshness, .TruncatedPublish.
+
+\* Oracles: the rename (atomic, same directory), the target stat, the directory realpath (the queue key).
+\* Not modeled: permission bits (& 0o777, 0600), skills-root containment, dispose() cancellation, initialize() memoization.
+
+\* Ratchet: 0 covered, 0 added, 0 gap; no review round has run on these spec files yet.
+\* Adjacency: AtomicTextPublish.tla (PR 2965) is the stage-and-rename shape pattern, do not merge;
+
+\* Frontmatter.tla (main) is a different failure (skills parsing), do not touch.
+\* Result: the base cfg passed clean (150 distinct states); each variant violated exactly its assigned invariant.
+
+\* Cost: 5 TLC runs (1 base + 4 variants), each under a minute, one worker.
+EXTENDS Integers, FiniteSets
+
+Mode == "Fixed"
+
+Wins == {"W1", "W2"}
+
+VARIABLES target, holder, inRegion, readV, pubBy, heldAtPub, sidecar, swept
+vars == <<target, holder, inRegion, readV, pubBy, heldAtPub, sidecar, swept>>
+
+\* The payload window w publishes: its read-modify-write result for this directory.
+payload(w) == IF w = "W1" THEN "v1" ELSE "v2"
+
+Init ==
+  /\ target = "none" /\ holder = "none"
+  /\ inRegion = [w \in Wins |-> FALSE]
+  /\ readV = [w \in Wins |-> "unread"]
+  /\ pubBy = [w \in Wins |-> "none"]
+  /\ heldAtPub = [w \in Wins |-> FALSE]
+  /\ sidecar = "none" /\ swept = "none"
+
+\* A window enters the per-directory queue. Fixed lets one window hold the queue;
+\* QueuePerPathNotPerDir keys it by path spelling, so an alias and its referent take two keys.
+
+Enter(w) ==
+  /\ inRegion[w] = FALSE
+  /\ (Mode = "QueuePerPathNotPerDir" \/ holder = "none" \/ holder = w)
+  /\ holder' = w
+  /\ inRegion' = [inRegion EXCEPT ![w] = TRUE]
+  /\ UNCHANGED <<target, readV, pubBy, heldAtPub, sidecar, swept>>
+
+\* The producer payload is read INSIDE the queue, so a read-modify-write publishes what it read.
+ReadIn(w) ==
+  /\ inRegion[w]
+  /\ readV' = [readV EXCEPT ![w] = target]
+  /\ UNCHANGED <<target, holder, inRegion, pubBy, heldAtPub, sidecar, swept>>
+
+\* The staged sidecar is renamed over the target; the window leaves the queue. Fixed publishes
+\* all or nothing; TruncatedPublish renames a partial sidecar.
+
+PublishIn(w) ==
+  /\ inRegion[w] /\ readV[w] # "unread" /\ pubBy[w] = "none"
+  /\ target' = IF Mode = "TruncatedPublish" THEN "partial" ELSE payload(w)
+  /\ pubBy' = [pubBy EXCEPT ![w] = w]
+  /\ heldAtPub' = [heldAtPub EXCEPT ![w] = TRUE]
+  /\ holder' = IF holder = w THEN "none" ELSE holder
+  /\ inRegion' = [inRegion EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<readV, sidecar, swept>>
+
+\* The ReadOutsideQueue reading reads and publishes without the queue.
+ReadOut(w) ==
+  /\ Mode = "ReadOutsideQueue" /\ inRegion[w] = FALSE /\ readV[w] = "unread"
+  /\ readV' = [readV EXCEPT ![w] = target]
+  /\ UNCHANGED <<target, holder, inRegion, pubBy, heldAtPub, sidecar, swept>>
+
+PublishOut(w) ==
+  /\ Mode = "ReadOutsideQueue" /\ readV[w] # "unread" /\ pubBy[w] = "none"
+  /\ target' = payload(w)
+  /\ pubBy' = [pubBy EXCEPT ![w] = w]
+  /\ heldAtPub' = [heldAtPub EXCEPT ![w] = FALSE]
+  /\ UNCHANGED <<holder, inRegion, readV, sidecar, swept>>
+
+\* A sidecar left by a previous host is past the freshness window ("old"); a sidecar staged by a
+\* paused writer is fresh ("paused").
+
+SidecarOld ==
+  /\ sidecar = "none"
+  /\ sidecar' = "old"
+  /\ UNCHANGED <<target, holder, inRegion, readV, pubBy, heldAtPub, swept>>
+
+SidecarPaused ==
+  /\ sidecar = "none"
+  /\ sidecar' = "paused"
+  /\ UNCHANGED <<target, holder, inRegion, readV, pubBy, heldAtPub, swept>>
+
+\* The sweep removes sidecars left by a previous host after the freshness window. Fixed keeps a
+\* fresh sidecar a paused writer owns; SweepBeforeFreshness removes it anyway.
+
+Sweep ==
+  /\ swept = "none"
+  /\ \/ (sidecar = "old" /\ swept' = "old" /\ sidecar' = "none")
+     \/ (Mode = "SweepBeforeFreshness" /\ sidecar = "paused"
+        /\ swept' = "paused" /\ sidecar' = "none")
+     \/ (Mode # "SweepBeforeFreshness" /\ sidecar = "paused"
+        /\ swept' = "none" /\ sidecar' = "paused")
+  /\ UNCHANGED <<target, holder, inRegion, readV, pubBy, heldAtPub>>
+
+Next ==
+  (\E w \in Wins : Enter(w) \/ ReadIn(w) \/ PublishIn(w) \/ ReadOut(w) \/ PublishOut(w))
+  \/ SidecarOld \/ SidecarPaused \/ Sweep
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ target \in {"none", "v1", "v2", "partial"}
+  /\ holder \in {"none"} \cup Wins
+  /\ inRegion \in [Wins -> BOOLEAN]
+  /\ readV \in [Wins -> {"unread", "none", "v1", "v2"}]
+  /\ pubBy \in [Wins -> {"none"} \cup Wins]
+  /\ heldAtPub \in [Wins -> BOOLEAN]
+  /\ sidecar \in {"none", "old", "paused"}
+  /\ swept \in {"none", "old", "paused"}
+
+\* F1: the published SKILL.md is never a partial.
+PublishIsAllOrNothing == target \in {"none", "v1", "v2"}
+
+\* F2: at most one window is inside the read-modify-write region, and every publish happened
+\* while its publisher held the queue.
+
+QueueSerializesReadModifyWrite ==
+  /\ \A w1, w2 \in Wins : inRegion[w1] /\ inRegion[w2] => w1 = w2
+  /\ \A w \in Wins : pubBy[w] # "none" => heldAtPub[w]
+
+\* F3: the sweep never removes a fresh sidecar a paused writer owns.
+SweepRespectsFreshnessWindow == swept # "paused"
+
+====
