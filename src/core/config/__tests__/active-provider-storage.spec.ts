@@ -140,23 +140,30 @@ it("refreshes global secrets without importing a provider key alone", async () =
 	expect(proxy.getSecret("openRouterImageApiKey")).toBe("fresh-image-key")
 })
 
-it.each(["replace", "patch"] as const)("rejects a schema-invalid %s before storage or publication", async (entry) => {
-	const { proxy, context, secrets } = await setup()
-	await proxy.setProviderSettings(profiles[0], "prior")
-	const before = secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
-	const invalid: ProviderSettings = { ...profiles[1], openAiApiKey: "private-test-value" }
-	// Model malformed runtime input without weakening the public TypeScript type.
-	Reflect.set(invalid, "openAiBaseUrl", 42)
-	vi.mocked(context.secrets.store).mockClear()
-	const result: unknown = await (
-		entry === "replace" ? proxy.setProviderSettings(invalid, "bad") : proxy.setValues(invalid)
-	).catch((error: unknown) => error)
-	expect(result).toBeInstanceOf(Error)
-	if (!(result instanceof Error)) throw new Error("Expected schema rejection")
-	expect(result.message).toContain("Provider settings are invalid")
-	expect(result.message).not.toContain("private-test-value")
-	expect(context.secrets.store).not.toHaveBeenCalled()
-	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
-	expect(proxy.getProviderSettings()).toMatchObject(profiles[0])
-	expect(proxy.getGlobalState("currentApiConfigName")).toBe("prior")
-})
+it.each(["replace", "patch"].flatMap((entry) => ["endpoint", "provider"].map((fault) => ({ entry, fault }))))(
+	"rejects a schema-invalid $fault through $entry before storage or publication",
+	async ({ entry, fault }) => {
+		const { proxy, context, secrets } = await setup()
+		await proxy.setProviderSettings(profiles[0], "prior")
+		const before = secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		const invalid: ProviderSettings = { ...profiles[1], openAiApiKey: "private-test-value" }
+		// Model malformed runtime input without weakening the public TypeScript type.
+		Reflect.set(
+			invalid,
+			fault === "endpoint" ? "openAiBaseUrl" : "apiProvider",
+			fault === "endpoint" ? 42 : "bogus",
+		)
+		vi.mocked(context.secrets.store).mockClear()
+		const result: unknown = await (
+			entry === "replace" ? proxy.setProviderSettings(invalid, "bad") : proxy.setValues(invalid)
+		).catch((error: unknown) => error)
+		expect(result).toBeInstanceOf(Error)
+		if (!(result instanceof Error)) throw new Error("Expected schema rejection")
+		expect(result.message).toContain("Provider settings are invalid")
+		expect(result.message).not.toContain("private-test-value")
+		expect(context.secrets.store).not.toHaveBeenCalled()
+		expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+		expect(proxy.getProviderSettings()).toMatchObject(profiles[0])
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe("prior")
+	},
+)

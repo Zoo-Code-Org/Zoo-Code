@@ -215,3 +215,23 @@ it.each(["invalid", "unreadable"] as const)("does not save a partial profile aft
 	vi.mocked(context.secrets.get).mockImplementation(get)
 	expect(await context.secrets.get("zoo_active_provider")).toBe(raw)
 })
+
+it.each(["endpoint", "provider"] as const)("rejects schema-invalid %s input through the public API", async (fault) => {
+	const original = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://prior.example/v1",
+		openAiApiKey: "prior-key",
+	}
+	const { api, proxy, manager, context } = await setup(original, "prior")
+	const before = await context.secrets.get("zoo_active_provider")
+	const input: RooCodeSettings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "private-test-value" }
+	Reflect.set(input, fault === "endpoint" ? "openAiBaseUrl" : "apiProvider", fault === "endpoint" ? 42 : "bogus")
+	const save = vi.spyOn(manager, "saveConfig")
+	vi.mocked(context.secrets.store).mockClear()
+	await expect(api.setConfiguration(input)).rejects.toThrow("Provider settings are invalid")
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	expect(save).not.toHaveBeenCalled()
+	expect(await context.secrets.get("zoo_active_provider")).toBe(before)
+	expect(proxy.getProviderSettings()).toMatchObject(original)
+	expect(proxy.getGlobalState("currentApiConfigName")).toBe("prior")
+})
