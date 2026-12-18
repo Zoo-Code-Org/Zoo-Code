@@ -191,6 +191,25 @@ describe("MessageManager", () => {
 			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
 		})
 
+		it.each([
+			'{"status":"approved","feedback":"different"}',
+			'{"status":"waiting","feedback":"selected"}',
+			"{non-JSON feedback for selected",
+		])("preserves a tool result with a non-matching feedback envelope (%s)", async (content) => {
+			const retained = {
+				ts: 205,
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "prior", content }],
+			}
+			mockTask.clineMessages = [
+				{ ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "earlier" },
+				{ ts: 200, type: "say", say: "user_feedback", messageId: "selected", text: "selected" },
+			]
+			mockTask.apiConversationHistory = [retained, { ts: 210, role: "user", content: "selected" }]
+			await manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([retained])
+		})
+
 		it("matches wrapped feedback in a tool result and stops at the next prompt boundary", async () => {
 			const retained = {
 				ts: 200,

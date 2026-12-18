@@ -293,6 +293,27 @@ describe("checkpointRestoreHandler", () => {
 		expect(Task).not.toHaveBeenCalled()
 	})
 
+	it("does not offer a restart when the task changes before the rewound history write fails", async () => {
+		let fail!: (error: Error) => void
+		const write = new Promise<never>((_, reject) => {
+			fail = reject
+		})
+		vi.mocked(saveTaskMessages).mockReturnValueOnce(write)
+		const restore = handleCheckpointRestoreOperation(fixture.config)
+		const result = expect(restore).rejects.toBe(fixture.failure)
+		try {
+			await vi.waitFor(() => expect(saveTaskMessages).toHaveBeenCalledOnce())
+			expect(showWarningMessage).not.toHaveBeenCalled()
+			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+		} finally {
+			fail(fixture.failure)
+			await result
+		}
+		expect(showWarningMessage).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+		expect(Task).not.toHaveBeenCalled()
+	})
+
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
