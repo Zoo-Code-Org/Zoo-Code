@@ -35,6 +35,7 @@ export class FileWatcher implements IFileWatcher {
 	private readonly ownsIgnoreController: boolean
 	private watcherLifetime = new AbortController()
 	private pendingBatch?: Promise<void>
+	private pendingWrite?: Promise<void>
 	private accumulatedEvents: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }> = new Map()
 	private batchProcessDebounceTimer?: NodeJS.Timeout
 	private readonly BATCH_DEBOUNCE_DELAY_MS = 500
@@ -198,6 +199,21 @@ export class FileWatcher implements IFileWatcher {
 	 * Handles file creation events
 	 * @param uri URI of the created file
 	 */
+	/** Wait only for a submitted storage operation. A retired embedding request may still be pending. */
+	public async drainWrites(): Promise<void> {
+		await this.pendingWrite?.catch(() => {})
+	}
+
+	private async trackWrite(operation: () => Promise<void>): Promise<void> {
+		const write = operation()
+		this.pendingWrite = write
+		try {
+			await write
+		} finally {
+			this.pendingWrite = undefined
+		}
+	}
+
 	private async handleFileCreated(uri: vscode.Uri): Promise<void> {
 		this.accumulatedEvents.set(uri.fsPath, { uri, type: "create" })
 		this.scheduleBatchProcessing()
@@ -283,28 +299,22 @@ export class FileWatcher implements IFileWatcher {
 		batchResults: FileProcessingResult[],
 		processedCountInBatch: number,
 		totalFilesInBatch: number,
-		pathsToExplicitlyDelete: string[],
-		filesToUpsertDetails: Array<{ path: string; uri: vscode.Uri; originalType: "create" | "change" }>,
+		paths: string[],
+		explicit: boolean,
 	): Promise<Error | undefined> {
-		const allPathsToClearFromDB = new Set<string>(pathsToExplicitlyDelete)
-
-		for (const fileDetail of filesToUpsertDetails) {
-			if (
-				(fileDetail.originalType === "change" ||
-					this.cacheManager.getHash(fileDetail.path) === PENDING_INDEX_HASH) &&
-				this.ignoreController.validateAccess(fileDetail.path)
-			) {
-				allPathsToClearFromDB.add(fileDetail.path)
-			}
-		}
-
-		if (!signal.aborted && allPathsToClearFromDB.size > 0 && this.vectorStore) {
+		const vectorStore = this.vectorStore
+		if (!signal.aborted && paths.length > 0 && vectorStore) {
 			try {
-				await this.vectorStore.deletePointsByMultipleFilePaths(Array.from(allPathsToClearFromDB))
-				for (const file of allPathsToClearFromDB) this.cacheManager.deleteHash(file)
+				await this.trackWrite(async () => {
+					await vectorStore.deletePointsByMultipleFilePaths(paths)
+					for (const file of paths) {
+						if (explicit) this.cacheManager.deleteHash(file)
+						else this.cacheManager.updateHash(file, PENDING_INDEX_HASH)
+					}
+				})
 				if (signal.aborted) return
 
-				for (const path of pathsToExplicitlyDelete) {
+				for (const path of explicit ? paths : []) {
 					batchResults.push({ path, status: "success" })
 					processedCountInBatch++
 					this._onBatchProgressUpdate.fire({
@@ -327,7 +337,7 @@ export class FileWatcher implements IFileWatcher {
 				})
 
 				// Mark all paths as error
-				for (const path of pathsToExplicitlyDelete) {
+				for (const path of paths) {
 					batchResults.push({ path, status: "error", error: error as Error })
 					processedCountInBatch++
 					this._onBatchProgressUpdate.fire({
@@ -455,7 +465,8 @@ export class FileWatcher implements IFileWatcher {
 		batchResults: FileProcessingResult[],
 		overallBatchError?: Error,
 	): Promise<Error | undefined> {
-		if (pointsForBatchUpsert.length > 0 && this.vectorStore && !overallBatchError) {
+		const vectorStore = this.vectorStore
+		if (successfullyProcessedForUpsert.length > 0 && vectorStore && !overallBatchError) {
 			try {
 				for (let i = 0; i < pointsForBatchUpsert.length; i += this.batchSegmentThreshold) {
 					const batch = pointsForBatchUpsert.slice(i, i + this.batchSegmentThreshold)
@@ -468,7 +479,7 @@ export class FileWatcher implements IFileWatcher {
 					while (retryCount < MAX_BATCH_RETRIES) {
 						if (signal.aborted) return overallBatchError
 						try {
-							await this.vectorStore.upsertPoints(batch)
+							await this.trackWrite(() => vectorStore.upsertPoints(batch))
 							break
 						} catch (error) {
 							upsertError = error as Error
@@ -492,6 +503,7 @@ export class FileWatcher implements IFileWatcher {
 					}
 				}
 
+				if (signal.aborted) return overallBatchError
 				for (const { path, newHash } of successfullyProcessedForUpsert) {
 					if (newHash) {
 						this.cacheManager.updateHash(path, newHash)
@@ -552,40 +564,49 @@ export class FileWatcher implements IFileWatcher {
 			}
 		}
 
-		// A change replaces existing points only after its replacement was prepared.
-		const {
-			pointsForBatchUpsert,
-			embeddingOutcomes,
-			successfullyProcessedForUpsert,
-			processedCount: upsertCount,
-		} = await this._processFilesAndPrepareUpserts(
+		const explicitError = await this._handleBatchDeletions(
 			signal,
-			filesToUpsertDetails,
 			batchResults,
 			0,
 			totalFilesInBatch,
 			pathsToExplicitlyDelete,
+			true,
 		)
 		if (signal.aborted) return
-		const prepared = new Set(successfullyProcessedForUpsert.map(({ path }) => path))
-		const deletionError = await this._handleBatchDeletions(
+		const replacementPaths = filesToUpsertDetails
+			.filter(
+				({ path, originalType }) =>
+					(originalType === "change" || this.cacheManager.getHash(path) === PENDING_INDEX_HASH) &&
+					this.ignoreController.validateAccess(path),
+			)
+			.map(({ path }) => path)
+		const replacementError = await this._handleBatchDeletions(
 			signal,
 			batchResults,
-			upsertCount,
+			pathsToExplicitlyDelete.length,
 			totalFilesInBatch,
-			pathsToExplicitlyDelete,
-			filesToUpsertDetails.filter(({ path }) => prepared.has(path)),
+			replacementPaths,
+			false,
 		)
 		if (signal.aborted) return
-
-		const overallBatchError = await this._executeBatchUpsertOperations(
+		const blocked = new Set(replacementError ? replacementPaths : [])
+		const { pointsForBatchUpsert, embeddingOutcomes, successfullyProcessedForUpsert } =
+			await this._processFilesAndPrepareUpserts(
+				signal,
+				filesToUpsertDetails.filter(({ path }) => !blocked.has(path)),
+				batchResults,
+				pathsToExplicitlyDelete.length + blocked.size,
+				totalFilesInBatch,
+				pathsToExplicitlyDelete,
+			)
+		if (signal.aborted) return
+		const upsertError = await this._executeBatchUpsertOperations(
 			signal,
 			pointsForBatchUpsert,
 			successfullyProcessedForUpsert,
 			batchResults,
-			deletionError,
 		)
-
+		const overallBatchError = upsertError ?? replacementError ?? explicitError
 		if (signal.aborted) return
 
 		// A single rejected input does not establish an embedding service failure.

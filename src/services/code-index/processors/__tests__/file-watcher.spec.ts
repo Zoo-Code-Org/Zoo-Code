@@ -145,7 +145,7 @@ describe("FileWatcher", () => {
 			started.resolve()
 			return embeddings.promise
 		})
-		await mockOnDidChange(vscode.Uri.file("/mock/workspace/src/retired.ts"))
+		await mockOnDidCreate(vscode.Uri.file("/mock/workspace/src/retired.ts"))
 		await vi.advanceTimersByTimeAsync(500)
 		await started.promise
 		fileWatcher.dispose()
@@ -170,6 +170,68 @@ describe("FileWatcher", () => {
 				batchError: expect.objectContaining({ message: "current delete failed" }),
 			}),
 		)
+	})
+
+	it("starts explicit deletion before preparing unrelated additions and drains the write after stop", async () => {
+		await fileWatcher.initialize()
+		const deletion = deferred<void>()
+		const removed = vscode.Uri.file("/mock/workspace/src/removed.ts")
+		mockVectorStore.deletePointsByMultipleFilePaths.mockReturnValueOnce(deletion.promise)
+		await mockOnDidDelete(removed)
+		await mockOnDidCreate(vscode.Uri.file("/mock/workspace/src/added.ts"))
+		await vi.advanceTimersByTimeAsync(500)
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([removed.fsPath])
+		expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+
+		fileWatcher.dispose()
+		let drained = false
+		const drain = fileWatcher.drainWrites().then(() => {
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith(removed.fsPath)
+			drained = true
+		})
+		try {
+			await vi.advanceTimersByTimeAsync(0)
+			expect(drained).toBe(false)
+		} finally {
+			deletion.resolve()
+			await drain
+		}
+		expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+	})
+
+	it.each(["delete", "change"] as const)("indexes a new file independently after a %s fails", async (event) => {
+		await fileWatcher.initialize()
+		const failed = vscode.Uri.file("/mock/workspace/src/failed.ts")
+		const added = vscode.Uri.file("/mock/workspace/src/added.ts")
+		const completed = waitForNextBatch()
+		mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValueOnce(new Error("storage unavailable"))
+		if (event === "delete") await mockOnDidDelete(failed)
+		else await mockOnDidChange(failed)
+		await mockOnDidCreate(added)
+		await vi.advanceTimersByTimeAsync(500)
+		expect(await completed).toMatchObject({
+			batchError: expect.objectContaining({ message: "storage unavailable" }),
+		})
+		expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		expect(codeParser.parseFile).toHaveBeenCalledExactlyOnceWith(added.fsPath, expect.any(Object))
+		expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+	})
+
+	it("does not treat a deleted set of points as current when a file's contents are unchanged", async () => {
+		await fileWatcher.initialize()
+		const changed = vscode.Uri.file("/mock/workspace/src/changed.ts")
+		const { createHash } = await import("node:crypto")
+		const hash = createHash("sha256").update("test content").digest("hex")
+		let cached = hash
+		mockCacheManager.getHash.mockImplementation(() => cached)
+		mockCacheManager.updateHash.mockImplementation((_path: string, next: string) => {
+			cached = next
+		})
+		await mockOnDidChange(changed)
+		await vi.advanceTimersByTimeAsync(500)
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([changed.fsPath])
+		expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+		expect(cached).toBe(hash)
 	})
 
 	const flushBatch = async () => {

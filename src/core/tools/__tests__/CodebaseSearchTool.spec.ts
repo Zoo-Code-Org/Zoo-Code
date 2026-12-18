@@ -115,9 +115,15 @@ describe("CodebaseSearchTool", () => {
 		const denied = "src/ignored.ts"
 		const deleted = "src/deleted.ts"
 		const deletedPath = path.resolve(task.cwd, deleted)
-		vi.mocked(fileExistsAtPath).mockImplementation(async (file) => file !== deletedPath)
-		const allow = vi.spyOn(task.rooIgnoreController!, "validateAccess")
-		allow.mockImplementation((file) => file !== path.resolve(task.cwd, denied))
+		const exists = deferred<boolean>()
+		const checkingExistence = deferred<void>()
+		const deniedPath = path.resolve(task.cwd, denied)
+		vi.mocked(fileExistsAtPath).mockImplementation(async (file) => {
+			if (file !== deniedPath) return file !== deletedPath
+			checkingExistence.resolve()
+			return exists.promise
+		})
+		const allow = vi.spyOn(task.rooIgnoreController!, "validateAccess").mockReturnValue(true)
 		pending.resolve([
 			result({ score: first.score, payload: first }),
 			result({ payload: { filePath: denied, startLine: 1, endLine: 1, codeChunk: "blocked code" } }),
@@ -134,6 +140,11 @@ describe("CodebaseSearchTool", () => {
 			}),
 			result({ score: last.score, payload: last }),
 		])
+		await checkingExistence.promise
+		expect(task.say).not.toHaveBeenCalled()
+		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
+		allow.mockImplementation((file) => file !== deniedPath)
+		exists.resolve(true)
 		await execution
 		expect(vi.mocked(fileExistsAtPath).mock.calls.filter(([file]) => file === deletedPath)).toHaveLength(1)
 		expect(allow.mock.calls).toEqual(

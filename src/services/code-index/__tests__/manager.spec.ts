@@ -307,6 +307,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
+						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),
@@ -383,6 +384,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
+						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),
@@ -631,6 +633,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
+						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),

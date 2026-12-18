@@ -129,6 +129,7 @@ export class CodeIndexOrchestrator {
 			return
 		}
 
+		if (this._fileWatcherSubscriptions.length > 0) this.stopWatcher()
 		this._isProcessing = true
 		this._abortController = new AbortController()
 		const signal = this._abortController.signal
@@ -138,6 +139,8 @@ export class CodeIndexOrchestrator {
 		let clearIndexOnError = false
 
 		try {
+			await this.fileWatcher.drainWrites()
+			if (signal.aborted) throw new DOMException("Indexing stopped", "AbortError")
 			const collectionCreated = await this.vectorStore.initialize()
 
 			clearIndexOnError = collectionCreated
@@ -262,7 +265,9 @@ export class CodeIndexOrchestrator {
 		this._isProcessing = true
 
 		try {
-			await this.stopWatcher()
+			this.stopWatcher()
+			this._isProcessing = true
+			await this.fileWatcher.drainWrites()
 
 			try {
 				if (this.configManager.isFeatureConfigured) {

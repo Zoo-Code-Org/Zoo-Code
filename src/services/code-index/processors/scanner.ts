@@ -85,10 +85,13 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 		const ignoreController = new RooIgnoreController(directoryPath)
 		let allowedPaths: string[]
+		const deferredPaths = new Set<string>()
 		try {
 			await ignoreController.initialize()
 			if (ignoreController.hasUnloadedRulesForDirectory(directoryPath)) {
-				throw new Error(`Cannot scan ${directoryPath}: could not load .rooignore rules.`)
+				for (const cachedPath of Object.keys(this.cacheManager.getAllHashes())) {
+					if (ignoreController.hasUnloadedRulesForDirectory(cachedPath)) deferredPaths.add(cachedPath)
+				}
 			}
 			allowedPaths = ignoreController.filterPaths(filePaths)
 		} finally {
@@ -338,7 +341,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Handle deleted files
 		const oldHashes = this.cacheManager.getAllHashes()
 		for (const cachedFilePath of Object.keys(oldHashes)) {
-			if (!processedFiles.has(cachedFilePath)) {
+			if (!processedFiles.has(cachedFilePath) && !deferredPaths.has(cachedFilePath)) {
 				// File was deleted or is no longer supported/indexed
 				if (this.qdrantClient) {
 					try {

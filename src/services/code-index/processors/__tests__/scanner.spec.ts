@@ -155,19 +155,24 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
-		it("does not prune index entries and releases its policy when ignore rules are unavailable", async () => {
+		it("scans allowed parent files and retains cache records in an unreadable nested root", async () => {
+			const nested = "test/nested/cached.ts"
+			const parent = "test/file1.js"
 			const unavailable = vi
 				.spyOn(RooIgnoreController.prototype, "hasUnloadedRulesForDirectory")
-				.mockReturnValueOnce(true)
+				.mockImplementation((path) => path === "/test" || path === nested)
+			const filter = vi.spyOn(RooIgnoreController.prototype, "filterPaths").mockReturnValue([parent])
 			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
-			mockCacheManager.getAllHashes.mockReturnValueOnce({ "test/cached.ts": "old" })
+			mockCacheManager.getAllHashes.mockReturnValue({ [nested]: "cached" })
 			try {
-				await expect(scanner.scanDirectory("/test")).rejects.toThrow("could not load .rooignore rules")
+				const result = await scanner.scanDirectory("/test")
+				expect(result.stats.processed).toBe(1)
 				expect(dispose).toHaveBeenCalledOnce()
 				expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
 				expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 			} finally {
 				unavailable.mockRestore()
+				filter.mockRestore()
 				dispose.mockRestore()
 			}
 		})
