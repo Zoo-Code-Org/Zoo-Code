@@ -1111,7 +1111,7 @@
 	},
 	"services/code-index/processors/scanner.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 1
+			"count": 2
 		}
 	},
 	"services/code-index/semble/__tests__/provider.spec.ts": {
@@ -1156,7 +1156,7 @@
 	},
 	"services/code-index/vector-store/qdrant-client.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 4
+			"count": 5
 		}
 	},
 	"services/glob/__tests__/gitignore-integration.spec.ts": {

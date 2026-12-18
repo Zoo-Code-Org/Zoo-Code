@@ -9,6 +9,7 @@ import { TelemetryEventName } from "@roo-code/types"
 import { codeParser } from "../parser"
 import type { BatchProcessingSummary, FileProcessingResult } from "../../interfaces"
 
+import { deferred } from "../../../../test-utils/deferred"
 import { clearAllMocks } from "../../../../test-utils/reset"
 
 // Mock TelemetryService
@@ -115,7 +116,7 @@ describe("FileWatcher", () => {
 			})
 		})
 
-	it("keeps changes pending until the target root rules become available", async () => {
+	it.each([false, true])("replays pending work after rule recovery (another file event: %s)", async (changed) => {
 		await fileWatcher.initialize()
 		const policy = fileWatcher["ignoreController"]
 		vi.mocked(policy.hasUnloadedRulesForDirectory).mockReturnValue(true)
@@ -124,12 +125,51 @@ describe("FileWatcher", () => {
 		await vi.advanceTimersByTimeAsync(500)
 		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
 		expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
-		await mockOnDidChange(file)
+		if (changed) await mockOnDidChange(file)
 		vi.mocked(policy.hasUnloadedRulesForDirectory).mockReturnValue(false)
 		await vi.advanceTimersByTimeAsync(500)
-		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([file.fsPath])
+		if (changed)
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([file.fsPath])
+		else expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+		expect(codeParser.parseFile).toHaveBeenCalledExactlyOnceWith(file.fsPath, expect.any(Object))
 		expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
 		expect(fileWatcher["accumulatedEvents"].size).toBe(0)
+	})
+
+	it("retires pending preparation before it can replace points or publish to the new watcher", async () => {
+		await fileWatcher.initialize()
+		const oldPolicy = fileWatcher["ignoreController"]
+		const started = deferred<void>()
+		const embeddings = deferred<{ embeddings: number[][] }>()
+		mockEmbedder.createEmbeddings.mockImplementationOnce(() => {
+			started.resolve()
+			return embeddings.promise
+		})
+		await mockOnDidChange(vscode.Uri.file("/mock/workspace/src/retired.ts"))
+		await vi.advanceTimersByTimeAsync(500)
+		await started.promise
+		fileWatcher.dispose()
+		expect(oldPolicy.dispose).not.toHaveBeenCalled()
+		await fileWatcher.initialize()
+		const report = vi.fn()
+		fileWatcher.onDidFinishBatchProcessing(report)
+		const removed = vscode.Uri.file("/mock/workspace/src/current.ts")
+		mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValueOnce(new Error("current delete failed"))
+		await mockOnDidDelete(removed)
+		await vi.advanceTimersByTimeAsync(500)
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+		embeddings.resolve({ embeddings: [[1]] })
+		await vi.advanceTimersByTimeAsync(0)
+		expect(oldPolicy.dispose).toHaveBeenCalledOnce()
+		expect(report).not.toHaveBeenCalled()
+		expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(500)
+		expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([removed.fsPath])
+		expect(report).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				batchError: expect.objectContaining({ message: "current delete failed" }),
+			}),
+		)
 	})
 
 	const flushBatch = async () => {
@@ -217,7 +257,7 @@ describe("FileWatcher", () => {
 			expect(preparation["dependencies"].ignoreController).toBe(fileWatcher["ignoreController"])
 			const path = "/mock/workspace/src/file.ts"
 			const result = await fileWatcher.processFile(path)
-			expect(prepare).toHaveBeenNthCalledWith(1, path)
+			expect(prepare).toHaveBeenNthCalledWith(1, path, fileWatcher["watcherLifetime"].signal)
 			expect(result).toBe(await prepare.mock.results[0].value)
 			expect(result.status).toBe("processed_for_batching")
 			expect(result.pointsToUpsert).toHaveLength(1)
@@ -226,7 +266,7 @@ describe("FileWatcher", () => {
 			const secondPath = "/mock/workspace/src/second.ts"
 			const secondResult = await fileWatcher.processFile(secondPath)
 			expect(prepare).toHaveBeenCalledTimes(2)
-			expect(prepare).toHaveBeenNthCalledWith(2, secondPath)
+			expect(prepare).toHaveBeenNthCalledWith(2, secondPath, fileWatcher["watcherLifetime"].signal)
 			expect(prepare.mock.contexts[0]).toBe(preparation)
 			expect(prepare.mock.contexts[1]).toBe(preparation)
 			expect(secondResult).toBe(await prepare.mock.results[1].value)

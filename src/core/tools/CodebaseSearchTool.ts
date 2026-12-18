@@ -3,6 +3,8 @@ import path from "node:path"
 import { Task } from "../task/Task"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 import { getWorkspacePath } from "../../utils/path"
+import { fileExistsAtPath } from "../../utils/fs"
+import { isPathInRoot } from "../../utils/pathUtils"
 import { formatResponse } from "../prompts/responses"
 import { VectorStoreSearchResult } from "../../services/code-index/interfaces"
 import type { ToolUse } from "../../shared/tools"
@@ -85,37 +87,36 @@ export class CodebaseSearchTool extends BaseTool<"codebase_search"> {
 				return
 			}
 
-			const jsonResult = {
-				query,
-				results: [],
-			} as {
-				query: string
-				results: Array<{
-					filePath: string
-					score: number
-					startLine: number
-					endLine: number
-					codeChunk: string
-				}>
-			}
-
-			searchResults.forEach((result) => {
-				if (!result.payload) return
-				if (typeof result.payload.filePath !== "string" || !result.payload.filePath) return
-				const absolute = path.resolve(workspacePath, result.payload.filePath)
-				const relative = path.relative(workspacePath, absolute)
-				if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
-					return
-				if (!task.rooIgnoreController?.validateAccess(absolute)) return
-
-				jsonResult.results.push({
-					filePath: relative.split(path.sep).join("/"),
-					score: result.score,
-					startLine: result.payload.startLine,
-					endLine: result.payload.endLine,
-					codeChunk: result.payload.codeChunk.trim(),
-				})
+			const root = path.resolve(workspacePath)
+			const exists = new Map<string, Promise<boolean>>()
+			const candidates = await Promise.all(
+				searchResults.map(async ({ payload, score }) => {
+					if (!payload || typeof payload.filePath !== "string" || !payload.filePath) return
+					const absolute = path.resolve(root, payload.filePath)
+					if (absolute === root || !isPathInRoot(root, absolute)) return
+					let available = exists.get(absolute)
+					if (!available) {
+						available = fileExistsAtPath(absolute)
+						exists.set(absolute, available)
+					}
+					if (!(await available)) return
+					return { absolute, payload, score }
+				}),
+			)
+			const results = candidates.flatMap((candidate) => {
+				if (!candidate || !task.rooIgnoreController?.validateAccess(candidate.absolute)) return []
+				const { absolute, payload, score } = candidate
+				return [
+					{
+						filePath: path.relative(root, absolute).split(path.sep).join("/"),
+						score,
+						startLine: payload.startLine,
+						endLine: payload.endLine,
+						codeChunk: payload.codeChunk.trim(),
+					},
+				]
 			})
+			const jsonResult = { query, results }
 
 			const payload = { tool: "codebaseSearch", content: jsonResult }
 			await task.say("codebase_search_result", JSON.stringify(payload))

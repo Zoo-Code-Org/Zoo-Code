@@ -16,19 +16,14 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	// Normalize and resolve the path to handle .. and . components correctly
 	const absolutePath = path.resolve(filePath)
 
-	// Check if the path is within any workspace folder. `path.relative` handles
-	// the platform's path semantics (including case-insensitive drive paths on
-	// Windows) and avoids accepting a sibling with a shared string prefix.
-	return !vscode.workspace.workspaceFolders.some((folder) => {
-		const folderPath = path.resolve(folder.uri.fsPath)
-		const root = process.platform === "win32" ? folderPath.toLowerCase() : folderPath
-		const target = process.platform === "win32" ? absolutePath.toLowerCase() : absolutePath
-		const relative = path.relative(root, target)
-		return (
-			relative === "" ||
-			(relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-		)
-	})
+	return !vscode.workspace.workspaceFolders.some((folder) =>
+		isPathInRoot(path.resolve(folder.uri.fsPath), absolutePath),
+	)
+}
+
+/** Check normalized absolute paths without treating different case as proof of identity. */
+export function isPathInRoot(root: string, target: string): boolean {
+	return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
 
 /**

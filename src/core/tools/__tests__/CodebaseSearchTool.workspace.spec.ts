@@ -8,9 +8,11 @@ import { CodebaseSearchTool } from "../CodebaseSearchTool"
 import { CodeIndexManagerRegistry } from "../../../services/code-index/code-index-manager-registry"
 import { CodeIndexManager } from "../../../services/code-index/manager"
 import { CodeIndexStateManager } from "../../../services/code-index/state-manager"
+import { fileExistsAtPath } from "../../../utils/fs"
 import { getWorkspacePath } from "../../../utils/path"
 import { makeExtensionContext, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
 
+vi.mock("../../../utils/fs", () => ({ fileExistsAtPath: vi.fn() }))
 vi.mock("../../ignore/RooIgnoreController")
 vi.mock("vscode", () => ({
 	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn() },
@@ -64,6 +66,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [first, second] })
 		Object.defineProperty(vscode.window, "activeTextEditor", {
 			configurable: true,

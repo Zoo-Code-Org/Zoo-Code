@@ -11,11 +11,13 @@ import type { ToolUse } from "../../../shared/tools"
 import { CodeIndexManagerRegistry } from "../../../services/code-index/code-index-manager-registry"
 import { deferred } from "../../../test-utils/deferred"
 import { makeExtensionContext } from "../../../test-utils/vscode"
+import { fileExistsAtPath } from "../../../utils/fs"
 import { getWorkspacePath } from "../../../utils/path"
 import { formatResponse } from "../../prompts/responses"
 import type { ToolCallbacks } from "../BaseTool"
 import { CodebaseSearchTool, codebaseSearchTool } from "../CodebaseSearchTool"
 
+vi.mock("../../../utils/fs", () => ({ fileExistsAtPath: vi.fn() }))
 vi.mock("../../ignore/RooIgnoreController")
 vi.mock("../../../utils/path", () => ({ getWorkspacePath: vi.fn() }))
 vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
@@ -41,6 +43,7 @@ describe("CodebaseSearchTool", () => {
 
 	beforeEach(() => {
 		vi.resetAllMocks()
+		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 		tool = new CodebaseSearchTool()
 		context = makeExtensionContext()
 		// Structural doubles expose only the provider/task/manager members consumed by the tool.
@@ -110,11 +113,17 @@ describe("CodebaseSearchTool", () => {
 		const first = { filePath: "src/first.ts", score: 0.95, startLine: 2, endLine: 4, codeChunk: "first code" }
 		const last = { filePath: "src/last.ts", score: 0.61, startLine: 12, endLine: 18, codeChunk: "last code" }
 		const denied = "src/ignored.ts"
+		const deleted = "src/deleted.ts"
+		const deletedPath = path.resolve(task.cwd, deleted)
+		vi.mocked(fileExistsAtPath).mockImplementation(async (file) => file !== deletedPath)
 		const allow = vi.spyOn(task.rooIgnoreController!, "validateAccess")
 		allow.mockImplementation((file) => file !== path.resolve(task.cwd, denied))
 		pending.resolve([
 			result({ score: first.score, payload: first }),
 			result({ payload: { filePath: denied, startLine: 1, endLine: 1, codeChunk: "blocked code" } }),
+			...["deleted first chunk", "deleted second chunk"].map((codeChunk) =>
+				result({ payload: { filePath: deleted, startLine: 1, endLine: 1, codeChunk } }),
+			),
 			result({
 				payload: {
 					filePath: "../another-root/secret.ts",
@@ -126,6 +135,7 @@ describe("CodebaseSearchTool", () => {
 			result({ score: last.score, payload: last }),
 		])
 		await execution
+		expect(vi.mocked(fileExistsAtPath).mock.calls.filter(([file]) => file === deletedPath)).toHaveLength(1)
 		expect(allow.mock.calls).toEqual(
 			[first.filePath, denied, last.filePath].map((file) => [path.resolve(task.cwd, file)]),
 		)

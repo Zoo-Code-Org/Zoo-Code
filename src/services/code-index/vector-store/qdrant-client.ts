@@ -127,15 +127,11 @@ export class QdrantVectorStore implements IVectorStore {
 		}
 	}
 
-	private async getCollectionInfo(throwIfUnavailable = false): Promise<Schemas["CollectionInfo"] | null> {
+	private async getCollectionInfo(): Promise<Schemas["CollectionInfo"] | null> {
 		try {
 			const collectionInfo = await this.client.getCollection(this.collectionName)
 			return collectionInfo
 		} catch (error: unknown) {
-			if (throwIfUnavailable) {
-				const http = error as { status?: unknown; response?: { status?: unknown }; statusCode?: unknown } | null
-				if ((http?.status ?? http?.response?.status ?? http?.statusCode) !== 404) throw error
-			}
 			if (error instanceof Error) {
 				console.warn(
 					`[QdrantVectorStore] Warning during getCollectionInfo for "${this.collectionName}". Collection may not exist or another error occurred:`,
@@ -486,7 +482,7 @@ export class QdrantVectorStore implements IVectorStore {
 
 		try {
 			// First check if the collection exists
-			const collectionExists = await this.getCollectionInfo(true)
+			const collectionExists = await this.collectionExists()
 			if (!collectionExists) {
 				console.warn(
 					`[QdrantVectorStore] Skipping deletion - collection "${this.collectionName}" does not exist`,
@@ -525,9 +521,21 @@ export class QdrantVectorStore implements IVectorStore {
 				filter,
 				wait: true,
 			})
-		} catch (error) {
-			console.error("[QdrantVectorStore] Failed to delete points by file paths:", error)
-			throw error
+		} catch (error: any) {
+			// Extract more detailed error information
+			const errorMessage = error?.message || String(error)
+			const errorStatus = error?.status || error?.response?.status || error?.statusCode
+			const errorDetails = error?.response?.data || error?.data || ""
+
+			console.error(`[QdrantVectorStore] Failed to delete points by file paths:`, {
+				error: errorMessage,
+				status: errorStatus,
+				details: errorDetails,
+				collection: this.collectionName,
+				fileCount: filePaths.length,
+				// Include first few file paths for debugging (avoid logging too many)
+				samplePaths: filePaths.slice(0, 3),
+			})
 		}
 	}
 
@@ -536,7 +544,8 @@ export class QdrantVectorStore implements IVectorStore {
 	 */
 	async deleteCollection(): Promise<void> {
 		try {
-			if (await this.getCollectionInfo(true)) {
+			// Check if collection exists before attempting deletion to avoid errors
+			if (await this.collectionExists()) {
 				await this.client.deleteCollection(this.collectionName)
 			}
 		} catch (error) {

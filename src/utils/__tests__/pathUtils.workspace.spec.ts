@@ -26,7 +26,17 @@ describe("isPathOutsideWorkspace with multiple roots", () => {
 		expect(isPathOutsideWorkspace(path.join(parent, "second-copy", "two.ts"))).toBe(true)
 	})
 
-	it.skipIf(process.platform !== "win32")("uses Windows case-insensitive path semantics", () => {
-		expect(isPathOutsideWorkspace(path.join(second.toUpperCase(), "SRC", "two.ts"))).toBe(false)
+	it("requires the workspace path's casing for approval", () => {
+		expect(isPathOutsideWorkspace(path.join(parent, "SECOND", "two.ts"))).toBe(true)
+		expect(isPathOutsideWorkspace(path.join(second, "SRC", "two.ts"))).toBe(false)
+	})
+
+	it("accepts a child of a workspace folder at the filesystem root", () => {
+		const root = path.parse(second).root
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: root } }],
+		})
+		expect(isPathOutsideWorkspace(path.join(root, "child.ts"))).toBe(false)
 	})
 })

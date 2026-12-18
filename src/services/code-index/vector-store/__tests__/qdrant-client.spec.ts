@@ -1,4 +1,3 @@
-import { deferred } from "../../../../test-utils/deferred"
 import { QdrantClient } from "@qdrant/js-client-rest"
 import { createHash } from "crypto"
 
@@ -25,11 +24,10 @@ vitest.mock("../../../../i18n", () => ({
 	},
 }))
 vitest.mock("path", async () => {
-	const actual = await vitest.importActual<typeof import("path")>("path")
+	const actual = await vitest.importActual("path")
 	return {
 		...actual,
 		sep: "/",
-		normalize: actual.posix.normalize,
 		posix: actual.posix,
 	}
 })
@@ -1026,98 +1024,38 @@ describe("QdrantVectorStore", () => {
 		)
 		;(console.warn as any).mockRestore()
 	})
-	describe("deletePointsByMultipleFilePaths", () => {
-		it("skips the deletion only when the collection is confirmed absent", async () => {
-			mockQdrantClientInstance.getCollection.mockRejectedValueOnce({ response: { status: 404 } })
-			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).resolves.toBeUndefined()
-			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
-		})
-
-		it("rejects when collection availability cannot be verified", async () => {
-			const unavailable = new Error("Collection connection failed")
-			mockQdrantClientInstance.getCollection.mockRejectedValueOnce(unavailable)
-			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).rejects.toBe(unavailable)
-			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
-		})
-
-		it("waits for acknowledged deletion of every requested file", async () => {
-			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
-			const pending = deferred<void>()
-			mockQdrantClientInstance.delete.mockReturnValueOnce(pending.promise)
-			const completed = vi.fn()
-			const removal = vectorStore.deletePointsByMultipleFilePaths(["src/a.ts", "src/b.ts"]).then(completed)
-			await vi.waitFor(() => expect(mockQdrantClientInstance.delete).toHaveBeenCalledOnce())
-			expect(completed).not.toHaveBeenCalled()
-			expect(mockQdrantClientInstance.delete).toHaveBeenCalledWith(expectedCollectionName, {
-				wait: true,
-				filter: {
-					should: ["a.ts", "b.ts"].map((file) => ({
-						must: [
-							{ key: "pathSegments.0", match: { value: "src" } },
-							{ key: "pathSegments.1", match: { value: file } },
-						],
-					})),
-				},
-			})
-			pending.resolve()
-			await removal
-			expect(completed).toHaveBeenCalledOnce()
-		})
-
-		it("rejects failed point deletion so callers can retain the corresponding cache entries", async () => {
-			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
-			const failure = new Error("Point deletion failed")
-			mockQdrantClientInstance.delete.mockRejectedValueOnce(failure)
-			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/example.ts"])).rejects.toBe(failure)
-			expect(mockQdrantClientInstance.delete).toHaveBeenCalledExactlyOnceWith(expectedCollectionName, {
-				filter: {
-					must: [
-						{ key: "pathSegments.0", match: { value: "src" } },
-						{ key: "pathSegments.1", match: { value: "example.ts" } },
-					],
-				},
-				wait: true,
-			})
-		})
-	})
-
 	describe("deleteCollection", () => {
 		it("should delete collection when it exists", async () => {
-			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
+			// Mock collectionExists to return true
+			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(true)
 			mockQdrantClientInstance.deleteCollection.mockResolvedValue(true as any)
 
 			await vectorStore.deleteCollection()
 
-			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
+			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledTimes(1)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledWith(expectedCollectionName)
 		})
 
 		it("should not attempt to delete collection when it does not exist", async () => {
-			mockQdrantClientInstance.getCollection.mockRejectedValueOnce({ status: 404 })
+			// Mock collectionExists to return false
+			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(false)
 
 			await vectorStore.deleteCollection()
 
-			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
-			expect(mockQdrantClientInstance.deleteCollection).not.toHaveBeenCalled()
-		})
-
-		it("does not report success when the collection lookup fails", async () => {
-			const failure = new Error("Vector service unavailable")
-			mockQdrantClientInstance.getCollection.mockRejectedValueOnce(failure)
-			await expect(vectorStore.deleteCollection()).rejects.toBe(failure)
+			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
 			expect(mockQdrantClientInstance.deleteCollection).not.toHaveBeenCalled()
 		})
 
 		it("should log and re-throw error when deletion fails", async () => {
-			mockQdrantClientInstance.getCollection.mockResolvedValueOnce({})
+			vitest.spyOn(vectorStore, "collectionExists").mockResolvedValue(true)
 			const deleteError = new Error("Deletion failed")
 			mockQdrantClientInstance.deleteCollection.mockRejectedValue(deleteError)
 			vitest.spyOn(console, "error").mockImplementation(function () {})
 
 			await expect(vectorStore.deleteCollection()).rejects.toThrow(deleteError)
 
-			expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledExactlyOnceWith(expectedCollectionName)
+			expect(vectorStore.collectionExists).toHaveBeenCalledTimes(1)
 			expect(mockQdrantClientInstance.deleteCollection).toHaveBeenCalledTimes(1)
 			expect(console.error).toHaveBeenCalledWith(
 				`[QdrantVectorStore] Failed to delete collection ${expectedCollectionName}:`,

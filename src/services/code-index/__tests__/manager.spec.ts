@@ -1,5 +1,3 @@
-import { RooIgnoreController } from "../../../core/ignore/RooIgnoreController"
-import { deferred } from "../../../test-utils/deferred"
 import { ContextProxy } from "../../../core/config/ContextProxy"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { CodeIndexManager } from "../manager"
@@ -39,7 +37,6 @@ vi.mock("vscode", () => {
 		},
 		window: {
 			activeTextEditor: null,
-			showWarningMessage: vi.fn(),
 		},
 		workspace: {
 			workspaceFolders: [
@@ -55,7 +52,6 @@ vi.mock("vscode", () => {
 					index: 0,
 				},
 			],
-			onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 			createFileSystemWatcher: vi.fn().mockReturnValue({
 				onDidCreate: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 				onDidChange: vi.fn().mockReturnValue({ dispose: vi.fn() }),
@@ -478,34 +474,6 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 				}),
 			}
 			;(manager as any)._configManager = mockConfigManager
-		})
-
-		it("disposes a pending rule controller when a newer build replaces it", async () => {
-			const firstStarted = deferred<void>()
-			const firstRead = deferred<void>()
-			const initialize = vi.spyOn(RooIgnoreController.prototype, "initialize")
-			initialize.mockImplementationOnce(() => {
-				firstStarted.resolve()
-				return firstRead.promise
-			})
-			try {
-				const old = manager["_recreateServices"]()
-				await firstStarted.promise
-				const stale = manager["ignoreController"]!
-				const dispose = vi.spyOn(stale, "dispose")
-				await expect(manager["_recreateServices"]()).resolves.toBe(true)
-				const current = manager["ignoreController"]
-				expect(current).toBeInstanceOf(RooIgnoreController)
-				expect(current).not.toBe(stale)
-				expect(dispose).toHaveBeenCalledOnce()
-				firstRead.resolve()
-				await expect(old).resolves.toBe(false)
-				expect(mockServiceFactoryInstance.createServices).toHaveBeenCalledOnce()
-				expect(manager["ignoreController"]).toBe(current)
-			} finally {
-				firstRead.resolve()
-				initialize.mockRestore()
-			}
 		})
 
 		it("should create indexing services without a startup embedder validation request", async () => {

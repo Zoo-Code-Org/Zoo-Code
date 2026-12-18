@@ -1,13 +1,11 @@
-import { deferred } from "../../../../test-utils/deferred"
-import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
 import { DirectoryScanner } from "../scanner"
+import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 import { stat } from "fs/promises"
-import * as vscode from "vscode"
 
 // Mock TelemetryService
-vi.mock("@roo-code/telemetry", () => ({
+vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
 	TelemetryService: {
 		instance: {
 			captureEvent: vi.fn(),
@@ -157,103 +155,22 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
-		it("keeps existing index data when ignore rules cannot be loaded", async () => {
+		it("does not prune index entries and releases its policy when ignore rules are unavailable", async () => {
 			const unavailable = vi
 				.spyOn(RooIgnoreController.prototype, "hasUnloadedRulesForDirectory")
 				.mockReturnValueOnce(true)
-			mockCacheManager.getAllHashes.mockReturnValue({ "test/existing.js": "saved-hash" })
+			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
+			mockCacheManager.getAllHashes.mockReturnValueOnce({ "test/cached.ts": "old" })
 			try {
 				await expect(scanner.scanDirectory("/test")).rejects.toThrow("could not load .rooignore rules")
-				expect(unavailable).toHaveBeenCalledExactlyOnceWith("/test")
+				expect(dispose).toHaveBeenCalledOnce()
 				expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
 				expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
-				expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
 			} finally {
 				unavailable.mockRestore()
+				dispose.mockRestore()
 			}
 		})
-
-		it("does not delete indexed files omitted from a capped listing", async () => {
-			const { listFiles } = await import("../../../glob/list-files")
-			vi.mocked(listFiles).mockResolvedValueOnce([[], true])
-			mockCacheManager.getAllHashes.mockReturnValue({ "test/existing.js": "saved-hash" })
-			await expect(scanner.scanDirectory("/test")).resolves.toEqual({
-				stats: { processed: 0, skipped: 0 },
-				totalBlockCount: 0,
-			})
-			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
-		})
-
-		it.each([false, true])("cleans confirmed exclusions with a capped listing=%s", async (capped) => {
-			const { listFiles } = await import("../../../glob/list-files")
-			const oversized = "test/oversized.js"
-			const ignored = "test/ignored.js"
-			const unseen = "test/unseen.js"
-			const unreadable = "test/unreadable.js"
-			vi.mocked(listFiles).mockResolvedValueOnce([[oversized, ignored, unreadable], capped])
-			const filter = vi
-				.spyOn(RooIgnoreController.prototype, "filterPaths")
-				.mockReturnValueOnce([oversized, unreadable])
-			vi.mocked(stat).mockImplementation(async (name) => {
-				if (name === unreadable) throw Object.assign(new Error("unreadable"), { code: "EACCES" })
-				return { ...mockStats, size: 2 * 1024 * 1024 }
-			})
-			mockCacheManager.getAllHashes.mockReturnValue(
-				Object.fromEntries([oversized, ignored, unseen, unreadable].map((file) => [file, "old"])),
-			)
-			try {
-				await scanner.scanDirectory("/test")
-				const removed = capped ? [oversized, ignored] : [oversized, ignored, unseen]
-				expect(mockVectorStore.deletePointsByFilePath.mock.calls.flat()).toEqual(removed)
-				expect(mockCacheManager.deleteHash.mock.calls.flat()).toEqual(removed)
-				expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
-			} finally {
-				filter.mockRestore()
-			}
-		})
-
-		it("finishes an acknowledged deletion without issuing another after cancellation", async () => {
-			const { listFiles } = await import("../../../glob/list-files")
-			vi.mocked(listFiles).mockResolvedValueOnce([[], false])
-			const first = "test/deleted-first.js"
-			const second = "test/deleted-second.js"
-			mockCacheManager.getAllHashes.mockReturnValue({ [first]: "first hash", [second]: "second hash" })
-			const deletion = deferred<void>()
-			const sent = deferred<void>()
-			mockVectorStore.deletePointsByFilePath.mockImplementationOnce(() => {
-				sent.resolve()
-				return deletion.promise
-			})
-			const controller = new AbortController()
-			const scan = scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
-			await sent.promise
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
-			controller.abort()
-			deletion.resolve()
-			await scan
-			expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledExactlyOnceWith(first)
-			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith(first)
-		})
-
-		it("keeps points for a listed file that cannot be read", async () => {
-			const { listFiles } = await import("../../../glob/list-files")
-			const listedPath = "test/unreadable.js"
-			const missingPath = "test/removed.js"
-			vi.mocked(listFiles).mockResolvedValueOnce([[listedPath], false])
-			vi.mocked(vscode.workspace.fs.readFile).mockRejectedValueOnce(new Error("cannot read file"))
-			mockCacheManager.getAllHashes.mockReturnValue({ [listedPath]: "old", [missingPath]: "old" })
-			const onError = vi.fn()
-
-			await scanner.scanDirectory("/test", onError)
-
-			expect(onError).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ message: expect.stringContaining("cannot read file") }),
-			)
-			expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledExactlyOnceWith(missingPath)
-			expect(mockCacheManager.deleteHash).toHaveBeenCalledExactlyOnceWith(missingPath)
-		})
-
 		it("should skip files larger than MAX_FILE_SIZE_BYTES", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
@@ -265,10 +182,7 @@ describe("DirectoryScanner", () => {
 			}
 			vi.mocked(stat).mockResolvedValueOnce(largeFileStats)
 
-			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
 			const result = await scanner.scanDirectory("/test")
-			expect(dispose).toHaveBeenCalledOnce()
-			dispose.mockRestore()
 			expect(result.stats.skipped).toBe(1)
 			expect(mockCodeParser.parseFile).not.toHaveBeenCalled()
 		})

@@ -78,14 +78,12 @@ export class DirectoryScanner implements IDirectoryScanner {
 		const scanWorkspace = getWorkspacePathForContext(directoryPath)
 
 		// Get all files recursively (handles .gitignore automatically)
-		const [allPaths, didHitLimit] = await listFiles(directoryPath, true, MAX_LIST_FILES_LIMIT_CODE_INDEX)
+		const [allPaths, _] = await listFiles(directoryPath, true, MAX_LIST_FILES_LIMIT_CODE_INDEX)
 
 		// Filter out directories (marked with trailing '/')
 		const filePaths = allPaths.filter((p) => !p.endsWith("/"))
 
-		// Initialize RooIgnoreController if not provided
 		const ignoreController = new RooIgnoreController(directoryPath)
-
 		let allowedPaths: string[]
 		try {
 			await ignoreController.initialize()
@@ -112,8 +110,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		})
 
 		// Initialize tracking variables
-		const eligibleFiles = new Set(supportedPaths)
-		const partialListing = didHitLimit ? new Set(filePaths) : undefined
+		const processedFiles = new Set<string>()
 		let processedCount = 0
 		let skippedCount = 0
 
@@ -142,7 +139,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 					// Check file size
 					const stats = await stat(filePath)
 					if (stats.size > MAX_FILE_SIZE_BYTES) {
-						eligibleFiles.delete(filePath)
 						skippedCount++ // Skip large files
 						return
 					}
@@ -154,10 +150,11 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 					// Calculate current hash
 					const currentFileHash = createHash("sha256").update(content).digest("hex")
+					processedFiles.add(filePath)
 
 					// Check against cache
 					const cachedFileHash = this.cacheManager.getHash(filePath)
-					const isNewFile = !cachedFileHash
+					const isNewFile = cachedFileHash === undefined
 					if (cachedFileHash === currentFileHash) {
 						// File is unchanged
 						skippedCount++
@@ -327,6 +324,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Wait for all batch processing to complete
 		await Promise.all(activeBatchPromises)
 
+		// Check abort signal before handling deleted files
 		if (signal?.aborted) {
 			return {
 				stats: {
@@ -340,15 +338,14 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Handle deleted files
 		const oldHashes = this.cacheManager.getAllHashes()
 		for (const cachedFilePath of Object.keys(oldHashes)) {
-			if (signal?.aborted) break
-			// A capped listing only proves exclusions for paths it saw.
-			if (!eligibleFiles.has(cachedFilePath) && (!partialListing || partialListing.has(cachedFilePath))) {
+			if (!processedFiles.has(cachedFilePath)) {
 				// File was deleted or is no longer supported/indexed
 				if (this.qdrantClient) {
 					try {
 						await this.qdrantClient.deletePointsByFilePath(cachedFilePath)
 						await this.cacheManager.deleteHash(cachedFilePath)
-					} catch (error) {
+					} catch (error: any) {
+						const errorStatus = error?.status || error?.response?.status || error?.statusCode
 						const errorMessage = error instanceof Error ? error.message : String(error)
 
 						console.error(
@@ -360,6 +357,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 							error: sanitizeErrorMessage(errorMessage),
 							stack: error instanceof Error ? sanitizeErrorMessage(error.stack || "") : undefined,
 							location: "scanDirectory:deleteRemovedFiles",
+							errorStatus: errorStatus,
 						})
 
 						if (onError) {

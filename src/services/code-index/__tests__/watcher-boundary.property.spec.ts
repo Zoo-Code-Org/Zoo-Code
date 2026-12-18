@@ -57,7 +57,10 @@ vi.mock("vscode", () => {
 function setup() {
 	// These doubles provide only the members used by watcher startup and the no-upsert batches below.
 	const config = { isFeatureConfigured: true } as CodeIndexConfigManager
-	const cache = {} as CacheManager
+	const cache = { deleteHash: vi.fn(), getHash: vi.fn() } as Pick<
+		CacheManager,
+		"deleteHash" | "getHash"
+	> as CacheManager
 	const store = {
 		initialize: vi.fn<IVectorStore["initialize"]>(),
 		upsertPoints: vi.fn<IVectorStore["upsertPoints"]>(),
