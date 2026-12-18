@@ -107,6 +107,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 		// Initialize tracking variables
 		const processedFiles = new Set<string>()
+		const fileHashes = new Map<string, string>()
+		const failedFilePaths = new Set<string>()
 		let processedCount = 0
 		let skippedCount = 0
 
@@ -118,12 +120,39 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Shared batch accumulators (protected by mutex)
 		let currentBatchBlocks: CodeBlock[] = []
 		let currentBatchTexts: string[] = []
-		let currentBatchFileInfos: { filePath: string; fileHash: string; isNew: boolean }[] = []
+		let currentBatchFilePaths = new Set<string>()
 		const activeBatchPromises = new Set<Promise<void>>()
 		let pendingBatchCount = 0
 
 		// Initialize block counter
 		let totalBlockCount = 0
+
+		const enqueueBatch = (batchBlocks: CodeBlock[], batchTexts: string[], batchFilePaths: Set<string>) => {
+			pendingBatchCount++
+
+			const batchPromise = batchLimiter(async () => {
+				const succeeded = await this.processBatch(
+					batchBlocks,
+					batchTexts,
+					scanWorkspace,
+					onError,
+					onBlocksIndexed,
+				)
+				if (!succeeded) {
+					for (const filePath of batchFilePaths) {
+						failedFilePaths.add(filePath)
+					}
+				}
+			})
+			activeBatchPromises.add(batchPromise)
+
+			// Clean up completed promises to prevent memory accumulation
+			const cleanupBatch = () => {
+				activeBatchPromises.delete(batchPromise)
+				pendingBatchCount--
+			}
+			void batchPromise.then(cleanupBatch, cleanupBatch)
+		}
 
 		// Process all files in parallel with concurrency control
 		const parsePromises = supportedPaths.map((filePath) =>
@@ -163,88 +192,70 @@ export class DirectoryScanner implements IDirectoryScanner {
 					onFileParsed?.(fileBlockCount)
 					processedCount++
 
+					if (signal?.aborted) {
+						throw new DOMException("Indexing aborted", "AbortError")
+					}
+
 					// Process embeddings if configured
-					if (this.embedder && this.qdrantClient && blocks.length > 0) {
-						// Add to batch accumulators
-						let addedBlocksFromFile = false
+					if (this.embedder && this.qdrantClient) {
+						const blocksToIndex: Array<{ block: CodeBlock; trimmedContent: string }> = []
 						for (const block of blocks) {
 							const trimmedContent = block.content.trim()
-							if (trimmedContent) {
-								const release = await mutex.acquire()
-								try {
-									currentBatchBlocks.push(block)
-									currentBatchTexts.push(trimmedContent)
-									addedBlocksFromFile = true
-
-									// Check if batch threshold is met
-									// Check abort signal before dispatching batch
-									if (signal?.aborted) {
-										throw new DOMException("Indexing aborted", "AbortError")
-									}
-
-									if (currentBatchBlocks.length >= this.batchSegmentThreshold) {
-										// Wait if we've reached the maximum pending batches
-										while (pendingBatchCount >= MAX_PENDING_BATCHES) {
-											if (signal?.aborted) {
-												throw new DOMException("Indexing aborted", "AbortError")
-											}
-											await Promise.race(activeBatchPromises)
-										}
-
-										// Copy current batch data and clear accumulators
-										const batchBlocks = [...currentBatchBlocks]
-										const batchTexts = [...currentBatchTexts]
-										const batchFileInfos = [...currentBatchFileInfos]
-										currentBatchBlocks = []
-										currentBatchTexts = []
-										currentBatchFileInfos = []
-
-										// Increment pending batch count
-										pendingBatchCount++
-
-										// Queue batch processing
-										const batchPromise = batchLimiter(() =>
-											this.processBatch(
-												batchBlocks,
-												batchTexts,
-												batchFileInfos,
-												scanWorkspace,
-												onError,
-												onBlocksIndexed,
-											),
-										)
-										activeBatchPromises.add(batchPromise)
-
-										// Clean up completed promises to prevent memory accumulation
-										const cleanupBatch = () => {
-											activeBatchPromises.delete(batchPromise)
-											pendingBatchCount--
-										}
-										void batchPromise.then(cleanupBatch, cleanupBatch)
-									}
-								} finally {
-									release()
-								}
+							if (trimmedContent.length > 0) {
+								blocksToIndex.push({ block, trimmedContent })
 							}
 						}
 
-						// Add file info once per file (outside the block loop)
-						if (addedBlocksFromFile) {
+						if (!isNewFile) {
+							await this.deletePointsForModifiedFile(filePath, signal)
+						}
+
+						if (blocksToIndex.length === 0) {
+							this.cacheManager.updateHash(filePath, currentFileHash)
+							return
+						}
+
+						for (const { block, trimmedContent } of blocksToIndex) {
 							const release = await mutex.acquire()
 							try {
-								totalBlockCount += fileBlockCount
-								currentBatchFileInfos.push({
-									filePath,
-									fileHash: currentFileHash,
-									isNew: isNewFile,
-								})
+								currentBatchBlocks.push(block)
+								currentBatchTexts.push(trimmedContent)
+								currentBatchFilePaths.add(filePath)
+
+								// Check abort signal before dispatching batch
+								if (signal?.aborted) {
+									throw new DOMException("Indexing aborted", "AbortError")
+								}
+
+								if (currentBatchBlocks.length >= this.batchSegmentThreshold) {
+									// Wait if we've reached the maximum pending batches
+									while (pendingBatchCount >= MAX_PENDING_BATCHES) {
+										if (signal?.aborted) {
+											throw new DOMException("Indexing aborted", "AbortError")
+										}
+										await Promise.race(activeBatchPromises)
+									}
+
+									// Transfer current batch data and reset accumulators
+									const batchBlocks = currentBatchBlocks
+									const batchTexts = currentBatchTexts
+									const batchFilePaths = currentBatchFilePaths
+									currentBatchBlocks = []
+									currentBatchTexts = []
+									currentBatchFilePaths = new Set<string>()
+
+									enqueueBatch(batchBlocks, batchTexts, batchFilePaths)
+								}
 							} finally {
 								release()
 							}
 						}
+
+						totalBlockCount += fileBlockCount
+						fileHashes.set(filePath, currentFileHash)
 					} else {
 						// Only update hash if not being processed in a batch
-						await this.cacheManager.updateHash(filePath, currentFileHash)
+						this.cacheManager.updateHash(filePath, currentFileHash)
 					}
 				} catch (error) {
 					// Re-throw AbortError — it's not a file processing error, just a user-initiated stop
@@ -289,29 +300,16 @@ export class DirectoryScanner implements IDirectoryScanner {
 		if (currentBatchBlocks.length > 0) {
 			const release = await mutex.acquire()
 			try {
-				// Copy current batch data and clear accumulators
-				const batchBlocks = [...currentBatchBlocks]
-				const batchTexts = [...currentBatchTexts]
-				const batchFileInfos = [...currentBatchFileInfos]
+				// Transfer current batch data and reset accumulators
+				const batchBlocks = currentBatchBlocks
+				const batchTexts = currentBatchTexts
+				const batchFilePaths = currentBatchFilePaths
 				currentBatchBlocks = []
 				currentBatchTexts = []
-				currentBatchFileInfos = []
-
-				// Increment pending batch count for final batch
-				pendingBatchCount++
+				currentBatchFilePaths = new Set<string>()
 
 				// Queue final batch processing
-				const batchPromise = batchLimiter(() =>
-					this.processBatch(batchBlocks, batchTexts, batchFileInfos, scanWorkspace, onError, onBlocksIndexed),
-				)
-				activeBatchPromises.add(batchPromise)
-
-				// Clean up completed promises to prevent memory accumulation
-				const cleanupBatch = () => {
-					activeBatchPromises.delete(batchPromise)
-					pendingBatchCount--
-				}
-				void batchPromise.then(cleanupBatch, cleanupBatch)
+				enqueueBatch(batchBlocks, batchTexts, batchFilePaths)
 			} finally {
 				release()
 			}
@@ -319,6 +317,13 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 		// Wait for all batch processing to complete
 		await Promise.all(activeBatchPromises)
+
+		// Commit file hashes only after every batch that contains the file's blocks succeeds.
+		for (const [filePath, fileHash] of fileHashes) {
+			if (!failedFilePaths.has(filePath)) {
+				this.cacheManager.updateHash(filePath, fileHash)
+			}
+		}
 
 		// Check abort signal before handling deleted files
 		if (signal?.aborted) {
@@ -389,61 +394,18 @@ export class DirectoryScanner implements IDirectoryScanner {
 	private async processBatch(
 		batchBlocks: CodeBlock[],
 		batchTexts: string[],
-		batchFileInfos: { filePath: string; fileHash: string; isNew: boolean }[],
 		scanWorkspace: string,
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
-	): Promise<void> {
-		if (batchBlocks.length === 0) return
+	): Promise<boolean> {
+		if (batchBlocks.length === 0) return true
 
 		let attempts = 0
-		let success = false
 		let lastError: Error | null = null
 
-		while (attempts < MAX_BATCH_RETRIES && !success) {
+		while (attempts < MAX_BATCH_RETRIES) {
 			attempts++
 			try {
-				// --- Deletion Step ---
-				const uniqueFilePaths = [
-					...new Set(
-						batchFileInfos
-							.filter((info) => !info.isNew) // Only modified files (not new)
-							.map((info) => info.filePath),
-					),
-				]
-				if (uniqueFilePaths.length > 0) {
-					try {
-						await this.qdrantClient.deletePointsByMultipleFilePaths(uniqueFilePaths)
-					} catch (deleteError: any) {
-						const errorStatus =
-							deleteError?.status || deleteError?.response?.status || deleteError?.statusCode
-						const errorMessage = deleteError instanceof Error ? deleteError.message : String(deleteError)
-
-						console.error(
-							`[DirectoryScanner] Failed to delete points for ${uniqueFilePaths.length} files before upsert in workspace ${scanWorkspace}:`,
-							deleteError,
-						)
-
-						TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
-							error: sanitizeErrorMessage(errorMessage),
-							stack:
-								deleteError instanceof Error
-									? sanitizeErrorMessage(deleteError.stack || "")
-									: undefined,
-							location: "processBatch:deletePointsByMultipleFilePaths",
-							fileCount: uniqueFilePaths.length,
-							errorStatus: errorStatus,
-						})
-
-						// Re-throw with workspace context
-						throw new Error(
-							`Failed to delete points for ${uniqueFilePaths.length} files. Workspace: ${scanWorkspace}. ${errorMessage}`,
-							{ cause: deleteError },
-						)
-					}
-				}
-				// --- End Deletion Step ---
-
 				// Create embeddings for batch
 				const { embeddings } = await this.embedder.createEmbeddings(batchTexts)
 
@@ -470,12 +432,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 				// Upsert points to Qdrant
 				await this.qdrantClient.upsertPoints(points)
 				onBlocksIndexed?.(batchBlocks.length)
-
-				// Update hashes for successfully processed files in this batch
-				for (const fileInfo of batchFileInfos) {
-					await this.cacheManager.updateHash(fileInfo.filePath, fileInfo.fileHash)
-				}
-				success = true
+				return true
 			} catch (error) {
 				lastError = error as Error
 				console.error(
@@ -497,7 +454,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 			}
 		}
 
-		if (!success && lastError) {
+		if (lastError) {
 			console.error(`[DirectoryScanner] Failed to process batch after ${MAX_BATCH_RETRIES} attempts`)
 			if (onError) {
 				// Preserve the original error message from embedders which now have detailed i18n messages
@@ -514,5 +471,38 @@ export class DirectoryScanner implements IDirectoryScanner {
 				)
 			}
 		}
+
+		return false
+	}
+
+	private async deletePointsForModifiedFile(filePath: string, signal?: AbortSignal): Promise<void> {
+		let attempts = 0
+		let lastError: unknown
+
+		while (attempts < MAX_BATCH_RETRIES) {
+			attempts++
+			if (signal?.aborted) {
+				throw new DOMException("Indexing aborted", "AbortError")
+			}
+			try {
+				await this.qdrantClient.deletePointsByMultipleFilePaths([filePath])
+				return
+			} catch (error) {
+				lastError = error
+				if (signal?.aborted) {
+					throw new DOMException("Indexing aborted", "AbortError")
+				}
+				if (attempts < MAX_BATCH_RETRIES) {
+					const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, attempts - 1)
+					await new Promise((resolve) => setTimeout(resolve, delay))
+					if (signal?.aborted) {
+						throw new DOMException("Indexing aborted", "AbortError")
+					}
+				}
+			}
+		}
+
+		const errorMessage = lastError instanceof Error ? lastError.message : String(lastError)
+		throw new Error(`Failed to delete existing points for modified file: ${errorMessage}`, { cause: lastError })
 	}
 }
