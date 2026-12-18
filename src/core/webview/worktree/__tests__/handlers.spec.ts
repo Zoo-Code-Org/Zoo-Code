@@ -27,7 +27,7 @@ describe("handleCreateWorktreeInclude", () => {
 		await fs.rm(cwd, { recursive: true, force: true })
 	})
 
-	it("reads current patterns on demand and waits for the editor", async () => {
+	it("keeps the source directory when it changes while the editor opens", async () => {
 		const document = makeTextDocument({ isUntitled: true, getText: () => "node_modules\n.env" })
 		const editor = makeTextEditor({ document })
 		vi.mocked(vscode.workspace.openTextDocument).mockResolvedValue(document)
@@ -37,13 +37,15 @@ describe("handleCreateWorktreeInclude", () => {
 				displayed = resolve
 			}),
 		)
-		const pending = handleCreateWorktreeInclude({ cwd, log })
+		const provider = { cwd, log }
+		const pending = handleCreateWorktreeInclude(provider)
 		await vi.waitFor(() => expect(vscode.window.showTextDocument).toHaveBeenCalled())
 		expect(vscode.window.showInformationMessage).not.toHaveBeenCalled()
 		expect(vscode.workspace.openTextDocument).toHaveBeenCalledExactlyOnceWith({
 			content: "node_modules\n.env",
 			language: "ignore",
 		})
+		provider.cwd = path.join(cwd, "other-repository")
 		displayed(editor)
 		const result = await pending
 		expect(result.success).toBe(true)

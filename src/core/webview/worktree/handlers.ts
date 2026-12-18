@@ -253,10 +253,11 @@ export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, 
 export async function handleCreateWorktreeInclude(
 	provider: Pick<ClineProvider, "cwd" | "log">,
 ): Promise<WorktreeResult> {
+	const cwd = provider.cwd
 	try {
-		const content = await fs.readFile(path.join(provider.cwd, ".gitignore"), "utf-8")
+		const content = await fs.readFile(path.join(cwd, ".gitignore"), "utf-8")
 		await openWorktreeIncludeDraft(content)
-		const message = t("worktrees:includeDraftOpened", { path: path.join(provider.cwd, ".worktreeinclude") })
+		const message = t("worktrees:includeDraftOpened", { path: path.join(cwd, ".worktreeinclude") })
 		void vscode.window.showInformationMessage(message)
 		return { success: true, message }
 	} catch (error) {

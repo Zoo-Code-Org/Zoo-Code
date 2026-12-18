@@ -14,7 +14,7 @@
    over a user-selected link remains a gap; VS Code owns the explicit write. *)
 (* Simplification: entry kinds did not affect actions, so derive the safety
    property from one written flag. Cost: about 15 minutes for this revision. *)
-(* Results: base 9 states passes; five faults fail. Host325/UI2/core16 pass.
+(* Results before origin extension: base 9 states passes; five faults fail. Host325/UI2/core16 pass.
    Four real-code faults fail tests. Five command/status faults also fail tests.
    Real Save As cancel/save/error and selected-link cases pass.
    No new defect was found by the model. It checks an abstraction.
@@ -32,30 +32,41 @@
    references are corrected. Respond is a fault-only action. Double-click
    drafts, default API mode and cwd stability are outside this write model.
    Each command can open a draft; neither draft writes before explicit Save. *)
-CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice, SharedResponse
-VARIABLES written, phase, confirmed, notice, pending
-vars == <<written, phase, confirmed, notice, pending>>
-Init == /\ written = FALSE /\ phase = "start" /\ confirmed = FALSE /\ notice = FALSE /\ pending = TRUE
+(* Before the origin model extension, expect a directory switch during open
+   to break guidance when it uses live cwd. Capture one source directory. *)
+(* Review6402497433: added=1 for guidance identity. Stale issue wording is
+   a gap in this model. The real handler regression fails before the fix. *)
+(* Origin extension cost: about 10 minutes. Base17states and six faults
+   have expected results. No independent model defect was found.
+   First run omitted switched from Respond; that run was not valid evidence. *)
+CONSTANTS DirectWrite, BoundPath, EarlyNotice, MissingNotice, SharedResponse, LiveDirectory
+VARIABLES written, phase, confirmed, notice, pending, switched
+vars == <<written, phase, confirmed, notice, pending, switched>>
+Init == /\ written = FALSE /\ phase = "start" /\ confirmed = FALSE /\ notice = FALSE /\ pending = TRUE /\ switched = FALSE
 Prepare == /\ phase = "start" /\ phase' = "prepared"
-           /\ written' = DirectWrite /\ notice' = EarlyNotice /\ UNCHANGED <<confirmed, pending>>
+           /\ written' = DirectWrite /\ notice' = EarlyNotice /\ UNCHANGED <<confirmed, pending, switched>>
 Display == /\ phase = "prepared" /\ phase' \in {"displayed", "failed"}
-           /\ notice' = ~MissingNotice /\ UNCHANGED <<written, confirmed, pending>>
+           /\ notice' = ~MissingNotice /\ UNCHANGED <<written, confirmed, pending, switched>>
 Discard == /\ phase = "displayed" /\ phase' = "closed"
-           /\ UNCHANGED <<written, confirmed, notice, pending>>
+           /\ UNCHANGED <<written, confirmed, notice, pending, switched>>
 CancelSave == /\ phase = "displayed" /\ phase' = "cancelled"
-              /\ UNCHANGED <<written, confirmed, notice, pending>>
+              /\ UNCHANGED <<written, confirmed, notice, pending, switched>>
 ChooseSave == /\ phase = "displayed" /\ phase' = "chosen"
-              /\ confirmed' = TRUE /\ UNCHANGED <<written, notice, pending>>
+              /\ confirmed' = TRUE /\ UNCHANGED <<written, notice, pending, switched>>
 Save == /\ phase = "chosen" /\ phase' \in {"saved", "saveFailed"}
-        /\ written' = (phase' = "saved") /\ UNCHANGED <<confirmed, notice, pending>>
+        /\ written' = (phase' = "saved") /\ UNCHANGED <<confirmed, notice, pending, switched>>
 ImplicitSave == /\ BoundPath /\ phase = "displayed"
                 /\ phase' = "saved" /\ written' = TRUE
-                /\ UNCHANGED <<confirmed, notice, pending>>
+                /\ UNCHANGED <<confirmed, notice, pending, switched>>
 Respond == /\ SharedResponse /\ phase \notin {"start", "prepared"}
            /\ pending' = ~SharedResponse
-           /\ UNCHANGED <<written, phase, confirmed, notice>>
+           /\ UNCHANGED <<written, phase, confirmed, notice, switched>>
+SwitchDirectory == /\ phase = "prepared" /\ ~switched /\ switched' = TRUE
+                   /\ UNCHANGED <<written, phase, confirmed, notice, pending>>
+GuidanceMatchesSource == phase \in {"displayed", "closed", "cancelled", "chosen", "saved", "saveFailed"}
+                        => (~LiveDirectory \/ ~switched)
 DraftKeepsPendingOperation == pending
-Next == Respond \/ Prepare \/ Display \/ Discard \/ CancelSave \/ ChooseSave \/ Save \/ ImplicitSave
+Next == SwitchDirectory \/ Respond \/ Prepare \/ Display \/ Discard \/ CancelSave \/ ChooseSave \/ Save \/ ImplicitSave
 NoWriteBeforeChoice == ~confirmed => ~written
 NoPrematureNotice == phase \in {"start", "prepared"} => ~notice
 DisplayHasNotice == phase \in {"displayed", "failed"} => notice
