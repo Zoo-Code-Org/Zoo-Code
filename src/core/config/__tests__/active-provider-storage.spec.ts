@@ -27,6 +27,50 @@ const profiles: ProviderSettings[] = [
 ]
 
 describe("active provider snapshot contract", () => {
+	it.each(
+		(["fresh", "loaded", "invalid", "unreadable"] as const).flatMap((state) =>
+			[false, true].flatMap((bound) => [false, true].map((lease) => ({ state, bound, lease }))),
+		),
+	)(
+		"allows empty replacement only with available storage: $state, provider=$bound, lease=$lease",
+		async ({ state, bound, lease }) => {
+			const { proxy, context, secrets } = await setup()
+			if (state === "loaded") await proxy.setProviderSettings(profiles[0], "prior")
+			if (state === "invalid" || state === "unreadable") {
+				secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
+				if (state === "unreadable")
+					vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+						if (key === ACTIVE_PROVIDER_SECRET_KEY) throw new Error("locked")
+						return secrets.get(key)
+					})
+				await proxy.initialize()
+				vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+			}
+			vi.mocked(context.secrets.store).mockClear()
+			const replacement = bound ? profiles[2] : {}
+			const allowed = bound || state === "fresh" || state === "loaded"
+			expect(proxy.canReplaceProviderSettings(replacement)).toBe(allowed)
+			const write = lease
+				? proxy.withProviderSettingsMutation((commit) => commit(replacement, "next"), { allowUnloaded: true })
+				: proxy.setProviderSettings(replacement, "next")
+			if (allowed) {
+				await write
+				expect(proxy.getProviderSettings()).toEqual(replacement)
+				expect(proxy.getGlobalState("currentApiConfigName")).toBe("next")
+				const loaded = await loadActiveProviderSettings(context.secrets)
+				expect(loaded).toMatchObject({
+					status: "loaded",
+					values: { ...replacement, currentApiConfigName: "next" },
+				})
+			} else {
+				await expect(write).rejects.toThrow("could not be loaded")
+				expect(context.secrets.store).not.toHaveBeenCalled()
+				expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe("raw-recovery-data")
+				expect(proxy.isProviderSettingsAvailable).toBe(false)
+			}
+		},
+	)
+
 	it.each(profiles.flatMap((source, i) => profiles.map((target, j) => ({ source, target, i, j }))))(
 		"a complete replacement never inherits credentials ($i -> $j)",
 		async ({ source, target, i, j }) => {

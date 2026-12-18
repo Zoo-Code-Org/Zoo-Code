@@ -1,6 +1,16 @@
 ------------------------- MODULE ApiConfiguration -------------------------
 EXTENDS TLC
 (***************************************************************************
+Review ratchet: API name selection must not erase unavailable data with a providerless profile.
+Source: API.setConfiguration and ContextProxy.commitProviderSettingsUnlocked. Sink: the active encrypted record.
+Review: https://github.com/Zoo-Code-Org/Zoo-Code/pull/3090#issuecomment-7815217524
+Expected: unavailable providerless selection is rejected. This is a known review finding, not a model discovery.
+The binding validator is an oracle: an accepted providerless target has no credentials.
+targetBound maps to the selected profile's apiProvider. available maps to the ContextProxy write gate.
+Cost: one Boolean input for provider binding, one fault config and a public API regression table.
+Results: base 76 states; unbound-recovery fault fails at 37. Both API replay cases fail before the fix.
+The prior six faults fail at 33, 62, 46, 62, 61 and 54 states. This ratchet adds one known finding.
+No new production defect was found by TLC. Import retains saved copies and skips ineligible activation.
 Review #3090: a missing snapshot must not replace an existing named profile with a partial patch.
 Review ratchet: hydration permits an empty seed only when all raw profiles are ID-only placeholders; raw parsing remains an oracle.
 Review ratchet: reload completion precedes the mutation guard and named save under one mutex.
@@ -20,36 +30,40 @@ The prior ActiveProviderStorage named-save action cannot represent target select
 CI ratchet: a schema-hidden raw name is not a new recovery profile. An unavailable active record accepts a saved target without changing its recovery values. TLC: base 62 states; cross-key, global-save, hidden-name, missing-legacy, preflight and repair faults fail at 29, 51, 35, 51, 50 and 43 states. The model does not prove the implementation or a cross-store transaction.
 ***************************************************************************)
 CONSTANT Fault
-VARIABLES kind, targetKey, rawName, available, live, saved, phase
-vars == <<kind, targetKey, rawName, available, live, saved, phase>>
+VARIABLES kind, targetKey, targetBound, rawName, available, live, saved, phase
+vars == <<kind, targetKey, targetBound, rawName, available, live, saved, phase>>
 Work == [name |-> "work", destination |-> "w", key |-> "old-work"]
 Target == [name |-> "target", destination |-> "t", key |-> targetKey]
 InitialSaved == [work |-> [Work EXCEPT !.key = "new-work"], target |-> Target]
 Init == /\ kind \in {"global", "same", "switch", "create", "repair", "missingLegacy"} /\ targetKey \in {"target-key", ""}
         /\ rawName \in IF kind = "create" THEN {"absent", "hidden", "corrupt", "unreadable"} ELSE {"absent"}
-        /\ available \in IF kind = "repair" THEN BOOLEAN ELSE {TRUE}
+        /\ targetBound \in IF kind = "switch" THEN BOOLEAN ELSE {TRUE}
+        /\ (targetBound \/ targetKey = "")
+        /\ available \in IF kind \in {"repair", "switch"} THEN BOOLEAN ELSE {TRUE}
         /\ live = Work /\ saved = InitialSaved /\ phase = IF kind = "missingLegacy" THEN "waiting" ELSE "ready"
 Hydrate == /\ phase = "waiting" /\ phase' = "ready"
-           /\ UNCHANGED <<kind, targetKey, rawName, available, live, saved>>
+           /\ UNCHANGED <<kind, targetKey, targetBound, rawName, available, live, saved>>
 Apply == /\ (phase = "ready" \/ (phase = "waiting" /\ Fault = "preflight"))
          /\ (kind # "missingLegacy" \/ Fault \in {"missingLegacy", "preflight"})
          /\ (kind # "create" \/ rawName = "absent" \/ Fault = "hiddenName")
+         /\ (kind # "switch" \/ available \/ targetBound \/ Fault = "unboundRecovery")
          /\ (kind # "repair" \/ available \/ Fault = "repairRecovery") /\ phase' = "applied"
          /\ live' = IF kind \in {"create", "repair"} THEN [Target EXCEPT !.key = "new-key"]
                     ELSE IF kind = "switch" THEN
                        IF Fault = "crossKey" THEN [Target EXCEPT !.key = live.key] ELSE Target
                     ELSE IF kind = "missingLegacy" THEN [Work EXCEPT !.key = ""] ELSE live
-         /\ UNCHANGED <<kind, targetKey, rawName, available, saved>>
+         /\ UNCHANGED <<kind, targetKey, targetBound, rawName, available, saved>>
 Save == /\ phase = "applied" /\ phase' = "done"
         /\ saved' = IF kind # "global" \/ Fault = "globalSave"
                     THEN [saved EXCEPT ![live.name] = live] ELSE saved
-        /\ UNCHANGED <<kind, targetKey, rawName, available, live>>
-Reject == /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<kind, targetKey, rawName, available, live, saved>>
+        /\ UNCHANGED <<kind, targetKey, targetBound, rawName, available, live>>
+Reject == /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<kind, targetKey, targetBound, rawName, available, live, saved>>
 Next == Hydrate \/ Apply \/ Save \/ Reject
 TargetSource == kind # "switch" \/ phase \in {"ready", "failed"} \/ live = Target
 GlobalDoesNotSave == kind # "global" \/ saved = InitialSaved
 HiddenNameStays == rawName = "absent" \/ (saved = InitialSaved /\ live = Work)
-UnavailableRecoveryStays == available \/ (saved = InitialSaved /\ live = Work)
+UnavailableRecoveryStays == kind # "repair" \/ available \/ (saved = InitialSaved /\ live = Work)
 MissingLegacyStays == kind # "missingLegacy" \/ (saved = InitialSaved /\ live = Work)
+UnboundRecoveryStays == kind # "switch" \/ available \/ targetBound \/ (saved = InitialSaved /\ live = Work)
 Spec == Init /\ [][Next]_vars
 =============================================================================

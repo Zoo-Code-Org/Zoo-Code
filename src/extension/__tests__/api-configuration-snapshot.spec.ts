@@ -218,6 +218,55 @@ it.each(["invalid", "unreadable"] as const)("does not save a partial profile aft
 	expect(await context.secrets.get("zoo_active_provider")).toBe(raw)
 })
 
+it.each(["invalid", "unreadable"] as const)(
+	"preserves recovery data when selecting a providerless profile: %s",
+	async (kind) => {
+		const { api, manager, proxy, context } = await setup(
+			{ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" },
+			"work",
+		)
+		await manager.saveConfig("empty", {})
+		const get = vi.mocked(context.secrets.get).getMockImplementation()
+		if (!get) throw new Error("Missing secret storage fixture")
+		const raw = "raw-recovery-data"
+		await context.secrets.store("zoo_active_provider", raw)
+		if (kind === "unreadable")
+			vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+				if (key === "zoo_active_provider") throw new Error("locked")
+				return get(key)
+			})
+		await proxy.initialize()
+		vi.mocked(context.secrets.get).mockImplementation(get)
+		const saved = await context.secrets.get("roo_cline_config_api_config")
+		vi.mocked(context.secrets.store).mockClear()
+		vi.mocked(context.globalState.update).mockClear()
+		await expect(api.setConfiguration({ currentApiConfigName: "empty", timeFormat: "24h" })).rejects.toThrow(
+			"could not be loaded",
+		)
+		expect(context.secrets.store).not.toHaveBeenCalled()
+		expect(context.globalState.update).not.toHaveBeenCalled()
+		expect(await context.secrets.get("zoo_active_provider")).toBe(raw)
+		expect(await context.secrets.get("roo_cline_config_api_config")).toBe(saved)
+		expect(proxy.isProviderSettingsAvailable).toBe(false)
+	},
+)
+
+it.each([false, true])("allows explicit recovery to a keyless provider, existing=$s", async (exists) => {
+	const { api, manager, proxy, context } = await setup(
+		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" },
+		"work",
+	)
+	const target = { apiProvider: providerIdentifiers.ollama, ollamaBaseUrl: "http://localhost:11434" }
+	if (exists) await manager.saveConfig("recovery", target)
+	await context.secrets.store("zoo_active_provider", "raw-recovery-data")
+	await proxy.initialize()
+	await api.setConfiguration({ currentApiConfigName: "recovery", ...(exists ? {} : target) })
+	expect(proxy.getProviderSettings()).toMatchObject(target)
+	expect(proxy.getProviderSettings().openAiApiKey).toBeUndefined()
+	expect(proxy.getGlobalState("currentApiConfigName")).toBe("recovery")
+	expect(await manager.getProfile({ name: "work" })).toMatchObject({ openAiApiKey: "saved-key" })
+})
+
 it.each(["endpoint", "provider"] as const)("rejects schema-invalid %s input through the public API", async (fault) => {
 	const original = {
 		apiProvider: providerIdentifiers.openai,

@@ -109,6 +109,11 @@ export class ContextProxy {
 		return this.canPatchProviderSettings
 	}
 
+	/** Recovery needs an explicit provider. A loaded or fresh record can also accept an empty profile. */
+	public canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
+		return this.canPatchProviderSettings || !!values.apiProvider
+	}
+
 	private stateCache: GlobalState
 	private secretCache: SecretState
 	private _isInitialized = false
@@ -786,7 +791,9 @@ export class ContextProxy {
 	}
 
 	private async commitProviderSettingsUnlocked(patch: ActiveProviderSettings, replace: boolean) {
-		if (!replace && !this.canPatchProviderSettings) throw new ProviderSettingsUnavailableError()
+		if (replace ? !this.canReplaceProviderSettings(patch) : !this.canPatchProviderSettings) {
+			throw new ProviderSettingsUnavailableError()
+		}
 		const candidate: ActiveProviderSettings = replace
 			? {
 					...(this.activeProviderSettings.currentApiConfigName === undefined

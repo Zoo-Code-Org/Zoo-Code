@@ -41,6 +41,7 @@ import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
+import { ProviderSettingsUnavailableError } from "../core/config/ContextProxy"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
@@ -694,9 +695,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			}
 			const seed =
 				profilePatch.apiProvider !== undefined && profilePatch.apiProvider !== target.apiProvider ? {} : target
+			const replacement = { ...pickActiveProviderValues(seed), ...profilePatch }
+			if (!proxy.canReplaceProviderSettings(replacement)) throw new ProviderSettingsUnavailableError()
 			const globals = Object.fromEntries(Object.entries(values).filter(([key]) => !isActiveProviderKey(key)))
 			await proxy.setValues(globals)
-			await proxy.setProviderSettings({ ...pickActiveProviderValues(seed), ...profilePatch }, targetName)
+			await proxy.setProviderSettings(replacement, targetName)
 			if (changesProfile)
 				await manager.saveConfig(targetName, pickActiveProviderValues(proxy.getProviderSettings()))
 		} else if (changesProfile) {

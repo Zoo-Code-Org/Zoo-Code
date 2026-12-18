@@ -149,6 +149,7 @@ describe("importExport", () => {
 				return Promise.resolve({})
 			}),
 			setProviderSettings: vi.fn(),
+			canReplaceProviderSettings: vi.fn().mockReturnValue(true),
 			getValue: vi.fn(),
 		} as unknown as ReturnType<typeof vi.mocked<ContextProxy>>
 
@@ -254,6 +255,30 @@ describe("importExport", () => {
 			else expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", profileMetadata)
+		})
+
+		it("keeps imported profiles without activating an ineligible recovery selection", async () => {
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					providerProfiles: { currentApiConfigName: "empty", apiConfigs: { empty: { id: "empty-id" } } },
+					globalSettings: { mode: "code" },
+				}),
+			)
+			mockContextProxy.canReplaceProviderSettings.mockReturnValue(false)
+			const result = await importSettingsFromPath("/test/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result.success).toBe(true)
+			expect(result.providerProfiles?.apiConfigs.empty).toEqual({ id: "empty-id" })
+			expect(result.warnings).toEqual([
+				"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
+			])
+			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
+				expect.objectContaining({ apiConfigs: expect.objectContaining({ empty: { id: "empty-id" } }) }),
+			)
+			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
 		})
 
 		it("waits for each provider-state write before reporting success", async () => {

@@ -8,6 +8,14 @@ The active record contains version 1, a revision identifier, and complete profil
 Indexing and image settings keep their global ownership. Named profiles remain a separate encrypted store.
 The active record is the authority for requests. Legacy per-field settings are recovery sources only.
 
+Replacement eligibility is one shared rule at the active write boundary.
+A loaded record or a fresh empty installation can accept an empty profile.
+An unavailable record requires a profile with an explicit provider. A provider without a key can be valid.
+The API checks eligibility before global writes. The locked commit checks it again before the active write.
+Import keeps saved profiles but skips an ineligible activation and returns a warning.
+Existing raw-name and unchanged-target checks still protect saved recovery copies.
+Creating a new name with an explicit provider is permitted recovery when the raw name is absent.
+
 The storage domain combines the client identity with a namespace stored under the host storage root.
 A mutation takes the local mutex and the host file lock. It checks the revision before supporting writes.
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
@@ -31,6 +39,9 @@ Sources:
 - https://code.visualstudio.com/api/references/vscode-api#SecretStorage
 - https://code.visualstudio.com/api/advanced-topics/remote-extensions#persisting-extension-data-or-state
 - https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
+- https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+
+The OWASP source supports central checks at each protected operation. Here the rule controls recovery, not user access.
 
 The encrypted store does not enforce fencing tokens. The filesystem lock must remain held until each store settles.
 A lease alone cannot stop a paused writer after lock loss. Treat this as a platform assumption.

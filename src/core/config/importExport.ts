@@ -298,11 +298,15 @@ async function applySettingsImport(
 		const currentProviderName = providerProfiles.currentApiConfigName
 		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
 
-		// TODO: It seems like we don't need to have the provider settings in
-		// the proxy; we can just use providerSettingsManager as the source of
-		// truth.
+		// Import keeps saved profiles, but an empty selection cannot replace unavailable recovery data.
 		if (currentProvider) {
-			await contextProxy.setProviderSettings(currentProvider, currentProviderName)
+			if (contextProxy.canReplaceProviderSettings(currentProvider)) {
+				await contextProxy.setProviderSettings(currentProvider, currentProviderName)
+			} else {
+				warnings.push(
+					"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
+				)
+			}
 		}
 
 		await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
