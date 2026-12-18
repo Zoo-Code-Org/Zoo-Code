@@ -22,6 +22,7 @@
 \* Expect the existing model and faults to stay unchanged: no new model finding.
 \* Result: unchanged base passes 4 states; all three fault checks fail. Null model result.
 \* All 41 real HTTP tests pass after the fixture fix; the forced-GC replay also passes.
+\* Main now includes the same fixture ownership fix in #2948; this branch uses that version.
 \* Cost: about 5 minutes for ownership inspection, GC replay, and the two-line fix.
 CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify
 VARIABLES row, panel, flow

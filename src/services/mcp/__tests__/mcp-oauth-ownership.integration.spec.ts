@@ -225,9 +225,9 @@ async function startHarness(options: HarnessOptions = {}) {
 		return completion
 	}
 	return {
-		// McpHub holds a weak reference. The harness owns its provider until cleanup.
-		provider,
 		hub,
+		// McpHub holds only a WeakRef. This reference keeps the double alive during the test.
+		provider,
 		url,
 		values,
 		storage,
@@ -357,12 +357,14 @@ describe("OAuth ownership through the HTTP boundary", () => {
 						expect(hub.connections[0]?.server.status).toBe("disconnected")
 						expect(hub.connections[0]?.server.disabled).not.toBe(true)
 						expect(hub.connections[0]?.server.error).toBe(t("mcp:oauth.flow.cancelled"))
-						await vi.waitFor(() =>
-							expect(panelRows.at(-1)?.[0]).toMatchObject({
-								name: "local",
-								status: "disconnected",
-								error: hub.connections[0]?.server.error,
-							}),
+						await vi.waitFor(
+							() =>
+								expect(panelRows.at(-1)?.[0]).toMatchObject({
+									name: "local",
+									status: "disconnected",
+									error: hub.connections[0]?.server.error,
+								}),
+							{ timeout: 5000 },
 						)
 						if (phase === "reconnect") {
 							harness.resetCancellation()

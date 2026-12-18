@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 
 type StoryProps = Record<string, unknown>
 type Story = (props: StoryProps) => React.ReactNode | Promise<React.ReactNode>
@@ -33,6 +33,53 @@ export const stories: Record<string, Story> = {
 						uriScheme="vscode"
 					/>
 				</div>
+			</AppProviders>
+		)
+	},
+
+	"worktree-include-draft": async () => {
+		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/worktrees/WorktreesView"),
+		])
+		function Scene() {
+			useEffect(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeList",
+							worktrees: [],
+							isGitRepo: true,
+							isMultiRoot: false,
+							isSubfolder: false,
+							gitRootPath: "/workspace",
+						},
+					}),
+				)
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeIncludeStatus",
+							worktreeIncludeStatus: {
+								exists: false,
+								hasGitignore: true,
+								gitignoreContent: "node_modules\n.env",
+							},
+						},
+					}),
+				)
+			}, [])
+			return (
+				<div
+					data-testid="worktree-draft-story"
+					className="w-[380px] h-[520px] bg-vscode-editor-background text-vscode-foreground">
+					<WorktreesView />
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Scene />
 			</AppProviders>
 		)
 	},
