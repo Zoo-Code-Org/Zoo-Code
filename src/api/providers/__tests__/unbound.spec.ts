@@ -7,8 +7,9 @@ import { UnboundHandler } from "../unbound"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
 
+const createMock = vi.hoisted(() => vi.fn())
+
 vi.mock("openai", () => {
-	const createMock = vi.fn()
 	return {
 		default: vi.fn(function () {
 			return {
@@ -58,6 +59,27 @@ describe("UnboundHandler", () => {
 				}),
 			}),
 		)
+	})
+
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const mockCreate = createMock
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = new UnboundHandler({ unboundApiKey: "test-key", unboundModelId: "openai/gpt-4o" }).createMessage(
+			"instructions",
+			[],
+		)
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		await expect(stream.next()).rejects.toMatchObject({
+			message:
+				"Unbound completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+			cause: error,
+		})
 	})
 
 	it("streams reasoning chunks from delta.reasoning_content", async () => {

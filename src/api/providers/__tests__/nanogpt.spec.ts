@@ -648,6 +648,49 @@ describe("NanoGptHandler", () => {
 		expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("temperature")
 	})
 
+	it("redacts the API key in a terminated stream's socket cause", async () => {
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" } }] }
+				throw new TypeError("terminated", {
+					cause: { message: "socket closed with secret-key", code: "ECONNRESET" },
+				})
+			})(),
+		)
+		const handler = new NanoGptHandler({ nanoGptApiKey: "secret-key", nanoGptModelId: "model:thinking" })
+		const log = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			const stream = handler.createMessage("sys", messages)
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+			const failure = await stream.next().catch((error: unknown) => error)
+			expect(failure).toBeInstanceOf(Error)
+			expect(failure).toMatchObject({
+				message:
+					"NanoGPT streaming error: terminated (response stream ended unexpectedly; cause: socket closed with [REDACTED]; code: ECONNRESET)",
+			})
+			expect(failure).not.toHaveProperty("cause")
+			expect(log).toHaveBeenCalledOnce()
+			expect(JSON.stringify(log.mock.calls)).not.toContain("secret-key")
+		} finally {
+			log.mockRestore()
+		}
+	})
+
+	it("redacts credentials when the SDK rejects with a string", async () => {
+		mockCreate.mockRejectedValueOnce("connection lost with secret-key")
+		const handler = new NanoGptHandler({ nanoGptApiKey: "secret-key", nanoGptModelId: "model:thinking" })
+		const log = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			await expect(collectStream(handler.createMessage("sys", messages))).rejects.toMatchObject({
+				message: "NanoGPT streaming error: connection lost with [REDACTED]",
+			})
+			expect(log).toHaveBeenCalledOnce()
+			expect(JSON.stringify(log.mock.calls)).not.toContain("secret-key")
+		} finally {
+			log.mockRestore()
+		}
+	})
+
 	it("keeps unauthenticated catalog fetches public and preserves streaming error metadata while redacting", async () => {
 		const errorDetails = [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "10s" }]
 		mockCreate.mockRejectedValue(

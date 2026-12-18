@@ -71,6 +71,23 @@ describe("KenariHandler", () => {
 		)
 	})
 
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = new KenariHandler(mockOptions).createMessage("instructions", [])
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		await expect(stream.next()).rejects.toMatchObject({
+			message:
+				"Kenari completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+			cause: error,
+		})
+	})
+
 	describe("fetchModel", () => {
 		it("returns the configured model info", async () => {
 			const handler = new KenariHandler(mockOptions)
