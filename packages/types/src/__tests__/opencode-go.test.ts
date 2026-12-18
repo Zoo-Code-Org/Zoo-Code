@@ -15,6 +15,7 @@ import { reasoningEffortsExtended } from "../model.js"
 
 describe("opencode-go registry", () => {
 	const anthropicFormatModels = [
+		"qwen4-max",
 		"qwen3.8-max",
 		"qwen3.8-flash",
 		"qwen3.7-max",
@@ -112,6 +113,22 @@ describe("opencode-go registry", () => {
 				outputPrice: 6.0,
 				cacheReadsPrice: 0.25,
 				cacheWritesPrice: 2.5,
+			})
+			expect(info?.preserveReasoning).toBeUndefined()
+		})
+
+		it("exposes current Qwen4 Max capabilities and Go pricing", () => {
+			const info = getOpencodeGoModelInfo("qwen4-max")
+			expect(info).toMatchObject({
+				maxTokens: 131_072,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 1.5,
+				outputPrice: 4.5,
+				cacheReadsPrice: 0.3,
+				cacheWritesPrice: 1.875,
 			})
 			expect(info?.preserveReasoning).toBeUndefined()
 		})

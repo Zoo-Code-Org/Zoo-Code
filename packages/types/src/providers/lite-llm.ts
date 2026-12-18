@@ -77,6 +77,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"qwen3.7-plus",
 	"qwen3.7-max",
 	"qwen3.8-max",
+	"qwen4-max",
 ] as const
 
 const LITELLM_PRESERVE_REASONING_MODEL_ID_SET = new Set<string>(LITELLM_PRESERVE_REASONING_MODEL_IDS)

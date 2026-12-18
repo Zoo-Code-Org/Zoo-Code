@@ -455,6 +455,24 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Qwen3.8 Flash is Alibaba's fast multimodal reasoning model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	"qwen4-max": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// International (Singapore) list prices from
+		// https://www.alibabacloud.com/help/en/model-studio/model-pricing. Qwen4 cache
+		// prices deviate from the standard ratios; cache writes model the documented
+		// ~125% 5m rate and cache reads use the typical 20% implicit rate (exact
+		// rates are console-only).
+		inputPrice: 1.5,
+		outputPrice: 4.5,
+		cacheReadsPrice: 0.3,
+		cacheWritesPrice: 1.875,
+		description:
+			"Qwen4 Max is Alibaba's flagship multimodal reasoning model with a 1M context window, 131k max output (262k in thinking mode), and long-horizon coding and agentic capabilities. Available via the Opencode Go plan.",
+	},
 
 	// --- DeepSeek ---
 	"deepseek-v4-pro": {
@@ -754,6 +772,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
  */
 export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
 	// --- Alibaba Qwen ---
+	"qwen4-max",
 	"qwen3.8-max",
 	"qwen3.8-flash",
 	"qwen3.7-max",
