@@ -1,6 +1,6 @@
 // npx vitest run src/core/tools/__tests__/ToolRepetitionDetector.spec.ts
 
-import type { ToolName } from "@roo-code/types"
+import type { LineRange, ToolName } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
 
@@ -429,6 +429,116 @@ describe("ToolRepetitionDetector", () => {
 			expect(detector.check(legacyTool).action).toBe("allow")
 			expect(detector.check(legacyTool).action).toBe("allow")
 			expect(detector.check(legacyTool).action).toBe("soft_block")
+		})
+	})
+
+	// ===== Same-path read streak (#2141) =====
+	//
+	// The exact-match guard above only counts calls with identical arguments.
+	// A model that reads one file at different line anchors produces a fresh
+	// argument set every time, so nothing fired and the reads filled the
+	// context window (issue #2141). The path streak below counts reads of the
+	// same path regardless of the other arguments.
+	describe("same-path read streak", () => {
+		function createNativeReadFile(path: string, nativeArgs: Record<string, unknown>): ToolUse {
+			return {
+				type: "tool_use",
+				name: "read_file",
+				params: {},
+				partial: false,
+				nativeArgs,
+			} as unknown as ToolUse
+		}
+
+		function createLegacyReadFile(files: Array<{ path: string; lineRanges?: LineRange[] }>): ToolUse {
+			return {
+				type: "tool_use",
+				name: "read_file",
+				params: {},
+				partial: false,
+				nativeArgs: { files, _legacyFormat: true },
+			} as unknown as ToolUse
+		}
+
+		it("blocks reads of one file at different anchors inside one call sequence", () => {
+			// The exact sequence from the #2141 screenshots: one assistant
+			// message reading loader.c at a moving anchor line.
+			const detector = new ToolRepetitionDetector(2, 3)
+			const anchors = [2042, 2010, 439, 2042, 2010]
+
+			const actions = anchors.map(
+				(anchor) =>
+					detector.check(
+						createNativeReadFile("loader.c", {
+							path: "loader.c",
+							mode: "indentation",
+							indentation: { anchor_line: anchor },
+						}),
+					).action,
+			)
+
+			expect(actions).toEqual(["allow", "allow", "soft_block", "hard_block", "allow"])
+		})
+
+		it("counts legacy files-array reads of the same path as one streak", () => {
+			const detector = new ToolRepetitionDetector(2, 3)
+			const read = (range: LineRange) =>
+				detector.check(createLegacyReadFile([{ path: "a.txt", lineRanges: [range] }])).action
+
+			expect(read({ start: 1, end: 20 })).toBe("allow")
+			expect(read({ start: 30, end: 40 })).toBe("allow")
+			expect(read({ start: 1, end: 40 })).toBe("soft_block")
+		})
+
+		it("resets the path streak when a different tool call runs between reads", () => {
+			const detector = new ToolRepetitionDetector(2, 3)
+			const read = (offset: number) =>
+				detector.check(createNativeReadFile("a.txt", { path: "a.txt", offset })).action
+			const write = (content: string) =>
+				detector.check({
+					type: "tool_use",
+					name: "write_to_file",
+					params: {},
+					partial: false,
+					nativeArgs: { path: "b.txt", content },
+				} as unknown as ToolUse).action
+
+			expect(read(1)).toBe("allow")
+			expect(read(2)).toBe("allow")
+			expect(write("x")).toBe("allow")
+			// A write intervened, so these reads start a fresh streak.
+			expect(read(3)).toBe("allow")
+			expect(read(4)).toBe("allow")
+			// The fresh streak re-accumulates: the soft limit of 2 fires on
+			// the third consecutive read of the same path.
+			expect(read(5)).toBe("soft_block")
+		})
+
+		it("never path-blocks repeated writes to one file with different content", () => {
+			const detector = new ToolRepetitionDetector(2, 3)
+			const write = (content: string) =>
+				detector.check({
+					type: "tool_use",
+					name: "write_to_file",
+					params: {},
+					partial: false,
+					nativeArgs: { path: "a.txt", content },
+				} as unknown as ToolUse).action
+
+			expect(write("one")).toBe("allow")
+			expect(write("two")).toBe("allow")
+			expect(write("three")).toBe("allow")
+		})
+
+		it("never path-blocks when both limits are disabled", () => {
+			const detector = new ToolRepetitionDetector(0, 0)
+			const read = (offset: number) =>
+				detector.check(createNativeReadFile("a.txt", { path: "a.txt", offset })).action
+
+			expect(read(1)).toBe("allow")
+			expect(read(2)).toBe("allow")
+			expect(read(3)).toBe("allow")
+			expect(read(4)).toBe("allow")
 		})
 	})
 })

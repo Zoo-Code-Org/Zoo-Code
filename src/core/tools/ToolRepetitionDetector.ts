@@ -1,5 +1,5 @@
 import stringify from "safe-stable-stringify"
-import { normalizeToolRepetitionSoftLimit } from "@roo-code/types"
+import { isLegacyReadFileParams, normalizeToolRepetitionSoftLimit, type ReadFileToolParams } from "@roo-code/types"
 import { ToolUse } from "../../shared/tools"
 import { t } from "../../i18n"
 
@@ -36,10 +36,16 @@ export type RepetitionCheckResult =
  *    stops and the user is asked for guidance. This limit is supplied by the
  *    caller from `consecutiveMistakeLimit`, so the existing consecutive mistake
  *    limit also governs repeated identical tool calls.
+ * Reads of one file also share a path streak: calls that change only the line
+ * arguments never repeat exactly, so the streak counts read_file calls of the
+ * same path no matter what the other arguments are (issue #2141). Any call of
+ * another tool resets the path streak.
  */
 export class ToolRepetitionDetector {
 	private previousToolCallJson: string | null = null
 	private consecutiveIdenticalToolCallCount: number = 0
+	private previousReadFilePath: string | null = null
+	private consecutiveSamePathReadCount: number = 0
 	private softWarningLimit: number
 	private hardStopLimit: number
 
@@ -79,9 +85,25 @@ export class ToolRepetitionDetector {
 			this.previousToolCallJson = currentToolCallJson
 		}
 
+		// Reads of one file at moving anchors serialize differently, so the
+		// exact streak above never fires for them (#2141). The path streak
+		// counts reads of the same path no matter what the other arguments
+		// are. Any non-read call resets it.
+		const readFilePath = this.extractReadFilePath(currentToolCallBlock)
+		if (readFilePath !== null && this.previousReadFilePath === readFilePath) {
+			this.consecutiveSamePathReadCount++
+		} else {
+			this.consecutiveSamePathReadCount = 0
+			this.previousReadFilePath = readFilePath
+		}
+
 		// Hard stop check (0 means unlimited / disabled).
 		// Checked first so it always takes precedence over the soft warning.
-		if (this.hardStopLimit > 0 && this.consecutiveIdenticalToolCallCount >= this.hardStopLimit) {
+		if (
+			this.hardStopLimit > 0 &&
+			(this.consecutiveIdenticalToolCallCount >= this.hardStopLimit ||
+				this.consecutiveSamePathReadCount >= this.hardStopLimit)
+		) {
 			// Reset counters to allow recovery if user guides the AI past this point
 			this.reset()
 
@@ -97,7 +119,11 @@ export class ToolRepetitionDetector {
 		// Soft warning check (0 means unlimited / disabled).
 		// Do NOT reset the counter here so continued repetition escalates to a
 		// hard stop.
-		if (this.softWarningLimit > 0 && this.consecutiveIdenticalToolCallCount >= this.softWarningLimit) {
+		if (
+			this.softWarningLimit > 0 &&
+			(this.consecutiveIdenticalToolCallCount >= this.softWarningLimit ||
+				this.consecutiveSamePathReadCount >= this.softWarningLimit)
+		) {
 			return {
 				action: "soft_block",
 				message: t("tools:toolRepetitionSoftBlock", { toolName: currentToolCallBlock.name }),
@@ -132,6 +158,30 @@ export class ToolRepetitionDetector {
 	private reset(): void {
 		this.consecutiveIdenticalToolCallCount = 0
 		this.previousToolCallJson = null
+		this.consecutiveSamePathReadCount = 0
+		this.previousReadFilePath = null
+	}
+
+	/**
+	 * Returns the file path of a read_file call, or null for every other
+	 * tool. Legacy calls carry a files array; the first entry decides the
+	 * streak key, which covers the single-file loop from issue #2141.
+	 */
+	private extractReadFilePath(toolUse: ToolUse): string | null {
+		if (toolUse.name !== "read_file") {
+			return null
+		}
+		// ToolUse is generic over every tool name, so the args union needs
+		// narrowing to the read_file shape.
+		const args = toolUse.nativeArgs as unknown as ReadFileToolParams | undefined
+		if (!args) {
+			return null
+		}
+		if (isLegacyReadFileParams(args)) {
+			const first = args.files[0]
+			return typeof first?.path === "string" ? first.path : null
+		}
+		return typeof args.path === "string" ? args.path : null
 	}
 
 	/**

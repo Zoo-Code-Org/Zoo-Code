@@ -16,6 +16,12 @@
 //   5. updateLimits keeps n but applies the new limits on the next call.
 //   6. Escalation: once soft blocked, repeating the same call reaches a hard
 //      block within (hard - n) more calls, so a soft block never repeats forever.
+//   7. Same-path read streak (#2141): reads of one file at different anchors
+//      count toward the same streak (np). The decision reads max(n, np), so
+//      same-path reads can never execute past the hard limit, and non-read
+//      calls reset np. The expected path keys live in the fixture metadata,
+//      never in a copy of the production extraction, and the multi-file
+//      legacy fixtures pin the first-entry rule from both orders.
 
 import type { ToolName } from "@roo-code/types"
 import { normalizeToolRepetitionSoftLimit } from "@roo-code/types"
@@ -187,5 +193,198 @@ describe("ToolRepetitionDetector exhaustive model check", () => {
 		expect(HARD_VALUES).toEqual(expect.arrayContaining([0, 1, UNLIMITED]))
 		expect(SOFT_VALUES).toEqual(expect.arrayContaining([0, 1]))
 		expect(SWITCH_HARD_VALUES).toEqual(expect.arrayContaining([0, UNLIMITED]))
+	})
+})
+
+// ===== Same-path read streak (#2141) =====
+//
+// The exact-match generator above only repeats or swaps two full calls, so
+// its exact streak and its path streak always agree. This section enumerates
+// calls that differ only in their positional arguments (a moving anchor line),
+// which is the #2141 loop, and checks the detector against the same oracle
+// the TLA model RepeatReadGuard.tla encodes.
+
+type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "readLegacyAC" | "readLegacyCA" | "writeA1" | "writeA2"
+
+// pathKey is hand-written fixture metadata: the streak key the detector is
+// CONTRACTED to derive from the block. The oracle must not derive it through
+// the production extraction, or a mirrored bug in both would pass unnoticed.
+// The multi-file legacy fixtures pin the first-entry rule from both sides:
+// readLegacyAC ([a.txt, c.txt]) keys on a.txt, readLegacyCA ([c.txt, a.txt])
+// keys on c.txt. Every block is a typed literal: the compiler, not an
+// assertion, checks the fixture shapes.
+const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> = {
+	readA1: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+		},
+		pathKey: "a.txt",
+	},
+	readA2: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
+		},
+		pathKey: "a.txt",
+	},
+	readB: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
+		},
+		pathKey: "b.txt",
+	},
+	readLegacyA: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] }],
+				_legacyFormat: true,
+			},
+		},
+		pathKey: "a.txt",
+	},
+	readLegacyAC: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [
+					{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] },
+					{ path: "c.txt", lineRanges: [{ start: 3, end: 4 }] },
+				],
+				_legacyFormat: true,
+			},
+		},
+		pathKey: "a.txt",
+	},
+	readLegacyCA: {
+		block: {
+			type: "tool_use",
+			name: "read_file",
+			params: {},
+			partial: false,
+			nativeArgs: {
+				files: [
+					{ path: "c.txt", lineRanges: [{ start: 3, end: 4 }] },
+					{ path: "a.txt", lineRanges: [{ start: 1, end: 2 }] },
+				],
+				_legacyFormat: true,
+			},
+		},
+		pathKey: "c.txt",
+	},
+	writeA1: {
+		block: {
+			type: "tool_use",
+			name: "write_to_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", content: "one" },
+		},
+		pathKey: null,
+	},
+	writeA2: {
+		block: {
+			type: "tool_use",
+			name: "write_to_file",
+			params: {},
+			partial: false,
+			nativeArgs: { path: "a.txt", content: "two" },
+		},
+		pathKey: null,
+	},
+}
+
+const PATH_LIMITS: Limits[] = [
+	[2, 3],
+	[2, 5],
+	[1, 3],
+	[0, 3],
+	[2, 0],
+	[0, 0],
+	[2, UNLIMITED],
+]
+
+function callSequences(maxLength: number): CallEvent[][] {
+	const result: CallEvent[][] = [[]]
+	let frontier: CallEvent[][] = [[]]
+	for (let length = 1; length <= maxLength; length++) {
+		frontier = frontier.flatMap((seq) => (Object.keys(PATH_CALLS) as CallEvent[]).map((e) => [...seq, e]))
+		result.push(...frontier)
+	}
+	return result
+}
+
+function checkPathTrace(initial: Limits, events: CallEvent[]) {
+	const detector = new ToolRepetitionDetector(...initial)
+	const [soft, hard] = initial
+	const hardEnabled = isHardEnabled(hard)
+	const effectiveSoft = normalizeToolRepetitionSoftLimit(soft, hard)
+
+	let previous: { block: ToolUse; pathKey: string | null } | null = null
+	let n = 0
+	let previousReadPath: string | null = null
+	let np = 0
+
+	for (let i = 0; i < events.length; i++) {
+		const current = PATH_CALLS[events[i]]
+		n = previous === current ? n + 1 : 0
+
+		const readPath = current.pathKey
+		if (readPath !== null && previousReadPath === readPath) {
+			np += 1
+		} else {
+			np = 0
+			previousReadPath = readPath
+		}
+
+		const expected: Action =
+			hardEnabled && (n >= hard || np >= hard)
+				? "hard_block"
+				: effectiveSoft > 0 && (n >= effectiveSoft || np >= effectiveSoft)
+					? "soft_block"
+					: "allow"
+		const actual = detector.check({ ...current.block }).action
+
+		if (actual !== expected) {
+			throw new Error(
+				`path-streak property violated at step ${i}: expected ${expected} got ${actual}\n` +
+					`  limits=[${initial}] n=${n} np=${np} events=${events.join(",")}`,
+			)
+		}
+
+		previous = current
+		if (actual === "hard_block") {
+			n = 0
+			np = 0
+			previous = null
+			previousReadPath = null
+		}
+	}
+}
+
+describe("ToolRepetitionDetector same-path streak model check", () => {
+	it("never lets same-path reads at different anchors run past the hard limit", () => {
+		for (const limits of PATH_LIMITS) {
+			for (const events of callSequences(5)) {
+				checkPathTrace(limits, events)
+			}
+		}
 	})
 })

@@ -1,0 +1,122 @@
+---- MODULE RepeatReadGuard ----
+\* Source: presentAssistantMessage feeds every complete tool_use block to
+\* ToolRepetitionDetector.check (src/core/tools/ToolRepetitionDetector.ts).
+\* Sink: the detector decision lets the tool execute or blocks it with an
+\* error result. Only the read_file path streak is modeled here.
+\* Failure (#2141): the shipped guard compared the full call arguments.
+\* Repeated reads of one file with different line anchors reset the
+\* streak, so nothing fired and the model looped on one file until the
+\* request window filled.
+\* Failure sentence: the repeat-read guard fails to fire within a single
+\* call sequence, so the model can loop on one file until the request
+\* window is exhausted.
+\* Invariants: SamePathReadsBounded caps consecutive executed same-path
+\* reads at HardLimit. WritesNeverBlocked keeps the guard read-only: a
+\* write call is never blocked by this streak, so normal repeated edits
+\* to one file stay.
+\* Expectations before the run: base (fixed) passes both. Defect (streak
+\* keyed on the full call, the shipped behavior) violates
+\* SamePathReadsBounded with four same-path reads at two anchors.
+\* Unscoped (streak counts every tool) violates WritesNeverBlocked with
+\* three writes to one file.
+\* Config modes: fixed = streak keyed on the file path for reads (the
+\* fix); defect = streak keyed on the full call, the shipped #2141
+\* behavior; unscoped = path streak that counts every tool, a guard that
+\* lost its read-only scope.
+\* State: lastKey holds the streak key of the previous call and NoKey
+\* when the previous call was out of scope. This mirrors the code: any
+\* non-read call resets the path streak, so a read that follows a write
+\* starts a fresh streak.
+\* Limits mirror the repo defaults: SoftLimit 2, HardLimit 3.
+\* Findings: the defect mode reproduces the #2141 screenshot loop
+\* (loader.c read at anchors 2042, 2010, 439, 2042, ...). No false alarm
+\* recorded.
+\* Cost: base 12 distinct states (depth 5, ~1 s); NoPathStreak 55 states;
+\* NoReadScope 17 states. TLC on the unfixed model state: the defect mode
+\* violated SamePathReadsBounded (the reproduction), then the fixed
+\* design held. A draft of this model kept the write's key in lastCall,
+\* which let a read after a same-path write continue the streak; the
+\* oracle in the property test resets on any non-read call, so lastKey
+\* is now scoped the same way.
+\* Not modeled: other tools, MCP calls, approval flow, config edits, and
+\* the exact-match streak of the shipped guard (subsumed: same args
+\* share a path).
+\* Ratchet: 0 covered, 0 added, 0 gap (first version).
+
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS Mode, SoftLimit, HardLimit
+
+Tools == {"read_file", "write_file"}
+Paths == {"f1", "f2"}
+Anchors == {1, 2}
+Call == [tool: Tools, path: Paths, anchor: Anchors]
+
+\* The streak key. Fixed and unscoped: the file path. Defect: the full
+\* call, so a changed anchor resets the streak (#2141).
+KeyOf(c) == IF Mode = "defect"
+    THEN <<c.tool, c.path, c.anchor>>
+    ELSE c.path
+KeyDomain == IF Mode = "defect"
+    THEN {<<c.tool, c.path, c.anchor>> : c \in Call}
+    ELSE Paths
+NoKey == IF Mode = "defect"
+    THEN <<"none", "none", 0>>
+    ELSE "none"
+
+\* The fixed guard counts reads only. Defect: the shipped guard counted
+\* every tool on the full call. Unscoped: every tool joins the streak.
+Scoped(c) == IF Mode = "fixed" THEN c.tool = "read_file" ELSE TRUE
+
+VARIABLES lastKey, pathStreak, execStreak, lastExecPath, sink, sinkTool
+vars == <<lastKey, pathStreak, execStreak, lastExecPath, sink, sinkTool>>
+
+TypeOK ==
+    /\ lastKey \in KeyDomain \cup {NoKey}
+    /\ pathStreak \in 0..HardLimit
+    /\ execStreak \in 0..(HardLimit + 1)
+    /\ lastExecPath \in Paths \cup {"none"}
+    /\ sink \in {"allow", "soft", "hard", "none"}
+    /\ sinkTool \in Tools \cup {"none"}
+
+Init ==
+    /\ lastKey = NoKey
+    /\ pathStreak = 0
+    /\ execStreak = 0
+    /\ lastExecPath = "none"
+    /\ sink = "none"
+    /\ sinkTool = "none"
+
+Present(c) ==
+    LET key == KeyOf(c)
+        scoped == Scoped(c)
+        inc == IF (scoped /\ key = lastKey) THEN pathStreak + 1 ELSE 0
+        decision ==
+            IF (HardLimit > 0 /\ inc >= HardLimit) THEN "hard"
+            ELSE IF (SoftLimit > 0 /\ inc >= SoftLimit) THEN "soft"
+            ELSE "allow"
+        exec == decision = "allow"
+        isRead == c.tool = "read_file"
+    IN
+        /\ pathStreak' = IF decision = "hard" THEN 0 ELSE inc
+        /\ lastKey' =
+            IF decision = "hard" THEN NoKey
+            ELSE IF scoped THEN key ELSE NoKey
+        /\ sink' = decision
+        /\ sinkTool' = c.tool
+        /\ execStreak' =
+            IF (~exec \/ ~isRead) THEN 0
+            ELSE IF c.path = lastExecPath THEN execStreak + 1
+            ELSE 1
+        /\ lastExecPath' =
+            IF (~exec \/ ~isRead) THEN lastExecPath
+            ELSE c.path
+
+Next == \E c \in Call : Present(c)
+
+Spec == Init /\ [][Next]_vars
+
+SamePathReadsBounded == execStreak <= HardLimit
+WritesNeverBlocked == (sinkTool = "write_file") => (sink = "allow")
+
+====
