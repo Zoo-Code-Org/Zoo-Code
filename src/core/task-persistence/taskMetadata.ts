@@ -87,7 +87,9 @@ export async function taskMetadata({
 				message.type === "say" &&
 				(message.say === "api_req_started" ||
 					message.say === "api_req_finished" ||
-					message.say === "condense_context"),
+					message.say === "condense_context" ||
+					// A restore's api_req_deleted record carries the rewound cost.
+					message.say === "api_req_deleted"),
 		)
 		tokenUsage = getApiMetrics(combineApiRequests(metricMessages))
 
