@@ -2,7 +2,7 @@ import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
-import { restoreTodoListForTask, updateTodoListTool } from "../UpdateTodoListTool"
+import { updateTodoListTool } from "../UpdateTodoListTool"
 import { newTaskTool } from "../NewTaskTool"
 
 function fixture(taskId = "task") {
@@ -15,12 +15,8 @@ function fixture(taskId = "task") {
 		clineMessages: [] as ClineMessage[],
 		say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 		ask: vi.fn<Task["ask"]>().mockResolvedValue({ response: "yesButtonClicked" }),
-		applyApprovedTodoList: vi.fn<Task["applyApprovedTodoList"]>(),
 	}
 	// The tools under test use only these in-memory fields, notifications and error counters.
-	state.applyApprovedTodoList.mockImplementation(async (todos) => {
-		state.todoList = todos
-	})
 	const task = state as unknown as Task
 	const callbacks = {
 		toolCallId: "call",
@@ -46,9 +42,11 @@ describe("native TODO calls", () => {
 		})
 		if (!block || block.type !== "tool_use") throw new Error("native JSON arguments did not parse")
 		await updateTodoListTool.handle(task, block, callbacks)
-		expect(state.todoList.map(({ content, status }) => ({ content, status }))).toEqual([
-			{ content: "#17: add https://example.com/link", status: "in_progress" },
-			{ content: "Tests", status: "pending" },
+		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith("tool", expect.any(String))
+		const proposal = JSON.parse(callbacks.askApproval.mock.calls[0]?.[1] ?? "{}")
+		expect(proposal.todos).toEqual([
+			expect.objectContaining({ content: "#17: add https://example.com/link", status: "in_progress" }),
+			expect.objectContaining({ content: "Tests", status: "pending" }),
 		])
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 		expect(state.consecutiveMistakeCount).toBe(0)
@@ -76,7 +74,7 @@ describe("native TODO calls", () => {
 	it("reports a persistence failure without claiming a successful update", async () => {
 		const { state, task, callbacks } = fixture()
 		const failure = new Error("approval could not be saved")
-		state.applyApprovedTodoList.mockRejectedValueOnce(failure)
+		callbacks.askApproval.mockRejectedValueOnce(failure)
 		await updateTodoListTool.execute({ todos: "[ ] Replacement" }, task, callbacks)
 		expect(state.todoList[0]?.id).toBe("existing")
 		expect(callbacks.handleError).toHaveBeenCalledExactlyOnceWith("update todo list", failure)
@@ -140,29 +138,13 @@ describe("native TODO calls", () => {
 		expect(state.todoList).toBe(previous)
 	})
 
-	it("restores the accepted JSON-format update from saved UI history", async () => {
-		const { state, task, callbacks } = fixture()
-		callbacks.askApproval.mockImplementationOnce(async (_type, text) => {
-			state.clineMessages.push({ ts: 1, type: "ask", ask: "tool", text, isAnswered: true })
-			return true
-		})
-		await updateTodoListTool.execute(
-			{ todos: [{ content: "Saved JSON task", status: "in_progress" }] },
-			task,
-			callbacks,
-		)
-		const accepted = state.todoList
-		state.clineMessages = JSON.parse(JSON.stringify(state.clineMessages))
-		state.todoList = []
-		restoreTodoListForTask(task)
-		expect(state.todoList).toEqual(accepted)
-	})
-
 	it("requires approval before an intentional empty replacement", async () => {
-		const { state, task, callbacks } = fixture()
+		const { task, callbacks } = fixture()
 		await updateTodoListTool.execute({ todos: "" }, task, callbacks)
-		expect(callbacks.askApproval).toHaveBeenCalledOnce()
-		expect(state.todoList).toEqual([])
+		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
+			"tool",
+			JSON.stringify({ tool: "updateTodoList", todos: [] }),
+		)
 	})
 
 	it("rejects invalid initial todos before delegating a new task", async () => {

@@ -41,6 +41,7 @@ import {
 	RooCodeEventName,
 	TaskStatus,
 	TodoItem,
+	todoItemSchema,
 	getApiProtocol,
 	getModelId,
 	isRetiredProvider,
@@ -222,6 +223,15 @@ export function isBlanketDenyEngaged(
 		state?.autoApprovalEnabled === true &&
 		state?.alwaysAllowExecute === true
 	)
+}
+
+function readTodoProposal(text?: string): { todos?: unknown } | undefined {
+	try {
+		const proposal: { tool?: unknown; todos?: unknown } = JSON.parse(text ?? "{}")
+		return proposal?.tool === "updateTodoList" ? proposal : undefined
+	} catch {
+		return undefined
+	}
 }
 
 function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolution | undefined {
@@ -1887,10 +1897,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * MCP initialization uses strict mode to detect metadata failures, retain the
 	 * in-memory selection, and let later normal saves retry persistence.
 	 */
-	private async saveClineMessages(merge = true, requireMetadataPersistence = false): Promise<boolean> {
+	private async saveClineMessages(
+		merge = true,
+		requireMetadataPersistence = false,
+		approvedTodoAsk?: ClineMessage,
+	): Promise<boolean> {
 		try {
+			const messages = snapshotHistory(this.clineMessages)
+			if (approvedTodoAsk) {
+				const index = this.clineMessages.lastIndexOf(approvedTodoAsk)
+				if (index === -1) return false
+				messages[index].isAnswered = true
+			}
 			await saveTaskMessages({
-				messages: snapshotHistory(this.clineMessages),
+				messages,
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
@@ -2047,7 +2067,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
-		const isAnswered = isAutoAnswered ? true : type === "tool" ? false : undefined
+		const todoProposal = type === "tool" ? readTodoProposal(text) : undefined
+		const isAnswered = isAutoAnswered && !todoProposal ? true : type === "tool" ? false : undefined
 
 		// Re-check: an abort during the getState/checkAutoApproval awaits must not post an ask row.
 		if (this.abort) {
@@ -2522,6 +2543,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			this.emit(RooCodeEventName.TaskAskResponded)
+			if (todoProposal && result.response === "yesButtonClicked") {
+				timeouts.splice(0).forEach((timeout) => clearTimeout(timeout))
+				const message = this.findMessageByTimestamp(askTs)
+				if (message?.ask !== "tool" || message.text !== text || message.partial === true) {
+					throw new AskIgnoredError("superseded")
+				}
+				const todos = todoItemSchema.array().parse(todoProposal.todos)
+				if (!(await this.saveClineMessages(true, false, message))) {
+					throw new Error("Could not save the approved to-do list. Retry the update.")
+				}
+				message.isAnswered = true
+				this.todoList = todos
+				await this.updateClineMessage(message).catch((error: unknown) => {
+					console.error("[Task#ask] Could not publish approved to-do list:", error)
+				})
+			}
 			return result
 		} finally {
 			// Teardown for every settle path: the normal resolve and the
@@ -2566,6 +2603,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (
 			respondingAsk &&
 			!respondingAsk.isAnswered &&
+			!(respondingAsk.ask === "tool" && readTodoProposal(respondingAsk.text)) &&
 			(answersFollowUp || (approvesAsk && (respondingAsk.ask === "tool" || respondingAsk.ask === "followup")))
 		) {
 			respondingAsk.isAnswered = true
@@ -2593,13 +2631,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public approveAsk({ text, images }: { text?: string; images?: string[] } = {}) {
 		this.handleWebviewAskResponse("yesButtonClicked", text, images)
-	}
-
-	/** The approved tool message must survive a reload before the new list is applied. */
-	public async applyApprovedTodoList(todos: TodoItem[]): Promise<void> {
-		if (!(await this.saveClineMessages()))
-			throw new Error("Could not save the approved to-do list. Retry the update.")
-		this.todoList = todos
 	}
 
 	public denyAsk({ text, images }: { text?: string; images?: string[] } = {}) {

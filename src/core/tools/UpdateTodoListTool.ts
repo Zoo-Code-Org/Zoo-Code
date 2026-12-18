@@ -39,7 +39,6 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				return
 			}
 
-			await task.applyApprovedTodoList(normalizedTodos)
 			task.consecutiveMistakeCount = 0
 			pushToolResult(formatResponse.toolResult("Todo list updated successfully."))
 		} catch (error) {
