@@ -38,6 +38,7 @@ vitest.mock("../fetchers/modelCache", () => ({
 			// Use the native registry entry so capability flags (reasoning
 			// effort, preserveReasoning, prompt cache) are exercised.
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"longcat-2.5-preview-free": { ...opencodeGoModels["longcat-2.5-preview-free"] },
 			// Anthropic-format model used to exercise the /v1/messages path.
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			// Responses-format models (Zoo-Code-Org/Zoo-Code#1431 and issue #1979).
@@ -51,6 +52,7 @@ vitest.mock("../fetchers/modelCache", () => ({
 	refreshModels: vitest.fn().mockImplementation(function () {
 		return Promise.resolve({
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"longcat-2.5-preview-free": { ...opencodeGoModels["longcat-2.5-preview-free"] },
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
@@ -1739,6 +1741,41 @@ describe("OpencodeGoHandler", () => {
 			expect(isOpencodeGoResponsesFormatModel("qwen3.7-max")).toBe(false)
 			expect(isOpencodeGoResponsesFormatModel("some-unknown-model")).toBe(false)
 		})
+	})
+
+	describe("binary reasoning toggle (supportsReasoningBinary)", () => {
+		it("sends thinking.type = enabled when enableReasoningEffort is true on LongCat 2.5 Preview Free", async () => {
+			mockCreate.mockResolvedValue(asyncStreamFrom([]))
+			const handler = new OpencodeGoHandler({
+				opencodeGoApiKey: "test-key",
+				opencodeGoModelId: "longcat-2.5-preview-free",
+				enableReasoningEffort: true,
+			})
+
+			await collectStream(handler.createMessage("system", [{ role: "user", content: "hi" }]))
+
+			const callArgs = mockCreate.mock.calls[0][0]
+			expect(callArgs.thinking).toEqual({ type: "enabled" })
+			expect(callArgs).not.toHaveProperty("reasoning_effort")
+		})
+
+		it.each([false, undefined])(
+			"sends thinking.type = disabled when enableReasoningEffort is %s on LongCat 2.5 Preview Free",
+			async (enableReasoningEffort) => {
+				mockCreate.mockResolvedValue(asyncStreamFrom([]))
+				const handler = new OpencodeGoHandler({
+					opencodeGoApiKey: "test-key",
+					opencodeGoModelId: "longcat-2.5-preview-free",
+					enableReasoningEffort,
+				})
+
+				await collectStream(handler.createMessage("system", [{ role: "user", content: "hi" }]))
+
+				const callArgs = mockCreate.mock.calls[0][0]
+				expect(callArgs.thinking).toEqual({ type: "disabled" })
+				expect(callArgs).not.toHaveProperty("reasoning_effort")
+			},
+		)
 	})
 
 	describe("isOpencodeGoAnthropicFormatModel", () => {
