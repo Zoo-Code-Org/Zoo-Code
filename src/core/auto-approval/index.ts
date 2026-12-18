@@ -241,7 +241,7 @@ function getLayerScopedCommandDecisionDetailed(
 		return { decision: "auto_approve" }
 	}
 
-	const { commands: subCommands, parseError } = parseCommand(command)
+	const { commands: subCommands, parseError, requiresExplicitApproval } = parseCommand(command)
 	if (parseError !== null) {
 		return { decision: "malformed_command", offendingCommand: command, parseError: parseError.message }
 	}
@@ -261,8 +261,8 @@ function getLayerScopedCommandDecisionDetailed(
 		return { decision: "auto_deny", offendingCommand, matchedPattern }
 	}
 
-	if (containsDangerousSubstitution(command)) {
-		return { decision: "ask_user" }
+	if (requiresExplicitApproval || containsDangerousSubstitution(command)) {
+		return { decision: "ask_user", offendingCommand: requiresExplicitApproval ? command : undefined }
 	}
 
 	if (decisions.every((decision) => decision === "auto_approve")) {

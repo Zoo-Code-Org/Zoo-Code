@@ -153,7 +153,8 @@ export function isShadowedByAnyEntry(entry: string, shadowing: string[]): boolea
  * decomposition of the command.
  * The parser does not extract substitutions inside double quotes, so an
  * unbalanced delimiter there does not qualify. This is a parser
- * limitation: a shell still expands `$(...)` inside double quotes.
+ * limitation: a shell still expands `$(...)` inside double quotes, so
+ * the classifier requires explicit approval for opaque expansions.
  */
 export type CommandDecision = "auto_approve" | "auto_deny" | "ask_user" | "malformed_command"
 
@@ -187,7 +188,7 @@ export type CommandDecision = "auto_approve" | "auto_deny" | "ask_user" | "malfo
  *   whose structure is unproven based on a partial decomposition. Unbalanced
  *   delimiters inside double quotes stay parseable because the parser does
  *   not extract substitutions there. A shell still expands `$(...)` inside
- *   double quotes.
+ *   double quotes, so opaque expansions require explicit approval.
  *
  * **Examples:**
  * ```typescript
@@ -271,7 +272,7 @@ export function getCommandDecisionDetailed(
 	// a raw NUL byte, substitution nesting that is too deep, and the shell
 	// tokenizer rejecting the masked command. In that case parseCommand
 	// returns a non-null parseError.
-	const { commands: subCommands, parseError } = parseCommand(command)
+	const { commands: subCommands, parseError, requiresExplicitApproval } = parseCommand(command)
 
 	// Reject commands whose structure the parser cannot fully account for.
 	// The shell reports a parse error for such input. In a compound command
@@ -304,9 +305,9 @@ export function getCommandDecisionDetailed(
 		return { decision: "auto_deny", offendingCommand, matchedPattern }
 	}
 
-	// Require explicit user approval for dangerous patterns
-	if (containsDangerousSubstitution(command)) {
-		return { decision: "ask_user" }
+	// Require explicit approval for dangerous patterns or incomplete extraction
+	if (requiresExplicitApproval || containsDangerousSubstitution(command)) {
+		return { decision: "ask_user", offendingCommand: requiresExplicitApproval ? command : undefined }
 	}
 
 	// If all sub-commands are approved, approve the whole command
