@@ -35,6 +35,7 @@ import { getModelEndpoints } from "./fetchers/modelEndpointCache"
 import { applyOpenRouterMoonshotK3Profile, getOpenRouterModels } from "./fetchers/openrouter"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import { BaseProvider } from "./base-provider"
 import type {
 	ApiHandlerCreateMessageMetadata,
@@ -170,7 +171,13 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		const baseURL = this.options.openRouterBaseUrl || "https://openrouter.ai/api/v1"
 		const apiKey = this.options.openRouterApiKey ?? NOT_PROVIDED
 
-		this.client = new OpenAI({ baseURL, apiKey, defaultHeaders: DEFAULT_HEADERS, timeout: this.timeoutMs })
+		this.client = new OpenAI({
+			baseURL,
+			apiKey,
+			defaultHeaders: DEFAULT_HEADERS,
+			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(this.timeoutMs, baseURL),
+		})
 	}
 
 	override getModelCacheScope(): ModelCacheScope {

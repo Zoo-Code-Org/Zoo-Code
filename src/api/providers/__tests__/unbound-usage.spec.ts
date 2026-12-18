@@ -21,7 +21,15 @@ type UnboundUsage = OpenAI.CompletionUsage & {
 	cache_read_input_tokens?: number
 }
 
-const mockFetch = vi.fn<typeof fetch>()
+const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn<typeof fetch>() }))
+
+// The deadline transport hands the SDK the bundled undici fetch, so the
+// SDK never reads the global fetch stub. Alias the undici fetch export
+// to the same double; Agent classes stay real (PR 2690 review round).
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>()
+	return { ...actual, fetch: mockFetch }
+})
 
 // Synthetic protocol examples, not recorded Unbound responses.
 async function runStream(usage?: UnboundUsage) {

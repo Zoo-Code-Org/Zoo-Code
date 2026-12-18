@@ -207,6 +207,8 @@ describe("ZooGatewayHandler", () => {
 					"X-Zoo-Extension-Version": Package.version,
 				}),
 				timeout: MOCK_TIMEOUT_MS,
+				fetch: expect.any(Function),
+				fetchOptions: { dispatcher: expect.anything() },
 			})
 		})
 

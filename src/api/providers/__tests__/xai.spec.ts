@@ -65,6 +65,8 @@ describe("XAIHandler", () => {
 		expect(OpenAI).toHaveBeenCalledWith(
 			expect.objectContaining({
 				baseURL: "https://api.x.ai/v1",
+				fetch: expect.any(Function),
+				fetchOptions: { dispatcher: expect.anything() },
 			}),
 		)
 	})
