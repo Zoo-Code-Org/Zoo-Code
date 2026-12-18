@@ -46,13 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong v3.98.0
+## Điểm mới trong Zoo Code v3.102.0
 
-- 🎟️ Xem trước gói đăng ký Zoo Pass sắp ra mắt. 2 tuần truy cập miễn phí; số chỗ có hạn
-  [https://www.zoocode.dev/pass](https://www.zoocode.dev/pass)
-- 🏷️ **Tiêu đề tác vụ tự động và kiểm soát mô hình chi tiết hơn:** Tự động tạo tiêu đề cho tác vụ gốc mới và thử cài đặt thử nghiệm về mức nỗ lực suy luận động.
-- 🔌 **Hỗ trợ mô hình và nhà cung cấp mở rộng:** Sử dụng GPT-6.1 Terra và lấy danh sách mô hình Friendli mới nhất.
-- 🛡️ **Trò chuyện và chỉnh sửa an toàn, phản hồi nhanh hơn:** Hủy yêu cầu OpenAI Native và Requesty gọn gàng, bảo vệ diff bên ngoài workspace khỏi việc tự động phê duyệt ngoài ý muốn, chuyển đổi ngôn ngữ UI nhất quán và tránh khôi phục bản sao lưu JSON mơ hồ.
+- 🤖 Mô hình mới: Dùng GPT-6.3 Astra trên các nhà cung cấp OpenAI và OpenAI - ChatGPT Plus/Pro (Codex). Thêm MiniMax M4 với cửa sổ ngữ cảnh 1M. Thêm Claude Fable 5.2 trên nhà cung cấp Anthropic.
+- 💻 Inline Terminal: Chọn shell mà Inline Terminal dùng trong Cài đặt → Features → Terminal. Giá trị trống sẽ quay về shell mặc định của VS Code.
+- 🧰 Công cụ MCP: Zoo Code xếp hạng công cụ MCP theo tác vụ hiện tại và chỉ gửi các kết quả khớp tốt nhất khi máy chủ để lộ nhiều công cụ. Các lựa chọn đã xếp hạng vẫn được giữ qua các lượt.
 
 ## Zoo Code có thể làm gì cho BẠN?
 
@@ -110,7 +108,7 @@ Có một số cách để chạy phần mở rộng Zoo Code:
 
 Nhấn `F5` (hoặc vào **Run** → **Start Debugging**) trong VSCode. Thao tác này sẽ mở một cửa sổ VSCode mới với phần mở rộng Zoo Code đang chạy.
 
-- Các thay đổi đối với webview sẽ xuất hiện ngay lập tức.
+- Sau khi bản dựng webview hoàn tất, chạy **Developer: Reload Webviews** để xem các thay đổi.
 - Các thay đổi đối với phần mở rộng cốt lõi cũng sẽ tự động được tải lại nóng.
 
 ### Cài đặt VSIX tự động

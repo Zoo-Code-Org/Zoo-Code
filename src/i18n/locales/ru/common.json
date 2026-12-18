@@ -42,8 +42,6 @@
 		"delete_api_config": "Не удалось удалить конфигурацию API",
 		"list_api_config": "Не удалось получить список конфигураций API",
 		"update_server_timeout": "Не удалось обновить таймаут сервера",
-		"hmr_not_running": "Локальный сервер разработки не запущен, HMR не будет работать. Пожалуйста, запустите 'npm run dev' перед запуском расширения для включения HMR.",
-		"hmr_probe_timeout": "Локальный сервер разработки не ответил в течение 5 секунд. Используется собранный интерфейс расширения без HMR.",
 		"retrieve_current_mode": "Ошибка: не удалось получить текущий режим из состояния.",
 		"custom_storage_path_unusable": "Пользовательский путь хранения \"{{path}}\" непригоден, будет использован путь по умолчанию",
 		"cannot_access_path": "Невозможно получить доступ к пути {{path}}: {{error}}",
@@ -52,6 +50,8 @@
 		"mistake_limit_guidance": "Это может указывать на сбой в процессе мышления модели или неспособность правильно использовать инструмент, что можно смягчить с помощью руководства пользователя (например, \"Попробуйте разбить задачу на более мелкие шаги\").",
 		"violated_organization_allowlist": "Не удалось выполнить задачу: текущий профиль несовместим с настройками вашей организации",
 		"condense_failed": "Не удалось сжать контекст",
+		"condense_failed_with_reason": "Не удалось сжать контекст: {{reason}}",
+		"condense_task_unavailable": "Выбранная задача больше недоступна",
 		"condense_not_enough_messages": "Недостаточно сообщений для сжатия контекста",
 		"condensed_recently": "Контекст был недавно сжат; пропускаем эту попытку",
 		"condense_handler_invalid": "Обработчик API для сжатия контекста недействителен",
@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Ошибка импорта истории Roo Code: {{error}}"
+		"rooHistoryImport": "Ошибка импорта истории Roo Code: {{error}}",
+		"invalid_requesty_url": "Недопустимый базовый URL Requesty"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Не удалось восстановить контрольную точку, и задача остановлена. Хочешь перезапустить её?",
@@ -124,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Не выбрано содержимое терминала",
-		"auto_import_failed": "Не удалось автоматически импортировать настройки ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "История задач Roo Code для импорта из {{domain}} не найдена.",
 			"alreadyImported_one": "{{count}} история задач Roo Code уже импортирована в Zoo Code.",
@@ -138,7 +138,6 @@
 		"custom_storage_path_set": "Установлен пользовательский путь хранения: {{path}}",
 		"default_storage_path": "Возвращено использование пути хранения по умолчанию",
 		"settings_imported": "Настройки успешно импортированы.",
-		"auto_import_success": "Настройки ZooCode автоматически импортированы из {{filename}}",
 		"image_copied_to_clipboard": "URI данных изображения скопирован в буфер обмена",
 		"image_saved": "Изображение сохранено в {{path}}",
 		"mode_exported": "Режим '{{mode}}' успешно экспортирован",

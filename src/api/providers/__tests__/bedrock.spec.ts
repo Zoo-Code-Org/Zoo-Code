@@ -58,11 +58,13 @@ import {
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	bedrockModels,
+	bedrockDefaultModelId,
 	SERVICE_TIER_KEY,
 	ApiProviderError,
 	BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL,
 	BEDROCK_DEFAULT_CONTEXT,
 	BEDROCK_MAX_TOKENS,
+	resolveBedrockRequestModelId,
 	type ProviderSettings,
 } from "@roo-code/types"
 
@@ -76,6 +78,7 @@ import { makeCreateMessageMetadata } from "../../../test-utils/api"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import type { ApiStreamChunk } from "../../transform/stream"
+import { REASONING_ONLY_PLACEHOLDER } from "../../transform/bedrock-converse-format"
 import { OutputTokenLimitError } from "../utils/output-token-limit-error"
 
 // Get access to the mocked functions
@@ -99,6 +102,78 @@ describe("AwsBedrockHandler", () => {
 			awsSecretKey: "test-secret-key",
 			awsRegion: "us-east-1",
 		})
+	})
+
+	it.each(["isn't supported", "isn’t supported.", "is not supported"])(
+		"explains inference-profile errors with wording %s",
+		async (wording) => {
+			handler["client"].send = vi
+				.fn()
+				.mockRejectedValue(new Error(`Invocation with on-demand throughput ${wording}`))
+			await expect(
+				collectStream(handler.createMessage("system", [{ role: "user", content: "hello" }])),
+			).rejects.toThrow("Try enabling cross-region inference in settings")
+		},
+	)
+
+	it("directs a custom ARN to an inference-profile ARN, not the routing settings", async () => {
+		const provider = new AwsBedrockHandler({
+			awsCustomArn:
+				"arn:aws:bedrock:us-east-1:123456789012:foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+			awsAccessKey: "test-access-key",
+			awsSecretKey: "test-secret-key",
+			awsRegion: "us-east-1",
+		})
+		provider["client"].send = vi
+			.fn()
+			.mockRejectedValue(new Error("Invocation with on-demand throughput isn't supported"))
+		const error = await collectStream(provider.createMessage("system", [{ role: "user", content: "hello" }])).then(
+			() => undefined,
+			(e: Error) => e,
+		)
+		expect(error?.message).toContain("inference-profile ARN")
+		expect(error?.message).not.toContain("Try enabling cross-region inference")
+	})
+
+	it("preserves a newly discovered foundation-model ID rather than invoking the default Claude model", () => {
+		const provider = new AwsBedrockHandler({
+			apiModelId: "custom-arn",
+			awsRegion: "eu-west-3",
+			awsCustomArn: "arn:aws:bedrock:eu-west-3::foundation-model/mistral.new-model-v1:0",
+		})
+		expect(provider.getModel().id).toBe("mistral.new-model-v1:0")
+		expect(provider.getModel().info.supportsReasoningBudget).not.toBe(true)
+	})
+
+	it("sends the same trimmed ARN as the settings preview when the ARN has spaces around it", () => {
+		const arn = "arn:aws:bedrock:eu-west-3:123456789012:inference-profile/eu.anthropic.claude-opus-4-8"
+		const options = { apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn: ` ${arn} ` }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe(arn)
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+		// The model that the ARN names gives the limits, as in the settings.
+		expect(provider.getModel().info.contextWindow).toBe(bedrockModels["anthropic.claude-opus-4-8"].contextWindow)
+	})
+
+	it("ignores a blank ARN when a model is selected, as the settings preview does", () => {
+		const options = { apiModelId: "anthropic.claude-opus-4-8", awsRegion: "eu-west-3", awsCustomArn: "  " }
+		const provider = new AwsBedrockHandler({ ...options })
+		expect(provider.getModel().id).toBe("anthropic.claude-opus-4-8")
+		expect(provider.getModel().id).toBe(resolveBedrockRequestModelId(options))
+	})
+
+	it.each([
+		["no ARN", undefined],
+		["a blank ARN", "  "],
+	])("rejects the custom-arn sentinel before sending a request with %s", async (_name, awsCustomArn) => {
+		const provider = new AwsBedrockHandler({ apiModelId: "custom-arn", awsRegion: "eu-west-3", awsCustomArn })
+		const send = vi.fn()
+		provider["client"].send = send
+		await expect(
+			collectStream(provider.createMessage("system", [{ role: "user", content: "hello" }])),
+		).rejects.toThrow("Enter a custom ARN")
+		await expect(provider.completePrompt("hello")).rejects.toThrow("Enter a custom ARN")
+		expect(send).not.toHaveBeenCalled()
 	})
 
 	it.each(["max_tokens", "end_turn", "tool_use", "stop_sequence"])(
@@ -182,6 +257,45 @@ describe("AwsBedrockHandler", () => {
 		},
 	)
 
+	it.each([
+		["anthropic.claude-sonnet-4-5-20250929-v1:0", false],
+		["minimax.minimax-m2", true],
+	] as const)("replays stored thinking to %s only when the model preserves reasoning", async (apiModelId, kept) => {
+		const provider = new AwsBedrockHandler({ apiModelId, awsRegion: "us-east-1" })
+		provider["client"].send = vi.fn().mockResolvedValue({ stream: asyncStreamFrom([]) })
+		// A MiniMax-signed thinking block survives a mid-task switch to Bedrock.
+		const history = [
+			{ role: "user", content: "hello" },
+			{
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: "Signed by MiniMax.", signature: "minimax-signature" },
+					{ type: "text", text: "Done." },
+					{ type: "tool_use", id: "t1", name: "read_file", input: {} },
+				],
+			},
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+		] as Anthropic.Messages.MessageParam[]
+		await collectStream(provider.createMessage("system", history))
+		const [{ messages }] = mockConverseStreamCommand.mock.lastCall!
+		expect(messages?.[1].content).toStrictEqual([
+			...(kept ? [{ reasoningContent: { reasoningText: { text: "Signed by MiniMax." } } }] : []),
+			{ text: "Done." },
+			{ toolUse: { toolUseId: "t1", name: "read_file", input: {} } },
+		])
+	})
+
+	it("drops stored reasoning when no model info is given", () => {
+		const provider = new AwsBedrockHandler({ apiModelId: "minimax.minimax-m2", awsRegion: "us-east-1" })
+		const history = [
+			{ role: "assistant", content: [{ type: "reasoning", text: "Plan.", summary: [] }] },
+		] as unknown as Anthropic.Messages.MessageParam[]
+
+		const { messages } = provider["convertToBedrockConverseMessages"](history)
+
+		expect(messages[0].content).toStrictEqual([{ text: REASONING_ONLY_PLACEHOLDER }])
+	})
+
 	describe("getModel", () => {
 		it("should return the correct model info for a standard model", () => {
 			const modelInfo = handler.getModel()
@@ -231,6 +345,162 @@ describe("AwsBedrockHandler", () => {
 			)
 			expect(modelInfo.info).toBeDefined()
 			expect(modelInfo.info.maxTokens).toBe(4096)
+		})
+
+		it("uses the published Ergo Global registry values", () => {
+			expect(bedrockModels["amazon.ergo-1.0"]).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 131_072,
+				supportsImages: false,
+				supportsPromptCache: true,
+				inputPrice: 1,
+				outputPrice: 3,
+				cacheReadsPrice: 0.03,
+				cacheWritesPrice: 1.25,
+			})
+		})
+		it.each(["foundation-model", "inference-profile", "application-inference-profile", "prompt-router"])(
+			"keeps non-Ergo %s routing with both options on",
+			async (resource) => {
+				const id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+				const arn = `arn:aws:bedrock:us-east-1:123456789012:${resource}/${id}`
+				const provider = new AwsBedrockHandler({
+					awsCustomArn: arn,
+					awsRegion: "us-east-1",
+					awsUseGlobalInference: true,
+					awsUseCrossRegionInference: true,
+				})
+				await provider.createMessage("System", [{ role: "user", content: "Hello" }]).next()
+				expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(
+					resource === "foundation-model" ? id : arn,
+				)
+			},
+		)
+
+		it.each(
+			["application-inference-profile", "prompt-router"].flatMap((resource) =>
+				["us-east-1", "eu-west-1"].map((awsRegion) => ({ resource, awsRegion })),
+			),
+		)("estimates opaque Ergo profile prices for %j", async ({ resource, awsRegion }) => {
+			const arn = `arn:aws:bedrock:${awsRegion}:123456789012:${resource}/example`
+			const provider = new AwsBedrockHandler({
+				awsCustomArn: arn,
+				awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				awsRegion,
+			})
+			await provider.createMessage("System", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(arn)
+			expect(provider.getModel().info).toMatchObject(
+				awsRegion === "us-east-1" ? { inputPrice: 1.1, outputPrice: 3.3 } : { inputPrice: 1, outputPrice: 3 },
+			)
+		})
+
+		it.each(["global", "us"].flatMap((profile) => [false, true].map((enabled) => ({ profile, enabled }))))(
+			"preserves the Ergo inference-profile ARN for %j",
+			async ({ profile, enabled }) => {
+				const arn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${profile}.amazon.ergo-1.0`
+				const ergoHandler = new AwsBedrockHandler({
+					awsCustomArn: arn,
+					awsUseGlobalInference: enabled,
+					awsUseCrossRegionInference: enabled,
+					awsRegion: "us-east-1",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+				})
+				await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+				expect(mockConverseStreamCommand.mock.calls[0][0].modelId).toBe(arn)
+				expect(ergoHandler.getModel().info.contextWindow).toBe(1_000_000)
+				expect(ergoHandler.getModel().info).toMatchObject(
+					profile === "us"
+						? {
+								inputPrice: 1.1,
+								outputPrice: 3.3,
+								cacheReadsPrice: 0.033,
+								cacheWritesPrice: 1.375,
+							}
+						: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+				)
+			},
+		)
+
+		it.each(
+			[
+				"us-east-1",
+				"us-west-2",
+				"us-gov-west-1",
+				"eu-west-1",
+				"ap-southeast-2",
+				"ap-northeast-1",
+				"ca-central-1",
+			].flatMap((awsRegion) =>
+				[undefined, false, true].flatMap((awsUseGlobalInference) =>
+					[undefined, false, true].flatMap((awsUseCrossRegionInference) =>
+						[undefined, `arn:aws:bedrock:${awsRegion}::foundation-model/amazon.ergo-1.0`].map(
+							(awsCustomArn) => ({
+								awsCustomArn,
+								awsRegion,
+								awsUseGlobalInference,
+								awsUseCrossRegionInference,
+							}),
+						),
+					),
+				),
+			),
+		)("sends a supported Ergo profile for %j", async (options) => {
+			const createHandler = () =>
+				new AwsBedrockHandler({
+					apiModelId: options.awsCustomArn ? "custom-arn" : "amazon.ergo-1.0",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					...options,
+					awsRegion: options.awsCustomArn
+						? options.awsRegion === "eu-west-1"
+							? "us-east-1"
+							: "eu-west-1"
+						: options.awsRegion,
+				})
+			const expectedProfile = options.awsUseGlobalInference
+				? "global"
+				: options.awsUseCrossRegionInference && ["us-east-1", "us-west-2"].includes(options.awsRegion)
+					? "us"
+					: "reject"
+			const ergoHandler = createHandler()
+			if (expectedProfile === "reject") {
+				expect(ergoHandler.getModel().id).toBe("amazon.ergo-1.0")
+				const expectedError = options.awsCustomArn
+					? 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or an ARN in a US region with "Use cross-region inference".'
+					: 'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".'
+				await expect(
+					ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next(),
+				).rejects.toThrow(expectedError)
+				await expect(ergoHandler.completePrompt("Hello")).rejects.toThrow(expectedError)
+				expect(mockConverseStreamCommand).not.toHaveBeenCalled()
+				expect(ConverseCommand).not.toHaveBeenCalled()
+				expect(ergoHandler["client"].send).not.toHaveBeenCalled()
+				expect(mockCaptureException).not.toHaveBeenCalled()
+				return
+			}
+			await ergoHandler.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next()
+			expect(mockConverseStreamCommand.mock.calls[0][0]).toMatchObject({
+				modelId: `${expectedProfile}.amazon.ergo-1.0`,
+				inferenceConfig: { maxTokens: expect.any(Number) },
+			})
+			expect(mockConverseStreamCommand.mock.calls[0][0].inferenceConfig?.maxTokens).toBe(131_072)
+			await ergoHandler.completePrompt("Hello")
+			expect(vi.mocked(ConverseCommand).mock.calls[0][0]).toMatchObject({
+				modelId: `${expectedProfile}.amazon.ergo-1.0`,
+				inferenceConfig: { maxTokens: 131_072 },
+			})
+			expect(ergoHandler.getModel().info).toMatchObject(
+				expectedProfile === "us"
+					? {
+							inputPrice: 1.1,
+							outputPrice: 3.3,
+							cacheReadsPrice: 0.033,
+							cacheWritesPrice: 1.375,
+						}
+					: { inputPrice: 1, outputPrice: 3, cacheReadsPrice: 0.03, cacheWritesPrice: 1.25 },
+			)
 		})
 	})
 
@@ -324,47 +594,6 @@ describe("AwsBedrockHandler", () => {
 	})
 
 	describe("region mapping and cross-region inference", () => {
-		describe("getPrefixForRegion", () => {
-			it("should return correct prefix for US regions", () => {
-				// Access private static method using type casting
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("us-east-1")).toBe("us.")
-				expect(getPrefixForRegion("us-west-2")).toBe("us.")
-				expect(getPrefixForRegion("us-gov-west-1")).toBe("ug.")
-			})
-
-			it("should return correct prefix for EU regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("eu-west-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-central-1")).toBe("eu.")
-				expect(getPrefixForRegion("eu-north-1")).toBe("eu.")
-			})
-
-			it("should return correct prefix for APAC regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				// Australia regions (Sydney and Melbourne) get au. prefix
-				expect(getPrefixForRegion("ap-southeast-2")).toBe("au.")
-				expect(getPrefixForRegion("ap-southeast-4")).toBe("au.")
-				// Japan regions (Tokyo and Osaka) get jp. prefix
-				expect(getPrefixForRegion("ap-northeast-1")).toBe("jp.")
-				expect(getPrefixForRegion("ap-northeast-3")).toBe("jp.")
-				// Other APAC regions get apac. prefix
-				expect(getPrefixForRegion("ap-southeast-1")).toBe("apac.")
-				expect(getPrefixForRegion("ap-south-1")).toBe("apac.")
-			})
-
-			it("should return undefined for unsupported regions", () => {
-				const getPrefixForRegion = (AwsBedrockHandler as any).getPrefixForRegion
-
-				expect(getPrefixForRegion("unknown-region")).toBeUndefined()
-				expect(getPrefixForRegion("")).toBeUndefined()
-				expect(getPrefixForRegion("invalid")).toBeUndefined()
-			})
-		})
-
 		describe("isSystemInferenceProfile", () => {
 			it("should return true for AWS inference profile prefixes", () => {
 				const isSystemInferenceProfile = (AwsBedrockHandler as any).isSystemInferenceProfile
@@ -897,7 +1126,26 @@ describe("AwsBedrockHandler", () => {
 			expect(model.info.contextWindow).toBeDefined()
 			expect(typeof model.info.supportsImages).toBe("boolean")
 			expect(typeof model.info.supportsPromptCache).toBe("boolean")
+			// An unknown model has no bundled prices; it must not use the default model's prices.
+			expect(model.info.inputPrice).toBeUndefined()
+			expect(model.info.outputPrice).toBeUndefined()
 		})
+
+		it.each([
+			[false, bedrockDefaultModelId],
+			// The default model has no in-region support, so the routing must reach it too (#1667).
+			[true, `eu.${bedrockDefaultModelId}`],
+		] as const)(
+			"selects the default model when no model ID is configured (cross-region=%s)",
+			(awsUseCrossRegionInference, expectedId) => {
+				const handler = new AwsBedrockHandler({ awsRegion: "eu-west-3", awsUseCrossRegionInference })
+
+				const model = handler.getModel()
+
+				expect(model.id).toBe(expectedId)
+				expect(model.info.contextWindow).toBe(bedrockModels[bedrockDefaultModelId].contextWindow)
+			},
+		)
 
 		it("should return Claude Fable 5 model info", () => {
 			const handler = new AwsBedrockHandler({
@@ -993,6 +1241,43 @@ describe("AwsBedrockHandler", () => {
 
 			const model = handler.getModel()
 			expect(model.id).toBe("global.anthropic.claude-sonnet-5")
+		})
+
+		it("should return Claude Sonnet 5.5 model info", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-sonnet-5-5",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("anthropic.claude-sonnet-5-5")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(2.0)
+			expect(model.info.outputPrice).toBe(10.0)
+			expect(model.info.cacheWritesPrice).toBe(2.5)
+			expect(model.info.cacheWritesPrice1h).toBe(4.0)
+			expect(model.info.cacheReadsPrice).toBe(0.1)
+			expect(model.info.minTokensPerCachePoint).toBe(512)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.maxTokens).toBe(8192)
+		})
+
+		it("should apply global inference prefix for Claude Sonnet 5.5 when awsUseGlobalInference is true", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-sonnet-5-5",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+				awsUseGlobalInference: true,
+			})
+
+			expect(handler.getModel().id).toBe("global.anthropic.claude-sonnet-5-5")
 		})
 
 		it("should return Claude Opus 5 model info", () => {
@@ -1715,6 +2000,74 @@ describe("AwsBedrockHandler", () => {
 		})
 	})
 
+	describe("Ergo cache request contract", () => {
+		const routes: ProviderSettings[] = [
+			{ apiModelId: "amazon.ergo-1.0", awsUseGlobalInference: true },
+			{ apiModelId: "amazon.ergo-1.0", awsUseCrossRegionInference: true },
+			...[
+				"foundation-model/amazon.ergo-1.0",
+				"inference-profile/us.amazon.ergo-1.0",
+				"inference-profile/global.amazon.ergo-1.0",
+				"application-inference-profile/example",
+			].map((resource) => ({
+				apiModelId: "custom-arn",
+				awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:${resource}`,
+				awsCustomArnBaseModelId: "amazon.ergo-1.0",
+				awsUseGlobalInference: true,
+			})),
+		]
+		const prompts = [
+			{ system: "Be helpful.", cacheable: false },
+			// These prefixes have estimated token counts of 1023 and 1024.
+			{ system: "word ".repeat(783), cacheable: false },
+			{ system: "word ".repeat(783) + ".", cacheable: true },
+			{ system: "Follow these coding instructions. ".repeat(400), cacheable: true },
+		]
+		const cases = routes.flatMap((route) =>
+			[undefined, true, false].flatMap((enabled) => prompts.map((prompt) => ({ route, enabled, ...prompt }))),
+		)
+
+		it.each(cases)(
+			"keeps cache checkpoints in supported fields for %j",
+			async ({ route, enabled, system, cacheable }) => {
+				mockConverseStreamCommand.mockClear()
+				const ergoHandler = new AwsBedrockHandler({
+					...route,
+					awsRegion: "us-east-1",
+					awsAccessKey: "test-access-key",
+					awsSecretKey: "test-secret-key",
+					awsUsePromptCache: enabled,
+				})
+				const longMessage = "Review this source code carefully. ".repeat(400)
+				await collectStream(
+					ergoHandler.createMessage(system, [
+						{ role: "user", content: longMessage },
+						{ role: "assistant", content: "I will review the code." },
+						{ role: "user", content: longMessage },
+					]),
+				)
+
+				expect(mockConverseStreamCommand).toHaveBeenCalledTimes(1)
+				const payload = mockConverseStreamCommand.mock.calls[0][0]
+				expect(payload.system).toEqual(
+					enabled !== false && cacheable
+						? [{ text: system }, { cachePoint: { type: "default" } }]
+						: [{ text: system }],
+				)
+				expect(payload.messages).toEqual([
+					{ role: "user", content: [{ text: longMessage }] },
+					{ role: "assistant", content: [{ text: "I will review the code." }] },
+					{ role: "user", content: [{ text: longMessage }] },
+				])
+				expect(ergoHandler.getModel().info).toMatchObject({
+					minTokensPerCachePoint: 1024,
+					maxCachePoints: 4,
+					cachableFields: ["system", "tools"],
+				})
+			},
+		)
+	})
+
 	describe("prompt cache default behavior", () => {
 		beforeEach(() => {
 			mockConverseStreamCommand.mockReset()
@@ -1854,6 +2207,27 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
 
+		it("should send adaptive thinking with effort xhigh for Claude Sonnet 5.5", async () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-sonnet-5-5",
+				awsAccessKey: "test-access-key",
+				awsSecretKey: "test-secret-key",
+				awsRegion: "us-east-1",
+				enableReasoningEffort: true,
+			})
+
+			await handler.createMessage("System prompt", messages).next()
+
+			const commandArg = mockConverseStreamCommand.mock.calls[0][0]
+			expect(commandArg.additionalModelRequestFields).toEqual(
+				expect.objectContaining({
+					thinking: { type: "adaptive", display: "summarized" },
+					output_config: { effort: "xhigh" },
+				}),
+			)
+			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
+		})
+
 		it("should send adaptive thinking with effort xhigh for Claude Opus 5 when reasoning is enabled", async () => {
 			// End-to-end regression guard for the Opus 5 handler branch. The
 			// isAdaptiveThinkingModel predicate is unit-covered, but a regression in
@@ -1941,6 +2315,23 @@ describe("AwsBedrockHandler", () => {
 			const commandArg = mockConverseStreamCommand.mock.calls[0][0]
 			expect(commandArg.additionalModelRequestFields).toEqual(
 				expect.objectContaining({ thinking: { type: "disabled" } }),
+			)
+			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
+		})
+
+		it.each([
+			"anthropic.claude-sonnet-5-5",
+			"global.anthropic.claude-sonnet-5-5",
+			"us.anthropic.claude-sonnet-5-5",
+		])("uses between_tools for %s when reasoning is off", async (apiModelId) => {
+			const provider = new AwsBedrockHandler({ apiModelId, enableReasoningEffort: false })
+			await collectStream(provider.createMessage("System prompt", messages))
+			const commandArg = mockConverseStreamCommand.mock.calls[0][0]
+			expect(commandArg.additionalModelRequestFields).toEqual(
+				expect.objectContaining({
+					thinking: { type: "between_tools" },
+					output_config: { effort: "high" },
+				}),
 			)
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
@@ -2226,6 +2617,8 @@ describe("AwsBedrockHandler", () => {
 					contextWindow: BEDROCK_DEFAULT_CONTEXT,
 					maxTokens: BEDROCK_MAX_TOKENS,
 				})
+				expect(handler.getModel().info.inputPrice).toBeUndefined()
+				expect(handler.getModel().info.outputPrice).toBeUndefined()
 				const input = await sendFirstRequest(handler)
 				expect(input.modelId).toBe(profileArn)
 				expect(input.additionalModelRequestFields).toBeUndefined()
@@ -2249,7 +2642,7 @@ describe("AwsBedrockHandler", () => {
 
 		describe("isAdaptiveThinkingModel detection", () => {
 			// Unit-cover the private guard directly (same pattern the suite uses for
-			// parseBaseModelId / getPrefixForRegion). This exercises all four model
+			// parseBaseModelId). This exercises all four model
 			// patterns — including the future-proof sonnet-4-7 / sonnet-4-8 branches
 			// that have no registry entry yet — plus negative cases and prefix stripping.
 			const handler = new AwsBedrockHandler({

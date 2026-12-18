@@ -22,7 +22,8 @@
 	"fileChangesInConversation": {
 		"header_one": "{{count}} file modificato in questa conversazione",
 		"header_many": "{{count}} file modificati in questa conversazione",
-		"header_other": "{{count}} file modificati in questa conversazione"
+		"header_other": "{{count}} file modificati in questa conversazione",
+		"lineStatsAriaLabel": "Righe aggiunte: {{added}}, righe rimosse: {{removed}}"
 	},
 	"tokenProgress": {
 		"availableSpace": "Spazio disponibile: {{amount}} tokens",
@@ -233,7 +234,9 @@
 		"addToAllowed": "Aggiungi alla lista dei permessi",
 		"removeFromAllowed": "Rimuovi dalla lista dei permessi",
 		"addToDenied": "Aggiungi alla lista dei negati",
-		"removeFromDenied": "Rimuovi dalla lista dei negati"
+		"removeFromDenied": "Rimuovi dalla lista dei negati",
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Clicca per modificare il pattern"
 	},
 	"text": {
 		"rooSaid": "Zoo ha detto"
@@ -292,11 +295,17 @@
 		"triggerLabel_one": "{{count}} approvato automaticamente",
 		"triggerLabel_many": "{{count}} approvati automaticamente",
 		"triggerLabel_other": "{{count}} approvati automaticamente",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Attivato",
+		"toggleAriaLabel": "Attiva/disattiva approvazione automatica"
 	},
 	"reasoning": {
 		"thinking": "Sto pensando",
 		"seconds": "{{count}}s"
+	},
+	"instructionRefresh": {
+		"warningHeader": "Non è stato possibile ricaricare alcune istruzioni",
+		"description": "Si prosegue con le istruzioni che è stato possibile caricare. Fonti interessate:"
 	},
 	"contextManagement": {
 		"tokens": "token",
@@ -326,12 +335,11 @@
 		"title": "Rilasciato Zoo Code {{version}}",
 		"support": "Sostieni Zoo Code lasciandoci una stella su <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novità di Zoo Code v3.98.0",
-			"highlight0": "🎟️ Prova il prossimo abbonamento Zoo Pass. 2 settimane di accesso gratuito; posti limitati",
-			"highlight0Url": "https://www.zoocode.dev/pass",
-			"highlight1": "🏷️ Titoli delle attività automatici e controllo dei modelli più preciso: Genera automaticamente titoli per le nuove attività radice e prova l’impostazione sperimentale per lo sforzo di ragionamento dinamico.",
-			"highlight2": "🔌 Supporto ampliato per modelli e provider: Usa GPT-6.1 Terra e recupera l’elenco più recente dei modelli Friendli.",
-			"highlight3": "🛡️ Chat e modifiche più sicure e reattive: Annulla correttamente le richieste OpenAI Native e Requesty, evita l’approvazione automatica accidentale dei diff esterni al workspace, cambia lingua all’interfaccia in modo coerente ed evita recuperi ambigui dei backup JSON."
+			"heading": "Novità di Zoo Code v3.102.0",
+			"highlight0": "🤖 Nuovi modelli: Usa GPT-6.3 Astra sui provider OpenAI e OpenAI - ChatGPT Plus/Pro (Codex). Aggiunto MiniMax M4 con una finestra di contesto da 1M. Aggiunto Claude Fable 5.2 sul provider Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Scegli la shell che usa l'Inline Terminal in Impostazioni → Features → Terminal. Un valore vuoto torna alla shell predefinita di VS Code.",
+			"highlight2": "🧰 Strumenti MCP: Zoo Code classifica gli strumenti MCP in base all'attività corrente e invia solo le corrispondenze migliori quando un server espone molti strumenti. Le selezioni classificate persistono tra i turni."
 		}
 	},
 	"costs": {
@@ -372,7 +380,8 @@
 		"didSearch_one": "Trovato {{count}} risultato",
 		"didSearch_many": "Trovati {{count}} risultati",
 		"didSearch_other": "Trovati {{count}} risultati",
-		"resultTooltip": "Punteggio di somiglianza: {{score}} (clicca per aprire il file)"
+		"resultTooltip": "Punteggio di somiglianza: {{score}} (clicca per aprire il file)",
+		"displayError": "Errore nella visualizzazione dei risultati di ricerca."
 	},
 	"read-batch": {
 		"approve": {
@@ -424,7 +433,17 @@
 		"noResults": "Nessun risultato",
 		"problems": "Problemi",
 		"terminal": "Terminale",
-		"url": "Incolla l'URL per recuperare i contenuti"
+		"url": "Incolla l'URL per recuperare i contenuti",
+		"gitCommits": "Commit Git",
+		"gitCommitsDescription": "Cerca nella cronologia del repository",
+		"workingChanges": "Modifiche in corso",
+		"workingChangesDescription": "Modifiche attuali non ancora committate",
+		"commit": "Commit {{hash}}",
+		"commitHashDescription": "Hash del commit Git",
+		"addFile": "Aggiungi file",
+		"addFolder": "Aggiungi cartella",
+		"commands": "Comandi",
+		"modes": "Modalità"
 	},
 	"queuedMessages": {
 		"title": "Messaggi in coda",
@@ -437,18 +456,31 @@
 	"todo": {
 		"partial": "{{completed}} di {{total}} cose da fare completate",
 		"complete": "{{total}} cose da fare completate",
-		"updated": "Aggiornata la lista delle cose da fare"
+		"updated": "Aggiornata la lista delle cose da fare",
+		"listUpdated": "Lista delle attività aggiornata",
+		"userEdit": "Modifica dell'utente",
+		"userEdits": "Modifiche dell'utente",
+		"edit": "Modifica",
+		"done": "Fatto",
+		"itemPlaceholder": "Inserisci un'attività",
+		"newItemPlaceholder": "Inserisci un'attività, premi Invio per aggiungerla",
+		"remove": "Rimuovi",
+		"add": "Aggiungi",
+		"cancel": "Annulla",
+		"addTodo": "+ Aggiungi attività",
+		"status": {
+			"notStarted": "Non iniziata",
+			"inProgress": "In corso",
+			"completed": "Completata"
+		},
+		"deleteDialog": {
+			"title": "Elimina attività",
+			"description": "Vuoi davvero eliminare questa attività?",
+			"confirm": "Elimina"
+		}
 	},
-	"tooManyTools": {
-		"title": "Troppi strumenti abilitati",
-		"toolsPart_one": "{{count}} strumento",
-		"toolsPart_many": "{{count}} strumenti",
-		"toolsPart_other": "{{count}} strumenti",
-		"serversPart_one": "{{count}} server MCP",
-		"serversPart_many": "{{count}} server MCP",
-		"serversPart_other": "{{count}} server MCP",
-		"messageTemplate": "Hai {{tools}} abilitate via {{servers}}. Un numero così alto può confondere il modello e portare a errori. Prova a mantenerlo sotto {{threshold}}.",
-		"openMcpSettings": "Apri impostazioni MCP"
+	"dynamicToolsStatus": {
+		"summary": "Strumenti MCP allegati in questo turno: {{attached}} di {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Strumento disabilitato ignorato",
@@ -461,5 +493,26 @@
 		"title": "Provider non più supportato",
 		"message": "Questo provider non è più disponibile. Seleziona un provider supportato per continuare.",
 		"openSettings": "Apri impostazioni"
+	},
+	"zooCodeAuth": {
+		"signIn": "Accedi a Zoo Code",
+		"goToDashboard": "Vai alla dashboard",
+		"signOut": "Esci",
+		"avatarAlt": "Avatar",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Connesso"
+	},
+	"arguments": "Argomenti:",
+	"copyAsMarkdown": "Copia come Markdown",
+	"openInPreview": "Apri nell'anteprima",
+	"codeAccordion": {
+		"userEdits": "Modifiche dell'utente",
+		"consoleLogs": "Log della console",
+		"openFileAriaLabel": "Apri file: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} riga nascosta",
+		"hiddenLines_many": "{{count}} di righe nascoste",
+		"hiddenLines_other": "{{count}} righe nascoste"
 	}
 }

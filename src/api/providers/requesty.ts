@@ -27,7 +27,7 @@ import type {
 	CompletePromptOptions,
 	ModelCacheScope,
 } from "../index"
-import { toRequestyServiceUrl } from "../../shared/utils/requesty"
+import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { handleOpenAIError } from "./utils/error-handler"
 import {
 	hasUsableTimeout,
@@ -75,24 +75,41 @@ type RequestyChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParams & {
 export class RequestyHandler extends BaseProvider implements SingleCompletionHandler {
 	protected options: ApiHandlerOptions
 	protected models: ModelRecord = {}
-	private client: OpenAI
-	private baseURL: string
+	private client?: OpenAI
+	private baseURL?: string
 	private readonly providerName = "Requesty"
 
 	constructor(options: ApiHandlerOptions) {
 		super()
 
-		this.options = options
-		this.baseURL = toRequestyServiceUrl(options.requestyBaseUrl)
+		this.options = { ...options }
+		try {
+			this.baseURL = toRequestyServiceUrl(this.options.requestyBaseUrl)
+		} catch (error) {
+			if (!(error instanceof InvalidRequestyUrlError)) throw error
+			// Install an inert handler so a failed edit cannot leave the previous provider active.
+			return
+		}
 
 		const apiKey = this.options.requestyApiKey ?? NOT_PROVIDED
 
 		this.client = new OpenAI({
-			baseURL: this.baseURL,
+			baseURL: this.requireBaseURL(),
 			apiKey: apiKey,
 			defaultHeaders: DEFAULT_HEADERS,
 			timeout: this.timeoutMs,
 		})
+	}
+
+	private requireBaseURL(): string {
+		if (this.baseURL === undefined) throw new InvalidRequestyUrlError()
+		return this.baseURL
+	}
+
+	private requireClient(): OpenAI {
+		this.requireBaseURL()
+		if (!this.client) throw new InvalidRequestyUrlError()
+		return this.client
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
@@ -100,11 +117,13 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 	}
 
 	async fetchModels(options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
+		this.requireBaseURL()
 		const fetchOpts: [] | [{ signal: AbortSignal }] = signal ? [{ signal }] : []
 		return getRequestyModels(options.baseUrl, options.apiKey, ...fetchOpts)
 	}
 
 	public async fetchModel(signal?: AbortSignal) {
+		const baseURL = this.requireBaseURL()
 		// Pass the API key so the catalog request is authenticated and the cache entry is
 		// key-scoped. Requesty enforces per-key model allowlists, so a keyless (URL-only)
 		// entry would let one key's catalog be served to another key on the same server.
@@ -112,7 +131,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			{
 				provider: providerIdentifiers.requesty,
 				apiKey: this.options.requestyApiKey,
-				baseUrl: this.baseURL,
+				baseUrl: baseURL,
 				// Per-waiter: modelCache detaches this caller and aborts the shared fetch only
 				// when the last waiter leaves.
 				...(signal && { signal }),
@@ -152,6 +171,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			defaultTemperature: 0,
 		})
 		const reasoning = getAnthropicProviderReasoning({
+			modelId: id,
 			model: info,
 			reasoningBudget: params.reasoningBudget,
 			settings: this.options,
@@ -221,7 +241,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		let stream
 		try {
 			// With streaming params type, SDK returns an async iterable stream
-			stream = await this.client.chat.completions.create(completionParams)
+			stream = await this.requireClient().chat.completions.create(completionParams)
 		} catch (error) {
 			throw handleOpenAIError(error, this.providerName)
 		}
@@ -314,7 +334,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 
 			let response: OpenAI.Chat.ChatCompletion
 			try {
-				const pendingCompletion = this.client.chat.completions.create(completionParams, createOptions)
+				const pendingCompletion = this.requireClient().chat.completions.create(completionParams, createOptions)
 				// Race the completion against the cancellation scope as the model lookup above does:
 				// openai@5.23.2 does not observe the signal inside `retryRequest`, which sleeps for
 				// the backoff (or a server-provided `retry-after-ms`, up to about a minute) before

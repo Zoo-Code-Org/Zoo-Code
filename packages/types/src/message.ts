@@ -139,7 +139,7 @@ export function isNonBlockingAsk(ask: ClineAsk): ask is NonBlockingAsk {
  * - `condense_context`: Context condensation/summarization has started
  * - `condense_context_error`: Error occurred during context condensation
  * - `codebase_search_result`: Results from searching the codebase
- * - `too_many_tools_warning`: Warning that too many MCP tools are enabled, which may confuse the LLM
+ * - `too_many_tools_warning`: Legacy value for old task histories. Task does not emit it and the chat hides it.
  * - `ignored_disabled_tools_warning`: Warning that a `disabledTools` entry names a protocol tool, which user settings cannot disable
  */
 export const clineSays = [
@@ -167,6 +167,7 @@ export const clineSays = [
 	"diff_error",
 	"condense_context",
 	"condense_context_error",
+	"instruction_refresh_warning",
 	"sliding_window_truncation",
 	"codebase_search_result",
 	"user_edit_todos",
@@ -368,6 +369,18 @@ export const tokenUsageSchema = z.object({
 export type TokenUsage = z.infer<typeof tokenUsageSchema>
 
 /**
+ * MentionSegment
+ */
+
+/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
+export const mentionSegmentSchema = z.object({
+	text: z.string(),
+	source: z.enum(["user", "generated"]),
+})
+
+export type MentionSegment = z.infer<typeof mentionSegmentSchema>
+
+/**
  * QueuedMessage
  */
 
@@ -376,6 +389,8 @@ export const queuedMessageSchema = z.object({
 	id: z.string(),
 	text: z.string(),
 	images: z.array(z.string()).optional(),
+	/** Origin of each part of `text`. Absent means all generated. */
+	segments: z.array(mentionSegmentSchema).optional(),
 })
 
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>

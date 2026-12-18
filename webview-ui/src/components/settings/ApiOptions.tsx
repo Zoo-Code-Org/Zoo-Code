@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { convertHeadersToObject } from "./utils/headers"
 import { useDebounce } from "react-use"
-import { VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeLink, VSCodeTextField, VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
 import { ExternalLinkIcon } from "@radix-ui/react-icons"
 
 import {
@@ -86,7 +86,6 @@ import {
 	VercelAiGateway,
 	OpenCodeGo,
 	Kenari,
-	IOIntelligence,
 	NanoGPT,
 	ZooGateway,
 	MiniMax,
@@ -105,6 +104,7 @@ import { RateLimitSecondsControl } from "./RateLimitSecondsControl"
 import { ConsecutiveMistakeLimitControl } from "./ConsecutiveMistakeLimitControl"
 import { ToolRepetitionLimitControl } from "./ToolRepetitionLimitControl"
 import { BedrockCustomArn } from "./providers/BedrockCustomArn"
+import { BedrockRequestModel } from "./providers/Bedrock"
 import { buildDocLink } from "@src/utils/docLinks"
 import { BookOpenText } from "lucide-react"
 
@@ -348,8 +348,8 @@ const ApiOptions = ({
 				// newly selected provider).
 				//
 				// Note: We only validate providers with static model lists.
-				const staticModels = MODELS_BY_PROVIDER[provider]
-				if (!staticModels) {
+				const hasStaticModels = !!MODELS_BY_PROVIDER[provider]
+				if (!hasStaticModels) {
 					return
 				}
 
@@ -358,6 +358,7 @@ const ApiOptions = ({
 					return
 				}
 
+				const staticModels = getStaticModelsForProvider(provider, undefined, apiConfiguration)
 				const filteredModels = filterModels(staticModels, provider, organizationAllowList)
 				const isValidModel = !!filteredModels && Object.prototype.hasOwnProperty.call(filteredModels, modelId)
 				if (!isValidModel) {
@@ -716,17 +717,6 @@ const ApiOptions = ({
 						/>
 					)}
 
-					{selectedProvider === providerIdentifiers.ioIntelligence && (
-						<IOIntelligence
-							apiConfiguration={apiConfiguration}
-							setApiConfigurationField={setApiConfigurationField}
-							routerModels={routerModels}
-							organizationAllowList={organizationAllowList}
-							modelValidationError={modelValidationError}
-							simplifySettings={fromWelcomeView}
-						/>
-					)}
-
 					{selectedProvider === providerIdentifiers.nanogpt && (
 						<NanoGPT
 							apiConfiguration={apiConfiguration}
@@ -810,7 +800,11 @@ const ApiOptions = ({
 								<BedrockCustomArn
 									apiConfiguration={apiConfiguration}
 									setApiConfigurationField={setApiConfigurationField}
+									organizationAllowList={organizationAllowList}
 								/>
+							)}
+							{selectedProvider === providerIdentifiers.bedrock && (
+								<BedrockRequestModel apiConfiguration={apiConfiguration} />
 							)}
 						</>
 					)}
@@ -910,6 +904,28 @@ const ApiOptions = ({
 											{t("settings:providers.poeBaseUrl")}
 										</label>
 									</VSCodeTextField>
+								)}
+								{selectedProvider === providerIdentifiers.litellm && (
+									<div>
+										<label htmlFor="litellm-preserve-reasoning" className="block font-medium mb-1">
+											{t("settings:providers.litellmPreserveReasoning.label")}
+										</label>
+										<VSCodeDropdown
+											id="litellm-preserve-reasoning"
+											aria-label={t("settings:providers.litellmPreserveReasoning.label")}
+											value={apiConfiguration.litellmPreserveReasoning ?? "auto"}
+											onChange={handleInputChange("litellmPreserveReasoning")}
+											className="w-full">
+											{(["auto", "on", "off"] as const).map((value) => (
+												<VSCodeOption key={value} value={value}>
+													{t(`settings:providers.litellmPreserveReasoning.${value}`)}
+												</VSCodeOption>
+											))}
+										</VSCodeDropdown>
+										<div className="text-sm text-vscode-descriptionForeground mt-1">
+											{t("settings:providers.litellmPreserveReasoning.description")}
+										</div>
+									</div>
 								)}
 								{selectedProvider === providerIdentifiers.openrouter &&
 									openRouterModelProviders &&

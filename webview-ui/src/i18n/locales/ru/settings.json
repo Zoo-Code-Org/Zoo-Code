@@ -6,7 +6,8 @@
 		"cancel": "Отмена",
 		"select": "Выбрать",
 		"add": "Добавить заголовок",
-		"remove": "Удалить"
+		"remove": "Удалить",
+		"milliseconds": "{{value}} мс"
 	},
 	"search": {
 		"placeholder": "Поиск параметров...",
@@ -82,7 +83,9 @@
 			"detailTasksImported_other": "Импортировано историй задач: {{count}} из {{total}}.",
 			"detailPreparing": "Подготовка импорта истории Roo Code.",
 			"progressAriaLabel": "Ход импорта истории Roo Code"
-		}
+		},
+		"version": "Версия: {{version}}",
+		"versionWithCommit": "Версия: {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Управляйте своими слэш-командами для быстрого выполнения пользовательских рабочих процессов и действий. <DocsLink>Узнать больше</DocsLink>",
@@ -390,12 +393,6 @@
 		"getOpencodeGoApiKey": "Получить ключ API Opencode Go",
 		"kenariApiKey": "Ключ API Kenari",
 		"getKenariApiKey": "Получить ключ API Kenari",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "API-ключ IO Intelligence",
-			"getApiKey": "Получить API-ключ IO Intelligence",
-			"model": "Модель"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "Ключ API NanoGPT",
@@ -448,6 +445,10 @@
 			}
 		},
 		"useCustomBaseUrl": "Использовать пользовательский базовый URL",
+		"useCustomDeploymentName": "Использовать пользовательское имя развертывания",
+		"openAiNativeDeploymentName": "Имя развертывания",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Отправляется как модель в запросах API вместо выбранной модели. Используйте, когда конечная точка адресует модели по имени развертывания, например Azure AI Foundry. Возможности и цены по-прежнему определяются выбранной моделью.",
 		"useReasoning": "Включить рассуждения",
 		"customHeaders": "Пользовательские заголовки",
 		"headerName": "Имя заголовка",
@@ -528,6 +529,8 @@
 		"openAiBaseUrl": "Базовый URL",
 		"openAiStrictToolSchemas": "Строгие схемы инструментов (strict: true)",
 		"openAiStrictToolSchemasDescription": "Отправляет strict: true вместе со схемами инструментов, чтобы включить строгое соблюдение схемы. Отключите, чтобы использовать нестрогий вызов инструментов.",
+		"openAiUseResponsesApi": "Использовать API Responses",
+		"openAiUseResponsesApiDescription": "Отправляет запросы в /responses вместо /chat/completions. Требуется для некоторых моделей рассуждения на совместимых с OpenAI конечных точках. Рассуждение и инструменты остаются включены.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Имя развёртывания Azure",
 		"azureOpenAiDeploymentNameDescription": "Введите имя развёртывания из Azure AI Studio, а не имя базовой модели.",
@@ -538,6 +541,13 @@
 		"codestralBaseUrlDesc": "Укажите альтернативный URL для модели Codestral.",
 		"xaiApiKey": "xAI API-ключ",
 		"getXaiApiKey": "Получить xAI API-ключ",
+		"litellmPreserveReasoning": {
+			"label": "Отправлять рассуждения обратно модели",
+			"auto": "Автоматически",
+			"on": "Включено",
+			"off": "Выключено",
+			"description": "Отправляет предыдущие рассуждения обратно модели в виде обычного текста. Автоматически учитывает определённые свойства модели; Включено отправляет всегда; Выключено не отправляет никогда. Не включает генерацию рассуждений и не скрывает их в чате."
+		},
 		"litellmApiKey": "API-ключ LiteLLM",
 		"litellmBaseUrl": "Базовый URL LiteLLM",
 		"awsCredentials": "AWS-учётные данные",
@@ -548,8 +558,24 @@
 		"awsSecretKey": "AWS Secret Key",
 		"awsSessionToken": "AWS Session Token",
 		"awsRegion": "Регион AWS",
-		"awsCrossRegion": "Использовать кросс-региональный вывод",
-		"awsGlobalInference": "Использовать глобальный вывод (автоматический выбор оптимального региона AWS)",
+		"awsCrossRegion": "Использовать географический межрегиональный вывод",
+		"awsGlobalInference": "Использовать глобальный вывод (маршрутизация по всему миру)",
+		"awsCrossRegionDescription": "AWS обрабатывает запросы в регионах одной географической зоны, например в Европе для eu-west-3. Если ни одна опция маршрутизации не включена, Zoo Code не добавляет префикс: ID модели без префикса обрабатывается только в выбранном регионе. Некоторым моделям, включая Claude Sonnet 4.5, нужен географический или глобальный вывод.",
+		"awsGlobalInferenceDescription": "AWS может обрабатывать запросы в любом коммерческом регионе AWS по всему миру. Эта опция имеет приоритет над географическим выводом.",
+		"awsRequestModelId": "Отправляется в AWS:",
+		"awsRequestArnRegion": "(регион {{region}}, из ARN)",
+		"awsArnRouting": "Выбранный ARN определяет, где AWS обрабатывает запросы, поэтому опции маршрутизации не применяются. Профиль приложения использует маршрутизацию модели или профиля, который он содержит.",
+		"awsCatalogOpen": "Выбрать ARN из аккаунта AWS",
+		"awsCatalogLoading": "Загрузка моделей из AWS…",
+		"awsCatalogDescription": "Показывает модели и профили инференса, которые AWS перечисляет для вашего аккаунта в выбранном регионе. Требуются учетные данные IAM или профиль с правами bedrock:ListFoundationModels и bedrock:ListInferenceProfiles. Список не проверяет право на использование модели и поддержку инструментов.",
+		"awsCatalogError": "Не удалось загрузить модели. Проверьте учётные данные/профиль IAM, доступ к сети и права на получение списков.",
+		"awsCatalogEmpty": "AWS не вернул ни одной подходящей модели для этого региона.",
+		"awsCatalogKinds": {
+			"regional": "Обрабатывается только в {{region}}",
+			"geographic": "Обрабатывается в регионах, указанных под каждым профилем",
+			"global": "Обрабатывается по всему миру",
+			"application": "Профили инференса приложений"
+		},
 		"awsServiceTier": "Уровень обслуживания",
 		"awsServiceTierStandard": "Стандартный",
 		"awsServiceTierFlex": "Гибкий (50% скидка)",
@@ -687,7 +713,19 @@
 			"signInDescription": "Войдите, чтобы использовать Zoo Gateway с вашей учетной записью",
 			"authenticated": "Аутентифицирован",
 			"authenticatedAs": "Аутентифицирован как {{name}}"
-		}
+		},
+		"awsAuthMethod": "Способ аутентификации",
+		"qwenCode": {
+			"oauthPathLabel": "Путь к учётным данным OAuth",
+			"oauthPathDescription": "Путь к файлу учётных данных Qwen OAuth. Если оставить поле пустым, используется {{defaultPath}}.",
+			"description": "Qwen Code — это API на основе OAuth, которому нужна аутентификация через официальный клиент Qwen. Сначала настройте учётные данные OAuth.",
+			"gettingStarted": "Чтобы начать:",
+			"step1": "1. Установите официальный клиент Qwen",
+			"step2": "2. Войдите в свою учётную запись",
+			"step3": "3. Учётные данные OAuth сохранятся автоматически",
+			"setupInstructions": "Инструкция по настройке"
+		},
+		"requestyInvalidBaseUrl": "Введите допустимый базовый URL HTTP или HTTPS без имени пользователя и пароля."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -795,7 +833,7 @@
 		},
 		"advanced": {
 			"label": "Настройки терминала: Расширенные",
-			"description": "Эти настройки применяются только когда 'Использовать встроенный терминал' отключено. Они влияют только на терминал VS Code и могут потребовать перезапуска IDE."
+			"description": "Настройки встроенного терминала в этом разделе применяются только когда 'Использовать встроенный терминал' включено. Остальные настройки этого раздела применяются только когда оно отключено. Эти настройки влияют только на терминал VS Code и могут потребовать перезапуска IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Размер предпросмотра вывода команд",
@@ -848,6 +886,10 @@
 			"description": "По умолчанию Zoo Code использует оболочку, настроенную в VS Code. Выберите профиль оболочки из списка, чтобы указать профиль оболочки с путём, предоставленный VS Code. Профили только с источником (например, встроенная запись PowerShell) не могут быть перечислены здесь. <0>Подробнее</0>",
 			"configureButton": "Выбрать профиль по умолчанию в VS Code",
 			"noProfiles": "(профили с путём в terminal.integrated.profiles не найдены)"
+		},
+		"execaShellPath": {
+			"label": "Shell встроенного терминала",
+			"description": "Абсолютный путь к исполняемому файлу shell, в котором встроенный терминал выполняет команды, например /bin/bash или C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Оставьте пустым, чтобы использовать стандартный shell платформы, а не стандартный shell VS Code. Стандартный shell платформы — /bin/sh в Linux и macOS и cmd.exe в Windows."
 		}
 	},
 	"advancedSettings": {
@@ -909,17 +951,6 @@
 			"name": "Включить слэш-команды, инициированные моделью",
 			"description": "Когда включено, Zoo может выполнять ваши слэш-команды для выполнения рабочих процессов."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Включить пользовательские инструменты",
-			"description": "Если включено, Zoo сможет загружать и использовать пользовательские инструменты TypeScript/JavaScript из каталога .roo/tools вашего проекта или ~/.roo/tools для глобальных инструментов. Примечание: эти инструменты будут одобрены автоматически.",
-			"toolsHeader": "Доступные пользовательские инструменты",
-			"noTools": "Пользовательские инструменты не загружены. Добавьте файлы .ts или .js в каталог .roo/tools вашего проекта или ~/.roo/tools для глобальных инструментов.",
-			"refreshButton": "Обновить",
-			"refreshing": "Обновление...",
-			"refreshSuccess": "Инструменты успешно обновлены",
-			"refreshError": "Не удалось обновить инструменты",
-			"toolParameters": "Параметры"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Динамическое усилие размышления",
 			"description": "Подготавливает инструмент set_thinking_effort к последующей поддержке: этот параметр сохраняет только предпочтение, поведение для каждого запроса появится в дальнейшей работе. (экспериментально)"
@@ -959,7 +990,14 @@
 			"freeRequests_other": "* Бесплатно до {{count}} запроса в минуту. Далее тарификация зависит от размера подсказки.",
 			"pricingDetails": "Подробнее о ценах.",
 			"billingEstimate": "* Счёт — приблизительный, точная стоимость зависит от размера подсказки."
-		}
+		},
+		"tokensValue_one": "{{count, number}} токен",
+		"tokensValue_few": "{{count, number}} токена",
+		"tokensValue_many": "{{count, number}} токенов",
+		"tokensValue_other": "{{count, number}} токена",
+		"pricePerMillionTokens": "{{price}} / 1 млн токенов",
+		"showMore": "Ещё",
+		"showLess": "Свернуть"
 	},
 	"modelPicker": {
 		"automaticFetch": "Расширение автоматически получает актуальный список моделей на <serviceLink>{{serviceName}}</serviceLink>. Если не уверены, что выбрать, Zoo Code лучше всего работает с <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Также попробуйте поискать \"free\" для бесплатных вариантов.",
@@ -1005,7 +1043,9 @@
 		"modelNotAllowed": "Модель '{{model}}' не разрешена для провайдера '{{provider}}' вашей организацией",
 		"profileInvalid": "Этот профиль содержит провайдера или модель, которые не разрешены вашей организацией",
 		"qwenCodeOauthPath": "Вы должны указать допустимый путь к учетным данным OAuth",
-		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway."
+		"zooGatewaySignIn": "Войдите в Zoo Code, чтобы использовать Zoo Gateway.",
+		"bedrockErgoArnInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или используйте ARN в регионе США с параметром «{{crossRegionOption}}».",
+		"bedrockErgoInference": "Для Amazon Ergo 1.0 включите «{{globalOption}}» или выберите регион США с параметром «{{crossRegionOption}}»."
 	},
 	"placeholders": {
 		"apiKey": "Введите API-ключ...",
@@ -1024,7 +1064,8 @@
 			"inputPrice": "например, 0.0001",
 			"outputPrice": "например, 0.0002",
 			"cacheWritePrice": "например, 0.00005"
-		}
+		},
+		"defaultValue": "По умолчанию: {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "По умолчанию: http://localhost:11434",
@@ -1053,7 +1094,9 @@
 			"input": "Вход",
 			"output": "Выход",
 			"cacheReads": "Чтения из кэша"
-		}
+		},
+		"label": "Уровень обслуживания",
+		"tooltip": "Для более быстрой обработки API-запросов попробуйте уровень обслуживания с приоритетной обработкой. Чтобы платить меньше ценой большей задержки, попробуйте уровень гибкой обработки (Flex)."
 	},
 	"ui": {
 		"collapseThinking": {

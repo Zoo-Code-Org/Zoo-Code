@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from "react"
 import { providerIdentifiers } from "@roo-code/types"
 import { defaultModeSlug } from "@roo/modes"
 
@@ -7,6 +8,19 @@ import { vscode } from "@src/utils/vscode"
 import * as pathMentions from "@src/utils/path-mentions"
 
 import { ChatTextArea } from "../ChatTextArea"
+
+const { captureKeyDown } = vi.hoisted(() => ({ captureKeyDown: vi.fn() }))
+
+vi.mock("react-textarea-autosize", async (importOriginal) => {
+	const { default: Textarea } = await importOriginal<typeof import("react-textarea-autosize")>()
+	const { createElement, forwardRef } = await import("react")
+	return {
+		default: forwardRef<HTMLTextAreaElement, ComponentProps<typeof Textarea>>((props, ref) => {
+			captureKeyDown(props.onKeyDown)
+			return createElement(Textarea, { ...props, ref })
+		}),
+	}
+})
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
@@ -74,6 +88,43 @@ describe("ChatTextArea", () => {
 			taskHistory: [],
 			cwd: "/test/workspace",
 		})
+	})
+
+	it("keeps the textarea key handler stable while using the latest send callback", () => {
+		const first = vi.fn()
+		const latest = vi.fn()
+		const { rerender } = render(<ChatTextArea {...defaultProps} inputValue="first" onSend={first} />)
+		const keyDown = captureKeyDown.mock.lastCall?.[0]
+
+		rerender(<ChatTextArea {...defaultProps} inputValue="updated" onSend={latest} />)
+
+		expect(keyDown).toBeDefined()
+		expect(captureKeyDown.mock.lastCall?.[0]).toBe(keyDown)
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(first).not.toHaveBeenCalled()
+		expect(latest).toHaveBeenCalledTimes(1)
+	})
+
+	it("cancels editing on Escape after composition ends", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+		const textarea = screen.getByRole("textbox")
+		expect(fireEvent.keyDown(textarea, { key: "Escape", isComposing: true })).toBe(true)
+		expect(cancel).not.toHaveBeenCalled()
+		expect(fireEvent.keyDown(textarea, { key: "Escape" })).toBe(false)
+		expect(cancel).toHaveBeenCalledTimes(1)
+	})
+
+	it("leaves Escape alone outside edit mode", () => {
+		const cancel = vi.fn()
+		render(<ChatTextArea {...defaultProps} onCancel={cancel} />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(true)
+		expect(cancel).not.toHaveBeenCalled()
+	})
+
+	it("handles Escape in edit mode without an onCancel callback", () => {
+		render(<ChatTextArea {...defaultProps} isEditMode />)
+		expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(false)
 	})
 
 	it.each([false, true])("only autofocuses the mounted input when this document has focus=%s", (hasFocus) => {
@@ -280,6 +331,68 @@ describe("ChatTextArea", () => {
 
 			// Verify fallback to setInputValue was used
 			expect(setInputValue).toHaveBeenCalledWith("Enhanced test prompt")
+		})
+
+		it("routes the enhanced prompt through the generated-text setter when provided", () => {
+			const setInputValue = vi.fn()
+			const setInputValueGenerated = vi.fn()
+			Object.defineProperty(document, "execCommand", { value: undefined, writable: true })
+
+			render(
+				<ChatTextArea
+					{...defaultProps}
+					setInputValue={setInputValue}
+					setInputValueGenerated={setInputValueGenerated}
+					inputValue="Original prompt"
+				/>,
+			)
+
+			window.dispatchEvent(
+				new MessageEvent("message", { data: { type: "enhancedPrompt", text: "Enhanced test prompt" } }),
+			)
+
+			expect(setInputValueGenerated).toHaveBeenCalledWith("Enhanced test prompt")
+			expect(setInputValue).not.toHaveBeenCalled()
+		})
+
+		it("routes the native enhanced-prompt input event through the generated-text setter, then manual edits through setInputValue", () => {
+			const setInputValue = vi.fn()
+			const setInputValueGenerated = vi.fn()
+			// Mimic the browser: execCommand fires an input event on the textarea.
+			const target: { el?: HTMLTextAreaElement } = {}
+			Object.defineProperty(document, "execCommand", {
+				value: vi.fn((_cmd: string, _ui: boolean, value: string) => {
+					if (target.el) {
+						fireEvent.input(target.el, { target: { value } })
+					}
+					return true
+				}),
+				writable: true,
+			})
+
+			const { container } = render(
+				<ChatTextArea
+					{...defaultProps}
+					setInputValue={setInputValue}
+					setInputValueGenerated={setInputValueGenerated}
+					inputValue="Original prompt"
+				/>,
+			)
+			const textarea = container.querySelector("textarea")!
+			target.el = textarea
+
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "enhancedPrompt", text: "Enhanced test prompt" } }),
+				)
+			})
+
+			expect(setInputValueGenerated).toHaveBeenCalledWith("Enhanced test prompt")
+			expect(setInputValue).not.toHaveBeenCalled()
+
+			fireEvent.change(textarea, { target: { value: "typed by hand" } })
+
+			expect(setInputValue).toHaveBeenCalledWith("typed by hand")
 		})
 
 		it("should not crash when textarea ref is not available", () => {
@@ -622,6 +735,59 @@ describe("ChatTextArea", () => {
 
 				// Should set the newest conversation message (first in reversed array)
 				expect(setInputValue).toHaveBeenCalledWith("Third prompt")
+			})
+
+			it("restores the draft with its segments after history navigation", () => {
+				const draft = [{ text: "ctx @/a", source: "generated" as const }]
+				const setInputValueWithSegments = vi.fn()
+				const { container } = render(
+					<ChatTextArea
+						{...defaultProps}
+						inputValue="ctx @/a"
+						getInputSegments={() => draft}
+						setInputValueWithSegments={setInputValueWithSegments}
+					/>,
+				)
+				const textarea = container.querySelector("textarea")!
+				textarea.setSelectionRange(0, 0)
+
+				fireEvent.keyDown(textarea, { key: "ArrowUp" })
+				expect(setInputValueWithSegments).toHaveBeenLastCalledWith("Third prompt", [
+					{ text: "Third prompt", source: "generated" },
+				])
+
+				fireEvent.keyDown(textarea, { key: "ArrowDown" })
+				expect(setInputValueWithSegments).toHaveBeenLastCalledWith("ctx @/a", draft)
+			})
+
+			it.each([
+				{ inputType: "historyUndo", generated: true },
+				{ inputType: "historyRedo", generated: true },
+				{ inputType: "insertText", generated: false },
+			])("marks the draft generated only for $inputType: $generated", ({ inputType, generated }) => {
+				const setInputValue = vi.fn()
+				const setInputValueWithSegments = vi.fn()
+				const { container } = render(
+					<ChatTextArea
+						{...defaultProps}
+						inputValue=""
+						setInputValue={setInputValue}
+						setInputValueWithSegments={setInputValueWithSegments}
+					/>,
+				)
+				const textarea = container.querySelector("textarea")!
+
+				fireEvent.input(textarea, { target: { value: "ctx @/secret" }, inputType })
+
+				if (generated) {
+					expect(setInputValueWithSegments).toHaveBeenCalledWith("ctx @/secret", [
+						{ text: "ctx @/secret", source: "generated" },
+					])
+					expect(setInputValue).not.toHaveBeenCalled()
+				} else {
+					expect(setInputValue).toHaveBeenCalledWith("ctx @/secret")
+					expect(setInputValueWithSegments).not.toHaveBeenCalled()
+				}
 			})
 
 			it("should navigate through history with multiple arrow up presses", () => {
@@ -1020,6 +1186,42 @@ describe("ChatTextArea", () => {
 				cwd: "/test/workspace",
 				commands: mockCommands,
 			})
+		})
+
+		it("moves through slash menu entries and inserts a command without sending", () => {
+			const send = vi.fn()
+			function Composer() {
+				const [inputValue, setInputValue] = useState("")
+				return (
+					<ChatTextArea
+						{...defaultProps}
+						inputValue={inputValue}
+						setInputValue={setInputValue}
+						onSend={send}
+					/>
+				)
+			}
+			render(<Composer />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestCommands" })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+			fireEvent.keyDown(textarea, { key: "ArrowDown" })
+			fireEvent.keyDown(textarea, { key: "Enter" })
+			expect(textarea).toHaveValue("/deploy ")
+			expect(send).not.toHaveBeenCalled()
+		})
+
+		it("cancels an edit with Escape while the slash menu is open", () => {
+			const cancel = vi.fn()
+			render(<ChatTextArea {...defaultProps} isEditMode onCancel={cancel} />)
+			const textarea = screen.getByRole("textbox")
+			fireEvent.change(textarea, { target: { value: "/" } })
+			expect(screen.getByText("Deploy the application")).toBeInTheDocument()
+
+			fireEvent.keyDown(textarea, { key: "Escape" })
+
+			expect(cancel).toHaveBeenCalledTimes(1)
 		})
 
 		it("should highlight valid slash commands", () => {

@@ -111,9 +111,11 @@ jobs:
             - name: Check formatting
               run: pnpm format:check
             - name: Lint
-              run: pnpm lint
+              run: pnpm lint:ci
             - name: Check types
               run: pnpm check-types
+            - name: Test mock authentication
+              run: pnpm --dir apps/vscode-e2e test:mock-auth
             - name: Validate Code QA workflow
               run: pnpm test:code-qa-ci
             - name: Validate Solheim provider smoke workflow
@@ -124,6 +126,8 @@ jobs:
               run: pnpm solheim-smoke:check-types
             - name: Test agent evals units
               run: pnpm test:agent-evals:unit
+            - name: Validate coding evaluation workflow
+              run: node --test scripts/agent-evals-workflow.test.mjs
             - name: Check agent evals types
               run: pnpm agent-evals:check-types
             - name: Model-check task lifecycle protocols
@@ -185,6 +189,8 @@ jobs:
               uses: ./.github/actions/setup-node-pnpm
               with:
                   install-args: "--frozen-lockfile"
+            - name: Validate local test runner
+              run: pnpm test:local-runner
             - name: Restore Turbo cache
               id: turbo-cache
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -278,8 +284,7 @@ jobs:
                   files: >-
                       src/coverage/merged/lcov.info,
                       packages/cloud/coverage/lcov.info,
-                      packages/telemetry/coverage/lcov.info,
-                      apps/cli/coverage/lcov.info
+                      packages/telemetry/coverage/lcov.info
                   disable_search: true
                   flags: ${{ matrix.codecov-flag }}
                   token: ${{ secrets.CODECOV_TOKEN }}
@@ -322,7 +327,6 @@ jobs:
                       webview-ui/coverage/lcov.info
                       packages/cloud/coverage/lcov.info
                       packages/telemetry/coverage/lcov.info
-                      apps/cli/coverage/lcov.info
                       packages/core/coverage/unit/lcov.info
                       packages/core/coverage/integration/lcov.info
                   retention-days: 7

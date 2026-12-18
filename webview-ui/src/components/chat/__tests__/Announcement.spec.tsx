@@ -14,7 +14,7 @@ vi.mock("@src/utils/vscode", () => ({
 
 vi.mock("@roo/package", () => ({
 	Package: {
-		version: "3.90.0",
+		version: "3.102.0",
 	},
 }))
 
@@ -32,16 +32,14 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
 		t: (key: string, options?: { version?: string }) => {
 			const translations: Record<string, string> = {
-				"chat:announcement.release.heading": "What is new in Zoo Code v3.90.0",
+				"chat:announcement.release.heading": "What is new in Zoo Code v3.102.0",
 				"chat:announcement.release.highlight0":
-					"🎟️ Preview the upcoming Zoo Pass subscription. 2 week free access; limited spots",
-				"chat:announcement.release.highlight0Url": "https://www.zoocode.dev/pass",
+					"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
+				"chat:announcement.release.highlight0Url": "https://docs.zoocode.dev/",
 				"chat:announcement.release.highlight1":
-					"🏷️ Providers and models: GitHub Copilot is now a provider: sign in and Zoo Code loads your Copilot models. IO Intelligence is a provider with its own API key. Gemini 4 Argon is on Gemini and Vertex. GPT-6 Luna is on OpenCode Go. Gemini 4 Argon and GPT-6 Luna are on Zoo Gateway as well.",
+					"💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
 				"chat:announcement.release.highlight2":
-					"🔌 Tool execution: Repeating the same tool call gets a warning, then Zoo Code stops that loop. Disabling attempt_completion no longer leaves a task unable to finish. Queued messages run the same command-protection checks as commands you send directly.",
-				"chat:announcement.release.highlight3":
-					"🛡️ Reasoning and streaming: Anthropic adaptive thinking shows in chat, and thinking tokens are counted. The R1 toggle keeps reasoning from llama.cpp, Ollama, and LM Studio. Codex keeps encrypted reasoning with the summary you see. VS Code language-model streams use guarded recovery when a stream fails.",
+					"🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.",
 			}
 
 			if (key === "chat:announcement.title") {
@@ -57,38 +55,33 @@ describe("Announcement", () => {
 	it("renders the announcement title and highlights", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
-		expect(screen.getByText("Zoo Code 3.90.0 Released")).toBeInTheDocument()
-		expect(screen.getByText("What is new in Zoo Code v3.90.0")).toBeInTheDocument()
-		const zooPassHighlight = screen.getAllByRole("listitem")[0]
-		expect(zooPassHighlight).toHaveTextContent(
-			"🎟️ Preview the upcoming Zoo Pass subscription. 2 week free access; limited spots",
+		expect(screen.getByText("Zoo Code 3.102.0 Released")).toBeInTheDocument()
+		expect(screen.getByText("What is new in Zoo Code v3.102.0")).toBeInTheDocument()
+		const modelsHighlight = screen.getAllByRole("listitem")[0]
+		expect(modelsHighlight).toHaveTextContent(
+			"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
 		)
-		expect(zooPassHighlight).toHaveTextContent("https://www.zoocode.dev/pass")
+		expect(modelsHighlight).toHaveTextContent("https://docs.zoocode.dev/")
 		expect(
 			screen.getByText(
-				"🏷️ Providers and models: GitHub Copilot is now a provider: sign in and Zoo Code loads your Copilot models. IO Intelligence is a provider with its own API key. Gemini 4 Argon is on Gemini and Vertex. GPT-6 Luna is on OpenCode Go. Gemini 4 Argon and GPT-6 Luna are on Zoo Gateway as well.",
+				"💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
 			),
 		).toBeInTheDocument()
 		expect(
 			screen.getByText(
-				"🔌 Tool execution: Repeating the same tool call gets a warning, then Zoo Code stops that loop. Disabling attempt_completion no longer leaves a task unable to finish. Queued messages run the same command-protection checks as commands you send directly.",
-			),
-		).toBeInTheDocument()
-		expect(
-			screen.getByText(
-				"🛡️ Reasoning and streaming: Anthropic adaptive thinking shows in chat, and thinking tokens are counted. The R1 toggle keeps reasoning from llama.cpp, Ollama, and LM Studio. Codex keeps encrypted reasoning with the summary you see. VS Code language-model streams use guarded recovery when a stream fails.",
+				"🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.",
 			),
 		).toBeInTheDocument()
 	})
 
-	it("renders four release highlight bullets with Zoo Pass first", () => {
+	it("renders three release highlight bullets with models first", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
 		const highlights = screen.getAllByRole("listitem")
 		expect(screen.getByRole("list")).toHaveClass("list-none", "p-0")
-		expect(highlights).toHaveLength(4)
+		expect(highlights).toHaveLength(3)
 		expect(highlights[0]).toHaveTextContent(
-			"🎟️ Preview the upcoming Zoo Pass subscription. 2 week free access; limited spotshttps://www.zoocode.dev/pass",
+			"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.https://docs.zoocode.dev/",
 		)
 	})
 
@@ -101,7 +94,7 @@ describe("Announcement", () => {
 	it("posts each announcement link to the extension host exactly once", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
-		fireEvent.click(screen.getByRole("link", { name: "https://www.zoocode.dev/pass" }))
+		fireEvent.click(screen.getByRole("link", { name: "https://docs.zoocode.dev/" }))
 		fireEvent.click(screen.getByRole("link", { name: "GitHub" }))
 		fireEvent.click(screen.getByRole("link", { name: "X" }))
 		fireEvent.click(screen.getByRole("link", { name: "Discord" }))
@@ -110,7 +103,7 @@ describe("Announcement", () => {
 		expect(vscode.postMessage).toHaveBeenCalledTimes(5)
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(1, {
 			type: "openExternal",
-			url: "https://www.zoocode.dev/pass",
+			url: "https://docs.zoocode.dev/",
 		})
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(2, { type: "openExternal", url: EXTERNAL_LINKS.GITHUB_REPO })
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(3, { type: "openExternal", url: "https://x.com/ZooCodeDev" })

@@ -407,7 +407,7 @@ describe("Copilot model capabilities", () => {
 		const handler = new GitHubCopilotHandler({})
 		try {
 			await handler.initializeClient()
-			await collectStream(handler.createMessage("", messages, metadata))
+			return await collectStream(handler.createMessage("", messages, metadata))
 		} finally {
 			handler.dispose()
 		}
@@ -543,6 +543,50 @@ describe("Copilot model capabilities", () => {
 			expect(getVsCodeLmModelInfo(liveModel({ maxInputTokens: 921793 })).contextWindow).toBe(921793)
 		})
 
+		it.each([167790, 871793])("preserves Fable 5.2's live input limit of %s", async (maxInputTokens) => {
+			const model = liveModel({ family: "claude-fable-5.2", maxInputTokens })
+			expect(getVsCodeLmModelInfo(model).contextWindow).toBe(maxInputTokens)
+			vi.mocked(vscode.lm.selectChatModels).mockResolvedValue([model])
+			const handler = new GitHubCopilotHandler({})
+			try {
+				await handler.initializeClient()
+				expect(handler.getCondenseContextWindow()).toBe(maxInputTokens)
+				expect(handler.getModel().info.contextWindow).toBe(maxInputTokens)
+			} finally {
+				handler.dispose()
+			}
+		})
+
+		describe.each([
+			["gemini-4-neon", 982833, 897718],
+			["gemini-4-hydrogen", 982830, 897719],
+			["gemini-4-carbon", 935793, 899900],
+			["gpt-6.2-astra", 921793, 271119],
+			["gpt-6.2-sol", 921793, 271119],
+		] as const)(
+			"enforces %s's accepted measured cap without overriding a smaller live limit",
+			(family, capacity, inputLimit) => {
+				it.each([capacity, inputLimit, inputLimit - 1])("with live input limit %s", async (liveLimit) => {
+					const expected = Math.min(liveLimit, inputLimit)
+					const model = liveModel({ family, maxInputTokens: liveLimit })
+					const info = getVsCodeLmModelInfo(model)
+					expect(info.contextWindow).toBe(expected)
+					expect(info.supportsImages).toBeUndefined()
+					expect(info.supportsToolCalling).toBeUndefined()
+					expect(info).toMatchObject({ supportsPromptCache: false, inputPrice: 0, outputPrice: 0 })
+					vi.mocked(vscode.lm.selectChatModels).mockResolvedValue([model])
+					const handler = new GitHubCopilotHandler({ vsCodeLmModelSelector: { family } })
+					try {
+						await handler.initializeClient()
+						expect(handler.getCondenseContextWindow()).toBe(expected)
+						expect(handler.getModel().info).toEqual(info)
+					} finally {
+						handler.dispose()
+					}
+				})
+			},
+		)
+
 		it("honors a live limit smaller than the curated limit", () => {
 			const model = liveModel({ family: curatedFamily, maxInputTokens: curatedEntry.maxInputTokens - 1 })
 			expect(getVsCodeLmModelInfo(model).contextWindow).toBe(curatedEntry.maxInputTokens - 1)
@@ -603,6 +647,23 @@ describe("Copilot model capabilities", () => {
 
 	describe("requests", () => {
 		const visionModel = () => liveModel({ capabilities: { supportsImageToText: true } })
+
+		it.each([0, 7])("reports final counted usage with %s output tokens", async (outputTokens) => {
+			const countTokens = vi
+				.fn<vscode.LanguageModelChat["countTokens"]>()
+				.mockImplementation(async (content) => (typeof content === "string" ? outputTokens : 11))
+			const model = liveModel({ capabilities: { supportsImageToText: true }, countTokens })
+			const chunks = await send(model, [{ role: "user", content: "Hello" }])
+
+			expect(chunks.filter((chunk) => chunk.type === "text")).toEqual([{ type: "text", text: "Done" }])
+			expect(chunks.filter((chunk) => chunk.type === "usage")).toEqual([
+				{ type: "usage", inputTokens: 22, outputTokens },
+			])
+			// Both the converted system message and user message contribute 11 input tokens.
+			expect(mockLanguageModelChat.sendRequest.mock.calls[0][0]).toHaveLength(2)
+			expect(countTokens).toHaveBeenCalledWith("Done", expect.anything())
+			expect(mockLanguageModelChat.sendRequest).toHaveBeenCalledOnce()
+		})
 
 		it("transmits image bytes and counts the real message when vision is reported", async () => {
 			await send(visionModel(), imageMessages)

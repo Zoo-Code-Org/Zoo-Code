@@ -100,6 +100,20 @@ vitest.mock("../fetchers/modelCache", () => ({
 				cacheReadsPrice: 0.3,
 				description: "Claude Sonnet 5",
 			},
+			"anthropic/claude-sonnet-5-5": {
+				maxTokens: 128000,
+				contextWindow: 1000000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsReasoningBudget: true,
+				supportsReasoningBinary: true,
+				supportsTemperature: false,
+				inputPrice: 3,
+				outputPrice: 15,
+				cacheWritesPrice: 3.75,
+				cacheReadsPrice: 0.3,
+				description: "Claude Sonnet 5.5",
+			},
 			"anthropic/claude-opus-5": {
 				maxTokens: 128000,
 				contextWindow: 1000000,
@@ -123,6 +137,44 @@ vitest.mock("../fetchers/modelCache", () => ({
 }))
 
 describe("RequestyHandler", () => {
+	it.each(["https://custom.example:bad/v1", "not-a-url", "ftp://custom.example/v1"])(
+		"keeps an invalid %s handler inert before cache or authenticated client access",
+		async (requestyBaseUrl) => {
+			vi.mocked(OpenAI).mockClear()
+			vi.mocked(getModels).mockClear()
+			const handler = new RequestyHandler({ requestyBaseUrl, requestyApiKey: "custom-key" })
+			expect(handler.getModel()).toBeDefined()
+			await expect(handler.ensureModelFetched()).rejects.toThrow("Invalid Requesty base URL setting")
+			await expect(handler.fetchModel()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(
+				handler.fetchModels({
+					provider: providerIdentifiers.requesty,
+					baseUrl: requestyBaseUrl,
+					apiKey: "custom-key",
+				}),
+			).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.createMessage("system", []).next()).rejects.toThrow("Invalid Requesty base URL")
+			await expect(handler.completePrompt("prompt")).rejects.toThrow("Invalid Requesty base URL")
+			expect(getModels).not.toHaveBeenCalled()
+			expect(OpenAI).not.toHaveBeenCalled()
+		},
+	)
+
+	it("keeps the constructed URL and key pair when the caller mutates its options", async () => {
+		const options = { requestyBaseUrl: "https://original.example.invalid/v1", requestyApiKey: "original-key" }
+		const handler = new RequestyHandler(options)
+		options.requestyBaseUrl = "https://changed.example.invalid/v1"
+		options.requestyApiKey = "changed-key"
+		await handler.fetchModel()
+		expect(getModels).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseUrl: "https://original.example.invalid/v1", apiKey: "original-key" }),
+			handler,
+		)
+		expect(OpenAI).toHaveBeenLastCalledWith(
+			expect.objectContaining({ baseURL: "https://original.example.invalid/v1", apiKey: "original-key" }),
+		)
+	})
+
 	const mockOptions = makeApiHandlerOptions({
 		requestyApiKey: "test-key",
 		requestyModelId: "coding/claude-4-sonnet",
@@ -264,6 +316,25 @@ describe("RequestyHandler", () => {
 					stream: true,
 					stream_options: { include_usage: true },
 					temperature: 0,
+				}),
+			)
+		})
+
+		it.each([true, false, undefined])("maps Sonnet 5.5 reasoning enabled=%s into the request", async (enabled) => {
+			const handler = new RequestyHandler(
+				makeApiHandlerOptions({
+					requestyApiKey: "test-key",
+					requestyModelId: "anthropic/claude-sonnet-5-5",
+					enableReasoningEffort: enabled,
+				}),
+			)
+			mockCreate.mockResolvedValue(asyncStreamFrom([]))
+			await collectStream(handler.createMessage("test", [{ role: "user", content: "test" }]))
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					model: "anthropic/claude-sonnet-5-5",
+					thinking: enabled ? { type: "adaptive", display: "summarized" } : { type: "between_tools" },
+					temperature: undefined,
 				}),
 			)
 		})

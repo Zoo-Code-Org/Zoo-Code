@@ -47,13 +47,11 @@ O Zoo Code aproveita a base criada pelo Roo Code e continua ampliando-a com:
 - **Workflows de terminal e edição mais confiáveis** — correções para encerramento prematuro do terminal, race conditions no estado das tarefas, gerenciamento de contexto, edição de diff e uso de ferramentas específicas de cada provider.
 - **Mais controle sobre seu workspace** — gerenciamento de regras, restrições de MCP por modo, controles de caminhos multi-root, opções de reasoning dos modelos e ações para revisar alterações ao concluir uma tarefa.
 
-## Novidades na v3.98.0
+## Novidades do Zoo Code v3.102.0
 
-- 🎟️ Experimente a próxima assinatura do Zoo Pass. 2 semanas de acesso gratuito; vagas limitadas
-  [https://www.zoocode.dev/pass](https://www.zoocode.dev/pass)
-- 🏷️ **Títulos automáticos de tarefas e controle mais preciso de modelos:** Gere títulos para novas tarefas raiz automaticamente e experimente a configuração experimental de esforço de raciocínio dinâmico.
-- 🔌 **Suporte ampliado a modelos e provedores:** Use GPT-6.1 Terra e obtenha a lista mais recente de modelos do Friendli.
-- 🛡️ **Chats e edições mais seguros e responsivos:** Cancele solicitações do OpenAI Native e do Requesty corretamente, proteja diffs fora do workspace contra aprovação automática acidental, alterne os idiomas da interface de forma consistente e evite recuperações ambíguas de backups JSON.
+- 🤖 Novos modelos: Use GPT-6.3 Astra nos provedores OpenAI e OpenAI - ChatGPT Plus/Pro (Codex). Adicionado o MiniMax M4 com janela de contexto de 1M. Adicionado o Claude Fable 5.2 no provedor Anthropic.
+- 💻 Inline Terminal: Escolha o shell que o Inline Terminal usa em Configurações → Features → Terminal. Um valor vazio volta para o shell padrão do VS Code.
+- 🧰 Ferramentas MCP: O Zoo Code classifica as ferramentas MCP conforme a tarefa atual e envia apenas as melhores correspondências quando um servidor expõe muitas ferramentas. As seleções classificadas persistem entre os turnos.
 
 ## O que o Zoo Code pode fazer por VOCÊ?
 
@@ -111,7 +109,7 @@ Para desenvolvimento ativo, use a depuração incorporada do VSCode:
 
 Pressione `F5` (ou vá para **Executar** → **Iniciar Depuração**) no VSCode. Isso abrirá uma nova janela do VSCode com a extensão Zoo Code em execução.
 
-- As alterações na visualização da web aparecerão imediatamente.
+- Quando a compilação da visualização da web terminar, execute **Developer: Reload Webviews** para ver as alterações.
 - As alterações na extensão principal também serão recarregadas automaticamente.
 
 ### Instalação automatizada de VSIX

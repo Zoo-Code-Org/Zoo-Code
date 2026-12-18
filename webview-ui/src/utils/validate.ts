@@ -8,6 +8,7 @@ import {
 	parseOpenAiExtraBody,
 	providerIdentifiers,
 	githubCopilotLanguageModel,
+	resolveBedrockErgoRoute,
 } from "@roo-code/types"
 
 type OpenAiExtraBodyParseResult = ReturnType<typeof parseOpenAiExtraBody>
@@ -103,11 +104,24 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
-		case providerIdentifiers.bedrock:
+		case providerIdentifiers.bedrock: {
 			if (!apiConfiguration.awsRegion) {
 				return t("settings:validation.awsRegion")
 			}
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
+			if (ergoRoute && !ergoRoute.valid) {
+				return t(
+					apiConfiguration.awsCustomArn?.trim()
+						? "settings:validation.bedrockErgoArnInference"
+						: "settings:validation.bedrockErgoInference",
+					{
+						globalOption: t("settings:providers.awsGlobalInference"),
+						crossRegionOption: t("settings:providers.awsCrossRegion"),
+					},
+				)
+			}
 			break
+		}
 		case providerIdentifiers.vertex:
 			if (!apiConfiguration.vertexProjectId || !apiConfiguration.vertexRegion) {
 				return t("settings:validation.googleCloud")
@@ -191,11 +205,6 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
-		case providerIdentifiers.ioIntelligence:
-			if (!apiConfiguration.ioIntelligenceApiKey) {
-				return t("settings:validation.apiKey")
-			}
-			break
 		case providerIdentifiers.nanogpt:
 			if (!apiConfiguration.nanoGptApiKey) {
 				return t("settings:validation.apiKey")
@@ -208,6 +217,11 @@ function validateModelsAndKeysProvided(
 			break
 		case providerIdentifiers.baseten:
 			if (!apiConfiguration.basetenApiKey) {
+				return t("settings:validation.apiKey")
+			}
+			break
+		case providerIdentifiers.mimo:
+			if (!apiConfiguration.mimoApiKey) {
 				return t("settings:validation.apiKey")
 			}
 			break
@@ -276,7 +290,7 @@ export function validateBedrockArn(arn: string, t: TFunction, region?: string) {
 	// Try to extract region from ARN for region mismatch warning.
 	// This is a permissive regex that attempts to find the region component
 	// without enforcing strict ARN format validation.
-	const regionMatch = arn.match(/^arn:[^:]+:[^:]+:([^:]+):/)
+	const regionMatch = arn.trim().match(/^arn:[^:]+:[^:]+:([^:]+):/)
 	const arnRegion = regionMatch?.[1]
 
 	// Check if region in ARN matches provided region (if specified).

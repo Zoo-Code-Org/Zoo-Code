@@ -42,8 +42,6 @@
 		"delete_api_config": "刪除 API 設定失敗",
 		"list_api_config": "取得 API 設定列表失敗",
 		"update_server_timeout": "更新伺服器超時設定失敗",
-		"hmr_not_running": "本機開發伺服器沒有執行，HMR 將不起作用。請在啟動擴充套件前執行'npm run dev'以啟用 HMR。",
-		"hmr_probe_timeout": "本機開發伺服器未在 5 秒內回應。將使用已建置的擴充套件介面，不啟用 HMR。",
 		"retrieve_current_mode": "從狀態中檢索目前模式失敗。",
 		"custom_storage_path_unusable": "自訂儲存路徑 \"{{path}}\" 無法使用，將使用預設路徑",
 		"cannot_access_path": "無法存取路徑 {{path}}：{{error}}",
@@ -52,6 +50,8 @@
 		"mistake_limit_guidance": "這可能表明模型思維過程失敗或無法正確使用工具，可透過使用者指導來緩解（例如「嘗試將工作分解為更小的步驟」）。",
 		"violated_organization_allowlist": "執行工作失敗：目前設定檔與您的組織設定不相容",
 		"condense_failed": "壓縮上下文失敗",
+		"condense_failed_with_reason": "壓縮上下文失敗：{{reason}}",
+		"condense_task_unavailable": "所選工作已無法使用",
 		"condense_not_enough_messages": "沒有足夠的訊息來壓縮上下文",
 		"condensed_recently": "上下文最近已壓縮；跳過此次嘗試",
 		"condense_handler_invalid": "壓縮上下文的 API 處理程式無效",
@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}"
+		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}",
+		"invalid_requesty_url": "Requesty 基底 URL 設定無效"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "存檔點還原失敗，工作已停止。要重新啟動工作嗎？",
@@ -124,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "沒有選擇終端機內容",
-		"auto_import_failed": "自動匯入 ZooCode 設定失敗：{{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "未找到可從 {{domain}} 匯入的 Roo Code 工作歷史記錄。",
 			"alreadyImported_other": "全部 {{count}} 筆 Roo Code 工作歷史記錄已匯入 Zoo Code。"
@@ -135,7 +135,6 @@
 		"custom_storage_path_set": "自訂儲存路徑已設定：{{path}}",
 		"default_storage_path": "已恢復使用預設儲存路徑",
 		"settings_imported": "設定已成功匯入。",
-		"auto_import_success": "已自動匯入 ZooCode 設定：{{filename}}",
 		"image_copied_to_clipboard": "圖片資料 URI 已複製到剪貼簿",
 		"image_saved": "圖片已儲存至 {{path}}",
 		"mode_exported": "模式 '{{mode}}' 已成功匯出",

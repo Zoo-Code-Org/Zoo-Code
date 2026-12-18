@@ -353,7 +353,10 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 			toolName,
 		})
 
-		const toolResult = await task.providerRef.deref()?.getMcpHub()?.callTool(serverName, toolName, parsedArguments)
+		const toolResult = await task.providerRef
+			.deref()
+			?.getMcpHub()
+			?.callTool(serverName, toolName, parsedArguments, undefined, () => task.abort)
 
 		let toolResultPretty = "(No response)"
 		let images: string[] = []

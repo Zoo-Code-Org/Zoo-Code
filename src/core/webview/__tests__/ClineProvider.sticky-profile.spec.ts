@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest run core/webview/__tests__/ClineProvider.sticky-profile.spec.ts
 
@@ -48,6 +49,9 @@ vi.mock("vscode", () => ({
 		onDidCloseTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
 	},
 	env: {
+		get machineId() {
+			return "test-machine-id"
+		},
 		uriScheme: "vscode",
 		language: "en",
 		appName: "Visual Studio Code",
@@ -195,20 +199,26 @@ vi.mock("../../../utils/storage", async (importOriginal) => {
 	}
 })
 
-vi.mock("@roo-code/telemetry", () => ({
-	TelemetryService: {
-		hasInstance: vi.fn().mockReturnValue(true),
-		createInstance: vi.fn(),
-		get instance() {
-			return {
-				trackEvent: vi.fn(),
-				trackError: vi.fn(),
-				setProvider: vi.fn(),
-				captureModeSwitch: vi.fn(),
-			}
+vi.mock("@roo-code/telemetry", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@roo-code/telemetry")>()
+	return {
+		// Keep the real hashDistinctId: getStateToPostToWebview hashes the machine ID
+		// before posting it to the webview (issue #830).
+		...actual,
+		TelemetryService: {
+			hasInstance: vi.fn().mockReturnValue(true),
+			createInstance: vi.fn(),
+			get instance() {
+				return {
+					trackEvent: vi.fn(),
+					trackError: vi.fn(),
+					setProvider: vi.fn(),
+					captureModeSwitch: vi.fn(),
+				}
+			},
 		},
-	},
-}))
+	}
+})
 
 describe("ClineProvider - Sticky Provider Profile", () => {
 	let provider: ClineProvider
@@ -216,13 +226,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 	let mockOutputChannel: vscode.OutputChannel
 	let mockWebviewView: vscode.WebviewView
 	let mockPostMessage: any
-	let originalRooCliRuntimeEnv: string | undefined
 
 	beforeEach(async () => {
 		vi.clearAllMocks()
 		taskIdCounter = 0
-		originalRooCliRuntimeEnv = process.env.ROO_CLI_RUNTIME
-		delete process.env.ROO_CLI_RUNTIME
 
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
@@ -324,11 +331,20 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		})
 	})
 
-	afterEach(() => {
-		if (originalRooCliRuntimeEnv === undefined) {
-			delete process.env.ROO_CLI_RUNTIME
-		} else {
-			process.env.ROO_CLI_RUNTIME = originalRooCliRuntimeEnv
+	it("posts only the hashed identity for generated machine IDs", async () => {
+		const ids = [
+			"",
+			"someValue.machineId",
+			"01234567-89ab-cdef-0123-456789abcdef",
+			"机器-id",
+			...Array.from({ length: 32 }, (_, i) => "device-" + i.toString(16).repeat(i + 1)),
+		]
+		for (const raw of ids) {
+			vi.spyOn(vscode.env, "machineId", "get").mockReturnValue(raw)
+			const state = await provider.getStateToPostToWebview()
+			const expected = createHash("sha256").update(`zoo-code-telemetry-distinct-id-v1:${raw}`).digest("hex")
+			expect(state.machineId).toBe(expected)
+			expect(state.machineId).not.toBe(raw)
 		}
 	})
 
@@ -565,7 +581,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 	})
 
 	describe("createTaskWithHistoryItem", () => {
-		it("should restore provider profile from history item when reopening task outside CLI runtime", async () => {
+		it("should restore provider profile from history item when reopening task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 
 			// Create a history item with saved provider profile
@@ -626,71 +642,6 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
 				{ name: "default", id: "default-id" },
-			])
-
-			await provider.createTaskWithHistoryItem(historyItem)
-
-			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
-		})
-
-		it("should skip restoring task apiConfigName from history in CLI runtime", async () => {
-			await provider.resolveWebviewView(mockWebviewView)
-			process.env.ROO_CLI_RUNTIME = "1"
-
-			const historyItem: HistoryItem = {
-				id: "test-task-id",
-				number: 1,
-				ts: Date.now(),
-				task: "Test task",
-				tokensIn: 100,
-				tokensOut: 200,
-				cacheWrites: 0,
-				cacheReads: 0,
-				totalCost: 0.001,
-				apiConfigName: "saved-profile",
-			}
-
-			const activateProviderProfileSpy = vi
-				.spyOn(provider, "activateProviderProfile")
-				.mockResolvedValue(undefined)
-			const logSpy = vi.spyOn(provider, "log")
-
-			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
-				{ name: "saved-profile", id: "saved-profile-id", apiProvider: providerIdentifiers.anthropic },
-			])
-
-			await provider.createTaskWithHistoryItem(historyItem)
-
-			expect(activateProviderProfileSpy).not.toHaveBeenCalledWith({ name: "saved-profile" }, expect.anything())
-			expect(logSpy).toHaveBeenCalledWith(
-				expect.stringContaining("Skipping restore of provider profile 'saved-profile'"),
-			)
-		})
-
-		it("should skip restoring mode-based provider config from history in CLI runtime", async () => {
-			await provider.resolveWebviewView(mockWebviewView)
-			process.env.ROO_CLI_RUNTIME = "1"
-
-			const historyItem: HistoryItem = {
-				id: "test-task-id",
-				number: 1,
-				ts: Date.now(),
-				task: "Test task",
-				tokensIn: 100,
-				tokensOut: 200,
-				cacheWrites: 0,
-				cacheReads: 0,
-				totalCost: 0.001,
-				mode: "code",
-			}
-
-			const activateProviderProfileSpy = vi
-				.spyOn(provider, "activateProviderProfile")
-				.mockResolvedValue(undefined)
-
-			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
-			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
-				{ name: "mode-profile", id: "mode-config-id", apiProvider: providerIdentifiers.anthropic },
 			])
 
 			await provider.createTaskWithHistoryItem(historyItem)

@@ -43,13 +43,11 @@ Zoo Code 基于 Roo Code 打下的基础持续扩展，新增了：
 - **更可靠的终端和编辑工作流** — 修复终端过早完成、任务状态竞争、上下文管理、差异更新编辑和提供商专用工具调用等问题。
 - **更全面的工作区控制** — 支持规则管理、按模式限制 MCP、多根工作区路径控制、模型推理选项和完成后的变更审查操作。
 
-## v3.98.0 新增内容
+## Zoo Code v3.102.0 新增内容
 
-- 🎟️ 预览即将推出的 Zoo Pass 订阅。2 周免费使用；名额有限
-  [https://www.zoocode.dev/pass](https://www.zoocode.dev/pass)
-- 🏷️ **自动任务标题与更精细的模型控制：** 自动为新的根任务生成标题，并尝试实验性的动态思考力度设置。
-- 🔌 **扩展的模型与供应商支持：** 使用 GPT-6.1 Terra 并获取最新的 Friendli 模型列表。
-- 🛡️ **更安全、响应更迅速的对话与编辑：** 正常取消 OpenAI Native 和 Requesty 请求，防止工作区外的 diff 被意外自动批准，一致地切换界面语言，并避免有歧义的 JSON 备份恢复。
+- 🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商现已支持 GPT-6.3 Astra。新增拥有 1M 上下文窗口的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。
+- 💻 Inline Terminal：可在设置 → Features → Terminal 中选择 Inline Terminal 使用的 Shell。留空则回退到 VS Code 的默认 Shell。
+- 🧰 MCP 工具：Zoo Code 会根据当前任务对 MCP 工具进行排序，当服务器暴露大量工具时只发送最匹配的工具。排序后的选择会在多轮之间保留。
 
 ## Zoo Code 能为您做什么？
 
@@ -107,7 +105,7 @@ pnpm install
 
 在 VSCode 中按 `F5`（或转到 **Run** → **Start Debugging**）。这将在运行 Zoo Code 扩展程序的新 VSCode 窗口中打开。
 
-- 对 webview 的更改将立即显示。
+- webview 构建完成后，运行 **Developer: Reload Webviews** 以查看更改。
 - 对核心扩展程序的更改也会自动热重载。
 
 ### 自动化 VSIX 安装
