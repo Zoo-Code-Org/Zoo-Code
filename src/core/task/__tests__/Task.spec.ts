@@ -1785,6 +1785,100 @@ describe("Cline", () => {
 			expect(captureTaskRestarted).toHaveBeenCalledWith("history-task")
 		})
 
+		it("keeps the root task object when its id matches the computed root task id", () => {
+			const root = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: root,
+				rootTask: root,
+				taskNumber: 2,
+			})
+
+			expect(child.parentTask).toBe(root)
+			expect(child.parentTaskId).toBe(root.taskId)
+			expect(child.rootTask).toBe(root)
+			expect(child.rootTaskId).toBe(root.taskId)
+			expect(child.taskNumber).toBe(2)
+		})
+
+		it("inherits the parent root task id when no root task object is supplied", () => {
+			const root = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: root,
+				rootTask: root,
+				taskNumber: 2,
+			})
+			const grandchild = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "grandchild task",
+				startTask: false,
+				parentTask: child,
+				taskNumber: 3,
+			})
+
+			expect(grandchild.parentTaskId).toBe(child.taskId)
+			expect(grandchild.rootTaskId).toBe(root.taskId)
+		})
+
+		it("drops a root task object that does not match the parent chain root id", () => {
+			const chainRoot = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "root task",
+				startTask: false,
+				taskNumber: 1,
+			})
+			const otherRoot = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "other root task",
+				startTask: false,
+				taskId: "other-root-id",
+				taskNumber: 1,
+			})
+			const parent = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "parent task",
+				startTask: false,
+				parentTask: chainRoot,
+				rootTask: chainRoot,
+				taskNumber: 2,
+			})
+			const child = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child task",
+				startTask: false,
+				parentTask: parent,
+				rootTask: otherRoot,
+				taskNumber: 3,
+			})
+
+			expect(child.rootTask).toBeUndefined()
+			expect(child.rootTaskId).toBe(chainRoot.taskId)
+		})
+
 		it("should always have diff strategy defined", async () => {
 			const cline = new Task({
 				provider: mockProvider,
