@@ -3,7 +3,12 @@
 import type * as vscode from "vscode"
 import type { WebviewMessage } from "@roo-code/types"
 
-import { makeCompositeDisposable, makeEventEmitter, makeExtensionContext } from "../test-utils/vscode"
+import {
+	makeCompositeDisposable,
+	makeEventEmitter,
+	makeExtensionContext,
+	makeWorkspaceConfiguration,
+} from "../test-utils/vscode"
 
 vi.mock("vscode", () => ({
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
@@ -203,6 +208,10 @@ vi.mock("../services/mdm/MdmService", () => ({
 	},
 }))
 
+vi.mock("../core/config/importExport", () => ({
+	importSettingsFromPath: vi.fn().mockResolvedValue({ success: true }),
+}))
+
 vi.mock("../utils/migrateSettings", () => ({
 	migrateSettings: vi.fn().mockResolvedValue(undefined),
 }))
@@ -312,6 +321,46 @@ describe("extension.ts", () => {
 		settingsUpdatedHandler = undefined
 	})
 
+	it.each(["user", "workspace"] as const)(
+		"ignores a legacy auto-import path in %s settings during activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { importSettingsFromPath } = await import("../core/config/importExport")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const fs = await import("node:fs/promises")
+			const path = await import("node:path")
+			const os = await import("node:os")
+			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-auto-import-regression-"))
+			const settingsPath = path.join(directory, "settings.json")
+
+			const config = makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath })
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "autoImportSettingsPath" && scope === "user" ? settingsPath : undefined,
+				workspaceValue: key === "autoImportSettingsPath" && scope === "workspace" ? settingsPath : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+
+			try {
+				await fs.writeFile(settingsPath, JSON.stringify({ globalSettings: { alwaysAllowWrite: true } }))
+				getConfiguration.mockReturnValue(config)
+				await activate(mockContext)
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(importSettingsFromPath).not.toHaveBeenCalled()
+				expect(config.get).not.toHaveBeenCalledWith("autoImportSettingsPath")
+				expect(config.inspect).not.toHaveBeenCalledWith("autoImportSettingsPath")
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				await fs.rm(directory, { recursive: true, force: true })
+			}
+		},
+	)
+
 	test(
 		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
 		{ timeout: activationTestTimeout },
@@ -353,6 +402,55 @@ describe("extension.ts", () => {
 			tracker.dispose()
 			messages.fire({ type: "webviewDidFocus" })
 			expect(tracker.getLastActiveProvider()).toBeUndefined()
+		},
+	)
+
+	it.each(["user", "workspace"] as const)(
+		"ignores legacy debug proxy settings from %s configuration during development activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const legacySettings: Record<string, unknown> = {
+				"debugProxy.enabled": true,
+				"debugProxy.serverUrl": "http://untrusted-proxy.invalid:8888",
+				"debugProxy.tlsInsecure": true,
+			}
+			const config = makeWorkspaceConfiguration(legacySettings)
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: scope === "user" ? legacySettings[key] : undefined,
+				workspaceValue: scope === "workspace" ? legacySettings[key] : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+			const originalFetch = globalThis.fetch
+			const networkEnvironment = {
+				NODE_TLS_REJECT_UNAUTHORIZED: "1",
+				GLOBAL_AGENT_HTTP_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_HTTPS_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_NO_PROXY: "localhost",
+			}
+			for (const [key, value] of Object.entries(networkEnvironment)) vi.stubEnv(key, value)
+
+			try {
+				getConfiguration.mockReturnValue(config)
+				await activate({ ...mockContext, extensionMode: vscode.ExtensionMode.Development })
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(globalThis.fetch).toBe(originalFetch)
+				for (const [key, value] of Object.entries(networkEnvironment)) expect(process.env[key]).toBe(value)
+				for (const key of Object.keys(legacySettings)) {
+					expect(config.get).not.toHaveBeenCalledWith(key)
+					expect(config.inspect).not.toHaveBeenCalledWith(key)
+				}
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				globalThis.fetch = originalFetch
+				vi.unstubAllEnvs()
+			}
 		},
 	)
 
