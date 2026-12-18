@@ -106,6 +106,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
+		currentTaskInstanceId,
 		taskLoopActive,
 		activeToolTs,
 		currentTaskId,
@@ -338,8 +339,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setSecondaryButtonKey(undefined)
 	}, [])
 
+	const [answeredLimitTs, setAnsweredLimitTs] = useState<number>()
 	// A new task can start with a status message that preserves prompts within a task.
 	useEffect(() => {
+		setAnsweredLimitTs(undefined)
 		clearApprovalButtons(false)
 	}, [currentTaskId, clearApprovalButtons])
 
@@ -618,7 +621,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [])
 
 	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
-	const waitingForInput = hasApprovalButtons || (clineAsk === "followup" && !sendingDisabled)
+	const pendingLimitTs =
+		lastMessage?.ask === "auto_approval_max_req_reached" &&
+		!lastMessage.isAnswered &&
+		lastMessage.ts !== answeredLimitTs
+			? lastMessage.ts
+			: undefined
+	const waitingForInput =
+		hasApprovalButtons || pendingLimitTs !== undefined || (clineAsk === "followup" && !sendingDisabled)
 
 	const isStreaming = useMemo(() => {
 		// Checking clineAsk isn't enough since messages effect may be called
@@ -664,16 +674,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		return false
 	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText])
 
-	// The loop stays open for feedback after the final result. A checkpoint or
-	// request accounting update does not start another turn.
+	// A child can still be saving its turn or returning to its parent after it displays a result.
+	// Only the feedback prompt ends the turn while the loop is active.
 	const latestActivity = messages.findLast(
 		(message) => message.say !== "checkpoint_saved" && message.say !== "api_req_finished",
 	)
 	const turnCompleted =
 		latestActivity?.partial !== true &&
-		(latestActivity?.say === "completion_result" ||
-			latestActivity?.ask === "completion_result" ||
-			latestActivity?.ask === "resume_completed_task")
+		(latestActivity?.ask === "completion_result" || latestActivity?.ask === "resume_completed_task")
 
 	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
 	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
@@ -877,9 +885,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
-		vscode.postMessage({ type: "cancelTask" })
+		vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
 		setDidClickCancel(true)
-	}, [setDidClickCancel])
+	}, [currentTaskId, currentTaskInstanceId, setDidClickCancel])
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
@@ -946,16 +954,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
+		if (!enableButtons || !secondaryButtonText) {
+			// Preserve the extension's streaming shortcut.
+			if (isStreaming && canCancelTask) handleStopTask()
+			return
+		}
+
 		userRespondedRef.current = true
 
 		const trimmedInput = text?.trim()
-
-		if (canCancelTask) {
-			vscode.postMessage({ type: "cancelTask" })
-			setDidClickCancel(true)
-			return
-		}
 
 		switch (clineAsk) {
 			case "api_req_failed":
@@ -1098,6 +1105,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Remove the 500-message limit to prevent array index shifting
 		// Virtuoso is designed to efficiently handle large lists through virtualization
 		const newVisibleMessages = modifiedMessages.filter((message) => {
+			if (message.ask === "auto_approval_max_req_reached") {
+				return message.ts === pendingLimitTs
+			}
 			// Old task histories can contain this warning. Zoo Code does not show it now.
 			if (message.say === "too_many_tools_warning") {
 				return false
@@ -1179,7 +1189,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			.forEach((msg: ClineMessage) => everVisibleMessagesTsRef.current.set(msg.ts, true))
 
 		return newVisibleMessages
-	}, [modifiedMessages])
+	}, [modifiedMessages, pendingLimitTs])
 
 	useEffect(() => {
 		const cleanupInterval = setInterval(() => {
@@ -1638,6 +1648,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
+					onLimitApproved={setAnsweredLimitTs}
 					onFollowUpUnmount={handleFollowUpUnmount}
 					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
 					isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}

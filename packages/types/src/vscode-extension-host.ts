@@ -392,6 +392,7 @@ export type ExtensionState = Pick<
 	version: string
 	clineMessages: ClineMessage[]
 	currentTaskId?: string
+	currentTaskInstanceId?: string
 	taskLoopActive?: boolean
 	activeToolTs?: number | null
 	currentTaskItem?: HistoryItem
@@ -776,6 +777,7 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 	text?: string
 	taskId?: string
+	taskInstanceId?: string
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean

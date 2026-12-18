@@ -16,6 +16,7 @@ interface ClineMessage {
 	text?: string
 	partial?: boolean
 	isAnswered?: boolean
+	autoApprovalDecision?: "deny"
 	checkpoint?: Record<string, unknown>
 }
 
@@ -30,31 +31,30 @@ vi.mock("use-sound", () => ({
 	default: vi.fn().mockImplementation(() => [mockPlayFunction]),
 }))
 
-vi.mock("../ChatRow", () => ({
-	default: function MockChatRow({
-		message,
-		isToolActive,
-		completionCheckpoint,
-	}: {
-		message: ClineMessage
-		isToolActive?: boolean
-		completionCheckpoint?: { ts: number; commitHash: string }
-	}) {
-		return (
-			<div data-testid="chat-row" data-active-tool={isToolActive ? message.ts : undefined}>
-				{JSON.stringify(message)}
-				{((message.type === "say" && message.say === "completion_result") ||
-					(message.type === "ask" && message.ask === "completion_result" && message.text)) &&
-				completionCheckpoint ? (
-					<div data-testid="completion-checkpoint-actions">
-						<button type="button">chat:seeNewChanges.title</button>
-						<button type="button">chat:restoreChanges.title</button>
-					</div>
-				) : null}
-			</div>
-		)
-	},
-}))
+vi.mock("../ChatRow", async (importOriginal) => {
+	const { default: ChatRow } = await importOriginal<typeof import("../ChatRow")>()
+	return {
+		default: function MockChatRow(props: React.ComponentProps<typeof ChatRow>) {
+			const { message, isToolActive, completionCheckpoint } = props
+			return (
+				<div data-testid="chat-row" data-active-tool={isToolActive ? message.ts : undefined}>
+					{JSON.stringify(message)}
+					{(message.ask === "auto_approval_max_req_reached" || message.autoApprovalDecision === "deny") && (
+						<ChatRow {...props} />
+					)}
+					{((message.type === "say" && message.say === "completion_result") ||
+						(message.type === "ask" && message.ask === "completion_result" && message.text)) &&
+					completionCheckpoint ? (
+						<div data-testid="completion-checkpoint-actions">
+							<button type="button">chat:seeNewChanges.title</button>
+							<button type="button">chat:restoreChanges.title</button>
+						</div>
+					) : null}
+				</div>
+			)
+		},
+	}
+})
 
 vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
@@ -128,7 +128,8 @@ const hydrateState = (
 				clineMessages,
 				taskLoopActive,
 				activeToolTs,
-				currentTaskId,
+				currentTaskId: currentTaskId ?? "a",
+				currentTaskInstanceId: "instance-a",
 				taskHistory: [],
 				shouldShowAnnouncement: false,
 				allowedCommands: [],
@@ -396,7 +397,11 @@ describe("ChatView approval button behavior", () => {
 		)
 		await screen.findByRole("button", { name: "chat:stop.title" })
 		invoke("secondaryButtonClick")
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "a",
+			taskInstanceId: "instance-a",
+		})
 	})
 
 	it("starts a new task when the extension rejects a resume prompt", async () => {
@@ -545,7 +550,92 @@ describe("ChatView approval button behavior", () => {
 			expect(screen.queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
 		}
 		fireEvent.click(screen.getByLabelText("chat:stop.title"))
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "a",
+			taskInstanceId: "instance-a",
+		})
+	})
+
+	it("does not simulate Stop for an absent secondary button after streaming", async () => {
+		renderChatView()
+		await act(async () =>
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1 },
+					{ type: "say", say: "api_req_started", ts: 2, text: '{"cost":1}' },
+					{ type: "ask", ask: "tool", ts: 3, text: '{"tool":"readFile","path":"a"}', isAnswered: true },
+				],
+				true,
+			),
+		)
+		await screen.findByLabelText("chat:stop.title")
+		invoke("secondaryButtonClick")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancelTask" }))
+	})
+
+	it("keeps Stop while a result is displayed before the completion prompt", async () => {
+		renderChatView()
+		await act(async () =>
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1 },
+					{ type: "say", say: "api_req_started", ts: 2, text: "{}" },
+					{ type: "say", say: "completion_result", ts: 3, text: "Done", partial: false },
+				],
+				true,
+			),
+		)
+		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
+	})
+
+	it("hides Stop until the user approves the request limit in the row", async () => {
+		renderChatView()
+		const messages: ClineMessage[] = [
+			{ type: "say", say: "task", ts: 1 },
+			{ type: "say", say: "api_req_started", ts: 2, text: "{}" },
+		]
+		await act(async () => hydrateState(messages, true))
+		await screen.findByLabelText("chat:stop.title")
+		await act(async () =>
+			hydrateState(
+				[...messages, { type: "ask", ask: "auto_approval_max_req_reached", ts: 3, text: '{"count":5}' }],
+				true,
+			),
+		)
+		const approve = await screen.findByText("ask.autoApprovedRequestLimitReached.button")
+		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+		fireEvent.click(approve)
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
+		expect(approve).not.toBeInTheDocument()
+	})
+
+	it("does not show the active tool spinner for an auto-denied ask", async () => {
+		const { container } = renderChatView()
+		await act(async () =>
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1 },
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 2,
+						text: '{"tool":"readFile","path":"a"}',
+						isAnswered: true,
+						autoApprovalDecision: "deny",
+					},
+				],
+				true,
+				"a",
+				2,
+			),
+		)
+		await screen.findByText(/autoApprovalDecision/)
+		expect(container.querySelector(".lucide-file-code-2")).toBeInTheDocument()
+		expect(container.querySelector(".codicon-loading.codicon-modifier-spin")).toBeNull()
+		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
+		expect(container.querySelector("[data-active-tool]")).toBeNull()
 	})
 
 	it.each(["readFile", "appliedDiff", "listFilesTopLevel"])(
@@ -574,7 +664,7 @@ describe("ChatView approval button behavior", () => {
 	)
 
 	it.each([
-		["final result", { type: "say", say: "completion_result", text: "Done" }],
+		["completed task prompt", { type: "ask", ask: "resume_completed_task", text: "" }],
 		["answered completion", { type: "ask", ask: "completion_result", text: "", isAnswered: true }],
 		["completion prompt", { type: "ask", ask: "completion_result", text: "" }],
 	] as const)("hides Stop on a %s while the loop is still active", async (_label, result) => {

@@ -1,4 +1,4 @@
-import React, { memo, useState } from "react"
+import React, { memo } from "react"
 import { Trans } from "react-i18next"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 
@@ -9,16 +9,13 @@ import { Button } from "@src/components/ui"
 
 type AutoApprovedRequestLimitWarningProps = {
 	message: ClineMessage
+	onLimitApproved?: (ts: number) => void
 }
 
-export const AutoApprovedRequestLimitWarning = memo(({ message }: AutoApprovedRequestLimitWarningProps) => {
+export const AutoApprovedRequestLimitWarning = memo((props: AutoApprovedRequestLimitWarningProps) => {
+	const { message, onLimitApproved } = props
 	const { t } = useAppTranslation()
-	const [buttonClicked, setButtonClicked] = useState(false)
 	const { count, type = "requests" } = JSON.parse(message.text ?? "{}")
-
-	if (buttonClicked) {
-		return null
-	}
 
 	const isCostLimit = type === "cost"
 	const titleKey = isCostLimit
@@ -56,7 +53,7 @@ export const AutoApprovedRequestLimitWarning = memo(({ message }: AutoApprovedRe
 					style={{ width: "100%", padding: "6px", borderRadius: "4px" }}
 					onClick={(e) => {
 						e.preventDefault()
-						setButtonClicked(true)
+						onLimitApproved?.(message.ts)
 						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
 					}}>
 					<Trans t={t} i18nKey={buttonKey} ns="chat" />

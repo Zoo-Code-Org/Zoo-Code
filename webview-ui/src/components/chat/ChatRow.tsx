@@ -168,6 +168,7 @@ interface ChatRowProps {
 	onHeightChange: (isTaller: boolean) => void
 	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
 	onBatchFileResponse?: (response: { [key: string]: boolean }) => void
+	onLimitApproved?: (ts: number) => void
 	onFollowUpUnmount?: () => void
 	isFollowUpAnswered?: boolean
 	isFollowUpAutoApprovalPaused?: boolean
@@ -225,6 +226,7 @@ export const ChatRowContent = ({
 	isToolActive,
 	onToggleExpand,
 	onSuggestionClick,
+	onLimitApproved,
 	onFollowUpUnmount,
 	onBatchFileResponse,
 	isFollowUpAnswered,
@@ -1786,7 +1788,7 @@ export const ChatRowContent = ({
 						</>
 					)
 				case "auto_approval_max_req_reached": {
-					return <AutoApprovedRequestLimitWarning message={message} />
+					return <AutoApprovedRequestLimitWarning message={message} onLimitApproved={onLimitApproved} />
 				}
 				default:
 					return null
