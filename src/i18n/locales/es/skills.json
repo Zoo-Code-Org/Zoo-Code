@@ -14,6 +14,8 @@
 		"skill_not_found": "No se encontró la habilidad \"{{name}}\"",
 		"container_skill_read_only": "La habilidad \"{{name}}\" proviene de una carpeta de habilidades enlazada simbólicamente ({{path}}) y no se puede mover ni eliminar aquí. Cámbiala en su carpeta de origen.",
 		"symlink_escapes_skill": "No se puede mover la habilidad: el enlace simbólico {{link}} apunta fuera de la carpeta de la habilidad y se rompería en la nueva ubicación.",
-		"move_restore_failed": "No se pudo mover el skill ({{error}}) y su carpeta original no se pudo restaurar en {{path}}. Tu skill está a salvo en {{backupPath}}; muévelo de vuelta manualmente."
+		"move_restore_failed": "No se pudo mover el skill ({{error}}) y su carpeta original no se pudo restaurar en {{path}}. Tu skill está a salvo en {{backupPath}}; muévelo de vuelta manualmente.",
+		"symlinked_root_read_only": "La carpeta de skills {{path}} es un enlace simbólico y no se puede escribir aquí. Usa una carpeta real o cambia la skill en su carpeta de origen.",
+		"publish_unsupported_platform": "La publicación de skills no está disponible en esta plataforma: {{path}}. La creación y la edición de modos requieren Linux."
 	}
 }
