@@ -61,5 +61,5 @@ qdrant_storage/
 # Architect plans
 plans/
 
-# Disposable copy spike reports
-packages/core/test-results/worktree-copy-spike/
+# Disposable native copy measurement reports
+packages/core/test-results/native-guard-cost/

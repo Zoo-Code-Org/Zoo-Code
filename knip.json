@@ -71,7 +71,7 @@
 			"project": ["src/**/*.ts!", "!src/roomodes-schema.ts!"]
 		},
 		"packages/core": {
-			"project": ["src/**/*.ts!", "!src/worktree/__tests__/fixtures/**!"]
+			"project": ["src/**/*.ts!"]
 		},
 		"packages/cloud": {
 			"project": ["src/**/*.ts!"],

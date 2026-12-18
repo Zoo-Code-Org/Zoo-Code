@@ -19,20 +19,27 @@
    All three faults fail. The invalid-byte replay changes the outside sentinel
    before the fix; it passes afterward. All 31 copy and 3 workflow tests pass.
    Three real-code faults for accept and I/O error paths are killed by tests.
+   Simplification: one copy implementation and one guard; remove the rejected
+   candidate and its report machinery. Resolve the target root once per call.
+   Derive the copy verdict from the entry; remove the redundant check stage.
+   Expect eight input states and the same three faults; no new finding.
+   This is a decision table. Real tests check invocation order before copy.
+   Keep per-item root validation and all real security regressions.
+   Simplification result: eight states pass and all three faults fail.
+   All 83 core and 322 workflow tests pass. No new security finding.
+   Cost: about 10 minutes for deletion, model reduction, and local validation.
    Cost: about 15 minutes for model, replay, implementation, and checks.
 *)
 CONSTANTS CheckLinks, CheckErrors, CheckNames
-VARIABLES entry, stage
+VARIABLE entry
 Kinds == {"missing", "file", "directory", "link", "hardlink", "special", "error", "undecodable"}
 Ordinary == entry \in {"missing", "file", "directory"}
 Allowed == Ordinary \/ (entry \in {"link", "hardlink"} /\ ~CheckLinks)
                     \/ (entry = "error" /\ ~CheckErrors)
                     \/ (entry = "undecodable" /\ ~CheckNames)
-Init == /\ entry \in Kinds /\ stage = "check"
-Next == /\ (IF stage = "check" THEN stage' = IF Allowed THEN "copy" ELSE "reject"
-             ELSE UNCHANGED stage)
-        /\ UNCHANGED entry
-Spec == Init /\ [][Next]_<<entry, stage>>
-RejectedNeverCopied == ~Ordinary => stage # "copy"
-OrdinaryAccepted == Ordinary => stage # "reject"
+Init == entry \in Kinds
+Next == UNCHANGED entry
+Spec == Init /\ [][Next]_entry
+RejectedNeverCopied == ~Ordinary => ~Allowed
+OrdinaryAccepted == Ordinary => Allowed
 ====

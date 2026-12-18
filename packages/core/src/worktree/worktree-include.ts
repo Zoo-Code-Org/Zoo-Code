@@ -163,6 +163,7 @@ export class WorktreeIncludeService {
 			return []
 		}
 
+		const targetRoot = path.resolve(targetDir)
 		let bytesCopied = 0
 
 		// Report initial progress
@@ -174,11 +175,11 @@ export class WorktreeIncludeService {
 		const copiedItems: string[] = []
 		for (const item of itemsToCopy) {
 			const sourcePath = path.join(sourceDir, item)
-			const targetPath = path.join(path.resolve(targetDir), item)
+			const targetPath = path.join(targetRoot, item)
 
 			try {
 				const stats = await fs.stat(sourcePath)
-				await this.assertCopyDestination(path.resolve(targetDir), targetPath)
+				await this.assertCopyDestination(targetRoot, targetPath)
 
 				if (stats.isDirectory()) {
 					// Copy directory with progress tracking
@@ -227,10 +228,6 @@ export class WorktreeIncludeService {
 		return stats.size
 	}
 
-	/**
-	 * Get the total size on disk of a file or directory (recursively).
-	 * Uses native Node.js fs operations for cross-platform compatibility.
-	 */
 	/** Refuse existing destination aliases before copying this item.
 	 * The new worktree must have no concurrent writer during validation and copy.
 	 */
@@ -267,6 +264,10 @@ export class WorktreeIncludeService {
 		}
 	}
 
+	/**
+	 * Get the total size on disk of a file or directory (recursively).
+	 * Uses native Node.js fs operations for cross-platform compatibility.
+	 */
 	private async getPathSize(targetPath: string): Promise<number> {
 		try {
 			const stats = await fs.stat(targetPath)
