@@ -14,6 +14,10 @@ vi.mock("fs/promises", () => ({
 	},
 }))
 
+vi.mock("../../../utils/writeTarget", () => ({
+	inspectWriteTarget: vi.fn().mockResolvedValue(undefined),
+}))
+
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
 }))
