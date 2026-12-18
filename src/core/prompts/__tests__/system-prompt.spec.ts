@@ -785,6 +785,28 @@ describe("SYSTEM_PROMPT", () => {
 		})
 	})
 
+	describe("markdown flavour declared to the model", () => {
+		// Property (issue #2200): every built-in mode's system prompt names the chat
+		// markdown flavour, KaTeX math delimiters and the dollar escape rule.
+		it.each(modes.map((m) => m.slug))("declares the math flavour in %s mode", async (mode) => {
+			const prompt = await SYSTEM_PROMPT(
+				mockContext,
+				"/test/path",
+				false,
+				undefined, // mcpHub
+				undefined, // diffStrategy
+				mode as Mode,
+				undefined, // customModePrompts
+				undefined, // customModes
+				undefined, // globalCustomInstructions
+				experiments,
+			)
+
+			expect(prompt).toContain("KaTeX")
+			expect(prompt).toContain("\\$")
+		})
+	})
+
 	afterAll(() => {
 		vi.restoreAllMocks()
 	})
