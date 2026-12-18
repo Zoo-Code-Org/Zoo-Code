@@ -1,6 +1,10 @@
 ---------------------- MODULE ActiveProviderStorage ----------------------
 EXTENDS Naturals, TLC
 (***************************************************************************
+Review ratchet: schema-invalid replacement and patch must leave storage and readers unchanged.
+Expected: the invalid-write fault must fail. Parser rejection is an oracle, not a copied schema.
+Cost: one input action and two public write regressions. Known review gap, not a new model finding.
+The schema-input fault fails at 12 states; both real write paths reject without storage or publication.
 Sources: ContextProxy.setProviderSettings and commitProviderSettingsUnlocked.
 Sink: SecretStorage.store and the activeProviderSettings read seed.
 Review ratchet #3090 comment-7815217524: added unavailable-patch action; known finding.
@@ -11,7 +15,7 @@ Failure: a keyless replacement inherits the previous key.
 Failure: a failed store publishes a new local profile.
 Cost: initial model and finite-domain property test; 14 property cases and 600 focused cases passed; initial TLC used 32 states.
 Initial findings: null result; publication and mixed-credential faults failed in 6 and 24 states.
-Current TLC: base 208 states; early-publication, mixed, partial-named and unavailable faults fail at 6, 32, 10 and 11 states. The model checks a contract, not implementation correctness.
+Current TLC: base 272 states; early-publication, mixed, partial-named and unavailable faults fail at 6, 36, 10 and 11 states. The model checks a contract, not implementation correctness.
 Reset models the root single-window deletion path. Later layers add the tombstone.
 Review ratchet #3090: covered 2 planned layers, added 2 (whole-profile and named-save rules), gap 0.
 CI ratchet: API.setConfiguration saves the complete active snapshot, not the partial input.
@@ -42,7 +46,11 @@ SaveNamed == /\ phase = "ready" /\ phase' = "saved"
 RejectUnavailablePatch == /\ phase = "ready" /\ phase' = "blocked"
                           /\ stored' = IF Fault = "unavailable" THEN Empty ELSE stored
                           /\ UNCHANGED <<live, pending, named>>
-Next == Begin \/ Commit \/ Reject \/ Reset \/ SaveNamed \/ RejectUnavailablePatch
+InvalidInput == [destination |-> "unsupported-provider", key |-> "a", name |-> "bad"]
+RejectInvalidInput == /\ phase = "ready" /\ phase' = "invalid"
+                      /\ stored' = IF Fault = "invalidWrite" THEN InvalidInput ELSE stored
+                      /\ UNCHANGED <<live, pending, named>>
+Next == Begin \/ Commit \/ Reject \/ Reset \/ SaveNamed \/ RejectUnavailablePatch \/ RejectInvalidInput
 NamedSnapshot == phase # "saved" \/ named = live
 Acknowledged == live = stored
 OneProfile == stored \in Profiles /\ live \in Profiles
