@@ -346,13 +346,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		}
 	}
 
-	/**
-	 * Resolves once the task raises `askKind` through the real created-message
-	 * event, so the wait tracks the ask itself instead of a polling time limit
-	 * a slow runner can exceed (issue 3114). The run races against the ask: if
-	 * it settles first, the race rejects with its error so a broken flow fails
-	 * with the real cause instead of hanging on the ask event.
-	 */
+	/** Resolves when the task emits the ask. Rejects if the run settles first (issue 3114). */
 	function waitForAskRaised(task: Task, askKind: ClineAsk, run: Promise<unknown>): Promise<void> {
 		const askRaised = new Promise<void>((resolve) => {
 			const onMessage = ({ message }: { action: "created" | "updated"; message: ClineMessage }): void => {
@@ -386,6 +380,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 			// ask() polls every 100 ms. It must stay pending without a response.
 			await new Promise((resolve) => setTimeout(resolve, 150))
 			expect(settled).toBe(false)
+			expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed")
 			expect(countSavedResults(task.apiConversationHistory, TOOL_USE_ID)).toBe(1)
 			expect(task.messageCounts.user).toBe(1)
 		} finally {
@@ -725,6 +720,9 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
 			await waitForAskRaised(task, "api_req_failed", run)
+			// Let ask() enter its wait before the cancel.
+			await new Promise((resolve) => setTimeout(resolve, 150))
+			expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed")
 		} finally {
 			setAbortLatch(task, true)
 			await run
