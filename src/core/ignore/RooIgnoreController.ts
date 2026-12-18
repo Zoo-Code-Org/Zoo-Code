@@ -3,6 +3,7 @@ import { fileExistsAtPath } from "../../utils/fs"
 import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
+import { parse } from "shell-quote"
 import * as vscode from "vscode"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
@@ -96,8 +97,10 @@ export class RooIgnoreController {
 
 			// Follow symlinks to get the real path
 			let realPath: string
+			let ignoreRoot = this.cwd
 			try {
 				realPath = fsSync.realpathSync(absolutePath)
+				ignoreRoot = fsSync.realpathSync(this.cwd)
 			} catch {
 				// If realpath fails (file doesn't exist, broken symlink, etc.),
 				// use the original path
@@ -105,7 +108,7 @@ export class RooIgnoreController {
 			}
 
 			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
+			const relativePath = path.relative(ignoreRoot, realPath).toPosix()
 
 			// Check if the real path is ignored
 			return !this.ignoreInstance.ignores(relativePath)
@@ -116,19 +119,30 @@ export class RooIgnoreController {
 	}
 
 	/**
-	 * Check if a terminal command should be allowed to execute based on file access patterns
+	 * Screen literal operands of known file reading commands. This is not a shell sandbox.
 	 * @param command - Terminal command to validate
-	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
+	 * @param workingDirectory - Directory from which the shell resolves relative operands
+	 * @returns the ignored operand, if one is found
 	 */
-	validateCommand(command: string): string | undefined {
+	validateCommand(command: string, workingDirectory = this.cwd): string | undefined {
 		// Always allow if no .rooignore exists
 		if (!this.rooIgnoreContent) {
 			return undefined
 		}
 
-		// Split command into parts and get the base command
-		const parts = command.trim().split(/\s+/)
-		const baseCommand = parts[0].toLowerCase()
+		let parts: ReturnType<typeof parse>
+		try {
+			// Keep native Windows path separators when decoding quoted or bare operands.
+			parts = parse(command, undefined, process.platform === "win32" ? { escape: "`" } : undefined)
+		} catch {
+			// Syntax checking is handled separately by the command tool.
+			return undefined
+		}
+		const [executable, ...operands] = parts
+		if (typeof executable !== "string") {
+			return undefined
+		}
+		const baseCommand = executable.toLowerCase()
 
 		// Commands that read file contents
 		const fileReadingCommands = [
@@ -150,20 +164,22 @@ export class RooIgnoreController {
 		]
 
 		if (fileReadingCommands.includes(baseCommand)) {
-			// Check each argument that could be a file path
-			for (let i = 1; i < parts.length; i++) {
-				const arg = parts[i]
-				// Skip command flags/options (both Unix and PowerShell style)
-				if (arg.startsWith("-") || arg.startsWith("/")) {
+			let optionsEnded = false
+			for (const token of operands) {
+				// Keep checking the fixed directory in a glob without expanding it.
+				const operand = typeof token === "string" ? token : "pattern" in token ? token.pattern : undefined
+				if (!operand) {
 					continue
 				}
-				// Ignore PowerShell parameter names
-				if (arg.includes(":")) {
+				if (!optionsEnded && operand === "--") {
+					optionsEnded = true
 					continue
 				}
-				// Validate file access
-				if (!this.validateAccess(arg)) {
-					return arg
+				if (!optionsEnded && operand.startsWith("-")) {
+					continue
+				}
+				if (!this.validateAccess(path.resolve(workingDirectory, operand))) {
+					return operand
 				}
 			}
 		}
