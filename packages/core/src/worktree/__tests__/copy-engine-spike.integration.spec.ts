@@ -550,42 +550,47 @@ describe.sequential("worktree copy engine measurement spike", () => {
 								result.workflowError = error instanceof Error ? error.message : String(error)
 							}
 						}
-						if (iteration === repetitions - 1) outcomes.push(result)
-						if (scenario === "hardlink") expect(result.sourceIndependent).toBe(true)
-						if (scenario === "pnpm") {
-							if (windows) {
-								// Junction compatibility is an observation, not a harness failure.
-								expect(
-									typeof result.moduleResolvedInsideTarget === "boolean" ||
-										!!result.workflowError ||
-										!!result.error,
-								).toBe(true)
-								expect(
-									typeof result.sourceIndependent === "boolean" ||
-										!!result.workflowError ||
-										!!result.error,
-								).toBe(true)
-							} else {
-								expect(result.workflowError).toBeUndefined()
-								expect(result.moduleResolvedInsideTarget).toBe(true)
-								expect(result.sourceIndependent).toBe(true)
+						try {
+							if (scenario === "hardlink") expect(result.sourceIndependent).toBe(true)
+							if (scenario === "pnpm") {
+								if (windows) {
+									// Junction compatibility is an observation, not a harness failure.
+									expect(
+										typeof result.moduleResolvedInsideTarget === "boolean" ||
+											!!result.workflowError ||
+											!!result.error,
+									).toBe(true)
+									expect(
+										typeof result.sourceIndependent === "boolean" ||
+											!!result.workflowError ||
+											!!result.error,
+									).toBe(true)
+								} else {
+									expect(result.workflowError).toBeUndefined()
+									expect(result.moduleResolvedInsideTarget).toBe(true)
+									expect(result.sourceIndependent).toBe(true)
+								}
 							}
-						}
 
-						if (engine === "node") expect(result.outsideChanged).toBe(false)
-						if (
-							[
-								"ordinary",
-								"fresh-target",
-								"existing-directory",
-								"collision",
-								"small-files",
-								"large-files",
-								"nested-tree",
-								"pnpm",
-							].includes(scenario)
-						)
-							if (!(windows && scenario === "pnpm")) expect(result.status).toBe("copied")
+							if (engine === "node") expect(result.outsideChanged).toBe(false)
+							if (
+								[
+									"ordinary",
+									"fresh-target",
+									"existing-directory",
+									"collision",
+									"small-files",
+									"large-files",
+									"nested-tree",
+									"pnpm",
+								].includes(scenario)
+							)
+								if (!(windows && scenario === "pnpm")) expect(result.status).toBe("copied")
+						} catch (error) {
+							outcomes.push(result)
+							throw error
+						}
+						if (iteration === repetitions - 1) outcomes.push(result)
 					}
 				}
 				if (controlFailures.length)

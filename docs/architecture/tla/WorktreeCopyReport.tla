@@ -24,13 +24,17 @@
 (* Ratchet: covered=1, added=1, gap=3. Writer order is covered. Busy snapshot
    retention is added. Control rows, case labels and CI isolation are gaps. *)
 (* Review6402838401: expect a later pending key to hide an earlier error.
-   Scope: one completed error and a later matching measurement. *)
+   Scope: one completed diagnostic and a later matching measurement. *)
 (* Ratchet: covered=0, added=1, gap=1. Completed observation errors are added.
    Reverse workflow dependencies are a gap; actual YAML tests check them. *)
 (* Cost for this ratchet: about 10 minutes with real timeout replays.
    Derive error inclusion from the snapshot; no extra state variable is needed. *)
 (* Base19states and five faults have expected results. The model found no
    independent defect. The real replay keeps an error row and an unsettled row. *)
+(* Claudeff327ff68: covered=1, added=0, gap=1. The diagnostic predicate
+   includes unsafe status and workflow/probe errors. Unit tests check classes. *)
+(* Early assertion publication is a caller gap; a real first-iteration failure
+   replay checks it. The report model starts with a recorded diagnostic. *)
 CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup, DropReportError, DropCompletedError
 VARIABLES copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed
 vars == <<copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>

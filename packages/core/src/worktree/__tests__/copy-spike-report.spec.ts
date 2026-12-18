@@ -140,12 +140,26 @@ describe("pending measurement ownership", () => {
 
 describe("report observations during later pending work", () => {
 	const key = { scenario: "small-files", engine: "node", boundary: "unfiltered-control" }
-	it("keeps an earlier control failure while a later matching control is pending", async () => {
-		const failed = { ...key, status: "error", error: "earlier control failed" }
-		const pending = { ...key, status: "unsettled", error: "later control pending" }
+	const checkout = { scenario: "pnpm", engine: "node", boundary: "node-modules-only-worktree" }
+	it.each([
+		{ status: "error", error: "earlier control failed" },
+		{ ...checkout, status: "unsafe" },
+		{ ...checkout, status: "copied", workflowError: "lookup failed" },
+		{ ...checkout, status: "copied", probeError: "probe failed" },
+		{ ...checkout, status: "copied", workflowError: "" },
+		{ ...checkout, status: "copied", probeError: "" },
+	])("keeps an earlier diagnostic during later pending work: %j", async (diagnostic) => {
+		const failed = { ...key, ...diagnostic }
+		const pending = {
+			scenario: failed.scenario,
+			engine: failed.engine,
+			boundary: failed.boundary,
+			status: "unsettled",
+			error: "later measurement pending",
+		}
 		const write = vi.fn(async (_rows: (typeof failed)[]) => {})
 		const cleanup = vi.fn()
-		await finalizeCopyReport(reportableMeasurements([failed], [key]), [pending], write, cleanup)
+		await finalizeCopyReport(reportableMeasurements([failed], [pending]), [pending], write, cleanup)
 		expect(write).toHaveBeenCalledWith([failed, pending])
 		expect(cleanup).not.toHaveBeenCalled()
 	})
