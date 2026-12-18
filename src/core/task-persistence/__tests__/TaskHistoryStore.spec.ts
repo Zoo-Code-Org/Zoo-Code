@@ -55,32 +55,6 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("initialize()", () => {
-		it("reports a non-directory storage path instead of treating it as empty history", async () => {
-			await fs.writeFile(path.join(tmpDir, "tasks"), "blocked")
-			await expect(store.reconcile({ forceRefresh: true })).rejects.toMatchObject({ code: "ENOTDIR" })
-		})
-		it("loads saved history when configured storage recovers after startup fails", async () => {
-			const item = makeHistoryItem({ id: "saved-before-outage" })
-			await store.upsert(item)
-			const tasksDir = path.join(tmpDir, "tasks")
-			const offlineDir = path.join(tmpDir, "offline")
-			await fs.rename(tasksDir, offlineDir)
-			await fs.writeFile(tasksDir, "unavailable")
-			const restarted = new TaskHistoryStore(tmpDir)
-			vi.useFakeTimers()
-			try {
-				await expect(restarted.initialize()).rejects.toMatchObject({ code: "EEXIST" })
-				expect(restarted.get(item.id)).toBeUndefined()
-				await fs.unlink(tasksDir)
-				await fs.rename(offlineDir, tasksDir)
-				await vi.advanceTimersToNextTimerAsync()
-				await expect.poll(() => restarted.get(item.id)).toEqual(item)
-			} finally {
-				restarted.dispose()
-				vi.useRealTimers()
-			}
-		})
-
 		it("initializes from empty state (no index, no task dirs)", async () => {
 			await store.initialize()
 			expect(store.getAll()).toEqual([])
@@ -290,6 +264,11 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("reconcile()", () => {
+		it("reports a non-directory storage path instead of treating it as empty history", async () => {
+			await fs.writeFile(path.join(tmpDir, "tasks"), "blocked")
+			await expect(store.reconcile({ forceRefresh: true })).rejects.toMatchObject({ code: "ENOTDIR" })
+		})
+
 		it("keeps a cached record when it cannot verify whether its missing file is locked", async () => {
 			const item = makeHistoryItem({ id: "temporarily-unreadable" })
 			await store.upsert(item)

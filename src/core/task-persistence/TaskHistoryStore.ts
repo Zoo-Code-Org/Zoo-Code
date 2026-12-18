@@ -139,9 +139,10 @@ export class TaskHistoryStore {
 
 			// 4. Start fs.watch for cross-instance reactivity
 			this.startWatcher()
-		} finally {
-			// Reconciliation can repopulate the cache when an unavailable startup root returns.
+
+			// 5. Start periodic reconciliation as a defensive fallback
 			this.startPeriodicReconciliation()
+		} finally {
 			// Mark initialization as complete so callers awaiting `initialized` can proceed
 			this.resolveInitialized()
 		}
@@ -1318,7 +1319,7 @@ export class TaskHistoryStore {
 	 * Get the tasks base directory path, resolving custom storage paths.
 	 */
 	private async getTasksDir(): Promise<string> {
-		const basePath = await getStorageBasePath(this.globalStoragePath, true)
+		const basePath = await getStorageBasePath(this.globalStoragePath)
 		return path.join(basePath, "tasks")
 	}
 
