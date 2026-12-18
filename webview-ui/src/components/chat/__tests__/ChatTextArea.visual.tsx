@@ -4,6 +4,14 @@ import { mountedStory } from "../../../../playwright/mounted-story"
 import { applyVisualTheme, visualThemes } from "../../../../playwright/themes"
 
 for (const theme of visualThemes) {
+	test(`renders tool activity in the VS Code ${theme.name} theme`, async ({ mount, page }) => {
+		const component = mountedStory(await mount("chat-tool-activity"))
+		await applyVisualTheme(page, theme)
+		const story = component.getByTestId("chat-text-area-story")
+		await expect(story.locator(".codicon-loading.codicon-modifier-spin")).toBeVisible()
+		await expect(story).toHaveScreenshot(`chat-tool-activity-${theme.name}.png`)
+	})
+
 	test(`renders the production chat composer in the VS Code ${theme.name} theme`, async ({ mount, page }) => {
 		const component = mountedStory(await mount("chat-text-area"))
 		await applyVisualTheme(page, theme)
