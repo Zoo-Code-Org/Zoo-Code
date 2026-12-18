@@ -308,12 +308,11 @@ describe("DeepSeekHandler", () => {
 			const model = handlerWithInvalidModel.getModel()
 			expect(model.id).toBe("invalid-model") // Returns provided ID
 			expect(model.info).toBeDefined()
-			// With the current implementation, it's the same object reference when using default model info
-			expect(model.info).toBe(defaultHandler.getModel().info)
-			// Should have the same base properties
+			// Unknown IDs reuse fallback pricing and window values.
+			// They must not inherit image support. See #1106.
 			expect(model.info.contextWindow).toBe(defaultHandler.getModel().info.contextWindow)
-			// And should have supportsPromptCache set to true
 			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsImages).toBe(false)
 		})
 
 		it("should return default model if no model ID is provided", () => {
@@ -410,6 +409,100 @@ describe("DeepSeekHandler", () => {
 				})
 			},
 		)
+
+		// #1106: DeepSeek rejects image_url parts for text-only models ("unknown variant image_url").
+		// The handler must not send images to deepseek-v4-pro (supportsImages false) or to an
+		// unknown ID, whose fallback metadata must not inherit image support.
+		it.each(["deepseek-v4-pro", "custom-deepseek-model"] as const)(
+			"should not send image_url parts to %s and must keep the text",
+			async (modelId) => {
+				const textOnlyHandler = new DeepSeekHandler({
+					...mockOptions,
+					apiModelId: modelId,
+				})
+				const imageMessages: Anthropic.Messages.MessageParam[] = [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "Describe this image." },
+							{
+								type: "image",
+								source: { type: "base64", media_type: "image/png", data: "image-data" },
+							},
+						],
+					},
+				]
+
+				await collectStream(textOnlyHandler.createMessage(systemPrompt, imageMessages))
+
+				expect(mockCreate).toHaveBeenCalledOnce()
+				const callArgs = mockCreate.mock.calls[0][0]
+				const serialized = JSON.stringify(callArgs.messages)
+				expect(serialized).not.toContain("image_url")
+				expect(serialized).not.toContain("image-data")
+				expect(serialized).toContain("[Referenced image in conversation]")
+				expect(callArgs.messages).toContainEqual({
+					role: "user",
+					content: expect.stringContaining("Describe this image."),
+				})
+			},
+		)
+
+		it("should not send tool_result images to a text-only model and must keep the tool text", async () => {
+			const textOnlyHandler = new DeepSeekHandler({
+				...mockOptions,
+				apiModelId: "deepseek-v4-pro",
+			})
+			const toolResultMessages: Anthropic.Messages.MessageParam[] = [
+				{ role: "user", content: "Read the screenshot file." },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "tool_use",
+							id: "call_shot",
+							name: "read_file",
+							input: { path: "shot.png" },
+						},
+					],
+				},
+				{
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "call_shot",
+							content: [
+								{ type: "text", text: "Image read from shot.png" },
+								{
+									type: "image",
+									source: { type: "base64", media_type: "image/png", data: "tool-image-data" },
+								},
+							],
+						},
+					],
+				},
+			]
+
+			await collectStream(textOnlyHandler.createMessage(systemPrompt, toolResultMessages))
+
+			expect(mockCreate).toHaveBeenCalledOnce()
+			const callArgs = mockCreate.mock.calls[0][0]
+			const serialized = JSON.stringify(callArgs.messages)
+			expect(serialized).not.toContain("image_url")
+			expect(serialized).not.toContain("tool-image-data")
+			expect(serialized).toContain("Image read from shot.png")
+			expect(serialized).toContain("(image)")
+		})
+
+		it("should report no image support for an unknown model ID", () => {
+			const customHandler = new DeepSeekHandler({
+				...mockOptions,
+				apiModelId: "custom-deepseek-model",
+			})
+
+			expect(customHandler.getModel().info.supportsImages).toBe(false)
+		})
 
 		it("should use the provider default temperature when reasoning is disabled for the vision alias", async () => {
 			const visionHandler = new DeepSeekHandler({
