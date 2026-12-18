@@ -25,8 +25,12 @@
    Expect eight input states and the same three faults; no new finding.
    This is a decision table. Real tests check invocation order before copy.
    Keep per-item root validation and all real security regressions.
+   The existing platform matrix runs them; no separate measurement job remains.
+   The completed measurement job is retired after both platform runs.
+   Preserve results and exact reproduction instructions in the design doc.
+   Its report and scheduling models no longer have a maintained source or sink.
    Simplification result: eight states pass and all three faults fail.
-   All 83 core and 322 workflow tests pass. No new security finding.
+   All 83 core and 319 remaining workflow tests pass. No new security finding.
    Cost: about 10 minutes for deletion, model reduction, and local validation.
    Cost: about 15 minutes for model, replay, implementation, and checks.
 *)

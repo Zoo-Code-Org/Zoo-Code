@@ -60,6 +60,3 @@ qdrant_storage/
 
 # Architect plans
 plans/
-
-# Disposable native copy measurement reports
-packages/core/test-results/native-guard-cost/

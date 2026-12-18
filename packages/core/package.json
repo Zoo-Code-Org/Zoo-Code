@@ -16,8 +16,7 @@
 		"test:coverage": "pnpm test:coverage:unit && pnpm test:coverage:integration",
 		"test:coverage:unit": "vitest run --config vitest.unit.config.ts --coverage",
 		"test:coverage:integration": "vitest run --config vitest.integration.config.ts --coverage",
-		"clean": "rimraf .turbo",
-		"test:native-guard-cost": "vitest run --config vitest.native-guard-cost.config.ts"
+		"clean": "rimraf .turbo"
 	},
 	"dependencies": {
 		"@roo-code/types": "workspace:^",

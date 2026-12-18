@@ -6,7 +6,7 @@ export default defineConfig({
 		environment: "node",
 		watch: false,
 		include: ["src/**/*.integration.spec.ts"],
-		exclude: [...configDefaults.exclude, "**/native-guard-cost.integration.spec.ts"],
+		exclude: configDefaults.exclude,
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "lcov"],

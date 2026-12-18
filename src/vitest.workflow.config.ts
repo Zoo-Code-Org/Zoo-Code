@@ -11,7 +11,6 @@ export default mergeConfig(
 				"services/__tests__/stale-pr-clock-workflow.test.ts",
 				"services/__tests__/fork-review-followup-workflow.test.ts",
 				"services/__tests__/workflow-self-listen.test.ts",
-				"services/__tests__/native-copy-guard-workflow.test.ts",
 			],
 			coverage: {
 				reportsDirectory: "coverage/workflow",
