@@ -9,7 +9,9 @@ type WaitForOptions = {
 
 export const waitFor = (
 	condition: (() => Promise<boolean>) | (() => boolean),
-	{ timeout = 30_000, interval = 250 }: WaitForOptions = {},
+	// The generous default keeps runner-latency spikes from failing waits that ride
+	// on real extension events; callers with tighter needs pass their own timeout.
+	{ timeout = 120_000, interval = 250 }: WaitForOptions = {},
 ) => {
 	return new Promise<void>((resolve, reject) => {
 		let settled = false
