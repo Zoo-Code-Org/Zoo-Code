@@ -15,8 +15,12 @@ function fixture(taskId = "task") {
 		clineMessages: [] as ClineMessage[],
 		say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 		ask: vi.fn<Task["ask"]>().mockResolvedValue({ response: "yesButtonClicked" }),
+		applyApprovedTodoList: vi.fn<Task["applyApprovedTodoList"]>(),
 	}
 	// The tools under test use only these in-memory fields, notifications and error counters.
+	state.applyApprovedTodoList.mockImplementation(async (todos) => {
+		state.todoList = todos
+	})
 	const task = state as unknown as Task
 	const callbacks = {
 		toolCallId: "call",
@@ -67,6 +71,16 @@ describe("native TODO calls", () => {
 			expect.stringContaining("Call the tool with JSON arguments"),
 		)
 		expect(state.didToolFailInCurrentTurn).toBe(true)
+	})
+
+	it("reports a persistence failure without claiming a successful update", async () => {
+		const { state, task, callbacks } = fixture()
+		const failure = new Error("approval could not be saved")
+		state.applyApprovedTodoList.mockRejectedValueOnce(failure)
+		await updateTodoListTool.execute({ todos: "[ ] Replacement" }, task, callbacks)
+		expect(state.todoList[0]?.id).toBe("existing")
+		expect(callbacks.handleError).toHaveBeenCalledExactlyOnceWith("update todo list", failure)
+		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 	})
 
 	it("keeps the list when approval is declined or throws", async () => {

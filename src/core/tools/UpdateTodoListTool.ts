@@ -39,7 +39,7 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				return
 			}
 
-			await setTodoListForTask(task, normalizedTodos)
+			await task.applyApprovedTodoList(normalizedTodos)
 			task.consecutiveMistakeCount = 0
 			pushToolResult(formatResponse.toolResult("Todo list updated successfully."))
 		} catch (error) {
@@ -65,11 +65,6 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 		})
 		await task.ask("tool", approvalMsg, block.partial).catch(() => {})
 	}
-}
-
-export async function setTodoListForTask(cline?: Task, todos?: TodoItem[]) {
-	if (cline === undefined) return
-	cline.todoList = Array.isArray(todos) ? todos : []
 }
 
 export function restoreTodoListForTask(cline: Task, todoList?: TodoItem[]) {

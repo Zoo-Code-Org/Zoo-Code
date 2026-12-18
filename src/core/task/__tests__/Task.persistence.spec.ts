@@ -64,10 +64,12 @@ function requireLastMetadata(): {
 
 function createDeferred<T>() {
 	let resolve!: (value: T) => void
-	const promise = new Promise<T>((resolvePromise) => {
+	let reject!: (error: Error) => void
+	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
 		resolve = resolvePromise
+		reject = rejectPromise
 	})
-	return { promise, resolve }
+	return { promise, resolve, reject }
 }
 
 // ─── Hoisted mocks ───────────────────────────────────────────────────────────
@@ -1657,6 +1659,38 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it.each([false, true])("waits for the approved checklist to be durable (write fails: %s)", async (fails) => {
+			const original = [{ id: "original", content: "Keep until saved", status: "pending" as const }]
+			const replacement = [{ id: "replacement", content: "New item", status: "in_progress" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos: original,
+				startTask: false,
+			})
+			await task.say("text", "child request")
+			const text = JSON.stringify({ tool: "updateTodoList", todos: replacement })
+			const approvedAsk: ClineMessage = { ts: 99, type: "ask", ask: "tool", text, isAnswered: true }
+			task.clineMessages.push(approvedAsk)
+			const save = createDeferred<void>()
+			mockSaveTaskMessages.mockReturnValueOnce(save.promise)
+
+			const applying = task.applyApprovedTodoList(replacement)
+			const result = fails
+				? expect(applying).rejects.toThrow("Could not save the approved to-do list")
+				: expect(applying).resolves.toBeUndefined()
+			try {
+				expect(mockSaveTaskMessages.mock.lastCall?.[0].messages).toContainEqual(approvedAsk)
+				expect(task.todoList).toEqual(original)
+			} finally {
+				if (fails) save.reject(new Error("disk unavailable"))
+				else save.resolve()
+				await result
+			}
+			expect(task.todoList).toEqual(fails ? original : replacement)
+		})
+
 		it.each([
 			{ partial: undefined, response: "noButtonClicked" },
 			{ partial: false, response: "noButtonClicked" },

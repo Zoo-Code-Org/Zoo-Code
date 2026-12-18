@@ -2595,6 +2595,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.handleWebviewAskResponse("yesButtonClicked", text, images)
 	}
 
+	/** The approved tool message must survive a reload before the new list is applied. */
+	public async applyApprovedTodoList(todos: TodoItem[]): Promise<void> {
+		if (!(await this.saveClineMessages()))
+			throw new Error("Could not save the approved to-do list. Retry the update.")
+		this.todoList = todos
+	}
+
 	public denyAsk({ text, images }: { text?: string; images?: string[] } = {}) {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
 	}
