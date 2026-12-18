@@ -925,7 +925,6 @@ export interface WebviewMessage {
 	worktreeCreateNewBranch?: boolean
 	worktreeForce?: boolean
 	worktreeNewWindow?: boolean
-	worktreeIncludeContent?: string
 }
 
 export interface WebviewThemeFixture {
