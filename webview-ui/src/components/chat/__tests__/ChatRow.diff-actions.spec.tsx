@@ -1,6 +1,7 @@
 import React from "react"
 import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
+import { COMMAND_OUTPUT_STRING } from "@roo/combineCommandSequences"
 import { ChatRowContent } from "../ChatRow"
 
 const mockPostMessage = vi.fn()
@@ -45,12 +46,13 @@ function createToolAskMessage(toolPayload: Record<string, unknown>): ClineMessag
 	}
 }
 
-function renderChatRow(message: ClineMessage, isExpanded = false, isToolActive = false) {
-	return renderWithExtensionState(
+function chatRow(message: ClineMessage, isToolActive?: boolean, lastModifiedMessage?: ClineMessage) {
+	return (
 		<ChatRowContent
 			message={message}
-			isExpanded={isExpanded}
-			isLast={false}
+			isExpanded={false}
+			isLast={!!lastModifiedMessage}
+			lastModifiedMessage={lastModifiedMessage}
 			isStreaming={false}
 			isToolActive={isToolActive}
 			onToggleExpand={() => {}}
@@ -58,8 +60,12 @@ function renderChatRow(message: ClineMessage, isExpanded = false, isToolActive =
 			onBatchFileResponse={() => {}}
 			onFollowUpUnmount={() => {}}
 			isFollowUpAnswered={false}
-		/>,
+		/>
 	)
+}
+
+function renderChatRow(message: ClineMessage) {
+	return renderWithExtensionState(chatRow(message, false))
 }
 
 describe("ChatRow - inline diff stats and actions", () => {
@@ -68,11 +74,59 @@ describe("ChatRow - inline diff stats and actions", () => {
 		mockPostMessage.mockClear()
 	})
 
-	it.each(["appliedDiff", "readFile"])("replaces the %s icon while the tool runs", (tool) => {
-		const message = createToolAskMessage({ tool, path: "src/file.ts" })
-		const { container } = renderChatRow(message, false, true)
-		expect(container.querySelector(".codicon-loading.codicon-modifier-spin")).toBeInTheDocument()
-		expect(container.querySelector(".codicon-diff, .lucide-file-code-2")).toBeNull()
+	const spinner = ".codicon-loading.codicon-modifier-spin"
+
+	it.each([
+		{ tool: "appliedDiff", icon: ".codicon-diff" },
+		{ tool: "readFile", icon: ".lucide-file-code-2" },
+		{
+			tool: "readFile",
+			icon: ".lucide-eye",
+			batchFiles: [
+				{ path: "a.ts", key: "a" },
+				{ path: "b.ts", key: "b" },
+			],
+		},
+		{ tool: "insertContent", icon: ".codicon-lock", isProtected: true },
+		{ tool: "generateImage", icon: ".codicon-lock", isProtected: true },
+		{ tool: "listFilesTopLevel", icon: ".lucide-list-tree" },
+		{ tool: "listFilesRecursive", icon: ".lucide-folder-tree" },
+		{ tool: "switchMode", icon: ".lucide-pocket-knife", mode: "code" },
+		{ tool: "updateTodoList", icon: ".lucide-list-checks", todos: [{ content: "Run tests", status: "pending" }] },
+	])("restores $icon after $tool finishes", ({ icon, ...payload }) => {
+		const message = createToolAskMessage({ path: "src/file.ts", ...payload })
+		const { container, rerender } = renderWithExtensionState(chatRow(message, true))
+		expect(container.querySelector(spinner)).toBeInTheDocument()
+		expect(container.querySelector(icon)).toBeNull()
+
+		rerender(chatRow(message, false))
+		expect(container.querySelector(spinner)).toBeNull()
+		expect(container.querySelector(icon)).toBeInTheDocument()
+	})
+
+	it.each([
+		{ ask: "command", text: "echo hi", icon: ".lucide-square-terminal" },
+		{
+			ask: "use_mcp_server",
+			text: JSON.stringify({ type: "use_mcp_tool", serverName: "docs", toolName: "search" }),
+			icon: ".codicon-server",
+		},
+	] as const)("uses $ask activity from messages only when explicit activity is absent", ({ ask, text, icon }) => {
+		const message: ClineMessage = { type: "ask", ask, ts: 1, text }
+		const latest: ClineMessage =
+			ask === "command"
+				? { ...message, text: text + COMMAND_OUTPUT_STRING + "hi" }
+				: { type: "say", say: "mcp_server_request_started", ts: 2 }
+		const { container, rerender } = renderWithExtensionState(chatRow(message, undefined, latest))
+		expect(container.querySelector(spinner)).toBeInTheDocument()
+
+		rerender(chatRow(message, false, latest))
+		expect(container.querySelector(spinner)).toBeNull()
+		expect(container.querySelector(icon)).toBeInTheDocument()
+
+		rerender(chatRow(message, true))
+		expect(container.querySelector(spinner)).toBeInTheDocument()
+		expect(container.querySelector(icon)).toBeNull()
 	})
 
 	it("uses appliedDiff edit treatment (header/icon/diff stats)", () => {
@@ -84,7 +138,7 @@ describe("ChatRow - inline diff stats and actions", () => {
 			diffStats: { added: 1, removed: 1 },
 		})
 
-		const { container } = renderChatRow(message, false)
+		const { container } = renderChatRow(message)
 
 		expect(screen.getByText("Roo wants to edit this file")).toBeInTheDocument()
 		expect(container.querySelector(".codicon-diff")).toBeInTheDocument()
