@@ -82,6 +82,7 @@ describe("ChatRow - runSlashCommand tool", () => {
 				args: "focus on unit tests",
 				description: "Run project tests",
 				source: "project",
+				path: "/workspace/.roo/commands/test.md",
 			}),
 			partial: false,
 		}
@@ -94,6 +95,7 @@ describe("ChatRow - runSlashCommand tool", () => {
 		expect(getByText("focus on unit tests")).toBeInTheDocument()
 		expect(getByText("Run project tests")).toBeInTheDocument()
 		expect(getByText("project")).toBeInTheDocument()
+		expect(getByText("/workspace/.roo/commands/test.md")).toBeInTheDocument()
 	})
 
 	it("should display runSlashCommand say message", () => {
