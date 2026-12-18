@@ -14,11 +14,9 @@ vi.mock("../processors/parser", () => ({ codeParser: {} }))
 vi.mock("../processors/file-preparation", () => ({ FilePreparation: class {} }))
 vi.mock("../../../core/ignore/RooIgnoreController", () => ({
 	RooIgnoreController: class {
-		async initialize() {}
-		hasUnloadedRulesForDirectory() {
-			return false
-		}
-		dispose() {}
+		initialize = vi.fn().mockResolvedValue(undefined)
+		dispose = vi.fn()
+		hasUnloadedRulesForDirectory = vi.fn().mockReturnValue(false)
 	},
 }))
 vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
@@ -57,10 +55,7 @@ vi.mock("vscode", () => {
 function setup() {
 	// These doubles provide only the members used by watcher startup and the no-upsert batches below.
 	const config = { isFeatureConfigured: true } as CodeIndexConfigManager
-	const cache = { deleteHash: vi.fn(), getHash: vi.fn() } as Pick<
-		CacheManager,
-		"deleteHash" | "getHash"
-	> as CacheManager
+	const cache = {} as CacheManager
 	const store = {
 		initialize: vi.fn<IVectorStore["initialize"]>(),
 		upsertPoints: vi.fn<IVectorStore["upsertPoints"]>(),

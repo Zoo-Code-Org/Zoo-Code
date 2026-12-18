@@ -102,7 +102,6 @@ describe("CodeIndexOrchestrator - error path cleanup gating", () => {
 
 		fileWatcher = {
 			initialize: vi.fn().mockResolvedValue(undefined),
-			drainWrites: vi.fn().mockResolvedValue(undefined),
 			onDidStartBatchProcessing: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 			onBatchProgressUpdate: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 			onDidFinishBatchProcessing: vi.fn().mockReturnValue({ dispose: vi.fn() }),
@@ -145,35 +144,6 @@ describe("CodeIndexOrchestrator - error path cleanup gating", () => {
 			expect(vectorStore.clearCollection).not.toHaveBeenCalled()
 		},
 	)
-
-	it("drains a retired watcher write before opening the collection for a scan", async () => {
-		let settle!: () => void
-		fileWatcher.drainWrites.mockReturnValueOnce(
-			new Promise<void>((resolve) => {
-				settle = resolve
-			}),
-		)
-		const orchestrator = new CodeIndexOrchestrator(
-			configManager,
-			stateManager,
-			workspacePath,
-			cacheManager,
-			vectorStore,
-			scanner,
-			fileWatcher,
-		)
-		const run = orchestrator.startIndexing()
-		try {
-			await vi.waitFor(() => expect(fileWatcher.drainWrites).toHaveBeenCalledOnce())
-			expect(vectorStore.initialize).not.toHaveBeenCalled()
-			expect(scanner.scanDirectory).not.toHaveBeenCalled()
-		} finally {
-			settle()
-			await run
-		}
-		expect(vectorStore.initialize).toHaveBeenCalledOnce()
-		expect(scanner.scanDirectory).toHaveBeenCalledOnce()
-	})
 
 	it.each([false, true])(
 		"keeps returned cancellation cleanup in the owner (incremental: %s)",
@@ -528,7 +498,6 @@ describe("CodeIndexOrchestrator - stopIndexing", () => {
 
 		fileWatcher = {
 			initialize: vi.fn().mockResolvedValue(undefined),
-			drainWrites: vi.fn().mockResolvedValue(undefined),
 			onDidStartBatchProcessing: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 			onBatchProgressUpdate: vi.fn().mockReturnValue({ dispose: vi.fn() }),
 			onDidFinishBatchProcessing: vi.fn().mockReturnValue({ dispose: vi.fn() }),

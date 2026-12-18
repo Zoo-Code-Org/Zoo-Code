@@ -1,6 +1,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs"
+import { getErrorCode } from "./errorCode"
 
 /**
  * Checks if a file path is outside all workspace folders
@@ -24,6 +25,21 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 /** Check normalized absolute paths without treating different case as proof of identity. */
 export function isPathInRoot(root: string, target: string): boolean {
 	return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+}
+
+/** Resolve existing symlinks, including the ancestors of a file that has not been created yet. */
+export function resolveWorkspaceTarget(filePath: string): string {
+	let ancestor = filePath
+	for (;;) {
+		try {
+			return path.resolve(fs.realpathSync(ancestor), path.relative(ancestor, filePath))
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT") throw error
+			const parent = path.dirname(ancestor)
+			if (parent === ancestor) throw error
+			ancestor = parent
+		}
+	}
 }
 
 /**

@@ -97,7 +97,8 @@ export function getRulesSection(
 
 	rules.push(`The project base directory is: ${cwd.toPosix()}`)
 
-	const filePathRule = workspaceRoots.some((root) => !arePathsEqual(root, cwd))
+	const hasOtherRoots = workspaceRoots.some((root) => !arePathsEqual(root, cwd))
+	const filePathRule = hasOtherRoots
 		? `Workspace roots: ${workspaceRoots.map((root) => root.toPosix()).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
 		: "All file paths must be relative to this directory."
 	const commandDirectoryNote = hasExecuteCommand
@@ -111,7 +112,9 @@ export function getRulesSection(
 
 	rules.push("Do not use the ~ character or $HOME to refer to the home directory.")
 
-	if (hasExecuteCommand) {
+	if (hasExecuteCommand && hasOtherRoots) {
+		rules.push("Use the execute_command cwd parameter to run a command in another workspace root.")
+	} else if (hasExecuteCommand) {
 		rules.push(
 			`Before using the execute_command tool, you must first think about the SYSTEM INFORMATION context provided to understand the user's environment and tailor your commands to ensure they are compatible with their system. You must also consider if the command you need to run should be executed in a specific directory outside of the current working directory '${cwd.toPosix()}', and if so prepend with \`cd\`'ing into that directory ${chainOp} then executing the command (as one command since you are stuck operating from '${cwd.toPosix()}'). For example, if you needed to run \`npm install\` in a project outside of '${cwd.toPosix()}', you would need to prepend with a \`cd\` i.e. pseudocode for this would be \`cd (path to project) ${chainOp} (command, in this case npm install)\`.${chainNote ? ` ${chainNote}` : ""}`,
 		)

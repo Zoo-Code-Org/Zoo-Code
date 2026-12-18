@@ -6,9 +6,6 @@ import { safeWriteJson } from "../../utils/safeWriteJson"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 
-/** A stored path whose points may need cleanup or whose index write is incomplete. */
-export const PENDING_INDEX_HASH = ""
-
 /**
  * Manages the cache for code indexing
  */

@@ -91,7 +91,8 @@ describe("RooIgnoreController", () => {
 			})
 			vi.mocked(fsSync.realpathSync).mockImplementation((input) => {
 				const absolute = path.resolve(input.toString())
-				if (absolute.endsWith(`${path.sep}new.txt`)) throw new Error("File does not exist")
+				if (absolute.endsWith(`${path.sep}new.txt`))
+					throw Object.assign(new Error("File does not exist"), { code: "ENOENT" })
 				return absolute === alias || absolute.startsWith(alias + path.sep)
 					? canonical + absolute.slice(alias.length)
 					: absolute
@@ -176,6 +177,40 @@ describe("RooIgnoreController", () => {
 				controller.dispose()
 				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
 			}
+		})
+
+		it("keeps ignore rules for an in-root path that resolves into another root", async () => {
+			const root = path.resolve(TEST_CWD)
+			const alias = path.join(root, "private", "linked.txt")
+			const destination = path.resolve("/elsewhere/public.txt")
+			vi.mocked(fsSync.realpathSync).mockImplementation((input) =>
+				input.toString() === alias ? destination : input.toString(),
+			)
+			mockReadFile.mockResolvedValue("private/")
+			await controller.initialize()
+			expect(controller.validateAccess(alias)).toBe(false)
+			expect(controller.validateAccess(destination)).toBe(true)
+		})
+
+		it("does not retain a no-rules decision while reading a newly created ignore file", async () => {
+			await controller.initialize()
+			expect(controller.validateAccess("private.txt")).toBe(true)
+			let finish!: (rules: string) => void
+			mockReadFile.mockReturnValueOnce(
+				new Promise<string>((resolve) => {
+					finish = resolve
+				}),
+			)
+			const reload = controller.initialize()
+			try {
+				expect(controller.validateAccess("private.txt")).toBe(false)
+				expect(controller.hasUnloadedRulesForDirectory("private.txt")).toBe(true)
+			} finally {
+				finish("private.txt")
+				await reload
+			}
+			expect(controller.validateAccess("private.txt")).toBe(false)
+			expect(controller.validateAccess("public.txt")).toBe(true)
 		})
 
 		it("resolves only the target and roots with active or pending ignore rules", async () => {

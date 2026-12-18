@@ -1,11 +1,11 @@
 import path from "path"
 import fs from "fs/promises"
-import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
 import delay from "delay"
 import { getErrorCode } from "../../utils/errorCode"
 import { t } from "../../i18n"
+import { resolveWorkspaceTarget } from "../../utils/pathUtils"
 
 const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
 const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
@@ -81,6 +81,8 @@ export class RooIgnoreController {
 		const state = this.roots.get(root)
 		if (!state) return
 		state.load?.settle()
+		// A create event can invalidate the prior conclusion that no rules exist.
+		if (state.rules === null) state.rules = undefined
 		let settle!: () => void
 		const ready = new Promise<void>((resolve) => {
 			settle = resolve
@@ -114,7 +116,6 @@ export class RooIgnoreController {
 		} catch (error) {
 			if (!isCurrent()) return
 			console.error("Unexpected error loading .rooignore:", error)
-			state.rules ??= undefined
 			if (state.retryAt === undefined) this.warnAboutUnreadableRules(root, state.rules === undefined)
 			state.retryAt = Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS
 		}
@@ -125,7 +126,7 @@ export class RooIgnoreController {
 		for (const [key, until] of recentRootWarnings) {
 			if (until <= now) recentRootWarnings.delete(key)
 		}
-		const key = this.resolveThroughExistingParent(path.resolve(root))
+		const key = path.resolve(root)
 		if (recentRootWarnings.has(key)) return
 		recentRootWarnings.set(key, now + ROOT_WARNING_INTERVAL_MS)
 		void vscode.window.showWarningMessage(
@@ -137,33 +138,31 @@ export class RooIgnoreController {
 		if (this.disposed) return true
 		const pending = [...this.roots].filter(([, state]) => state.rules === undefined)
 		if (pending.length === 0) return false
-		const target = this.resolveThroughExistingParent(path.resolve(this.cwd, directory))
-		let unavailable = false
-		for (const [root, state] of pending) {
-			const canonical = this.resolveThroughExistingParent(path.resolve(root))
-			if (!this.contains(canonical, target) && !this.contains(target, canonical)) continue
-			this.retryFailedRead(root, state)
-			unavailable = true
+		try {
+			const lexical = path.resolve(this.cwd, directory)
+			const target = resolveWorkspaceTarget(lexical)
+			let unavailable = false
+			for (const [root, state] of pending) {
+				const canonical = resolveWorkspaceTarget(path.resolve(root))
+				if (
+					!this.contains(canonical, target) &&
+					!this.contains(target, canonical) &&
+					!this.contains(root, lexical) &&
+					!this.contains(lexical, root)
+				)
+					continue
+				this.retryFailedRead(root, state)
+				unavailable = true
+			}
+			return unavailable
+		} catch {
+			return true
 		}
-		return unavailable
 	}
 
 	private contains(parent: string, child: string): boolean {
 		const relative = path.relative(parent, child)
 		return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-	}
-
-	private resolveThroughExistingParent(absolutePath: string): string {
-		let ancestor = absolutePath
-		while (true) {
-			try {
-				return path.resolve(fsSync.realpathSync(ancestor), path.relative(ancestor, absolutePath))
-			} catch {
-				const parent = path.dirname(ancestor)
-				if (parent === ancestor) return absolutePath
-				ancestor = parent
-			}
-		}
 	}
 
 	private retryFailedRead(root: string, state: RootRules): void {
@@ -181,13 +180,20 @@ export class RooIgnoreController {
 		const active = [...this.roots].filter(([, state]) => state.rules !== null)
 		if (active.length === 0) return true
 		try {
-			const target = this.resolveThroughExistingParent(path.resolve(this.cwd, filePath))
+			const lexical = path.resolve(this.cwd, filePath)
+			const target = resolveWorkspaceTarget(lexical)
 			for (const [root, state] of active) {
-				const canonical = this.resolveThroughExistingParent(path.resolve(root))
-				if (!this.contains(canonical, target)) continue
-				this.retryFailedRead(root, state)
-				const relative = path.relative(canonical, target)
-				if (state.rules === undefined || (relative && state.rules?.ignores(relative.toPosix()))) return false
+				const canonical = resolveWorkspaceTarget(path.resolve(root))
+				const targets = [
+					[root, lexical],
+					[canonical, target],
+				]
+				for (const [parent, file] of targets) {
+					if (!this.contains(parent, file)) continue
+					this.retryFailedRead(root, state)
+					const relative = path.relative(parent, file)
+					if (state.rules === undefined || (relative && state.rules.ignores(relative.toPosix()))) return false
+				}
 			}
 			return true
 		} catch {

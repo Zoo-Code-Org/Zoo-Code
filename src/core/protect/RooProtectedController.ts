@@ -1,6 +1,7 @@
 import path from "path"
 import * as vscode from "vscode"
 import ignore, { Ignore } from "ignore"
+import { resolveWorkspaceTarget } from "../../utils/pathUtils"
 
 export const SHIELD_SYMBOL = "\u{1F6E1}"
 
@@ -42,8 +43,9 @@ export class RooProtectedController {
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
 			const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
-			return [this.cwd, ...workspaceRoots].some((root) => {
-				const relative = path.relative(root, absolutePath)
+			const roots = new Set([this.cwd, ...workspaceRoots].map((root) => path.resolve(root)))
+			const matches = (root: string, target: string) => {
+				const relative = path.relative(root, target)
 				if (
 					!relative ||
 					relative === ".." ||
@@ -53,11 +55,14 @@ export class RooProtectedController {
 					return false
 				}
 				return this.ignoreInstance.ignores(relative.toPosix())
-			})
+			}
+			if ([...roots].some((root) => matches(root, absolutePath))) return true
+			const canonical = resolveWorkspaceTarget(absolutePath)
+			return [...roots].some((root) => matches(resolveWorkspaceTarget(root), canonical))
 		} catch (error) {
 			// If there's an error processing the path, err on the side of caution
-			console.error(`Error checking protection for ${filePath}:`, error)
-			return false
+			console.error("Error checking protected workspace path:", error)
+			return true
 		}
 	}
 
