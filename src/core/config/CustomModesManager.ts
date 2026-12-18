@@ -44,6 +44,11 @@ interface ImportResult {
 	error?: string
 }
 
+function isStrictDescendant(root: string, target: string): boolean {
+	const relative = path.relative(root, target)
+	return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
 export class CustomModesManager {
 	private static readonly cacheTTL = 10_000
 
@@ -614,6 +619,41 @@ export class CustomModesManager {
 		}
 	}
 
+	private async *readModeRules(baseDir: string, slug: string, isGlobalMode: boolean): AsyncGenerator<RuleFile> {
+		const rulesFolder = `rules-${slug}`
+		let rulesDir = isGlobalMode ? path.join(baseDir, rulesFolder) : path.join(baseDir, ".roo", rulesFolder)
+		if (!isGlobalMode) {
+			const workspaceRoot = await fs.realpath(baseDir)
+			rulesDir = await fs.realpath(rulesDir)
+			if (!isStrictDescendant(workspaceRoot, rulesDir)) {
+				return
+			}
+		}
+
+		if (!(await fs.stat(rulesDir)).isDirectory()) {
+			return
+		}
+
+		const entries = await fs.readdir(rulesDir, { withFileTypes: true })
+		for (const entry of entries) {
+			if (!entry.isFile()) {
+				continue
+			}
+
+			const filePath = path.join(rulesDir, entry.name)
+			const resolvedFile = isGlobalMode ? filePath : await fs.realpath(filePath)
+			if (!isGlobalMode && !isStrictDescendant(rulesDir, resolvedFile)) {
+				continue
+			}
+
+			const content = (await fs.readFile(resolvedFile, "utf-8")).trim()
+			if (content) {
+				const relativePath = path.relative(rulesDir, filePath).replace(/\\/g, "/")
+				yield { relativePath, content }
+			}
+		}
+	}
+
 	/**
 	 * Checks if a mode has associated rules files in the .roo/rules-{slug}/ directory
 	 * @param slug - The mode identifier to check
@@ -653,51 +693,20 @@ export class CustomModesManager {
 				}
 			}
 
-			// Determine the correct rules directory based on mode source
-			let modeRulesDir: string
 			const isGlobalMode = mode?.source === "global"
-
-			if (isGlobalMode) {
-				// For global modes, check in global .roo directory
-				const globalRooDir = getGlobalRooDirectory()
-				modeRulesDir = path.join(globalRooDir, `rules-${slug}`)
-			} else {
-				// For project modes, check in workspace .roo directory
-				const workspacePath = getWorkspacePath()
-				if (!workspacePath) {
-					return false
-				}
-				modeRulesDir = path.join(workspacePath, ".roo", `rules-${slug}`)
-			}
-
-			try {
-				const stats = await fs.stat(modeRulesDir)
-				if (!stats.isDirectory()) {
-					return false
-				}
-			} catch {
-				return false
-			}
-
-			// Check if directory has any content files
-			try {
-				const entries = await fs.readdir(modeRulesDir, { withFileTypes: true })
-
-				for (const entry of entries) {
-					if (entry.isFile()) {
-						// Use path.join with modeRulesDir and entry.name for compatibility
-						const filePath = path.join(modeRulesDir, entry.name)
-						const content = await fs.readFile(filePath, "utf-8")
-						if (content.trim()) {
-							return true // Found at least one file with content
+			const baseDir = isGlobalMode ? getGlobalRooDirectory() : getWorkspacePath()
+			if (baseDir) {
+				try {
+					for await (const rule of this.readModeRules(baseDir, slug, isGlobalMode)) {
+						if (rule.content) {
+							return true
 						}
 					}
+				} catch {
+					// Missing or unreadable rules count as no content.
 				}
-
-				return false // No files with content found
-			} catch {
-				return false
 			}
+			return false
 		} catch (error) {
 			logger.error("Failed to check rules directory for mode", {
 				slug,
@@ -735,8 +744,13 @@ export class CustomModesManager {
 							const roomodesData = yaml.parse(roomodesContent)
 							const roomodesModes = roomodesData?.customModes || []
 
-							// Find the mode in .roomodes
-							mode = roomodesModes.find((m: any) => m.slug === slug)
+							// Apply the same validation and source as the regular project mode loader.
+							const candidate = modeConfigSchema.safeParse(
+								roomodesModes.find((m: any) => m.slug === slug),
+							)
+							if (candidate.success) {
+								mode = { ...candidate.data, source: "project" }
+							}
 						}
 					} catch {
 						// Continue to check built-in modes
@@ -770,36 +784,13 @@ export class CustomModesManager {
 				baseDir = workspacePath
 			}
 
-			// Check for .roo/rules-{slug}/ directory (or rules-{slug}/ for global)
-			const modeRulesDir = isGlobalMode
-				? path.join(baseDir, `rules-${slug}`)
-				: path.join(baseDir, ".roo", `rules-${slug}`)
-
 			const rulesFiles: RuleFile[] = []
 			try {
-				const stats = await fs.stat(modeRulesDir)
-				if (stats.isDirectory()) {
-					// Extract content specific to this mode by looking for the mode-specific rules
-					const entries = await fs.readdir(modeRulesDir, { withFileTypes: true })
-
-					for (const entry of entries) {
-						if (entry.isFile()) {
-							// Use path.join with modeRulesDir and entry.name for compatibility
-							const filePath = path.join(modeRulesDir, entry.name)
-							const content = await fs.readFile(filePath, "utf-8")
-							if (content.trim()) {
-								// Calculate relative path from within the rules directory
-								// This excludes the rules-{slug} folder from the path
-								const relativePath = path.relative(modeRulesDir, filePath)
-								// Normalize path to use forward slashes for cross-platform compatibility
-								const normalizedRelativePath = relativePath.replace(/\\/g, "/")
-								rulesFiles.push({ relativePath: normalizedRelativePath, content: content.trim() })
-							}
-						}
-					}
+				for await (const rule of this.readModeRules(baseDir, slug, isGlobalMode)) {
+					rulesFiles.push(rule)
 				}
 			} catch {
-				// Directory doesn't exist, which is fine - mode might not have rules
+				// Missing or unreadable rules do not prevent exporting the mode.
 			}
 
 			// Create an export mode with rules files preserved
