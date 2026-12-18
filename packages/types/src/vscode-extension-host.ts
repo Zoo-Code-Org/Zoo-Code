@@ -578,7 +578,6 @@ export type EditQueuedMessagePayload = z.infer<typeof editQueuedMessagePayloadSc
 
 export interface WebviewMessage {
 	type:
-		| "updateTodoList"
 		| "deleteMultipleTasksWithIds"
 		| "currentApiConfigName"
 		| "saveApiConfiguration"

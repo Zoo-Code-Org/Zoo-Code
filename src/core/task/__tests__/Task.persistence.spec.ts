@@ -1,3 +1,4 @@
+import { getLatestTodo } from "../../../shared/todo"
 import { WebviewFocusTracker } from "../../webview/WebviewFocusTracker"
 // cd src && npx vitest run core/task/__tests__/Task.persistence.spec.ts
 
@@ -63,10 +64,12 @@ function requireLastMetadata(): {
 
 function createDeferred<T>() {
 	let resolve!: (value: T) => void
-	const promise = new Promise<T>((resolvePromise) => {
+	let reject!: (error: Error) => void
+	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
 		resolve = resolvePromise
+		reject = rejectPromise
 	})
-	return { promise, resolve }
+	return { promise, resolve, reject }
 }
 
 // ─── Hoisted mocks ───────────────────────────────────────────────────────────
@@ -1656,6 +1659,214 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it("releases queued user feedback when a checklist commit fails", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			task.messageQueueService.addMessage("Keep this instruction")
+			const queued = task.messageQueueService.messages[0]
+			mockSaveTaskMessages.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("unavailable"))
+			const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+			await expect(task.ask("tool", text, false)).rejects.toThrow("Could not save the approved to-do list")
+			expect(task.messageQueueService.claimNextMessage()).toMatchObject({ id: queued.id, text: queued.text })
+			expect(task.clineMessages).toContainEqual(expect.objectContaining({ text, isAnswered: false }))
+		})
+
+		it("keeps an automatically approved checklist pending when its commit fails", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			const state = await mockProvider.getState()
+			const getState = vi.spyOn(mockProvider, "getState").mockResolvedValue({
+				...state,
+				autoApprovalEnabled: true,
+			})
+			const todos = [{ id: "replacement", content: "New item", status: "pending" as const }]
+			const text = JSON.stringify({ tool: "updateTodoList", todos })
+			mockSaveTaskMessages.mockClear()
+			mockSaveTaskMessages.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("unavailable"))
+			try {
+				await expect(task.ask("tool", text, false)).rejects.toThrow("Could not save the approved to-do list")
+				expect(mockSaveTaskMessages.mock.calls[0]?.[0].messages.at(-1)).toMatchObject({
+					autoApprovalDecision: "approve",
+					isAnswered: false,
+				})
+				expect(mockSaveTaskMessages.mock.calls[1]?.[0].messages.at(-1)).toMatchObject({ isAnswered: true })
+				expect(getLatestTodo(task.clineMessages)).toEqual([])
+				expect(task.todoList ?? []).toEqual([])
+			} finally {
+				getState.mockRestore()
+			}
+		})
+
+		it.each([
+			{ partial: undefined, response: "noButtonClicked" },
+			{ partial: false, response: "noButtonClicked" },
+			{ partial: true, response: "noButtonClicked" },
+			{ partial: true, response: "yesButtonClicked", fails: false },
+			{ partial: true, response: "yesButtonClicked", fails: true },
+		] as const)("persists only the accepted checklist (partial=$partial, response=$response)", async (scenario) => {
+			const { partial, response } = scenario
+			const fails = "fails" in scenario && scenario.fails
+			const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos: seed,
+				startTask: false,
+			})
+			await task.say("text", "child request")
+			const replacement = [{ id: "replacement", content: "New item", status: "in_progress" as const }]
+			const text = JSON.stringify({ tool: "updateTodoList", todos: replacement })
+			if (partial) await expect(task.ask("tool", text, true)).rejects.toThrow()
+			const responseGate = createDeferred<void>()
+			const previousWait = mockPWaitFor.getMockImplementation()!
+			let waitingForResponse = false
+			mockPWaitFor.mockImplementation(async (condition: () => boolean | Promise<boolean>) => {
+				waitingForResponse = !(await condition())
+				if (!waitingForResponse) return
+				await responseGate.promise
+				expect(await condition()).toBe(true)
+			})
+			const pending = task.ask("tool", text, partial === undefined ? undefined : false)
+			let settled = false
+			const markSettled = () => {
+				settled = true
+			}
+			void pending.then(markSettled, markSettled)
+			try {
+				await vi.waitFor(() => expect(waitingForResponse).toBe(true))
+				expect(settled).toBe(false)
+				expect(mockSaveTaskMessages).toHaveBeenCalledWith(
+					expect.objectContaining({
+						messages: expect.arrayContaining([
+							expect.objectContaining({ ask: "tool", text, isAnswered: false }),
+						]),
+					}),
+				)
+				expect(getLatestTodo(task.clineMessages)).toEqual(seed)
+				const write = createDeferred<void>()
+				const savesBeforeResponse = mockSaveTaskMessages.mock.calls.length
+				if (response === "yesButtonClicked") mockSaveTaskMessages.mockReturnValueOnce(write.promise)
+				task.handleWebviewAskResponse(response)
+				expect(mockSaveTaskMessages).toHaveBeenCalledTimes(savesBeforeResponse)
+				responseGate.resolve()
+				if (response === "yesButtonClicked") {
+					try {
+						await vi.waitFor(() =>
+							expect(mockSaveTaskMessages).toHaveBeenCalledTimes(savesBeforeResponse + 1),
+						)
+						expect(settled).toBe(false)
+						expect(getLatestTodo(task.clineMessages)).toEqual(seed)
+						expect(task.todoList).toEqual(seed)
+						expect(mockSaveTaskMessages.mock.lastCall?.[0].messages).toContainEqual(
+							expect.objectContaining({ ask: "tool", text, isAnswered: true }),
+						)
+					} finally {
+						if (fails) write.reject(new Error("disk unavailable"))
+						else write.resolve()
+					}
+				}
+				if (fails) {
+					await expect(pending).rejects.toThrow("Could not save the approved to-do list")
+					await task.say("text", "A later save must not commit the failed proposal")
+				} else {
+					await expect(pending).resolves.toMatchObject({ response })
+				}
+			} finally {
+				responseGate.resolve()
+				await Promise.allSettled([pending])
+				mockPWaitFor.mockImplementation(previousWait)
+			}
+			const approved = response === "yesButtonClicked" && !fails
+			expect(task.todoList).toEqual(approved ? replacement : seed)
+			const saved = mockSaveTaskMessages.mock.lastCall?.[0].messages
+			expect(saved).toContainEqual(expect.objectContaining({ ask: "tool", text, isAnswered: approved }))
+			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			await restored.overwriteClineMessages(saved, false)
+			expect(restored.todoList).toEqual(approved ? replacement : seed)
+		})
+
+		it.each(["messageResponse", "yesButtonClicked"] as const)(
+			"saves the current follow-up as answered and leaves an earlier one pending (%s)",
+			async (response) => {
+				const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+				vi.spyOn(task, "checkpointSave").mockResolvedValue(undefined)
+				const older: ClineMessage = {
+					ts: 10,
+					type: "ask",
+					ask: "followup",
+					text: "Earlier question",
+					isAnswered: false,
+				}
+				const current: ClineMessage = { ts: 20, type: "ask", ask: "followup", text: "Current question" }
+				task.clineMessages = [older, current]
+				task["lastMessageTs"] = current.ts
+
+				task.handleWebviewAskResponse(response)
+
+				expect(mockSaveTaskMessages).toHaveBeenCalledWith(
+					expect.objectContaining({
+						messages: [
+							expect.objectContaining({ ts: older.ts, isAnswered: false }),
+							expect.objectContaining({ ts: current.ts, isAnswered: true }),
+						],
+					}),
+				)
+				expect(older.isAnswered).toBe(false)
+			},
+		)
+
+		it("leaves an earlier follow-up unanswered when a later non-follow-up is current", () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			vi.spyOn(task, "checkpointSave").mockResolvedValue(undefined)
+			const older: ClineMessage = { ts: 10, type: "ask", ask: "followup", text: "Earlier question" }
+			task.clineMessages = [older, { ts: 20, type: "ask", ask: "command", text: "Current command" }]
+			task["lastMessageTs"] = 20
+
+			task.handleWebviewAskResponse("messageResponse", "Responding to the command")
+
+			expect(older.isAnswered).toBeUndefined()
+			expect(mockSaveTaskMessages).not.toHaveBeenCalled()
+		})
+
+		it("keeps the delegated checklist when a streamed proposal is interrupted", async () => {
+			const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos: seed,
+				startTask: false,
+			})
+			await task.say("text", "child request")
+			const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+			await expect(task.ask("tool", text, true)).rejects.toThrow()
+			const streamed = task.clineMessages.at(-1)!
+			expect(streamed).toMatchObject({ text, partial: true, isAnswered: false })
+
+			// Stream cancellation clears the partial flag before saving the row.
+			const saved = [...task.clineMessages.slice(0, -1), { ...streamed, partial: false }]
+			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			await restored.overwriteClineMessages(saved, false)
+			expect(restored.todoList).toEqual(seed)
+		})
+
+		it("restores initial child-task todos from its first saved message before any model update", async () => {
+			const initialTodos = [{ id: "initial", content: "Delegated task", status: "in_progress" as const }]
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "child",
+				initialTodos,
+				startTask: false,
+			})
+			await task.say("text", "child task request")
+			const saved = JSON.parse(JSON.stringify(task.clineMessages)) as ClineMessage[]
+			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			await restored.overwriteClineMessages(saved, false)
+			expect(restored.todoList).toEqual(initialTodos)
+			initialTodos[0].content = "Changed elsewhere"
+			expect(task.clineMessages[0]?.initialTodos?.[0]?.content).toBe("Delegated task")
+			expect(saved[0]?.initialTodos?.[0]?.content).toBe("Delegated task")
+		})
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 
