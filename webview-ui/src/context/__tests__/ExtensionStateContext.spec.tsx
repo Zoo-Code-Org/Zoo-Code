@@ -1,5 +1,5 @@
 import { providerIdentifiers } from "@roo-code/types"
-import { render, screen, act } from "@/utils/test-utils"
+import { render, screen, act, fireEvent } from "@/utils/test-utils"
 import React from "react"
 
 import {
@@ -31,6 +31,7 @@ const TestComponent = () => {
 		setAllowedCommands,
 		soundEnabled,
 		showWelcome,
+		setApiConfiguration,
 		didHydrateState,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
@@ -49,6 +50,9 @@ const TestComponent = () => {
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
 			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
+			<button type="button" onClick={() => setApiConfiguration({ apiKey: "a" })}>
+				Enter key draft
+			</button>
 			<div data-testid="hydrated">{JSON.stringify(didHydrateState)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
@@ -1297,6 +1301,24 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 		receive({ type: "state", state: { zooCodeIsAuthenticated: false } })
 		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+	})
+
+	it("keeps onboarding open while the API key is a local draft", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		receive({ type: "state", state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic } } })
+		fireEvent.click(screen.getByRole("button", { name: "Enter key draft" }))
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({ type: "state", state: { soundEnabled: true } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({
+			type: "state",
+			state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "a" } },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 
 	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
