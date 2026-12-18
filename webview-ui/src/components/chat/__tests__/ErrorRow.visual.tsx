@@ -154,3 +154,33 @@ test("keeps a 1rem margin on each side until the ErrorRow dialog reaches 42rem",
 		expect(right, `Right margin at ${width}px`).toBeCloseTo(margin, 1)
 	}
 })
+
+test("truncates long labels on both error dialog footer buttons at 320px", async ({ mount, page }) => {
+	await page.setViewportSize({ width: 320, height: 480 })
+	const component = mountedStory(await mount("error-row-details"))
+	await applyVisualTheme(page, visualThemes[0])
+	await component.getByRole("button", { name: "Error Details" }).click()
+	const dialog = page.getByRole("dialog")
+	const footer = dialog.locator('[data-slot="dialog-footer"]')
+
+	for (const name of ["Copy basic error info", "Get detailed error info"]) {
+		const button = footer.getByRole("button", { name })
+		const label = button.locator("span")
+		// Keep the original name as a prefix to simulate a longer translation.
+		await label.evaluate((element) => {
+			element.textContent += " for the current request and all related provider responses"
+		})
+
+		await expect(label).toHaveCSS("text-overflow", "ellipsis")
+		await expect(label).toHaveCSS("overflow-x", "hidden")
+		await expect(label).toHaveCSS("white-space", "nowrap")
+		const { clientWidth, scrollWidth } = await label.evaluate((element) => ({
+			clientWidth: element.clientWidth,
+			scrollWidth: element.scrollWidth,
+		}))
+		expect(clientWidth, name).toBeGreaterThan(0)
+		expect(scrollWidth, name).toBeGreaterThan(clientWidth)
+		expect(await button.evaluate((element) => element.scrollWidth <= element.clientWidth), name).toBe(true)
+	}
+	expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
