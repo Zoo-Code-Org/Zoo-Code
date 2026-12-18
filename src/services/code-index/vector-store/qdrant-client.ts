@@ -536,6 +536,9 @@ export class QdrantVectorStore implements IVectorStore {
 				// Include first few file paths for debugging (avoid logging too many)
 				samplePaths: filePaths.slice(0, 3),
 			})
+			// Propagate so callers never treat the purge as complete
+			// (DirectoryScanner keeps the file out of the cache and retries).
+			throw error
 		}
 	}
 
