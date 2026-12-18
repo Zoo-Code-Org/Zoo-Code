@@ -37,6 +37,11 @@
 \* PR 2498 incremental review: OSeriesRecognition extends the model-name boundary in a small domain.
 \* Review gate: 233280 states pass; twelve parameter sabotage configs fail with invariant error 12.
 \* The recognition gate and review ratchet counts are in OSeriesRecognition.
+\* PR 2688 (issue 1137) review, thread 4922022191: covered. The null source already
+\* models the Responses builder nil-coalesce; the only production caller passes a
+\* boolean strict, so the null row stays production-unreachable. No invariant added.
+\* Ratchet this round: 1 covered, 0 added, 0 gap. Gate: base passes (513216 distinct states);
+\* 13 sabotage configs fail as required (NoRouteMode pins ToolStrictness).
 CONSTANT ParameterBoundary
 VARIABLE source
 Domain == [modelFamily : {"ordinary", "oSeries"}, extraTemperature : {"unset", "custom"},
@@ -44,6 +49,7 @@ Domain == [modelFamily : {"ordinary", "oSeries"}, extraTemperature : {"unset", "
            modelLimit : {"unset", "default"}, temperature : {"unset", "zero", "custom"},
            supportsTemperature : {"unset", "on", "off"}, strict : {"unset", "on", "off", "mcp", "null"},
            parameters : {"null", "schema"}, tools : BOOLEAN, entrypoint : {"message", "completion"},
+           routeMode : {"chatBoolean", "chatNull", "responsesBoolean"},
            timeout : {"unset", "disabled", "valid", "fractional"}]
 ExpectedLimit(s) == IF s.includeLimit # "on" THEN "unset"
                     ELSE IF s.customLimit = "custom" THEN "custom" ELSE s.modelLimit
@@ -51,12 +57,20 @@ ConfiguredTemperature(s) == IF s.supportsTemperature = "off" THEN "unset" ELSE s
 MergedTemperature(s) == IF ConfiguredTemperature(s) = "unset" THEN s.extraTemperature ELSE ConfiguredTemperature(s)
 ExpectedTemperature(s) == IF s.modelFamily = "oSeries" THEN "unset" ELSE MergedTemperature(s)
 ExpectedHistoryId(s) == IF s.historyId = "long" THEN "boundedHash" ELSE s.historyId
-ExpectedStrict(s) == IF ~s.tools THEN "omit" ELSE IF s.strict = "null" THEN "null" ELSE IF s.strict \in {"unset", "on"} THEN "on" ELSE "off"
+RouteStrict(s) == IF s.routeMode = "chatNull" THEN "null"
+                    ELSE IF s.routeMode = "responsesBoolean" THEN
+                      IF s.strict \in {"unset", "on"} THEN "on" ELSE "off"
+                    ELSE IF s.strict \in {"unset", "on"} THEN "on"
+                    ELSE IF s.strict = "null" THEN "null" ELSE "off"
+ExpectedStrict(s) == IF ~s.tools THEN "omit" ELSE RouteStrict(s)
 ExpectedParameters(s) == IF s.tools THEN s.parameters ELSE "omit"
 ExpectedTimeout(s) == IF s.entrypoint = "message" \/ s.timeout \in {"unset", "disabled"} THEN "unset"
                       ELSE IF s.timeout = "fractional" THEN "rounded" ELSE "valid"
 Init == /\ source \in Domain
         /\ (source.entrypoint = "message" \/ ~source.tools)
+        /\ (source.routeMode = "responsesBoolean" => source.entrypoint = "message")
+        /\ (source.strict = "mcp" => source.routeMode # "responsesBoolean")
+        /\ (source.strict = "null" => source.routeMode = "chatNull")
 Next == UNCHANGED source
 Spec == Init /\ [][Next]_source
 sink == ParameterBoundary[source]
