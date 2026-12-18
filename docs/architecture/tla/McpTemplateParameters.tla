@@ -4,14 +4,20 @@
 (* First invariants preceded review. Two model findings added computed output
    and an independent check of method precedence and fallback. *)
 (* Symbolic decision table, not a JSON parser or a proof of the code.
-   Tests replay payload and key classes, not all 16 index pairs. *)
+   Tests replay payload and key classes and all 16 bounded index pairs. *)
 (* Ratchet: one covered, three added; gaps are invalid-template I/O,
    special object keys, and nested formats. Tests cover the first two gaps. *)
 (* Cost: about 30 minutes of model work. Eight TLC configs are run by hand.
    Observed: 256 states pass; seven fault configs fail.
    MC extraction adds about two minutes; the same input cases are retained. *)
 (* No new production defect found. Follow-up: 28 installer tests pass.
-   Nested-format compatibility remains a gap pending catalog retirement. *)
+   Historical nested-format compatibility was held for catalog retirement.
+   Current main no longer has the Notion entry; all 68 remaining templates
+   parse and install unchanged before substitution. Nested formats are not interpreted. *)
+(* Refresh expectation: no new finding. Select the method once using the same
+   precedence and fallback. Keep locked settings writes and defer catalog removal. *)
+(* Expected: 256 states and all seven faults unchanged. Real tests cover all
+   selection pairs and each remaining catalog method through the public installer. *)
 EXTENDS Integers
 CONSTANTS ParseFirst, SinglePass, LiteralReplacement, PreserveKeys, SelectFirst, LiteralKeys, OverrideWins, Inputs, MethodIndices
 VARIABLE input

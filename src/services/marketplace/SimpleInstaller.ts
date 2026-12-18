@@ -169,37 +169,21 @@ export class SimpleInstaller {
 			throw new Error("MCP item missing content")
 		}
 
-		// Get the content to use
+		// Select the method once, before parsing or substituting values.
 		let contentToUse: string
+		let methodParameters: McpParameter[] = []
 		if (Array.isArray(item.content)) {
-			// Array of McpInstallationMethod objects
-			const index = options?.selectedIndex ?? 0
-			const method = item.content[index] || item.content[0]
+			const override = options?.parameters?._selectedIndex
+			const method =
+				override !== undefined && override >= 0 && override < item.content.length
+					? item.content[override]
+					: item.content[options?.selectedIndex ?? 0] || item.content[0]
 			contentToUse = method.content
+			methodParameters = method.parameters || []
 		} else {
 			contentToUse = item.content
 		}
-
-		// Get method-specific parameters if using array content
-		let methodParameters: McpParameter[] = []
-		if (Array.isArray(item.content)) {
-			const index = options?.selectedIndex ?? 0
-			const method = item.content[index] || item.content[0]
-			methodParameters = method.parameters || []
-		}
-
-		// Merge parameters (method-specific override global)
 		const itemParameters = item.type === "mcp" ? item.parameters || [] : []
-
-		// Handle _selectedIndex from parameters before parsing the selected template.
-		if (options?.parameters?._selectedIndex !== undefined && Array.isArray(item.content)) {
-			const index = options.parameters._selectedIndex
-			if (index >= 0 && index < item.content.length) {
-				const method = item.content[index]
-				contentToUse = method.content
-				methodParameters = method.parameters || []
-			}
-		}
 
 		const parameters = new Map<string, string>()
 		for (const param of [...itemParameters, ...methodParameters]) {

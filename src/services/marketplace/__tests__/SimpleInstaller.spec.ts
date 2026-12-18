@@ -7,7 +7,8 @@ import { safeWriteJson } from "../../../utils/safeWriteJson"
 import * as yaml from "yaml"
 import * as vscode from "vscode"
 import * as os from "os"
-import type { MarketplaceItem } from "@roo-code/types"
+import { mcpMarketplaceItemSchema, type MarketplaceItem } from "@roo-code/types"
+import { z } from "zod"
 import type { CustomModesManager } from "../../../core/config/CustomModesManager"
 import * as path from "path"
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -252,6 +253,31 @@ describe("SimpleInstaller", () => {
 			expect(writtenData.mcpServers["test-mcp"]).toBeDefined()
 		})
 
+		it("accepts every bundled MCP template before substitution", async () => {
+			const actualFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const catalog = z
+				.object({ items: z.array(mcpMarketplaceItemSchema) })
+				.parse(
+					yaml.parse(
+						await actualFs.readFile(
+							new URL("../../../assets/marketplace/mcps.yml", import.meta.url),
+							"utf8",
+						),
+					),
+				)
+			for (const entry of catalog.items) {
+				const methods = Array.isArray(entry.content) ? entry.content : [{ content: entry.content }]
+				for (const [index, method] of methods.entries()) {
+					mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{"existing":{"command":"keep"}}}')
+					await installer.installItem({ ...entry, type: "mcp" }, { target: "project", selectedIndex: index })
+					const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
+					expect(written, `${entry.id}, method ${index}`).toEqual({
+						mcpServers: { existing: { command: "keep" }, [entry.id]: JSON.parse(method.content) },
+					})
+				}
+			}
+		})
+
 		it.each([
 			["single template", undefined],
 			["selectedIndex", 1],
@@ -360,9 +386,23 @@ describe("SimpleInstaller", () => {
 		})
 
 		it.each([
-			{ override: 0, expected: "first" },
-			{ override: 99, expected: "second" },
-		])("handles parameter method selection $override", async ({ override, expected }) => {
+			[-1, -1, "first"],
+			[-1, 0, "first"],
+			[-1, 1, "second"],
+			[-1, 99, "first"],
+			[0, -1, "first"],
+			[0, 0, "first"],
+			[0, 1, "second"],
+			[0, 99, "first"],
+			[1, -1, "second"],
+			[1, 0, "first"],
+			[1, 1, "second"],
+			[1, 99, "second"],
+			[99, -1, "first"],
+			[99, 0, "first"],
+			[99, 1, "second"],
+			[99, 99, "first"],
+		] as const)("selects method %s with override %s as %s", async (selectedIndex, override, expected) => {
 			mockFs.readFile.mockResolvedValueOnce('{"mcpServers":{}}')
 			await installer.installItem(
 				{
@@ -373,7 +413,7 @@ describe("SimpleInstaller", () => {
 					],
 					parameters: [{ name: "Token", key: "token", optional: false }],
 				},
-				{ target: "project", selectedIndex: 1, parameters: { _selectedIndex: override, token: "value" } },
+				{ target: "project", selectedIndex, parameters: { _selectedIndex: override, token: "value" } },
 			)
 			const written: unknown = JSON.parse(String(mockFs.writeFile.mock.lastCall?.[1]))
 			expect(written).toEqual({ mcpServers: { "test-mcp": { command: expected, args: ["value"] } } })
