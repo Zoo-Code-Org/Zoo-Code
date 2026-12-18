@@ -16,7 +16,15 @@ import * as vscode from "vscode"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import type OpenAI from "openai"
 
-import { providerIdentifiers, type GlobalState, type ModelInfo, type ProviderSettings } from "@roo-code/types"
+import {
+	providerIdentifiers,
+	RooCodeEventName,
+	type ClineAsk,
+	type ClineMessage,
+	type GlobalState,
+	type ModelInfo,
+	type ProviderSettings,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
@@ -338,6 +346,31 @@ describe("empty-response history persistence (issue 2691)", () => {
 		}
 	}
 
+	/**
+	 * Resolves once the task raises `askKind` through the real created-message
+	 * event, so the wait tracks the ask itself instead of a polling time limit
+	 * a slow runner can exceed (issue 3114). The run races against the ask: if
+	 * it settles first, the race rejects with its error so a broken flow fails
+	 * with the real cause instead of hanging on the ask event.
+	 */
+	function waitForAskRaised(task: Task, askKind: ClineAsk, run: Promise<unknown>): Promise<void> {
+		const askRaised = new Promise<void>((resolve) => {
+			const onMessage = ({ message }: { action: "created" | "updated"; message: ClineMessage }): void => {
+				if (message.type === "ask" && message.ask === askKind) {
+					task.off(RooCodeEventName.Message, onMessage)
+					resolve()
+				}
+			}
+			task.on(RooCodeEventName.Message, onMessage)
+		})
+		return Promise.race([
+			askRaised,
+			run.then(() => {
+				throw new Error(`the run settled before the ${askKind} ask was raised`)
+			}),
+		])
+	}
+
 	/** Keep the real ask wait pending across a poll, then deliver the webview response. */
 	async function runWithRetryResponse(
 		task: Task,
@@ -349,7 +382,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 			settled = true
 		})
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await waitForAskRaised(task, "api_req_failed", run)
 			// ask() polls every 100 ms. It must stay pending without a response.
 			await new Promise((resolve) => setTimeout(resolve, 150))
 			expect(settled).toBe(false)
@@ -691,7 +724,7 @@ describe("empty-response history persistence (issue 2691)", () => {
 		const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementationOnce(() => firstAttempt.body)
 		const run = task.recursivelyMakeClineRequests(toolResultUserContent())
 		try {
-			await vi.waitFor(() => expect(task.clineMessages.at(-1)?.ask).toBe("api_req_failed"))
+			await waitForAskRaised(task, "api_req_failed", run)
 		} finally {
 			setAbortLatch(task, true)
 			await run
