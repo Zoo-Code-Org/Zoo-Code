@@ -11,6 +11,8 @@ import {
 	type MarketplaceItem,
 	type MarketplaceInstalledMetadata,
 	type RouterModels,
+	type SkillDiagnostic,
+	type SkillMetadata,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
@@ -74,6 +76,17 @@ const RulesTestComponent = () => {
 	const { rules } = useExtensionState()
 
 	return <div data-testid="rules">{JSON.stringify(rules)}</div>
+}
+
+const SkillsTestComponent = () => {
+	const { skills, skillDiagnostics } = useExtensionState()
+
+	return (
+		<div>
+			<div data-testid="skills">{JSON.stringify(skills)}</div>
+			<div data-testid="skill-diagnostics">{JSON.stringify(skillDiagnostics)}</div>
+		</div>
+	)
 }
 
 const ChatFontSizeTestComponent = () => {
@@ -715,6 +728,152 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("rules").textContent!)).toEqual([])
 	})
 
+	it("updates skills and skill diagnostics from incoming skills message", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<SkillsTestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "skills",
+						skills: [
+							{
+								name: "good-skill",
+								description: "A healthy skill",
+								path: "/workspace/.roo/skills/good-skill/SKILL.md",
+								source: "project",
+							},
+						],
+						skillDiagnostics: [
+							{
+								path: "/workspace/.roo/skills/bad-skill/SKILL.md",
+								source: "project",
+								message: "bad indentation of a mapping entry",
+								line: 3,
+							},
+						],
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "good-skill" }),
+		])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([
+			expect.objectContaining({
+				path: "/workspace/.roo/skills/bad-skill/SKILL.md",
+				source: "project",
+				message: "bad indentation of a mapping entry",
+				line: 3,
+			}),
+		])
+	})
+
+	it("clears stored skills and diagnostics when later skills messages omit them", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<SkillsTestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		// A message with both skills and a diagnostic populates the state...
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "skills",
+						skills: [
+							{
+								name: "good-skill",
+								description: "A healthy skill",
+								path: "/workspace/.roo/skills/good-skill/SKILL.md",
+								source: "project",
+							},
+						],
+						skillDiagnostics: [
+							{
+								path: "/workspace/.roo/skills/bad-skill/SKILL.md",
+								source: "project",
+								message: "bad indentation of a mapping entry",
+								line: 3,
+							},
+						],
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "good-skill" }),
+		])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([
+			expect.objectContaining({
+				path: "/workspace/.roo/skills/bad-skill/SKILL.md",
+				source: "project",
+				message: "bad indentation of a mapping entry",
+				line: 3,
+			}),
+		])
+
+		// ...and a later message that omits skillDiagnostics must clear the
+		// stored diagnostics instead of leaving them stale.
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "skills", skills: [] } }))
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
+
+		// A message that omits skills entirely defaults the skills state the same way.
+		// Repopulate first, so the omission is the only reason the stored skills change:
+		// a guard that keeps prior state when the field is absent passes on empty state
+		// and fails here (row 4810298583).
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "skills",
+						skills: [
+							{
+								name: "restored-skill",
+								description: "A skill stored before the omission",
+								path: "/workspace/.roo/skills/restored-skill/SKILL.md",
+								source: "project",
+							},
+						],
+						skillDiagnostics: [
+							{
+								path: "/workspace/.roo/skills/restored-skill/SKILL.md",
+								source: "project",
+								message: "still broken",
+								line: 2,
+							},
+						],
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "restored-skill" }),
+		])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([
+			expect.objectContaining({ message: "still broken" }),
+		])
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "skills" } }))
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
+	})
+
 	it("initializes with soundEnabled set to false", () => {
 		render(
 			<ExtensionStateContextProvider>
@@ -787,6 +946,49 @@ describe("ExtensionStateContext", () => {
 			marketplaceItems,
 			marketplaceInstalledMetadata,
 		})
+	})
+
+	it("initializes skills and skillDiagnostics from initialState", () => {
+		const seededSkills: SkillMetadata[] = [
+			{
+				name: "seeded-skill",
+				description: "A seeded skill",
+				path: "/workspace/.roo/skills/seeded-skill/SKILL.md",
+				source: "project",
+			},
+		]
+		const seededDiagnostics: SkillDiagnostic[] = [
+			{
+				path: "/workspace/.roo/skills/seeded-skill/SKILL.md",
+				source: "project",
+				message: "bad indentation of a mapping entry",
+				line: 2,
+			},
+		]
+
+		render(
+			<ExtensionStateContextProvider initialState={{ skills: seededSkills, skillDiagnostics: seededDiagnostics }}>
+				<SkillsTestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "seeded-skill" }),
+		])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([
+			expect.objectContaining({ path: "/workspace/.roo/skills/seeded-skill/SKILL.md" }),
+		])
+	})
+
+	it("defaults skills and skillDiagnostics to empty arrays when initialState omits them", () => {
+		render(
+			<ExtensionStateContextProvider initialState={{}}>
+				<SkillsTestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
 	})
 
 	it("updates showRooIgnoredFiles through setShowRooIgnoredFiles", () => {
