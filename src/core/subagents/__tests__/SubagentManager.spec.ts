@@ -133,6 +133,82 @@ describe("SubagentManager safety, isolation, and parallel runner", () => {
 		).toEqual({ decision: "approve" })
 	})
 
+	it("auto-approves read-only subagents when read-only and command auto-approval are on", async () => {
+		const readOnlyPayload = JSON.stringify({
+			tool: "runSubagents",
+			subagents: [{ id: "1", role: "Researcher", access: "read_only", workspace: "inherit" }],
+		})
+		const writePayload = JSON.stringify({
+			tool: "runSubagents",
+			subagents: [
+				{ id: "1", role: "Researcher", access: "read_only", workspace: "inherit" },
+				{ id: "2", role: "Author", access: "write", workspace: "worktree" },
+			],
+		})
+
+		expect(
+			await checkAutoApproval({
+				state: {
+					autoApprovalEnabled: true,
+					alwaysAllowReadOnly: true,
+					alwaysAllowExecute: true,
+					alwaysAllowSubtasks: false,
+				},
+				cwd: "/repo",
+				ask: "tool",
+				text: readOnlyPayload,
+			}),
+		).toEqual({ decision: "approve" })
+
+		// A mixed batch is only approved when the subtask and write permissions are also on.
+		expect(
+			await checkAutoApproval({
+				state: {
+					autoApprovalEnabled: true,
+					alwaysAllowReadOnly: true,
+					alwaysAllowExecute: true,
+					alwaysAllowSubtasks: false,
+					alwaysAllowWrite: true,
+				},
+				cwd: "/repo",
+				ask: "tool",
+				text: writePayload,
+			}),
+		).toEqual({ decision: "ask" })
+
+		expect(
+			await checkAutoApproval({
+				state: {
+					autoApprovalEnabled: true,
+					alwaysAllowSubtasks: true,
+					alwaysAllowWrite: true,
+					alwaysAllowReadOnly: false,
+					alwaysAllowExecute: false,
+				},
+				cwd: "/repo",
+				ask: "tool",
+				text: writePayload,
+			}),
+		).toEqual({ decision: "approve" })
+
+		expect(
+			await checkAutoApproval({
+				state: {
+					autoApprovalEnabled: true,
+					alwaysAllowReadOnly: true,
+					alwaysAllowExecute: true,
+					alwaysAllowSubtasks: false,
+				},
+				cwd: "/repo",
+				ask: "tool",
+				text: JSON.stringify({
+					tool: "messageSubagent",
+					subagents: [{ id: "1", role: "Researcher", access: "read_only" }],
+				}),
+			}),
+		).toEqual({ decision: "approve" })
+	})
+
 	it("rejects exceeding MAX_PARALLEL_SUBAGENTS cleanly in RunSubagentsTool", async () => {
 		const tool = new RunSubagentsTool()
 		const mockTask = {

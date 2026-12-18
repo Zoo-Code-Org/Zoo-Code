@@ -618,25 +618,35 @@ export async function checkAutoApproval({
 		}
 
 		if (tool?.tool === "runSubagents") {
-			if (state.alwaysAllowSubtasks !== true) {
-				return { decision: "ask" }
+			const subagents = Array.isArray(tool.subagents) ? tool.subagents : []
+			const hasWriteAgent = subagents.some((s) => s.access === "write")
+			// Read-only subagents only read the workspace: they may be auto-approved
+			// when the user already trusts read-only + command access, without
+			// requiring the subtasks toggle. Write agents still need the subtask and
+			// write permissions, matching every other write path.
+			const readOnlyAllowed =
+				state.alwaysAllowSubtasks === true ||
+				(state.alwaysAllowReadOnly === true && state.alwaysAllowExecute === true)
+			if (hasWriteAgent) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+					? { decision: "approve" }
+					: { decision: "ask" }
 			}
-			const hasWriteAgent = Array.isArray(tool.subagents) && tool.subagents.some((s) => s.access === "write")
-			if (hasWriteAgent && state.alwaysAllowWrite !== true) {
-				return { decision: "ask" }
-			}
-			return { decision: "approve" }
+			return readOnlyAllowed ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (tool?.tool === "messageSubagent") {
-			if (state.alwaysAllowSubtasks !== true) {
-				return { decision: "ask" }
+			const subagents = Array.isArray(tool.subagents) ? tool.subagents : []
+			const isWriteSubagent = subagents.some((s) => s.access === "write")
+			const readOnlyAllowed =
+				state.alwaysAllowSubtasks === true ||
+				(state.alwaysAllowReadOnly === true && state.alwaysAllowExecute === true)
+			if (isWriteSubagent) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+					? { decision: "approve" }
+					: { decision: "ask" }
 			}
-			const isWriteSubagent = Array.isArray(tool.subagents) && tool.subagents.some((s) => s.access === "write")
-			if (isWriteSubagent && state.alwaysAllowWrite !== true) {
-				return { decision: "ask" }
-			}
-			return { decision: "approve" }
+			return readOnlyAllowed ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (tool?.tool === "manageSubagentWorktree") {
