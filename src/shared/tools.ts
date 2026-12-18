@@ -265,7 +265,7 @@ export const TOOL_ALIASES: Record<string, ToolName> = {
 } as const
 
 export type DiffResult =
-	| { success: true; content: string; failParts?: DiffResult[]; blockCount?: number }
+	| { success: true; content: string; failParts?: DiffResult[]; blockCount?: number; warnings?: string[] }
 	| ({
 			success: false
 			error?: string
@@ -277,6 +277,7 @@ export type DiffResult =
 				bestMatch?: string
 			}
 			failParts?: DiffResult[]
+			warnings?: string[]
 	  } & ({ error: string } | { failParts: DiffResult[] }))
 
 export interface DiffItem {
