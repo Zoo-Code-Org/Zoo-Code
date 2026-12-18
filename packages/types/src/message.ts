@@ -279,6 +279,12 @@ export const clineMessageSchema = z.object({
 	apiProtocol: z.union([z.literal("openai"), z.literal("anthropic")]).optional(),
 	isAnswered: z.boolean().optional(),
 	autoApprovalDecision: z.union([z.literal("approve"), z.literal("deny")]).optional(),
+	/**
+	 * How a resolved `ask: "tool"` message was resolved (#2504). `isAnswered` only says
+	 * that the ask is closed; the File Changes Panel lists an edit only when this is
+	 * "approved". Absent on records that predate the field and on unresolved asks.
+	 */
+	toolApproval: z.enum(["approved", "rejected", "finalized"]).optional(),
 })
 
 export type ClineMessage = z.infer<typeof clineMessageSchema>

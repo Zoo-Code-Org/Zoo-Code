@@ -4,6 +4,15 @@ import { safeJsonParse } from "@roo/core"
 /** File-edit tool names from ClineSayTool["tool"] (packages/types). */
 const FILE_EDIT_TOOLS = new Set<string>(["editedExistingFile", "appliedDiff", "newFileCreated"])
 
+/**
+ * An answered ask "tool" message is a change only when its edit was approved (#2504).
+ * `isAnswered` alone does not say so: a failed partial ask is also marked answered.
+ * New records carry `toolApproval`; records from before that field keep the old rule.
+ */
+function isApprovedToolAsk(msg: ClineMessage): boolean {
+	return msg.toolApproval === undefined || msg.toolApproval === "approved"
+}
+
 export interface FileChangeEntry {
 	path: string
 	diff: string
@@ -35,6 +44,7 @@ export function fileChangesFromMessages(messages: ClineMessage[] | undefined): F
 		if ((!isSayTool && !isAskTool) || !msg.text || msg.partial) continue
 		// Only include ask "tool" file edits that the user (or auto-approval) has approved
 		if (isAskTool && !msg.isAnswered) continue
+		if (isAskTool && !isApprovedToolAsk(msg)) continue
 
 		const tool = safeJsonParse<ClineSayTool>(msg.text)
 		if (!tool || !FILE_EDIT_TOOLS.has(tool.tool as string)) continue
