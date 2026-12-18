@@ -1659,6 +1659,17 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it("releases queued user feedback when a checklist commit fails", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			task.messageQueueService.addMessage("Keep this instruction")
+			const queued = task.messageQueueService.messages[0]
+			mockSaveTaskMessages.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("unavailable"))
+			const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+			await expect(task.ask("tool", text, false)).rejects.toThrow("Could not save the approved to-do list")
+			expect(task.messageQueueService.claimNextMessage()).toMatchObject({ id: queued.id, text: queued.text })
+			expect(task.clineMessages).toContainEqual(expect.objectContaining({ text, isAnswered: false }))
+		})
+
 		it("keeps an automatically approved checklist pending when its commit fails", async () => {
 			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
 			const state = await mockProvider.getState()

@@ -245,6 +245,9 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 			if (tool.tool === "newTask" || tool.tool === "finishTask") {
 				return { response: "messageResponse", requiresDurableAck: true }
 			}
+			if (tool.tool === "updateTodoList") {
+				return { response: "yesButtonClicked", requiresDurableAck: true }
+			}
 		} catch {
 			// Malformed tool asks retain the existing approve-with-feedback behavior.
 		}
@@ -2545,19 +2548,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.emit(RooCodeEventName.TaskAskResponded)
 			if (todoProposal && result.response === "yesButtonClicked") {
 				timeouts.splice(0).forEach((timeout) => clearTimeout(timeout))
-				const message = this.findMessageByTimestamp(askTs)
-				if (message?.ask !== "tool" || message.text !== text || message.partial === true) {
-					throw new AskIgnoredError("superseded")
+				try {
+					const message = this.findMessageByTimestamp(askTs)
+					if (message?.ask !== "tool" || message.text !== text || message.partial === true) {
+						throw new AskIgnoredError("superseded")
+					}
+					const todos = todoItemSchema.array().parse(todoProposal.todos)
+					if (!(await this.saveClineMessages(true, false, message))) {
+						throw new Error("Could not save the approved to-do list. Retry the update.")
+					}
+					message.isAnswered = true
+					this.todoList = todos
+					void this.updateClineMessage(message).catch((error: unknown) => {
+						console.error("[Task#ask] Could not publish approved to-do list:", error)
+					})
+				} catch (error) {
+					if (queuedMessageId) this.messageQueueService.releaseMessage(queuedMessageId)
+					throw error
 				}
-				const todos = todoItemSchema.array().parse(todoProposal.todos)
-				if (!(await this.saveClineMessages(true, false, message))) {
-					throw new Error("Could not save the approved to-do list. Retry the update.")
-				}
-				message.isAnswered = true
-				this.todoList = todos
-				await this.updateClineMessage(message).catch((error: unknown) => {
-					console.error("[Task#ask] Could not publish approved to-do list:", error)
-				})
 			}
 			return result
 		} finally {
