@@ -238,17 +238,24 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			} else {
 				try {
 					const [files, didHitLimit] = await listFiles(cline.cwd, true, maxFiles)
-					const { showRooIgnoredFiles = false } = state ?? {}
 
-					const result = formatResponse.formatFilesList(
-						cline.cwd,
-						files,
-						didHitLimit,
-						cline.rooIgnoreController,
-						showRooIgnoredFiles,
-					)
+					if (didHitLimit) {
+						// A truncated recursive listing stops inside one subtree and wastes
+						// tokens without showing the layout; let the model call list_files.
+						details += `(Workspace has more than ${maxFiles} files; use list_files on specific subdirectories to explore.)`
+					} else {
+						const { showRooIgnoredFiles = false } = state ?? {}
 
-					details += result
+						const result = formatResponse.formatFilesList(
+							cline.cwd,
+							files,
+							didHitLimit,
+							cline.rooIgnoreController,
+							showRooIgnoredFiles,
+						)
+
+						details += result
+					}
 				} catch (error) {
 					details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
 				}
