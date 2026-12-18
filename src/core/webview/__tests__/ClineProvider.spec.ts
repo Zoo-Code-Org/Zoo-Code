@@ -5801,6 +5801,7 @@ describe("ClineProvider", () => {
 			expect.objectContaining({
 				type: "state",
 				state: expect.objectContaining({
+					clineMessagesSeq: expect.any(Number),
 					customModePrompts: {
 						...existingPrompts,
 						code: "new code prompt",

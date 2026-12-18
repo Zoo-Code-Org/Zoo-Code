@@ -2,7 +2,7 @@ import React from "react"
 import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 import { COMMAND_OUTPUT_STRING } from "@roo/combineCommandSequences"
-import { ChatRowContent } from "../ChatRow"
+import ChatRow from "../ChatRow"
 
 const mockPostMessage = vi.fn()
 
@@ -46,19 +46,22 @@ function createToolAskMessage(toolPayload: Record<string, unknown>): ClineMessag
 	}
 }
 
+const noop = () => {}
+
 function chatRow(message: ClineMessage, isToolActive?: boolean, lastModifiedMessage?: ClineMessage) {
 	return (
-		<ChatRowContent
+		<ChatRow
+			onHeightChange={noop}
 			message={message}
 			isExpanded={false}
 			isLast={!!lastModifiedMessage}
 			lastModifiedMessage={lastModifiedMessage}
 			isStreaming={false}
 			isToolActive={isToolActive}
-			onToggleExpand={() => {}}
-			onSuggestionClick={() => {}}
-			onBatchFileResponse={() => {}}
-			onFollowUpUnmount={() => {}}
+			onToggleExpand={noop}
+			onSuggestionClick={noop}
+			onBatchFileResponse={noop}
+			onFollowUpUnmount={noop}
 			isFollowUpAnswered={false}
 		/>
 	)
