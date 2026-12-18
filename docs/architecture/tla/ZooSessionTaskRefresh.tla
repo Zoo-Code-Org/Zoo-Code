@@ -40,8 +40,8 @@ StartEvent ==
     /\ ioPhase = "idle"
     /\ ioPhase' = "profiles"
     /\ taskCred' = IF PatchAtStart /\ PatchAllowed THEN TargetCred ELSE taskCred
-    /\ taskModel' = IF PatchAtStart /\ FullReplay THEN "M1" ELSE taskModel
-    /\ taskProfile' = IF PatchAtStart /\ FullReplay THEN "P1" ELSE taskProfile
+    /\ taskModel' = IF PatchAtStart /\ PatchAllowed /\ FullReplay THEN "M1" ELSE taskModel
+    /\ taskProfile' = IF PatchAtStart /\ PatchAllowed /\ FullReplay THEN "P1" ELSE taskProfile
     /\ UNCHANGED <<provider, signingOut, hasProfile>>
 
 \* Saved-profile I/O completes after the event starts.
@@ -49,8 +49,8 @@ ProfileIO ==
     /\ ioPhase = "profiles"
     /\ ioPhase' = "done"
     /\ taskCred' = IF ~PatchAtStart /\ PatchAllowed THEN TargetCred ELSE taskCred
-    /\ taskModel' = IF ~PatchAtStart /\ FullReplay THEN "M1" ELSE taskModel
-    /\ taskProfile' = IF ~PatchAtStart /\ FullReplay THEN "P1" ELSE taskProfile
+    /\ taskModel' = IF ~PatchAtStart /\ PatchAllowed /\ FullReplay THEN "M1" ELSE taskModel
+    /\ taskProfile' = IF ~PatchAtStart /\ PatchAllowed /\ FullReplay THEN "P1" ELSE taskProfile
     /\ UNCHANGED <<provider, signingOut, hasProfile>>
 
 \* Saved-profile I/O fails. The start-of-event patch is already done.
@@ -74,7 +74,11 @@ TypeOK ==
 ZooTaskCurrent == (ioPhase /= "idle" /\ provider = "zoo") => taskCred = TargetCred
 
 \* A task on another provider keeps its settings and credential.
-OtherProviderUntouched == (ioPhase /= "idle" /\ provider /= "zoo") => taskCred = "prior"
+OtherProviderUntouched ==
+    (ioPhase /= "idle" /\ provider /= "zoo")
+        => /\ taskCred = "prior"
+           /\ taskModel = "M0"
+           /\ taskProfile = "P0"
 
 \* The patch keeps the task model and the profile identity.
 TaskIdentityKept == taskModel = "M0" /\ taskProfile = "P0"
