@@ -167,7 +167,8 @@ const MAX_EXPONENTIAL_BACKOFF_SECONDS = 600 // 10 minutes
 const DEFAULT_USAGE_COLLECTION_TIMEOUT_MS = 5000 // 5 seconds
 // Streamed deltas arrive far faster than the webview can usefully re-render a growing message
 // (tables and code fences reflow on nearly every update), so partial updates post at most this often.
-const PARTIAL_MESSAGE_UPDATE_INTERVAL_MS = 120
+// The webview reasoning throttle (ReasoningBlock) uses the same interval. Keep the values equal.
+export const PARTIAL_MESSAGE_UPDATE_INTERVAL_MS = 120
 // Upper bound on awaiting lazily loaded model metadata. Some model-catalog
 // fetchers (e.g. OpenRouter's bare axios GET) have no request timeout, so a
 // hung endpoint must not stall streaming, condense, or context-window
