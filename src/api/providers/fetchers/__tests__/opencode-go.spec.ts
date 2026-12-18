@@ -257,14 +257,18 @@ describe("Opencode Go Fetchers", () => {
 	describe("parseOpencodeGoModel", () => {
 		it("has complete model info for every model returned by OpenCode Go", () => {
 			const modelIds = [
+				"minimax-m4",
+				"minimax-m3.1-flash",
 				"minimax-m3",
 				"minimax-m2.7",
 				"minimax-m2.5",
+				"kimi-k3.1-pro",
 				"kimi-k3",
 				"kimi-k2.7-code",
 				"kimi-k2.6",
 				"longcat-2.0",
 				"kimi-k2.5",
+				"glm-5.4",
 				"glm-5.2",
 				"glm-5.3-flash",
 				"glm-5.3",
@@ -276,6 +280,7 @@ describe("Opencode Go Fetchers", () => {
 				"deepseek-v4.1-flash-fast",
 				"deepseek-v4-flash-vision-exp",
 				"qwen3.7-max",
+				"qwen4-max",
 				"qwen3.8-max",
 				"qwen3.8-flash",
 				"qwen3.7-plus",

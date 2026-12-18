@@ -137,6 +137,22 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.2 is Zhipu's flagship model with a 1M context window, 128k max output, and dual thinking-effort modes (High/Max). It delivers top-tier long-context reasoning, coding, and agentic performance. Available via the Opencode Go plan.",
 	},
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		// Go pricing matches GLM-5.3 ($1.4 / $0.26 cache / $4.4 out per 1M tokens).
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input, and always-on reasoning with configurable effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
 
 	// --- Moonshot Kimi ---
 	"kimi-k3": {
@@ -155,6 +171,23 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct ($2 in / $0.20 cache / $10 out per 1M tokens).
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is Moonshot AI's most capable flagship: a 3T-class model with native visual understanding, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -356,6 +389,37 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
 	},
+	// M4 and M3.1 Flash use the gateway's OpenAI-compatible chat completions
+	// route, so the gateway performs server-side caching and only cache reads
+	// are reported and priced.
+	"minimax-m4": {
+		maxTokens: 262_144,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal input, a 1M context window, and always-on interleaved thinking, built for long-horizon agent and coding tasks. Available via the Opencode Go plan.",
+	},
+	"minimax-m3.1-flash": {
+		maxTokens: 524_288,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window and always-on thinking. Available via the Opencode Go plan.",
+	},
 
 	// --- Alibaba Qwen ---
 	"qwen3.5-plus": {
@@ -454,6 +518,24 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheWritesPrice: 0.2,
 		description:
 			"Qwen3.8 Flash is Alibaba's fast multimodal reasoning model with a 1M context window. Available via the Opencode Go plan.",
+	},
+	"qwen4-max": {
+		maxTokens: 262_144,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		preserveReasoning: true,
+		inputPrice: 1.5,
+		outputPrice: 4.5,
+		// The gateway reports separate 5m and 1h cache-write rates.
+		cacheWritesPrice: 1.875, // 5m cache writes
+		cacheWritesPrice1h: 3, // 1h cache writes
+		cacheReadsPrice: 0.075,
+		description:
+			"Qwen4 Max is Alibaba's flagship multimodal reasoning model with a 1M context window and 256k max output, built for coding, complex agentic tasks, and visual understanding. Available via the Opencode Go plan.",
 	},
 
 	// --- DeepSeek ---
@@ -754,6 +836,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
  */
 export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
 	// --- Alibaba Qwen ---
+	"qwen4-max",
 	"qwen3.8-max",
 	"qwen3.8-flash",
 	"qwen3.7-max",

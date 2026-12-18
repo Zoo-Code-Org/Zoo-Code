@@ -332,6 +332,36 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-6 Luna: The fastest, most affordable member of the GPT-6 family",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-6-cyber
+	"gpt-6-cyber": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000, // 1.05M context window; maximum input is 922,000 tokens
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		// GPT-6 Cyber is purpose-trained for authorized security work and
+		// requires Daybreak Red access and approval. It supports reasoning
+		// tokens, but OpenAI does not document a configurable reasoning-effort
+		// control or verbosity/temperature parameters for it, so none are
+		// declared here.
+		inputPrice: 20.0,
+		outputPrice: 100.0,
+		cacheWritesPrice: 25, // $25 per million tokens (30-minute cache writes)
+		cacheWritesPrice12h: 50, // $50 per million tokens (2.5x input price, 12h cache writes)
+		cacheReadsPrice: 2.0,
+		// Long-context pricing for requests above 272K input tokens.
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			appliesToServiceTiers: ["default"],
+		},
+		description:
+			"GPT-6 Cyber: OpenAI's cybersecurity model for authorized vulnerability investigation, reproduction, and fix verification. Requires Daybreak Red access.",
+	},
 	"gpt-5.6-sol": {
 		maxTokens: 128000,
 		contextWindow: 1_050_000,

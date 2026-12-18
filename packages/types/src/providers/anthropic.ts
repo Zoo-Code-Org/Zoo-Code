@@ -45,16 +45,20 @@ export const anthropicModels = {
 		],
 	},
 	"claude-sonnet-5": {
-		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.
+		maxTokens: 128_000,
 		contextWindow: 1_000_000, // 1M context window native (no beta header required)
 		supportsImages: true,
 		supportsPromptCache: true,
 		promptCacheTtlSupport: ["5m", "1h"],
-		inputPrice: 2.0, // $2 per million input tokens (introductory pricing through Aug 31, 2026)
-		outputPrice: 10.0, // $10 per million output tokens (introductory pricing through Aug 31, 2026)
-		cacheWritesPrice: 2.5, // $2.50 per million tokens (introductory pricing through Aug 31, 2026)
+		// Sonnet 5 launch pricing was announced as introductory through
+		// August 31, 2026, but Anthropic kept $2/$10 as the standard price and
+		// the scheduled September 1, 2026 increase did not take effect.
+		// https://platform.claude.com/docs/en/about-claude/pricing
+		inputPrice: 2.0, // $2 per million input tokens
+		outputPrice: 10.0, // $10 per million output tokens
+		cacheWritesPrice: 2.5, // $2.50 per million tokens
 		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
-		cacheReadsPrice: 0.2, // $0.20 per million tokens (introductory pricing through Aug 31, 2026)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens
 		// Sonnet 5 uses the same adaptive-thinking / binary-toggle convention as
 		// Opus 4.7+ and Fable 5 on the direct Anthropic provider path. Manual
 		// extended thinking (budget_tokens) is removed and returns a 400, and
@@ -279,6 +283,29 @@ export const anthropicModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 8.0, // $8 per million input tokens
+		outputPrice: 40.0, // $40 per million output tokens
+		cacheWritesPrice: 10, // $10.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (2.5% of base input price)
+		// Mythos 5.2 is the same model as Fable 5.2, served only to organizations
+		// verified through Anthropic's verification programs (for example the
+		// Cyber Verification Program). It shares Fable 5.2's specifications,
+		// pricing, and adaptive-thinking behavior, including the thinking-prefix
+		// check that returns a 400 and the documented drop_block stopgap.
+		// https://platform.claude.com/docs/en/models/mythos-5-2/overview
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Mythos 5.2 is Claude Fable 5.2 for organizations verified through Anthropic's verification programs. Access requires approval.",
 	},
 	"claude-fable-5-1": {
 		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.
