@@ -1,10 +1,7 @@
-import type { MentionSegment } from "@roo-code/types"
-
 export interface PendingEditOperation {
 	messageTs: number
 	editedContent: string
 	images?: string[]
-	segments?: MentionSegment[]
 	messageIndex: number
 	apiConversationHistoryIndex: number
 	timeoutId: NodeJS.Timeout
@@ -34,7 +31,6 @@ export class PendingEditOperationStore {
 		const operation: PendingEditOperation = {
 			...editData,
 			images: editData.images ? [...editData.images] : undefined,
-			...(editData.segments ? { segments: editData.segments.map((segment) => ({ ...segment })) } : {}),
 			timeoutId,
 			createdAt: Date.now(),
 		}
@@ -54,7 +50,6 @@ export class PendingEditOperationStore {
 			messageTs: operation.messageTs,
 			editedContent: operation.editedContent,
 			images: operation.images ? [...operation.images] : undefined,
-			...(operation.segments ? { segments: operation.segments.map((segment) => ({ ...segment })) } : {}),
 			messageIndex: operation.messageIndex,
 			apiConversationHistoryIndex: operation.apiConversationHistoryIndex,
 		}

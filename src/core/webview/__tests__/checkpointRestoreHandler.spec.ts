@@ -5,7 +5,7 @@ import { Task } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
 import { handleCheckpointRestoreOperation, type CheckpointRestoreConfig } from "../checkpointRestoreHandler"
 import { PendingEditOperationStore } from "../PendingEditOperationStore"
-import { PartialCheckpointRestoreError } from "../../checkpoints/PartialCheckpointRestoreError"
+import { saveTaskMessages } from "../../task-persistence"
 import { t } from "../../../i18n"
 
 const { constructTask, showWarningMessage } = vi.hoisted(() => ({
@@ -16,6 +16,15 @@ vi.mock("../../task/Task", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../task/Task")>()),
 	Task: vi.fn(function (...arguments_: unknown[]) {
 		return constructTask(...arguments_)
+	}),
+}))
+vi.mock("../../task-persistence", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../task-persistence")>()),
+	saveTaskMessages: vi.fn(),
+}))
+vi.mock("p-wait-for", () => ({
+	default: vi.fn(async (condition: () => boolean | PromiseLike<boolean>) => {
+		if (!(await condition())) throw new Error("condition not met")
 	}),
 }))
 vi.mock("vscode", async (importOriginal) => {
@@ -46,7 +55,7 @@ function createFixture() {
 		abortTask: vi.fn<Task["abortTask"]>(async () => {
 			taskDouble.abort = true
 		}),
-		checkpointRestore: vi.fn<Task["checkpointRestore"]>().mockResolvedValue(true),
+		checkpointRestore: vi.fn<Task["checkpointRestore"]>(),
 		overwriteClineMessages: vi.fn<Task["overwriteClineMessages"]>(),
 		overwriteApiConversationHistory: vi.fn<Task["overwriteApiConversationHistory"]>(),
 		handleWebviewAskResponse: vi.fn<Task["handleWebviewAskResponse"]>(),
@@ -72,7 +81,6 @@ function createFixture() {
 		performPreparationTasks: vi.fn<(task: Task) => Promise<void>>(),
 		log: vi.fn<(message: string) => void>(),
 		getCurrentTask: vi.fn<ClineProvider["getCurrentTask"]>(() => task),
-		getTaskHistoryItem: vi.fn().mockReturnValue(historyItem),
 		getTaskWithId: vi.fn<ClineProvider["getTaskWithId"]>().mockResolvedValue({
 			historyItem,
 			taskDirPath: "/test/task",
@@ -97,8 +105,8 @@ function createFixture() {
 	providerDouble.clearPendingEditOperation.mockImplementation((operationId, owner) =>
 		ClineProvider.prototype.clearPendingEditOperation.call(provider, operationId, owner),
 	)
-	providerDouble.restartTaskIfCurrent.mockImplementation((...args) =>
-		ClineProvider.prototype.restartTaskIfCurrent.call(provider, ...args),
+	providerDouble.restartTaskIfCurrent.mockImplementation((restartTask) =>
+		ClineProvider.prototype.restartTaskIfCurrent.call(provider, restartTask),
 	)
 	const config: CheckpointRestoreConfig = {
 		provider,
@@ -126,81 +134,52 @@ describe("checkpointRestoreHandler", () => {
 		vi.restoreAllMocks()
 	})
 
-	it("restarts a successful delete exactly once through the owner-scoped restart", async () => {
+	it.each([false, true])("successful delete saves and rehydrates, already aborted: %s", async (aborted) => {
+		fixture.taskDouble.abort = aborted
+		fixture.taskDouble.checkpointRestore.mockImplementationOnce(async () => {
+			fixture.task.clineMessages = fixture.task.clineMessages.slice(0, 1)
+		})
 		await handleCheckpointRestoreOperation(fixture.config)
+		expect(fixture.taskDouble.abortTask).toHaveBeenCalledTimes(aborted ? 0 : 1)
 		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledExactlyOnceWith({
 			ts: 3,
 			commitHash: "abc123",
 			mode: "restore",
 			operation: "delete",
-			restart: false,
+		})
+		expect(saveTaskMessages).toHaveBeenCalledExactlyOnceWith({
+			messages: fixture.task.clineMessages,
+			taskId: fixture.task.taskId,
+			globalStoragePath: "/test/storage",
 		})
 		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledExactlyOnceWith(fixture.task.taskId)
-		expect(fixture.providerDouble.taskScheduler.schedule).toHaveBeenCalledOnce()
-		expect(fixture.providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.createTaskWithHistoryItem).toHaveBeenCalledExactlyOnceWith(fixture.historyItem)
+		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 	})
 
-	it("rejects an overlapping checkpoint operation and releases the owner when the first fails", async () => {
-		let failRestore!: (error: Error) => void
-		const pending = new Promise<boolean>((_, reject) => {
-			failRestore = reject
-		})
-		fixture.taskDouble.checkpointRestore.mockReturnValueOnce(pending)
-		const first = handleCheckpointRestoreOperation(fixture.config)
-		const firstResult = expect(first).rejects.toThrow("checkpoint inaccessible")
-		try {
-			await expect(handleCheckpointRestoreOperation({ ...fixture.config, operation: "edit" })).rejects.toThrow(
-				"A checkpoint restore is already in progress for this task.",
-			)
-			expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
-			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
-		} finally {
-			failRestore(new Error("checkpoint inaccessible"))
-			await firstResult
-		}
-
-		await handleCheckpointRestoreOperation(fixture.config)
-		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledTimes(2)
-		expect(fixture.providerDouble.taskScheduler.schedule).toHaveBeenCalledOnce()
-	})
-
-	it("binds an edit to the restarted task only after the restore succeeds", async () => {
-		const segments = [{ source: "user" as const, text: "Edited prompt" }]
-		const operationId = `task-${fixture.task.taskId}`
-		fixture.taskDouble.checkpointRestore.mockImplementationOnce(async () => {
-			expect(fixture.store.get(operationId)).toBeUndefined()
-			return true
-		})
+	it("successful edit retains pending data for automatic rehydration, without saving or aborting", async () => {
 		await handleCheckpointRestoreOperation({
 			...fixture.config,
 			operation: "edit",
-			editData: {
-				editedContent: "Edited prompt",
-				images: ["image.png"],
-				apiConversationHistoryIndex: 0,
-				segments,
-			},
+			editData: { editedContent: "Edited prompt", images: ["image.png"], apiConversationHistoryIndex: 0 },
 		})
-		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledExactlyOnceWith({
+		expect(fixture.store.get(`task-${fixture.task.taskId}`)).toEqual({
+			messageTs: 3,
+			editedContent: "Edited prompt",
+			images: ["image.png"],
+			messageIndex: 1,
+			apiConversationHistoryIndex: 0,
+		})
+		expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledWith({
 			ts: 3,
 			commitHash: "abc123",
 			mode: "restore",
 			operation: "edit",
-			restart: false,
 		})
-		expect(constructTask).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				resumeEdit: {
-					messageTs: 3,
-					messageIndex: 1,
-					editedContent: "Edited prompt",
-					apiConversationHistoryIndex: 0,
-					images: ["image.png"],
-					segments,
-				},
-			}),
-		)
-		expect(fixture.store.get(operationId)).toBeUndefined()
+		expect(fixture.taskDouble.abortTask).not.toHaveBeenCalled()
+		expect(saveTaskMessages).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
+		expect(fixture.providerDouble.clearPendingEditOperation).not.toHaveBeenCalled()
 	})
 
 	it.each([
@@ -213,10 +192,7 @@ describe("checkpointRestoreHandler", () => {
 		async ({ operation, failure, reason }) => {
 			const messages = structuredClone(fixture.task.clineMessages)
 			const history = structuredClone(fixture.task.apiConversationHistory)
-			fixture.taskDouble.checkpointRestore.mockImplementationOnce(async () => {
-				fixture.taskDouble.abort = true
-				throw failure
-			})
+			fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(failure)
 			await expect(
 				handleCheckpointRestoreOperation({
 					...fixture.config,
@@ -232,39 +208,54 @@ describe("checkpointRestoreHandler", () => {
 			expect(console.error).toHaveBeenCalledWith(`Error in checkpoint restore (${operation}):`, failure)
 			expect(fixture.task.clineMessages).toEqual(messages)
 			expect(fixture.task.apiConversationHistory).toEqual(history)
+			expect(saveTaskMessages).not.toHaveBeenCalled()
 			expect(fixture.providerDouble.getTaskWithId).not.toHaveBeenCalled()
 			expect(fixture.providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
 			expect(fixture.store.get(`task-${fixture.task.taskId}`)).toBeUndefined()
-			expect(showWarningMessage).toHaveBeenCalledExactlyOnceWith(
-				"common:checkpoints.restart_after_restore_failure",
-				"common:checkpoints.restart",
-			)
+			if (operation === "delete") {
+				expect(showWarningMessage).toHaveBeenCalledWith(
+					"common:checkpoints.restart_after_restore_failure",
+					"common:checkpoints.restart",
+				)
+			} else {
+				expect(showWarningMessage).not.toHaveBeenCalled()
+				expect(fixture.providerDouble.clearPendingEditOperation).toHaveBeenCalledWith(
+					`task-${fixture.task.taskId}`,
+					expect.any(Object),
+				)
+			}
 		},
 	)
 
-	it("does not offer replay of the old history when rehydration fails after a successful restore", async () => {
-		fixture.providerDouble.getTaskWithId.mockRejectedValueOnce(fixture.failure)
-		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(fixture.failure)
-		expect(fixture.providerDouble.taskScheduler.schedule).not.toHaveBeenCalled()
-		expect(showWarningMessage).not.toHaveBeenCalled()
-	})
-
-	it("does not offer restart after the workspace was restored and history saving failed", async () => {
-		const failure = new PartialCheckpointRestoreError(new Error("Could not save rewound API history"))
-		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(failure)
-
-		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(failure)
-
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
-			"common:errors.checkpoint_restore_failed: The workspace was restored, but the task history could not be saved.",
-		)
-		expect(showWarningMessage).not.toHaveBeenCalled()
-		expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
-		expect(fixture.providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
-	})
+	it.each([
+		{
+			step: "saving messages",
+			fail: (f: typeof fixture) => vi.mocked(saveTaskMessages).mockRejectedValueOnce(f.failure),
+		},
+		{
+			step: "loading history",
+			fail: (f: typeof fixture) => f.providerDouble.getTaskWithId.mockRejectedValueOnce(f.failure),
+		},
+		{
+			step: "rehydrating the task",
+			fail: (f: typeof fixture) => f.providerDouble.createTaskWithHistoryItem.mockRejectedValueOnce(f.failure),
+		},
+	])(
+		"delete restore that succeeds then fails while $step surfaces the error without a restart prompt",
+		async ({ fail }) => {
+			fail(fixture)
+			await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toBe(fixture.failure)
+			expect(fixture.taskDouble.checkpointRestore).toHaveBeenCalledOnce()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+				"common:errors.checkpoint_restore_failed: Disk full",
+			)
+			expect(console.error).toHaveBeenCalledWith("Error in checkpoint restore (delete):", fixture.failure)
+			expect(showWarningMessage).not.toHaveBeenCalled()
+			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+		},
+	)
 
 	it("restarts the failed task when it is still current and the user accepts", async () => {
-		fixture.taskDouble.abort = true
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
 		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
@@ -295,7 +286,6 @@ describe("checkpointRestoreHandler", () => {
 		const orphanTask = constructedTask as unknown as Task // Map key only; identity is what matters.
 		fixture.providerDouble.taskEventListeners.set(orphanTask, [listenerCleanup])
 		const registry = fixture.providerDouble.taskRegistry
-		fixture.taskDouble.abort = true
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
 		fixture.providerDouble.getState.mockImplementationOnce(async () => {
@@ -346,12 +336,12 @@ describe("checkpointRestoreHandler", () => {
 			loadsHistory: false,
 		},
 	])("does not restart when another task becomes current $name", async ({ setup, loadsHistory }) => {
-		fixture.taskDouble.abort = true
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		setup(fixture)
 		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
 		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledTimes(loadsHistory ? 1 : 0)
 		expect(Task).not.toHaveBeenCalled()
+		expect(saveTaskMessages).not.toHaveBeenCalled()
 	})
 
 	it("a failed older edit keeps a newer edit staged during its restore", async () => {
@@ -400,5 +390,23 @@ describe("checkpointRestoreHandler", () => {
 		expect(fixture.taskDouble.handleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(fixture.task.clineMessages).toEqual(messages)
 		expect(fixture.task.apiConversationHistory).toEqual(history)
+		expect(saveTaskMessages).not.toHaveBeenCalled()
+	})
+
+	it("applies a successful pending edit through the same real provider rehydration path", async () => {
+		vi.useFakeTimers()
+		await handleCheckpointRestoreOperation({
+			...fixture.config,
+			operation: "edit",
+			editData: { editedContent: "Accepted edit", images: [], apiConversationHistoryIndex: 0 },
+		})
+		await ClineProvider.prototype.createTaskWithHistoryItem.call(fixture.provider, fixture.historyItem, {
+			startTask: false,
+		})
+		await vi.advanceTimersByTimeAsync(100)
+		expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledWith(fixture.task.clineMessages.slice(0, 1))
+		expect(fixture.taskDouble.overwriteApiConversationHistory).toHaveBeenCalledWith([])
+		expect(fixture.taskDouble.handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "Accepted edit", [])
+		expect(fixture.store.get(`task-${fixture.task.taskId}`)).toBeUndefined()
 	})
 })

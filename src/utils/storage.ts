@@ -57,15 +57,10 @@ export async function getStorageBasePath(defaultPath: string, requireConfiguredP
 /**
  * Gets the storage directory path for a task
  */
-export async function getTaskDirectoryPath(
-	globalStoragePath: string,
-	taskId: string,
-	{ requireWritable = false }: { requireWritable?: boolean } = {},
-): Promise<string> {
+export async function getTaskDirectoryPath(globalStoragePath: string, taskId: string): Promise<string> {
 	const basePath = await getStorageBasePath(globalStoragePath, true)
 	const taskDir = path.join(basePath, "tasks", taskId)
 	await fs.mkdir(taskDir, { recursive: true })
-	if (requireWritable) await fs.access(taskDir, fsConstants.R_OK | fsConstants.W_OK | fsConstants.X_OK)
 	return taskDir
 }
 

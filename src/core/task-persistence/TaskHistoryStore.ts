@@ -139,10 +139,9 @@ export class TaskHistoryStore {
 
 			// 4. Start fs.watch for cross-instance reactivity
 			this.startWatcher()
-
-			// 5. Start periodic reconciliation as a defensive fallback
-			this.startPeriodicReconciliation()
 		} finally {
+			// Reconciliation can repopulate the cache when an unavailable startup root returns.
+			this.startPeriodicReconciliation()
 			// Mark initialization as complete so callers awaiting `initialized` can proceed
 			this.resolveInitialized()
 		}
@@ -346,7 +345,7 @@ export class TaskHistoryStore {
 			try {
 				dirEntries = await fs.readdir(tasksDir)
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+				if (getErrorCode(error) === "ENOENT") return
 				throw error
 			}
 
@@ -398,8 +397,12 @@ export class TaskHistoryStore {
 						if (Date.now() - lockStat.mtimeMs < LOCK_STALE_MS) {
 							liveIds.add(taskId)
 						}
-					} catch {
-						// No lock file — file is genuinely absent
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") {
+							liveIds.add(taskId)
+							console.warn("[TaskHistoryStore] Failed to read task history lock:", error)
+						}
+
 					}
 				}
 			}
@@ -1024,33 +1027,6 @@ export class TaskHistoryStore {
 				)
 			}
 			return this.upsertCore(updated)
-		})
-	}
-
-	/** Update the authoritative record under its file lock without inserting a missing task. */
-	public atomicUpdateExisting(taskId: string, update: (current: HistoryItem) => HistoryItem): Promise<HistoryItem> {
-		return this.withLock(async () => {
-			let persisted: HistoryItem | undefined
-			await safeWriteJson(await this.getTaskFilePath(taskId), null, {
-				merge: (existing) => {
-					const parsed = historyItemSchema.safeParse(existing)
-					if (!parsed.success || parsed.data.id !== taskId) {
-						throw new Error("Missing, unreadable, or mismatched task history for " + taskId)
-					}
-					const current = existing as HistoryItem
-					const next = update(current)
-					if (next.id !== taskId) throw new Error("History update changed task ID " + taskId)
-					if (next.status && next.status !== (current.status ?? "active")) {
-						assertValidTransition(current.status, next.status)
-					}
-					persisted = next
-					return next
-				},
-			})
-			if (!persisted) throw new Error("History update did not commit for " + taskId)
-			this.cache.set(taskId, persisted)
-			await this.onWrite?.(this.getAll())
-			return persisted
 		})
 	}
 

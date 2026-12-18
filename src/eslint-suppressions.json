@@ -891,7 +891,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 195
+			"count": 194
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {
@@ -976,7 +976,7 @@
 	},
 	"core/webview/webviewMessageHandler.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 5
 		}
 	},
 	"services/__tests__/zoo-code-auth.test.ts": {

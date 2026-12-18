@@ -55,31 +55,6 @@ describe("clineMessageSchema instruction refresh warning", () => {
 	})
 })
 
-describe("clineMessageSchema initialPromptSegments", () => {
-	const message = { ts: 1, type: "say", say: "text", text: "User text with generated context" }
-
-	it("preserves both sources and accepts legacy rows without segments", () => {
-		const input = {
-			...message,
-			initialPromptSegments: [
-				{ source: "user", text: "User text" },
-				{ source: "generated", text: " with generated context" },
-			],
-		}
-		expect(clineMessageSchema.parse(input)).toEqual(input)
-		expect(clineMessageSchema.parse(message)).toEqual(message)
-	})
-
-	it.each([
-		{ source: "unknown", text: "user text" },
-		{ source: "user", text: 42 },
-	])("rejects invalid segment %#", (segment) => {
-		const parsed = clineMessageSchema.safeParse({ ...message, initialPromptSegments: [segment] })
-		expect(parsed.success).toBe(false)
-		if (!parsed.success) expect(parsed.error.issues[0]?.path.slice(0, 2)).toEqual(["initialPromptSegments", 0])
-	})
-})
-
 describe("getCompletionCheckpoint", () => {
 	it("returns the first checkpoint after the latest user prompt before completion", () => {
 		const messages: ClineMessage[] = [

@@ -109,7 +109,7 @@ Pour un développement actif, utilisez le débogage intégré de VSCode :
 
 Appuyez sur `F5` (ou allez dans **Exécuter** → **Démarrer le débogage**) dans VSCode. Cela ouvrira une nouvelle fenêtre VSCode avec l'extension Zoo Code en cours d'exécution.
 
-- Les modifications apportées à la vue Web apparaîtront immédiatement.
+- Après la compilation de la vue Web, exécutez **Developer: Reload Webviews** pour voir les modifications.
 - Les modifications apportées à l'extension principale se rechargeront également à chaud automatiquement.
 
 ### Installation automatisée de VSIX

@@ -146,10 +146,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		const messages = structuredClone(task.clineMessages)
 		const history = structuredClone(task.apiConversationHistory)
 		const restoreError = new Error("Checkpoint commit is missing")
-		taskDouble.checkpointRestore.mockImplementationOnce(async () => {
-			taskDouble.abort = true
-			throw restoreError
-		})
+		taskDouble.checkpointRestore.mockRejectedValueOnce(restoreError)
 		let answerPrompt: (answer: string | undefined) => void = () => {
 			throw new Error("Prompt not shown")
 		}
@@ -169,13 +166,16 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		})
 		await promptShown
 
+		expect(taskDouble.abortTask).toHaveBeenCalledOnce()
 		expect(taskDouble.checkpointRestore).toHaveBeenCalledWith({
 			ts: 3,
 			commitHash: LATEST_CHECKPOINT,
 			mode: "restore",
 			operation: "delete",
-			restart: false,
 		})
+		expect(taskDouble.abortTask.mock.invocationCallOrder[0]).toBeLessThan(
+			taskDouble.checkpointRestore.mock.invocationCallOrder[0],
+		)
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
 			"common:errors.checkpoint_restore_failed: Checkpoint commit is missing",
 		)
@@ -205,13 +205,19 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		)
 	})
 
-	it("failed edit never publishes a pending operation", async () => {
+	it("failed edit clears the real pending operation without applying or saving the edit", async () => {
 		const { task, taskDouble, provider, providerDouble, store } = fixture
 		const messages = structuredClone(task.clineMessages)
 		const history = structuredClone(task.apiConversationHistory)
 		const operationId = `task-${task.taskId}`
 		taskDouble.checkpointRestore.mockImplementationOnce(async () => {
-			expect(store.get(operationId)).toBeUndefined()
+			expect(store.get(operationId)).toEqual({
+				messageTs: 3,
+				editedContent: "Edited prompt",
+				images: [],
+				messageIndex: 2,
+				apiConversationHistoryIndex: 1,
+			})
 			throw new Error("Checkpoint belongs to another task")
 		})
 		await webviewMessageHandler(provider, {
@@ -226,13 +232,15 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			commitHash: LATEST_CHECKPOINT,
 			mode: "restore",
 			operation: "edit",
-			restart: false,
 		})
 		expect(t).toHaveBeenCalledWith("common:errors.checkpoint_restore_failed", {
 			error: "Checkpoint belongs to another task",
 		})
 		expect(providerDouble.getTaskWithId).not.toHaveBeenCalled()
-		expect(providerDouble.setPendingEditOperation).not.toHaveBeenCalled()
+		expect(providerDouble.clearPendingEditOperation).toHaveBeenCalledExactlyOnceWith(
+			operationId,
+			expect.any(Object),
+		)
 		expect(store.get(operationId)).toBeUndefined()
 		expect(taskDouble.abortTask).not.toHaveBeenCalled()
 		expect(providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
@@ -247,16 +255,17 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		expectUnchanged(messages, history)
 	})
 
-	it("leaves non-checkpoint history persistence to the rewind", async () => {
+	it("saves non-checkpoint deletes without restoring", async () => {
 		await webviewMessageHandler(fixture.provider, {
 			type: "deleteMessageConfirm",
 			messageTs: 3,
 			restoreCheckpoint: false,
 		})
-		expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith(
-			fixture.task.clineMessages.slice(0, 2),
-		)
-		expect(saveTaskMessages).not.toHaveBeenCalled()
+		expect(saveTaskMessages).toHaveBeenCalledWith({
+			messages: expect.any(Array),
+			taskId: fixture.task.taskId,
+			globalStoragePath: "/test/storage",
+		})
 		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
 	})
 
@@ -329,23 +338,6 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		expect(fixture.providerDouble.cancelTask.mock.invocationCallOrder[0]).toBeLessThan(
 			fixture.taskDouble.checkpointRestore.mock.invocationCallOrder[0],
 		)
-	})
-
-	it("does not restore a checkpoint onto another task selected during cancellation", async () => {
-		const replacement = createFixture()
-		replacement.taskDouble.taskId = "another-task"
-		fixture.providerDouble.cancelTask.mockImplementationOnce(async () => {
-			fixture.providerDouble.getCurrentTask.mockReturnValue(replacement.task)
-		})
-
-		await webviewMessageHandler(fixture.provider, {
-			type: "checkpointRestore",
-			payload: { ts: 4, commitHash: LATEST_CHECKPOINT, mode: "restore" },
-		})
-
-		expect(replacement.taskDouble.checkpointRestore).not.toHaveBeenCalled()
-		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("common:errors.checkpoint_failed")
 	})
 
 	describe("completion checkpoint actions", () => {

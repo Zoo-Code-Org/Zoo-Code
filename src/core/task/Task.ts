@@ -256,13 +256,6 @@ export interface ToolExecutionContext {
 	didReject: boolean
 }
 
-interface HistoryResumeEdit {
-	messageTs: number
-	editedContent: string
-	images?: string[]
-	segments?: MentionSegment[]
-}
-
 export interface TaskOptions extends CreateTaskOptions {
 	provider: ClineProvider
 	apiConfiguration: ProviderSettings
@@ -274,7 +267,6 @@ export interface TaskOptions extends CreateTaskOptions {
 	segments?: MentionSegment[]
 	images?: string[]
 	historyItem?: HistoryItem
-	resumeEdit?: HistoryResumeEdit
 	experiments?: Record<string, boolean>
 	startTask?: boolean
 	rootTask?: Task
@@ -746,11 +738,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private _messageManager?: MessageManager
 
 	private readonly segments?: MentionSegment[]
-	private resumeEdit?: HistoryResumeEdit
 
 	constructor({
 		segments,
-		resumeEdit,
 		provider,
 		apiConfiguration,
 		enableCheckpoints = true,
@@ -776,7 +766,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}: TaskOptions) {
 		super()
 		this.segments = segments
-		this.resumeEdit = resumeEdit
 
 		this.resetAssistantMessagePersistence()
 
@@ -1594,7 +1583,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Replaces the entire API conversation history and persists the new state. */
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
-		return persist ? this.saveApiConversationHistory(false) : undefined
+		if (persist) {
+			await this.saveApiConversationHistory(false)
+		}
 	}
 
 	/**
@@ -1681,16 +1672,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return saved
 	}
 
-	private readonly unsavedHistory = new Set<"chat" | "API">()
-
-	/** Show the first failure for each history until a subsequent write succeeds. */
-	private reportHistorySaveFailure(history: "chat" | "API", error: unknown): void {
-		if (this.unsavedHistory.has(history)) return
-		this.unsavedHistory.add(history)
-		const detail = error instanceof Error ? error.message : String(error)
-		void vscode.window?.showErrorMessage?.(`Zoo could not save this task's ${history} history. ${detail}`)
-	}
-
 	/** Persists the current API conversation history to disk, returning false on I/O errors. */
 	private async saveApiConversationHistory(merge = true): Promise<boolean> {
 		try {
@@ -1700,11 +1681,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				merge,
 			})
-			this.unsavedHistory.delete("API")
 			return true
 		} catch (error) {
 			console.error("Failed to save API conversation history:", error)
-			this.reportHistorySaveFailure("API", error)
 			return false
 		}
 	}
@@ -1799,24 +1778,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Replaces the entire Cline message history, restores todo state, and persists.
 	 * Also resets cloud sync tracking to avoid re-syncing previously synced messages.
 	 */
-	private clineReplacementPending?: Promise<void>
-
-	public overwriteClineMessages(newMessages: ClineMessage[], persist = true): Promise<boolean | undefined> {
-		const run = (this.clineReplacementPending ?? Promise.resolve()).then(() => {
-			if (persist) return this.saveClineMessages(false, false, ensureMessageIdentifiers(newMessages))
-			this.hydrateClineMessages(newMessages)
-			return undefined
-		})
-		// A failed replacement must still release later replacements and ordinary saves.
-		const pending = run.then(
-			() => {},
-			() => {},
-		)
-		this.clineReplacementPending = pending
-		void pending.then(() => {
-			if (this.clineReplacementPending === pending) this.clineReplacementPending = undefined
-		})
-		return run
+	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
+		this.hydrateClineMessages(newMessages)
+		if (persist) {
+			await this.saveClineMessages(false)
+		}
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -1916,36 +1882,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * MCP initialization uses strict mode to detect metadata failures, retain the
 	 * in-memory selection, and let later normal saves retry persistence.
 	 */
-	private async saveClineMessages(
-		merge = true,
-		requireMetadataPersistence = false,
-		replacement?: ClineMessage[],
-	): Promise<boolean> {
-		if (replacement === undefined) {
-			// Capture the live transcript after a pending rewrite. A pre-rewrite
-			// snapshot merged later would put the removed messages back on disk.
-			while (this.clineReplacementPending) await this.clineReplacementPending
-		}
-		const original = this.clineMessages
-		const originalLength = original.length
+	private async saveClineMessages(merge = true, requireMetadataPersistence = false): Promise<boolean> {
 		try {
 			await saveTaskMessages({
-				messages: snapshotHistory(replacement ?? original),
+				messages: snapshotHistory(this.clineMessages),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
 			})
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)
-			this.reportHistorySaveFailure("chat", error)
 			return false
 		}
-		if (replacement !== undefined && this.clineMessages === original) {
-			// New messages can appear while the write is pending. Their ordinary
-			// saves wait above and will persist the appended part of the new history.
-			this.hydrateClineMessages([...replacement, ...original.slice(originalLength)])
-		}
-		this.unsavedHistory.delete("chat")
 
 		try {
 			if (this._taskApiConfigName === undefined) {
@@ -2952,7 +2900,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		progressStatus?: ToolProgressStatus,
 		options: {
 			isNonInteractive?: boolean
-			initialPromptSegments?: MentionSegment[]
 		} = {},
 		contextCondense?: ContextCondense,
 		contextTruncation?: ContextTruncation,
@@ -3059,7 +3006,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				checkpoint,
 				contextCondense,
 				contextTruncation,
-				...(options.initialPromptSegments ? { initialPromptSegments: options.initialPromptSegments } : {}),
 			})
 		}
 	}
@@ -3212,25 +3158,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
-	private static readonly initialPromptSaveFailure =
-		"Zoo could not save the initial task prompt. Fix the task storage location, then retry. The prompt has not been sent."
-
-	private async retryInitialPrompt(): Promise<boolean> {
-		do {
-			const { response } = await this.ask(
-				"api_req_failed",
-				Task.initialPromptSaveFailure,
-				undefined,
-				undefined,
-				true,
-			)
-			if (response !== "yesButtonClicked" || this.abort || this.abandoned) return false
-			await this.say("api_req_retried")
-			if (this.abort || this.abandoned) return false
-		} while (this.unsavedHistory.has("chat"))
-		return true
-	}
-
 	private async startTask(task?: string, images?: string[]): Promise<void> {
 		try {
 			// `conversationHistory` (for API) and `clineMessages` (for webview)
@@ -3247,13 +3174,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
-			const initialPromptSegments = this.segments ? normalizeSegments(task ?? "", this.segments) : undefined
-			if (initialPromptSegments?.length) {
-				await this.say("text", task, images, undefined, undefined, undefined, { initialPromptSegments })
-			} else {
-				await this.say("text", task, images)
-			}
-			if (this.unsavedHistory.has("chat") && !(await this.retryInitialPrompt())) return
+			await this.say("text", task, images)
 
 			// Surface once per new task which `disabledTools` entries carry no
 			// disabling weight (protocol tools are exempt from user disabling).
@@ -3311,7 +3232,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private async resumeTaskFromHistory() {
 		try {
 			const modifiedClineMessages = [...(await this.getSavedClineMessages())]
-			const requestStarted = modifiedClineMessages.some((message) => message.say === "api_req_started")
 
 			if (this.abort || this.abandoned) {
 				return
@@ -3389,29 +3309,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// This is important in case the user deletes messages without resuming
 			// the task first.
 			this.hydrateApiConversationHistory(savedApiConversationHistory)
-			const prompt = this.clineMessages[0]
-			if (
-				!requestStarted &&
-				savedApiConversationHistory.length === 0 &&
-				prompt?.say === "text" &&
-				this.clineMessages.some(
-					(message) =>
-						message.ask === "api_req_failed" &&
-						message.isProtected &&
-						message.text === Task.initialPromptSaveFailure,
-				)
-			) {
-				this.markInitialized()
-				if (await this.retryInitialPrompt()) {
-					await this.initiateTaskLoop(
-						this.userInputContent(prompt.text ?? "", prompt.initialPromptSegments).then((content) => [
-							...content,
-							...formatResponse.imageBlocks(prompt.images),
-						]),
-					)
-				}
-				return
-			}
 			await this.settleInterruptedCreateSubtaskBeforeReplay()
 			if (
 				this.pendingAction &&
@@ -3450,23 +3347,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				askType = "resume_task"
 			}
 
-			const edit = this.resumeEdit
-			this.resumeEdit = undefined
-			if (edit) {
-				await this.messageManager.rewindToTimestamp(edit.messageTs)
-				if (this.abort || this.abandoned) return
-			}
-
 			this.markInitialized()
 
-			const { response, text, images, segments } = edit
-				? {
-						response: "messageResponse",
-						text: edit.editedContent,
-						images: edit.images,
-						segments: edit.segments,
-					}
-				: await this.ask(askType)
+			const { response, text, images, segments } = await this.ask(askType) // Calls `postStateToWebview`.
 
 			let responseText: string | undefined
 			let responseImages: string[] | undefined
@@ -3581,9 +3464,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					throw new Error("Unexpected: Last message is not a user or assistant message")
 				}
-			} else if (edit) {
-				modifiedApiConversationHistory = []
-				modifiedOldUserContent = []
 			} else {
 				throw new Error("Unexpected: No existing API conversation history")
 			}
@@ -3599,10 +3479,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Replace history before the loop appends the combined user content.
 				// Without new text, the loop restores the same trailing input at the same index.
 				const rankedMessage = this.mcpToolSelection.lastRankedMessage
-				const saved = await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
-				if (edit && (!saved || this.abort || this.abandoned)) {
-					throw new Error("Could not save edited task history")
-				}
+				await this.overwriteApiConversationHistory(modifiedApiConversationHistory)
 				if (!responseText) this.mcpToolSelection.lastRankedMessage = rankedMessage
 				const blocks: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent, ...content]
 
@@ -6617,23 +6494,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		return cleanConversationHistory
 	}
-	public async recordDeletedApiRequests(info: ClineApiReqInfo): Promise<void> {
-		await this.addToClineMessages({
-			ts: Date.now(),
-			type: "say",
-			say: "api_req_deleted",
-			text: JSON.stringify(info),
-		})
-	}
-
 	public async checkpointRestore(options: CheckpointRestoreOptions) {
-		if (options.mode === "restore") {
-			// A rewind must be able to persist its histories before changing the workspace.
-			await getTaskDirectoryPath(this.globalStoragePath, this.taskId, { requireWritable: true })
-			if (this.providerRef.deref()?.getCurrentTask() !== this) {
-				throw new Error("The task changed before the checkpoint could be restored.")
-			}
-		}
 		return checkpointRestore(this, options)
 	}
 
