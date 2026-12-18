@@ -4,6 +4,8 @@ import * as path from "path"
 
 import { WorktreeIncludeService } from "../worktree-include.js"
 
+vi.mock("fs/promises", async (original) => ({ ...(await original<typeof import("fs/promises")>()) }))
+
 describe("worktree copy destination boundary", () => {
 	let root: string
 	let source: string
@@ -70,7 +72,10 @@ describe("worktree copy destination boundary", () => {
 	it.each([false, true])("copies ordinary destinations (existing=%s)", async (existing) => {
 		await fs.mkdir(path.join(source, "payload"))
 		await fs.writeFile(path.join(source, "payload", "file"), "copied")
-		if (existing) await fs.mkdir(path.join(target, "payload"))
+		if (existing) {
+			await fs.mkdir(path.join(target, "payload"))
+			await fs.writeFile(path.join(target, "safe"), "old contents")
+		}
 		expect(await service.copyWorktreeIncludeFiles(source, target)).toEqual(
 			expect.arrayContaining(["payload", "safe"]),
 		)
@@ -80,5 +85,35 @@ describe("worktree copy destination boundary", () => {
 				: path.join(target, "payload")
 		expect(await fs.readFile(path.join(folder, "file"), "utf8")).toBe("copied")
 		expect(await fs.readFile(path.join(target, "safe"), "utf8")).toBe("safe copy")
+	})
+	it("refuses lstat errors other than a missing destination", async () => {
+		await fs.writeFile(path.join(source, "payload"), "copied")
+		vi.spyOn(fs, "lstat").mockRejectedValue(Object.assign(new Error("Denied"), { code: "EACCES" }))
+		expect(await service.copyWorktreeIncludeFiles(source, target)).toEqual([])
+		expect(await fs.readdir(target)).toEqual([])
+	})
+
+	it("refuses a destination directory that cannot be read", async () => {
+		await fs.mkdir(path.join(target, "payload"))
+		const failure = Object.assign(new Error("Denied"), { code: "EACCES" })
+		vi.spyOn(fs, "readdir").mockRejectedValueOnce(failure)
+		await expect(service["assertCopyDestination"](target, path.join(target, "payload"))).rejects.toThrow(failure)
+	})
+
+	it.skipIf(process.platform === "win32")("refuses destination names that cannot be decoded", async () => {
+		const payload = path.join(source, "payload")
+		await fs.mkdir(payload)
+		const effective = path.join(target, "payload", "payload")
+		await fs.mkdir(effective, { recursive: true })
+		const sentinel = path.join(outside, "sentinel")
+		await fs.writeFile(sentinel, "unchanged")
+		const rawName = Buffer.from([0xff])
+		await fs.writeFile(Buffer.concat([Buffer.from(payload + path.sep), rawName]), "replacement")
+		await fs.symlink(sentinel, Buffer.concat([Buffer.from(effective + path.sep), rawName]))
+		// A real replacement-character name must not hide the undecodable entry.
+		await fs.writeFile(path.join(effective, "\uFFFD"), "ordinary")
+		const copied = await service.copyWorktreeIncludeFiles(source, target)
+		expect(await fs.readFile(sentinel, "utf8")).toBe("unchanged")
+		expect(copied).not.toContain("payload")
 	})
 })

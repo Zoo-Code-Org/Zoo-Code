@@ -256,7 +256,11 @@ export class WorktreeIncludeService {
 				throw new Error(`Linked worktree copy destination: ${entry}`)
 			}
 			if (stat.isDirectory()) {
-				for (const child of await fs.readdir(entry)) pending.push(path.join(entry, child))
+				for (const child of await fs.readdir(entry)) {
+					// Refuse decoded names that can hide a different native filesystem entry.
+					if (child.includes("\uFFFD")) throw new Error(`Unreadable worktree copy destination name: ${entry}`)
+					pending.push(path.join(entry, child))
+				}
 			} else if (!stat.isFile()) {
 				throw new Error(`Unsupported worktree copy destination: ${entry}`)
 			}
