@@ -92,6 +92,45 @@ const CHAT_VIEWPORT_BUFFER = {
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
 
+// A command ask that still waits for a Run or Deny answer (#998). A partial
+// ask, a host-stamped ask, and the ts that the user answered locally do not
+// count. A say never carries an ask, but a legacy record can. Only type
+// "ask" counts.
+const isPendingCommandAsk = (message: ClineMessage, answeredTs: number | null): boolean =>
+	message.type === "ask" &&
+	message.ask === "command" &&
+	message.isAnswered !== true &&
+	message.partial !== true &&
+	message.ts !== answeredTs
+
+// The newest ask row of one kind that still waits (#998). A partial row, a
+// host-stamped row, and the ts the user answered locally do not count.
+const findPendingAskRow = (
+	messages: ClineMessage[],
+	ask: ClineAsk,
+	answeredTs: number | null,
+): ClineMessage | undefined =>
+	messages.findLast(
+		(message: ClineMessage) =>
+			message.type === "ask" &&
+			message.ask === ask &&
+			message.isAnswered !== true &&
+			message.partial !== true &&
+			message.ts !== answeredTs,
+	)
+
+// The pending command ask the webview may answer (#998): the newest ask or
+// api_req_started row, when that row is a live command ask. The shared lookup
+// serves the presentation scan and the send and Deny routes alike, so an
+// older cancelled ask never matches past a newer partial ask or a streaming
+// api_req_started row.
+const findPendingCommandAsk = (messages: ClineMessage[], answeredTs: number | null): ClineMessage | undefined => {
+	const newestRow = messages.findLast(
+		(message: ClineMessage) => message.type === "ask" || message.say === "api_req_started",
+	)
+	return newestRow !== undefined && isPendingCommandAsk(newestRow, answeredTs) ? newestRow : undefined
+}
+
 const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewProps> = (
 	{ isHidden, showAnnouncement, hideAnnouncement },
 	ref,
@@ -138,7 +177,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
-	useEffect(() => {
+	// Mirror the committed render into the refs inside the layout phase: a
+	// click that lands between the DOM commit and the passive-effect flush
+	// must read the ask and message state of the render it clicked (#998
+	// review, human round 1 — a stale ref here sent the response without
+	// its named row).
+	useLayoutEffect(() => {
 		messagesRef.current = messages
 	}, [messages])
 
@@ -209,6 +253,37 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Translation keys rather than labels, so an open prompt follows a UI language change.
 	const [primaryButtonKey, setPrimaryButtonKey] = useState<string | undefined>(undefined)
 	const [secondaryButtonKey, setSecondaryButtonKey] = useState<string | undefined>(undefined)
+	// The Run/Deny presentation for a pending command ask, shared by the ask
+	// branch, the masked reconciliation, and the messages scan (#998).
+	const presentCommandControls = useCallback(() => {
+		setSendingDisabled(false)
+		setClineAsk("command")
+		setEnableButtons(true)
+		setPrimaryButtonKey("chat:runCommand.title")
+		setSecondaryButtonKey("chat:reject.title")
+	}, [])
+	// Resets the approval button UI to its hidden/disabled state. Shared by the
+	// manual click handlers, by the backend-driven clearApprovalButtons
+	// message, and by the reconcile effects, so auto-approved/denied asks hide
+	// the buttons through the same pathway a manual click uses.
+	const clearApprovalButtons = useCallback(() => {
+		setSendingDisabled(true)
+		setClineAsk(undefined)
+		setEnableButtons(false)
+		setPrimaryButtonKey(undefined)
+		setSecondaryButtonKey(undefined)
+	}, [])
+	// The ts of the ask row the user is answering, sent with the response so
+	// the host can reject an answer aimed at a row that no longer waits
+	// (#998 review, human round 1). Commands use the newest-row lookup; every
+	// other kind uses its newest live row.
+	const pendingAskResponseTs = useCallback(
+		(ask: ClineAsk): number | undefined =>
+			ask === "command"
+				? findPendingCommandAsk(messagesRef.current, answeredCommandAskTsRef.current)?.ts
+				: findPendingAskRow(messagesRef.current, ask, answeredCommandAskTsRef.current)?.ts,
+		[],
+	)
 	const primaryButtonText = primaryButtonKey ? t(primaryButtonKey) : undefined
 	const secondaryButtonText = secondaryButtonKey ? t(secondaryButtonKey) : undefined
 	const [_didClickCancel, setDidClickCancel] = useState(false)
@@ -231,6 +306,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 	const autoApproveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 	const userRespondedRef = useRef<boolean>(false)
+	// ts of the command ask the user answered locally (#998). A say can arrive
+	// before the host stamps isAnswered on the ask, so the webview remembers it.
+	const answeredCommandAskTsRef = useRef<number | null>(null)
 	// Origin of each part of the chat box value. Null means all of it is user text.
 	const segmentsRef = useRef<MentionSegment[] | null>(null)
 	// Trimmed chat box segments for the text. A value that does not match the text is all generated.
@@ -251,7 +329,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	>(new Map())
 
 	const clineAskRef = useRef(clineAsk)
-	useEffect(() => {
+	useLayoutEffect(() => {
 		clineAskRef.current = clineAsk
 	}, [clineAsk])
 
@@ -423,6 +501,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							}
 							break
 						case "command":
+							// (#998 review r9) A cost update on a preceding row
+							// re-runs this effect while the locally answered command
+							// ask still waits for the host stamp. The recorded local
+							// answer, not the host stamp alone, decides liveness;
+							// a different unanswered command stays eligible.
+							if (lastMessage.ts === answeredCommandAskTsRef.current) {
+								break
+							}
 							setSendingDisabled(isPartial)
 							setClineAsk("command")
 							setEnableButtons(!isPartial)
@@ -530,10 +616,94 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "completion_result":
 							break
 					}
+					{
+						// A full-state snapshot can end in a say while a command ask
+						// still waits for an answer (#998). The say must not mask
+						// the ask's Run/Deny buttons. Scan back to the newest ask.
+						// An api_req_started say supersedes it; so does any newer ask.
+						const maskedCommandAsk = findPendingCommandAsk(messages, answeredCommandAskTsRef.current)
+						if (maskedCommandAsk !== undefined) {
+							// This also re-enables the controls when a partial
+							// command ask completes (#998 review): the partial ask
+							// disabled Run/Deny, and the completed ask must
+							// restore them even though clineAskRef.current is
+							// already "command".
+							presentCommandControls()
+						} else if (clineAskRef.current === "command") {
+							// Reconcile a recovered command ask with the host state:
+							// the controls stay up only while that ask stays live.
+							// A newer ask must clear them, not leave them lingering (#998).
+							clearApprovalButtons()
+						}
+						break
+					}
 					break
 			}
 		}
 	}, [lastMessage, secondLastMessage])
+
+	// Reset UI states when task changes. The reset must run BEFORE the
+	// reconcile effect below in the same commit: the local-answer memory
+	// feeds the pending-ask lookup, so clearing it first lets the new task's
+	// ask present its controls in the switching commit instead of one render
+	// later (#998 review, human round 1). Scroll lifecycle is handled by
+	// useScrollLifecycle which has its own effect keyed on taskTs.
+	useEffect(() => {
+		setExpandedRows({})
+		everVisibleMessagesTsRef.current.clear()
+		setCurrentFollowUpTs(null)
+		setIsCondensing(false)
+		setAggregatedCostsMap(new Map())
+
+		if (autoApproveTimeoutRef.current) {
+			clearTimeout(autoApproveTimeoutRef.current)
+			autoApproveTimeoutRef.current = null
+		}
+		userRespondedRef.current = false
+		answeredCommandAskTsRef.current = null
+	}, [currentTaskId])
+
+	// (#998) A host answer can settle the ask without a click: the
+	// dwell-timeout approval and a queued reply stamp isAnswered through
+	// messageUpdated. The trailing say stays the last message, so the effect
+	// above cannot see the stamp. Reconcile from the messages array: present
+	// the controls for a pending command ask, and clear them once the
+	// newest command ask is settled.
+	useEffect(() => {
+		// (#998 review r8) The lastMessage effect above is a
+		// useDeepCompareEffect on the last two rows, so a command ask that
+		// completes behind two unchanged say rows never re-runs it and the
+		// completed ask keeps no usable Run/Deny controls. Present the newest
+		// ask-or-api_req_started row when it is a pending command ask; the
+		// guards live in the shared lookup.
+		if (findPendingCommandAsk(messagesRef.current, answeredCommandAskTsRef.current) !== undefined) {
+			// The setters are idempotent, so re-presenting live controls is a no-op.
+			presentCommandControls()
+			return
+		}
+		if (clineAskRef.current !== "command") {
+			return
+		}
+		// Guard by the newest ask overall (#998 review): when a newer ask
+		// (for example a tool ask) is already scheduled, React has not yet
+		// flushed its setClineAsk, so clineAskRef still reads "command".
+		// The older answered command must not clear the newer ask's controls.
+		const newestAsk = findLast(messagesRef.current, (message: ClineMessage) => message.type === "ask")
+		const newestCommandAsk = findLast(
+			messagesRef.current,
+			(message: ClineMessage) => message.type === "ask" && message.ask === "command",
+		)
+		if (newestCommandAsk && newestCommandAsk.isAnswered) {
+			// (#998 review r9) A newer PENDING ask owns the presentation and
+			// installs its own controls, so leave them alone. Any other newer
+			// ask (an auto-answered tool ask, for one) installs nothing and
+			// must not leave the answered command's controls lingering.
+			const newerAskIsPending = newestAsk !== undefined && newestAsk !== newestCommandAsk && !newestAsk.isAnswered
+			if (!newerAskIsPending) {
+				clearApprovalButtons()
+			}
+		}
+	}, [messages, presentCommandControls, clearApprovalButtons])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -557,22 +727,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			setSecondaryButtonKey(undefined)
 		}
 	}, [messages.length])
-
-	// Reset UI states when task changes. Scroll lifecycle is handled by
-	// useScrollLifecycle which has its own effect keyed on taskTs.
-	useEffect(() => {
-		setExpandedRows({})
-		everVisibleMessagesTsRef.current.clear()
-		setCurrentFollowUpTs(null)
-		setIsCondensing(false)
-		setAggregatedCostsMap(new Map())
-
-		if (autoApproveTimeoutRef.current) {
-			clearTimeout(autoApproveTimeoutRef.current)
-			autoApproveTimeoutRef.current = null
-		}
-		userRespondedRef.current = false
-	}, [currentTaskId])
 
 	const taskTs = task?.ts
 
@@ -677,7 +831,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 */
 	const postDraft = useCallback(
 		(
-			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
+			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse; askTs?: number },
 			text: string,
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
@@ -708,15 +862,45 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					return
 				}
 
+				// (#998 review 6087624965) A recovered command ask can sit
+				// behind a partial text say: isStreaming is true while the
+				// ask still waits. Its text feedback must fall through to the
+				// messageResponse branch, not the queue — the host can claim
+				// a queued message for an unprotected command ask as
+				// yesButtonClicked, so text like "do not run this" would
+				// approve the command. Queueing stays when no command ask
+				// waits. This mirrors the Deny handler's pending-command
+				// exception.
+				// (review 6088358220) The lookup is the shared newest-row rule of
+				// findPendingCommandAsk, like the presentation scan: an older
+				// cancelled ask must not match past a newer partial ask. A
+				// text say is not api_req_started, so the recovered ask keeps
+				// matching. The queue-button path below (the explicit enqueue
+				// while a command ask waits) can still feed the host drain an
+				// unprotected approval — that hazard is #2692's drain-policy
+				// path, not #998's presentation contract; the base behaves the
+				// same way.
+				const pendingCommandAsk =
+					clineAskRef.current === "command"
+						? findPendingCommandAsk(messagesRef.current, answeredCommandAskTsRef.current)
+						: undefined
+
+				// (review 6088302272 follow-up 4719513680) The queue-drain
+				// clause bows to the same exception: a queued message cannot
+				// stand in for this ask's answer. For a protected ask the
+				// queue never drains into it, and for an unprotected one the
+				// host may claim the queued text as yesButtonClicked — either
+				// way the feedback would never resolve the ask it answers.
+				// The earlier queued items stay queued for their own turn.
 				// Queue message if:
-				// - Task is busy (sendingDisabled)
-				// - API request in progress (isStreaming)
-				// - Queue has items (preserve message order during drain)
+				// - Task is busy (sendingDisabled) or streaming (isStreaming),
+				//   unless a pending command ask waits for the reply
+				// - Queue has items (preserve message order during drain),
+				//   unless a pending command ask waits for the reply
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
-					sendingDisabled ||
-					isStreaming ||
-					messageQueue.length > 0 ||
+					((sendingDisabled || isStreaming) && !pendingCommandAsk) ||
+					(messageQueue.length > 0 && !pendingCommandAsk) ||
 					clineAskRef.current === "command_output"
 				) {
 					try {
@@ -759,13 +943,29 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_task":
 						case "resume_completed_task":
 						case "mistake_limit_reached":
-							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
-								text,
-								images,
-								segments,
-							})
+							// (#998 review, thread 4680322926) A direct text reply
+							// answers a pending command ask. Record its ts before the
+							// dispatch so a say that arrives before the host stamps
+							// isAnswered cannot restore the Run/Deny buttons. This
+							// mirrors the Run and Deny handlers. The reply carries
+							// the row's ts so the host can reject an answer aimed
+							// at a row that no longer waits (#998 review, human
+							// round 1). A block scopes the declaration for the
+							// shared switch clause.
+							{
+								const answeredTs = pendingAskResponseTs(clineAskRef.current!)
+								if (clineAskRef.current === "command" && answeredTs !== undefined) {
+									answeredCommandAskTsRef.current = answeredTs
+								}
+								vscode.postMessage({
+									type: "askResponse",
+									askResponse: "messageResponse",
+									text,
+									images,
+									segments,
+									askTs: answeredTs,
+								})
+							}
 							break
 						// There is no other case that a textfield should be enabled.
 					}
@@ -792,6 +992,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			apiConfiguration.apiProvider,
 			segmentsFor,
 			postDraft,
+			pendingAskResponseTs,
 		], // messagesRef and clineAskRef are stable
 	)
 
@@ -863,18 +1064,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [inputValue, selectedImages, postDraft])
 
-	// Resets the approval button UI to its hidden/disabled state. Shared by the
-	// manual click handlers and by the backend-driven clearApprovalButtons
-	// message so auto-approved/denied asks hide the buttons through the same
-	// pathway a manual click uses.
-	const clearApprovalButtons = useCallback(() => {
-		setSendingDisabled(true)
-		setClineAsk(undefined)
-		setEnableButtons(false)
-		setPrimaryButtonKey(undefined)
-		setSecondaryButtonKey(undefined)
-	}, [])
-
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
@@ -885,6 +1074,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			const trimmedInput = text?.trim()
 
+			// (#998) The user answered the pending command ask: remember its ts
+			// so a say that arrives before the host stamps isAnswered cannot
+			// re-show the Run/Deny buttons. The response carries the row's ts
+			// so the host can reject an answer aimed at a row that no longer
+			// waits (#998 review, human round 1).
+			const answeredCommandAsk =
+				// Stryker disable next-line ConditionalExpression: only a command Run click can make the recorded ts observable, and the memory resets on task change.
+				clineAsk === "command"
+					? findPendingCommandAsk(messagesRef.current, answeredCommandAskTsRef.current)
+					: undefined
+			// The response's target ts must be read before the local-answer
+			// memory records the row: the lookup excludes the recorded ts, so
+			// reading after the record would send no ts at all (#998 review,
+			// human round 1).
+			const responseTs = clineAsk !== undefined ? pendingAskResponseTs(clineAsk) : undefined
+			if (answeredCommandAsk) {
+				answeredCommandAskTsRef.current = answeredCommandAsk.ts
+			}
+
 			switch (clineAsk) {
 				case "api_req_failed":
 				case "command":
@@ -893,9 +1101,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "mistake_limit_reached":
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+						postDraft(
+							{ type: "askResponse", askResponse: "yesButtonClicked", askTs: responseTs },
+							trimmedInput ?? "",
+							images,
+						)
 					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked", askTs: responseTs })
 					}
 					break
 				case "resume_task":
@@ -912,12 +1124,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						// Only send text/images if they exist
 						if (trimmedInput || (images && images.length > 0)) {
 							postDraft(
-								{ type: "askResponse", askResponse: "yesButtonClicked" },
+								{ type: "askResponse", askResponse: "yesButtonClicked", askTs: responseTs },
 								trimmedInput ?? "",
 								images,
 							)
 						} else {
-							vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+							vscode.postMessage({
+								type: "askResponse",
+								askResponse: "yesButtonClicked",
+								askTs: responseTs,
+							})
 						}
 					}
 					break
@@ -935,7 +1151,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			clearApprovalButtons()
 		},
-		[clineAsk, startNewTask, currentTaskItem?.parentTaskId, clearApprovalButtons, postDraft],
+		[clineAsk, startNewTask, currentTaskItem?.parentTaskId, clearApprovalButtons, postDraft, pendingAskResponseTs],
 	)
 
 	const handleSecondaryButtonClick = useCallback(
@@ -945,10 +1161,32 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			const trimmedInput = text?.trim()
 
-			if (isStreaming) {
+			// (#998) The user answered the pending command ask: remember its ts
+			// so a say that arrives before the host stamps isAnswered cannot
+			// re-show the Run/Deny buttons. A recovered command ask can also
+			// sit behind a partial text say, so isStreaming is true while the
+			// ask still waits: the buttons must answer the command, and Deny
+			// must not take the streaming-cancel branch. The response carries
+			// the row's ts so the host can reject an answer aimed at a row
+			// that no longer waits (#998 review, human round 1).
+			const pendingCommandAsk =
+				clineAsk === "command"
+					? findPendingCommandAsk(messagesRef.current, answeredCommandAskTsRef.current)
+					: undefined
+
+			if (isStreaming && !pendingCommandAsk) {
 				vscode.postMessage({ type: "cancelTask" })
 				setDidClickCancel(true)
 				return
+			}
+
+			// The response's target ts must be read before the local-answer
+			// memory records the row: the lookup excludes the recorded ts, so
+			// reading after the record would send no ts at all (#998 review,
+			// human round 1).
+			const responseTs = clineAsk !== undefined ? pendingAskResponseTs(clineAsk) : undefined
+			if (pendingCommandAsk) {
+				answeredCommandAskTsRef.current = pendingCommandAsk.ts
 			}
 
 			switch (clineAsk) {
@@ -962,10 +1200,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "use_mcp_server":
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
+						postDraft(
+							{ type: "askResponse", askResponse: "noButtonClicked", askTs: responseTs },
+							trimmedInput ?? "",
+							images,
+						)
 					} else {
 						// Responds to the API with a "This operation failed" and lets it try again
-						vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
+						vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked", askTs: responseTs })
 					}
 					break
 				case "command_output":
@@ -974,7 +1216,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 			clearApprovalButtons()
 		},
-		[clineAsk, startNewTask, isStreaming, setDidClickCancel, clearApprovalButtons, postDraft],
+		[clineAsk, startNewTask, isStreaming, setDidClickCancel, clearApprovalButtons, postDraft, pendingAskResponseTs],
 	)
 
 	const { info: model } = useSelectedModel(apiConfiguration)

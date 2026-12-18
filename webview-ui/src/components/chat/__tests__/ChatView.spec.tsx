@@ -1343,6 +1343,8 @@ describe("ChatView - Message Queueing Tests", () => {
 				text: "follow-up after completion",
 				images: [],
 				segments: [{ text: "follow-up after completion", source: "user" }],
+				// No ask row is live here, so the response names no row.
+				askTs: undefined,
 			})
 		})
 
@@ -1588,6 +1590,8 @@ describe("ChatView - Follow-up Suggestions", () => {
 			text: "Use code mode",
 			images: [],
 			segments: [{ text: "Use code mode", source: "generated" }],
+			// The response carries the answered row's ts (issue 998).
+			askTs: expect.any(Number),
 		})
 	})
 
@@ -1674,6 +1678,8 @@ describe("ChatView - Follow-up Suggestions", () => {
 				text: "Use invalid mode",
 				images: [],
 				segments: [{ text: "Use invalid mode", source: "generated" }],
+				// The response carries the answered row's ts (issue 998).
+				askTs: expect.any(Number),
 			})
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
@@ -1733,6 +1739,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				type: "askResponse",
 				askResponse: "messageResponse",
 				text: "Valid answer",
+				askTs: expect.any(Number),
 				images: [],
 				segments: [{ text: "Valid answer", source: "generated" }],
 			})

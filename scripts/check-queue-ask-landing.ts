@@ -7,8 +7,10 @@ import { initialRunState, nextRunState, type RunEvent, type RunState } from "../
 // Real code: MessageQueueService (drain, beginEdit, commitEdit, claimNextMessage, the "drained" event) and
 // the run-state kernel nextRunState (ask pending or not).
 // Model abstractions, not imported code, because Task.ts needs VS Code:
-// - the askResponse slot: Task.handleWebviewAskResponse sets it with no check for a pending ask,
-//   and every Task.ask() start resets it (Task.ts around L2063-2116);
+// - the askResponse slot: Task.handleWebviewAskResponse stores the response after the named-row gate
+//   (issue 998 review, human round 1: a response naming another row than the waiting ask's row is
+//   dropped, and a rowless orphan the wait cannot tag is discarded -- a pending but unarmed ask
+//   receives nothing), and every Task.ask() start resets the slot;
 // - the setTimeout(0) between a drain and Task.submitUserMessage, kept as an in-flight list.
 // The queue is replayed from the action list for each state, because the service is mutable.
 // Command policy, protected asks, message text and aborted tasks are outside this model.
@@ -25,6 +27,9 @@ const production: Policy = { name: "production", land: "always-set" }
 // Proposed fix: set the slot only when an ask waits and the slot is empty. Otherwise keep the message queued.
 const requeue: Policy = { name: "requeue-unless-ask-and-empty-slot", land: "requeue-unless-ask-and-empty-slot" }
 // Injected unsafe fix: checks the ask but not the slot, so a second message overwrites the first.
+// Since human round 1 the real path is stricter than any ask-pending check: the armed row ts
+// decides, and an unarmed pending ask's wait discards what it cannot tag. This policy stays as
+// the injected-unsafe baseline for the overwrite defect the invariant must see.
 const askOnly: Policy = { name: "set-if-ask-pending", land: "set-if-ask-pending" }
 
 const MAX_DEPTH = 10
