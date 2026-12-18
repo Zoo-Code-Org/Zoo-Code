@@ -351,7 +351,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"## Diagnostics",
 					"",
 					"| Scenario | Boundary | Engine | Copy error | Workflow error | Probe error |",
-					"| --- | --- | --- | --- | --- | --- | --- |",
+					"| --- | --- | --- | --- | --- | --- |",
 					...outcomes
 						.filter((item) => item.error || item.workflowError || item.probeError)
 						.map(
@@ -361,11 +361,16 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"",
 					busy.length
 						? `Unsettled work retains fixture: ${temporary}`
-						: "All checkout bodies settled before report output.",
+						: "All test bodies settled before report output.",
 					"",
 					"The copy-phase outside-tree check runs before the separate write probe. Each probe uses disposable files. See JSON for its path, manifests, errors and capability limits. No engine selection is made by this report.",
 				]
 				await fs.writeFile(path.join(output, `${process.platform}.md`), table.join("\n") + "\n")
+				const rendered = (await fs.readFile(path.join(output, `${process.platform}.md`), "utf8")).split("\n")
+				for (const [index, row] of rendered.entries()) {
+					if (row.startsWith("| ---"))
+						expect(row.split("|").length).toBe(rendered[index - 1]!.split("|").length)
+				}
 			},
 			async () => fs.rm(temporary, { recursive: true, force: true }),
 		)
@@ -496,8 +501,6 @@ describe.sequential("worktree copy engine measurement spike", () => {
 							try {
 								const resolved = require.resolve(primaryPackage)
 								result.primaryModulePath = await fs.realpath(resolved)
-								const nestedRequire = createRequire(resolved)
-								const nested = nestedRequire.resolve("spike-b")
 								const realTarget = await fs.realpath(copied)
 								const inside = (file: string) => {
 									const relative = path.relative(realTarget, file)
@@ -508,6 +511,8 @@ describe.sequential("worktree copy engine measurement spike", () => {
 									)
 								}
 								result.primaryModuleInsideTarget = inside(await fs.realpath(resolved))
+								const nestedRequire = createRequire(resolved)
+								const nested = nestedRequire.resolve("spike-b")
 								result.moduleResolvedInsideTarget =
 									inside(await fs.realpath(resolved)) && inside(await fs.realpath(nested))
 								expect(require(primaryPackage)).toBe("independent")

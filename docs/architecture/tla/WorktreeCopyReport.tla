@@ -16,6 +16,9 @@
 (* Review6402102371: covered=1, added=1, gap=4. Cleanup order is covered.
    Error preservation is added. Probe paths, lookup order, prose and caller
    registration are gaps. Real tests and timeout replays check the callers. *)
+(* Claude66f82d78: covered=0, added=0, gap=3. Markdown shape, primary
+   lookup order and report wording are outside this ownership model.
+   The generated-table regression fails before the fix. No new model finding. *)
 CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup, DropReportError
 VARIABLES copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed
 vars == <<copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>
