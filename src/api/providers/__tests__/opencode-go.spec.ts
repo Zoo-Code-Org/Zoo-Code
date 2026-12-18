@@ -23,6 +23,7 @@ import { OpencodeGoHandler } from "../opencode-go"
 import { getModels } from "../fetchers/modelCache"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
+import type { ApiStreamChunk, ApiStreamUsageChunk } from "../../transform/stream"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -82,6 +83,8 @@ vitest.mock("@anthropic-ai/sdk", () => ({
 		}
 	}),
 }))
+
+const isUsageChunk = (chunk: ApiStreamChunk): chunk is ApiStreamUsageChunk => chunk.type === "usage"
 
 describe("OpencodeGoHandler", () => {
 	const mockOptions: ApiHandlerOptions = {
@@ -199,6 +202,316 @@ describe("OpencodeGoHandler", () => {
 				outputTokens: 7,
 				cacheReadTokens: 4,
 			})
+		})
+
+		it("yields one usage event with the last chunk totals when chunks repeat usage", async () => {
+			// DeepSeek-style stream: several chunks repeat the request's full
+			// usage totals (issue 1365). Only the last one may be recorded.
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "Hel" }, index: 0 }],
+						usage: {
+							prompt_tokens: 4,
+							completion_tokens: 2,
+							total_tokens: 6,
+							prompt_tokens_details: { cached_tokens: 1 },
+						},
+					},
+					{
+						choices: [{ delta: { content: "lo" }, index: 0 }],
+						usage: {
+							prompt_tokens: 4,
+							completion_tokens: 5,
+							total_tokens: 9,
+							prompt_tokens_details: { cached_tokens: 1 },
+						},
+					},
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: {
+							prompt_tokens: 4,
+							completion_tokens: 7,
+							total_tokens: 11,
+							prompt_tokens_details: { cached_tokens: 2 },
+						},
+					},
+					// A trailing chunk without usage must not clear the stash:
+					// the last non-null totals still win.
+					{ choices: [{ delta: {}, index: 0 }], usage: null },
+				]),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const chunks = await collectStream(handler.createMessage("sys", messages))
+			const usageChunks = chunks.filter(isUsageChunk)
+
+			expect(usageChunks).toStrictEqual([{ type: "usage", inputTokens: 4, outputTokens: 7, cacheReadTokens: 2 }])
+		})
+
+		it("emits no usage event when no chunk carries usage", async () => {
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{ choices: [{ delta: { content: "Hi" }, index: 0 }], usage: null },
+					{ choices: [{ delta: {}, index: 0 }], usage: null },
+				]),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const chunks = await collectStream(handler.createMessage("sys", messages))
+
+			// The post-loop guard must run its false branch too: a stream
+			// without usage totals emits nothing, not a zeroed event.
+			expect(chunks.filter(isUsageChunk)).toStrictEqual([])
+		})
+
+		it("emits the stashed usage before a mid-stream error propagates", async () => {
+			// A stream that dies after a usage chunk must still account the
+			// failed request: the stored usage reaches Task before the error.
+			const failure = new Error("stream died")
+			mockCreate.mockImplementationOnce(async () =>
+				(async function* () {
+					yield {
+						choices: [{ delta: { content: "Hel" }, index: 0 }],
+						usage: {
+							prompt_tokens: 4,
+							completion_tokens: 2,
+							total_tokens: 6,
+							prompt_tokens_details: { cached_tokens: 1 },
+						},
+					}
+					throw failure
+				})(),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const chunks: ApiStreamChunk[] = []
+			let caught: unknown
+			try {
+				for await (const chunk of handler.createMessage("sys", messages)) {
+					chunks.push(chunk)
+				}
+			} catch (error) {
+				caught = error
+			}
+
+			// The error still surfaces, and exactly one usage event was
+			// delivered before it, with the stashed chunk totals.
+			expect(caught).toBe(failure)
+			expect(chunks.filter(isUsageChunk)).toStrictEqual([
+				{ type: "usage", inputTokens: 4, outputTokens: 2, cacheReadTokens: 1 },
+			])
+		})
+
+		it("emits an exact zeroed usage event for a partial usage object", async () => {
+			// A partial usage object ({} is truthy, so it is stashed) must
+			// normalize to exact zeros via the `|| 0` fallbacks, never
+			// undefined tokens into the Task accumulator.
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([{ choices: [{ delta: { content: "Hi" }, index: 0 }], usage: {} }]),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const chunks = await collectStream(handler.createMessage("sys", messages))
+
+			expect(chunks.filter(isUsageChunk)).toStrictEqual([
+				{ type: "usage", inputTokens: 0, outputTokens: 0, cacheReadTokens: undefined },
+			])
+		})
+
+		it("still throws the stream error when no chunk carried usage", async () => {
+			// The rethrow must not be gated on having a stashed usage: with
+			// no usage the error still propagates and no usage event appears.
+			const failure = new Error("died before usage")
+			mockCreate.mockImplementationOnce(async () =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "Hel" }, index: 0 }], usage: null }
+					throw failure
+				})(),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const chunks: ApiStreamChunk[] = []
+			let caught: unknown
+			try {
+				for await (const chunk of handler.createMessage("sys", messages)) {
+					chunks.push(chunk)
+				}
+			} catch (error) {
+				caught = error
+			}
+
+			expect(caught).toBe(failure)
+			expect(chunks.filter(isUsageChunk)).toStrictEqual([])
+		})
+
+		it.each([0, ""] satisfies unknown[])(
+			"rethrows a falsy thrown value after emitting the stashed usage (%j)",
+			async (falsy) => {
+				// The error path must not gate on the thrown value's
+				// truthiness: the stashed usage is emitted, then the exact
+				// falsy value propagates.
+				mockCreate.mockImplementationOnce(async () =>
+					(async function* () {
+						yield {
+							choices: [{ delta: { content: "Hel" }, index: 0 }],
+							usage: {
+								prompt_tokens: 4,
+								completion_tokens: 2,
+								total_tokens: 6,
+								prompt_tokens_details: { cached_tokens: 1 },
+							},
+						}
+						throw falsy
+					})(),
+				)
+
+				const handler = new OpencodeGoHandler(mockOptions)
+				const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+				const chunks: ApiStreamChunk[] = []
+				let caught: unknown
+				let didThrow = false
+				try {
+					for await (const chunk of handler.createMessage("sys", messages)) {
+						chunks.push(chunk)
+					}
+				} catch (error) {
+					didThrow = true
+					caught = error
+				}
+
+				expect(didThrow).toBe(true)
+				expect(caught).toStrictEqual(falsy)
+				expect(chunks.filter(isUsageChunk)).toStrictEqual([
+					{ type: "usage", inputTokens: 4, outputTokens: 2, cacheReadTokens: 1 },
+				])
+			},
+		)
+
+		it("emits no trailing usage when the consumer cancels mid-stream", async () => {
+			// Parity pin (thread 4923175116): on consumer return() the
+			// generator stops at the suspended loop yield, so the post-loop
+			// usage yield never runs. base-openai-compatible-provider.ts
+			// behaves the same way (stash in loop, yield after the loop).
+			mockCreate.mockImplementationOnce(async () =>
+				asyncStreamFrom([
+					{
+						choices: [{ delta: { content: "Hel" }, index: 0 }],
+						usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+					},
+					{
+						choices: [{ delta: { content: "lo" }, index: 0 }],
+						usage: { prompt_tokens: 4, completion_tokens: 5, total_tokens: 9 },
+					},
+				]),
+			)
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+			const stream = handler.createMessage("sys", messages)
+			const iterator = stream[Symbol.asyncIterator]()
+
+			// Read both text deltas, then cancel while the generator is
+			// suspended inside its loop: nothing after the loop — including
+			// the stashed-usage yield — may run, and no usage event may have
+			// been delivered along the way.
+			const collected: ApiStreamChunk[] = []
+			for (let i = 0; i < 2; i++) {
+				const next = await iterator.next()
+				expect(next.done).toBe(false)
+				if (!next.done) collected.push(next.value)
+			}
+			expect(collected.map((c) => c.type)).toStrictEqual(["text", "text"])
+
+			await iterator.return(undefined)
+
+			const after = await iterator.next()
+			expect(after.done).toBe(true)
+			expect(collected.filter(isUsageChunk)).toStrictEqual([])
+		})
+
+		// Procedure 10 property test (docs/architecture/tla/AGENTS.md): from the
+		// OneRequestOneUsageTotal sentence — at most one usage event per request,
+		// equal to the last usage — over every usage placement shape.
+		it.each([
+			{
+				name: "none",
+				chunks: [
+					{ choices: [{ delta: { content: "a" }, index: 0 }], usage: null },
+					{ choices: [{ delta: {}, index: 0 }], usage: null },
+				],
+				expected: [] as {
+					type: "usage"
+					inputTokens: number
+					outputTokens: number
+					cacheReadTokens: undefined
+				}[],
+			},
+			{
+				name: "final only",
+				chunks: [
+					{ choices: [{ delta: { content: "a" }, index: 0 }], usage: null },
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 },
+					},
+				],
+				expected: [{ type: "usage", inputTokens: 12, outputTokens: 7, cacheReadTokens: undefined }],
+			},
+			{
+				name: "every chunk",
+				chunks: [
+					{
+						choices: [{ delta: { content: "a" }, index: 0 }],
+						usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+					},
+					{
+						choices: [{ delta: { content: "b" }, index: 0 }],
+						usage: { prompt_tokens: 4, completion_tokens: 5, total_tokens: 9 },
+					},
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: { prompt_tokens: 4, completion_tokens: 7, total_tokens: 11 },
+					},
+				],
+				expected: [{ type: "usage", inputTokens: 4, outputTokens: 7, cacheReadTokens: undefined }],
+			},
+			{
+				name: "mixed",
+				chunks: [
+					{ choices: [{ delta: { content: "a" }, index: 0 }], usage: null },
+					{
+						choices: [{ delta: { content: "b" }, index: 0 }],
+						usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+					},
+					{ choices: [{ delta: {}, index: 0 }], usage: null },
+					{
+						choices: [{ delta: {}, index: 0 }],
+						usage: { prompt_tokens: 9, completion_tokens: 8, total_tokens: 17 },
+					},
+				],
+				expected: [{ type: "usage", inputTokens: 9, outputTokens: 8, cacheReadTokens: undefined }],
+			},
+		])("yields at most one usage event equal to the last usage ($name placement)", async ({ chunks, expected }) => {
+			mockCreate.mockImplementationOnce(async () => asyncStreamFrom(chunks))
+
+			const handler = new OpencodeGoHandler(mockOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			const result = await collectStream(handler.createMessage("sys", messages))
+
+			expect(result.filter(isUsageChunk)).toStrictEqual(expected)
 		})
 
 		it("requests a streaming completion with usage included and native max tokens", async () => {
