@@ -10060,6 +10060,18 @@ describe("Queued message processing after condense", () => {
 		queue.commitEdit(first, tokens[0], "one edited")
 		queue.commitEdit(second, tokens[1], "two edited")
 		vi.runAllTimers()
+
+		// Issue 2475: the second drain must not overwrite the first unread message.
+		// Only the first send runs while the slot is busy; the second message
+		// stays queued until the slot frees. See QueuedMessageSlot.tla.
+		const access = getTaskTestAccess(task) as unknown as Record<string, unknown>
+		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["one edited"])
+		expect(queue.messages.map((m) => m.text)).toEqual(["two edited"])
+		// The first message was consumed, so the next drain pass sends the second.
+		access["undeliveredQueuedMessage"] = undefined
+		access["askResponse"] = undefined
+		task.processQueuedMessages()
+		vi.runAllTimers()
 		vi.useRealTimers()
 
 		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["one edited", "two edited"])

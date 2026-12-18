@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from "uuid"
 
 import type { MentionSegment, QueuedMessage } from "@roo-code/types"
 
-import { normalizeSegments } from "../../shared/mentionSegments"
+import { isEmptyQueuedMessage, normalizeSegments } from "../../shared/mentionSegments"
 
 export interface QueueEvents {
 	stateChanged: [messages: QueuedMessage[]]
@@ -37,7 +37,9 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	}
 
 	public addMessage(text: string, images?: string[], segments?: MentionSegment[]): QueuedMessage | undefined {
-		if (!text && !images?.length) {
+		// A text that trims to empty holds no response. submitUserMessage drops it,
+		// so keep it out of the queue. Image-only messages stay valid.
+		if (isEmptyQueuedMessage({ text, segments, images })) {
 			return undefined
 		}
 
@@ -88,16 +90,41 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return token
 	}
 
+	/**
+	 * Puts a message that left the queue back at its front, ahead of the messages queued
+	 * behind it, so a later consumer still delivers it in order. A message that is
+	 * already queued stays where it is. See docs/architecture/tla/QueuedMessageSlot.tla.
+	 */
+	public requeueMessage(message: QueuedMessage): void {
+		if (this._messages.some((queued) => queued.id === message.id)) {
+			return
+		}
+
+		this._messages.unshift(message)
+		this.emit("stateChanged", this._messages)
+	}
+
 	/** Sets text, segments and images together for the newest edit, then lets the message go. */
 	public commitEdit(id: string, token: number, text: string, images?: string[], segments?: unknown): boolean {
-		const { message } = this.findMessage(id)
+		const { index, message } = this.findMessage(id)
 
 		if (!message || this.editTokens.get(id) !== token) {
 			return false
 		}
 
 		// The editor tags each input event. A diff of the saved text would tag generated text user.
-		message.segments = normalizeSegments(text, segments)
+		// A save that clears the text removes the message: an empty entry writes no
+		// response and must not hold a later drain. Image-only saves stay valid.
+		const keptSegments = normalizeSegments(text, segments)
+		if (isEmptyQueuedMessage({ text, segments: keptSegments, images })) {
+			this._messages.splice(index, 1)
+			this.editTokens.delete(id)
+			this.claimedMessageIds.delete(id)
+			this.emit("stateChanged", this._messages)
+			this.serveBlockedDrains()
+			return true
+		}
+		message.segments = keptSegments
 		message.timestamp = Date.now()
 		message.text = text
 		message.images = images

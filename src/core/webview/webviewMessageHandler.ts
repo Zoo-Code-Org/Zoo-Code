@@ -109,7 +109,7 @@ import {
 	openGitHubAccountManagement,
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
-import { generatedSegments, normalizeSegments, userText } from "../../shared/mentionSegments"
+import { generatedSegments, isEmptyQueuedMessage, normalizeSegments, userText } from "../../shared/mentionSegments"
 import { resolveImageMentions } from "../mentions/resolveImageMentions"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
@@ -4354,6 +4354,9 @@ export const webviewMessageHandler = async (
 
 		case "queueMessage": {
 			const segments = segmentsOf(message)
+			if (isEmptyQueuedMessage(message)) {
+				break
+			}
 			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
 			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
@@ -4364,7 +4367,9 @@ export const webviewMessageHandler = async (
 		}
 		case "editQueuedMessage": {
 			const edit = editQueuedMessagePayloadSchema.safeParse(message.payload)
-			if (edit.success) {
+			if (edit.success && isEmptyQueuedMessage(edit.data)) {
+				provider.log("[editQueuedMessage] Edit dropped: empty text with no image.")
+			} else if (edit.success) {
 				const { id, text, segments: given } = edit.data
 				const queue = provider.getCurrentTask()?.messageQueueService
 				// The edit holds the message during the image scan, so a drain cannot send the old text.

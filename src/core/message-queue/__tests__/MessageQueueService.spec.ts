@@ -191,4 +191,63 @@ describe("MessageQueueService segments", () => {
 			expect(queue.commitEdit(id, token, "late", [])).toBe(false)
 		})
 	})
+
+	// Issue 2475: a drained message that no ask can read goes back to the front.
+	describe("requeueMessage", () => {
+		it("puts a drained message back at the front, ahead of the messages behind it", () => {
+			const queue = new MessageQueueService()
+			const first = queue.addMessage("first")!
+			queue.addMessage("second")
+			expect(queue.drain()).toEqual(first)
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(["second"])
+
+			queue.requeueMessage(first)
+
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(["first", "second"])
+			expect(queue.drain()).toEqual(first)
+		})
+
+		it("keeps a queued message behind another where it is and does not notify listeners", () => {
+			const queue = new MessageQueueService()
+			queue.addMessage("first")
+			const second = queue.addMessage("second")!
+			const states: number[] = []
+			queue.on("stateChanged", (messages) => states.push(messages.length))
+
+			queue.requeueMessage(second)
+
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(["first", "second"])
+			expect(queue.messages).toStrictEqual([expect.objectContaining({ text: "first" }), second])
+			expect(states).toStrictEqual([])
+		})
+
+		it.each([
+			{ label: "empty text", text: "", images: undefined, expected: [] as string[] },
+			{ label: "blank text", text: "   ", images: undefined, expected: [] as string[] },
+			{ label: "image-only text", text: "", images: ["data:image"], expected: [""] },
+			{ label: "image with blank text", text: "  ", images: ["data:image"], expected: ["  "] },
+		])("rejects $label at add unless an image is present", ({ text, images, expected }) => {
+			const queue = new MessageQueueService()
+			queue.addMessage(text, images)
+			expect(queue.messages.map((message) => message.text)).toStrictEqual(expected)
+		})
+
+		it("removes a message when an edit clears its text with no image", () => {
+			const queue = new MessageQueueService()
+			const message = queue.addMessage("to clear")!
+			const token = queue.beginEdit(message.id)!
+
+			expect(queue.commitEdit(message.id, token, "")).toBe(true)
+			expect(queue.messages.map((queued) => queued.text)).toStrictEqual([])
+		})
+
+		it("keeps an image-only message when an edit clears its text", () => {
+			const queue = new MessageQueueService()
+			const message = queue.addMessage("to clear")!
+			const token = queue.beginEdit(message.id)!
+
+			expect(queue.commitEdit(message.id, token, "", ["data:image"])).toBe(true)
+			expect(queue.messages.map((queued) => queued.images)).toStrictEqual([["data:image"]])
+		})
+	})
 })
