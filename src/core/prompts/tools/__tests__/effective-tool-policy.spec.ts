@@ -766,6 +766,7 @@ describe("resolveEffectiveToolPolicy - protocol tool honoring (fresh module)", (
 			mode: "auto",
 			hasActiveSubagents: false,
 			hasBackgroundCommands: false,
+			hasTruncatedCommandOutput: false,
 		})
 		expect(idle.tools.has("run_subagents")).toBe(true)
 		expect(idle.tools.has("start_background_command")).toBe(true)
@@ -773,16 +774,19 @@ describe("resolveEffectiveToolPolicy - protocol tool honoring (fresh module)", (
 		expect(idle.tools.has("manage_subagent_worktree")).toBe(false)
 		expect(idle.tools.has("read_background_output")).toBe(false)
 		expect(idle.tools.has("stop_background_command")).toBe(false)
+		expect(idle.tools.has("read_command_output")).toBe(false)
 
 		const active = resolveEffectiveToolPolicy({
 			mode: "auto",
 			hasActiveSubagents: true,
 			hasBackgroundCommands: true,
+			hasTruncatedCommandOutput: true,
 		})
 		expect(active.tools.has("message_subagent")).toBe(true)
 		expect(active.tools.has("manage_subagent_worktree")).toBe(true)
 		expect(active.tools.has("read_background_output")).toBe(true)
 		expect(active.tools.has("stop_background_command")).toBe(true)
+		expect(active.tools.has("read_command_output")).toBe(true)
 	})
 
 	it("gates read-group extras out of empty-group modes and keeps present_plan in planning modes", () => {

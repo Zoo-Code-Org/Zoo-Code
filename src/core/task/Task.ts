@@ -5844,7 +5844,44 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return {
 			hasActiveSubagents: hasSubagentSessionsForTask(this.taskId),
 			hasBackgroundCommands: BackgroundCommandManager.getInstance().hasProcessesForTask(this.taskId),
+			hasTruncatedCommandOutput: this.hasTruncatedCommandOutput(),
 		}
+	}
+
+	/** Set when execute_command persists a truncated output artifact in this task. */
+	private commandOutputPersisted = false
+
+	public markCommandOutputPersisted(): void {
+		this.commandOutputPersisted = true
+	}
+
+	private hasTruncatedCommandOutput(): boolean {
+		if (this.commandOutputPersisted) {
+			return true
+		}
+		for (const message of this.apiConversationHistory) {
+			if (message.role !== "user" || !Array.isArray(message.content)) continue
+			for (const block of message.content) {
+				if (!block || typeof block !== "object" || block.type !== "tool_result") continue
+				const raw = "content" in block ? block.content : undefined
+				const text =
+					typeof raw === "string"
+						? raw
+						: Array.isArray(raw)
+							? raw
+									.map((part) =>
+										part && typeof part === "object" && "text" in part
+											? String(part.text ?? "")
+											: "",
+									)
+									.join("\n")
+							: ""
+				if (text.includes("persisted. Artifact ID:") || text.includes("Full output saved to artifact")) {
+					return true
+				}
+			}
+		}
+		return false
 	}
 
 	private async getSystemPrompt(

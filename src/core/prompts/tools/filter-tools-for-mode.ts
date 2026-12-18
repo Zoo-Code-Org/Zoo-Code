@@ -77,6 +77,7 @@ export function filterNativeToolsForMode(
 		browserToolEnabled?: boolean
 		hasActiveSubagents?: boolean
 		hasBackgroundCommands?: boolean
+		hasTruncatedCommandOutput?: boolean
 		disabledTools?: string[]
 		modelInfo?: Pick<ModelInfo, "includedTools" | "excludedTools">
 	},
@@ -103,6 +104,7 @@ export function filterNativeToolsForMode(
 		browserToolEnabled: settings?.browserToolEnabled,
 		hasActiveSubagents: settings?.hasActiveSubagents,
 		hasBackgroundCommands: settings?.hasBackgroundCommands,
+		hasTruncatedCommandOutput: settings?.hasTruncatedCommandOutput,
 		codeIndexManager,
 		allowedMcpServers,
 	})

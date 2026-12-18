@@ -153,6 +153,7 @@ export interface EffectiveToolPolicyInput {
 	browserToolEnabled?: boolean
 	hasActiveSubagents?: boolean
 	hasBackgroundCommands?: boolean
+	hasTruncatedCommandOutput?: boolean
 	codeIndexManager?: CodeIndexManager
 	/**
 	 * Optional explicit per-mode MCP server allowlist. When provided it takes
@@ -256,6 +257,7 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		browserToolEnabled,
 		hasActiveSubagents,
 		hasBackgroundCommands,
+		hasTruncatedCommandOutput,
 		codeIndexManager,
 		allowedMcpServers,
 	} = input
@@ -338,6 +340,12 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 	if (hasBackgroundCommands === false) {
 		allowedToolNames.delete("read_background_output")
 		allowedToolNames.delete("stop_background_command")
+	}
+
+	// 6d2. Omit read_command_output until a command output has been persisted (truncated)
+	// into an artifact in this task; otherwise the schema advertises a tool nobody can use.
+	if (hasTruncatedCommandOutput === false) {
+		allowedToolNames.delete("read_command_output")
 	}
 
 	// 6e. Only expose present_plan in planning/orchestration modes unless explicitly included.

@@ -176,4 +176,22 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		expect(result.allowedFunctionNames).toContain("new_task")
 		expect(result.allowedFunctionNames).not.toContain("schedule")
 	})
+
+	it("advertises read_command_output only after a truncated command output exists", async () => {
+		const task = makeTaskDouble()
+		const build = (hasTruncatedCommandOutput: boolean) =>
+			buildNativeToolsArrayWithRestrictions({
+				task,
+				provider: makeProvider(),
+				cwd: "/workspace",
+				mode: "code",
+				customModes: [],
+				experiments: {},
+				apiConfiguration: undefined,
+				hasTruncatedCommandOutput,
+			})
+
+		expect(toolNames((await build(false)).tools)).not.toContain("read_command_output")
+		expect(toolNames((await build(true)).tools)).toContain("read_command_output")
+	})
 })

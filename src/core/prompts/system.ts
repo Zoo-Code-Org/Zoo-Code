@@ -90,6 +90,7 @@ async function generatePrompt(
 		browserToolEnabled: settings?.browserToolEnabled,
 		hasActiveSubagents: settings?.hasActiveSubagents,
 		hasBackgroundCommands: settings?.hasBackgroundCommands,
+		hasTruncatedCommandOutput: settings?.hasTruncatedCommandOutput,
 		codeIndexManager,
 	})
 
