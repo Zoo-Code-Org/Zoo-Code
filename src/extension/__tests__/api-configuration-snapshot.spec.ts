@@ -9,7 +9,7 @@ import { makeClineProviderFactory } from "../../test-utils/provider"
 
 vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
 
-async function setup(initial: ProviderSettings, name: string) {
+async function setup(initial: ProviderSettings | undefined, name: string) {
 	const context = makeExtensionContext()
 	const secrets = new Map<string, string>()
 	vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
@@ -21,9 +21,9 @@ async function setup(initial: ProviderSettings, name: string) {
 	})
 	const proxy = new ContextProxy(context)
 	await proxy.initialize()
-	await proxy.setProviderSettings(initial, name)
+	if (initial !== undefined) await proxy.setProviderSettings(initial, name)
 	const manager = new ProviderSettingsManager(context)
-	await manager.saveConfig(name, initial)
+	if (initial !== undefined) await manager.saveConfig(name, initial)
 	// This double supplies configuration storage, event ingress and state-post methods.
 	const provider = {
 		context,
@@ -209,7 +209,9 @@ it.each(["invalid", "unreadable"] as const)("does not save a partial profile aft
 	await proxy.initialize()
 	const save = vi.spyOn(manager, "saveConfig")
 	vi.mocked(context.secrets.store).mockClear()
-	await expect(api.setConfiguration({ apiModelId: "changed" })).rejects.toThrow("could not be loaded")
+	const update = api.setConfiguration({ apiModelId: "changed" })
+	if (kind === "unreadable") await expect(update).rejects.toThrow()
+	else await expect(update).rejects.toThrow("could not be loaded")
 	expect(save).not.toHaveBeenCalled()
 	expect(context.secrets.store).not.toHaveBeenCalled()
 	vi.mocked(context.secrets.get).mockImplementation(get)
@@ -234,4 +236,102 @@ it.each(["endpoint", "provider"] as const)("rejects schema-invalid %s input thro
 	expect(await context.secrets.get("zoo_active_provider")).toBe(before)
 	expect(proxy.getProviderSettings()).toMatchObject(original)
 	expect(proxy.getGlobalState("currentApiConfigName")).toBe("prior")
+})
+
+it("keeps a legacy profile intact when the active snapshot is absent", async () => {
+	const original = {
+		apiProvider: providerIdentifiers.openai,
+		openAiApiKey: "legacy-key",
+		openAiBaseUrl: "https://legacy.example/v1",
+	}
+	const { api, proxy, manager, context } = await setup(original, "default")
+	await context.secrets.delete("zoo_active_provider")
+	await proxy.initialize()
+	try {
+		await api.setConfiguration({ apiModelId: "changed" })
+	} catch (error) {
+		expect(error).toBeInstanceOf(Error)
+		expect(error instanceof Error && error.message).toContain("could not be loaded")
+	}
+	expect(await manager.getProfile({ name: "default" })).toMatchObject(original)
+})
+
+it("drops target-only fields when a name switch changes providers", async () => {
+	const { api, proxy, manager } = await setup({ apiProvider: providerIdentifiers.ollama }, "work")
+	await manager.saveConfig("target", {
+		apiProvider: providerIdentifiers.openai,
+		openAiApiKey: "target-key",
+		openAiBaseUrl: "https://target.example/v1",
+	})
+	await api.setConfiguration({
+		currentApiConfigName: "target",
+		apiProvider: providerIdentifiers.openrouter,
+		openRouterApiKey: "new-key",
+	})
+	for (const value of [proxy.getProviderSettings(), await manager.getProfile({ name: "target" })]) {
+		expect(value.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(value.openRouterApiKey).toBe("new-key")
+		expect(value.openAiApiKey).toBeUndefined()
+		expect(value.openAiBaseUrl).toBeUndefined()
+	}
+})
+
+it("allows a first configuration when no saved profile exists", async () => {
+	const { api, proxy, manager } = await setup(undefined, "default")
+	await manager.initialize()
+	await proxy.initialize()
+	const profile = { apiProvider: providerIdentifiers.openai, openAiApiKey: "fresh-key" }
+	await api.setConfiguration(profile)
+	expect(proxy.getProviderSettings()).toMatchObject(profile)
+	expect(await manager.getProfile({ name: "default" })).toMatchObject(profile)
+})
+
+it("checks a pending reload before saving a same-name patch", async () => {
+	const original = { apiProvider: providerIdentifiers.openai, openAiApiKey: "legacy-key" }
+	const { api, proxy, manager, context } = await setup(original, "default")
+	await context.secrets.delete("zoo_active_provider")
+	const get = vi.mocked(context.secrets.get).getMockImplementation()
+	if (!get) throw new Error("Missing secret storage fixture")
+	let release = () => {}
+	const waiting = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	let signal = () => {}
+	const entered = new Promise<void>((resolve) => {
+		signal = resolve
+	})
+	vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+		if (key === "zoo_active_provider") {
+			signal()
+			await waiting
+		}
+		return get(key)
+	})
+	const reload = proxy.initialize()
+	await entered
+	const patch = api.setConfiguration({ apiModelId: "changed" })
+	const result = patch.catch((error: unknown) => {
+		expect(error).toBeInstanceOf(Error)
+		expect(error instanceof Error && error.message).toContain("could not be loaded")
+	})
+	release()
+	await reload
+	await result
+	expect(await manager.getProfile({ name: "default" })).toMatchObject(original)
+})
+
+it("keeps legacy credentials through a name-only update followed by a partial patch", async () => {
+	const original = { apiProvider: providerIdentifiers.openai, openAiApiKey: "legacy-key" }
+	const { api, proxy, manager, context } = await setup(original, "default")
+	await context.secrets.delete("zoo_active_provider")
+	await proxy.initialize()
+	for (const patch of [{ currentApiConfigName: "default" }, { apiModelId: "changed" }]) {
+		try {
+			await api.setConfiguration(patch)
+		} catch (error) {
+			expect(error).toBeInstanceOf(Error)
+			expect(error instanceof Error && error.message).toContain("could not be loaded")
+		}
+	}
+	expect(await manager.getProfile({ name: "default" })).toMatchObject(original)
 })

@@ -223,6 +223,39 @@ describe("importExport", () => {
 			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
 		})
 
+		it.each([false, true])("handles an absent imported selection with a valid fallback: %s", async (hasProfile) => {
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({
+					providerProfiles: {
+						currentApiConfigName: "missing",
+						apiConfigs: hasProfile
+							? { saved: { id: "saved-id", apiProvider: providerIdentifiers.openai } }
+							: {},
+					},
+					globalSettings: { mode: "code" },
+				}),
+			)
+			if (!hasProfile)
+				mockProviderSettingsManager.export.mockResolvedValue({
+					currentApiConfigName: "prior-missing",
+					apiConfigs: {},
+				})
+			const result = await importSettingsFromPath("/test/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result.success).toBe(true)
+			if (hasProfile)
+				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(
+					{ id: "saved-id", apiProvider: providerIdentifiers.openai },
+					"saved",
+				)
+			else expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
+			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
+			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", profileMetadata)
+		})
+
 		it("waits for each provider-state write before reporting success", async () => {
 			const providerSettingsWrite = createDeferred<void>()
 			const profileMetadataWrite = createDeferred<void>()

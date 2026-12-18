@@ -1,4 +1,9 @@
-import { isNewProviderProfileName, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
+import { providerIdentifiers } from "@roo-code/types"
+import {
+	isNewProviderProfileName,
+	canInitializeEmptyProviderSettings,
+	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+} from "../activeProviderSettings"
 
 const valid = JSON.stringify({
 	currentApiConfigName: "work",
@@ -16,5 +21,39 @@ it.each([
 	const get = vi.fn<(key: string) => Promise<string | undefined>>().mockResolvedValue(raw)
 	if (label === "read error") get.mockRejectedValue(new Error("storage closed"))
 	await expect(isNewProviderProfileName({ get }, name)).resolves.toBe(expected)
+	await expect(canInitializeEmptyProviderSettings({ get })).resolves.toBe(expected && label !== "new raw name")
 	expect(get).toHaveBeenCalledWith(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+})
+
+it.each([
+	{ profile: { id: "placeholder" }, accepted: true },
+	{ profile: {}, accepted: true },
+	{ profile: { id: 42 }, accepted: false },
+	{ profile: { apiProvider: providerIdentifiers.openai }, accepted: false },
+	{ profile: { openAiBaseUrl: "https://saved.example/v1" }, accepted: false },
+	{ profile: { apiProvider: "removed-provider", openAiApiKey: "saved-key" }, accepted: false },
+	{ profile: null, accepted: false },
+])("allows initialization only for an empty placeholder: $accepted", async ({ profile, accepted }) => {
+	const storage = {
+		get: vi
+			.fn<(key: string) => Promise<string | undefined>>()
+			.mockResolvedValue(JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: profile } })),
+	}
+	expect(await canInitializeEmptyProviderSettings(storage)).toBe(accepted)
+	expect(await isNewProviderProfileName(storage, "default")).toBe(false)
+})
+
+it.each([false, true])("keeps configured non-current profiles closed with a placeholder: %s", async (placeholder) => {
+	const storage = {
+		get: vi.fn<(key: string) => Promise<string | undefined>>().mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "work",
+				apiConfigs: {
+					work: { apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" },
+					...(placeholder ? { default: { id: "empty" } } : {}),
+				},
+			}),
+		),
+	}
+	expect(await canInitializeEmptyProviderSettings(storage)).toBe(false)
 })

@@ -5536,7 +5536,7 @@ describe("ClineProvider", () => {
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
 			await first.contextProxy.initialize()
-			await first.contextProxy.setValue("currentApiConfigName", "first")
+			await first.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
 			await first.handleModeSwitch("new-mode")

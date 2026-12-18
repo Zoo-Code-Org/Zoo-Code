@@ -74,12 +74,39 @@ export function pickActiveProviderValues(values: object): ActiveProviderSettings
 }
 
 /** Inspect raw names so schema drift cannot turn recovery data into an apparently new profile. */
-export async function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+export function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+	return checkProviderProfileName(storage, name)
+}
+
+/** Empty initialization must not expose any saved profile to a partial write. */
+export async function canInitializeEmptyProviderSettings(storage: Pick<SecretStorage, "get">): Promise<boolean> {
 	try {
 		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 		if (raw === undefined) return true
 		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
-		return profiles.success && !Object.hasOwn(profiles.data.apiConfigs, name)
+		return (
+			profiles.success &&
+			Object.values(profiles.data.apiConfigs).every(
+				(profile) =>
+					typeof profile === "object" &&
+					profile !== null &&
+					!Array.isArray(profile) &&
+					Object.entries(profile).every(([key, value]) => key === "id" && typeof value === "string"),
+			)
+		)
+	} catch {
+		return false
+	}
+}
+
+async function checkProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+	try {
+		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+		if (raw === undefined) return true
+		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
+		if (!profiles.success) return false
+		if (!Object.hasOwn(profiles.data.apiConfigs, name)) return true
+		return false
 	} catch {
 		return false
 	}

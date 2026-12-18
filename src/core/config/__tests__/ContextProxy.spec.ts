@@ -117,7 +117,9 @@ describe("ContextProxy", () => {
 		})
 
 		it("should initialize secret cache with all secret keys", () => {
-			expect(mockSecrets.get).toHaveBeenCalledTimes(SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length + 1)
+			expect(new Set(mockSecrets.get.mock.calls.map(([key]) => key)).size).toBe(
+				SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length + 2,
+			)
 			for (const key of SECRET_STATE_KEYS) {
 				expect(mockSecrets.get).toHaveBeenCalledWith(key)
 			}

@@ -28,6 +28,7 @@ import {
 	ACTIVE_PROVIDER_SECRET_KEY,
 	isActiveProviderKey,
 	loadActiveProviderSettings,
+	canInitializeEmptyProviderSettings,
 	pickActiveProviderValues,
 	parseActiveProviderValues,
 	assertProviderProfileBound,
@@ -197,7 +198,9 @@ export class ContextProxy {
 		const active = loadedActive
 
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
-		this.canPatchProviderSettings = active.status === "loaded" || active.status === "missing"
+		this.canPatchProviderSettings =
+			active.status === "loaded" ||
+			(active.status === "missing" && (await canInitializeEmptyProviderSettings(this.originalContext.secrets)))
 		if (active.status === "invalid" || active.status === "unreadable") {
 			console.error(`[ContextProxy] Provider settings are ${active.status}; credentials were not loaded`)
 		}

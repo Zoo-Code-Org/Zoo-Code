@@ -697,14 +697,18 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			const globals = Object.fromEntries(Object.entries(values).filter(([key]) => !isActiveProviderKey(key)))
 			await proxy.setValues(globals)
 			await proxy.setProviderSettings({ ...pickActiveProviderValues(seed), ...profilePatch }, targetName)
+			if (changesProfile)
+				await manager.saveConfig(targetName, pickActiveProviderValues(proxy.getProviderSettings()))
+		} else if (changesProfile) {
+			await proxy.withProviderSettingsMutation(async (commit) => {
+				const currentName = proxy.getGlobalState("currentApiConfigName") || "default"
+				const globals = Object.fromEntries(Object.entries(values).filter(([key]) => !isActiveProviderKey(key)))
+				await proxy.setValues(globals)
+				await commit({ ...pickActiveProviderValues(proxy.getProviderSettings()), ...profilePatch }, currentName)
+				await manager.saveConfig(currentName, pickActiveProviderValues(proxy.getProviderSettings()))
+			})
 		} else {
 			await proxy.setValues(values)
-		}
-		if (changesProfile) {
-			await manager.saveConfig(
-				proxy.getGlobalState("currentApiConfigName") || "default",
-				pickActiveProviderValues(proxy.getProviderSettings()),
-			)
 		}
 		if (values.modeApiConfigs) {
 			await Promise.all(

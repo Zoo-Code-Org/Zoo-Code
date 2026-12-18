@@ -167,3 +167,32 @@ it.each(["replace", "patch"].flatMap((entry) => ["endpoint", "provider"].map((fa
 		expect(proxy.getGlobalState("currentApiConfigName")).toBe("prior")
 	},
 )
+
+it("rejects a stored credential without a provider on load", async () => {
+	const { proxy, context } = await setup()
+	const raw = JSON.stringify({ version: 1, values: { openAiApiKey: "unbound-key" } })
+	await context.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, raw)
+	expect(await loadActiveProviderSettings(context.secrets)).toEqual({ status: "invalid", record: raw })
+	await proxy.initialize()
+	expect(proxy.isProviderSettingsAvailable).toBe(false)
+	expect(await context.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(raw)
+})
+
+it.each(["late", "repeat"] as const)("rejects a %s mutation commit without another write", async (kind) => {
+	const { proxy, context, secrets } = await setup()
+	await proxy.setProviderSettings(profiles[0], "original")
+	let savedCommit: ((values: ProviderSettings, name?: string) => Promise<void>) | undefined
+	await proxy.withProviderSettingsMutation(async (commit) => {
+		savedCommit = commit
+		if (kind === "repeat") {
+			await commit(profiles[1], "first")
+			vi.mocked(context.secrets.store).mockClear()
+			expect(() => commit(profiles[2], "second")).toThrow("no longer available")
+		}
+	})
+	const before = secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+	vi.mocked(context.secrets.store).mockClear()
+	if (kind === "late") expect(() => savedCommit?.(profiles[1], "late")).toThrow("no longer available")
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+})
