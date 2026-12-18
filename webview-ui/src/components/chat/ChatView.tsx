@@ -676,7 +676,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			latestActivity?.ask === "resume_completed_task")
 
 	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
-	const canCancelTask = (taskLoopActive ?? isStreaming) && !waitingForInput && !turnCompleted
+	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
+	const canCancelTask = turnActive && !waitingForInput
+	// Proceed and Kill are available while the command is still running.
+	const showToolActivity = turnActive && (!waitingForInput || clineAsk === "command_output")
 
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
@@ -1631,7 +1634,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					isToolActive={
 						activeToolTs === undefined
 							? undefined
-							: canCancelTask && !!activeMember && activeMember.autoApprovalDecision !== "deny"
+							: showToolActivity && !!activeMember && activeMember.autoApprovalDecision !== "deny"
 					}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
@@ -1669,7 +1672,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			completionResultTs,
 			handleRowHeightChange,
 			isStreaming,
-			canCancelTask,
+			showToolActivity,
 			activeToolTs,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
