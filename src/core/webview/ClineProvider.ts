@@ -722,6 +722,20 @@ export class ClineProvider
 		this.taskRegistry.push(task)
 		task.emit(RooCodeEventName.TaskFocused)
 
+		// Claim the task session in shared storage (#2918). A second window's
+		// startup reconciliation reads the claim and leaves the delegation of
+		// a task this host runs live alone.
+		await this.taskHistoryStore.acquireSessionClaim(task.taskId)
+
+		// The task can be evicted while the claim write is pending (#2918).
+		// Release the claim and stop; preparation must not run for a removed task.
+		// The registry returns the pushed object itself (TaskRegistry map), so
+		// a different reference means eviction or a same-id replacement ran.
+		if (this.taskRegistry.getById(task.taskId) !== task) {
+			await this.taskHistoryStore.releaseSessionClaim(task.taskId)
+			return
+		}
+
 		// Perform special setup provider specific tasks.
 		await this.performPreparationTasks(task)
 
@@ -768,6 +782,12 @@ export class ClineProvider
 		if (task) {
 			task.emit(RooCodeEventName.TaskUnfocused)
 
+			// Release the session claim before the abort completes so the
+			// shared store stops advertising this host as the session owner
+			// (#2918). Awaited: a later acquire for the same task id (parent
+			// reopen) must not be undone by a stale release.
+			await this.taskHistoryStore.releaseSessionClaim(task.taskId)
+
 			try {
 				// Abort the running task and set isAbandoned to true so
 				// all running promises will exit as well.
@@ -803,6 +823,8 @@ export class ClineProvider
 
 		this.taskRegistry.remove(task.taskId)
 		task.emit(RooCodeEventName.TaskUnfocused)
+
+		await this.taskHistoryStore.releaseSessionClaim(task.taskId)
 
 		removeTaskEventListeners(this.taskEventListeners, task)
 
@@ -1079,7 +1101,7 @@ export class ClineProvider
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
 		this.taskTitleService.dispose()
-		this.taskHistoryStore.dispose()
+		await this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
 		this.diagnosticsRequestBroker.dispose()
