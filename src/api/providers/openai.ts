@@ -353,6 +353,17 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			const message = response.choices?.[0]?.message
 			signatureReader.update(message?.tool_calls)
 
+			// Yield text before tool calls, as the streaming route does by arrival order.
+			// The presenter walks blocks in yield order and waits on a followup ask.
+			// A tool-first yield hides the analysis text until after the user reply (issue 688).
+			// Guard on content: streaming emits no text chunk when no text arrives.
+			if (message?.content) {
+				yield {
+					type: "text",
+					text: message.content,
+				}
+			}
+
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
@@ -364,11 +375,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						}
 					}
 				}
-			}
-
-			yield {
-				type: "text",
-				text: message?.content || "",
 			}
 
 			yield this.processUsageMetrics(response.usage, modelInfo)
@@ -694,6 +700,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			const message = response.choices?.[0]?.message
+
+			// Yield text before tool calls, as the streaming route does by arrival order (issue 688).
+			// Guard on content: streaming emits no text chunk when no text arrives.
+			if (message?.content) {
+				yield {
+					type: "text",
+					text: message.content,
+				}
+			}
+
 			if (message?.tool_calls) {
 				for (const toolCall of message.tool_calls) {
 					if (toolCall.type === "function") {
@@ -707,10 +723,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				}
 			}
 
-			yield {
-				type: "text",
-				text: message?.content || "",
-			}
 			yield this.processUsageMetrics(response.usage)
 		}
 	}

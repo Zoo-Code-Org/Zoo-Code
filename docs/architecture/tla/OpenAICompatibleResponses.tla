@@ -29,6 +29,19 @@
 \* Run each config with OpenAICompatibleResponsesMC.tla. Metadata must be outside the repo.
 \* Unit gate: openai.spec.ts, openai-compatible-responses.spec.ts, and responses-api-contract.spec.ts.
 \* The model checks the request boundary. It does not prove the code correct.
+\* Issue 688 adds one response-order rule. The non-streaming chat yield puts tool calls before text.
+\* The presenter walks blocks in yield order and waits on a followup ask.
+\* So analysis text shows only after the user reply.
+\* Rule: ResponseOrder requires text before tool calls in every chat route.
+\* Sources: OpenAiHandler.createMessage non-streaming branch and OpenAiHandler.createO3Message non-streaming branch.
+\* Sink: presentAssistantMessageBlock walks assistantMessageContent in yield order.
+\* The completion entrypoint maps to completePrompt. It has no tool path. So the rule exempts it.
+\* Ratchet for issue 688: 0 covered, 1 added, 0 gap. The order failure is one sentence.
+\* Expectation before the run: the base config fails ResponseOrder on the unfixed oracle.
+\* Sabotage config: TextAfterTools must fail ResponseOrder.
+\* Gate result: base config passes with 6912 states. TextAfterTools fails ResponseOrder.
+\* All other configs keep their prior pass or fail roles. Replay on real code: openai.spec.ts RED then GREEN.
+\* Cost: one spec extension, one sabotage config, two test assertions. No new state variable.
 CONSTANTS RequestBoundary, CleanupBoundary, InitialListenerBoundary
 VARIABLES source, phase, listener, aborted
 vars == <<source, phase, listener, aborted>>
@@ -94,4 +107,11 @@ ListenerReleased == phase \in {"done", "buildFailed"} => ~listener
 Streaming == RequestBuilt => sink.streaming = (source.entrypoint = "message" /\ source.streaming # "off")
 ExtraBody == RequestBuilt => sink.extra = source.extra
 WellFormed == RequestBuilt => ~sink.badText
+\* Chat routes yield text before tool calls. Streaming does so by arrival order.
+\* Non-streaming routes must do so by explicit yield order.
+ResponseOrder == RequestBuilt =>
+    \/ source.entrypoint = "completion"
+    \/ ~source.tools
+    \/ sink.streaming
+    \/ sink.textFirst
 ====
