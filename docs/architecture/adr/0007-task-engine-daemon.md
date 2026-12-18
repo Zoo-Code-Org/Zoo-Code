@@ -33,7 +33,7 @@ Terms used below:
 - **Engine**: the code that runs tasks: `legacy` (today's `Task` and `ClineProvider`), `kernel` (this ADR, in the daemon), or `browser` (Part B).
 - **Owner**: the one engine allowed to run a task at a given time.
 - **Client tool**: a tool that an IDE client contributes and runs on behalf of the owner, because only that client can reach the API it needs.
-- **ADR-0003 generation check**: the attempt generation from [ADR-0003](./0003-attempt-generation.md). A write from an older attempt is rejected.
+- **ADR-0003 generation check**: the attempt generation from [ADR-0003](./0003-attempt-generation.md). It rejects a stale completion and a stale pending-action settlement from an older attempt. It does not check other writes.
 - **Input**: anything a client sends into a turn: a prompt, a queued message, an approval, or an answer to an ask.
 - **`LIFE-GAP-nnn`**: an entry in the [task lifecycle gap report](../task-lifecycle-gap-report.md). **P1 to P8**: the workstreams in the [remediation blocks](../task-lifecycle-remediation-blocks.md).
 - **Review models**: TLA+ models that checked these rules during design review. Each model fails without its rule and passes with it. Phase 1 adds them to `docs/architecture/tla/`.
@@ -77,6 +77,7 @@ Part B: the kernel imports no Node built-ins, so the same bundle runs in both ho
 - **Daemon.** A Node process, one per user and storage path. It runs on the desktop, in a remote extension host (SSH, WSL, dev containers), in Codespaces, and on any server the user runs. Every client that shares its storage path connects to it. VS Code and JetBrains have different storage paths, so each runs its own daemon on the same machine.
 - **Browser host (Part B).** The kernel inside the VS Code for the Web extension host. One tab per workspace is the leader and owns the tasks. The other tabs are clients. A task stops when the last tab for its workspace closes, and it resumes from the journal when a tab opens again. The browser host accepts no remote connections.
     - Part B storage is per workspace and best effort. In the extension host, `navigator.storage.persist()` is not available, and other web extensions in the same workspace share the origin. These are assumptions from VS Code's source and a local test harness. Phase 9b measures them on vscode.dev and github.dev. The browser host therefore does not depend on a quota or on persistence. It offers export of a task bundle into the workspace, and it encrypts secrets with a passphrase.
+    - Part B trusts the other web extensions that share the origin. It does not detect a change that they make to the journal. On desktop, an extension can already change task files, because the extension host has the permissions of VS Code.
     - Alternatives considered: requesting persistent storage (rejected: the API is not available in the extension host), and keeping tasks only in `globalStorageUri` (rejected: it does not support the random-access writes that the journal needs).
 
 No Zoo backend exists. Each place the user works maps to one owner:
@@ -89,6 +90,10 @@ No Zoo backend exists. Each place the user works maps to one owner:
 | Phone, another machine, chat adapters                 | A daemon                     | The user's own tunnel (SSH, Tailscale, cloudflared, or VS Code dev tunnels), `remote` role |
 | JetBrains AI Assistant, Zed                           | A daemon                     | The ACP adapter, `acp` role                                                                |
 
+- The daemon listens on the loopback address only.
+- A remote client reaches the daemon only through an encrypted tunnel or TLS. A client never sends a token over plain HTTP or WebSocket across a network. Only the last hop, from the tunnel endpoint to the loopback address on the daemon's machine, can be plain.
+- Remote access needs a daemon that an IDE client started and gave workspaces and secrets to (decisions 8 to 10). After a daemon or machine restart, a user must open an IDE window again.
+
 VS Code's Agents window is not a supported client. It sends its connection token in the WebSocket URL, and a URL token can leak through tunnel and proxy logs.
 
 - Alternatives considered: a URL token with the `remote` role (rejected: a leaked token could approve edits until revoked), and a URL token accepted on loopback only (rejected: it adds little, because the Zoo webview already serves local users).
@@ -100,6 +105,7 @@ VS Code's Agents window is not a supported client. It sends its connection token
 - A journal append returns only after a durable commit. In SQLite this is `synchronous = FULL`.
 - Part B: in IndexedDB, an append uses `durability: "strict"` and returns only on the transaction's `complete` event. Browsers treat `strict` as a hint, so durability in the browser host is best effort. A browser crash or power loss can lose the last intent entry, and the at-most-once rule in decision 4 holds only for entries that survived.
 - AHP actions and the `history_item.json` record are projections of the journal. The owner writes them only after the journal append commits.
+- For a task with `origin` `ide`, the legacy message files `ui_messages.json` and `api_conversation_history.json` are also projections. The legacy engine needs both to resume a task.
 - Each projection write carries the key `(taskId, journalSeq)`. A projection ignores a write with a key it has already applied. That key is how the host drops duplicates.
 - An approval is a request to the owner. The owner checks it, appends it to the journal, then replies and sends the AHP action. No client writes task state directly.
 - An approval is valid until its expiry. On recovery, a journaled approval for a step with no intent entry is void if it has expired. The owner then asks again.
@@ -108,11 +114,11 @@ VS Code's Agents window is not a supported client. It sends its connection token
 
 Each tool declares one class:
 
-| Class        | Examples                                                 | On recovery after a crash                                                                                                                                                                                                                     |
-| ------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Replayable   | Model call                                               | Runs again. Partial output is not journaled. Clients get a reset event and discard the partial text.                                                                                                                                          |
-| Idempotent   | File edit with content hashes                            | The step records the expected hash before and after the edit. If the file has the "after" hash, the edit already applied and the step completes. If it has the "before" hash, the edit applies. Any other content is a conflict for the user. |
-| At most once | `execute_command`, MCP tool call, an edit without hashes | The step appends a durable `intent` entry before the side effect. On recovery, an `intent` with no result becomes `interrupted`. The kernel does not run it again. The user decides.                                                          |
+| Class        | Examples                                                 | On recovery after a crash                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replayable   | Model call                                               | Runs again. Partial output is not journaled. Clients get a reset event and discard the partial text.                                                                                                                                                                                                                                                                            |
+| Idempotent   | File edit with content hashes                            | The step records the expected hash before and after the edit. If the file has the "after" hash, the edit already applied and the step completes. If it has the "before" hash, the edit applies. The host checks the hash again immediately before the write. Any other content is a conflict for the user. An external save between that check and the write can still be lost. |
+| At most once | `execute_command`, MCP tool call, an edit without hashes | The step appends a durable `intent` entry before the side effect. On recovery, an `intent` with no result becomes `interrupted`. The kernel does not run it again. The user decides.                                                                                                                                                                                            |
 
 The kernel retries nothing automatically. A tool may opt in to retries only if it is replayable or idempotent.
 
@@ -129,18 +135,23 @@ The review model `StepClasses` checks the at-most-once rule: it fails if the sid
     - A write from an engine that does not own the record is rejected.
 - `transferOwner(taskId, from, to)` is the only way to change `engine`. It also checks `from` against the record on disk under the lock.
 - **Pair writes.** A pair write needs the writer to own both records. The pair is not atomic across processes: each file has its own lock. If the second write is rejected, the ADR-0005 roll-forward rules apply.
+- **Linked tasks.** A parent and its linked children change engine as one group. The transfer writes one record at a time, so an interruption can split the group.
+    - No engine resumes or reconciles a task of a split group.
+    - A split group always completes toward `legacy`, also when a later build restores the kind, because the kernel never takes a `legacy` task.
+    - The running daemon finishes the transfer, or the legacy engine does so after it takes the daemon's lock. A repeated transfer skips the records that already moved.
 - **Children.** A child task gets its parent's engine and `origin`, even if new tasks of its kind would now start in another engine (decision 13).
 - Before a run continues, the engine checks that it still owns the task.
 - **Ownership changes in two cases only:**
-    - **Handover.** A live owner drains the task: it ends each run as `interrupted`, then calls `transferOwner`.
-    - **Takeover after a revert.** When a task's kind is not in the running build's flip set (decision 13) and the daemon is dead, the legacy engine takes the daemon's lock to prove it is dead, then calls `transferOwner` from `kernel` to `legacy`. It skips tasks whose `origin` is `acp`.
+    - **Handover.** A live owner first closes the task to new input, and tells a client that sends one that the input was not accepted. It then drains the task: it ends each run as `interrupted`, brings the projections up to date, then calls `transferOwner`.
+    - **Takeover after a revert.** When a task's kind is not in the running build's flip set (decision 13) and the daemon is dead, the legacy engine takes the daemon's lock to prove it is dead, then brings the legacy files up to date from the journal, then calls `transferOwner` from `kernel` to `legacy`. It skips tasks whose `origin` is `acp`.
 - The kernel never takes a `legacy` task. When the user resumes a legacy task whose kind is in the flip set, the kernel starts a new task from the legacy history, and the original becomes read-only. The history shows one continued task.
     - If the legacy task is running in any window, the resume continues it in the legacy engine.
     - The kernel reads the legacy history read-only, so this also works after the legacy engine is deleted.
-    - The original stays unchanged. After a revert, the legacy engine continues the new task from its `history_item.json` (decision 13).
+    - The original stays unchanged. After a revert, the legacy engine continues the new task from its legacy files (decision 13).
+    - The new task keeps the session authority that the original recorded (decision 7).
     - A task never moves live between engines or hosts.
 
-The review models `EngineOwner`, `DelegOwner`, and `Takeover` cover these rules. `Takeover` covers the kernel-to-legacy direction only, because the kernel never takes a legacy task. In `DelegOwner`, child inheritance means the fixed configuration never produces a parent and child with different engines, so the pair-write rule is stated but not exercised there.
+The review models `EngineOwner`, `DelegOwner`, and `Takeover` cover these rules. `Takeover` covers the kernel-to-legacy direction only, because the kernel never takes a legacy task. Phase 1 extends it to cover a split group. In `DelegOwner`, child inheritance means the fixed configuration never produces a parent and child with different engines, so the pair-write rule is stated but not exercised there.
 
 ### 6. One daemon per storage path
 
@@ -175,6 +186,8 @@ The review models `EngineOwner`, `DelegOwner`, and `Takeover` cover these rules.
     - Alternatives considered for the default: read-only tools plus edits with a preview (rejected: a remote approver could confirm an edit to an executable path such as `.git/hooks` or a `package.json` script), and an empty set (rejected: a remote client could not follow a task's progress).
     - In a session with `acp` or `ide` authority, the auto-approval settings apply as they do today.
     - This rule covers inputs from clients. Text that the model reads from files or tools can still carry instructions, as it can today.
+    - The `history_item.json` projection records the session authority. The legacy engine enforces it for a task that returns from the kernel.
+    - For such a task with `remote` authority, the legacy engine ignores the auto-approval settings for every tool outside the default remote set. A read, list, or search outside the task's workspace also needs an approval, as in the daemon. A child task inherits these limits. The legacy engine has no action that raises the authority.
 - **Tokens.**
     - Each remote device gets its own token from a pairing step that a user starts in an IDE client. The daemon stores only a hash, and the user can revoke it.
     - **Pairing.** The IDE client shows a one-time pairing PIN, both as text and as a QR code that also holds the daemon's address. The PIN has 8 characters from a 20-character alphabet, as RFC 8628 section 6.1 recommends for user codes. It is valid for 5 minutes and usable once, and pairing closes after 5 failed attempts. The device sends the PIN to the daemon over the user's tunnel and receives its device token.
@@ -213,6 +226,8 @@ The review models `EngineOwner`, `DelegOwner`, and `Takeover` cover these rules.
 ### 10. Lifetime
 
 - The daemon stays up while any run is active. A run that waits for user input does not count, because it is durable.
+- The daemon does not exit on idle while a paired remote device exists. A stopped daemon cannot accept a remote connection. As a result, the daemon can hold secrets in memory for a long time without an IDE window.
+    - Alternatives considered: a service unit or an on-demand launcher (rejected: a new daemon has no secrets and no workspace environment until an IDE client connects).
 - An idle shutdown and an upgrade use the same drain:
     1. Stop starting steps.
     2. Wait for running steps to finish. After a timeout, stop each running step's process tree, then append `interrupted` for it.
@@ -245,13 +260,17 @@ A client tool fails as `cancelled` when its client disconnects past the grace pe
 
 The kernel replaces the legacy engine in the same way as the [run-state kernel tickets](../task-lifecycle-run-state-kernel-tickets.md): shadow first, then small flip PRs, with no user setting and no runtime switch.
 
-- **Shadow.** The kernel receives the legacy engine's events for a task (model output, tool results, approvals, and inputs) and computes its own journal and projections, with no side effects. A comparison reports any divergence. Like the run-state kernel's comparison, it runs only in pre-release builds (`process.env.PKG_RELEASE_CHANNEL === "prerelease"`) and in Development and Test extension modes. A change stays in pre-release builds for only a few days before a release, so each shadow window is short. A flip PR lands only after the comparison for its kind of task has run clean through at least one pre-release window. The gate never chooses which engine runs a task. The shadow checks the turn loop and the projections only. Recovery, step classes, ownership, and environments are checked by the TLA+ models and the e2e tests.
+- **Shadow.** The kernel receives the legacy engine's events for a task (model output, tool results, approvals, and inputs) and computes its own journal and projections, with no side effects. A comparison reports any divergence. Like the run-state kernel's comparison, it runs only in pre-release builds (`process.env.PKG_RELEASE_CHANNEL === "prerelease"`) and in Development and Test extension modes. A change stays in pre-release builds for only a few days before a release, so each shadow window is short. A flip PR lands only after the comparison for its kind of task has run clean through at least one pre-release window. The gate never chooses which engine runs a task. The shadow checks the turn loop and the projections only. The projection comparison includes `ui_messages.json` and `api_conversation_history.json`, because rollback depends on them. Recovery, step classes, ownership, and environments are checked by the TLA+ models and the e2e tests.
 - **Flip set.** Each task record has a `kind` (for example, a top-level task from VS Code), and a child gets its parent's kind. Each build has a compile-time set of flipped kinds. An empty set means no flipped kind runs in the kernel. ACP kinds are not in the set.
-- **Flips.** Each flip PR adds one kind to the flip set, so new tasks of that kind start in the kernel. The daemon accepts a new top-level task in the kernel only if its kind is in the daemon's own flip set. Otherwise it tells the client to start the task in the legacy engine, so a window that has not reloaded after a revert cannot start a task of the removed kind in the kernel. A revert takes effect when the first window reloads and replaces the daemon (decision 6). Like any change, a flip ships in pre-release builds for a few days before a release. Children follow decision 5. Existing legacy tasks stay in the legacy engine until the user resumes one (decision 5).
+- **Flips.** Each flip PR adds one kind to the flip set, so new tasks of that kind start in the kernel. The daemon accepts a new top-level task in the kernel only if its kind is an ACP kind or is in the daemon's own flip set. Otherwise it tells the client to start the task in the legacy engine, so a window that has not reloaded after a revert cannot start a task of the removed kind in the kernel. A revert takes effect when the first window reloads and replaces the daemon (decision 6). Like any change, a flip ships in pre-release builds for a few days before a release. Children follow decision 5. Existing legacy tasks stay in the legacy engine until the user resumes one (decision 5).
 - **Rollback.** Rollback is a revert of the flip PR, which removes the kind from the flip set. When the reverted build starts, the daemon hands over each kernel task of a removed kind with `origin` `ide`. A running daemon from the previous build drains first (decisions 6 and 10). If the daemon is dead, the legacy engine takes over those tasks after it takes the daemon's lock (decision 5). Tasks of kinds still in the flip set stay in the kernel.
 - **Clients with no legacy engine.** ACP sessions have no legacy engine, so ACP kinds always run in the kernel and are never in the flip set. A flip revert does not change ACP tasks. Rollback of ACP is a revert of the PR that adds the ACP adapter.
+- **Downgrade limit.** A release without the ownership guard does not check `engine`, and no later change can make it check. The guard therefore ships in stable releases before the first flip PR. After kernel tasks exist, a downgrade to a release without the guard is unsupported. This limit reduces the risk and does not remove it.
 - **JetBrains.** The JetBrains plugin has its own storage path and its own daemon. After phase 10 it has no legacy engine, so its rollback is the previous plugin version.
-- The legacy engine opens a kernel task from `history_item.json` after a handover or a takeover.
+- The legacy engine opens a kernel task from `history_item.json`, `ui_messages.json`, and `api_conversation_history.json` after a handover or a takeover. In `api_conversation_history.json`, each tool call without a result gets a `tool_result`, because model APIs reject an unanswered tool call. A call that did not start gets the "interrupted" text that legacy resume writes today.
+- A call with an `intent` and no result can have run. Its `tool_result` says that the outcome is unknown. The legacy resume prompt lists each such call, and the task continues only after the user answers. After that, the legacy engine does not auto-approve at-most-once tools for that task.
+- An accepted input that no turn has used goes into `ui_messages.json`, marked as not sent, so that the user can send it again. The legacy message queue is in memory only. This applies to a handover and a takeover.
+- The code that rollback needs ships before the first flip PR, and a flip revert does not remove it. This code reads the journal, writes the legacy files, and enforces session authority in the legacy engine.
 
 ### 14. No native modules
 
@@ -259,14 +278,14 @@ The kernel and the daemon load no native modules and no build tooling at runtime
 
 ## Consequences
 
-- One process owns each task. The cross-host lifecycle cases go away. The ADR-0003 generation check stays inside a host, to reject writes from an older attempt.
+- One process owns each task. The cross-host lifecycle cases go away. The ADR-0003 generation check stays inside a host, to reject stale completions and settlements from an older attempt.
 - Ownership, step classes, approvals, and shutdown follow rules that the review models check.
 - Ownership changes only by handover from a live owner, or by takeover from a dead daemon when a revert removes a task's kind from the flip set.
 - No runtime switch exists. Rolling back the kernel needs a release with the flip reverted.
 - The JetBrains plugin stops emulating VS Code.
 - `engines.vscode` rises to at least `^1.101.0`, because `node:sqlite` needs Node 22.13 or later.
 - Part B: Zoo runs in VS Code for the Web with fewer tools. A task there stops with its last tab and is not reachable remotely.
-- New work: the kernel journal, the daemon host, roles and pairing, session authority, the shadow comparison, the environment resolver, the ownership guard, and the editor clients.
+- New work: the kernel journal, the daemon host, roles and pairing, session authority, the shadow comparison, the environment resolver, the ownership guard, the legacy projections and authority check, and the editor clients.
 
 ## Alternatives considered
 
