@@ -57,6 +57,19 @@ describe("ExecaTerminal", () => {
 		expect(execution.getUnretrievedOutput()).toBe("last")
 	})
 
+	it("flushes output held by the throttle before returning control", () => {
+		const terminal = new ExecaTerminal(1, process.cwd())
+		const subprocess = new ExecaTerminalProcess(terminal)
+		const foreground = vi.fn()
+		const returned = vi.fn(() => expect(foreground).toHaveBeenCalledExactlyOnceWith("throttled\n"))
+		subprocess.on("line", foreground)
+		subprocess.on("continue", returned)
+		subprocess["fullOutput"] = "throttled\n"
+		subprocess.continue()
+		expect(returned).toHaveBeenCalledOnce()
+		expect(subprocess.getUnretrievedOutput()).toBe("")
+	})
+
 	it("should run terminal commands and collect output", async () => {
 		// TODO: Run the equivalent test for Windows.
 		if (process.platform === "win32") {

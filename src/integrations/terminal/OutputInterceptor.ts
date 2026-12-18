@@ -16,7 +16,7 @@ export interface OutputInterceptorOptions {
 	/** The command string being executed */
 	command: string
 	/** Directory path where command output artifacts will be stored */
-	storageDir: string
+	storageDir?: string
 	/** Staging filename for callers that publish a reference after finalization. */
 	artifactFileName?: string
 	/** Size category for the preview buffer (small/medium/large) */
@@ -80,7 +80,7 @@ export class OutputInterceptor {
 
 	private outputFile?: { stream: fs.WriteStream; completion: Promise<boolean> }
 	private spillFailed = false
-	private artifactPath: string
+	private readonly artifactPath: string | null
 	private totalBytes: number = 0
 	private overflowed = false
 	private finalized = false
@@ -99,7 +99,9 @@ export class OutputInterceptor {
 		this.previewBytes = TERMINAL_PREVIEW_BYTES[options.previewSize]
 		this.headBudget = Math.floor(this.previewBytes / 2)
 		this.tailBudget = this.previewBytes - this.headBudget
-		this.artifactPath = path.join(options.storageDir, options.artifactFileName ?? `cmd-${options.executionId}.txt`)
+		this.artifactPath = options.storageDir
+			? path.join(options.storageDir, options.artifactFileName ?? `cmd-${options.executionId}.txt`)
+			: null
 	}
 
 	/**
@@ -126,6 +128,10 @@ export class OutputInterceptor {
 
 		// Always update the head/tail preview buffers
 		this.addToPreviewBuffers(chunk)
+		if (!this.artifactPath) {
+			this.overflowed = this.omittedBytes > 0
+			return
+		}
 
 		// Handle disk spilling for full output preservation
 		if (!this.overflowed) {
@@ -268,11 +274,13 @@ export class OutputInterceptor {
 	 * @private
 	 */
 	private spillToDisk(): void {
+		const artifactPath = this.artifactPath
+		if (!artifactPath) return
 		this.overflowed = true
 		const chunks = this.pendingChunks
 		this.pendingChunks = []
 		try {
-			const dir = path.dirname(this.artifactPath)
+			const dir = path.dirname(artifactPath)
 			if (!fs.existsSync(dir)) {
 				try {
 					// The task owns the parent directory. A late command cannot recreate it after deletion.
@@ -282,7 +290,7 @@ export class OutputInterceptor {
 				}
 			}
 
-			const stream = fs.createWriteStream(this.artifactPath)
+			const stream = fs.createWriteStream(artifactPath)
 			// Observe failure before the first write, even if the command is still running.
 			let opened = false
 			stream.once("open", () => {
@@ -296,7 +304,7 @@ export class OutputInterceptor {
 					// Only remove output this stream opened, after releasing the file handle.
 					if (opened) {
 						await closed
-						await fs.promises.unlink(this.artifactPath).catch((cleanupError: unknown) => {
+						await fs.promises.unlink(artifactPath).catch((cleanupError: unknown) => {
 							console.warn("[OutputInterceptor] Could not remove partial command output:", cleanupError)
 						})
 					}
@@ -348,22 +356,19 @@ export class OutputInterceptor {
 		}
 		const saved = await this.outputFile?.completion
 
-		// Prepare preview: head + [omission indicator] + tail
-		let preview: string
-		if (this.omittedBytes > 0) {
-			const omissionIndicator = `\n[...${this.omittedBytes} bytes omitted...]\n`
-			preview = this.headBuffer + omissionIndicator + this.tailBuffer
-		} else {
-			// No truncation, just combine head and tail (or head alone if tail is empty)
-			preview = this.headBuffer + this.tailBuffer
-		}
 
 		return {
-			preview,
+			preview: this.getPreview(),
 			totalBytes: this.totalBytes,
 			artifactPath: saved && !this.spillFailed ? this.artifactPath : null,
 			truncated: this.overflowed,
 		}
+	}
+
+	/** Read the bounded model preview without closing the running command's capture. */
+	getPreview(): string {
+		const omission = this.omittedBytes > 0 ? `\n[...${this.omittedBytes} bytes omitted...]\n` : ""
+		return this.headBuffer + omission + this.tailBuffer
 	}
 
 	/**
@@ -388,7 +393,7 @@ export class OutputInterceptor {
 	 *
 	 * @returns The absolute path to the artifact file
 	 */
-	getArtifactPath(): string {
+	getArtifactPath(): string | null {
 		return this.artifactPath
 	}
 

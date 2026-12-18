@@ -448,34 +448,23 @@ export async function executeCommandInTerminal(
 		postCommandExecutionStatus(provider, status)
 	}
 
-	// Get global storage path for persisted output artifacts
 	const globalStoragePath = provider?.context?.globalStorageUri?.fsPath
-	let interceptor: OutputInterceptor | undefined
-
-	// Create OutputInterceptor if we have storage available
-	if (globalStoragePath) {
-		const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId)
-		const storageDir = path.join(taskDir, "command-output")
-		const providerState = await provider?.getState()
-		const terminalOutputPreviewSize =
-			providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
-
-		interceptor = new OutputInterceptor({
-			executionId,
-			taskId: task.taskId,
-			command,
-			storageDir,
-			artifactFileName: `.cmd-${executionId}.tmp`,
-			previewSize: terminalOutputPreviewSize,
-		})
-	}
+	const providerState = await provider?.getState()
+	const taskDir = globalStoragePath ? await getTaskDirectoryPath(globalStoragePath, task.taskId) : undefined
+	const interceptor = new OutputInterceptor({
+		executionId,
+		taskId: task.taskId,
+		command,
+		storageDir: taskDir ? path.join(taskDir, "command-output") : undefined,
+		artifactFileName: `.cmd-${executionId}.tmp`,
+		previewSize: providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	})
 
 	let accumulatedOutput = ""
 	// Bound accumulated output buffer size to prevent unbounded memory growth for long-running commands.
 	// The interceptor preserves full output; this buffer is only for UI display (100KB limit).
 	const maxAccumulatedOutputSize = 100_000
 	const commandOutputStreamThrottleMs = 150
-	let latestCompressedOutput = ""
 	let lastQueuedCommandOutput = ""
 	let lastCommandOutputEmitAt = 0
 	let pendingCommandOutputEmitTimer: NodeJS.Timeout | undefined
@@ -504,7 +493,7 @@ export async function executeCommandInTerminal(
 		if (!accumulatedOutput || terminalCompleted) return
 		pendingCommandOutputEmitTimer = undefined
 		lastCommandOutputEmitAt = Date.now()
-		latestCompressedOutput = Terminal.compressTerminalOutput(accumulatedOutput)
+		const latestCompressedOutput = Terminal.compressTerminalOutput(accumulatedOutput)
 		postCommandExecutionStatus(provider, {
 			executionId,
 			status: "output",
@@ -547,14 +536,14 @@ export async function executeCommandInTerminal(
 			}
 
 			// Write to interceptor for persisted output
-			interceptor?.write(lines)
+			interceptor.write(lines)
 
 			// Batch compression, status delivery and chat updates together. A script
 			// can emit thousands of lines per second; per-line webview messages can
 			// overwhelm the renderer even though each output snapshot is bounded.
 			schedulePartialCommandOutputUpdate()
 		},
-		onBackgroundOutput: interceptor ? (output) => interceptor?.write(output) : undefined,
+		onBackgroundOutput: (output) => interceptor.write(output),
 		onCompleted: async (output: string | undefined) => {
 			if (terminalCompleted) return
 			terminalCompleted = true
@@ -573,7 +562,7 @@ export async function executeCommandInTerminal(
 				// Finalize interceptor and get persisted result.
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
-				if (interceptor) {
+				if (taskDir) {
 					persistedResult = await interceptor.finalize()
 					if (persistedResult.artifactPath) {
 						const file = persistedResult.artifactPath
@@ -731,13 +720,14 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
+		const preview = interceptor.getPreview()
 		return [
 			false,
 			[
 				exitDetails
 					? "Command exited. Zoo is still collecting its terminal output."
 					: `Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
-				latestCompressedOutput.length > 0 ? `Here's the output so far:\n${latestCompressedOutput}\n` : "\n",
+				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
 				"You will be updated on the terminal status and new output in the future.",
 			].join("\n"),
 		]

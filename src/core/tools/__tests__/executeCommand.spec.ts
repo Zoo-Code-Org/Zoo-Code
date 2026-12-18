@@ -5,6 +5,7 @@ import * as path from "path"
 import os from "node:os"
 import * as fs from "fs/promises"
 import type { Stats } from "fs"
+import { TERMINAL_PREVIEW_BYTES } from "@roo-code/types"
 
 import { getTaskDirectoryPath } from "../../../utils/storage"
 import { ExecuteCommandOptions } from "../ExecuteCommandTool"
@@ -173,6 +174,38 @@ describe("executeCommand", () => {
 			await vitest.advanceTimersByTimeAsync(100)
 			await expect(execution).resolves.toEqual([false, expect.stringContaining("still running")])
 			expect(background).toHaveBeenCalledOnce()
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("bounds background output even if storage is unavailable (exited: %s)", async (exited) => {
+			vitest.useFakeTimers()
+			mockProvider.getState.mockResolvedValue({ terminalOutputPreviewSize: "small" })
+			mockTask.supersedePendingAsk = vitest.fn()
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
+			const output = "beginning\n" + "\u{1F600}".repeat(20_000) + "\nending\n"
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onLine(output, mockProcess)
+				return Object.assign(new Promise<void>(() => {}), {
+					continue: () => {
+						if (exited) callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					},
+				})
+			})
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "bounded-background",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+				agentTimeout: 10,
+			})
+			await vitest.advanceTimersByTimeAsync(100)
+			const [, result] = await execution
+			expect(result).toContain(exited ? "still collecting its terminal output" : "still running")
+			expect(result).toContain("beginning")
+			expect(result).toContain("ending")
+			expect(result).toContain("bytes omitted")
+			expect(result).not.toContain("\uFFFD")
+			expect(Buffer.byteLength(result, "utf8")).toBeLessThan(TERMINAL_PREVIEW_BYTES.small + 500)
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 		})
 
