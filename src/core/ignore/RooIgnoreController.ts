@@ -192,7 +192,8 @@ export class RooIgnoreController {
 					if (!this.contains(parent, file)) continue
 					this.retryFailedRead(root, state)
 					const relative = path.relative(parent, file)
-					if (state.rules === undefined || (relative && state.rules.ignores(relative.toPosix()))) return false
+					if (state.rules === undefined || (relative && state.rules?.ignores(relative.toPosix())))
+						return false
 				}
 			}
 			return true
