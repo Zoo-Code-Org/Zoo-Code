@@ -78,6 +78,7 @@ vi.mock("@roo-code/telemetry", () => ({
 }))
 
 import type { ModelRecord } from "@roo-code/types"
+// Kept as a separate import line: folding it into the line above conflicts with main.
 import type { ProviderSettingsEntry } from "@roo-code/types"
 import * as vsCodeLmProvider from "../../../api/providers/vscode-lm"
 import * as copilotProvider from "../../../api/providers/github-copilot"
