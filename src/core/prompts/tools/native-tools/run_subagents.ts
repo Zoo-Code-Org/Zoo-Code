@@ -4,12 +4,11 @@ export const MAX_PARALLEL_SUBAGENTS = 5
 export const DEFAULT_SUBAGENT_MAX_TURNS = 12
 export const MAX_SUBAGENT_TURNS = 25
 
-const RUN_SUBAGENTS_DESCRIPTION = `Launch 1 to ${MAX_PARALLEL_SUBAGENTS} focused subagents in parallel and wait for their results. Use only when work splits into >=2 genuinely independent research/review tracks (default read_only) or isolated write tasks (with git worktree sandboxing when access="write"); handle straightforward 1-2 file lookups or edits directly instead of spawning subagents.
+const RUN_SUBAGENTS_DESCRIPTION = `Run 1 to ${MAX_PARALLEL_SUBAGENTS} subagents concurrently and wait for their results. Use only for >=2 genuinely independent tracks; handle 1-2 file lookups or edits directly.
 
-Safety and isolation:
-- access="read_only" (default): subagents can only read/search code; edits and commands are blocked.
-- access="write": subagents can edit files and run permitted commands inside an isolated git worktree (workspace="worktree" default in git repos) so parallel authors cannot overwrite each other.
-- Subagents cannot spawn nested subagents, cannot bypass .rooignore/protected files/command rules, and abort immediately if the parent task stops.`
+- access="read_only" (default): read/search only; edits and commands blocked.
+- access="write": edits and permitted commands in an isolated git worktree (workspace="worktree" default) so parallel authors cannot overwrite each other.
+- Subagents cannot spawn nested subagents, bypass .rooignore/protected files/command rules, and abort when the parent task stops.`
 
 export default {
 	type: "function",

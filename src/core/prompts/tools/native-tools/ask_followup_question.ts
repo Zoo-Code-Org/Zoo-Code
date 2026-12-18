@@ -4,17 +4,17 @@ export const MAX_FOLLOW_UP_SUGGESTIONS = 4
 
 const ASK_FOLLOWUP_QUESTION_DESCRIPTION = `Ask the user one question or a multi-step wizard (via \`questions\`) when missing details block progress. Provide 2-4 actionable suggestions in \`follow_up\` without placeholders.`
 
-const QUESTION_PARAMETER_DESCRIPTION = `Clear, specific question that captures the missing information you need`
+const QUESTION_PARAMETER_DESCRIPTION = `Clear, specific question capturing the missing information`
 
-const FOLLOW_UP_PARAMETER_DESCRIPTION = `Required list of 2-4 suggested responses; each suggestion must be a complete, actionable answer and may include a mode switch`
+const FOLLOW_UP_PARAMETER_DESCRIPTION = `2-4 actionable suggested responses; may include a mode switch`
 
 const FOLLOW_UP_TEXT_DESCRIPTION = `Suggested answer the user can pick`
 
-const FOLLOW_UP_MODE_DESCRIPTION = `Optional mode slug to switch to if this suggestion is chosen (e.g., code, architect)`
+const FOLLOW_UP_MODE_DESCRIPTION = `Optional mode slug if chosen (e.g. code, architect)`
 
-const MULTI_SELECT_DESCRIPTION = `Set to true to allow selecting multiple options with checkboxes; false or null for single choice`
+const MULTI_SELECT_DESCRIPTION = `True to allow multiple selections; false or null for single choice`
 
-const QUESTIONS_PARAMETER_DESCRIPTION = `Optional array of 2+ step objects for a multi-step follow-up wizard; null for a single question`
+const QUESTIONS_PARAMETER_DESCRIPTION = `Optional array of 2+ wizard steps; null for a single question`
 
 const suggestionItemSchema = {
 	type: "object" as const,

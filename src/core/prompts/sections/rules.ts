@@ -109,11 +109,6 @@ export function getRulesSection(
 			"Some modes restrict editable files. Editing a disallowed file returns a FileRestrictionError naming the allowed patterns.",
 		)
 	}
-	rules.push(
-		hasAttemptCompletion
-			? "Do not ask for more information than necessary; use the available tools efficiently and call attempt_completion when done. Use feedback to improve the result."
-			: "Do not ask for more information than necessary; use the available tools efficiently. When done, present the result to the user and use feedback to improve it.",
-	)
 	if (hasAskFollowupQuestion) {
 		rules.push(
 			"Use ask_followup_question only when missing details block progress: you are only allowed to ask the user questions using the ask_followup_question tool. Provide 2-4 specific suggested answers; first check whether available tools can answer the question.",
@@ -137,8 +132,8 @@ export function getRulesSection(
 	}
 	rules.push(
 		hasAttemptCompletion
-			? "Your goal is to accomplish the task directly, not hold a conversation. Never end attempt_completion with a question or request for further conversation; give a final answer that needs no reply."
-			: "Your goal is to accomplish the task directly, not hold a conversation. Never end your result with a question or request for further conversation; give a final answer that needs no reply.",
+			? "Your goal is to accomplish the task directly, not hold a conversation. Never end attempt_completion with a question; give a final answer that needs no reply."
+			: "Your goal is to accomplish the task directly, not hold a conversation. When done, present the result to the user; give a final answer that needs no reply.",
 	)
 	rules.push(
 		'Avoid filler openers such as "Great", "Certainly", "Okay", or "Sure"; respond directly and technically. When images are provided, examine them for relevant details.',
@@ -154,9 +149,6 @@ export function getRulesSection(
 	if (policy.hasMcpGroup && (policy.hasMcpTools || policy.hasMcpResources)) {
 		rules.push("MCP operations should be used one at a time; wait for confirmation before the next operation.")
 	}
-	rules.push(
-		"When gathering independent context, batch multiple read-only tool calls in parallel in one turn; inspect results before dependent edits or commands.",
-	)
 	return `====
 
 RULES

@@ -69,7 +69,7 @@ export function createReadFileTool(options: ReadFileToolOptions = {}): OpenAI.Ch
 	const indentationProperties: Record<string, unknown> = {
 		anchor_line: {
 			type: "integer",
-			description: "Required 1-based line number inside the target function/class/block (indentation mode).",
+			description: "Required 1-based line inside the target function/class/block.",
 		},
 		max_levels: {
 			type: "integer",
@@ -85,7 +85,7 @@ export function createReadFileTool(options: ReadFileToolOptions = {}): OpenAI.Ch
 		},
 		max_lines: {
 			type: "integer",
-			description: "Hard cap on returned lines in indentation mode.",
+			description: "Hard cap on returned lines.",
 		},
 	}
 
