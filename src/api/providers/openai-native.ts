@@ -35,6 +35,7 @@ import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, Complete
 import { isMcpTool } from "../../utils/mcp-name"
 import { sanitizeOpenAiCallId } from "../../utils/tool-id"
 import { createAbortError, isRequestAborted, mergeAbortSignalAndTimeout } from "./utils/abort-signal"
+import { assertModelResolved } from "./utils/model-resolution"
 import { createTimeoutError, getRequestTimeoutMs } from "./utils/request-timeout"
 import { getNumericHttpStatus, hasNumericHttpStatus } from "./utils/error-handler"
 
@@ -222,6 +223,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
 		const model = this.getModel()
+		this.validateModelResolution()
 
 		// Use Responses API for ALL models
 		yield* this.handleResponsesApiMessage(model, systemPrompt, messages, metadata)
@@ -1776,6 +1778,25 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		return deploymentName ? deploymentName : model.id
 	}
 
+	/**
+	 * Stops the request when an explicitly selected model ID is not in the
+	 * OpenAI model list. A missing selection still resolves the default model.
+	 * A configured deployment name replaces the catalog ID on the wire, so the
+	 * registry miss would not change the outbound model; that flow keeps
+	 * working.
+	 */
+	private validateModelResolution(): void {
+		if (this.options.openAiNativeDeploymentName?.trim()) {
+			return
+		}
+		const requestedModelId = this.options.apiModelId
+		assertModelResolved(
+			this.providerName,
+			requestedModelId,
+			!requestedModelId || requestedModelId in openAiNativeModels,
+		)
+	}
+
 	override getModel() {
 		const modelId = this.options.apiModelId
 
@@ -1841,6 +1862,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 	 * @returns The completed text content
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		this.validateModelResolution()
 		// Request-local abort signal: merges the external abort signal with an optional
 		// timeout without touching this.abortController (owned by streaming requests).
 		const requestSignal =
