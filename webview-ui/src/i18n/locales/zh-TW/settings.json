@@ -748,7 +748,8 @@
 			"step2": "2. 使用你的帳號進行驗證",
 			"step3": "3. OAuth 憑證將自動儲存",
 			"setupInstructions": "設定說明"
-		}
+		},
+		"requestyInvalidBaseUrl": "請輸入不含使用者名稱或密碼的有效 HTTP 或 HTTPS 基底 URL。"
 	},
 	"checkpoints": {
 		"timeout": {

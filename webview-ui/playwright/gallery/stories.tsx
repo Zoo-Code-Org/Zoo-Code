@@ -33,6 +33,32 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+
+	"requesty-invalid-settings": async ({ invalid = true }) => {
+		const [{ AppProviders }, { Requesty }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Requesty"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.requesty,
+			requestyBaseUrl: invalid === true ? "https://" : undefined,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div className="w-[480px] max-w-full p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<Requesty
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						refetchRouterModels={() => undefined}
+						organizationAllowList={{ allowAll: true, providers: {} }}
+						uriScheme="vscode"
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+
 	"worktree-include-draft": async () => {
 		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
 			import("../AppProviders"),

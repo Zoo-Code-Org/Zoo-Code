@@ -722,7 +722,8 @@
 			"step2": "2. Authenticeer met je account",
 			"step3": "3. OAuth-referenties worden automatisch opgeslagen",
 			"setupInstructions": "Installatie-instructies"
-		}
+		},
+		"requestyInvalidBaseUrl": "Voer een geldige HTTP- of HTTPS-basis-URL in zonder gebruikersnaam of wachtwoord."
 	},
 	"checkpoints": {
 		"timeout": {
