@@ -1268,6 +1268,37 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 
+	it("uses the saved gateway profile when a rejected transcript delta carries only login state", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const current: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "a",
+				clineMessagesSeq: 1,
+				clineMessages: [current],
+				apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
+			},
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({
+			type: "state",
+			state: { currentTaskId: "b", zooCodeIsAuthenticated: true, clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
+		expectMessages([current])
+		receive({ type: "state", state: { soundEnabled: true } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		receive({ type: "state", state: { zooCodeIsAuthenticated: false } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+	})
+
 	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
 		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")
