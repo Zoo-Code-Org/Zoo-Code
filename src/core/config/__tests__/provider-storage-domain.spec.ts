@@ -4,7 +4,9 @@ import * as path from "node:path"
 import { providerIdentifiers } from "@roo-code/types"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
-import { getProviderRevisionPath } from "../providerSettingsLock"
+import * as revisionStorage from "../providerSettingsLock"
+import * as jsonWriter from "../../../utils/safeWriteJson"
+import { getProviderRevisionPath, readProviderRevision } from "../providerSettingsLock"
 import { ACTIVE_PROVIDER_SECRET_KEY, getActiveProviderSecretKey } from "../activeProviderSettings"
 
 vi.mock("node:fs/promises", { spy: true })
@@ -250,3 +252,62 @@ it("does not replace a valid unknown domain when metadata I/O remains unavailabl
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })
+
+it.each(["store", "reserve", "unreadable-reset"] as const)(
+	"preserves the active snapshot after a %s failure",
+	async (failure) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-domain-write-failure-"))
+		const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+		const secrets = new Map<string, string>()
+		vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+		vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+			secrets.set(key, value)
+		})
+		const writer = vi.spyOn(jsonWriter, "safeWriteJson")
+		let restoreRead: (() => void) | undefined
+		try {
+			const proxy = new ContextProxy(context)
+			await proxy.initialize()
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			const before = await readProviderRevision(context)
+			const oldSecrets = [...secrets.entries()]
+			vi.mocked(context.secrets.store).mockClear()
+			if (failure === "store") vi.mocked(context.secrets.store).mockRejectedValueOnce(new Error("failed store"))
+			else if (failure === "reserve") writer.mockRejectedValueOnce(new Error("failed reservation"))
+			else {
+				const read = vi
+					.spyOn(revisionStorage, "readProviderRevision")
+					.mockRejectedValue(new revisionStorage.ProviderRevisionReadError("unreadable"))
+				restoreRead = () => read.mockRestore()
+				writer.mockClear()
+			}
+			if (failure === "unreadable-reset") {
+				await expect(proxy.resetAllState()).rejects.toMatchObject({
+					name: "ProviderRevisionReadError",
+					reason: "unreadable",
+				})
+				expect(context.secrets.store).not.toHaveBeenCalled()
+				expect(writer).not.toHaveBeenCalled()
+				expect(proxy["activeProviderNamespace"]).toBe(before?.namespace)
+				restoreRead?.()
+			} else
+				await expect(
+					proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
+				).rejects.toThrow("failed")
+			expect(proxy.getSecret("openAiApiKey")).toBe("old-key")
+			expect([...secrets.entries()]).toEqual(oldSecrets)
+			const after = await readProviderRevision(context)
+			if (failure !== "store") {
+				expect(context.secrets.store).not.toHaveBeenCalled()
+				expect(after).toEqual(before)
+			} else {
+				expect(after?.namespace).toBe(before?.namespace)
+				expect(after?.revision).not.toBe(before?.revision)
+			}
+		} finally {
+			restoreRead?.()
+			writer.mockRestore()
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	},
+)

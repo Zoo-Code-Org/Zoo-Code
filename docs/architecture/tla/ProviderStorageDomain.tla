@@ -1,5 +1,10 @@
 ---- MODULE ProviderStorageDomain ----
-(* Domain read ratchet: an I/O failure must not allocate a new namespace.
+(* Review #3094: unset namespace and failed reservations/stores have real-file regressions.
+   Expected: no unscoped credential read, no publication on failure, and no reservation rollback.
+   Reservation outcomes remain oracles here; ProviderRevision checks their ordering in the next layer.
+   The read-accessibility invariant also covers a known-namespace reset; the targeted test leaves namespace and file unchanged.
+   Cost: five regression inputs; no new model state or production finding.
+   Domain read ratchet: an I/O failure must not allocate a new namespace.
    Reset read accessibility is an oracle, separate from corrupt JSON content.
    Claude ratchet #3094: added lost-memory input and namespace recovery on reset.
    Expected: a failed delete or a temporary read error must not lose the cleanup key.
