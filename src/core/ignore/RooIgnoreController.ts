@@ -118,9 +118,10 @@ export class RooIgnoreController {
 	/**
 	 * Check if a terminal command should be allowed to execute based on file access patterns
 	 * @param command - Terminal command to validate
+	 * @param workingDirectory - Directory used to resolve command operands, defaulting to the ignore root
 	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
-	validateCommand(command: string): string | undefined {
+	validateCommand(command: string, workingDirectory = this.cwd): string | undefined {
 		// Always allow if no .rooignore exists
 		if (!this.rooIgnoreContent) {
 			return undefined
@@ -162,7 +163,7 @@ export class RooIgnoreController {
 					continue
 				}
 				// Validate file access
-				if (!this.validateAccess(arg)) {
+				if (!this.validateAccess(path.resolve(workingDirectory, arg))) {
 					return arg
 				}
 			}

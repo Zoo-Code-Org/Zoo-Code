@@ -264,6 +264,7 @@ describe("executeCommandTool", () => {
 				commandCwd: "/custom/path",
 			})
 			expect(mockPushToolResult).toHaveBeenCalled()
+			expect(mockCline.rooIgnoreController.validateCommand).toHaveBeenCalledWith("echo test", "/custom/path")
 			const { TerminalRegistry } = await import("../../../integrations/terminal/TerminalRegistry")
 			const firstArg = (TerminalRegistry.getOrCreateTerminal as ReturnType<typeof vitest.fn>).mock.calls[0][0]
 			expect(firstArg).toBe("/custom/path")
@@ -1211,18 +1212,22 @@ describe("executeCommandTool", () => {
 			expect(mockPushToolResult).not.toHaveBeenCalled()
 		})
 
-		it("should handle rooignore validation failures", async () => {
+		it("blocks an ignored operand in the resolved custom directory before approval or terminal use", async () => {
 			// Setup
 			mockToolUse.params.command = "cat .env"
-			mockToolUse.nativeArgs = { command: "cat .env" }
-			// Override the validateCommand mock to return a filename
-			const validateCommandMock = vitest.fn().mockReturnValue(".env")
+			mockToolUse.nativeArgs = { command: "cat .env", cwd: "linked-directory" }
+			const workingDirectory = path.resolve(mockCline.cwd, "private")
+			vi.mocked(fs.realpath).mockResolvedValueOnce(workingDirectory)
+			// Model an ignore rule that matches only in the physical directory.
+			const validateCommandMock = vitest.fn((_: string, cwd: string) =>
+				cwd === workingDirectory ? ".env" : undefined,
+			)
 			mockCline.rooIgnoreController = {
 				validateCommand: validateCommandMock,
 			}
 
 			const mockRooIgnoreError = "RooIgnore error"
-			;(formatResponse.rooIgnoreError as any).mockReturnValue(mockRooIgnoreError)
+			vi.mocked(formatResponse.rooIgnoreError).mockReturnValue(mockRooIgnoreError)
 
 			// Execute
 			await executeCommandTool.handle(mockCline as unknown as Task, mockToolUse, {
@@ -1233,12 +1238,12 @@ describe("executeCommandTool", () => {
 			})
 
 			// Verify
-			expect(validateCommandMock).toHaveBeenCalledWith("cat .env")
+			expect(validateCommandMock).toHaveBeenCalledWith("cat .env", workingDirectory)
 			expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", ".env")
 			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith(".env")
 			expect(mockPushToolResult).toHaveBeenCalledWith(mockRooIgnoreError)
 			expect(mockAskApproval).not.toHaveBeenCalled()
-			// executeCommandInTerminal should not be called since rooignore blocked it
+			expect(TerminalRegistry.getOrCreateTerminal).not.toHaveBeenCalled()
 		})
 
 		it("allows Execa retry when shell integration fails before command submission", () => {
