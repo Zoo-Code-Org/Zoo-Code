@@ -1,15 +1,24 @@
 import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
 
+function writerGate() {
+	let release!: () => void
+	const pending = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	return { pending, release }
+}
+
 describe("copy report finalization", () => {
 	it.each([false, true])("keeps a stable snapshot when unsettled=%s", async (unsettled) => {
 		const rows = [{ status: "copied", nested: ["before"] }]
 		const pending = unsettled ? [{ status: "unsettled", nested: [] }] : []
+		const gate = writerGate()
 		const cleanup = vi.fn()
-		await finalizeCopyReport(
+		const result = finalizeCopyReport(
 			rows,
 			pending,
 			async (snapshot) => {
-				await Promise.resolve()
+				await gate.pending
 				expect(cleanup).not.toHaveBeenCalled()
 				rows[0]!.nested.push("late mutation")
 				rows.push({ status: "error", nested: [] })
@@ -21,23 +30,31 @@ describe("copy report finalization", () => {
 			},
 			cleanup,
 		)
+		await Promise.resolve()
+		expect(cleanup).not.toHaveBeenCalled()
+		pending.length = 0
+		gate.release()
+		await result
 		expect(cleanup).toHaveBeenCalledTimes(unsettled ? 0 : 1)
 	})
 
 	it.each([false, true])("retains the output failure and chooses cleanup when unsettled=%s", async (unsettled) => {
+		const gate = writerGate()
 		const cleanup = vi.fn()
-		await expect(
-			finalizeCopyReport(
-				[],
-				unsettled ? ["unsettled"] : [],
-				async () => {
-					await Promise.resolve()
-					expect(cleanup).not.toHaveBeenCalled()
-					throw new Error("report failed")
-				},
-				cleanup,
-			),
-		).rejects.toThrow("report failed")
+		const result = finalizeCopyReport(
+			[],
+			unsettled ? ["unsettled"] : [],
+			async () => {
+				await gate.pending
+				expect(cleanup).not.toHaveBeenCalled()
+				throw new Error("report failed")
+			},
+			cleanup,
+		)
+		await Promise.resolve()
+		expect(cleanup).not.toHaveBeenCalled()
+		gate.release()
+		await expect(result).rejects.toThrow("report failed")
 		expect(cleanup).toHaveBeenCalledTimes(unsettled ? 0 : 1)
 	})
 })
@@ -50,6 +67,7 @@ describe("copy report failures", () => {
 			),
 		),
 	)("preserves error identities: %j", async ({ pending, reportFails, cleanupFails }) => {
+		const gate = writerGate()
 		const reportError = new Error("report output failed")
 		const cleanupError = new Error("fixture cleanup failed")
 		const cleanup = vi.fn(async () => {
@@ -59,12 +77,15 @@ describe("copy report failures", () => {
 			[],
 			pending ? ["unsettled"] : [],
 			async () => {
-				await Promise.resolve()
+				await gate.pending
 				expect(cleanup).not.toHaveBeenCalled()
 				if (reportFails) throw reportError
 			},
 			cleanup,
 		)
+		await Promise.resolve()
+		expect(cleanup).not.toHaveBeenCalled()
+		gate.release()
 		if (reportFails && cleanupFails && !pending) {
 			await expect(result).rejects.toBeInstanceOf(AggregateError)
 			await expect(result).rejects.toMatchObject({ errors: [reportError, cleanupError] })

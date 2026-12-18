@@ -383,6 +383,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 				const repetitions = ["small-files", "large-files", "nested-tree"].includes(scenario) ? 4 : 1
 				const samples: Record<Engine, number[]> = { native: [], node: [] }
 				const unfilteredSamples: number[] = []
+				const controlFailures: unknown[] = []
 				for (let iteration = 0; iteration < repetitions; iteration++) {
 					const engines: Engine[] =
 						(iteration + scenarios.indexOf(scenario)) % 2 ? ["node", "native"] : ["native", "node"]
@@ -433,11 +434,23 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						const measureUnfiltered = async () => {
 							update({ scenario, engine: "node", boundary: "unfiltered-control" })
 							try {
-								const target = path.join(setup.destination, ".unfiltered-control")
+								const target = path.join(temporary, `${scenario}-unfiltered-control-${iteration}`)
 								const started = performance.now()
 								await fs.cp(setup.source, target, { recursive: true, verbatimSymlinks: true })
 								if (iteration > 0) unfilteredSamples.push(performance.now() - started)
 								await fs.rm(target, { recursive: true })
+							} catch (error) {
+								controlFailures.push(error)
+								outcomes.push({
+									scenario,
+									engine: "node",
+									boundary: "unfiltered-control",
+									status: "error",
+									elapsedMs: [],
+									manifest: [],
+									outsideChanged: null,
+									error: error instanceof Error ? error.message : String(error),
+								})
 							} finally {
 								update({ scenario, engine, boundary: "raw-engine" })
 							}
@@ -582,6 +595,8 @@ describe.sequential("worktree copy engine measurement spike", () => {
 							if (!(windows && scenario === "pnpm")) expect(result.status).toBe("copied")
 					}
 				}
+				if (controlFailures.length)
+					throw new AggregateError(controlFailures, "Unfiltered timing control failed")
 			}),
 		120_000,
 	)
@@ -638,7 +653,8 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						} catch (error) {
 							if (windows && error instanceof Error && "code" in error && error.code === "EPERM") {
 								outcomes.push({
-									scenario: "destination-file-link",
+									scenario,
+									boundary: `candidate-${kind}`,
 									engine: "node",
 									status: "unsupported",
 									elapsedMs: [],
@@ -716,6 +732,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 				if (!hasLink) {
 					outcomes.push({
 						scenario: "source-file-link",
+						boundary: "candidate-source-link",
 						engine: "node",
 						status: "unsupported",
 						elapsedMs: [],

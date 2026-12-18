@@ -19,6 +19,10 @@
 (* Claude66f82d78: covered=0, added=0, gap=3. Markdown shape, primary
    lookup order and report wording are outside this ownership model.
    The generated-table regression fails before the fix. No new model finding. *)
+(* Review6402580504: expect a settled copy to keep its fixture when the
+   report captured it busy. Add BusySnapshotRetained through the ratchet. *)
+(* Ratchet: covered=1, added=1, gap=3. Writer order is covered. Busy snapshot
+   retention is added. Control rows, case labels and CI isolation are gaps. *)
 CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup, DropReportError
 VARIABLES copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed
 vars == <<copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>
@@ -42,6 +46,7 @@ ReportFailurePreserved == phase = "closed" /\ reportFailed => "report" \in Error
 Reported == IF (IF LiveReport THEN copying ELSE busyAtSnapshot) THEN "unsettled" ELSE "copied"
 Next == Settle \/ Snapshot \/ WriteReport \/ Cleanup
 SettledFixtureRemoved == phase = "closed" /\ ~busyAtSnapshot /\ ~cleanupFailed => removed
+BusySnapshotRetained == busyAtSnapshot => ~removed
 NoRemoveWhileCopying == copying => ~removed
 PendingSnapshotStaysPending == phase # "start" /\ busyAtSnapshot => Reported = "unsettled"
 ====
