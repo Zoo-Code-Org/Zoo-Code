@@ -545,6 +545,10 @@
 			"off": "オフ",
 			"description": "以前の推論をプレーンテキストでモデルに送り返します。自動はモデルの検出結果に従い、オンは常に送信し、オフは送信しません。推論の生成を有効にしたり、チャット内の推論を非表示にしたりする設定ではありません。"
 		},
+		"litellmMaxOutputTokens": {
+			"label": "最大出力トークン",
+			"description": "各リクエストで送る出力上限を上書きします。コンテキスト窓以上の値は無視され、リクエストは出力上限なしで送られます。"
+		},
 		"litellmApiKey": "LiteLLM APIキー",
 		"litellmBaseUrl": "LiteLLM ベースURL",
 		"awsCredentials": "AWS認証情報",

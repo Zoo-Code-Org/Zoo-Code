@@ -546,6 +546,10 @@
 			"off": "Kapalı",
 			"description": "Önceki akıl yürütmeyi düz metin olarak modele geri gönderir. Otomatik, model algılamasını izler; Açık her zaman gönderir; Kapalı hiçbir zaman göndermez. Akıl yürütme üretimini etkinleştirmez veya sohbetteki akıl yürütmeyi gizlemez."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Maksimum çıktı tokeni",
+			"description": "Her istekle gönderilen çıktı sınırını değiştirir. Bağlam penceresine eşit veya ondan büyük bir değer yok sayılır ve istek çıktı sınırı olmadan gönderilir."
+		},
 		"litellmApiKey": "LiteLLM API Anahtarı",
 		"litellmBaseUrl": "LiteLLM Temel URL",
 		"awsCredentials": "AWS Kimlik Bilgileri",

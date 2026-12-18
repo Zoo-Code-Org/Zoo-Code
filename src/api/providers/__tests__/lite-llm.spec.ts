@@ -446,6 +446,84 @@ describe("LiteLLMHandler", () => {
 		})
 	})
 
+	describe("max output resolution", () => {
+		const mirrorCatalog = {
+			"window-mirror": { ...litellmDefaultModelInfo, maxTokens: 1_048_576, contextWindow: 1_048_576 },
+		}
+
+		function mockStreamCreate() {
+			mockCreate.mockReturnValue({
+				withResponse: vi.fn().mockResolvedValue({
+					data: asyncStreamFrom([{ choices: [{ delta: { content: "ok" } }] }]),
+				}),
+			})
+		}
+
+		it.each([
+			{
+				modelMaxTokens: undefined,
+				expectedCap: undefined,
+				name: "omits the cap when the proxy reports output equal to the window",
+			},
+			{ modelMaxTokens: 16_384, expectedCap: 16_384, name: "sends the override for a window-mirror model" },
+		])("$name", async ({ modelMaxTokens, expectedCap }) => {
+			handler = new LiteLLMHandler({ ...mockOptions, litellmModelId: "window-mirror", modelMaxTokens })
+			vi.mocked(getModels).mockResolvedValueOnce(mirrorCatalog)
+			mockStreamCreate()
+
+			const generator = handler.createMessage("You are a helpful assistant", [{ role: "user", content: "Hello" }])
+			await collectStream(generator)
+
+			const createCall = mockCreate.mock.calls[0][0]
+			if (expectedCap === undefined) {
+				expect(createCall.max_tokens).toBeUndefined()
+				expect(createCall.max_completion_tokens).toBeUndefined()
+			} else {
+				expect(createCall.max_tokens).toBe(expectedCap)
+				expect(createCall.max_completion_tokens).toBeUndefined()
+			}
+		})
+
+		it.each([
+			{
+				modelMaxTokens: undefined,
+				expectedCap: 8_192,
+				name: "keeps the fetched limit when it leaves room for the prompt",
+			},
+			{ modelMaxTokens: 16_384, expectedCap: 16_384, name: "lets the override win over the fetched limit" },
+		])("$name", async ({ modelMaxTokens, expectedCap }) => {
+			handler = new LiteLLMHandler({ ...mockOptions, modelMaxTokens })
+			mockStreamCreate()
+
+			const generator = handler.createMessage("You are a helpful assistant", [{ role: "user", content: "Hello" }])
+			await collectStream(generator)
+
+			expect(mockCreate.mock.calls[0][0].max_tokens).toBe(expectedCap)
+		})
+
+		it("omits the cap in completePrompt when the proxy reports output equal to the window", async () => {
+			handler = new LiteLLMHandler({ ...mockOptions, litellmModelId: "window-mirror" })
+			vi.mocked(getModels).mockResolvedValueOnce(mirrorCatalog)
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "Test response" } }] })
+
+			await handler.completePrompt("Test prompt")
+
+			const createCall = mockCreate.mock.calls[0][0]
+			expect(createCall.max_tokens).toBeUndefined()
+			expect(createCall.max_completion_tokens).toBeUndefined()
+		})
+
+		it("sends the override in completePrompt for a window-mirror model", async () => {
+			handler = new LiteLLMHandler({ ...mockOptions, litellmModelId: "window-mirror", modelMaxTokens: 16_384 })
+			vi.mocked(getModels).mockResolvedValueOnce(mirrorCatalog)
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "Test response" } }] })
+
+			await handler.completePrompt("Test prompt")
+
+			expect(mockCreate.mock.calls[0][0].max_tokens).toBe(16_384)
+		})
+	})
+
 	describe("GPT-6 Astra handling", () => {
 		it("triggers LiteLLM's Responses bridge with safe request parameters", async () => {
 			handler = new LiteLLMHandler({

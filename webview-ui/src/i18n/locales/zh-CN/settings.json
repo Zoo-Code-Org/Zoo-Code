@@ -545,6 +545,10 @@
 			"off": "关闭",
 			"description": "将之前的纯文本推理发送回模型。自动遵循模型检测结果；开启时始终发送；关闭时从不发送。此设置不会启用推理生成，也不会隐藏聊天中的推理。"
 		},
+		"litellmMaxOutputTokens": {
+			"label": "最大输出令牌数",
+			"description": "覆盖每个请求发送的输出上限。等于或超过上下文窗口的值会被忽略，请求将不携带输出上限。"
+		},
 		"litellmApiKey": "LiteLLM API 密钥",
 		"litellmBaseUrl": "LiteLLM 基础 URL",
 		"awsCredentials": "AWS 凭证",
