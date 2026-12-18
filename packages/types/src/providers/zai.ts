@@ -163,10 +163,12 @@ export const internationalZAiModels = {
 		supportsReasoningEffort: ["disable", "medium"],
 		reasoningEffort: "medium",
 		preserveReasoning: true,
-		inputPrice: 0.6,
-		outputPrice: 2.2,
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
+		// GLM-5 international pricing was raised from the GLM-4.7-era rates.
+		inputPrice: 1.0,
+		outputPrice: 3.2,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.11,
+		cacheReadsPrice: 0.2,
 		description:
 			"GLM-5 is Zhipu's next-generation model with a 202k context window and built-in thinking capabilities. It delivers state-of-the-art reasoning, coding, and agentic performance.",
 	},
@@ -228,6 +230,19 @@ export const internationalZAiModels = {
 		cacheReadsPrice: 0.075,
 		description:
 			"GLM-5.3-FlashX is the ultra-fast variant of GLM-5.3-Flash with approximately 200 tokens/s inference, the same native multimodal input, 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max).",
+	},
+	"glm-5.3-flashx-legal": {
+		...glm53FlashModelInfo,
+		// GLM-5.3-FlashX-Legal shares the GLM-5.3-FlashX rates on
+		// https://docs.z.ai/guides/overview/pricing. Z.ai documents it under the
+		// GLM-5.3-Flash/FlashX page; the mainland catalog and Coding Plan
+		// availability are not confirmed yet.
+		inputPrice: 0.37,
+		outputPrice: 1.25,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.075,
+		description:
+			"GLM-5.3-FlashX-Legal (GLM-Legal) is a GLM-5.3-FlashX variant optimized for legal workflows such as document understanding, legal research, contract review, and legal document drafting, with the same multimodal input, 1M context window, 128k max output, and always-on reasoning.",
 	},
 	"glm-5.4": {
 		...glm53ModelInfo,
