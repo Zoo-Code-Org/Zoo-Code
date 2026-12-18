@@ -257,6 +257,48 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", profileMetadata)
 		})
 
+		it.each([false, true])(
+			"imports overlapping settings through the real recovery gate, provider=%s",
+			async (bound) => {
+				await mockExtensionContext.secrets.store("zoo_active_provider", "raw-recovery-data")
+				const proxy = new ContextProxy(mockExtensionContext)
+				await proxy.initialize()
+				vi.mocked(fs.readFile).mockResolvedValue(
+					JSON.stringify({
+						providerProfiles: {
+							currentApiConfigName: "imported",
+							apiConfigs: {
+								imported: {
+									id: "imported-id",
+									...(bound ? { apiProvider: providerIdentifiers.ollama, rateLimitSeconds: 12 } : {}),
+								},
+							},
+						},
+						globalSettings: { rateLimitSeconds: 77, timeFormat: "24h" },
+					}),
+				)
+				const result = await importSettingsFromPath("/test/settings.json", {
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: proxy,
+					customModesManager: mockCustomModesManager,
+				})
+				expect(result.success).toBe(true)
+				expect(result.globalSettings).not.toHaveProperty("rateLimitSeconds")
+				expect(proxy.getGlobalState("timeFormat")).toBe("24h")
+				if (bound) {
+					expect(proxy.getProviderSettings()).toMatchObject({
+						apiProvider: providerIdentifiers.ollama,
+						rateLimitSeconds: 12,
+					})
+					expect(proxy.getGlobalState("currentApiConfigName")).toBe("imported")
+				} else {
+					expect(await mockExtensionContext.secrets.get("zoo_active_provider")).toBe("raw-recovery-data")
+					expect(proxy.isProviderSettingsAvailable).toBe(false)
+					expect(result.warnings).toHaveLength(1)
+				}
+			},
+		)
+
 		it("keeps imported profiles without activating an ineligible recovery selection", async () => {
 			vi.mocked(fs.readFile).mockResolvedValue(
 				JSON.stringify({

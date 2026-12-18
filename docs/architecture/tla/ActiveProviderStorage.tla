@@ -1,6 +1,11 @@
 ---------------------- MODULE ActiveProviderStorage ----------------------
 EXTENDS Naturals, TLC
 (***************************************************************************
+Review ratchet #3090: covered. Unavailable patches stay blocked even when the patch names a provider.
+RejectUnavailablePatch already covers this contract. Two provider-bearing patch regressions now exercise the real kernel.
+Expected: replacing patch availability with replacement eligibility must fail the new regression.
+Cost: two test cases and one implementation mutation. No model action or state was added.
+Result: the weakened patch guard fails both new provider-bearing cases. The original guard passes all four patch cases.
 Review #3090: closed or repeated mutation commits cannot write.
 Expected: an invalid lease is rejected; callback validity is an input oracle.
 Cost: one action, one fault and two real closure regressions; known review gap.

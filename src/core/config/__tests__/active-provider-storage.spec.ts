@@ -145,7 +145,11 @@ describe("active provider snapshot contract", () => {
 	)
 })
 
-it.each(["invalid", "unreadable"] as const)("blocks partial writes after an %s load", async (kind) => {
+it.each(
+	(["invalid", "unreadable"] as const).flatMap((kind) =>
+		[{ modelTemperature: 0 }, { apiProvider: providerIdentifiers.openai }].map((patch) => ({ kind, patch })),
+	),
+)("blocks partial writes after an $kind load: $patch", async ({ kind, patch }) => {
 	const { context, secrets } = await setup()
 	const raw = "raw-recovery-data"
 	secrets.set(ACTIVE_PROVIDER_SECRET_KEY, raw)
@@ -159,7 +163,7 @@ it.each(["invalid", "unreadable"] as const)("blocks partial writes after an %s l
 	await fresh.initialize()
 	expect(fresh.isProviderSettingsAvailable).toBe(false)
 	vi.mocked(context.secrets.store).mockClear()
-	await expect(fresh.setValues({ modelTemperature: 0 })).rejects.toThrow("could not be loaded")
+	await expect(fresh.setValues(patch)).rejects.toThrow("could not be loaded")
 	expect(context.secrets.store).not.toHaveBeenCalled()
 	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(raw)
 })

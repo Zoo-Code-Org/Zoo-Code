@@ -13,6 +13,8 @@ A loaded record or a fresh empty installation can accept an empty profile.
 An unavailable record requires a profile with an explicit provider. A provider without a key can be valid.
 The API checks eligibility before global writes. The locked commit checks it again before the active write.
 Import keeps saved profiles but skips an ineligible activation and returns a warning.
+The notification reports a warning count. The full warning appears in the Developer Tools console.
+Imported globals exclude provider fields. The selected profile owns shared-schema values such as rateLimitSeconds.
 Existing raw-name and unchanged-target checks still protect saved recovery copies.
 Creating a new name with an explicit provider is permitted recovery when the raw name is absent.
 
