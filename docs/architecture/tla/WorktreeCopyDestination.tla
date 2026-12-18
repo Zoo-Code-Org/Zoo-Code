@@ -27,7 +27,7 @@
    Keep per-item root validation and all real security regressions.
    The existing platform matrix runs them; no separate measurement job remains.
    The completed measurement job is retired after both platform runs.
-   Preserve results and exact reproduction instructions in the design doc.
+   Preserve results and exact reproduction instructions in the PR description.
    Its report and scheduling models no longer have a maintained source or sink.
    Simplification result: eight states pass and all three faults fail.
    All 83 core and 319 remaining workflow tests pass. No new security finding.
