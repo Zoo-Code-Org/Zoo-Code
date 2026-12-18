@@ -251,15 +251,15 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		const location = this.options.vertexRegion ?? NOT_PROVIDED
 		const apiKey = this.options.geminiApiKey ?? NOT_PROVIDED
 
-		const parsedVertexCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
+		const serviceAccountCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
 
-		this.client = parsedVertexCredentials
+		this.client = serviceAccountCredentials
 			? new GoogleGenAI({
 					vertexai: true,
 					project,
 					location,
 					googleAuthOptions: {
-						credentials: parsedVertexCredentials,
+						credentials: serviceAccountCredentials,
 					},
 				})
 			: this.options.vertexKeyFile
