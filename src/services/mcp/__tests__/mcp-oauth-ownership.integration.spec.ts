@@ -226,6 +226,8 @@ async function startHarness(options: HarnessOptions = {}) {
 	}
 	return {
 		hub,
+		// McpHub holds only a WeakRef. This reference keeps the double alive during the test.
+		provider,
 		url,
 		values,
 		storage,
