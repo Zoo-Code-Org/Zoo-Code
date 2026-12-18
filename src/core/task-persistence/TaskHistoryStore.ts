@@ -7,9 +7,15 @@ import deepEqual from "fast-deep-equal"
 import { historyItemSchema, type HistoryItem } from "@roo-code/types"
 
 import { GlobalFileNames } from "../../shared/globalFileNames"
-import { LOCK_STALE_MS } from "../../utils/fileLock"
+import { LOCK_STALE_MS, withFileLock } from "../../utils/fileLock"
 import { safeWriteJson } from "../../utils/safeWriteJson"
-import { deleteJsonFile, recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
+import {
+	deleteJsonFile,
+	hasReplacementLeftovers,
+	recoverInterruptedReplacement,
+	recoverMissingJsonFile,
+	removeReplacementLeftovers,
+} from "../../utils/jsonFileRecovery"
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
 import { getStorageBasePath } from "../../utils/storage"
 import { assertValidTransition, settleRejectedCreateSubtaskAction, type HistoryItemStatus } from "./taskLifecycle"
@@ -551,7 +557,9 @@ export class TaskHistoryStore {
 	 */
 	private async replayDelegationRepairIntent(): Promise<void> {
 		return this.withLock(async () => {
-			const intent = await this.readDelegationRepairIntent()
+			const intentPath = await this.getDelegationRepairIntentPath()
+			const observed = await this.observeDelegationRepairIntent(intentPath)
+			const intent = await this.readDelegationRepairIntentAt(intentPath)
 			if (!intent) {
 				return
 			}
@@ -562,6 +570,7 @@ export class TaskHistoryStore {
 				await this.quarantineDelegationRepairIntent(
 					intent,
 					`missing ${!child ? "child" : "parent"} task record`,
+					observed.observedRaw,
 				)
 				return
 			}
@@ -575,7 +584,11 @@ export class TaskHistoryStore {
 			const parentMatchesExpected = this.matchesDelegationRepairParentPreconditions(intent, parent)
 
 			if ((!childAtTarget && !childMatchesExpected) || (!parentMatchesTargetState && !parentMatchesExpected)) {
-				await this.quarantineDelegationRepairIntent(intent, "task state no longer matches its guards")
+				await this.quarantineDelegationRepairIntent(
+					intent,
+					"task state no longer matches its guards",
+					observed.observedRaw,
+				)
 				return
 			}
 
@@ -675,22 +688,105 @@ export class TaskHistoryStore {
 
 	private async readDelegationRepairIntent(): Promise<DelegationRepairIntent | null> {
 		const intentPath = await this.getDelegationRepairIntentPath()
-		let parsed: unknown
+		return await this.readDelegationRepairIntentAt(intentPath)
+	}
+
+	/**
+	 * Observe the intent before replay reads it. The observation carries
+	 * the raw canonical content, or null for genuine absence. The replay
+	 * read asks whether the observed content still matches before it
+	 * consumes or quarantines anything. PR #2916.
+	 */
+	private async observeDelegationRepairIntent(intentPath: string): Promise<{ observedRaw: string | null }> {
+		let raw: string
 		try {
-			parsed = JSON.parse(await readFileWithMissingRetry(intentPath)) as unknown
+			raw = await fs.readFile(intentPath, "utf8")
 		} catch (error) {
-			if (this.isFileNotFoundError(error)) {
+			if (getErrorCode(error) !== "ENOENT") {
+				throw error
+			}
+			return { observedRaw: null }
+		}
+		return { observedRaw: raw }
+	}
+	private async readDelegationRepairIntentAt(intentPath: string): Promise<DelegationRepairIntent | null> {
+		// A present canonical file is a committed intent: safeWriteJson
+		// commits with one atomic rename, so it is safe to read directly.
+		// An absent canonical without replacement leftovers is genuine
+		// absence: a committed intent is never absent on its own, and a
+		// live Windows EPERM replacement keeps a readable backup that the
+		// recovery pass below defers to. Non-ENOENT read errors propagate
+		// to initialize()'s replay catch, which logs them and continues:
+		// the intent stays pending and unreplayed (fail closed).
+		let raw: string
+		try {
+			raw = await fs.readFile(intentPath, "utf8")
+		} catch (error) {
+			if (getErrorCode(error) !== "ENOENT") {
+				throw error
+			}
+			// The canonical path is absent. An interrupted replacement may
+			// have left the committed intent in a leftover backup: recover it
+			// before treating the intent as absent.
+			const recovered = await this.recoverDelegationRepairIntentBackup(intentPath)
+			if (recovered === null) {
 				return null
 			}
-			await this.quarantineDelegationRepairIntent(null, "malformed JSON")
+			raw = recovered
+		}
+
+		let parsed: unknown
+		try {
+			parsed = JSON.parse(raw) as unknown
+		} catch {
+			// Pass the raw bytes that were actually parsed. The backup
+			// restore path holds no canonical observation, so an
+			// observation alone would skip the peer recheck.
+			await this.quarantineDelegationRepairIntent(null, "malformed JSON", raw)
 			return null
 		}
 
 		if (!this.isDelegationRepairIntent(parsed)) {
-			await this.quarantineDelegationRepairIntent(null, "malformed intent")
+			await this.quarantineDelegationRepairIntent(null, "malformed intent", raw)
 			return null
 		}
 		return parsed
+	}
+
+	/**
+	 * Restore an eligible committed backup of the intent file before the
+	 * caller treats the intent as absent. The unlocked leftover scan is only
+	 * a hint: recovery rechecks everything under the intent file's shared
+	 * lock, taken exactly once. Fail closed: when recovery is unavailable,
+	 * nothing is consumed or quarantined and every committed copy stays on
+	 * disk for a later startup.
+	 */
+	private async recoverDelegationRepairIntentBackup(intentPath: string): Promise<string | null> {
+		try {
+			if (!(await hasReplacementLeftovers(intentPath))) {
+				return null
+			}
+			return await withFileLock(
+				intentPath,
+				async (lockedPath) => {
+					await recoverInterruptedReplacement(lockedPath)
+					try {
+						return await fs.readFile(lockedPath, "utf8")
+					} catch (error) {
+						if (getErrorCode(error) === "ENOENT") {
+							return null
+						}
+						throw error
+					}
+				},
+				// Startup scan policy: defer instead of waiting under the
+				// store mutex. A crashed writer's stale lock is still stolen.
+				{ waitForStaleLock: false, immediate: true },
+			)
+		} catch (error) {
+			console.warn("[TaskHistoryStore] Delegation repair intent recovery unavailable:", error)
+			return null
+		}
 	}
 
 	private isDelegationRepairIntent(value: unknown): value is DelegationRepairIntent {
@@ -746,13 +842,55 @@ export class TaskHistoryStore {
 	private async quarantineDelegationRepairIntent(
 		intent: DelegationRepairIntent | null,
 		reason: string,
+		observedRaw: string | null = null,
 	): Promise<void> {
 		const intentPath = await this.getDelegationRepairIntentPath()
 		const quarantinePath = `${intentPath}.quarantine-${Date.now()}-${Math.random().toString(36).slice(2)}`
 		try {
-			await fs.rename(intentPath, quarantinePath)
+			// One lock covers the recheck, the backup cleanup, and the
+			// rename. Cleanup runs before the rename: if it fails, the
+			// canonical file stays for a later retry and no backup can
+			// resurrect the settled intent at the next startup.
+			// PR #2916 threads 4876523521 and 4876523530.
+			await withFileLock(
+				intentPath,
+				async (lockedPath) => {
+					let currentRaw: string | null = null
+					try {
+						currentRaw = await fs.readFile(lockedPath, "utf8")
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") {
+							throw error
+						}
+					}
+					if (currentRaw === null) {
+						// The observed intent is absent under the lock. A
+						// peer may hold the only committed copy in a
+						// backup; recovery handles it at the next startup.
+						return
+					}
+					if (observedRaw !== null && currentRaw !== observedRaw) {
+						// A peer committed a different intent after the
+						// observation. Preserve that intent and its
+						// backups; this quarantine settles nothing.
+						return
+					}
+					if (await hasReplacementLeftovers(lockedPath)) {
+						await removeReplacementLeftovers(lockedPath)
+					}
+					try {
+						await fs.rename(lockedPath, quarantinePath)
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") {
+							throw error
+						}
+					}
+				},
+				{ waitForStaleLock: false, immediate: true },
+			)
 		} catch (error) {
 			console.warn("[TaskHistoryStore] Failed to quarantine delegation repair intent:", error)
+			return
 		}
 		console.warn(
 			`[TaskHistoryStore] Ignored ${intent ? `stale delegation repair intent ${intent.operationId}` : "malformed delegation repair intent"}: ${reason}`,
@@ -768,10 +906,6 @@ export class TaskHistoryStore {
 			!value.includes("/") &&
 			!value.includes("\\")
 		)
-	}
-
-	private isFileNotFoundError(error: unknown): boolean {
-		return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
 	}
 
 	private async getDelegationRepairIntentPath(): Promise<string> {
@@ -944,8 +1078,15 @@ export class TaskHistoryStore {
 				}
 
 				try {
-					this.fsWatcher = fsSync.watch(tasksDir, { recursive: false }, (_eventType, _filename) => {
+					this.fsWatcher = fsSync.watch(tasksDir, { recursive: false }, (_eventType, filename) => {
 						if (this.disposed) {
+							return
+						}
+
+						// Reconcile only task data. The reserved intent file, its
+						// recovery leftovers, and lock files never carry task
+						// records, mirroring the names reconcile() itself skips.
+						if (filename && (filename.startsWith(".") || filename.startsWith("_"))) {
 							return
 						}
 
