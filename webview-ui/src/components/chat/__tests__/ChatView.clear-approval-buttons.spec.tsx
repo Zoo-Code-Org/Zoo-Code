@@ -497,6 +497,11 @@ describe("ChatView approval button behavior", () => {
 
 	it.each([
 		["command", "echo hi", RUN_BUTTON_LABEL],
+		[
+			"use_mcp_server",
+			JSON.stringify({ type: "use_mcp_tool", serverName: "docs", toolName: "search" }),
+			"chat:approve.title",
+		],
 		["tool", JSON.stringify({ tool: "readFile", path: "a.ts" }), "chat:approve.title"],
 		["tool", JSON.stringify({ tool: "appliedDiff", path: "a.ts" }), "chat:save.title"],
 	])("keeps Stop through partial and auto-approved %s %s", async (ask, text, label) => {
@@ -586,6 +591,30 @@ describe("ChatView approval button behavior", () => {
 		await waitFor(() => expect(active()).toEqual([]))
 		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
 	})
+
+	it.each(["mcp_server_request_started", "mcp_server_response"])(
+		"keeps a pending command approval usable after %s",
+		async (say) => {
+			renderChatView()
+			const messages = commandAsk()
+			await act(async () => hydrateState(messages, true, "a"))
+			await screen.findByText(RUN_BUTTON_LABEL)
+
+			// Wait for the posted state before checking controls that were already visible.
+			await act(async () => {
+				const delivered = new Promise<void>((resolve) =>
+					window.addEventListener("message", () => resolve(), { once: true }),
+				)
+				hydrateState([...messages, { type: "say", say, ts: 3 }], true, "a")
+				await delivered
+			})
+
+			expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
+			expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+			fireEvent.click(screen.getByText(RUN_BUTTON_LABEL))
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		},
+	)
 
 	it("restores Stop after manual approval and clears it on a task switch", async () => {
 		const { container } = renderChatView()
