@@ -130,3 +130,27 @@ test("keeps the ErrorRow details dialog and controls inside the 320px reflow wid
 	await expectBoundedLayout(page, dialog, { focusedControl: footerControl, scope: "[role='dialog']" })
 	await expectBoundedLayout(page, dialog, { focusedControl: closeControl, scope: "[role='dialog']" })
 })
+
+test("keeps a 1rem margin on each side until the ErrorRow dialog reaches 42rem", async ({ mount, page }) => {
+	const component = mountedStory(await mount("error-row-details"))
+	await applyVisualTheme(page, visualThemes[0])
+	await component.getByRole("button", { name: "Error Details" }).click()
+	const dialog = page.getByRole("dialog")
+	await expect(dialog).toBeVisible()
+
+	for (const width of [320, 639, 640, 672, 700, 800]) {
+		await page.setViewportSize({ width, height: 480 })
+		const { left, right, rem } = await dialog.evaluate(async (element) => {
+			await Promise.all(element.getAnimations().map((animation) => animation.finished))
+			const rect = element.getBoundingClientRect()
+			return {
+				left: rect.left,
+				right: window.innerWidth - rect.right,
+				rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+			}
+		})
+		const margin = Math.max(rem, (width - 42 * rem) / 2)
+		expect(left, `Left margin at ${width}px`).toBeCloseTo(margin, 1)
+		expect(right, `Right margin at ${width}px`).toBeCloseTo(margin, 1)
+	}
+})
