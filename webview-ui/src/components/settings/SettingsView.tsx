@@ -44,6 +44,7 @@ import {
 } from "@roo-code/types"
 
 import { vscode } from "@src/utils/vscode"
+import { ProfileValidator } from "@roo/ProfileValidator"
 import { cn } from "@src/lib/utils"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { ExtensionStateContextType, useExtensionState } from "@src/context/ExtensionStateContext"
@@ -656,7 +657,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		[markUserEdit],
 	)
 
-	const isSettingValid = !errorMessage
+	const { organizationAllowList } = extensionState
+	const profilePolicyError =
+		organizationAllowList && !ProfileValidator.isProfileAllowed(apiConfiguration, organizationAllowList)
+			? t("common:errors.violated_organization_allowlist")
+			: undefined
+	const saveError = errorMessage ?? profilePolicyError
+	const isSettingValid = !saveError
 
 	// The host writes time and date settings one at a time, and a write can fail.
 	// A save that changes one waits for the host's answer, like a list edit. A
@@ -1206,7 +1213,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					<StandardTooltip
 						content={
 							!isSettingValid
-								? errorMessage
+								? saveError
 								: isChangeDetected
 									? t("settings:header.saveButtonTooltip")
 									: t("settings:header.nothingChangedTooltip")

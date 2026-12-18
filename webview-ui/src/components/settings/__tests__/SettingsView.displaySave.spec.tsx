@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { providerIdentifiers } from "@roo-code/types"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -31,6 +32,34 @@ const editDisplaySetting = async () => {
 describe("SettingsView – saving the time and date settings", () => {
 	beforeEach(() => postMessage.mockClear())
 	afterEach(() => vi.useRealTimers())
+
+	it.each([true, false])("allows saving with a custom model only when policy permits it (%s)", async (allowed) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="language" />, {
+			state: {
+				currentApiConfigName: "custom",
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.openai,
+					openAiModelId: "custom-model",
+					openAiBaseUrl: "https://example.invalid/v1",
+					openAiApiKey: "test-key",
+				},
+				organizationAllowList: {
+					allowAll: false,
+					providers: { openai: { allowAll: false, models: [allowed ? "custom-model" : "other-model"] } },
+				},
+			},
+		})
+
+		fireEvent.click(await screen.findByTestId("relative-times-checkbox"))
+		const save = screen.getByTestId("save-button")
+		if (allowed) {
+			await waitFor(() => expect(save).toBeEnabled())
+		} else {
+			expect(save).toBeDisabled()
+		}
+		fireEvent.click(save)
+		expect(posted("upsertApiConfiguration")).toHaveLength(allowed ? 1 : 0)
+	})
 
 	it("sends a request id, and keeps the edit unsaved and Save disabled until the host answers", async () => {
 		renderTab("language")
