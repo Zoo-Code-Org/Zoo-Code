@@ -1,5 +1,5 @@
 import { providerIdentifiers } from "@roo-code/types"
-import { render, screen, act } from "@/utils/test-utils"
+import { render, screen, act, fireEvent } from "@/utils/test-utils"
 import React from "react"
 
 import {
@@ -23,12 +23,16 @@ import {
 	createInitialExtensionState,
 } from "../ExtensionStateContext"
 import { StringCache } from "@/utils/stringCache"
+import { vscode } from "@/utils/vscode"
 
 const TestComponent = () => {
 	const {
 		allowedCommands,
 		setAllowedCommands,
 		soundEnabled,
+		showWelcome,
+		setApiConfiguration,
+		didHydrateState,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
 		clineMessages,
@@ -45,6 +49,11 @@ const TestComponent = () => {
 			<div data-testid="current-task-id">{currentTaskId ?? "no-task"}</div>
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
+			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
+			<button type="button" onClick={() => setApiConfiguration({ apiKey: "a" })}>
+				Enter key draft
+			</button>
+			<div data-testid="hydrated">{JSON.stringify(didHydrateState)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
 				Update Commands
@@ -1063,6 +1072,37 @@ describe("mergeExtensionState", () => {
 			expect(result.clineMessagesSeq).toBe(5)
 		})
 
+		it("applies task todos and queued messages only to the matching transcript", () => {
+			const taskState = (id: string) => ({
+				currentTaskId: id,
+				currentTaskTodos: [{ id, content: id, status: "pending" as const }],
+				messageQueue: [{ id, timestamp: 1, text: id }],
+			})
+			const active: ExtensionState = {
+				...baseState,
+				...taskState("active"),
+				clineMessages: [makeMessage(1, "active")],
+				clineMessagesSeq: 5,
+			}
+			for (const incoming of [
+				{ ...taskState("stale"), clineMessages: [makeMessage(2, "stale")], clineMessagesSeq: 4 },
+				taskState("other"),
+			]) {
+				const result = mergeExtensionState(active, incoming)
+				expect(result.currentTaskId).toBe(active.currentTaskId)
+				expect(result.currentTaskTodos).toEqual(active.currentTaskTodos)
+				expect(result.messageQueue).toEqual(active.messageQueue)
+			}
+
+			const fresh = { ...taskState("fresh"), clineMessages: [makeMessage(3, "fresh")], clineMessagesSeq: 6 }
+			expect(mergeExtensionState(active, fresh)).toMatchObject(fresh)
+			expect(mergeExtensionState(active, { ...taskState("fresh"), currentTaskId: "active" })).toMatchObject({
+				currentTaskId: "active",
+				currentTaskTodos: fresh.currentTaskTodos,
+				messageQueue: fresh.messageQueue,
+			})
+		})
+
 		it("rejects clineMessages when seq equals current (not strictly greater)", () => {
 			const currentMessages = [makeMessage(1, "hello"), makeMessage(2, "world")]
 			const sameSeqMessages = [makeMessage(1, "hello")]
@@ -1151,4 +1191,331 @@ describe("mergeExtensionState", () => {
 			expect(result.clineMessagesSeq).toBe(1)
 		})
 	})
+})
+
+function Transcript() {
+	const { clineMessages, currentTaskId } = useExtensionState()
+	return (
+		<div data-testid="transcript">
+			{currentTaskId}:{clineMessages.map((message) => message.text).join("|")}
+		</div>
+	)
+}
+
+function receive(message: ExtensionMessage) {
+	act(() => window.dispatchEvent(new MessageEvent("message", { data: message })))
+}
+
+describe("incremental transcript integration", () => {
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	it("applies delayed settings after recovery without changing the recovered task or showing onboarding", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test" }
+		expect(screen.getByTestId("hydrated")).toHaveTextContent("false")
+		receive({ type: "state", state: { apiConfiguration: {} } })
+		expect(screen.getByTestId("hydrated")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({
+			type: "state",
+			state: { apiConfiguration, soundEnabled: false, clineMessagesSeq: 1, clineMessages: [] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		const recovered: ClineMessage = { ts: 1, type: "say", say: "text", text: "recovered" }
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "recovered-task", clineMessagesSeq: 3, clineMessages: [recovered] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("false")
+		receive({ type: "state", state: { apiConfiguration, soundEnabled: true, taskHistory: [] } })
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("recovered-task")
+		expectMessages([recovered])
+	})
+
+	it("applies settings from a rejected delta while keeping the displayed task pinned", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "b",
+				clineMessagesSeq: 3,
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "test" },
+				soundEnabled: true,
+			},
+			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
+		expectMessages([first])
+		receive({ type: "clineMessagesSync", state: { currentTaskId: "b", clineMessagesSeq: 4, clineMessages: [] } })
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("b")
+		expectMessages([])
+		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+	})
+
+	it("uses the saved gateway profile when a rejected transcript delta carries only login state", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const current: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "a",
+				clineMessagesSeq: 1,
+				clineMessages: [current],
+				apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
+			},
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({
+			type: "state",
+			state: { currentTaskId: "b", zooCodeIsAuthenticated: true, clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
+		expectMessages([current])
+		receive({ type: "state", state: { soundEnabled: true } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+		receive({ type: "state", state: { zooCodeIsAuthenticated: false } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+	})
+
+	it("keeps onboarding open while the API key is a local draft", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		receive({ type: "state", state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic } } })
+		fireEvent.click(screen.getByRole("button", { name: "Enter key draft" }))
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({ type: "state", state: { soundEnabled: true } })
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
+		receive({
+			type: "state",
+			state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "a" } },
+		})
+		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
+	})
+
+	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
+		vi.useFakeTimers()
+		const post = vi.spyOn(vscode, "postMessage")
+		const { unmount } = render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const startupMessages = () =>
+			post.mock.calls
+				.map(([message]) => message)
+				.filter(({ type }) => type === "webviewDidLaunch" || type === "webviewHeartbeat")
+		const launch = { type: "webviewDidLaunch", supportsClineMessagesDelta: true }
+		const heartbeat = { type: "webviewHeartbeat", timestamp: expect.any(Number) }
+		expect(startupMessages()).toEqual([launch, heartbeat])
+		vi.advanceTimersByTime(29_999)
+		expect(startupMessages()).toEqual([launch, heartbeat])
+		vi.advanceTimersByTime(30_001)
+		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
+		unmount()
+		vi.advanceTimersByTime(90_000)
+		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
+	})
+
+	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
+		vi.useFakeTimers()
+		const post = vi.spyOn(vscode, "postMessage")
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		expect(post).toHaveBeenCalledWith({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		const first = { ts: 1, type: "say" as const, say: "text" as const, text: "first" }
+		const second = { ...first, ts: 2, text: "second" }
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "a",
+				baseSeq: 1,
+				baseLength: 1,
+				length: 2,
+				updates: [{ index: 1, message: second }],
+			},
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		receive({ type: "messageUpdated", clineMessageTaskId: "b", clineMessage: { ...first, text: "background" } })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 2, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|second")
+
+		const updated = { ...second, text: "updated" }
+		receive({ type: "messageUpdated", clineMessageTaskId: "a", clineMessage: updated })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "a",
+				baseSeq: 3,
+				baseLength: 2,
+				length: 2,
+				updates: [{ index: 1, message: second }],
+			},
+		})
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 4 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 4, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:first|updated")
+		post.mockClear()
+		receive({ type: "state", state: { currentTaskId: "a", soundEnabled: true } })
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 2, clineMessages: [first] } })
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "b", clineMessagesSeq: 5, clineMessages: [second] },
+		})
+		post.mockClear()
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
+		expect(screen.getByTestId("transcript").textContent).toBe("b:second")
+	})
+
+	it("updates only the matching transcript ID, with a timestamp fallback for legacy rows", () => {
+		const post = vi.spyOn(vscode, "postMessage")
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const legacy: ClineMessage = { ts: 1, type: "say", say: "text", text: "legacy" }
+		const first = { ...legacy, messageId: "first", text: "first" }
+		const second = { ...legacy, messageId: "second", text: "second" }
+		receive({
+			type: "state",
+			state: {
+				currentTaskId: "task",
+				clineMessagesSeq: 1,
+				clineMessages: [legacy, first, second],
+			},
+		})
+		const update = (clineMessage: ClineMessage): ExtensionMessage => ({
+			type: "messageUpdated",
+			clineMessageTaskId: "task",
+			clineMessage,
+		})
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: update({ ...first, text: "first updated" }) }))
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: update({ ...second, messageId: "unknown", text: "wrong update" }),
+				}),
+			)
+			window.dispatchEvent(new MessageEvent("message", { data: update({ ...legacy, text: "legacy updated" }) }))
+		})
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining("unknown message ts=1"))
+		expect(screen.getByTestId("transcript")).toHaveTextContent("task:legacy updated|first updated|second")
+		receive({
+			type: "state",
+			state: { currentTaskId: "task", clineMessagesSeq: 2 },
+			clineMessagesDelta: { taskId: "task", baseSeq: 1, baseLength: 3, length: 3, updates: [] },
+		})
+		expect(screen.getByTestId("transcript")).toHaveTextContent("task:legacy updated|first updated|second")
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+	})
+
+	it("applies back-to-back deltas against the committed baseline before React rerenders", () => {
+		const post = vi.spyOn(vscode, "postMessage")
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+		const patch = (base: number, text: string): ExtensionMessage => ({
+			type: "state",
+			state: { currentTaskId: "task", clineMessagesSeq: base + 1 },
+			clineMessagesDelta: {
+				taskId: "task",
+				baseSeq: base,
+				baseLength: base,
+				length: base + 1,
+				updates: [{ index: base, message: { ...first, ts: base + 1, text } }],
+			},
+		})
+		receive({ type: "state", state: { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [first] } })
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: patch(1, "second") }))
+			window.dispatchEvent(new MessageEvent("message", { data: patch(2, "third") }))
+		})
+		expect(screen.getByTestId("transcript").textContent).toBe("task:first|second|third")
+		expect(post).not.toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+	})
+
+	it.each([{ currentTaskId: "other", clineMessagesSeq: 2 }, { currentTaskId: "task" }])(
+		"requests a snapshot when the delta envelope is invalid (%j)",
+		(state) => {
+			vi.useFakeTimers()
+			const post = vi.spyOn(vscode, "postMessage")
+			render(
+				<ExtensionStateContextProvider>
+					<Transcript />
+				</ExtensionStateContextProvider>,
+			)
+			const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
+			receive({ type: "state", state: { currentTaskId: "task", clineMessagesSeq: 1, clineMessages: [first] } })
+			receive({
+				type: "state",
+				state,
+				clineMessagesDelta: {
+					taskId: "task",
+					baseSeq: 1,
+					baseLength: 1,
+					length: 2,
+					updates: [{ index: 1, message: { ...first, ts: 2, text: "second" } }],
+				},
+			})
+			expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+			expect(screen.getByTestId("transcript").textContent).toBe("task:first")
+		},
+	)
 })

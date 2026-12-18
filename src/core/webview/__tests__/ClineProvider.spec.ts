@@ -257,6 +257,7 @@ vi.mock("../../../utils/export", () => ({
 
 vi.mock("../../../integrations/openai-codex/oauth", () => ({
 	openAiCodexOAuthManager: {
+		isAuthenticated: vi.fn().mockResolvedValue(false),
 		getAccessToken: vi.fn(),
 		getAccountId: vi.fn(),
 	},
@@ -3629,11 +3630,341 @@ describe("ClineProvider", () => {
 		releaseOlderSnapshot(emptyState)
 		await olderPost
 
+		// Stale snapshots must not become the baseline for later deltas.
 		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessages)).toEqual([
 			readyState.clineMessages,
-			emptyState.clineMessages,
 		])
-		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2, 1])
+		expect(postMessageSpy.mock.calls.map(([message]) => message.state?.clineMessagesSeq)).toEqual([2])
+	})
+
+	test("does not build a full state after the provider is disposed", async () => {
+		await provider.dispose()
+		const buildState = vi.spyOn(provider, "getStateToPostToWebview")
+		const post = vi.spyOn(provider, "postMessageToWebview")
+
+		await provider.postStateToWebview()
+
+		expect(buildState).not.toHaveBeenCalled()
+		expect(post).not.toHaveBeenCalled()
+	})
+
+	test("blocks history-free state until the new renderer receives its full snapshot", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		expect(provider.supportsClineMessagesDelta).toBe(false)
+		const base = await provider.getStateToPostToWebview()
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const current = { ...first, ts: 2, text: "new" }
+		const state = { ...base, currentTaskId: task.taskId, clineMessages: [first] }
+		let releaseOld!: (state: ExtensionState) => void
+		let releaseLaunch!: (state: ExtensionState) => void
+		const old = new Promise<ExtensionState>((resolve) => {
+			releaseOld = resolve
+		})
+		const launch = new Promise<ExtensionState>((resolve) => {
+			releaseLaunch = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(state)
+			.mockReturnValueOnce(old)
+			.mockReturnValueOnce(launch)
+			.mockResolvedValueOnce({ ...state, clineMessages: [first, current] })
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		const pendingOld = provider.postStateToWebviewWithoutTaskHistory()
+		provider.beginWebviewTranscriptSession(true)
+		expect(provider.supportsClineMessagesDelta).toBe(true)
+		provider.beginWebviewTranscriptSession(false)
+		expect(provider.supportsClineMessagesDelta).toBe(true)
+		const pendingLaunch = provider.postStateToWebview()
+		releaseOld(state)
+		await pendingOld
+		await provider.postStateToWebviewWithoutTaskHistory()
+		await provider.postClineMessagesSync()
+		expect(post).toHaveBeenCalledTimes(1)
+		releaseLaunch({ ...state, soundEnabled: true })
+		await pendingLaunch
+		expect(post.mock.calls[1]?.[0]).toMatchObject({
+			type: "state",
+			state: { taskHistory: base.taskHistory, soundEnabled: true, clineMessages: [first], clineMessagesSeq: 3 },
+		})
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toMatchObject({
+			baseSeq: 3,
+			updates: [{ index: 1, message: current }],
+		})
+	})
+
+	test("transcript recovery does not suppress a pending settings refresh", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview()
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const last = { ...first, ts: 2, text: "appended" }
+		const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first] }
+		let releasePending!: (state: ExtensionState) => void
+		const pending = new Promise<ExtensionState>((resolve) => {
+			releasePending = resolve
+		})
+		const buildState = vi
+			.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce({ ...initial, clineMessages: [first, last] })
+			.mockReturnValueOnce(pending)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		task.clineMessages.push(first, last)
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[1]?.[0].clineMessagesDelta).toMatchObject({ baseSeq: 1, length: 2 })
+		const settings = provider.postStateToWebview()
+		expect(buildState).toHaveBeenCalledTimes(3)
+		await provider.postClineMessagesSync()
+		expect(buildState).toHaveBeenCalledTimes(3)
+		expect(post.mock.calls[2]?.[0]).toMatchObject({
+			type: "clineMessagesSync",
+			state: { clineMessagesSeq: 4, clineMessages: [first, last] },
+		})
+		expect(post.mock.calls[2]?.[0].state).not.toHaveProperty("soundEnabled")
+		const saved = { id: "earlier", number: 1, ts: 1, task: "Earlier", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+		releasePending({ ...initial, soundEnabled: true, taskHistory: [saved] })
+		await settings
+		const output = post.mock.calls[3]?.[0]
+		expect(output).toMatchObject({ type: "state", state: { soundEnabled: true, taskHistory: [saved] } })
+		for (const field of [
+			"clineMessages",
+			"clineMessagesSeq",
+			"currentTaskId",
+			"currentTaskTodos",
+			"mcpToolStatus",
+		]) {
+			expect(output?.state).not.toHaveProperty(field)
+		}
+		await provider.postClineMessagesSync()
+		expect(post.mock.calls[4]?.[0]).toMatchObject({
+			type: "clineMessagesSync",
+			state: { clineMessagesSeq: 5, clineMessages: [first, last] },
+		})
+	})
+
+	test("delivers saved history when a newer transcript-only post finishes before launch", async () => {
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const first = { ts: 1, type: "say", say: "text", text: "from launch" } as const
+		const appended = { ...first, ts: 2, text: "new transcript message" }
+		const saved = {
+			id: "saved-task",
+			number: 1,
+			ts: 1,
+			task: "Saved task",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const launchState = { ...base, currentTaskId: task.taskId, clineMessages: [first], taskHistory: [saved] }
+		const transcriptState = { ...base, currentTaskId: task.taskId, clineMessages: [first, appended] }
+		let releaseLaunch!: (state: ExtensionState) => void
+		const pendingLaunch = new Promise<ExtensionState>((resolve) => {
+			releaseLaunch = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockReturnValueOnce(pendingLaunch)
+			.mockResolvedValueOnce(transcriptState)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		expect(transcriptState.taskHistory).toEqual([])
+
+		const launch = provider.postStateToWebview()
+		await provider.postStateToWebviewWithoutTaskHistory()
+		releaseLaunch(launchState)
+		await launch
+
+		expect(post).toHaveBeenCalledTimes(2)
+		expect(post.mock.calls[0]?.[0].state).toMatchObject({ clineMessages: [first, appended], clineMessagesSeq: 2 })
+		expect(post.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
+		expect(post).toHaveBeenNthCalledWith(2, { type: "taskHistoryUpdated", taskHistory: [saved] })
+	})
+
+	test.each(["transcript", "task", "webview"])(
+		"rechecks the full launch state when a %s changes during retry",
+		async (changed) => {
+			const task = Object.assign(new Task(defaultTaskOptions), { transcriptGeneration: Symbol() })
+			const owner = vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			const base = await provider.getStateToPostToWebview()
+			const first = { ts: 1, type: "say", say: "text", text: "before hydration" } as const
+			const history = {
+				id: "other-task",
+				number: 2,
+				ts: 2,
+				task: "Earlier task",
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			}
+			const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first], taskHistory: [history] }
+			const intermediate = { ...initial, clineMessages: [{ ...first, text: "during hydration" }] }
+			const latest = { ...initial, clineMessages: [{ ...first, text: "hydrated" }] }
+			const getState = vi
+				.spyOn(provider, "getStateToPostToWebview")
+				.mockImplementationOnce(async () => {
+					Object.assign(task, { transcriptGeneration: Symbol() })
+					return initial
+				})
+				.mockImplementationOnce(async () => {
+					if (changed === "task") {
+						const replacement = new Task(defaultTaskOptions)
+						expect(replacement.taskId).toBe(task.taskId)
+						owner.mockReturnValue(replacement)
+					} else if (changed === "webview") {
+						provider["clearWebviewResources"]()
+					} else {
+						Object.assign(task, { transcriptGeneration: Symbol() })
+					}
+					return intermediate
+				})
+				.mockResolvedValueOnce(latest)
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+			await provider.postStateToWebview()
+
+			if (changed === "webview") {
+				expect(getState.mock.calls).toEqual([[], []])
+				expect(post).not.toHaveBeenCalled()
+				return
+			}
+
+			expect(getState.mock.calls).toEqual([[], [], []])
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: { ...latest, clineMessagesSeq: 3 },
+			})
+		},
+	)
+
+	test("posts a full transcript after an equal-length overwrite, then resumes deltas", async () => {
+		const task = Object.assign(new Task(defaultTaskOptions), { transcriptGeneration: Symbol() })
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		provider.supportsClineMessagesDelta = true
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const first = { ts: 1, type: "say", say: "text", text: "first" } as const
+		const second = { ...first, ts: 2, text: "appended" }
+		const replacement = { ...second, text: "replacement" }
+		const initial = { ...base, currentTaskId: task.taskId, clineMessages: [first, second] }
+		const afterOverwrite = { ...initial, clineMessages: [first, replacement] }
+		const next = { ...replacement, ts: 3, text: "next" }
+		let release!: (state: ExtensionState) => void
+		const pendingSnapshot = new Promise<ExtensionState>((resolve) => {
+			release = resolve
+		})
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce(initial)
+			.mockReturnValueOnce(pendingSnapshot)
+			.mockResolvedValueOnce(afterOverwrite)
+			.mockResolvedValueOnce({ ...afterOverwrite, clineMessages: [...afterOverwrite.clineMessages, next] })
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		const oldPost = provider.postStateToWebviewWithoutTaskHistory()
+		Object.assign(task, { transcriptGeneration: Symbol() })
+		release(initial)
+		await oldPost
+		expect(post).toHaveBeenCalledTimes(1)
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[1]?.[0]).toMatchObject({ state: { clineMessages: afterOverwrite.clineMessages } })
+		expect(post.mock.calls[1]?.[0].clineMessagesDelta).toBeUndefined()
+
+		await provider.postStateToWebviewWithoutTaskHistory()
+		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toEqual({
+			taskId: task.taskId,
+			baseSeq: 3,
+			baseLength: 2,
+			length: 3,
+			updates: [{ index: 2, message: next }],
+		})
+	})
+
+	test.each([false, true])(
+		"negotiates incremental transcript delivery (supports deltas=%s)",
+		async (supportsDeltas) => {
+			const task = new Task(defaultTaskOptions)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			provider.supportsClineMessagesDelta = supportsDeltas
+			const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+			const first: ExtensionState = {
+				...base,
+				currentTaskId: task.taskId,
+				clineMessages: [{ ts: 1, type: "say", say: "text", text: "first" }],
+			}
+			const appended = { ts: 2, type: "say", say: "text", text: "second" } as const
+			const second = { ...first, clineMessages: [...first.clineMessages, appended] }
+			vi.spyOn(provider, "getStateToPostToWebview").mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+
+			await provider.postStateToWebviewWithoutTaskHistory()
+			await provider.postStateToWebviewWithoutTaskHistory()
+			expect(post).toHaveBeenCalledTimes(2)
+			expect(post.mock.calls[0]?.[0].state?.clineMessages).toEqual(first.clineMessages)
+			expect(post.mock.calls[0]?.[0].clineMessagesDelta).toBeUndefined()
+			const update = post.mock.calls[1]?.[0]
+			if (supportsDeltas) {
+				expect(update?.state?.clineMessages).toBeUndefined()
+				expect(update?.clineMessagesDelta).toEqual({
+					taskId: task.taskId,
+					baseSeq: 1,
+					baseLength: 1,
+					length: 2,
+					updates: [{ index: 1, message: appended }],
+				})
+			} else {
+				expect(update?.state?.clineMessages).toEqual(second.clineMessages)
+				expect(update?.clineMessagesDelta).toBeUndefined()
+			}
+		},
+	)
+
+	test.each([true, false])("drops a pending transcript from a replaced instance (full=%s)", async (full) => {
+		const retired = new Task(defaultTaskOptions)
+		const replacement = new Task(defaultTaskOptions)
+		expect(retired.taskId).toBe(replacement.taskId)
+		const base = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		const older: ExtensionState = {
+			...base,
+			currentTaskId: retired.taskId,
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "old" }],
+		}
+		const fresh: ExtensionState = {
+			...older,
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "new" }],
+		}
+		let release!: (state: ExtensionState) => void
+		const pendingState = new Promise<ExtensionState>((resolve) => {
+			release = resolve
+		})
+		const owner = vi.spyOn(provider, "getCurrentTask").mockReturnValue(retired)
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockReturnValueOnce(pendingState)
+			.mockResolvedValueOnce({ ...older, currentTaskId: "wrong-task" })
+			.mockResolvedValueOnce(fresh)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		const postState = () => (full ? provider.postStateToWebview() : provider.postStateToWebviewWithoutTaskHistory())
+
+		const pending = postState()
+		owner.mockReturnValue(replacement)
+		release(older)
+		await pending
+		expect(post).not.toHaveBeenCalled()
+		if (!full) {
+			await postState()
+			expect(post).not.toHaveBeenCalled()
+		}
+		await postState()
+		expect(post).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				state: expect.objectContaining({ clineMessages: fresh.clineMessages }),
+			}),
+		)
 	})
 
 	test.each([
@@ -3656,7 +3987,7 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
 	})
 
-	test("getStateToPostToWebview computes task history once after its base state resolves", async () => {
+	test("getStateToPostToWebview reads task history after pending authentication completes", async () => {
 		const historyItem = {
 			id: "history-task",
 			number: 1,
@@ -3673,18 +4004,34 @@ describe("ClineProvider", () => {
 			baseStateResolved = true
 			return state
 		})
-		const historyReadPhases: boolean[] = []
-		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => {
-			historyReadPhases.push(baseStateResolved)
-			return [historyItem]
+		const { openAiCodexOAuthManager } = await import("../../../integrations/openai-codex/oauth")
+		let signalAuthenticationStarted!: () => void
+		const authenticationStarted = new Promise<void>((resolve) => {
+			signalAuthenticationStarted = resolve
 		})
-
-		const state = await provider.getStateToPostToWebview()
-
-		expect(getStateSpy).toHaveBeenCalledOnce()
-		expect(getStateSpy).toHaveBeenCalledWith({ includeTaskHistory: false })
+		let finishAuthentication!: (authenticated: boolean) => void
+		const pendingAuthentication = new Promise<boolean>((resolve) => {
+			finishAuthentication = resolve
+		})
+		vi.mocked(openAiCodexOAuthManager.isAuthenticated).mockImplementationOnce(() => {
+			signalAuthenticationStarted()
+			return pendingAuthentication
+		})
+		let savedHistory: (typeof historyItem)[] = []
+		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => savedHistory)
+		const loading = provider.getStateToPostToWebview()
+		await authenticationStarted
+		let state: ExtensionState
+		try {
+			expect(baseStateResolved).toBe(true)
+			expect(getAllSpy).not.toHaveBeenCalled()
+			savedHistory = [historyItem]
+		} finally {
+			finishAuthentication(false)
+			state = await loading
+		}
+		expect(getStateSpy).toHaveBeenCalledExactlyOnceWith({ includeTaskHistory: false })
 		expect(getAllSpy).toHaveBeenCalledOnce()
-		expect(historyReadPhases).toEqual([true])
 		expect(state.taskHistory).toEqual([historyItem])
 	})
 
@@ -4016,6 +4363,92 @@ describe("ClineProvider", () => {
 
 		// Should post state and theme to webview
 		expect(mockPostMessage).toHaveBeenCalled()
+	})
+
+	test("still sends a full launch snapshot when caching custom modes fails", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
+		const cacheError = new Error("cannot cache modes")
+		const write = vi.mocked(mockContext.globalState.update)
+		const update = write.getMockImplementation()!
+		write.mockImplementation((key, value) =>
+			key === "customModes" ? Promise.reject(cacheError) : update(key, value),
+		)
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		const log = vi.spyOn(provider, "log")
+
+		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+
+		expect(log).toHaveBeenCalledWith("Webview launch could not cache custom modes: Error: cannot cache modes")
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "theme" }))
+	})
+
+	test("retries failed full hydration on a heartbeat without sending a delta first", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
+		const state = await provider.getStateToPostToWebview()
+		let complete!: (state: ExtensionState) => void
+		const retry = new Promise<ExtensionState>((resolve) => {
+			complete = resolve
+		})
+		const read = vi
+			.spyOn(provider, "getStateToPostToWebview")
+			.mockRejectedValueOnce(new Error("history temporarily unavailable"))
+			.mockReturnValueOnce(retry)
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		await provider.postStateToWebviewWithoutTaskHistory()
+		await provider.postClineMessagesSync()
+		expect(read).toHaveBeenCalledTimes(1)
+
+		await handler({ type: "webviewHeartbeat" })
+		await handler({ type: "webviewHeartbeat" })
+		expect(read).toHaveBeenCalledTimes(2)
+		expect(post.mock.calls.map(([message]) => message.type)).not.toContain("state")
+		complete(state)
+		await hydrate.mock.results[1]?.value
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
+		await handler({ type: "webviewHeartbeat" })
+		expect(read).toHaveBeenCalledTimes(2)
+	})
+
+	test("a failed read from an old renderer does not start hydration for its replacement", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		let failOld!: (error: Error) => void
+		const pending = new Promise<ExtensionState>((_, reject) => {
+			failOld = reject
+		})
+		const read = vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(pending)
+		const oldEpoch = provider.beginWebviewTranscriptSession(true)
+		const oldHydration = provider.hydrateWebviewTranscript(oldEpoch)
+		expect(read).toHaveBeenCalledTimes(1)
+		const newEpoch = provider.beginWebviewTranscriptSession(true)
+		failOld(new Error("old renderer read failed"))
+		await oldHydration
+		provider.updateWebviewHeartbeat()
+		expect(read).toHaveBeenCalledTimes(1)
+
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		await provider.hydrateWebviewTranscript(newEpoch)
+		expect(read).toHaveBeenCalledTimes(2)
+		expect(post).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "state",
+				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
+			}),
+		)
 	})
 
 	test("receives the launch message that the webview posts as soon as its HTML loads", async () => {
