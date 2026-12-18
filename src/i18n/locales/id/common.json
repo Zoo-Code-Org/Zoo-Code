@@ -118,7 +118,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Gagal mengimpor riwayat Roo Code: {{error}}"
+		"rooHistoryImport": "Gagal mengimpor riwayat Roo Code: {{error}}",
+		"invalid_requesty_url": "Pengaturan URL dasar Requesty tidak valid"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Pemulihan checkpoint gagal dan tugas dihentikan. Mau memulainya ulang?",

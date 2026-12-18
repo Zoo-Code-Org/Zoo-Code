@@ -118,7 +118,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}"
+		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}",
+		"invalid_requesty_url": "De instelling voor de Requesty-basis-URL is ongeldig"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Het herstellen van het checkpoint is mislukt en de taak is gestopt. Wil je deze opnieuw starten?",

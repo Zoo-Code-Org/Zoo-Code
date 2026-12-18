@@ -37,6 +37,7 @@ const execFileAsync = promisify(execFile)
  * All methods are platform-agnostic and don't depend on VSCode APIs.
  */
 export class WorktreeIncludeService {
+	private readonly pendingStatuses = new Map<string, Promise<WorktreeIncludeStatus>>()
 	/**
 	 * Check if .worktreeinclude exists in a directory
 	 */
@@ -69,7 +70,22 @@ export class WorktreeIncludeService {
 	/**
 	 * Get the status of .worktreeinclude and .gitignore
 	 */
-	async getStatus(dir: string): Promise<WorktreeIncludeStatus> {
+	async getStatus(dir: string, options: { includeGitignoreContent?: boolean } = {}): Promise<WorktreeIncludeStatus> {
+		const includeContent = options.includeGitignoreContent ?? true
+		const key = `${dir}\0${includeContent}`
+		let pending = this.pendingStatuses.get(key)
+		if (!pending) {
+			pending = this.readStatus(dir, includeContent)
+			this.pendingStatuses.set(key, pending)
+		}
+		try {
+			return { ...(await pending) }
+		} finally {
+			if (this.pendingStatuses.get(key) === pending) this.pendingStatuses.delete(key)
+		}
+	}
+
+	private async readStatus(dir: string, includeContent: boolean): Promise<WorktreeIncludeStatus> {
 		const worktreeIncludePath = path.join(dir, ".worktreeinclude")
 		const gitignorePath = path.join(dir, ".gitignore")
 
@@ -85,8 +101,12 @@ export class WorktreeIncludeService {
 		}
 
 		try {
-			gitignoreContent = await fs.readFile(gitignorePath, "utf-8")
-			hasGitignore = true
+			if (includeContent) {
+				gitignoreContent = await fs.readFile(gitignorePath, "utf-8")
+				hasGitignore = true
+			} else {
+				hasGitignore = (await fs.stat(gitignorePath)).isFile()
+			}
 		} catch {
 			hasGitignore = false
 		}
@@ -96,13 +116,6 @@ export class WorktreeIncludeService {
 			hasGitignore,
 			gitignoreContent,
 		}
-	}
-
-	/**
-	 * Create a .worktreeinclude file with the specified content
-	 */
-	async createWorktreeInclude(dir: string, content: string): Promise<void> {
-		await fs.writeFile(path.join(dir, ".worktreeinclude"), content, "utf-8")
 	}
 
 	/**
@@ -163,6 +176,7 @@ export class WorktreeIncludeService {
 			return []
 		}
 
+		const targetRoot = path.resolve(targetDir)
 		let bytesCopied = 0
 
 		// Report initial progress
@@ -174,10 +188,11 @@ export class WorktreeIncludeService {
 		const copiedItems: string[] = []
 		for (const item of itemsToCopy) {
 			const sourcePath = path.join(sourceDir, item)
-			const targetPath = path.join(targetDir, item)
+			const targetPath = path.join(targetRoot, item)
 
 			try {
 				const stats = await fs.stat(sourcePath)
+				await this.assertCopyDestination(targetRoot, targetPath)
 
 				if (stats.isDirectory()) {
 					// Copy directory with progress tracking
@@ -224,6 +239,42 @@ export class WorktreeIncludeService {
 		}
 		// Fallback to logical size when blksize not available
 		return stats.size
+	}
+
+	/** Refuse existing destination aliases before copying this item.
+	 * The new worktree must have no concurrent writer during validation and copy.
+	 */
+	private async assertCopyDestination(root: string, destination: string): Promise<void> {
+		const inspect = async (entry: string) => {
+			try {
+				return await fs.lstat(entry)
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+				throw error
+			}
+		}
+		const rootStat = await inspect(root)
+		if (rootStat && (!rootStat.isDirectory() || rootStat.isSymbolicLink())) {
+			throw new Error(`Unsafe worktree copy root: ${root}`)
+		}
+		const pending = [destination]
+		while (pending.length > 0) {
+			const entry = pending.pop()!
+			const stat = await inspect(entry)
+			if (!stat) continue
+			if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1)) {
+				throw new Error(`Linked worktree copy destination: ${entry}`)
+			}
+			if (stat.isDirectory()) {
+				for (const child of await fs.readdir(entry)) {
+					// Refuse decoded names that can hide a different native filesystem entry.
+					if (child.includes("\uFFFD")) throw new Error(`Unreadable worktree copy destination name: ${entry}`)
+					pending.push(path.join(entry, child))
+				}
+			} else if (!stat.isFile()) {
+				throw new Error(`Unsupported worktree copy destination: ${entry}`)
+			}
+		}
 	}
 
 	/**

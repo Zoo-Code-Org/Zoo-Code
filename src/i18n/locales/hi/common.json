@@ -118,7 +118,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Roo Code इतिहास आयात करने में विफल: {{error}}"
+		"rooHistoryImport": "Roo Code इतिहास आयात करने में विफल: {{error}}",
+		"invalid_requesty_url": "Requesty का बेस URL अमान्य है"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "चेकपॉइंट पुनर्स्थापित नहीं हो सका और कार्य रुका हुआ है। क्या तुम इसे फिर से शुरू करना चाहते हो?",
