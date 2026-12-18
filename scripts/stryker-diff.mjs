@@ -34,12 +34,6 @@ export const PACKAGE_CONFIGS = [
 		vitestConfig: "vitest.config.ts",
 	},
 	{
-		id: "vscode-shim",
-		root: "packages/vscode-shim",
-		sourceRoot: "packages/vscode-shim/src/",
-		vitestConfig: "vitest.config.ts",
-	},
-	{
 		id: "types",
 		root: "packages/types",
 		sourceRoot: "packages/types/src/",

@@ -420,6 +420,71 @@ describe("Non-Destructive Sliding Window Truncation", () => {
 			expect(result.messages[3].role).toBe("user")
 		})
 
+		it("should keep thinking blocks intact in retained and tagged messages", () => {
+			// Prefix-binding models (e.g. Claude Fable 5.2) require thinking blocks
+			// to be sent back unmodified. Truncation tags whole messages and never
+			// edits block content, so any thinking block that stays in the API
+			// history is byte-identical to what the model produced.
+			const thinkingBlock = {
+				type: "thinking" as const,
+				thinking: "Reasoning about the London weather tool call.",
+				signature: "sig-abc123",
+			}
+			const historyWithThinking: ApiMessage[] = [
+				{ role: "user", content: "Initial task", ts: 1000 },
+				{
+					role: "assistant",
+					ts: 1100,
+					content: [
+						thinkingBlock,
+						{
+							type: "tool_use" as const,
+							id: "toolu_weather_1",
+							name: "get_weather",
+							input: { location: "London" },
+						},
+					],
+				},
+				{ role: "user", content: "Message 2", ts: 1200 },
+				{
+					role: "assistant",
+					ts: 1300,
+					content: [
+						{
+							type: "thinking" as const,
+							thinking: "Reasoning about the follow-up answer.",
+							signature: "sig-def456",
+						},
+						{ type: "text" as const, text: "It is 18 degrees." },
+					],
+				},
+				{ role: "user", content: "Message 3", ts: 1400 },
+			]
+
+			const expectedThinkingBlock = structuredClone(thinkingBlock)
+
+			const result = truncateConversation(historyWithThinking, 0.5, "test-task-id")
+
+			// floor((5 - 1) * 0.5) = 2, already even: the first two turns are tagged.
+			expect(result.messagesRemoved).toBe(2)
+
+			// No message content is mutated: retained and tagged messages keep
+			// their blocks exactly as produced.
+			expect(result.messages[0].content).toBe("Initial task")
+			expect(result.messages[1].content[0]).toEqual(expectedThinkingBlock)
+			// The marker lands at the boundary (index 3); the retained thinking
+			// message follows it, unchanged.
+			expect(result.messages[3].isTruncationMarker).toBe(true)
+			expect(result.messages[4].content[0]).toEqual({
+				type: "thinking",
+				thinking: "Reasoning about the follow-up answer.",
+				signature: "sig-def456",
+			})
+			// Truncation only tags messages; it never rewrites them.
+			expect(result.messages[1].truncationParent).toBe(result.truncationId)
+			expect(result.messages[2].truncationParent).toBe(result.truncationId)
+		})
+
 		it("should handle empty condenseParent and truncationParent gracefully", () => {
 			const messagesWithoutTags: ApiMessage[] = [
 				{ role: "user", content: "Message 1", ts: 1000 },
