@@ -34,7 +34,11 @@ vi.mock("../../../utils/storage", () => ({
 }))
 vi.mock("../../task-persistence/commandOutputArtifacts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../task-persistence/commandOutputArtifacts")>()
-	return { ...actual, registerCommandOutput: vi.fn(actual.registerCommandOutput), flushArtifactRegistrations: vi.fn().mockResolvedValue(undefined) }
+	return {
+		...actual,
+		registerCommandOutput: vi.fn(actual.registerCommandOutput),
+		flushArtifactRegistrations: vi.fn().mockResolvedValue(undefined),
+	}
 })
 vi.mock("../../ignore/RooIgnoreController")
 vi.mock("../../protect/RooProtectedController")

@@ -356,7 +356,6 @@ export class OutputInterceptor {
 		}
 		const saved = await this.outputFile?.completion
 
-
 		return {
 			preview: this.getPreview(),
 			totalBytes: this.totalBytes,
