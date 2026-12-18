@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Roo Codeの履歴のインポートに失敗しました: {{error}}"
+		"rooHistoryImport": "Roo Codeの履歴のインポートに失敗しました: {{error}}",
+		"invalid_requesty_url": "Requesty のベース URL 設定が無効です"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "チェックポイントの復元に失敗し、タスクが停止しています。再開する？",

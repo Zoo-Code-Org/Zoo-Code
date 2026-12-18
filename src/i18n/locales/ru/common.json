@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Ошибка импорта истории Roo Code: {{error}}"
+		"rooHistoryImport": "Ошибка импорта истории Roo Code: {{error}}",
+		"invalid_requesty_url": "Недопустимый базовый URL Requesty"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Не удалось восстановить контрольную точку, и задача остановлена. Хочешь перезапустить её?",

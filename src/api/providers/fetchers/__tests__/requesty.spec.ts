@@ -25,6 +25,24 @@ function makeRawModel(overrides: Record<string, unknown>) {
 }
 
 describe("getRequestyModels", () => {
+	it.each(["https://custom.example:bad/v1", "not-a-url", "ftp://custom.example/v1"])(
+		"does not send a key to a fallback for %s",
+		async (baseUrl) => {
+			mockAxiosGet.mockClear()
+			await getRequestyModels(baseUrl, "custom-key")
+			expect(mockAxiosGet).not.toHaveBeenCalled()
+		},
+	)
+	it("sends a key to the configured model origin", async () => {
+		mockAxiosGet.mockClear()
+		mockAxiosGet.mockResolvedValueOnce({ data: { data: [] } })
+		await getRequestyModels("https://router.custom.example/v1", "custom-key")
+		expect(mockAxiosGet).toHaveBeenCalledWith(
+			"https://router.custom.example/v1/models",
+			expect.objectContaining({ headers: { Authorization: "Bearer custom-key" } }),
+		)
+	})
+
 	// Property: exact members receive all overrides. Other models keep catalog capabilities.
 	it.each(
 		[
