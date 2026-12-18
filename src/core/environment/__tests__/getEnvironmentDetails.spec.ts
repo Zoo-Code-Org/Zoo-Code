@@ -232,9 +232,18 @@ describe("getEnvironmentDetails", () => {
 
 	it("does not consume pending output or file changes while gathering only snapshots", async () => {
 		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
-		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
-			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+		const inactive = {
+			...terminal,
+			id: 2,
+			getProcessesWithOutput: vi
+				.fn()
+				.mockReturnValue([{ command: "test", getUnretrievedOutput: () => "saved output" }]),
+			cleanCompletedProcessQueue: vi.fn(),
+		}
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation(
+			(busy) => (busy ? [terminal] : [inactive]) as ReturnType<typeof TerminalRegistry.getTerminals>,
 		)
+
 		mockCline.didEditFile = true
 		const blocks = await getEnvironmentDetails(mockCline as Task, true, { includeObservations: false })
 
@@ -243,6 +252,8 @@ describe("getEnvironmentDetails", () => {
 			expect.stringContaining("<workspace_snapshot>"),
 		])
 		expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+		expect(inactive.getProcessesWithOutput).not.toHaveBeenCalled()
+		expect(inactive.cleanCompletedProcessQueue).not.toHaveBeenCalled()
 		expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
 		expect(pWaitFor).not.toHaveBeenCalled()
 		expect(mockCline.didEditFile).toBe(true)

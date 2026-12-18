@@ -8391,14 +8391,23 @@ describe("Cline", () => {
 			await vi.waitFor(() => expect(saySpy).toHaveBeenCalledWith("api_req_started", expect.any(String)))
 			expect(addToHistory).not.toHaveBeenCalled()
 
-			resolveContent([{ type: "text", text: "expanded input" }])
+			const text = (text: string) => ({ type: "text" as const, text })
+			const observed = text(formatEnvironmentBlock("environment_observations", "saved output"))
+			const fresh = formatEnvironmentBlock("current_environment", "current shell")
+			const workspace = formatEnvironmentBlock("workspace_snapshot", "current files")
+			vi.mocked(getEnvironmentDetails).mockResolvedValueOnce([fresh, workspace])
+			resolveContent([
+				text("expanded input"),
+				text(formatEnvironmentBlock("current_environment", "old shell")),
+				text(formatEnvironmentBlock("workspace_snapshot", "old files")),
+				observed,
+			])
 			await run
 
-			expect(addToHistory).toHaveBeenCalledWith(
-				expect.objectContaining({
-					content: expect.arrayContaining([{ type: "text", text: "expanded input" }]),
-				}),
-			)
+			expect(addToHistory).toHaveBeenCalledExactlyOnceWith({
+				role: "user",
+				content: [text("expanded input"), observed, text(fresh), text(workspace)],
+			})
 		})
 
 		it("fetches model metadata before caching the streaming model", async () => {

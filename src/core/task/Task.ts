@@ -150,6 +150,7 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
+import { getEnvironmentSnapshotKind } from "../environment/environmentSnapshots"
 import { projectEnvironmentHistory } from "./projectEnvironmentHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -4132,7 +4133,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				await this.addToApiConversationHistory({
 					role: "user",
 					content: [
-						...currentUserContent,
+						...currentUserContent.filter(
+							(block) => block.type !== "text" || !getEnvironmentSnapshotKind(block.text),
+						),
 						...environmentBlocks.map((text) => ({ type: "text" as const, text })),
 					],
 				})
