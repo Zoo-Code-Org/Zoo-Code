@@ -37,9 +37,12 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	// the request effect must not act on rows expanded under the previous task.
 	const expandedTaskIdRef = useRef(taskId)
 
-	// Reset expanded file rows and final content cache when the messages change
+	// Keep row expansion through streaming updates and reset it when switching tasks.
 	useEffect(() => {
 		setExpandedPaths(new Set())
+	}, [taskId])
+
+	useEffect(() => {
 		setFinalContentByPath({})
 		pendingPathsRef.current = new Set()
 	}, [clineMessages, taskId])
@@ -147,7 +150,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const fileCount = byPath.size
 
 	return (
-		<Collapsible open={panelExpanded} onOpenChange={setPanelExpanded} className={cn("px-3", className)}>
+		<Collapsible open={panelExpanded} onOpenChange={setPanelExpanded} className={cn("px-3 shrink-0", className)}>
 			<CollapsibleTrigger
 				className={cn(
 					"flex items-center gap-2 w-full py-2 rounded-md text-left text-vscode-foreground",
@@ -178,7 +181,11 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					</div>
 				) : null}
 			</CollapsibleTrigger>
-			<CollapsibleContent>
+			<CollapsibleContent
+				data-testid="file-changes-list"
+				className="max-h-[40vh] overflow-y-auto overscroll-contain"
+				tabIndex={0}
+				aria-label={t("chat:fileChangesInConversation.header", { count: fileCount })}>
 				<div className="flex flex-col gap-1 pb-2 pl-6">
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
