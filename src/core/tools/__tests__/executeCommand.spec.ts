@@ -200,6 +200,7 @@ describe("executeCommand", () => {
 			})
 			await vitest.advanceTimersByTimeAsync(100)
 			const [, result] = await execution
+			if (typeof result !== "string") throw new Error("Expected a text tool result")
 			expect(result).toContain(exited ? "still collecting its terminal output" : "still running")
 			expect(result).toContain("beginning")
 			expect(result).toContain("ending")
