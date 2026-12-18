@@ -2,6 +2,8 @@
 
 import { DirectoryScanner } from "../scanner"
 import { stat } from "fs/promises"
+import { createHash } from "crypto"
+import type { CodeBlock, PointStruct } from "../../interfaces"
 
 // Mock TelemetryService
 vi.mock("../../../../../packages/telemetry/src/TelemetryService", () => ({
@@ -75,6 +77,24 @@ describe("DirectoryScanner", () => {
 	let mockCacheManager: any
 	let mockIgnoreInstance: any
 	let mockStats: any
+
+	const contentHash = createHash("sha256").update("test content").digest("hex")
+
+	const makeBlock = (overrides: Partial<CodeBlock> = {}): CodeBlock => ({
+		file_path: "test/file1.js",
+		identifier: "test",
+		type: "function",
+		start_line: 1,
+		end_line: 5,
+		content: "test content",
+		fileHash: "hash",
+		segmentHash: "segment-hash",
+		...overrides,
+	})
+
+	const mockEmbeddingsForTexts = (texts: string[]) => ({
+		embeddings: texts.map(() => [0.1, 0.2, 0.3]),
+	})
 
 	beforeEach(async () => {
 		mockEmbedder = {
@@ -218,6 +238,7 @@ describe("DirectoryScanner", () => {
 			await scanner.scanDirectory("/test")
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalled()
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalled()
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
 		})
 
 		it("should clean up a threshold-triggered batch", async () => {
@@ -248,6 +269,310 @@ describe("DirectoryScanner", () => {
 
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalledTimes(1)
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(1)
+		})
+
+		it("deletes a modified file once before upserting any of its batches", async () => {
+			const thresholdScanner = new DirectoryScanner(
+				mockEmbedder,
+				mockVectorStore,
+				mockCodeParser,
+				mockCacheManager,
+				mockIgnoreInstance,
+				2,
+			)
+			const { listFiles } = await import("../../../glob/list-files")
+			const filePath = "test/large.js"
+			const oldHash = "old-hash"
+			vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+			mockCacheManager.getHash.mockImplementation((path: string) => (path === filePath ? oldHash : undefined))
+			mockCacheManager.getAllHashes.mockReturnValue({ [filePath]: oldHash })
+			mockCodeParser.parseFile.mockResolvedValue(
+				Array.from({ length: 5 }, (_, index) =>
+					makeBlock({
+						file_path: filePath,
+						start_line: index + 1,
+						end_line: index + 1,
+						content: `chunk-${index + 1}`,
+						segmentHash: `segment-${index + 1}`,
+					}),
+				),
+			)
+			mockEmbedder.createEmbeddings.mockImplementation(async (texts: string[]) => mockEmbeddingsForTexts(texts))
+
+			const events: string[] = []
+			mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async (paths: string[]) => {
+				events.push(`delete:${paths.join(",")}`)
+			})
+			mockVectorStore.upsertPoints.mockImplementation(async (points: PointStruct[]) => {
+				events.push(`upsert:${points.length}`)
+			})
+			mockCacheManager.updateHash.mockImplementation((path: string, hash: string) => {
+				events.push(`hash:${path}:${hash}`)
+			})
+
+			const result = await thresholdScanner.scanDirectory("/test")
+
+			expect(result.stats.processed).toBe(1)
+			expect(result.totalBlockCount).toBe(5)
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([filePath])
+			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(3)
+			const upsertedPoints = mockVectorStore.upsertPoints.mock.calls.flatMap((call: [PointStruct[]]) => call[0])
+			expect(upsertedPoints).toHaveLength(5)
+			expect(upsertedPoints.map((point: PointStruct) => point.payload.segmentHash)).toEqual(
+				expect.arrayContaining(["segment-1", "segment-2", "segment-3", "segment-4", "segment-5"]),
+			)
+			expect(new Set(upsertedPoints.map((point: PointStruct) => point.id)).size).toBe(5)
+			expect(events[0]).toBe(`delete:${filePath}`)
+			expect(events.at(-1)).toBe(`hash:${filePath}:${contentHash}`)
+			expect(
+				events
+					.filter((event) => event.startsWith("upsert:"))
+					.map((event) => Number(event.split(":")[1]))
+					.sort((a, b) => a - b),
+			).toEqual([1, 2, 2])
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(filePath, contentHash)
+		})
+
+		it("commits the file hash when a file's blocks fill whole batches", async () => {
+			const thresholdScanner = new DirectoryScanner(
+				mockEmbedder,
+				mockVectorStore,
+				mockCodeParser,
+				mockCacheManager,
+				mockIgnoreInstance,
+				2,
+			)
+			const { listFiles } = await import("../../../glob/list-files")
+			const filePath = "test/exact-batches.js"
+			vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+			mockCodeParser.parseFile.mockResolvedValue(
+				Array.from({ length: 4 }, (_, index) =>
+					makeBlock({
+						file_path: filePath,
+						start_line: index + 1,
+						end_line: index + 1,
+						content: `chunk-${index + 1}`,
+						segmentHash: `exact-segment-${index + 1}`,
+					}),
+				),
+			)
+			mockEmbedder.createEmbeddings.mockImplementation(async (texts: string[]) => mockEmbeddingsForTexts(texts))
+
+			const result = await thresholdScanner.scanDirectory("/test")
+
+			expect(result.stats.processed).toBe(1)
+			expect(result.totalBlockCount).toBe(4)
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(2)
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(filePath, contentHash)
+		})
+
+		const emptyBlockCases: Array<[string, CodeBlock[]]> = [
+			["no blocks", []],
+			[
+				"whitespace-only blocks",
+				[makeBlock({ file_path: "test/emptied.js", content: "  \n\t ", segmentHash: "whitespace-segment" })],
+			],
+		]
+		it.each(emptyBlockCases)(
+			"deletes stale points and updates the hash when a modified file has %s",
+			async (_name, blocks) => {
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/emptied.js"
+				const oldHash = "old-hash"
+				vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+				mockCacheManager.getHash.mockImplementation((path: string) => (path === filePath ? oldHash : undefined))
+				mockCacheManager.getAllHashes.mockReturnValue({ [filePath]: oldHash })
+				mockCodeParser.parseFile.mockResolvedValue(blocks)
+
+				const result = await scanner.scanDirectory("/test")
+
+				expect(result.stats.processed).toBe(1)
+				expect(result.totalBlockCount).toBe(0)
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledExactlyOnceWith([filePath])
+				expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+				expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+				expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(filePath, contentHash)
+			},
+		)
+
+		it("does not delete points when a new file has no indexable blocks", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			const filePath = "test/new-empty.js"
+			vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+			mockCodeParser.parseFile.mockResolvedValue([])
+
+			await scanner.scanDirectory("/test")
+
+			expect(mockVectorStore.deletePointsByMultipleFilePaths).not.toHaveBeenCalled()
+			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(filePath, contentHash)
+		})
+
+		it("does not commit a file hash when one of its batches fails after retries", async () => {
+			vi.useFakeTimers()
+			try {
+				const thresholdScanner = new DirectoryScanner(
+					mockEmbedder,
+					mockVectorStore,
+					mockCodeParser,
+					mockCacheManager,
+					mockIgnoreInstance,
+					1,
+				)
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/two-batches.js"
+				const unaffectedFilePath = "test/unaffected.js"
+				vi.mocked(listFiles).mockResolvedValue([[filePath, unaffectedFilePath], false])
+				mockCodeParser.parseFile.mockImplementation(async (path: string) =>
+					path === filePath
+						? [
+								makeBlock({
+									file_path: filePath,
+									start_line: 1,
+									content: "one",
+									segmentHash: "segment-1",
+								}),
+								makeBlock({
+									file_path: filePath,
+									start_line: 2,
+									content: "two",
+									segmentHash: "segment-2",
+								}),
+							]
+						: [makeBlock({ file_path: unaffectedFilePath, content: "ok", segmentHash: "segment-ok" })],
+				)
+				mockEmbedder.createEmbeddings.mockImplementation(async (texts: string[]) =>
+					mockEmbeddingsForTexts(texts),
+				)
+				mockVectorStore.upsertPoints.mockImplementation(async (points: PointStruct[]) => {
+					if (points[0]?.payload.codeChunk === "one") {
+						throw new Error("qdrant unavailable")
+					}
+				})
+				const onError = vi.fn()
+
+				const scanPromise = thresholdScanner.scanDirectory("/test", onError)
+				await vi.runAllTimersAsync()
+				const result = await scanPromise
+
+				expect(result.stats.processed).toBe(2)
+				expect(onError).toHaveBeenCalledTimes(1)
+				expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(5)
+				expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(unaffectedFilePath, contentHash)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("does not commit a file hash when the parser returns a different file_path and the batch fails", async () => {
+			vi.useFakeTimers()
+			try {
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/listed.js"
+				vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+				mockCodeParser.parseFile.mockResolvedValue([
+					makeBlock({ file_path: "normalized/test/listed.js", segmentHash: "segment-mismatch" }),
+				])
+				mockVectorStore.upsertPoints.mockRejectedValue(new Error("qdrant unavailable"))
+				const onError = vi.fn()
+
+				const scanPromise = scanner.scanDirectory("/test", onError)
+				await vi.runAllTimersAsync()
+				const result = await scanPromise
+
+				expect(result.stats.processed).toBe(1)
+				expect(onError).toHaveBeenCalledTimes(1)
+				expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(3)
+				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("recovers from a transient delete failure and completes indexing", async () => {
+			vi.useFakeTimers()
+			try {
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/transient-delete.js"
+				const oldHash = "old-hash"
+				vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+				mockCacheManager.getHash.mockImplementation((path: string) => (path === filePath ? oldHash : undefined))
+				mockCacheManager.getAllHashes.mockReturnValue({ [filePath]: oldHash })
+				mockCodeParser.parseFile.mockResolvedValue([makeBlock({ file_path: filePath })])
+				mockVectorStore.deletePointsByMultipleFilePaths
+					.mockRejectedValueOnce(new Error("transient delete failure"))
+					.mockResolvedValue(undefined)
+				const onError = vi.fn()
+
+				const scanPromise = scanner.scanDirectory("/test", onError)
+				await vi.runAllTimersAsync()
+				const result = await scanPromise
+
+				expect(result.stats.processed).toBe(1)
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledTimes(2)
+				expect(mockVectorStore.upsertPoints).toHaveBeenCalledTimes(1)
+				expect(mockCacheManager.updateHash).toHaveBeenCalledExactlyOnceWith(filePath, contentHash)
+				expect(onError).not.toHaveBeenCalled()
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("stops retrying deletePointsForModifiedFile when the signal is aborted", async () => {
+			vi.useFakeTimers()
+			try {
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/abort-delete.js"
+				const controller = new AbortController()
+				vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+				mockCacheManager.getHash.mockReturnValue("old-hash")
+				mockCodeParser.parseFile.mockResolvedValue([makeBlock({ file_path: filePath })])
+				mockVectorStore.deletePointsByMultipleFilePaths.mockImplementation(async () => {
+					controller.abort()
+					throw new Error("delete failed")
+				})
+
+				const scanPromise = scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+				await expect(scanPromise).rejects.toMatchObject({
+					name: "AbortError",
+					message: "Indexing aborted",
+				})
+				expect(vi.getTimerCount()).toBe(0)
+
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledTimes(1)
+				expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("reports an error and skips indexing when deleting a modified file fails", async () => {
+			vi.useFakeTimers()
+			try {
+				const { listFiles } = await import("../../../glob/list-files")
+				const filePath = "test/delete-fails.js"
+				vi.mocked(listFiles).mockResolvedValue([[filePath], false])
+				mockCacheManager.getHash.mockReturnValue("old-hash")
+				mockCodeParser.parseFile.mockResolvedValue([makeBlock({ file_path: filePath })])
+				mockVectorStore.deletePointsByMultipleFilePaths.mockRejectedValue(new Error("delete failed"))
+				const onError = vi.fn()
+
+				const scanPromise = scanner.scanDirectory("/test", onError)
+				await vi.runAllTimersAsync()
+				const result = await scanPromise
+
+				expect(result.stats.processed).toBe(1)
+				expect(mockVectorStore.deletePointsByMultipleFilePaths).toHaveBeenCalledTimes(3)
+				expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
+				expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+				expect(onError).toHaveBeenCalledTimes(1)
+				expect(onError.mock.calls[0][0].message).toContain("Failed to delete existing points for modified file")
+			} finally {
+				vi.useRealTimers()
+			}
 		})
 
 		it("should delete points for removed files", async () => {
