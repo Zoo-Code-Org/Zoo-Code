@@ -230,14 +230,14 @@ export class EditTool extends BaseTool<"edit"> {
 			pushToolResult(message)
 
 			await task.diffViewProvider.reset()
-			this.resetPartialState()
+			this.resetPartialState(task)
 
 			// Process any queued messages after file edit completes
 			task.processQueuedMessages()
 		} catch (error) {
 			await handleError("edit", error as Error)
 			await task.diffViewProvider.reset()
-			this.resetPartialState()
+			this.resetPartialState(task)
 		}
 	}
 
@@ -245,7 +245,7 @@ export class EditTool extends BaseTool<"edit"> {
 		const relPath: string | undefined = block.params.file_path
 
 		// Wait for path to stabilize before showing UI (prevents truncated paths)
-		if (!this.hasPathStabilized(relPath)) {
+		if (!this.hasPathStabilized(task, block, relPath)) {
 			return
 		}
 

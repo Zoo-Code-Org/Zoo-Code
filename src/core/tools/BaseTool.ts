@@ -33,10 +33,27 @@ export abstract class BaseTool<TName extends ToolName> {
 	abstract readonly name: TName
 
 	/**
-	 * Track the last seen path during streaming to detect when the path has stabilized.
+	 * Track the last seen path per call during streaming to detect when the path has stabilized.
 	 * Used by hasPathStabilized() to prevent displaying truncated paths from partial-json parsing.
+	 *
+	 * Tool handlers are process-wide singletons, so one shared slot lets a
+	 * second call (or a second task) create a false or missed stabilization
+	 * for the first call (LIFE-GAP-037). State is keyed by (taskId, toolCallId).
+	 * A partial block without an id carries no identity: its updates share
+	 * the empty-id slot of its task, and no other call can read that slot
+	 * as its own.
 	 */
-	protected lastSeenPartialPath: string | undefined = undefined
+	protected lastSeenPartialPaths: Map<string, string | undefined> = new Map()
+
+	/** Key of the partial slot for one call of one task (LIFE-GAP-037). */
+	private partialStateKey(task: Task, block: ToolUse<TName>): string {
+		return `${task.taskId}:${task.instanceId}:${block.id ?? ""}`
+	}
+
+	/** Key of the partial slot a taskless reset targets (see resetPartialState). */
+	private partialStateKeyForTask(task: Task): string {
+		return `${task.taskId}:${task.instanceId}:`
+	}
 
 	/**
 	 * Execute the tool with typed parameters.
@@ -64,38 +81,62 @@ export abstract class BaseTool<TName extends ToolName> {
 	}
 
 	/**
-	 * Check if a path parameter has stabilized during streaming.
+	 * Check if a path parameter has stabilized during streaming for one call.
 	 *
 	 * During native tool call streaming, the partial-json library may return truncated
 	 * string values when chunk boundaries fall mid-value. This method tracks the path
-	 * value between consecutive handlePartial() calls and returns true only when the
-	 * path has stopped changing (stabilized).
+	 * value between consecutive handlePartial() calls of the same call and returns true
+	 * only when the path has stopped changing (stabilized). Paths seen by other calls
+	 * or other tasks never count for this call (LIFE-GAP-037).
 	 *
 	 * Usage in handlePartial():
 	 * ```typescript
-	 * if (!this.hasPathStabilized(block.params.path)) {
+	 * if (!this.hasPathStabilized(task, block, block.params.path)) {
 	 *     return // Path still changing, wait for it to stabilize
 	 * }
 	 * // Path is stable, proceed with UI updates
 	 * ```
 	 *
+	 * @param task - Task instance that owns the call
+	 * @param block - Partial ToolUse block of the call
 	 * @param path - The current path value from the partial block
-	 * @returns true if path has stabilized (same value seen twice) and is non-empty, false otherwise
+	 * @returns true if path has stabilized (same value seen twice for this call) and is non-empty, false otherwise
 	 */
-	protected hasPathStabilized(path: string | undefined): boolean {
-		const pathHasStabilized = this.lastSeenPartialPath !== undefined && this.lastSeenPartialPath === path
-		this.lastSeenPartialPath = path
+	protected hasPathStabilized(task: Task, block: ToolUse<TName>, path: string | undefined): boolean {
+		const key = this.partialStateKey(task, block)
+		const pathHasStabilized = this.lastSeenPartialPaths.has(key) && this.lastSeenPartialPaths.get(key) === path
+		this.lastSeenPartialPaths.set(key, path)
 		return pathHasStabilized && !!path
 	}
 
 	/**
-	 * Reset the partial state tracking.
+	 * Reset the partial state of one call.
 	 *
-	 * Should be called at the end of execute() (both success and error paths)
-	 * to ensure clean state for the next tool invocation.
+	 * Called at the end of execute() (both success and error paths) so a
+	 * finished call leaves no state behind. Other calls keep their state.
+	 *
+	 * @param task - Task instance that owns the call
+	 * @param toolCallId - Tool call id of the finished call
 	 */
-	resetPartialState(): void {
-		this.lastSeenPartialPath = undefined
+	resetPartialStateForCall(task: Task, toolCallId: string | undefined): void {
+		this.lastSeenPartialPaths.delete(`${task.taskId}:${task.instanceId}:${toolCallId ?? ""}`)
+	}
+
+	/**
+	 * Reset the partial state without a call.
+	 *
+	 * Retained for callers that hold no call identity (tests and legacy
+	 * single-call paths). It clears the empty-id slot of this task only;
+	 * state of identified calls stays untouched.
+	 *
+	 * @param task - Task instance whose unnamed slot is cleared
+	 */
+	resetPartialState(task?: Task): void {
+		if (!task) {
+			this.lastSeenPartialPaths.clear()
+			return
+		}
+		this.lastSeenPartialPaths.delete(this.partialStateKeyForTask(task))
 	}
 
 	/**
@@ -164,6 +205,13 @@ export abstract class BaseTool<TName extends ToolName> {
 		}
 
 		// Execute with typed parameters
-		await this.execute(params, task, callbacks)
+		try {
+			await this.execute(params, task, callbacks)
+		} finally {
+			// Partial cleanup owner (LIFE-GAP-037): this call's slot dies
+			// with the call on success, rejection, and error alike. A
+			// sibling call in the same task keeps its own slot.
+			this.resetPartialStateForCall(task, callbacks.toolCallId)
+		}
 	}
 }

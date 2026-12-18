@@ -614,7 +614,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			expect(mockTask.userMessageContent).toContainEqual(
 				expect.objectContaining({
 					type: "tool_result",
-					tool_use_id: "call_native_mcp_disabled",
+					tool_use_id: "call__native__mcp__disabled",
 					is_error: true,
 					content: expect.stringContaining("not allowed in code mode"),
 				}),
@@ -680,7 +680,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			expect(mockTask.userMessageContent).toContainEqual(
 				expect.objectContaining({
 					type: "tool_result",
-					tool_use_id: "call_native_mcp_excluded",
+					tool_use_id: "call__native__mcp__excluded",
 					is_error: true,
 					content: expect.stringContaining("not allowed in code mode"),
 				}),
@@ -768,7 +768,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			expect(mockTask.userMessageContent).toContainEqual(
 				expect.objectContaining({
 					type: "tool_result",
-					tool_use_id: "call_native_mcp_no_provider",
+					tool_use_id: "call__native__mcp__no__provider",
 					is_error: true,
 					content: expect.stringContaining("not allowed in code mode"),
 				}),
@@ -1029,7 +1029,7 @@ describe("presentAssistantMessage - tool usage attribution", () => {
 			expect(mockTask.userMessageContent).toHaveLength(1)
 			expect(mockTask.userMessageContent[0]).toMatchObject({
 				type: "tool_result",
-				tool_use_id: "call_native_mcp_snapshot_disabled",
+				tool_use_id: "call__native__mcp__snapshot__disabled",
 				is_error: true,
 			})
 			expect(mockHub.callTool).not.toHaveBeenCalled()

@@ -1,13 +1,13 @@
 import { sanitizeToolUseId, truncateOpenAiCallId, sanitizeOpenAiCallId, OPENAI_CALL_ID_MAX_LENGTH } from "../tool-id"
 
 describe("sanitizeToolUseId", () => {
-	describe("valid IDs pass through unchanged", () => {
+	describe("letter, digit, and hyphen IDs pass through; underscore escapes", () => {
 		it("should preserve alphanumeric IDs", () => {
-			expect(sanitizeToolUseId("toolu_01AbC")).toBe("toolu_01AbC")
+			expect(sanitizeToolUseId("toolu01AbC")).toBe("toolu01AbC")
 		})
 
-		it("should preserve IDs with underscores", () => {
-			expect(sanitizeToolUseId("tool_use_123")).toBe("tool_use_123")
+		it("should escape underscores so the marker stays one-to-one", () => {
+			expect(sanitizeToolUseId("tool_use_123")).toBe("tool__use__123")
 		})
 
 		it("should preserve IDs with hyphens", () => {
@@ -15,7 +15,7 @@ describe("sanitizeToolUseId", () => {
 		})
 
 		it("should preserve mixed valid characters", () => {
-			expect(sanitizeToolUseId("toolu_01AbC-xyz_789")).toBe("toolu_01AbC-xyz_789")
+			expect(sanitizeToolUseId("toolu01AbC-xyz789")).toBe("toolu01AbC-xyz789")
 		})
 
 		it("should handle empty string", () => {
@@ -23,57 +23,59 @@ describe("sanitizeToolUseId", () => {
 		})
 	})
 
-	describe("invalid characters get replaced with underscore", () => {
-		it("should replace dots with underscores", () => {
-			expect(sanitizeToolUseId("tool.with.dots")).toBe("tool_with_dots")
+	describe("invalid characters get escaped injectively (LIFE-GAP-038)", () => {
+		it("should escape dots", () => {
+			expect(sanitizeToolUseId("tool.with.dots")).toBe("tool_x002ewith_x002edots")
 		})
 
-		it("should replace colons with underscores", () => {
-			expect(sanitizeToolUseId("tool:with:colons")).toBe("tool_with_colons")
+		it("should escape colons", () => {
+			expect(sanitizeToolUseId("tool:with:colons")).toBe("tool_x003awith_x003acolons")
 		})
 
-		it("should replace slashes with underscores", () => {
-			expect(sanitizeToolUseId("tool/with/slashes")).toBe("tool_with_slashes")
+		it("should escape slashes", () => {
+			expect(sanitizeToolUseId("tool/with/slashes")).toBe("tool_x002fwith_x002fslashes")
 		})
 
-		it("should replace backslashes with underscores", () => {
-			expect(sanitizeToolUseId("tool\\with\\backslashes")).toBe("tool_with_backslashes")
+		it("should escape backslashes", () => {
+			expect(sanitizeToolUseId("tool\\with\\backslashes")).toBe("tool_x005cwith_x005cbackslashes")
 		})
 
-		it("should replace spaces with underscores", () => {
-			expect(sanitizeToolUseId("tool with spaces")).toBe("tool_with_spaces")
+		it("should escape spaces", () => {
+			expect(sanitizeToolUseId("tool with spaces")).toBe("tool_x0020with_x0020spaces")
 		})
 
-		it("should replace multiple invalid characters", () => {
-			expect(sanitizeToolUseId("mcp.server:tool/name")).toBe("mcp_server_tool_name")
+		it("should escape multiple invalid characters", () => {
+			expect(sanitizeToolUseId("mcp.server:tool/name")).toBe("mcp_x002eserver_x003atool_x002fname")
 		})
 
 		it("should sanitize Gemini/OpenRouter function call IDs with dots and colons", () => {
 			// This is the exact pattern seen in PostHog errors where tool_result IDs
 			// didn't match tool_use IDs due to missing sanitization
-			expect(sanitizeToolUseId("functions.read_file:0")).toBe("functions_read_file_0")
-			expect(sanitizeToolUseId("functions.write_to_file:1")).toBe("functions_write_to_file_1")
-			expect(sanitizeToolUseId("read_file:0")).toBe("read_file_0")
+			expect(sanitizeToolUseId("functions.read_file:0")).toBe("functions_x002eread__file_x003a0")
+			expect(sanitizeToolUseId("functions.write_to_file:1")).toBe("functions_x002ewrite__to__file_x003a1")
+			expect(sanitizeToolUseId("read_file:0")).toBe("read__file_x003a0")
 		})
 	})
 
 	describe("real-world MCP tool use ID patterns", () => {
 		it("should sanitize MCP server-prefixed IDs with dots", () => {
 			// MCP tool names often include server names with dots
-			expect(sanitizeToolUseId("toolu_mcp.linear.create_issue")).toBe("toolu_mcp_linear_create_issue")
+			expect(sanitizeToolUseId("toolu_mcp.linear.create_issue")).toBe("toolu__mcp_x002elinear_x002ecreate__issue")
 		})
 
 		it("should sanitize IDs with URL-like patterns", () => {
-			expect(sanitizeToolUseId("toolu_https://api.example.com/tool")).toBe("toolu_https___api_example_com_tool")
+			expect(sanitizeToolUseId("toolu_https://api.example.com/tool")).toBe(
+				"toolu__https_x003a_x002f_x002fapi_x002eexample_x002ecom_x002ftool",
+			)
 		})
 
 		it("should sanitize IDs with special characters from server names", () => {
-			expect(sanitizeToolUseId("call_mcp--posthog--query-run")).toBe("call_mcp--posthog--query-run")
+			expect(sanitizeToolUseId("call_mcp--posthog--query-run")).toBe("call__mcp--posthog--query-run")
 		})
 
 		it("should preserve valid native tool call IDs", () => {
 			// Standard Anthropic tool_use IDs
-			expect(sanitizeToolUseId("toolu_01H2X3Y4Z5")).toBe("toolu_01H2X3Y4Z5")
+			expect(sanitizeToolUseId("toolu01H2X3Y4Z5")).toBe("toolu01H2X3Y4Z5")
 		})
 	})
 })
@@ -162,7 +164,7 @@ describe("sanitizeOpenAiCallId", () => {
 	it("should only sanitize if length is within limit", () => {
 		const shortIdWithInvalidChars = "tool.with.dots"
 		const result = sanitizeOpenAiCallId(shortIdWithInvalidChars)
-		expect(result).toBe("tool_with_dots")
+		expect(result).toBe("tool_x002ewith_x002edots")
 	})
 
 	it("should handle real-world MCP tool IDs", () => {
@@ -174,7 +176,7 @@ describe("sanitizeOpenAiCallId", () => {
 	})
 
 	it("should preserve IDs that are already valid and within limit", () => {
-		const validId = "toolu_01AbC-xyz_789"
+		const validId = "toolu01AbC-xyz789"
 		expect(sanitizeOpenAiCallId(validId)).toBe(validId)
 	})
 })

@@ -59,7 +59,7 @@ describe("Duplicate tool_use ID Prevention", () => {
 			const result = deduplicateToolUseBlocks(assistantMessageContent)
 
 			expect(result).toHaveLength(1)
-			expect(result[0].id).toBe("toolu_abc123")
+			expect(result[0].id).toBe("toolu__abc123")
 		})
 
 		it("should preserve unique tool_use blocks", () => {
@@ -71,8 +71,8 @@ describe("Duplicate tool_use ID Prevention", () => {
 			const result = deduplicateToolUseBlocks(assistantMessageContent)
 
 			expect(result).toHaveLength(2)
-			expect(result[0].id).toBe("toolu_abc123")
-			expect(result[1].id).toBe("toolu_def456")
+			expect(result[0].id).toBe("toolu__abc123")
+			expect(result[1].id).toBe("toolu__def456")
 		})
 
 		it("should handle multiple duplicates", () => {
@@ -87,8 +87,8 @@ describe("Duplicate tool_use ID Prevention", () => {
 			const result = deduplicateToolUseBlocks(assistantMessageContent)
 
 			expect(result).toHaveLength(2)
-			expect(result[0].id).toBe("toolu_1")
-			expect(result[1].id).toBe("toolu_2")
+			expect(result[0].id).toBe("toolu__1")
+			expect(result[1].id).toBe("toolu__2")
 		})
 
 		it("should handle mcp_tool_use blocks", () => {
@@ -101,8 +101,8 @@ describe("Duplicate tool_use ID Prevention", () => {
 			const result = deduplicateToolUseBlocks(assistantMessageContent)
 
 			expect(result).toHaveLength(2)
-			expect(result[0].id).toBe("mcp_123")
-			expect(result[1].id).toBe("toolu_456")
+			expect(result[0].id).toBe("mcp__123")
+			expect(result[1].id).toBe("toolu__456")
 		})
 
 		it("should sanitize IDs before deduplication", () => {
@@ -128,7 +128,7 @@ describe("Duplicate tool_use ID Prevention", () => {
 			const result = deduplicateToolUseBlocks(assistantMessageContent)
 
 			expect(result).toHaveLength(1)
-			expect(result[0].id).toBe("toolu_123")
+			expect(result[0].id).toBe("toolu__123")
 		})
 	})
 
