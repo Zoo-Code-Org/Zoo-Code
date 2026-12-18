@@ -27,9 +27,8 @@ import type {
 	CompletePromptOptions,
 	ModelCacheScope,
 } from "../index"
-import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
-import { getZooGatewayModels } from "./fetchers/zoo-gateway"
+import { getTrustedZooGatewayBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
@@ -163,10 +162,11 @@ interface ZooGatewayUsage extends OpenAI.CompletionUsage {
 const ZOO_GATEWAY_AUTH_ERROR = "Zoo Gateway requires authentication. Please sign in to Zoo Code first."
 
 export class ZooGatewayHandler extends RouterProvider implements SingleCompletionHandler {
-	constructor(options: ApiHandlerOptions) {
-		const baseURL = options.zooGatewayBaseUrl ?? `${getZooCodeBaseUrl()}/api/gateway/v1`
+	private readonly hasTrustedDestination: boolean
 
-		const sessionToken = resolveZooGatewaySessionToken(options.zooSessionToken)
+	constructor(options: ApiHandlerOptions) {
+		const trustedBaseURL = getTrustedZooGatewayBaseUrl(options.zooGatewayBaseUrl)
+		const sessionToken = trustedBaseURL ? resolveZooGatewaySessionToken(options.zooSessionToken) : undefined
 
 		// Merge Zoo-specific enrichment headers into openAiHeaders so they flow through
 		// the parent's single OpenAI client. We avoid reassigning `this.client` (which
@@ -182,12 +182,13 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				},
 			},
 			name: providerIdentifiers.zooGateway,
-			baseURL,
-			apiKey: sessionToken || NOT_PROVIDED,
+			baseURL: trustedBaseURL ?? options.zooGatewayBaseUrl ?? "",
+			apiKey: sessionToken,
 			modelId: options.zooGatewayModelId,
 			defaultModelId: zooGatewayDefaultModelId,
 			defaultModelInfo: zooGatewayDefaultModelInfo,
 		})
+		this.hasTrustedDestination = trustedBaseURL !== undefined
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
@@ -199,6 +200,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 	}
 
 	private ensureAuthenticated(): void {
+		if (!this.hasTrustedDestination) {
+			throw new Error("The Zoo Gateway URL must match the gateway for the Zoo Code sign-in server.")
+		}
 		if (!resolveZooGatewaySessionToken(this.options.zooSessionToken)) {
 			throw new Error(ZOO_GATEWAY_AUTH_ERROR)
 		}
