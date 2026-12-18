@@ -3,7 +3,7 @@ import * as vscode from "vscode"
 
 import { fileExistsAtPath } from "../../utils/fs"
 import { getCommand } from "../../utils/commands"
-import { loadRipgrep } from "./internal/loadRipgrep"
+import { loadRipgrep, toAsarUnpackedPath } from "./internal/loadRipgrep"
 import { getBinPath, ripgrepCandidatePaths } from "./index"
 
 const SPAWN_TIMEOUT_MS = 5_000
@@ -80,9 +80,7 @@ export async function getRipgrepDiagnostic(vscodeAppRoot: string): Promise<strin
 		lines.push(`rgPath: ${m.rgPath ?? "(undefined)"}`)
 		lines.push(`rgPath JSON: ${JSON.stringify(m.rgPath)}`)
 		if (m.rgPath) {
-			// Path-separator lookahead instead of `\b` — `\b` matches at the `r`/`.` boundary
-			// inside `node_modules.asar.unpacked` too, producing a double `.unpacked.unpacked`.
-			const fixed = m.rgPath.replace(/node_modules\.asar(?=[\\/])/, "node_modules.asar.unpacked")
+			const fixed = toAsarUnpackedPath(m.rgPath)
 			lines.push(`after .asar→.asar.unpacked: ${fixed}`)
 			lines.push(`fileExistsAtPath: ${await fileExistsAtPath(fixed)}`)
 		}

@@ -4,13 +4,22 @@ import path from "path"
 import { vi, describe, it, expect, beforeEach } from "vitest"
 
 import { truncateLine, getBinPath } from "../index"
+import { loadRipgrep } from "../internal/loadRipgrep"
 import { fileExistsAtPath } from "../../../utils/fs"
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn(),
 }))
 
+// Partial mock: only the CJS require wrapper is replaced. The real
+// toAsarUnpackedPath stays live so the asar rewrite is exercised for real.
+vi.mock("../internal/loadRipgrep", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../internal/loadRipgrep")>()
+	return { ...actual, loadRipgrep: vi.fn() }
+})
+
 const mockFileExists = vi.mocked(fileExistsAtPath)
+const mockLoadRipgrep = vi.mocked(loadRipgrep)
 
 describe("Ripgrep line truncation", () => {
 	// The default MAX_LINE_LENGTH is 500 in the implementation
@@ -140,5 +149,69 @@ describe("getBinPath", () => {
 				process.env.npm_config_arch = original
 			}
 		}
+	})
+})
+
+describe("getBinPath installed-package fallback", () => {
+	const appRoot = "/fake/cli/appRoot"
+	const binName = process.platform.startsWith("win") ? "rg.exe" : "rg"
+	// pnpm 10 layout: the platform binary lives inside the content-addressed
+	// store beside the @vscode/ripgrep package. No appRoot-relative candidate
+	// path can reach it, because pnpm does not link the platform package into
+	// the consumer's node_modules.
+	const storeRgPath =
+		"/dev/repo/node_modules/.pnpm/@vscode+ripgrep-linux-x64@1.18.0/node_modules/@vscode/ripgrep-linux-x64/bin/rg"
+
+	beforeEach(() => {
+		mockFileExists.mockReset()
+		mockFileExists.mockResolvedValue(false)
+		mockLoadRipgrep.mockReset()
+	})
+
+	it.each`
+		appRootExists | packageExists | expectedSource
+		${true}       | ${true}       | ${"appRoot"}
+		${true}       | ${false}      | ${"appRoot"}
+		${false}      | ${true}       | ${"package"}
+		${false}      | ${false}      | ${undefined}
+	`(
+		"appRoot=$appRootExists package=$packageExists → $expectedSource",
+		async ({ appRootExists, packageExists, expectedSource }) => {
+			const appRootRg = path.join(appRoot, "node_modules/@vscode/ripgrep/bin", binName)
+			mockLoadRipgrep.mockReturnValue({ rgPath: storeRgPath })
+			const existing = new Set<string>()
+			if (appRootExists) existing.add(appRootRg)
+			if (packageExists) existing.add(storeRgPath)
+			mockFileExists.mockImplementation(async (p: string) => existing.has(p))
+
+			const resolved = await getBinPath(appRoot)
+
+			const expected =
+				expectedSource === "appRoot" ? appRootRg : expectedSource === "package" ? storeRgPath : undefined
+			expect(resolved).toBe(expected)
+		},
+	)
+
+	it("rewrites an asar rgPath to its unpacked sibling", async () => {
+		const asarRgPath = "/app/extensions/zoo-code/node_modules.asar/node_modules/@vscode/ripgrep/bin/rg"
+		const unpackedRgPath = "/app/extensions/zoo-code/node_modules.asar.unpacked/node_modules/@vscode/ripgrep/bin/rg"
+		mockLoadRipgrep.mockReturnValue({ rgPath: asarRgPath })
+		mockFileExists.mockImplementation(async (p: string) => p === unpackedRgPath)
+
+		expect(await getBinPath(appRoot)).toBe(unpackedRgPath)
+	})
+
+	it("returns undefined when the package rgPath points at a missing file", async () => {
+		mockLoadRipgrep.mockReturnValue({ rgPath: storeRgPath })
+		mockFileExists.mockResolvedValue(false)
+
+		expect(await getBinPath(appRoot)).toBeUndefined()
+	})
+
+	it("does not resolve a path from a loadError result", async () => {
+		mockLoadRipgrep.mockReturnValue({ loadError: "Cannot find module '@vscode/ripgrep'" })
+		mockFileExists.mockResolvedValue(false)
+
+		expect(await getBinPath(appRoot)).toBeUndefined()
 	})
 })

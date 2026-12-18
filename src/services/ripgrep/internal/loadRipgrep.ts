@@ -10,6 +10,16 @@
  */
 export type LoadRipgrepResult = { rgPath?: string; loadError?: string }
 
+/**
+ * Rewrites a path pointing inside `node_modules.asar` to its unpacked
+ * sibling directory. Uses a path-separator lookahead instead of `\b` —
+ * `\b` matches at the `r`/`.` boundary inside `node_modules.asar.unpacked`
+ * too, producing a double `.unpacked.unpacked`.
+ */
+export function toAsarUnpackedPath(rgPath: string): string {
+	return rgPath.replace(/node_modules\.asar(?=[\\/])/, "node_modules.asar.unpacked")
+}
+
 export function loadRipgrep(): LoadRipgrepResult | undefined {
 	try {
 		return require("@vscode/ripgrep") as LoadRipgrepResult
