@@ -2,7 +2,7 @@ import { spawn } from "child_process"
 import * as path from "path"
 import * as fs from "node:fs/promises"
 import { installTestDriver } from "../installedTestDriver"
-import { trackOwnedProcess, stopOwnedProcesses } from "../multi-window/ownedProcesses"
+import { trackOwnedProcess, stopOwnedProcesses, bindOwnedProcessesToRunner } from "../multi-window/ownedProcesses"
 
 import { readPhaseResult, type RestartPhase, type PhaseResult } from "./phaseProtocol"
 import type { ScenarioWorkspace } from "./scenarioWorkspace"
@@ -64,6 +64,7 @@ async function runPhase(options: RestartCoordinatorOptions, phase: RestartPhase)
 	})
 
 	const owned = trackOwnedProcess(child)
+	const unbind = bindOwnedProcessesToRunner([owned])
 	child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[restart:${phase}] ${chunk}`))
 	child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[restart:${phase}] ${chunk}`))
 
@@ -78,7 +79,11 @@ async function runPhase(options: RestartCoordinatorOptions, phase: RestartPhase)
 		}),
 	]).finally(async () => {
 		if (timer) clearTimeout(timer)
-		await stopOwnedProcesses([owned])
+		try {
+			await stopOwnedProcesses([owned])
+		} finally {
+			unbind()
+		}
 	})
 
 	const result = await readPhaseResult(options.workspace.results, phase)

@@ -1,5 +1,12 @@
 ---- MODULE MultiWindowHarness ----
-(* PR #2990. Source: coordinator-owned child processes. Sink: stopOwnedProcesses.
+(* Review #3095 interruption: SIGINT, SIGTERM and runner exit must trigger owned cleanup.
+   Claude Medium ratchet: a second interrupt must still use the cleanup handler.
+   Expected: the once-only fault fails with a live child.
+   Expected: the skipped-signal fault leaves a child alive. Signal delivery is an oracle.
+   Cost: one action and real runner-interruption tests; known review finding.
+   This layer: base 25 states; owner-only and once-only faults 20; signal fault 12.
+   Real repeated SIGINT and SIGTERM tests fail with once handlers and pass with on handlers.
+   PR #2990. Source: coordinator-owned child processes. Sink: stopOwnedProcesses.
    Failure: teardown reports success while a child process remains alive.
    Expected: the owner-only fallback fails when another driver never starts.
    CodeRabbit lifecycle review adds this finding (1 added, 0 covered, 0 gap).
@@ -45,7 +52,7 @@
    RestartStorage models the installed driver and its assertion-before-setup rule.
    The two-host restart, four-host storage workflow and owned-process test passed.
 *)
-CONSTANT OnlyOwner
+CONSTANTS OnlyOwner, SkipSignalCleanup, OnceSignalHandler
 Children == {"a","b","c"}
 VARIABLES live, phase
 vars == <<live,phase>>
@@ -54,7 +61,11 @@ Shutdown == /\ phase = "shutdown" /\ live' \in SUBSET live /\ phase' = "force"
 Cleanup == /\ phase = "force" /\ phase' = "done"
            /\ live' = live \ (IF OnlyOwner THEN {"a"} ELSE Children)
 StopFailed == /\ phase = "force" /\ phase' = "error" /\ UNCHANGED live
-Next == Shutdown \/ Cleanup \/ StopFailed
+Interrupt == /\ phase = "shutdown" /\ phase' = "done"
+             /\ live' = IF SkipSignalCleanup THEN live ELSE {}
+InterruptAgain == /\ phase = "force" /\ phase' = "done"
+                  /\ live' = IF OnceSignalHandler THEN live ELSE {}
+Next == Shutdown \/ Cleanup \/ StopFailed \/ Interrupt \/ InterruptAgain
 NoOwnedChildrenRemain == phase = "done" => live = {}
 Spec == Init /\ [][Next]_vars
 ====

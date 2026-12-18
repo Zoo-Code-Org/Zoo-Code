@@ -2,7 +2,7 @@ import * as assert from "node:assert/strict"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import { spawn } from "node:child_process"
-import { trackOwnedProcess, stopOwnedProcesses, type OwnedProcess } from "./ownedProcesses"
+import { trackOwnedProcess, stopOwnedProcesses, bindOwnedProcessesToRunner, type OwnedProcess } from "./ownedProcesses"
 import { installTestDriver } from "../installedTestDriver"
 import {
 	createScenarioWorkspace,
@@ -31,6 +31,7 @@ export async function runProviderCredentialWindows(
 		delete environment[key]
 	const deadline = Date.now() + 90_000
 	const children: OwnedProcess[] = []
+	const unbind = bindOwnedProcessesToRunner(children)
 	let failed = false
 	let failure: unknown
 	const cleanupErrors: unknown[] = []
@@ -132,6 +133,8 @@ export async function runProviderCredentialWindows(
 			await stopOwnedProcesses(children)
 		} catch (error) {
 			cleanupErrors.push(error)
+		} finally {
+			unbind()
 		}
 		if (failed || cleanupErrors.length)
 			console.error(`Multi-window artifacts: ${await preserveScenarioWorkspace(scenario)}`)

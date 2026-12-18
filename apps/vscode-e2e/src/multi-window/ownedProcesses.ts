@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 
 export type OwnedProcess = { process: ChildProcess; closed: Promise<void> }
 
@@ -55,4 +55,44 @@ export async function stopOwnedProcesses(children: OwnedProcess[], graceMs = 10_
 	)
 	const failed = results.find((result) => result.status === "rejected")
 	if (failed?.status === "rejected") throw failed.reason
+}
+
+/** Keep detached test process groups owned when the runner is interrupted. */
+export function bindOwnedProcessesToRunner(children: OwnedProcess[]): () => void {
+	let stopping = false
+	const stop = (signal: "SIGINT" | "SIGTERM") => {
+		if (stopping) return
+		stopping = true
+		void stopOwnedProcesses(children, 0).then(
+			() => process.exit(signal === "SIGINT" ? 130 : 143),
+			(error: unknown) => {
+				console.error("Could not stop owned test processes", error)
+				process.exit(1)
+			},
+		)
+	}
+	const onInterrupt = () => stop("SIGINT")
+	const onTerminate = () => stop("SIGTERM")
+	const onExit = () => {
+		for (const owned of children) {
+			const child = owned.process
+			if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue
+			try {
+				if (process.platform === "win32")
+					spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", timeout: 3000 })
+				else process.kill(-child.pid, "SIGKILL")
+			} catch (error) {
+				if (!(error instanceof Error && "code" in error && error.code === "ESRCH"))
+					console.error("Could not stop owned test process at exit", error)
+			}
+		}
+	}
+	process.on("SIGINT", onInterrupt)
+	process.on("SIGTERM", onTerminate)
+	process.once("exit", onExit)
+	return () => {
+		process.off("SIGINT", onInterrupt)
+		process.off("SIGTERM", onTerminate)
+		process.off("exit", onExit)
+	}
 }
