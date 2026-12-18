@@ -402,7 +402,6 @@ export class TaskHistoryStore {
 							liveIds.add(taskId)
 							console.warn("[TaskHistoryStore] Failed to read task history lock:", error)
 						}
-
 					}
 				}
 			}
