@@ -527,6 +527,7 @@
 		"apiKey": "API-ключ",
 		"openAiApiKey": "OpenAI API-ключ",
 		"openAiBaseUrl": "Базовый URL",
+		"openAiModelId": "ID модели",
 		"openAiStrictToolSchemas": "Строгие схемы инструментов (strict: true)",
 		"openAiStrictToolSchemasDescription": "Отправляет strict: true вместе со схемами инструментов, чтобы включить строгое соблюдение схемы. Отключите, чтобы использовать нестрогий вызов инструментов.",
 		"openAiUseResponsesApi": "Использовать API Responses",
@@ -1028,7 +1029,8 @@
 		"googleCloud": "Вы должны указать действительный Project ID и регион Google Cloud.",
 		"modelId": "Вы должны указать действительный ID модели.",
 		"modelSelector": "Вы должны указать действительный селектор модели.",
-		"openAi": "Вы должны указать действительный базовый URL, API-ключ и ID модели.",
+		"openAi": "Вы должны указать действительное значение для {{fields}}.",
+		"openAiWithKey": "Вы должны указать действительный базовый URL и ID модели. API-ключ не требуется для некоторых конечных точек, совместимых с OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Дополнительное тело должно содержать допустимый JSON.",
 			"objectRequired": "Дополнительное тело должно быть объектом JSON.",

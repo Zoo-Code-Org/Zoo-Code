@@ -524,6 +524,7 @@
 		"apiKey": "API 키",
 		"openAiApiKey": "OpenAI API 키",
 		"openAiBaseUrl": "기본 URL",
+		"openAiModelId": "모델 ID",
 		"openAiStrictToolSchemas": "엄격한 도구 스키마 (strict: true)",
 		"openAiStrictToolSchemasDescription": "스키마를 엄격하게 준수하도록 하려면 도구 스키마에 strict: true를 포함해 보냅니다. 비엄격 도구 호출을 사용하려면 비활성화하세요.",
 		"openAiUseResponsesApi": "Responses API 사용",
@@ -1019,7 +1020,8 @@
 		"googleCloud": "유효한 Google Cloud 프로젝트 ID와 리전을 입력해야 합니다.",
 		"modelId": "유효한 모델 ID를 입력해야 합니다.",
 		"modelSelector": "유효한 모델 선택기를 입력해야 합니다.",
-		"openAi": "유효한 기본 URL, API 키, 모델 ID를 입력해야 합니다.",
+		"openAi": "{{fields}}에 유효한 값을 입력해야 합니다.",
+		"openAiWithKey": "유효한 기본 URL과 모델 ID를 입력해야 합니다. 일부 OpenAI 호환 엔드포인트에서는 API 키가 선택 사항입니다.",
 		"openAiExtraBody": {
 			"invalidJson": "추가 본문에는 유효한 JSON이 있어야 합니다.",
 			"objectRequired": "추가 본문은 JSON 객체여야 합니다.",

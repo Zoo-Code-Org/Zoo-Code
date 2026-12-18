@@ -524,6 +524,7 @@
 		"openAiApiKey": "Khóa API OpenAI",
 		"apiKey": "Khóa API",
 		"openAiBaseUrl": "URL cơ sở",
+		"openAiModelId": "ID mô hình",
 		"openAiStrictToolSchemas": "Sơ đồ công cụ nghiêm ngặt (strict: true)",
 		"openAiStrictToolSchemasDescription": "Gửi strict: true cùng sơ đồ công cụ để bật sự tuân thủ sơ đồ nghiêm ngặt. Tắt để sử dụng gọi công cụ không nghiêm ngặt.",
 		"openAiUseResponsesApi": "Sử dụng API Responses",
@@ -1019,7 +1020,8 @@
 		"googleCloud": "Bạn phải cung cấp ID dự án và vùng Google Cloud hợp lệ.",
 		"modelId": "Bạn phải cung cấp ID mô hình hợp lệ.",
 		"modelSelector": "Bạn phải cung cấp bộ chọn mô hình hợp lệ.",
-		"openAi": "Bạn phải cung cấp URL cơ sở, khóa API và ID mô hình hợp lệ.",
+		"openAi": "Bạn phải cung cấp giá trị hợp lệ cho {{fields}}.",
+		"openAiWithKey": "Bạn phải cung cấp URL cơ sở và ID mô hình hợp lệ. Khóa API là tùy chọn đối với một số endpoint tương thích với OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Nội dung bổ sung phải chứa JSON hợp lệ.",
 			"objectRequired": "Nội dung bổ sung phải là một đối tượng JSON.",

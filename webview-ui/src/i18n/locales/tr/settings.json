@@ -525,6 +525,7 @@
 		"openAiApiKey": "OpenAI API Anahtarı",
 		"apiKey": "API Anahtarı",
 		"openAiBaseUrl": "Temel URL",
+		"openAiModelId": "Model kimliği",
 		"openAiStrictToolSchemas": "Katı araç şemaları (strict: true)",
 		"openAiStrictToolSchemasDescription": "Şema uyumunu etkinleştirmek için araç şemalarıyla strict: true gönderir. Katı olmayan araç çağırmak için devre dışı bırakın.",
 		"openAiUseResponsesApi": "Responses API kullan",
@@ -1022,7 +1023,8 @@
 		"googleCloud": "Geçerli bir Google Cloud proje kimliği ve bölge sağlamalısınız.",
 		"modelId": "Geçerli bir model kimliği sağlamalısınız.",
 		"modelSelector": "Geçerli bir model seçici sağlamalısınız.",
-		"openAi": "Geçerli bir temel URL, API anahtarı ve model kimliği sağlamalısınız.",
+		"openAi": "{{fields}} için geçerli bir değer sağlamalısınız.",
+		"openAiWithKey": "Geçerli bir temel URL ve model kimliği sağlamalısınız. Bazı OpenAI uyumlu uç noktalarda API anahtarı isteğe bağlıdır.",
 		"openAiExtraBody": {
 			"invalidJson": "Ek Gövde geçerli JSON içermelidir.",
 			"objectRequired": "Ek Gövde bir JSON nesnesi olmalıdır.",

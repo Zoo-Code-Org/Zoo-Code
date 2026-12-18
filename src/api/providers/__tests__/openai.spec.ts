@@ -3148,6 +3148,34 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 	})
 })
 
+describe("OpenAiHandler keyless construction (issue 1337)", () => {
+	it("constructs without an API key and keeps the placeholder key", () => {
+		const handler = new OpenAiHandler(
+			makeApiHandlerOptions({
+				openAiBaseUrl: "http://localhost:11434/v1",
+				openAiModelId: "llama3.1",
+			}),
+		)
+
+		expect(handler.getModel().id).toBe("llama3.1")
+		const client = handler["client"] as { baseURL?: string }
+		expect(client.baseURL).toBe("http://localhost:11434/v1")
+		expect(vi.mocked(OpenAI)).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: "not-provided" }))
+	})
+
+	it("constructs with an empty API key and keeps it empty", () => {
+		new OpenAiHandler(
+			makeApiHandlerOptions({
+				openAiBaseUrl: "http://localhost:11434/v1",
+				openAiApiKey: "",
+				openAiModelId: "llama3.1",
+			}),
+		)
+
+		expect(vi.mocked(OpenAI)).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: "" }))
+	})
+})
+
 describe("getOpenAiModels", () => {
 	beforeEach(() => {
 		vi.mocked(axios.get).mockClear()
@@ -3272,6 +3300,37 @@ describe("getOpenAiModels", () => {
 		const result = await getOpenAiModels("https://api.example.com/v1", "test-key")
 
 		expect(result).toEqual([])
+	})
+
+	it("fetches models without an authorization header when no API key is provided", async () => {
+		const mockResponse = {
+			data: {
+				data: [{ id: "llama3.1" }, { id: "qwen2.5" }],
+			},
+		}
+		vi.mocked(axios.get).mockResolvedValueOnce(mockResponse)
+
+		const result = await getOpenAiModels("http://localhost:11434/v1", undefined)
+
+		expect(result).toEqual(["llama3.1", "qwen2.5"])
+		const config = vi.mocked(axios.get).mock.calls.at(-1)?.[1] as { headers?: Record<string, string> }
+		expect(config.headers).not.toHaveProperty("Authorization")
+	})
+
+	it("keeps custom headers when no API key is provided", async () => {
+		const mockResponse = {
+			data: {
+				data: [{ id: "llama3.1" }],
+			},
+		}
+		vi.mocked(axios.get).mockResolvedValueOnce(mockResponse)
+
+		const result = await getOpenAiModels("http://localhost:11434/v1", undefined, { "X-Custom-Header": "value" })
+
+		expect(result).toEqual(["llama3.1"])
+		const config = vi.mocked(axios.get).mock.calls.at(-1)?.[1] as { headers?: Record<string, string> }
+		expect(config.headers).toMatchObject({ "X-Custom-Header": "value" })
+		expect(config.headers).not.toHaveProperty("Authorization")
 	})
 
 	it("should deduplicate model IDs", async () => {

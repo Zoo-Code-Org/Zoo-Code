@@ -527,6 +527,7 @@
 		"apiKey": "Klucz API",
 		"openAiApiKey": "Klucz API OpenAI",
 		"openAiBaseUrl": "URL bazowy",
+		"openAiModelId": "ID modelu",
 		"openAiStrictToolSchemas": "Ścisłe schematy narzędzi (strict: true)",
 		"openAiStrictToolSchemasDescription": "Wysyła strict: true wraz ze schematami narzędzi, aby włączyć ścisłe przestrzeganie schematu. Wyłącz, aby korzystać z nieścisłego wywoływania narzędzi.",
 		"openAiUseResponsesApi": "Używaj API Responses",
@@ -1028,7 +1029,8 @@
 		"googleCloud": "Musisz podać prawidłowe ID projektu i region Google Cloud.",
 		"modelId": "Musisz podać prawidłowe ID modelu.",
 		"modelSelector": "Musisz podać prawidłowy selektor modelu.",
-		"openAi": "Musisz podać prawidłowy bazowy URL, klucz API i ID modelu.",
+		"openAi": "Musisz podać prawidłową wartość dla {{fields}}.",
+		"openAiWithKey": "Musisz podać prawidłowy bazowy URL i ID modelu. Klucz API jest opcjonalny w przypadku niektórych punktów końcowych zgodnych z OpenAI.",
 		"openAiExtraBody": {
 			"invalidJson": "Dodatkowa treść musi zawierać prawidłowy kod JSON.",
 			"objectRequired": "Dodatkowa treść musi być obiektem JSON.",
