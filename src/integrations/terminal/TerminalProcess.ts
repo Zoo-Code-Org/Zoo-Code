@@ -278,7 +278,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		// break out of the loop when onDidEndTerminalShellExecution fires. We do this by
 		// manually driving the iterator and racing each .next() call against shellExecutionComplete.
 		const iterator = stream[Symbol.asyncIterator]()
-		let streamProcessingError: unknown = undefined
+		let streamFailure: { cause: unknown } | undefined = undefined
 
 		try {
 			// A unique sentinel to distinguish "shellExecutionComplete won the race" from a real chunk.
@@ -475,6 +475,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 
 			// Emit any remaining output before completing.
 			this.emitRemainingBufferIfListening()
+			this.finishBackgroundOutputCapture()
 
 			// fullOutput begins after C marker so we only need to trim off D marker
 			// (if D exists, see VSCode bug# 237208):
@@ -492,7 +493,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 			this.emit("completed", this.stripCursorSequences(this.removeVSCodeShellIntegration(this.fullOutput)))
 			this.emit("continue")
 		} catch (error) {
-			streamProcessingError = error
+			streamFailure = { cause: error }
 			console.error("[Terminal Process] Error during stream processing:", error)
 		} finally {
 			// Always release the iterator so the underlying VSCode stream can free its
@@ -504,15 +505,19 @@ export class TerminalProcess extends BaseTerminalProcess {
 				/* ignore */
 			}
 
-			if (streamProcessingError !== undefined) {
+			if (streamFailure) {
+				const { cause } = streamFailure
 				// Ensure cleanup and caller unblocking happen even when the loop throws.
+				this.terminal.setActiveStream(undefined)
 				this.terminal.activeShellExecution = undefined
 				this.terminal.busy = false
 				this.isHot = false
 				this.cleanupScriptFile()
+				this.stopHotTimer()
+				this.finishBackgroundOutputCapture()
 				this.emit(
 					"completed",
-					`<terminal process error: ${streamProcessingError instanceof Error ? streamProcessingError.message : String(streamProcessingError)}>`,
+					`<terminal process error: ${cause instanceof Error ? cause.message : String(cause)}>`,
 				)
 				this.emit("continue")
 			}
@@ -737,7 +742,9 @@ export class TerminalProcess extends BaseTerminalProcess {
 		outputToProcess = outputToProcess.slice(0, endIndex)
 
 		// Clean and return output
-		return this.stripCursorSequences(this.removeVSCodeShellIntegration(outputToProcess))
+		return this.captureBackgroundOutput(
+			this.stripCursorSequences(this.removeVSCodeShellIntegration(outputToProcess)),
+		)
 	}
 
 	private emitRemainingBufferIfListening() {

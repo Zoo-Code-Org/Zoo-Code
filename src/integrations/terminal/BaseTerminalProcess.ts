@@ -137,6 +137,23 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 	 */
 	abstract getUnretrievedOutput(): string
 
+	protected captureBackgroundOutput(output: string): string {
+		if (!this.isListening && output) this.emit("background_output", output)
+		return output
+	}
+
+	protected finishBackgroundOutputCapture(): void {
+		if (this.isListening || !this.listenerCount("background_output")) return
+		const index = this.lastRetrievedIndex
+		try {
+			// Preserve the unread output for the task while saving the final chunk.
+			this.getUnretrievedOutput()
+		} finally {
+			this.lastRetrievedIndex = index
+			this.removeAllListeners("background_output")
+		}
+	}
+
 	/**
 	 * Clears the internal output buffer when all content has been retrieved.
 	 *

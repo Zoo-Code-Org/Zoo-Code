@@ -23,6 +23,7 @@ export interface RooTerminal {
 
 export interface RooTerminalCallbacks {
 	onLine: (line: string, process: RooTerminalProcess) => void
+	onBackgroundOutput?: (output: string) => void
 	onCompleted: (output: string | undefined, process: RooTerminalProcess) => void | Promise<void>
 	onShellExecutionStarted: (pid: number | undefined, process: RooTerminalProcess) => void
 	onShellExecutionComplete: (details: ExitCodeDetails, process: RooTerminalProcess) => void
@@ -58,6 +59,7 @@ export type RooTerminalProcessResultPromise = RooTerminalProcess & Promise<void>
 
 export interface RooTerminalProcessEvents {
 	line: [line: string]
+	background_output: [output: string]
 	continue: []
 	completed: [output?: string]
 	stream_available: [stream: AsyncIterable<string>]

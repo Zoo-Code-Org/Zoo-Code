@@ -12,6 +12,7 @@ interface TaskState {
 	disposalHandle?: 1
 	disposalStarts: number
 	reversion: PendingResult
+	// Ancillary cleanup now drains output registrations; persisted artifacts survive disposal.
 	cleanup: PendingResult
 	finalization: "idle" | "attempted" | "skipped"
 }
@@ -294,7 +295,9 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 		if (node.state.tasks.A.abort === "resolved" && node.state.tasks.A.finalization === "skipped") {
 			reachedLandmarks.add("history-task-final-save-skip")
 		}
-		if (node.state.shutdown === "done") reachedLandmarks.add("multi-task-shutdown-drained")
+		if (node.state.shutdown === "done") {
+			reachedLandmarks.add("multi-task-shutdown-drained")
+		}
 
 		if (node.trace.length === MAX_DEPTH) {
 			frontier.push(node.state)
@@ -332,5 +335,5 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 runRepresentativeMemoizationChecks()
 const result = runModelCheck()
 console.log(
-	`Task cleanup protocol model check passed: ${result.states} reachable states, ${result.actions}/${expectedActions.length} actions reachable, ${result.landmarks}/8 landmarks reached, depth <= ${MAX_DEPTH}, tasks=${taskIds.length}`,
+	`Task cleanup protocol model check passed: ${result.states} reachable states, ${result.actions}/${expectedActions.length} actions reachable, ${result.landmarks}/9 landmarks reached, depth <= ${MAX_DEPTH}, tasks=${taskIds.length}`,
 )
