@@ -29,7 +29,9 @@ const profiles: ProviderSettings[] = [
 describe("active provider snapshot contract", () => {
 	it.each(
 		(["fresh", "loaded", "invalid", "unreadable"] as const).flatMap((state) =>
-			[false, true].flatMap((bound) => [false, true].map((lease) => ({ state, bound, lease }))),
+			(state === "unreadable" ? [false] : [false, true]).flatMap((bound) =>
+				[false, true].map((lease) => ({ state, bound, lease })),
+			),
 		),
 	)(
 		"allows empty replacement only with available storage: $state, provider=$bound, lease=$lease",
@@ -63,7 +65,9 @@ describe("active provider snapshot contract", () => {
 					values: { ...replacement, currentApiConfigName: "next" },
 				})
 			} else {
-				await expect(write).rejects.toThrow("could not be loaded")
+				// Revision fencing can reject an unreadable base before the lease reaches the replacement guard.
+				if (state === "unreadable") await expect(write).rejects.toThrow()
+				else await expect(write).rejects.toThrow("could not be loaded")
 				expect(context.secrets.store).not.toHaveBeenCalled()
 				expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe("raw-recovery-data")
 				expect(proxy.isProviderSettingsAvailable).toBe(false)

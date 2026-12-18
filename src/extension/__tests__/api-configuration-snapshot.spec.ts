@@ -251,7 +251,7 @@ it.each(["invalid", "unreadable"] as const)(
 	},
 )
 
-it.each([false, true])("allows explicit recovery to a keyless provider, existing=$s", async (exists) => {
+it.each([false, true])("allows explicit recovery to a keyless provider, existing=%s", async (exists) => {
 	const { api, manager, proxy, context } = await setup(
 		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" },
 		"work",

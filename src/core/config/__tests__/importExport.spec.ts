@@ -275,9 +275,7 @@ describe("importExport", () => {
 			expect(result.warnings).toEqual([
 				"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
 			])
-			expect(mockProviderSettingsManager.import).toHaveBeenCalledWith(
-				expect.objectContaining({ apiConfigs: expect.objectContaining({ empty: { id: "empty-id" } }) }),
-			)
+			expect(mockProviderSettingsManager.import.mock.calls[0]?.[0].apiConfigs.empty).toEqual({ id: "empty-id" })
 			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
 		})
 
