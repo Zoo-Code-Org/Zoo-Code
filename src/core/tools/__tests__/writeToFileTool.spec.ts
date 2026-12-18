@@ -166,14 +166,14 @@ describe("writeToFileTool", () => {
 			) {
 				// Simulate the behavior of pushToolWriteResult
 				if (this.userEdits) {
-					await task.say(
-						"user_feedback_diff",
-						JSON.stringify({
+					await task.say({
+						type: "user_feedback_diff",
+						text: JSON.stringify({
 							tool: isNewFile ? "newFileCreated" : "editedExistingFile",
 							path: "test/path.txt",
 							diff: this.userEdits,
 						}),
-					)
+					})
 				}
 				return "Tool result message"
 			}),
@@ -444,10 +444,10 @@ describe("writeToFileTool", () => {
 
 			await executeWriteFileTool({}, { fileExists: true })
 
-			expect(mockCline.say).toHaveBeenCalledWith(
-				"user_feedback_diff",
-				expect.stringContaining("editedExistingFile"),
-			)
+			expect(mockCline.say).toHaveBeenCalledWith({
+				type: "user_feedback_diff",
+				text: expect.stringContaining("editedExistingFile"),
+			})
 		})
 	})
 

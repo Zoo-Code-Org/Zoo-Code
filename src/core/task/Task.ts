@@ -283,6 +283,19 @@ export interface TaskOptions extends CreateTaskOptions {
 	handoffExecutionContext?: TaskExecutionContext
 }
 
+/** Arguments for Task.say(). Each call sets only the fields it uses. */
+export interface SayArgs {
+	type: ClineSay
+	text?: string
+	images?: string[]
+	partial?: boolean
+	checkpoint?: Record<string, unknown>
+	progressStatus?: ToolProgressStatus
+	isNonInteractive?: boolean
+	contextCondense?: ContextCondense
+	contextTruncation?: ContextTruncation
+}
+
 type AssistantMessagePersistenceResult = boolean
 type AssistantMessagePersistenceCancellation = {
 	cancelled: boolean
@@ -1182,7 +1195,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		text?: string,
 		images?: string[],
 	): Promise<boolean> {
-		await this.say("user_feedback", text ?? "", images)
+		await this.say({ type: "user_feedback", text: text ?? "", images })
 		for (let attempt = 0; attempt <= QUEUED_FEEDBACK_SAVE_RETRY_DELAYS_MS.length; attempt++) {
 			if (this.abort) {
 				this.messageQueueService.releaseMessage(messageId)
@@ -2853,15 +2866,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return
 		}
 		if (error) {
-			await this.say(
-				"condense_context_error",
-				error,
-				undefined /* images */,
-				false /* partial */,
-				undefined /* checkpoint */,
-				undefined /* progressStatus */,
-				{ isNonInteractive: true } /* options */,
-			)
+			await this.say({ type: "condense_context_error", text: error, partial: false, isNonInteractive: true })
 			return
 		}
 		if (summary) {
@@ -2876,34 +2881,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			prevContextTokens,
 			condenseId: condenseId!,
 		}
-		await this.say(
-			"condense_context",
-			undefined /* text */,
-			undefined /* images */,
-			false /* partial */,
-			undefined /* checkpoint */,
-			undefined /* progressStatus */,
-			{ isNonInteractive: true } /* options */,
+		await this.say({
+			type: "condense_context",
+			partial: false,
+			isNonInteractive: true,
 			contextCondense,
-		)
+		})
 
 		// Process any queued messages after condensing completes
 		this.processQueuedMessages()
 	}
 
-	async say(
-		type: ClineSay,
-		text?: string,
-		images?: string[],
-		partial?: boolean,
-		checkpoint?: Record<string, unknown>,
-		progressStatus?: ToolProgressStatus,
-		options: {
-			isNonInteractive?: boolean
-		} = {},
-		contextCondense?: ContextCondense,
-		contextTruncation?: ContextTruncation,
-	): Promise<undefined> {
+	async say({
+		type,
+		text,
+		images,
+		partial,
+		checkpoint,
+		progressStatus,
+		isNonInteractive,
+		contextCondense,
+		contextTruncation,
+	}: SayArgs): Promise<undefined> {
 		if (this.abort) {
 			throw new Error(`[RooCode#say] task ${this.taskId}.${this.instanceId} aborted`)
 		}
@@ -2926,7 +2925,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// This is a new partial message, so add it with partial state.
 					const sayTs = Date.now()
 
-					if (!options.isNonInteractive) {
+					if (!isNonInteractive) {
 						this.lastMessageTs = sayTs
 					}
 
@@ -2946,7 +2945,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// This is the complete version of a previously partial
 				// message, so replace the partial with the complete version.
 				if (isUpdatingPreviousPartial) {
-					if (!options.isNonInteractive) {
+					if (!isNonInteractive) {
 						this.lastMessageTs = lastMessage.ts
 					}
 
@@ -2970,7 +2969,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// This is a new and complete message, so add it like normal.
 					const sayTs = Date.now()
 
-					if (!options.isNonInteractive) {
+					if (!isNonInteractive) {
 						this.lastMessageTs = sayTs
 					}
 
@@ -2993,7 +2992,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// does not need to respond to. We don't want these message types
 			// to trigger an update to `lastMessageTs` since they can be created
 			// asynchronously and could interrupt a pending ask.
-			if (!options.isNonInteractive) {
+			if (!isNonInteractive) {
 				this.lastMessageTs = sayTs
 			}
 
@@ -3011,16 +3010,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	async sayAndCreateMissingParamError(toolName: ToolName, paramName: string, relPath?: string) {
-		await this.say(
-			"error",
-			relPath
+		await this.say({
+			type: "error",
+			text: relPath
 				? t("tools:missingToolParameterWithPath", {
 						toolName,
 						relPath: relPath.toPosix(),
 						paramName,
 					})
 				: t("tools:missingToolParameter", { toolName, paramName }),
-		)
+		})
 		return formatResponse.toolError(formatResponse.missingToolParameterError(paramName))
 	}
 
@@ -3174,7 +3173,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			await this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
-			await this.say("text", task, images)
+			await this.say({ type: "text", text: task, images })
 
 			// Surface once per new task which `disabledTools` entries carry no
 			// disabling weight (protocol tools are exempt from user disabling).
@@ -3189,15 +3188,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				const disabledToolsState = await this.providerRef.deref()?.getState()
 				const { ignored } = partitionDisabledToolsForProtocol(disabledToolsState?.disabledTools)
 				if (ignored.length > 0) {
-					await this.say(
-						"ignored_disabled_tools_warning",
-						JSON.stringify({ ignoredTools: ignored }),
-						undefined,
-						undefined,
-						undefined,
-						undefined,
-						{ isNonInteractive: true },
-					)
+					await this.say({
+						type: "ignored_disabled_tools_warning",
+						text: JSON.stringify({ ignoredTools: ignored }),
+						isNonInteractive: true,
+					})
 				}
 			} catch (error) {
 				console.error("[Task#startTask] ignored-disabled-tools notice failed:", error)
@@ -3355,7 +3350,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			let responseImages: string[] | undefined
 
 			if (response === "messageResponse") {
-				await this.say("user_feedback", text, images)
+				await this.say({ type: "user_feedback", text, images })
 				responseText = text
 				responseImages = images
 			}
@@ -3560,7 +3555,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				)
 			}
 		} else if (text || images?.length) {
-			await this.say("user_feedback", text ?? "", images)
+			await this.say({ type: "user_feedback", text: text ?? "", images })
 		}
 
 		const deniedContent = text ? formatResponse.toolDeniedWithFeedback(text) : formatResponse.toolDenied()
@@ -4092,7 +4087,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						],
 					)
 
-					await this.say("user_feedback", text, images)
+					await this.say({ type: "user_feedback", text, images })
 				}
 
 				this.consecutiveMistakeCount = 0
@@ -4122,12 +4117,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			await this.maybeWaitForProviderRateLimit(currentItem.retryAttempt ?? 0)
 			this.rateLimitClock.recordRequest()
 
-			await this.say(
-				"api_req_started",
-				JSON.stringify({
+			await this.say({
+				type: "api_req_started",
+				text: JSON.stringify({
 					apiProtocol,
 				}),
-			)
+			})
 
 			// Mention expansion can take time. The request row already shows.
 			if (currentItem.pendingContent) {
@@ -4352,7 +4347,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 										"$1\n\n**$2**",
 									)
 								}
-								await this.say("reasoning", formattedReasoning, undefined, true)
+								await this.say({ type: "reasoning", text: formattedReasoning, partial: true })
 								break
 							}
 							case "usage":
@@ -4843,10 +4838,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							if (this.abort || this.abandoned) return true
 
 							// All tool messages have settled. A protected ask requires a fresh reply.
-							await this.say(
-								"error",
-								"Automatic retry stopped because a tool may have already run. Check the tool results before you continue.",
-							)
+							await this.say({
+								type: "error",
+								text: "Automatic retry stopped because a tool may have already run. Check the tool results before you continue.",
+							})
 							const recovery = await this.ask("resume_task", undefined, false, undefined, true)
 							if (recovery.response !== "yesButtonClicked" && recovery.response !== "messageResponse") {
 								await this.abortTask()
@@ -4875,7 +4870,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								]
 							})
 							if (recovery.text || recovery.images?.length) {
-								await this.say("user_feedback", recovery.text, recovery.images)
+								await this.say({ type: "user_feedback", text: recovery.text, images: recovery.images })
 							}
 							// Use a fresh text context. The incomplete assistant turn and its protocol tool calls cannot be replayed.
 							stack.push({
@@ -4901,7 +4896,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								throw new Error("API request failed")
 							}
 
-							await this.say("api_req_retried")
+							await this.say({ type: "api_req_retried" })
 							stack.push({
 								userContent: currentUserContent,
 								includeFileDetails: false,
@@ -5114,9 +5109,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						const citationLinks = pendingGroundingSources.map((source, i) => `[${i + 1}](${source.url})`)
 						const sourcesText = `${t("common:gemini.sources")} ${citationLinks.join(", ")}`
 
-						await this.say("text", sourcesText, undefined, false, undefined, undefined, {
-							isNonInteractive: true,
-						})
+						await this.say({ type: "text", text: sourcesText, partial: false, isNonInteractive: true })
 					}
 
 					// Build the assistant message content array
@@ -5301,7 +5294,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 						// Only show error and count toward mistake limit after 2 consecutive failures
 						if (this.consecutiveNoToolUseCount >= 2) {
-							await this.say("error", "MODEL_NO_TOOLS_USED")
+							await this.say({ type: "error", text: "MODEL_NO_TOOLS_USED" })
 							// Only count toward mistake limit after second consecutive failure
 							this.consecutiveMistakeCount++
 						}
@@ -5338,7 +5331,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// Only show error and count toward mistake limit after 2 consecutive failures
 					// This provides a "grace retry" - first failure retries silently
 					if (this.consecutiveNoAssistantMessagesCount >= 2) {
-						await this.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
+						await this.say({ type: "error", text: "MODEL_NO_ASSISTANT_MESSAGES" })
 					}
 
 					const state = await this.providerRef.deref()?.getState()
@@ -5368,12 +5361,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						)
 
 						if (response === "yesButtonClicked") {
-							await this.say("api_req_retried")
+							await this.say({ type: "api_req_retried" })
 						} else {
-							await this.say(
-								"error",
-								"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
-							)
+							await this.say({
+								type: "error",
+								text: "Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
+							})
 
 							// Synthetic assistant message recording the failure -- increment
 							// messageCounts.assistant to match, same as the normal
@@ -5585,7 +5578,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private async reportContextManagementResult(result: ContextManagementResult): Promise<void> {
 		if (result.error) {
-			await this.say("condense_context_error", result.error)
+			await this.say({ type: "condense_context_error", text: result.error })
 		}
 		if (result.summary) {
 			const { summary, cost, prevContextTokens, newContextTokens = 0, condenseId } = result
@@ -5596,16 +5589,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				prevContextTokens,
 				condenseId,
 			}
-			await this.say(
-				"condense_context",
-				undefined /* text */,
-				undefined /* images */,
-				false /* partial */,
-				undefined /* checkpoint */,
-				undefined /* progressStatus */,
-				{ isNonInteractive: true } /* options */,
+			await this.say({
+				type: "condense_context",
+				partial: false,
+				isNonInteractive: true,
 				contextCondense,
-			)
+			})
 		} else if (result.truncationId) {
 			// Sliding window truncation occurred (fallback when condensing fails or is disabled)
 			const contextTruncation: ContextTruncation = {
@@ -5614,17 +5603,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				prevContextTokens: result.prevContextTokens,
 				newContextTokens: result.newContextTokensAfterTruncation ?? 0,
 			}
-			await this.say(
-				"sliding_window_truncation",
-				undefined /* text */,
-				undefined /* images */,
-				false /* partial */,
-				undefined /* checkpoint */,
-				undefined /* progressStatus */,
-				{ isNonInteractive: true } /* options */,
-				undefined /* contextCondense */,
+			await this.say({
+				type: "sliding_window_truncation",
+				partial: false,
+				isNonInteractive: true,
 				contextTruncation,
-			)
+			})
 		}
 	}
 
@@ -5783,11 +5767,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			for (let i = rateLimitDelay; i > 0; i--) {
 				// Send structured JSON data for i18n-safe transport
 				const delayMessage = JSON.stringify({ seconds: i })
-				await this.say("api_req_rate_limit_wait", delayMessage, undefined, true)
+				await this.say({ type: "api_req_rate_limit_wait", text: delayMessage, partial: true })
 				await delay(1000)
 			}
 			// Finalize the partial message so the UI doesn't keep rendering an in-progress spinner.
-			await this.say("api_req_rate_limit_wait", undefined, undefined, false)
+			await this.say({ type: "api_req_rate_limit_wait", partial: false })
 		}
 	}
 
@@ -6156,15 +6140,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		) {
 			if (instructionFailures.length > 0) {
 				this.instructionRefreshWarned = true
-				await this.say(
-					"instruction_refresh_warning",
-					instructionFailures.map(({ sourcePath, code }) => `${sourcePath} (${code})`).join("\n"),
-					undefined /* images */,
-					false /* partial */,
-					undefined /* checkpoint */,
-					undefined /* progressStatus */,
-					{ isNonInteractive: true } /* options */,
-				)
+				await this.say({
+					type: "instruction_refresh_warning",
+					text: instructionFailures.map(({ sourcePath, code }) => `${sourcePath} (${code})`).join("\n"),
+					partial: false,
+					isNonInteractive: true,
+				})
 			}
 		}
 
@@ -6249,7 +6230,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error("API request failed")
 				}
 
-				await this.say("api_req_retried")
+				await this.say({ type: "api_req_retried" })
 
 				// Delegate generator output from the recursive call.
 				yield* this.attemptApiRequest(0, retryOptions)
@@ -6327,11 +6308,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error(`[Task#${this.taskId}] Aborted during retry countdown`)
 				}
 
-				await this.say("api_req_retry_delayed", `${headerText}<retry_timer>${i}</retry_timer>`, undefined, true)
+				await this.say({
+					type: "api_req_retry_delayed",
+					text: `${headerText}<retry_timer>${i}</retry_timer>`,
+					partial: true,
+				})
 				await delay(1000)
 			}
 
-			await this.say("api_req_retry_delayed", headerText, undefined, false)
+			await this.say({ type: "api_req_retry_delayed", text: headerText, partial: false })
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err)
 

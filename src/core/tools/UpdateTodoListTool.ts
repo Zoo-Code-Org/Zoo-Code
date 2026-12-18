@@ -66,13 +66,13 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				normalizedTodos = approvedTodoList ?? []
 				// Non-blocking: a failed notification must not abort persisting the edited list.
 				void task
-					.say(
-						"user_edit_todos",
-						JSON.stringify({
+					.say({
+						type: "user_edit_todos",
+						text: JSON.stringify({
 							tool: "updateTodoList",
 							todos: normalizedTodos,
 						}),
-					)
+					})
 					.catch((error) => {
 						console.error("[UpdateTodoListTool] Failed to post user_edit_todos:", error)
 					})

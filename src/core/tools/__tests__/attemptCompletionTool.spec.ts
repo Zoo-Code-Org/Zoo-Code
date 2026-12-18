@@ -454,10 +454,10 @@ describe("attemptCompletionTool", () => {
 
 				await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
 
-				expect(mockSay).toHaveBeenCalledWith(
-					"error",
-					expect.stringContaining("errors.attempt_completion_tool_failed"),
-				)
+				expect(mockSay).toHaveBeenCalledWith({
+					type: "error",
+					text: expect.stringContaining("errors.attempt_completion_tool_failed"),
+				})
 				expect(mockPushToolResult).toHaveBeenCalledWith(
 					expect.stringContaining("errors.attempt_completion_tool_failed"),
 				)
@@ -1168,7 +1168,11 @@ describe("attemptCompletionTool", () => {
 					toolDescription: mockToolDescription,
 				})
 
-				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", ["data:image/png;base64,feedback"])
+				expect(mockTask.say).toHaveBeenCalledWith({
+					type: "user_feedback",
+					text: "",
+					images: ["data:image/png;base64,feedback"],
+				})
 				expect(mockPushToolResult).toHaveBeenCalledTimes(1)
 			})
 

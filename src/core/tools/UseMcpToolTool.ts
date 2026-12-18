@@ -157,7 +157,10 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 			if (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments)) {
 				task.consecutiveMistakeCount++
 				task.recordToolError("use_mcp_tool")
-				await task.say("error", t("mcp:errors.invalidJsonArgument", { toolName: params.tool_name }))
+				await task.say({
+					type: "error",
+					text: t("mcp:errors.invalidJsonArgument", { toolName: params.tool_name }),
+				})
 				task.didToolFailInCurrentTurn = true
 				pushToolResult(
 					formatResponse.toolError(
@@ -205,7 +208,10 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 
 				task.consecutiveMistakeCount++
 				task.recordToolError("use_mcp_tool")
-				await task.say("error", t("mcp:errors.serverNotFound", { serverName, availableServers }))
+				await task.say({
+					type: "error",
+					text: t("mcp:errors.serverNotFound", { serverName, availableServers }),
+				})
 				task.didToolFailInCurrentTurn = true
 
 				pushToolResult(formatResponse.unknownMcpServerError(serverName, availableServersArray))
@@ -217,14 +223,14 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 				// No tools available on this server
 				task.consecutiveMistakeCount++
 				task.recordToolError("use_mcp_tool")
-				await task.say(
-					"error",
-					t("mcp:errors.toolNotFound", {
+				await task.say({
+					type: "error",
+					text: t("mcp:errors.toolNotFound", {
 						toolName,
 						serverName,
 						availableTools: "No tools available",
 					}),
-				)
+				})
 				task.didToolFailInCurrentTurn = true
 
 				pushToolResult(formatResponse.unknownMcpToolError(serverName, toolName, []))
@@ -240,14 +246,14 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 
 				task.consecutiveMistakeCount++
 				task.recordToolError("use_mcp_tool")
-				await task.say(
-					"error",
-					t("mcp:errors.toolNotFound", {
+				await task.say({
+					type: "error",
+					text: t("mcp:errors.toolNotFound", {
 						toolName,
 						serverName,
 						availableTools: availableToolNames.join(", "),
 					}),
-				)
+				})
 				task.didToolFailInCurrentTurn = true
 
 				pushToolResult(formatResponse.unknownMcpToolError(serverName, toolName, availableToolNames))
@@ -262,15 +268,15 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 
 				task.consecutiveMistakeCount++
 				task.recordToolError("use_mcp_tool")
-				await task.say(
-					"error",
-					t("mcp:errors.toolDisabled", {
+				await task.say({
+					type: "error",
+					text: t("mcp:errors.toolDisabled", {
 						toolName,
 						serverName,
 						availableTools:
 							enabledToolNames.length > 0 ? enabledToolNames.join(", ") : "No enabled tools available",
 					}),
-				)
+				})
 				task.didToolFailInCurrentTurn = true
 
 				pushToolResult(formatResponse.unknownMcpToolError(serverName, toolName, enabledToolNames))
@@ -343,7 +349,7 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 		executionId: string,
 		pushToolResult: (content: string | Array<any>) => void,
 	): Promise<void> {
-		await task.say("mcp_server_request_started")
+		await task.say({ type: "mcp_server_request_started" })
 
 		// Send started status
 		await this.sendExecutionStatus(task, {
@@ -393,7 +399,7 @@ export class UseMcpToolTool extends BaseTool<"use_mcp_tool"> {
 			})
 		}
 
-		await task.say("mcp_server_response", toolResultPretty, images)
+		await task.say({ type: "mcp_server_response", text: toolResultPretty, images })
 		pushToolResult(formatResponse.toolResult(toolResultPretty, images))
 	}
 }

@@ -281,7 +281,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					}
 
 					if (text) {
-						await cline.say("user_feedback", text, images)
+						await cline.say({ type: "user_feedback", text, images })
 						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
 					} else {
 						pushToolResult(formatResponse.toolDenied())
@@ -294,7 +294,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// Don't push it as a separate tool_result here - that would create duplicates.
 				// The tool will call pushToolResult, which will merge the feedback into the actual result.
 				if (text) {
-					await cline.say("user_feedback", text, images)
+					await cline.say({ type: "user_feedback", text, images })
 					approvalFeedback = { text, images }
 				}
 
@@ -308,10 +308,10 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					return
 				}
 				const errorString = `Error ${action}: ${JSON.stringify(serializeError(error))}`
-				await cline.say(
-					"error",
-					`Error ${action}:\n${error.message ?? JSON.stringify(serializeError(error), null, 2)}`,
-				)
+				await cline.say({
+					type: "error",
+					text: `Error ${action}:\n${error.message ?? JSON.stringify(serializeError(error), null, 2)}`,
+				})
 				pushToolResult(formatResponse.toolError(errorString))
 			}
 
@@ -458,7 +458,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				content = content.replace(/\s?<\/thinking>/g, "")
 			}
 
-			await cline.say("text", content, undefined, block.partial)
+			await cline.say({ type: "text", text: content, partial: block.partial })
 			break
 		}
 		case "tool_use": {
@@ -476,7 +476,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					// Best-effort only
 				}
 				cline.consecutiveMistakeCount++
-				await cline.say("error", errorMessage)
+				await cline.say({ type: "error", text: errorMessage })
 				cline.userMessageContent.push({ type: "text", text: errorMessage })
 				cline.didAlreadyUseTool = true
 				break
@@ -709,7 +709,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 							throw new Error(`Failed to persist queued approval feedback ${queuedMessageId}`)
 						}
 					} else if (text || images?.length) {
-						await cline.say("user_feedback", text ?? "", images)
+						await cline.say({ type: "user_feedback", text: text ?? "", images })
 					}
 					if (text || images?.length) {
 						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
@@ -729,7 +729,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						throw new Error(`Failed to persist queued approval feedback ${queuedMessageId}`)
 					}
 				} else if (text || images?.length) {
-					await cline.say("user_feedback", text ?? "", images)
+					await cline.say({ type: "user_feedback", text: text ?? "", images })
 				}
 				if (text || images?.length) {
 					approvalFeedback = { text: text ?? "", images }
@@ -755,10 +755,10 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 				const errorString = `Error ${action}: ${JSON.stringify(serializeError(error))}`
 
-				await cline.say(
-					"error",
-					`Error ${action}:\n${error.message ?? JSON.stringify(serializeError(error), null, 2)}`,
-				)
+				await cline.say({
+					type: "error",
+					text: `Error ${action}:\n${error.message ?? JSON.stringify(serializeError(error), null, 2)}`,
+				})
 
 				pushToolResult(formatResponse.toolError(errorString))
 			}
@@ -868,7 +868,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						)
 
 						// Add user feedback to chat.
-						await cline.say("user_feedback", text, images)
+						await cline.say({ type: "user_feedback", text, images })
 					}
 
 					// Track tool repetition in telemetry via a named event.
@@ -1109,7 +1109,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					const errorMessage = `Unknown tool "${block.name}". This tool does not exist. Please use one of the available tools.`
 					cline.consecutiveMistakeCount++
 					cline.recordToolError("invalid_tool_call", errorMessage)
-					await cline.say("error", t("tools:unknownToolError", { toolName: block.name }))
+					await cline.say({ type: "error", text: t("tools:unknownToolError", { toolName: block.name }) })
 					// Push tool_result directly WITHOUT setting didAlreadyUseTool
 					// This prevents the stream from being interrupted with "Response interrupted by tool use result"
 					cline.pushToolResultToUserContent({

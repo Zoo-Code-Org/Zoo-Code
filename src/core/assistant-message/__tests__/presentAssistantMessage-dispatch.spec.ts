@@ -165,8 +165,8 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 			expect(busyDuringHandoff).toBe(true)
 			expect(mockTask.say.mock.calls).toEqual([
-				["text", "initial", undefined, true],
-				["text", "final", undefined, false],
+				[{ type: "text", text: "initial", partial: true }],
+				[{ type: "text", text: "final", partial: false }],
 			])
 			expect(mockTask.currentStreamingContentIndex).toBe(1)
 			expect(mockTask.userMessageContentReady).toBe(true)
@@ -207,7 +207,7 @@ describe("presentAssistantMessage dispatch and validation", () => {
 			await queuedCall
 
 			expect(pendingDuringHandoff).toBe(true)
-			expect(mockTask.say).toHaveBeenCalledExactlyOnceWith("text", "initial", undefined, true)
+			expect(mockTask.say).toHaveBeenCalledExactlyOnceWith({ type: "text", text: "initial", partial: true })
 			expect(mockTask.currentStreamingContentIndex).toBe(0)
 			expect(mockTask.dispatchState).toBe(DispatchState.IDLE)
 		})
@@ -228,9 +228,9 @@ describe("presentAssistantMessage dispatch and validation", () => {
 					stateChanges.push(value)
 				},
 			})
-			mockTask.say.mockImplementation(async (_type: string, content: string) => {
+			mockTask.say.mockImplementation(async (args: { type: string; text?: string }) => {
 				expect(mockTask.dispatchState).toBe(DispatchState.SERIAL)
-				if (content === "second") {
+				if (args.text === "second") {
 					await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 					expect(mockTask.pendingWork).toEqual({ mode: "serial" })
 				}
@@ -239,8 +239,8 @@ describe("presentAssistantMessage dispatch and validation", () => {
 			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
 			expect(mockTask.say.mock.calls).toEqual([
-				["text", "first", undefined, false],
-				["text", "second", undefined, false],
+				[{ type: "text", text: "first", partial: false }],
+				[{ type: "text", text: "second", partial: false }],
 			])
 			expect(mockTask.currentStreamingContentIndex).toBe(2)
 			expect(mockTask.userMessageContentReady).toBe(true)
@@ -264,8 +264,8 @@ describe("presentAssistantMessage dispatch and validation", () => {
 			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
 			expect(mockTask.say.mock.calls).toEqual([
-				["text", "initial", undefined, true],
-				["text", "updated", undefined, true],
+				[{ type: "text", text: "initial", partial: true }],
+				[{ type: "text", text: "updated", partial: true }],
 			])
 			expect(mockTask.currentStreamingContentIndex).toBe(0)
 			expect(mockTask.pendingWork).toBeNull()
@@ -283,7 +283,7 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
-			expect(mockTask.say).toHaveBeenCalledExactlyOnceWith("text", "first", undefined, false)
+			expect(mockTask.say).toHaveBeenCalledExactlyOnceWith({ type: "text", text: "first", partial: false })
 			expect(mockTask.currentStreamingContentIndex).toBe(1)
 			expect(mockTask.dispatchState).toBe(DispatchState.IDLE)
 		})

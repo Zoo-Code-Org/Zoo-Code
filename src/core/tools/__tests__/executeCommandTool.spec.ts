@@ -526,10 +526,10 @@ describe("executeCommandTool", () => {
 				toolCallId: "test-tool-call-id",
 			})
 
-			expect(mockCline.say).toHaveBeenCalledWith(
-				"error",
-				"executeCommand.destructiveCommandGuard.blockedWithReasonAndRule",
-			)
+			expect(mockCline.say).toHaveBeenCalledWith({
+				type: "error",
+				text: "executeCommand.destructiveCommandGuard.blockedWithReasonAndRule",
+			})
 			expect(mockAskApproval).toHaveBeenCalledWith("command", "echo test", undefined, true, {
 				commandCwd: "/test/workspace",
 			})
@@ -1110,7 +1110,7 @@ describe("executeCommandTool", () => {
 				expect(mockEnsureDcgInstalled).not.toHaveBeenCalled()
 				expect(mockRunDcg).not.toHaveBeenCalled()
 				expect(TerminalRegistry.getOrCreateTerminal).not.toHaveBeenCalled()
-				expect(mockCline.say).not.toHaveBeenCalledWith("shell_integration_warning")
+				expect(mockCline.say).not.toHaveBeenCalledWith({ type: "shell_integration_warning" })
 				expect(mockHandleError).not.toHaveBeenCalled()
 			},
 		)
@@ -1234,7 +1234,7 @@ describe("executeCommandTool", () => {
 
 			// Verify
 			expect(validateCommandMock).toHaveBeenCalledWith("cat .env")
-			expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", ".env")
+			expect(mockCline.say).toHaveBeenCalledWith({ type: "rooignore_error", text: ".env" })
 			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith(".env")
 			expect(mockPushToolResult).toHaveBeenCalledWith(mockRooIgnoreError)
 			expect(mockAskApproval).not.toHaveBeenCalled()

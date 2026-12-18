@@ -288,8 +288,12 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		expect(mockTask.didAlreadyUseTool).toBe(false)
 
 		// The reason is system-generated: it must not surface as user feedback.
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
+		expect(mockTask.say).not.toHaveBeenCalledWith({ type: "user_feedback", text: expect.anything() })
 
 		// The second tool in the same turn still executes normally.
 		expect(listFilesHandle).toHaveBeenCalledTimes(1)
@@ -454,7 +458,11 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		// The MCP tool must also see the denial as a refusal to execute.
 		expect(mcpApproval).toBe(false)
 		expect(mockTask.didRejectTool).toBe(false)
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 	})
 
 	it("keeps the legacy user-rejection behavior when the rejection carries no autoDenyDetail", async () => {
@@ -494,7 +502,7 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 
 		await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 
-		expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "do not run that", undefined)
+		expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "do not run that" })
 		expect(mockTask.didRejectTool).toBe(true)
 
 		const payload = JSON.parse(mockTask.userMessageContent[0].content as string)
@@ -597,7 +605,11 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		expect(payload.type).toBeUndefined()
 		expect(mockTask.didRejectTool).toBe(true)
 		expect(mockTask.activeToolContexts.get("call_mcp")).toEqual({ toolCallId: "call_mcp", didReject: true })
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 	})
 
 	it("forwards the DCG rule id into the payload rule_id (command askApproval copy)", async () => {
@@ -694,7 +706,11 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		expect(mockTask.didRejectTool).toBe(false)
 
 		// The reason is system-generated: it must not surface as user feedback.
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 
 		// The denial is scoped to its own tool call: the next tool still executes.
 		expect(listFilesHandle).toHaveBeenCalledTimes(1)
@@ -722,6 +738,10 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		// without execution, no turn abort, no user_feedback row.
 		expect(execApproval).toBe(false)
 		expect(mockTask.didRejectTool).toBe(false)
-		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(mockTask.say).not.toHaveBeenCalledWith({
+			type: "user_feedback",
+			text: expect.anything(),
+			images: expect.anything(),
+		})
 	})
 })

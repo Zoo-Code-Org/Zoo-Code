@@ -29,7 +29,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
-import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
+import { MODEL_FETCH_TIMEOUT_MS, Task, type SayArgs } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
 import { summarizeConversation } from "../../condense"
@@ -1104,12 +1104,11 @@ describe("Cline", () => {
 					if (!block.partial) callbacks.pushToolResult(`File: ${block.params.path}\nfinished`)
 				})
 			const say = task.say.bind(task)
-			const saySpy = vi.spyOn(task, "say").mockImplementation(async (...args) => {
-				const [type, _text, _images, partial] = args
-				if (type === "text" && partial === false) {
+			const saySpy = vi.spyOn(task, "say").mockImplementation(async (args) => {
+				if (args.type === "text" && args.partial === false) {
 					throw new Error("presenter text failed")
 				}
-				return say(...args)
+				return say(args)
 			})
 			const readiness = getTaskTestAccess(task).hasCompleteToolResultsForCurrentTurn.bind(task)
 			let sawCompleteToolTurn = false
@@ -1268,13 +1267,12 @@ describe("Cline", () => {
 					if (!block.partial) callbacks.pushToolResult("File: README.md\nfinished")
 				})
 			const say = task.say.bind(task)
-			const saySpy = vi.spyOn(task, "say").mockImplementation(async (...args) => {
-				const [type, _text, _images, partial] = args
-				if (type === "text" && partial === false) {
+			const saySpy = vi.spyOn(task, "say").mockImplementation(async (args) => {
+				if (args.type === "text" && args.partial === false) {
 					setAbortLatch(task, true)
 					throw new Error("presenter text failed while aborting")
 				}
-				return say(...args)
+				return say(args)
 			})
 
 			const readiness = getTaskTestAccess(task).hasCompleteToolResultsForCurrentTurn.bind(task)
@@ -2652,7 +2650,10 @@ describe("Cline", () => {
 									expect.objectContaining({ type: "tool_result", tool_use_id: "call_write" }),
 								]),
 							)
-						expect(say).toHaveBeenCalledWith("error", expect.stringContaining("Automatic retry stopped"))
+						expect(say).toHaveBeenCalledWith({
+							type: "error",
+							text: expect.stringContaining("Automatic retry stopped"),
+						})
 						if (reply === "decline") {
 							task.handleWebviewAskResponse("noButtonClicked")
 							await loop
@@ -3327,8 +3328,8 @@ describe("Cline", () => {
 				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
 
 				// Rewind cleanup can only remove the summary if the event carries its condenseId.
-				const condenseCall = say.mock.calls.find(([type]) => type === "condense_context")
-				expect(condenseCall?.[7]).toMatchObject({ condenseId: "emergency-condense-id" })
+				const condenseCall = say.mock.calls.find(([{ type }]) => type === "condense_context")
+				expect(condenseCall?.[0].contextCondense).toMatchObject({ condenseId: "emergency-condense-id" })
 				const [options] = requireDefined(vi.mocked(summarizeConversation).mock.calls.at(-1))
 				expect(options).toMatchObject({ customCondensingPrompt: "custom condense prompt", cwd: task.cwd })
 			})
@@ -3351,9 +3352,12 @@ describe("Cline", () => {
 
 				await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
 
-				expect(say).toHaveBeenCalledWith("condense_context_error", "Condensing failed: rate limited")
+				expect(say).toHaveBeenCalledWith({
+					type: "condense_context_error",
+					text: "Condensing failed: rate limited",
+				})
 				// The sliding-window fallback still reports its truncation after the error row.
-				expect(say.mock.calls.map(([type]) => type)).toEqual([
+				expect(say.mock.calls.map(([{ type }]) => type)).toEqual([
 					"condense_context_error",
 					"sliding_window_truncation",
 				])
@@ -3361,9 +3365,9 @@ describe("Cline", () => {
 				const truncatedHistory = requireDefined(overwrite.mock.calls.at(-1))[0]
 				const marker = requireDefined(truncatedHistory.find((message) => message.isTruncationMarker))
 				const truncationCall = requireDefined(
-					say.mock.calls.find(([type]) => type === "sliding_window_truncation"),
+					say.mock.calls.find(([{ type }]) => type === "sliding_window_truncation"),
 				)
-				const reported = requireDefined(truncationCall[8])
+				const reported = requireDefined(truncationCall[0].contextTruncation)
 				expect(reported.truncationId).toBe(marker.truncationId)
 				expect(reported.messagesRemoved).toBe(2)
 				expect(
@@ -3409,7 +3413,7 @@ describe("Cline", () => {
 			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
 			const selection = seedMcpSelection(task)
 			const initializedAtCondenseSay: boolean[] = []
-			vi.spyOn(task, "say").mockImplementation(async (type) => {
+			vi.spyOn(task, "say").mockImplementation(async ({ type }) => {
 				if (type === "condense_context") initializedAtCondenseSay.push(selection.initialized)
 				return undefined
 			})
@@ -3602,8 +3606,8 @@ describe("Cline", () => {
 			return { task, promptSpy, saySpy, createSpy }
 		}
 
-		const warningCalls = (saySpy: { mock: { calls: unknown[][] } }) =>
-			saySpy.mock.calls.filter(([type]) => type === "instruction_refresh_warning")
+		const warningCalls = (saySpy: { mock: { calls: [SayArgs][] } }) =>
+			saySpy.mock.calls.filter(([{ type }]) => type === "instruction_refresh_warning")
 
 		it("settles an aborted first read even while the provider is still pending", async () => {
 			const { task, createSpy } = await armRefreshRequest([])
@@ -3680,13 +3684,12 @@ describe("Cline", () => {
 			expect(Array.isArray(promptSpy.mock.calls[0][2])).toBe(true)
 			expect(warningCalls(saySpy)).toEqual([
 				[
-					"instruction_refresh_warning",
-					"/workspace/.roorules (EACCES)",
-					undefined,
-					false,
-					undefined,
-					undefined,
-					{ isNonInteractive: true },
+					{
+						type: "instruction_refresh_warning",
+						text: "/workspace/.roorules (EACCES)",
+						partial: false,
+						isNonInteractive: true,
+					},
 				],
 			])
 			expect(saySpy.mock.invocationCallOrder[0]).toBeLessThan(createSpy.mock.invocationCallOrder[0])
@@ -3744,7 +3747,7 @@ describe("Cline", () => {
 				expect(promptSpy).toHaveBeenCalledTimes(2)
 				expect.soft(Array.isArray(promptSpy.mock.calls[1][2])).toBe(true)
 				expect(task["pendingInstructionRefresh"]).toBe(false)
-				expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/.roorules (EACCES)"])
+				expect(warningCalls(saySpy).map(([{ text }]) => text)).toEqual(["/workspace/.roorules (EACCES)"])
 				expect(createSpy).toHaveBeenCalledTimes(2)
 			} finally {
 				await emptyRequest.return(undefined)
@@ -3773,7 +3776,7 @@ describe("Cline", () => {
 			try {
 				await request.next()
 				expect(promptSpy).toHaveBeenCalledTimes(2)
-				expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["current instructions (EACCES)"])
+				expect(warningCalls(saySpy).map(([{ text }]) => text)).toEqual(["current instructions (EACCES)"])
 			} finally {
 				await request.return(undefined)
 			}
@@ -3853,7 +3856,7 @@ describe("Cline", () => {
 			expect(task["instructionRefreshWarned"]).toBe(false)
 
 			await task.attemptApiRequest(0).next()
-			expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/new.roorules (EPERM)"])
+			expect(warningCalls(saySpy).map(([{ text }]) => text)).toEqual(["/workspace/new.roorules (EPERM)"])
 			expect(task["pendingInstructionRefresh"]).toBe(false)
 		})
 
@@ -3981,7 +3984,7 @@ describe("Cline", () => {
 				}
 				expect(createSpy.mock.calls[0][0]).toBe(summary ? "current instructions" : "old instructions")
 				expect(warningCalls(saySpy)).toHaveLength(1)
-				expect(warningCalls(saySpy)[0][1]).toBe(`${summary ? "current" : "old"} instructions (EACCES)`)
+				expect(warningCalls(saySpy)[0][0].text).toBe(`${summary ? "current" : "old"} instructions (EACCES)`)
 				if (summary) expect(promptSpy.mock.calls[0][2]).not.toBe(promptSpy.mock.calls[1][2])
 				expect(task["pendingInstructionRefresh"]).toBe(false)
 			} finally {
@@ -4055,8 +4058,8 @@ describe("Cline", () => {
 			const notification = vi.mocked(vscode.window.showErrorMessage)
 			notification.mockClear()
 			await mockProvider.condenseTaskContext(task.taskId)
-			expect(saySpy.mock.calls.map(([type]) => type)).toEqual(["condense_context_error"])
-			expect(saySpy.mock.calls[0][1]).toBe("Not enough new history")
+			expect(saySpy.mock.calls.map(([{ type }]) => type)).toEqual(["condense_context_error"])
+			expect(saySpy.mock.calls[0][0].text).toBe("Not enough new history")
 			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
 				type: "condenseTaskContextResponse",
 				text: task.taskId,
@@ -4358,8 +4361,8 @@ describe("Cline", () => {
 			// missing parameter (guards against a silent i18n regression where t() would
 			// otherwise return the raw key or an empty string and still type-check as a String).
 			expect(saySpy).toHaveBeenCalledTimes(2)
-			const [withPathChannel, withPathNotice] = saySpy.mock.calls[0]
-			const [withoutPathChannel, withoutPathNotice] = saySpy.mock.calls[1]
+			const [{ type: withPathChannel, text: withPathNotice }] = saySpy.mock.calls[0]
+			const [{ type: withoutPathChannel, text: withoutPathNotice }] = saySpy.mock.calls[1]
 			expect(withPathChannel).toBe("error")
 			expect(withoutPathChannel).toBe("error")
 			expect(withPathNotice).toEqual(expect.stringContaining("read_file"))
@@ -4626,12 +4629,12 @@ describe("Cline", () => {
 				const iterator = cline.attemptApiRequest(0)
 				await iterator.next()
 
-				const retryMessages = saySpy.mock.calls.filter((call) => call[0] === "api_req_retry_delayed")
+				const retryMessages = saySpy.mock.calls.filter(([{ type }]) => type === "api_req_retry_delayed")
 				expect(retryMessages).toEqual([
-					["api_req_retry_delayed", "API Error\n<retry_timer>3</retry_timer>", undefined, true],
-					["api_req_retry_delayed", "API Error\n<retry_timer>2</retry_timer>", undefined, true],
-					["api_req_retry_delayed", "API Error\n<retry_timer>1</retry_timer>", undefined, true],
-					["api_req_retry_delayed", "API Error\n", undefined, false],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>3</retry_timer>", partial: true }],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>2</retry_timer>", partial: true }],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>1</retry_timer>", partial: true }],
+					[{ type: "api_req_retry_delayed", text: "API Error\n", partial: false }],
 				])
 				expect(mockDelay).toHaveBeenCalledTimes(3)
 				expect(mockDelay).toHaveBeenCalledWith(1000)
@@ -4719,10 +4722,10 @@ describe("Cline", () => {
 				expect(mockDelay).toHaveBeenCalledWith(1000)
 				expect(mockDelay).toHaveBeenCalledTimes(10)
 				const countdownMessages = saySpy.mock.calls.filter(
-					([type, text, , partial]) =>
+					([{ type, text, partial }]) =>
 						type === "api_req_retry_delayed" && partial && typeof text === "string",
 				)
-				expect(countdownMessages.map(([, text]) => text)).toEqual(
+				expect(countdownMessages.map(([{ text }]) => text)).toEqual(
 					Array.from({ length: 10 }, (_, index) => `API Error\n<retry_timer>${10 - index}</retry_timer>`),
 				)
 				expect(clock.getLastRequestTime()).toBeDefined()
@@ -4810,12 +4813,12 @@ describe("Cline", () => {
 
 				// Verify countdown messages were only shown once
 				const retryMessages = saySpy.mock.calls.filter(
-					(call) => call[0] === "api_req_retry_delayed" && call[3] === true,
+					([{ type, partial }]) => type === "api_req_retry_delayed" && partial === true,
 				)
 				expect(retryMessages).toEqual([
-					["api_req_retry_delayed", "API Error\n<retry_timer>3</retry_timer>", undefined, true],
-					["api_req_retry_delayed", "API Error\n<retry_timer>2</retry_timer>", undefined, true],
-					["api_req_retry_delayed", "API Error\n<retry_timer>1</retry_timer>", undefined, true],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>3</retry_timer>", partial: true }],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>2</retry_timer>", partial: true }],
+					[{ type: "api_req_retry_delayed", text: "API Error\n<retry_timer>1</retry_timer>", partial: true }],
 				])
 			})
 
@@ -5093,15 +5096,14 @@ describe("Cline", () => {
 				expect(mockDelay).toHaveBeenCalledWith(1000)
 
 				// Verify we used the non-error rate-limit wait message type (JSON format)
-				expect(saySpy).toHaveBeenCalledWith(
-					"api_req_rate_limit_wait",
-					expect.stringMatching(/\{"seconds":\d+\}/),
-					undefined,
-					true,
-				)
+				expect(saySpy).toHaveBeenCalledWith({
+					type: "api_req_rate_limit_wait",
+					text: expect.stringMatching(/\{"seconds":\d+\}/),
+					partial: true,
+				})
 
 				// Verify the wait message was finalized
-				expect(saySpy).toHaveBeenCalledWith("api_req_rate_limit_wait", undefined, undefined, false)
+				expect(saySpy).toHaveBeenCalledWith({ type: "api_req_rate_limit_wait", partial: false })
 			}, 10000) // Increase timeout to 10 seconds
 
 			it("should not apply rate limiting if enough time has passed", async () => {
@@ -5934,9 +5936,9 @@ describe("Cline", () => {
 		it("coalesces a burst of partial updates and delivers the latest text last", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "chunk 0", undefined, true)
+			await task.say({ type: "text", text: "chunk 0", partial: true })
 			for (let i = 1; i <= 50; i++) {
-				await task.say("text", `chunk ${i}`, undefined, true)
+				await task.say({ type: "text", text: `chunk ${i}`, partial: true })
 				vi.advanceTimersByTime(5)
 			}
 			await vi.advanceTimersByTimeAsync(500)
@@ -5950,12 +5952,12 @@ describe("Cline", () => {
 		it("lets the finalized message through and drops the queued partial post", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "first", undefined, true)
-			await task.say("text", "second", undefined, true)
-			await task.say("text", "third", undefined, true)
+			await task.say({ type: "text", text: "first", partial: true })
+			await task.say({ type: "text", text: "second", partial: true })
+			await task.say({ type: "text", text: "third", partial: true })
 			// "third" is queued behind the throttle; finalizing must cancel that queued post.
 			expect(vi.getTimerCount()).toBe(1)
-			await task.say("text", "final text", undefined, false)
+			await task.say({ type: "text", text: "final text", partial: false })
 			expect(vi.getTimerCount()).toBe(0)
 			await vi.advanceTimersByTimeAsync(500)
 
@@ -5990,9 +5992,9 @@ describe("Cline", () => {
 		it("drops a queued partial update when the task is disposed", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "first", undefined, true)
-			await task.say("text", "second", undefined, true)
-			await task.say("text", "third", undefined, true)
+			await task.say({ type: "text", text: "first", partial: true })
+			await task.say({ type: "text", text: "second", partial: true })
+			await task.say({ type: "text", text: "third", partial: true })
 			expect(task["pendingPartialMessageTimer"]).toBeDefined()
 
 			await task.dispose()
@@ -6005,9 +6007,9 @@ describe("Cline", () => {
 		it("holds a queued update until the 120ms interval elapses", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "first", undefined, true)
-			await task.say("text", "second", undefined, true)
-			await task.say("text", "third", undefined, true)
+			await task.say({ type: "text", text: "first", partial: true })
+			await task.say({ type: "text", text: "second", partial: true })
+			await task.say({ type: "text", text: "third", partial: true })
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
 
 			await vi.advanceTimersByTimeAsync(119)
@@ -6020,16 +6022,16 @@ describe("Cline", () => {
 		it("delivers a queued update for one message before updating a different message", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("reasoning", "r1", undefined, true)
-			await task.say("reasoning", "r2", undefined, true)
-			await task.say("reasoning", "r3", undefined, true)
+			await task.say({ type: "reasoning", text: "r1", partial: true })
+			await task.say({ type: "reasoning", text: "r2", partial: true })
+			await task.say({ type: "reasoning", text: "r3", partial: true })
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["r2"])
 
 			// A new message starts, then streams: its update must not replace the queued "r3".
 			// Message timestamps are Date.now(), which fake timers freeze, so step the clock.
 			await vi.advanceTimersByTimeAsync(1)
-			await task.say("text", "t1", undefined, true)
-			await task.say("text", "t2", undefined, true)
+			await task.say({ type: "text", text: "t1", partial: true })
+			await task.say({ type: "text", text: "t2", partial: true })
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["r2", "r3"])
 
 			await vi.advanceTimersByTimeAsync(500)
@@ -6042,12 +6044,12 @@ describe("Cline", () => {
 		it("does not delay the trailing post beyond the interval when the clock steps backward", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "first", undefined, true)
-			await task.say("text", "second", undefined, true)
+			await task.say({ type: "text", text: "first", partial: true })
+			await task.say({ type: "text", text: "second", partial: true })
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
 
 			vi.setSystemTime(Date.now() - 10_000)
-			await task.say("text", "third", undefined, true)
+			await task.say({ type: "text", text: "third", partial: true })
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["second"])
 
 			await vi.advanceTimersByTimeAsync(120)
@@ -6057,10 +6059,10 @@ describe("Cline", () => {
 		it("posts updates that are far enough apart immediately", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 
-			await task.say("text", "one", undefined, true)
-			await task.say("text", "two", undefined, true)
+			await task.say({ type: "text", text: "one", partial: true })
+			await task.say({ type: "text", text: "two", partial: true })
 			await vi.advanceTimersByTimeAsync(1000)
-			await task.say("text", "three", undefined, true)
+			await task.say({ type: "text", text: "three", partial: true })
 
 			// "one" creates the message; "two" and "three" are each the first update in their window.
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["two", "three"])
@@ -8394,7 +8396,7 @@ describe("Cline", () => {
 				throw new Error("stop after history")
 			})
 			task.clineMessages = [{ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" }]
-			const saySpy = vi.spyOn(task, "say").mockImplementation(async (type) => {
+			const saySpy = vi.spyOn(task, "say").mockImplementation(async ({ type }) => {
 				if (type === "api_req_started") {
 					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
 				}
@@ -8405,7 +8407,9 @@ describe("Cline", () => {
 			const pending = new Promise<Anthropic.TextBlockParam[]>((resolve) => (resolveContent = resolve))
 			const run = task.recursivelyMakeClineRequests(pending, false).catch(() => {})
 
-			await vi.waitFor(() => expect(saySpy).toHaveBeenCalledWith("api_req_started", expect.any(String)))
+			await vi.waitFor(() =>
+				expect(saySpy).toHaveBeenCalledWith({ type: "api_req_started", text: expect.any(String) }),
+			)
 			expect(addToHistory).not.toHaveBeenCalled()
 
 			resolveContent([{ type: "text", text: "expanded input" }])
@@ -8454,7 +8458,7 @@ describe("Cline", () => {
 					text: "{}",
 				},
 			]
-			vi.spyOn(task, "say").mockImplementation(async (type) => {
+			vi.spyOn(task, "say").mockImplementation(async ({ type }) => {
 				if (type === "api_req_started") {
 					task.clineMessages.push({
 						ts: Date.now(),
@@ -8967,7 +8971,7 @@ describe("Cline", () => {
 			await startPromise
 
 			expect(saySpy).toHaveBeenCalledOnce()
-			expect(saySpy).toHaveBeenCalledWith("text", "new task", undefined)
+			expect(saySpy).toHaveBeenCalledWith({ type: "text", text: "new task" })
 			expect(initiateTaskLoopSpy).toHaveBeenCalledOnce()
 		})
 	})
@@ -9324,7 +9328,7 @@ describe("Cline", () => {
 				partial: true,
 			})
 
-			await task.say("text", "updated partial", undefined, true)
+			await task.say({ type: "text", text: "updated partial", partial: true })
 			await flushMicrotasks()
 
 			expect(updateSpy).toHaveBeenCalled()

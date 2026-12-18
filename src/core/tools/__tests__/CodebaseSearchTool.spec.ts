@@ -312,9 +312,9 @@ describe("CodebaseSearchTool", () => {
 		expect(vscode.workspace.asRelativePath).toHaveBeenCalledTimes(2)
 		expect(vscode.workspace.asRelativePath).toHaveBeenNthCalledWith(1, "/task/src/result.ts", false)
 		expect(vscode.workspace.asRelativePath).toHaveBeenNthCalledWith(2, "/task/lib/other.ts", false)
-		expect(task.say).toHaveBeenCalledExactlyOnceWith(
-			"codebase_search_result",
-			JSON.stringify({
+		expect(task.say).toHaveBeenCalledExactlyOnceWith({
+			type: "codebase_search_result",
+			text: JSON.stringify({
 				tool: "codebaseSearch",
 				content: {
 					query,
@@ -330,7 +330,7 @@ describe("CodebaseSearchTool", () => {
 					],
 				},
 			}),
-		)
+		})
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
 			`Query: ${query}\nResults:\n\nFile path: src/result.ts\nScore: 0.9\nLines: 2-4\nCode Chunk: first\n  second\n\nFile path: lib/other.ts\nScore: 0.5\nLines: 10-10\nCode Chunk: \n`,
 		)
@@ -349,9 +349,9 @@ describe("CodebaseSearchTool", () => {
 		])
 		await tool.execute({ query }, task, callbacks)
 		expect(vscode.workspace.asRelativePath).toHaveBeenCalledExactlyOnceWith("/task/src/result.ts", false)
-		expect(task.say).toHaveBeenCalledExactlyOnceWith(
-			"codebase_search_result",
-			JSON.stringify({
+		expect(task.say).toHaveBeenCalledExactlyOnceWith({
+			type: "codebase_search_result",
+			text: JSON.stringify({
 				tool: "codebaseSearch",
 				content: {
 					query,
@@ -366,7 +366,7 @@ describe("CodebaseSearchTool", () => {
 					],
 				},
 			}),
-		)
+		})
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
 			`Query: ${query}\nResults:\n\nFile path: src/result.ts\nScore: 0.9\nLines: 2-4\nCode Chunk: first\n  second\n`,
 		)
@@ -385,10 +385,10 @@ describe("CodebaseSearchTool", () => {
 		await tool.execute({ query }, task, callbacks)
 
 		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
-		expect(task.say).toHaveBeenCalledExactlyOnceWith(
-			"codebase_search_result",
-			JSON.stringify({ tool: "codebaseSearch", content: { query, results: [] } }),
-		)
+		expect(task.say).toHaveBeenCalledExactlyOnceWith({
+			type: "codebase_search_result",
+			text: JSON.stringify({ tool: "codebaseSearch", content: { query, results: [] } }),
+		})
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(`Query: ${query}\nResults:\n\n`)
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 	})

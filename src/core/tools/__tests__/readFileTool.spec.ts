@@ -307,7 +307,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "secret.env" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "secret.env")
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "rooignore_error", text: "secret.env" })
 			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith("secret.env")
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("blocked by the .rooignore"))
 		})
@@ -322,10 +322,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "src/utils" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith(
-				"error",
-				expect.stringContaining("Cannot read 'src/utils' because it is a directory"),
-			)
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Cannot read 'src/utils' because it is a directory"),
+			})
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("it is a directory"))
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
@@ -425,7 +425,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "corrupt.png" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading image file"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error reading image file"),
+			})
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error"))
 		})
 	})
@@ -480,7 +483,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "corrupt.pdf" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error extracting text"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error extracting text"),
+			})
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
 	})
@@ -720,7 +726,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "test.ts" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Please be careful with this file", undefined)
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "user_feedback",
+				text: "Please be careful with this file",
+			})
 			expect(formatResponse.toolApprovedWithFeedback).toHaveBeenCalledWith("Please be careful with this file")
 		})
 
@@ -736,7 +745,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "secrets.env" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "This file contains secrets", undefined)
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "This file contains secrets" })
 			expect(formatResponse.toolDeniedWithFeedback).toHaveBeenCalledWith("This file contains secrets")
 		})
 	})
@@ -788,7 +797,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "nonexistent.ts" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading file"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error reading file"),
+			})
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
 
@@ -800,7 +812,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "protected.ts" }, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading file"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error reading file"),
+			})
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
 		})
 	})
@@ -999,7 +1014,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ files: [{ path: "secret.env" }] } as any, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "secret.env")
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "rooignore_error", text: "secret.env" })
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("blocked by the .rooignore"))
 			// Consistent with the native path: a blocked file fails the tool turn.
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
@@ -1115,7 +1130,10 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ files: [{ path: "missing.ts" }] } as any, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading file"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error reading file"),
+			})
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("ENOENT"))
 			// Consistent with the native path: a failed read fails the tool turn.
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
@@ -1134,7 +1152,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ files: [{ path: "test.ts" }] } as any, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Read carefully", undefined)
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "Read carefully" })
 		})
 
 		it("should handle user feedback on denial in legacy format", async () => {
@@ -1149,7 +1167,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ files: [{ path: "secret.ts" }] } as any, mockTask as any, callbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Not allowed", undefined)
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "user_feedback", text: "Not allowed" })
 		})
 
 		it("should handle truncation in legacy format when no line ranges", async () => {

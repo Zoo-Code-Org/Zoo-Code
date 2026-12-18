@@ -54,7 +54,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		if (task.didToolFailInCurrentTurn) {
 			const errorMsg = t("common:errors.attempt_completion_tool_failed")
 
-			await task.say("error", errorMsg)
+			await task.say({ type: "error", text: errorMsg })
 			pushToolResult(formatResponse.toolError(errorMsg))
 			return
 		}
@@ -88,7 +88,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			task.consecutiveMistakeCount = 0
 
-			await task.say("completion_result", result, undefined, false)
+			await task.say({ type: "completion_result", text: result, partial: false })
 
 			// Whether this attempt_completion call is a stale replay of an already-completed
 			// subtask (user revisiting it from history) rather than a live model-initiated
@@ -257,7 +257,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 					throw new Error(`Failed to persist queued completion feedback ${queuedMessageId}`)
 				}
 			} else {
-				await task.say("user_feedback", text ?? "", images)
+				await task.say({ type: "user_feedback", text: text ?? "", images })
 			}
 
 			const feedbackText = `<user_message>\n${text}\n</user_message>`
@@ -342,11 +342,11 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 			if (lastMessage && lastMessage.ask === "command") {
 				await task.ask("command", command ?? "", block.partial).catch(() => {})
 			} else {
-				await task.say("completion_result", result ?? "", undefined, false)
+				await task.say({ type: "completion_result", text: result ?? "", partial: false })
 				await task.ask("command", command ?? "", block.partial).catch(() => {})
 			}
 		} else {
-			await task.say("completion_result", result ?? "", undefined, block.partial)
+			await task.say({ type: "completion_result", text: result ?? "", partial: block.partial })
 		}
 	}
 

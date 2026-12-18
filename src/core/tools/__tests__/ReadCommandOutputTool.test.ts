@@ -385,7 +385,7 @@ describe("ReadCommandOutputTool", () => {
 			await tool.execute({ artifact_id: artifactId }, mockTask, mockCallbacks)
 
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("not found"))
+			expect(mockTask.say).toHaveBeenCalledWith({ type: "error", text: expect.stringContaining("not found") })
 			expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 				expect.stringContaining("Error: Artifact not found"),
 			)
@@ -410,10 +410,10 @@ describe("ReadCommandOutputTool", () => {
 
 				expect(mockTask.consecutiveMistakeCount).toBeGreaterThan(0)
 				expect(mockTask.didToolFailInCurrentTurn).toBe(true)
-				expect(mockTask.say).toHaveBeenCalledWith(
-					"error",
-					expect.stringContaining("Invalid artifact_id format"),
-				)
+				expect(mockTask.say).toHaveBeenCalledWith({
+					type: "error",
+					text: expect.stringContaining("Invalid artifact_id format"),
+				})
 			}
 		})
 
@@ -445,7 +445,10 @@ describe("ReadCommandOutputTool", () => {
 				mockCallbacks,
 			)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Invalid offset"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Invalid offset"),
+			})
 			expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error: Invalid offset"))
 		})
 
@@ -457,7 +460,10 @@ describe("ReadCommandOutputTool", () => {
 
 			await tool.execute({ artifact_id: artifactId, offset: -10 }, mockTask, mockCallbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Invalid offset"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Invalid offset"),
+			})
 		})
 
 		it("should handle missing artifact_id parameter", async () => {
@@ -480,10 +486,10 @@ describe("ReadCommandOutputTool", () => {
 
 			await tool.execute({ artifact_id: artifactId }, mockTask, mockCallbacks)
 
-			expect(mockTask.say).toHaveBeenCalledWith(
-				"error",
-				expect.stringContaining("Global storage path is not available"),
-			)
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Global storage path is not available"),
+			})
 			expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error"))
 		})
 
@@ -495,7 +501,10 @@ describe("ReadCommandOutputTool", () => {
 			await tool.execute({ artifact_id: artifactId }, mockTask, mockCallbacks)
 
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
-			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading command output"))
+			expect(mockTask.say).toHaveBeenCalledWith({
+				type: "error",
+				text: expect.stringContaining("Error reading command output"),
+			})
 		})
 
 		it("should ensure file handle is closed even on error", async () => {
