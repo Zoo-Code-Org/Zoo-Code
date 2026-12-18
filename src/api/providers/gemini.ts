@@ -178,6 +178,12 @@ function sanitizeSchemaForGemini(
 		result.nullable = true
 	}
 
+	// Gemini and Vertex require items on every array schema. Add a
+	// permissive string fallback when the source schema declares none.
+	if (result.type === "array" && result.items === undefined) {
+		result.items = { type: "STRING" }
+	}
+
 	return result
 }
 
