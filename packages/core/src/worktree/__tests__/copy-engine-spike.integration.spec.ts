@@ -9,7 +9,7 @@ import { promisify } from "node:util"
 
 import { execa } from "execa"
 
-import { finalizeCopyReport, PendingMeasurements, reportableMeasurements } from "./fixtures/copy-spike-report.js"
+import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
 import { classifyCopyObservation } from "./fixtures/copy-spike-outcome.js"
 import { WorktreeIncludeService as NativeWorktreeIncludeService } from "../worktree-include.js"
 import { CandidateWorktreeIncludeService } from "./fixtures/candidate-worktree-include.js"
@@ -295,7 +295,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			error: "Test body has not settled; fixture retained and final report frozen",
 		}))
 		await finalizeCopyReport(
-			reportableMeasurements(outcomes, busy),
+			outcomes,
 			unsettled,
 			async (outcomes) => {
 				await fs.mkdir(output, { recursive: true })
@@ -330,7 +330,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"",
 					"## Workspace dependency results",
 					"",
-					"File copy and usable dependency resolution are separate results.",
+					"File copy and usable dependency resolution are separate results. Recorded copy rows can share labels with unsettled body markers. A copied row does not mean that later checks finished.",
 					"",
 					"| Boundary | Engine | Primary inside target | Graph inside target | Write probe independent | Selected branch | Workflow error |",
 					"| --- | --- | --- | --- | --- | --- | --- |",
@@ -338,7 +338,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						.filter((item) => item.scenario === "pnpm")
 						.map(
 							(item) =>
-								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.primaryModuleInsideTarget ?? "not resolved"} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "none"} |`,
+								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.primaryModuleInsideTarget ?? "not measured"} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "not recorded"} |`,
 						),
 					"",
 					"## Diagnostics",
@@ -349,7 +349,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 						.filter((item) => item.error || item.workflowError || item.probeError)
 						.map(
 							(item) =>
-								`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.error?.split("\n")[0] ?? "none"} | ${item.workflowError?.split("\n")[0] ?? "none"} | ${item.probeError?.split("\n")[0] ?? "none"} |`,
+								`| ${item.scenario} | ${item.boundary ?? "raw-engine"} | ${item.engine} | ${item.error?.split("\n")[0] ?? "not recorded"} | ${item.workflowError?.split("\n")[0] ?? "not recorded"} | ${item.probeError?.split("\n")[0] ?? "not recorded"} |`,
 						),
 					"",
 					busy.length
