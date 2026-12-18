@@ -321,7 +321,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"",
 					`Platform: ${process.platform}; Node: ${process.version}. Raw-engine timings exclude progress polling; public-service timings include it.`,
 					"",
-					"| Scenario | Boundary | Engine | Outcome | Files | Bytes | Timings ms | Unfiltered Node ms | Source independent |",
+					"| Scenario | Boundary | Engine | Outcome | Observed files | Observed bytes | Timings ms | Unfiltered Node ms | Source independent |",
 					"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
 					...outcomes.map(
 						(item) =>
@@ -332,18 +332,18 @@ describe.sequential("worktree copy engine measurement spike", () => {
 					"",
 					"File copy and usable dependency resolution are separate results. Recorded copy rows can share labels with unsettled body markers. A copied row does not mean that later checks finished.",
 					"",
-					"| Boundary | Engine | Primary inside target | Graph inside target | Write probe independent | Selected branch | Workflow error |",
-					"| --- | --- | --- | --- | --- | --- | --- |",
+					"| Boundary | Engine | Outcome | Primary inside target | Graph inside target | Write probe independent | Selected branch | Workflow error |",
+					"| --- | --- | --- | --- | --- | --- | --- | --- |",
 					...outcomes
 						.filter((item) => item.scenario === "pnpm")
 						.map(
 							(item) =>
-								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.primaryModuleInsideTarget ?? "not measured"} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "not recorded"} |`,
+								`| ${item.boundary ?? "whole-project engine"} | ${item.engine} | ${item.status} | ${item.primaryModuleInsideTarget ?? "not measured"} | ${item.moduleResolvedInsideTarget ?? "not measured"} | ${item.sourceIndependent ?? "not measured"} | ${item.selectedBranch ?? "not measured"} | ${item.workflowError?.split("\n")[0] ?? "not recorded"} |`,
 						),
 					"",
 					"## Diagnostics",
 					"",
-					"| Scenario | Boundary | Engine | Copy error | Workflow error | Probe error |",
+					"| Scenario | Boundary | Engine | Copy or pending detail | Workflow error | Probe error |",
 					"| --- | --- | --- | --- | --- | --- |",
 					...outcomes
 						.filter((item) => item.error || item.workflowError || item.probeError)

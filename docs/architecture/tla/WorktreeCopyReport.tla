@@ -23,14 +23,16 @@
    report captured it busy. Add BusySnapshotRetained through the ratchet. *)
 (* Ratchet: covered=1, added=1, gap=3. Writer order is covered. Busy snapshot
    retention is added. Control rows, case labels and CI isolation are gaps. *)
-(* Review6402838401 added a completed-error selector check. The selector
-   is now removed. All recorded rows enter the frozen report snapshot. *)
+(* Historical Review6402838401: covered=0, added=1, gap=1. The added
+   completed-error check was later removed with the selector; CI is a gap. *)
 (* Simplification: copy-call outcomes and pending-body markers are separate.
    Remove DropCompletedError and its derived property; no row predicate remains. *)
 (* Cost: about 10 minutes for the design review. No new model defect was found.
    Unit merge tests and real probe-pending replays check the caller boundary. *)
-(* Early assertion publication is a caller gap; the real first-iteration replay
-   checks it. The report model starts with recorded observations. *)
+(* Historical Claudeff327ff68: covered=1, added=0, gap=1. Diagnostic classes
+   were covered; early assertion publication is a caller gap checked by replay. *)
+(* Claudec563d71e9: covered=0, added=0, gap=4 for metadata and presentation.
+   Counts and table labels are corrected; unrecorded caller failures stay a gap. *)
 CONSTANTS LiveReport, RemoveBusyFixture, SkipFailureCleanup, DropReportError
 VARIABLES copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed
 vars == <<copying, phase, busyAtSnapshot, removed, reportFailed, cleanupFailed>>
