@@ -337,13 +337,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	 * upstream issue links).
 	 */
 	async registerClientIfNeeded(): Promise<void> {
-		if (this._clientInfo) return // already registered
+		if (this._clientInfo || !this._authServerMeta) return
 
 		// Check if we have a cached client_id from previous registration
 		const cachedData = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
 		// Reuse the cached registration only for the issuer that created it. Otherwise
 		// the stored client_secret would go to an authorization server the MCP server chose.
-		if (cachedData?.client_info && cachedData.issuer === this._authServerMeta?.issuer) {
+		if (cachedData?.client_info && cachedData.issuer === this._authServerMeta.issuer) {
 			// The SDK can start an authorization for a cached client without going
 			// through DCR, so start the listener here too. redirectUrl then carries
 			// the active port instead of 0, and redirectToAuthorization() keeps the
@@ -360,7 +360,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			return
 		}
 
-		if (!this._authServerMeta?.registration_endpoint) return // DCR not supported
+		if (!this._authServerMeta.registration_endpoint) return // DCR not supported
 
 		assertSafeTokenEndpoint(this._authServerMeta.registration_endpoint as string)
 

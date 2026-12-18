@@ -40,6 +40,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		["https://auth.example.com", "https://other.example.com", false],
 		["https://auth.example.com/realm/", "https://auth.example.com/realm", true],
 		["https://auth.example.com/realm", "https://auth.example.com/realm/", true],
+		["https://auth.example.com/realm//", "https://auth.example.com/realm", false],
 		["https://auth.example.com/realm", undefined, false],
 		["https://auth.example.com/realm", "https://auth.example.com/other", false],
 	])("binds discovery %s to issuer %s", async (advertised, issuer, accepted) => {
@@ -54,6 +55,20 @@ describe("fetchOAuthAuthServerMetadata", () => {
 			expect(console.warn).toHaveBeenCalledWith(
 				"[MCP OAuth] Discovery issuer does not match the requested issuer",
 			)
+	})
+
+	it("rejects an authorization server discovery redirect", async () => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: ["https://auth.example.com/realm"],
+		})
+		mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/realm"))
+
+		expect(await fetchOAuthAuthServerMetadata("https://example.com/mcp")).toBeNull()
+		expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+			"https://auth.example.com/.well-known/oauth-authorization-server/realm",
+			expect.objectContaining({ redirect: "manual" }),
+		)
 	})
 
 	it.each([
