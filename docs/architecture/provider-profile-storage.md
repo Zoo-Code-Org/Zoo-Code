@@ -51,8 +51,8 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: TLC passes in 208 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 6, 32, 10 and 11 states. The recovery model passes in 42 states. The namespace model passes in 688 states. All fault configs fail. These bounded results check the models only.
-The pre-merge repair passes 1,018 focused production tests in 25 suites. Individual PR-prefix regressions also pass.
+Snapshot: TLC passes in 272 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 6, 36, 10 and 11 states. The schema-invalid write fault fails in 12 states. The recovery model passes in 42 states. The namespace model passes in 688 states. All fault configs fail. These bounded results check the models only.
+The CI repair passes the full core coverage lane (6,237 tests) and services coverage lane (6,175 tests). The schema-invalid write and restore tests also pass at their PR layer. Individual PR-prefix regressions pass.
 Stack-wide validation and review are in progress. Do not release these drafts.
 
 If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
