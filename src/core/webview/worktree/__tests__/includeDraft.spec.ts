@@ -14,7 +14,10 @@ describe("openWorktreeIncludeDraft", () => {
 			vi.mocked(vscode.workspace.openTextDocument).mockResolvedValue(document)
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor({ document }))
 			await openWorktreeIncludeDraft(content)
-			expect(vscode.workspace.openTextDocument).toHaveBeenCalledExactlyOnceWith({ content, language: "ignore" })
+			expect(vscode.workspace.openTextDocument).toHaveBeenCalledExactlyOnceWith({
+				content,
+				language: "worktreeinclude",
+			})
 			expect(vscode.window.showTextDocument).toHaveBeenCalledExactlyOnceWith(document, { preview: false })
 			expect(document.save).not.toHaveBeenCalled()
 		},

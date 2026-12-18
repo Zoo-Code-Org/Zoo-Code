@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -15,6 +16,7 @@ try {
 	const workspace = path.join(temporary, "workspace")
 	await mkdir(extension)
 	await mkdir(workspace)
+	const manifest = JSON.parse(await readFile(path.join(root, "src/package.json"), "utf8"))
 	// This fixture loads the production helper in the host without activating unrelated services.
 	await writeFile(
 		path.join(extension, "package.json"),
@@ -23,6 +25,7 @@ try {
 			publisher: "zoo-test",
 			version: "0.0.0",
 			engines: { vscode: "^1.100.0" },
+			contributes: { languages: manifest.contributes.languages },
 		}),
 	)
 	const testPath = path.join(temporary, "test.cjs")
@@ -77,6 +80,7 @@ try {
 		await waitStage("cancel")
 		const input = page.locator(".quick-input-widget input").first()
 		await input.waitFor({ state: "visible" })
+		assert.equal(path.basename(await input.inputValue()), ".worktreeinclude")
 		await input.press("Escape")
 		for (const stage of ["save", "save-live-link", "save-dangling-link", "save-error"]) {
 			const { destination } = await waitStage(stage)

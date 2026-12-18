@@ -43,7 +43,7 @@ describe("handleCreateWorktreeInclude", () => {
 		expect(vscode.window.showInformationMessage).not.toHaveBeenCalled()
 		expect(vscode.workspace.openTextDocument).toHaveBeenCalledExactlyOnceWith({
 			content: "node_modules\n.env",
-			language: "ignore",
+			language: "worktreeinclude",
 		})
 		provider.cwd = path.join(cwd, "other-repository")
 		displayed(editor)
@@ -88,6 +88,6 @@ describe("handleCreateWorktreeInclude", () => {
 		vi.mocked(vscode.workspace.openTextDocument).mockResolvedValue(document)
 		vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor({ document }))
 		expect((await handleCreateWorktreeInclude({ cwd, log })).success).toBe(true)
-		expect(vscode.workspace.openTextDocument).toHaveBeenCalledWith({ content: "", language: "ignore" })
+		expect(vscode.workspace.openTextDocument).toHaveBeenCalledWith({ content: "", language: "worktreeinclude" })
 	})
 })
