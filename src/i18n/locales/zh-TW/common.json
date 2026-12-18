@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}"
+		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}",
+		"invalid_requesty_url": "Requesty 基底 URL 設定無效"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "存檔點還原失敗，工作已停止。要重新啟動工作嗎？",

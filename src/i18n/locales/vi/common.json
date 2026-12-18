@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Không thể nhập lịch sử Roo Code: {{error}}"
+		"rooHistoryImport": "Không thể nhập lịch sử Roo Code: {{error}}",
+		"invalid_requesty_url": "Cài đặt URL cơ sở Requesty không hợp lệ"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Khôi phục điểm kiểm tra thất bại và tác vụ đã dừng. Bạn muốn khởi động lại tác vụ không?",

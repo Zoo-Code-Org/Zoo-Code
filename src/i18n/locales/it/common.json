@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Impossibile importare la cronologia di Roo Code: {{error}}"
+		"rooHistoryImport": "Impossibile importare la cronologia di Roo Code: {{error}}",
+		"invalid_requesty_url": "L'URL di base di Requesty non è valido"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Il ripristino del checkpoint non è riuscito e l'attività è ferma. Vuoi riavviarla?",

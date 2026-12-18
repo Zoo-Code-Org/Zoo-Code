@@ -721,7 +721,8 @@
 			"step2": "2. Xác thực bằng tài khoản của bạn",
 			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
 			"setupInstructions": "Hướng dẫn thiết lập"
-		}
+		},
+		"requestyInvalidBaseUrl": "Nhập URL cơ sở HTTP hoặc HTTPS hợp lệ không chứa tên người dùng hoặc mật khẩu."
 	},
 	"checkpoints": {
 		"timeout": {

@@ -447,7 +447,10 @@ const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 }
 
 describe("ChatView - Tool Batching Tests", () => {
-	beforeEach(() => vi.clearAllMocks())
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mockVirtuosoState.lastData = []
+	})
 
 	it("keeps a malformed tool row between two output reads", async () => {
 		renderChatView()
