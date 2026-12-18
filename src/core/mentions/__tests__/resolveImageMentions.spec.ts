@@ -1,7 +1,19 @@
 import * as path from "path"
 
 import { resolveImageMentions } from "../resolveImageMentions"
+import { openImageFile } from "../../tools/helpers/openImageFile"
 import { formatResponse } from "../../prompts/responses"
+
+vi.mock("fs/promises", () => ({ realpath: vi.fn(async (filePath: string) => path.resolve(filePath)) }))
+
+vi.mock("../../tools/helpers/openImageFile", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../tools/helpers/openImageFile")>()),
+	openImageFile: vi.fn(async (filePath: string) => ({
+		path: filePath,
+		stats: { size: 1 },
+		handle: { close: vi.fn().mockResolvedValue(undefined) },
+	})),
+}))
 
 vi.mock("../../tools/helpers/imageHelpers", () => ({
 	isSupportedImageFormat: vi.fn((ext: string) =>
@@ -38,6 +50,17 @@ describe("resolveImageMentions", () => {
 		mockValidateImage.mockResolvedValue({ isValid: true, sizeInMB: 0.1 })
 	})
 
+	it("does not read an image whose resolved target is outside the task folder", async () => {
+		const image = await openImageFile(path.resolve("/outside/photo.png"))
+		vi.mocked(openImageFile).mockResolvedValueOnce(image)
+
+		const result = await resolveImageMentions({ text: "See @/photo.png", cwd: "/workspace" })
+
+		expect(result.images).toEqual([])
+		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
+		expect(image.handle.close).toHaveBeenCalledOnce()
+	})
+
 	it.each([
 		["png", "image/png"],
 		["PNG", "image/png"],
@@ -58,7 +81,10 @@ describe("resolveImageMentions", () => {
 		})
 
 		expect(mockValidateImage).toHaveBeenCalled()
-		expect(mockReadImageAsDataUrl).toHaveBeenCalledWith(path.resolve("/workspace", `assets/cat.${extension}`))
+		expect(mockReadImageAsDataUrl).toHaveBeenCalledWith(
+			path.resolve("/workspace", `assets/cat.${extension}`),
+			expect.any(Object),
+		)
 		expect(result.text).toBe(text)
 		expect(result.images).toEqual([dataUrl])
 		expect(formatResponse.imageBlocks(result.images)).toEqual([
@@ -156,8 +182,8 @@ describe("resolveImageMentions", () => {
 		})
 
 		expect(result.images).toEqual([firstSupportedImage, secondSupportedImage])
-		expect(mockValidateImage).toHaveBeenNthCalledWith(2, path.resolve("/workspace", "first.png"), true, 10, 20, 0)
-		expect(mockValidateImage).toHaveBeenNthCalledWith(3, path.resolve("/workspace", "second.jpg"), true, 10, 20, 10)
+		expect(mockValidateImage).toHaveBeenNthCalledWith(2, 1, true, 10, 20, 0)
+		expect(mockValidateImage).toHaveBeenNthCalledWith(3, 1, true, 10, 20, 10)
 	})
 
 	it("should not count unsupported image mentions toward the image count limit", async () => {
@@ -330,6 +356,6 @@ describe("resolveImageMentions", () => {
 			maxTotalImageSize: 50,
 		})
 
-		expect(mockValidateImage).toHaveBeenCalledWith(expect.any(String), true, 10, 50, 0)
+		expect(mockValidateImage).toHaveBeenCalledWith(1, true, 10, 50, 0)
 	})
 })
