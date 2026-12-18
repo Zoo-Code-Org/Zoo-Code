@@ -225,6 +225,8 @@ async function startHarness(options: HarnessOptions = {}) {
 		return completion
 	}
 	return {
+		// McpHub holds a weak reference. The harness owns its provider until cleanup.
+		provider,
 		hub,
 		url,
 		values,

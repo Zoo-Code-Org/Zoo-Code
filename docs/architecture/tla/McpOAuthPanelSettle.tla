@@ -15,6 +15,14 @@
 \* Review #2762 finding #11: gap. Toast approval is outside this row model.
 \* Real HTTP tests now cover Authenticate, dismiss with cancel, and approval timeout.
 \* Cost: one agent; three table cases. The fixed and sabotage models remain unchanged.
+\* PR #3041 CI: fixture lifetime is a gap (1); this model assumes a live panel owner.
+\* Before the edit, expect GC to lose the test provider held only through WeakRef.
+\* Replay: a 10 ms GC interval with --execArgv=--expose-gc reproduces the missing row.
+\* Retaining the provider in the harness makes the same replay pass; runtime is unchanged.
+\* Expect the existing model and faults to stay unchanged: no new model finding.
+\* Result: unchanged base passes 4 states; all three fault checks fail. Null model result.
+\* All 41 real HTTP tests pass after the fixture fix; the forced-GC replay also passes.
+\* Cost: about 5 minutes for ownership inspection, GC replay, and the two-line fix.
 CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify
 VARIABLES row, panel, flow
 vars == <<row, panel, flow>>
