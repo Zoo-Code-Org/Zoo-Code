@@ -4881,7 +4881,10 @@ describe("ClineProvider", () => {
 
 	test("getStateToPostToWebview reads task activity and MCP tool status after its last await", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		const task = Object.assign(new Task(defaultTaskOptions), {
+			instanceId: "current",
+			mcpToolStatus: { value: null as unknown },
+		})
 		let loopActive = true
 		Object.defineProperty(task, "isTaskLoopActive", { get: () => loopActive })
 		task.activeToolTs = 42
@@ -4907,7 +4910,12 @@ describe("ClineProvider", () => {
 		task.activeToolTs = undefined
 		releaseAuth(false)
 
-		expect(await posted).toMatchObject({ mcpToolStatus: status, taskLoopActive: false, activeToolTs: null })
+		expect(await posted).toMatchObject({
+			currentTaskInstanceId: "current",
+			mcpToolStatus: status,
+			taskLoopActive: false,
+			activeToolTs: null,
+		})
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {

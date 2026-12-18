@@ -374,14 +374,16 @@ describe("ExtensionStateContext", () => {
 		const initial = {
 			...createInitialExtensionState(),
 			currentTaskId: "a",
+			currentTaskInstanceId: "first",
 			taskLoopActive: true,
 			activeToolTs: 42,
 			clineMessagesSeq: 5,
 		}
-		const other = { currentTaskId: "b", taskLoopActive: false, activeToolTs: null }
+		const other = { currentTaskId: "b", currentTaskInstanceId: "second", taskLoopActive: false, activeToolTs: null }
 		expect(mergeExtensionState(initial, other).taskLoopActive).toBe(true)
 		const snapshot = { ...other, clineMessages: [] }
 		expect(mergeExtensionState(initial, { ...snapshot, clineMessagesSeq: 4 })).toMatchObject({
+			currentTaskInstanceId: "first",
 			taskLoopActive: true,
 			activeToolTs: 42,
 		})

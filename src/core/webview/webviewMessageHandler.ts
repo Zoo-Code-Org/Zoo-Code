@@ -2277,9 +2277,13 @@ export const webviewMessageHandler = async (
 
 			break
 		}
-		case "cancelTask":
-			await provider.cancelTask()
+		case "cancelTask": {
+			const task = provider.getCurrentTask()
+			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
+				await provider.cancelTask()
+			}
 			break
+		}
 		case "cancelAutoApproval":
 			// Cancel any pending auto-approval timeout for the current task
 			provider.getCurrentTask()?.cancelAutoApprovalTimeout()

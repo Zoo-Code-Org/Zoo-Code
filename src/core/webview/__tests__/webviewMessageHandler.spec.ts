@@ -154,12 +154,30 @@ const mockClineProvider = {
 	postStateToWebview: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
+	cancelTask: vi.fn(),
 	getTaskWithId: vi.fn(),
 	createTaskWithHistoryItem: vi.fn(),
 	renameTaskWithId: vi.fn(),
 	getSkillsManager: vi.fn(),
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
+
+describe("webviewMessageHandler - cancelTask", () => {
+	it.each([
+		["a", "current", 1],
+		["b", "current", 0],
+		["a", "previous", 0],
+		[undefined, undefined, 0],
+	] as const)("checks the displayed task %s and instance %s", async (taskId, taskInstanceId, calls) => {
+		vi.mocked(mockClineProvider.cancelTask).mockClear()
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce({
+			taskId: "a",
+			instanceId: "current",
+		})
+		await webviewMessageHandler(mockClineProvider, { type: "cancelTask", taskId, taskInstanceId })
+		expect(mockClineProvider.cancelTask).toHaveBeenCalledTimes(calls)
+	})
+})
 
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {

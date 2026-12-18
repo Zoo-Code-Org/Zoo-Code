@@ -519,28 +519,37 @@ describe("Cline", () => {
 		expect(task.activeToolTs).toBeUndefined()
 	})
 
-	it.each(["return", "throw"])("publishes task activity until the request loop exits by %s", async (exit) => {
-		const task = await createTaskWithManualRetries()
-		const activity: boolean[] = []
-		vi.mocked(mockProvider.postStateToWebviewThrottled).mockImplementation(async () => {
-			activity.push(task.isTaskLoopActive)
-		})
-		vi.spyOn(task, "recursivelyMakeClineRequests").mockImplementation(async () => {
-			expect(task.isStreaming).toBe(false)
-			expect(task.isTaskLoopActive).toBe(true)
-			if (exit === "throw") throw new Error("request failed")
-			return true
-		})
+	it.each(["return", "throw", "abort"])(
+		"publishes task activity until the request loop exits by %s",
+		async (exit) => {
+			const task = await createTaskWithManualRetries()
+			const activity: boolean[] = []
+			vi.mocked(mockProvider.postStateToWebviewThrottled).mockImplementation(async () => {
+				activity.push(task.isTaskLoopActive)
+			})
+			vi.spyOn(task, "recursivelyMakeClineRequests").mockImplementation(async () => {
+				expect(task.isStreaming).toBe(false)
+				expect(task.isTaskLoopActive).toBe(true)
+				task.activeToolTs = 42
+				if (exit === "abort") {
+					task.requestAbort(false)
+					expect(task.isTaskLoopActive).toBe(false)
+				}
+				if (exit === "throw") throw new Error("request failed")
+				return true
+			})
 
-		const loop = task["initiateTaskLoop"]([])
-		if (exit === "throw") {
-			await expect(loop).rejects.toThrow("request failed")
-		} else {
-			await loop
-		}
-		expect(activity).toEqual([true, false])
-		expect(task.isTaskLoopActive).toBe(false)
-	})
+			const loop = task["initiateTaskLoop"]([])
+			if (exit === "throw") {
+				await expect(loop).rejects.toThrow("request failed")
+			} else {
+				await loop
+			}
+			expect(activity).toEqual([true, false])
+			expect(task.activeToolTs).toBeUndefined()
+			expect(task.isTaskLoopActive).toBe(false)
+		},
+	)
 
 	describe("empty-response retries", () => {
 		it("keeps the saved user message before a confirmed empty-response retry", async () => {
