@@ -109,7 +109,7 @@ Aktif geliştirme için VSCode'un yerleşik hata ayıklama özelliğini kullanı
 
 VSCode'da `F5` tuşuna basın (veya **Çalıştır** → **Hata Ayıklamayı Başlat**'a gidin). Bu, Zoo Code uzantısının çalıştığı yeni bir VSCode penceresi açacaktır.
 
-- Web görünümündeki değişiklikler anında görünecektir.
+- Web görünümünün derlemesi tamamlandığında değişiklikleri görmek için **Developer: Reload Webviews** komutunu çalıştırın.
 - Çekirdek uzantıdaki değişiklikler de otomatik olarak sıcak yeniden yüklenecektir.
 
 ### Otomatik VSIX Kurulumu
