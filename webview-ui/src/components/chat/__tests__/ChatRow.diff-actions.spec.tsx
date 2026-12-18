@@ -45,13 +45,14 @@ function createToolAskMessage(toolPayload: Record<string, unknown>): ClineMessag
 	}
 }
 
-function renderChatRow(message: ClineMessage, isExpanded = false) {
+function renderChatRow(message: ClineMessage, isExpanded = false, isToolActive = false) {
 	return renderWithExtensionState(
 		<ChatRowContent
 			message={message}
 			isExpanded={isExpanded}
 			isLast={false}
 			isStreaming={false}
+			isToolActive={isToolActive}
 			onToggleExpand={() => {}}
 			onSuggestionClick={() => {}}
 			onBatchFileResponse={() => {}}
@@ -65,6 +66,13 @@ describe("ChatRow - inline diff stats and actions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockPostMessage.mockClear()
+	})
+
+	it.each(["appliedDiff", "readFile"])("replaces the %s icon while the tool runs", (tool) => {
+		const message = createToolAskMessage({ tool, path: "src/file.ts" })
+		const { container } = renderChatRow(message, false, true)
+		expect(container.querySelector(".codicon-loading.codicon-modifier-spin")).toBeInTheDocument()
+		expect(container.querySelector(".codicon-diff, .lucide-file-code-2")).toBeNull()
 	})
 
 	it("uses appliedDiff edit treatment (header/icon/diff stats)", () => {

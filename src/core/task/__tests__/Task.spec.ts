@@ -509,6 +509,39 @@ describe("Cline", () => {
 		return task
 	}
 
+	it.each(["tool", "command", "use_mcp_server"] as const)("tracks the %s row until tool work ends", async (ask) => {
+		const task = await createTaskWithManualRetries()
+		await task["addToClineMessages"]({ type: "ask", ask, ts: 42, partial: true })
+		expect(task.activeToolTs).toBe(42)
+		await task["addToClineMessages"]({ type: "say", say: "command_output", ts: 43 })
+		expect(task.activeToolTs).toBe(42)
+		task.clearToolActivity()
+		expect(task.activeToolTs).toBeUndefined()
+	})
+
+	it.each(["return", "throw"])("publishes task activity until the request loop exits by %s", async (exit) => {
+		const task = await createTaskWithManualRetries()
+		const activity: boolean[] = []
+		vi.mocked(mockProvider.postStateToWebviewThrottled).mockImplementation(async () => {
+			activity.push(task.isTaskLoopActive)
+		})
+		vi.spyOn(task, "recursivelyMakeClineRequests").mockImplementation(async () => {
+			expect(task.isStreaming).toBe(false)
+			expect(task.isTaskLoopActive).toBe(true)
+			if (exit === "throw") throw new Error("request failed")
+			return true
+		})
+
+		const loop = task["initiateTaskLoop"]([])
+		if (exit === "throw") {
+			await expect(loop).rejects.toThrow("request failed")
+		} else {
+			await loop
+		}
+		expect(activity).toEqual([true, false])
+		expect(task.isTaskLoopActive).toBe(false)
+	})
+
 	describe("empty-response retries", () => {
 		it("keeps the saved user message before a confirmed empty-response retry", async () => {
 			const task = await createTaskWithManualRetries()
