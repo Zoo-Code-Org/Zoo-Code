@@ -1,5 +1,9 @@
 ---- MODULE ProviderSecretGate ----
-(* Subsystem: provider profile activation -- which saved profiles pass the
+(*
+   Review #3092: the failed initial MiMo read is covered by ReadFailureBlocksMigration.
+   Expected: the existing read-failure fault fails; the real initialization test retains plaintext.
+   Cost: one regression, no new model state or production finding.
+ Subsystem: provider profile activation -- which saved profiles pass the
    setup gate, which key fields the settings store treats as secrets, and how
    a key moves from legacy plaintext state into secret storage.
    Source: a saved ProviderSettings profile for one selectable provider

@@ -72,3 +72,22 @@ it.each(
 	expect(state.get("mimoApiKey")).toBe(!failure && apiProvider === providerIdentifiers.mimo ? undefined : "recovery")
 	expect(secrets.get("mimoApiKey")).toBe("recovery")
 })
+
+it("retains plaintext when the initial MiMo secret read fails", async () => {
+	const context = makeExtensionContext()
+	const state = new Map<string, unknown>([["mimoApiKey", "recovery"]])
+	vi.mocked(context.globalState.get).mockImplementation((key) => state.get(key))
+	let failedRead = false
+	vi.mocked(context.secrets.get).mockImplementation(async (key) => {
+		if (key === "mimoApiKey" && !failedRead) {
+			failedRead = true
+			throw new Error("locked")
+		}
+		return undefined
+	})
+	const proxy = new ContextProxy(context)
+	await expect(proxy.initialize()).resolves.toBeUndefined()
+	expect(state.get("mimoApiKey")).toBe("recovery")
+	expect(context.secrets.store).not.toHaveBeenCalledWith("mimoApiKey", expect.anything())
+	expect(context.globalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
+})
