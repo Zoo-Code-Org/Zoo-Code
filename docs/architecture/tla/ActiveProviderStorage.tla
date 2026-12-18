@@ -1,6 +1,13 @@
 ---------------------- MODULE ActiveProviderStorage ----------------------
 EXTENDS Naturals, TLC
 (***************************************************************************
+Review ratchet #3090 M1, fixed in #3112: gap 1. This model has no deletion caller or metadata queue.
+Source: ClineProvider.deleteProviderProfile. Sink: the active profile name and credentials after deletion.
+Expected: an empty mutation lease in place of activation must fail the queued deletion regression.
+Cost: two outcome assertions and one distinct candidate credential. No runtime or model action changes.
+The existing model cannot establish that this caller invokes the correct transition. The real test checks that boundary.
+Result: all 86 suite tests pass. The empty-lease mutation fails because the active name stays a instead of c.
+TLC remains 336 states. All six existing fault configurations fail as expected. No new model finding is claimed.
 Review ratchet #3090: covered. Unavailable patches stay blocked even when the patch names a provider.
 RejectUnavailablePatch already covers this contract. Two provider-bearing patch regressions now exercise the real kernel.
 Expected: replacing patch availability with replacement eligibility must fail the new regression.

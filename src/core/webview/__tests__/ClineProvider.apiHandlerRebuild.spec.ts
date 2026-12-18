@@ -1645,7 +1645,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			entries.push({ name: "b", id: "b-id", apiProvider: providerIdentifiers.openrouter })
 			return "b-id"
 		})
-		const candidate = { name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter }
+		const candidate = {
+			name: "c",
+			id: "c-id",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "c-key",
+		}
 		vi.mocked(manager.getProfile).mockResolvedValue(candidate)
 		vi.mocked(manager.activateProfile).mockResolvedValue(candidate)
 		const adding = provider.upsertProviderProfile("b", { apiProvider: providerIdentifiers.openrouter }, false)
@@ -1659,6 +1664,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				"c",
 				"b",
 			])
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("c")
+			expect(provider.contextProxy.getProviderSettings()).toMatchObject({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "c-key",
+			})
 		} finally {
 			release()
 			await Promise.allSettled([adding, deleting])
