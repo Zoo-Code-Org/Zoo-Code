@@ -29,6 +29,22 @@ export function getGlobalRooDirectory(): string {
 }
 
 /**
+ * Gets the home directory that holds the global agent rules files.
+ *
+ * @returns The absolute path to the home directory
+ *
+ * @example
+ * ```typescript
+ * const homeDir = getGlobalHomeDirectory()
+ * // Returns: "/Users/john" (on macOS/Linux)
+ * // Returns: "C:\\Users\\john" (on Windows)
+ * ```
+ */
+export function getGlobalHomeDirectory(): string {
+	return os.homedir()
+}
+
+/**
  * Gets the global .agents directory path based on the current platform.
  * This is a shared directory for agent skills across different AI coding tools.
  *
