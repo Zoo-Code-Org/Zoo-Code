@@ -258,68 +258,66 @@ describe("ExecaTerminalProcess", () => {
 			}
 		})
 
-		it("keeps the terminal busy until abort cleanup finishes even if the output stream fails", async () => {
-			Object.defineProperty(process, "platform", { value: "win32" })
-			let failOutput!: (error: Error) => void
-			streamControl.wait = new Promise<void>((_, reject) => {
-				failOutput = reject
-			})
-			let finishLookup!: (children: []) => void
-			vi.mocked(getChildProcesses).mockReturnValueOnce(
-				new Promise((resolve) => {
-					finishLookup = resolve
-				}),
-			)
-			const streamError = new Error("output stream failed")
-			const log = vi.spyOn(console, "error").mockImplementation(() => {})
-			const completed = vi.fn()
-			terminalProcess.on("completed", completed)
-			mockTerminal.busy = true
-			const running = terminalProcess.run("long command")
-
-			try {
-				await new Promise<void>((resolve) => setImmediate(resolve))
-				terminalProcess.abort()
-				failOutput(streamError)
-				// Let the rejected iterator reach the catch before releasing the lookup.
-				await new Promise<void>((resolve) => setImmediate(resolve))
-				expect(mockTerminal.busy).toBe(true)
-				expect(completed).not.toHaveBeenCalled()
-			} finally {
-				finishLookup([])
-				await running
-				log.mockRestore()
-			}
-			expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
-			expect(completed).toHaveBeenCalledOnce()
-			expect(mockTerminal.busy).toBe(false)
-		})
-
-		it.each([false, true])("signals the Unix group even when the snapshot fails: %s", async (lookupFails) => {
-			Object.defineProperty(process, "platform", { value: "linux" })
-			const child = mockPid + 1
-			if (lookupFails) vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
-			else vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-			const running = terminalProcess.run("long command")
-			try {
-				terminalProcess.abort()
-				await running
-				expect(execa).toHaveBeenCalledWith(expect.objectContaining({ detached: true }))
-				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-				expect(kill.mock.calls).toEqual(
-					lookupFails
-						? [[-mockPid, "SIGKILL"]]
-						: [
-								[child, "SIGKILL"],
-								[-mockPid, "SIGKILL"],
-							],
+		it.each([false, true])(
+			"keeps the terminal busy until abort cleanup finishes (output error: %s)",
+			async (fails) => {
+				Object.defineProperty(process, "platform", { value: "win32" })
+				let finishOutput!: () => void
+				streamControl.wait = new Promise<void>((resolve, reject) => {
+					finishOutput = fails ? () => reject(new Error("output stream failed")) : resolve
+				})
+				let finishLookup!: (children: []) => void
+				vi.mocked(getChildProcesses).mockReturnValueOnce(
+					new Promise((resolve) => {
+						finishLookup = resolve
+					}),
 				)
+				const log = vi.spyOn(console, "error").mockImplementation(() => {})
+				const completed = vi.fn()
+				terminalProcess.on("completed", completed)
+				mockTerminal.busy = true
+				const running = terminalProcess.run("long command")
+
+				try {
+					await new Promise<void>((resolve) => setImmediate(resolve))
+					terminalProcess.abort()
+					finishOutput()
+					// Let the iterator settle before releasing the lookup.
+					await new Promise<void>((resolve) => setImmediate(resolve))
+					expect(mockTerminal.busy).toBe(true)
+					expect(completed).not.toHaveBeenCalled()
+				} finally {
+					finishLookup([])
+					await running
+					log.mockRestore()
+				}
 				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
-			} finally {
-				kill.mockRestore()
-			}
-		})
+				expect(completed).toHaveBeenCalledOnce()
+				expect(mockTerminal.busy).toBe(false)
+			},
+		)
+
+		it.each([false, true])(
+			"keeps Execa cleanup and uses only descendant PIDs on Unix (lookup fails: %s)",
+			async (lookupFails) => {
+				Object.defineProperty(process, "platform", { value: "linux" })
+				const child = mockPid + 1
+				if (lookupFails) vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
+				else vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
+				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+				const running = terminalProcess.run("long command")
+				try {
+					terminalProcess.abort()
+					await running
+					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
+					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+					expect(kill.mock.calls).toEqual(lookupFails ? [] : [[child, "SIGKILL"]])
+					expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				} finally {
+					kill.mockRestore()
+				}
+			},
+		)
 
 		it("never sends a kill to the extension host PID", async () => {
 			streamControl.pid = process.pid

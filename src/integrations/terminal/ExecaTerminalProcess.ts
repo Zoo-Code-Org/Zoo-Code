@@ -45,8 +45,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				shell: BaseTerminal.getExecaShellPath() || getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
 				all: true,
-				// Unix descendants keep this process group even after their shell exits.
-				detached: process.platform !== "win32",
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
 				stdin: "ignore",
 				env: {
@@ -95,12 +93,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 					console.log(`[ExecaTerminalProcess#run] SIGKILL -> ${pid}`)
 
 					timeoutId = setTimeout(() => {
-						try {
-							this.subprocess?.kill("SIGKILL")
-						} catch {
-							// The process may already be gone.
-						}
-
 						resolve()
 					}, 5_000)
 				})
@@ -175,17 +167,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		} catch (error) {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
 		} finally {
-			if (process.platform !== "win32") {
-				// Reparented descendants no longer show up in the snapshot but
-				// remain in the shell's process group unless they left it explicitly.
-				try {
-					process.kill(-shellPid, "SIGKILL")
-				} catch (error) {
-					if (getErrorCode(error) !== "ESRCH") {
-						console.warn(`[ExecaTerminalProcess#abort] Failed to kill process group ${shellPid}:`, error)
-					}
-				}
-			}
 			try {
 				subprocess.kill("SIGKILL")
 			} catch (error) {
