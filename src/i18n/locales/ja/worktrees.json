@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "下書きを開きました。パターンを確認し、名前を付けて保存で {{path}} を保存してください。",
+	"includeDraftFailed": "ワークツリーの包含設定の下書きを開けませんでした: {{error}}"
 }

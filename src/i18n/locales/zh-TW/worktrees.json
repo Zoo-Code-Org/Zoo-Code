@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "已開啟草稿。請檢查比對規則，然後使用「另存新檔」儲存 {{path}}。",
+	"includeDraftFailed": "無法開啟工作樹包含檔案的草稿：{{error}}"
 }
