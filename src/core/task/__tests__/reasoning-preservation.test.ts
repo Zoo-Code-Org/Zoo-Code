@@ -122,7 +122,7 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 
 // Mock getEnvironmentDetails
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 // Mock RooIgnoreController
