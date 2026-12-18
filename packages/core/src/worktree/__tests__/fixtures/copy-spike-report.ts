@@ -44,3 +44,19 @@ export async function finalizeCopyReport<T>(
 	}
 	if (reportFailure) throw reportFailure.error
 }
+
+/** Keep completed failures when a later measurement with the same labels is pending. */
+export function reportableMeasurements<
+	T extends { scenario: string; engine: string; boundary?: string; status: string },
+>(rows: T[], pending: readonly Pick<T, "scenario" | "engine" | "boundary">[]): T[] {
+	return rows.filter(
+		(row) =>
+			row.status === "error" ||
+			!pending.some(
+				(key) =>
+					key.scenario === row.scenario &&
+					key.engine === row.engine &&
+					(key.boundary ?? "raw-engine") === (row.boundary ?? "raw-engine"),
+			),
+	)
+}

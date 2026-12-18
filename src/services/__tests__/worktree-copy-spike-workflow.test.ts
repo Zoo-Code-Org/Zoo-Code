@@ -18,6 +18,11 @@ describe("copy measurement failure isolation", () => {
 		expect(spike.strategy?.["fail-fast"]).toBe(false)
 		expect(spike.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest"])
 		expect(spike.needs).toBeUndefined()
+		for (const [name, job] of Object.entries(workflow.jobs)) {
+			if (name === "copy-engine-spike") continue
+			const dependencies = typeof job.needs === "string" ? [job.needs] : job.needs
+			expect(dependencies ?? []).not.toContain("copy-engine-spike")
+		}
 		expect(workflow.jobs["unit-test"]!.steps.some((step) => step.run?.includes("test:copy-spike"))).toBe(false)
 	})
 	it("keeps measurement failures visible", () => {

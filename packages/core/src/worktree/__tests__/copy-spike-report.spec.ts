@@ -1,4 +1,4 @@
-import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
+import { finalizeCopyReport, PendingMeasurements, reportableMeasurements } from "./fixtures/copy-spike-report.js"
 
 function writerGate() {
 	let release!: () => void
@@ -135,5 +135,30 @@ describe("pending measurement ownership", () => {
 			}),
 		).rejects.toThrow("failed")
 		expect(pending.snapshot()).toEqual([])
+	})
+})
+
+describe("report observations during later pending work", () => {
+	const key = { scenario: "small-files", engine: "node", boundary: "unfiltered-control" }
+	it("keeps an earlier control failure while a later matching control is pending", async () => {
+		const failed = { ...key, status: "error", error: "earlier control failed" }
+		const pending = { ...key, status: "unsettled", error: "later control pending" }
+		const write = vi.fn(async (_rows: (typeof failed)[]) => {})
+		const cleanup = vi.fn()
+		await finalizeCopyReport(reportableMeasurements([failed], [key]), [pending], write, cleanup)
+		expect(write).toHaveBeenCalledWith([failed, pending])
+		expect(cleanup).not.toHaveBeenCalled()
+	})
+	it("omits an uncertain aggregate and matches the default raw boundary", () => {
+		const row = { scenario: "ordinary", engine: "node", status: "copied" }
+		expect(reportableMeasurements([row], [{ ...row, boundary: "raw-engine" }])).toEqual([])
+	})
+	it.each([
+		{ ...key, scenario: "other" },
+		{ ...key, engine: "native" },
+		{ ...key, boundary: "candidate" },
+	])("keeps completed observations from a different measurement: %j", (other) => {
+		const row = { ...key, status: "copied" }
+		expect(reportableMeasurements([row], [other])).toEqual([row])
 	})
 })

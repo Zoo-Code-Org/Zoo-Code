@@ -9,7 +9,7 @@ import { promisify } from "node:util"
 
 import { execa } from "execa"
 
-import { finalizeCopyReport, PendingMeasurements } from "./fixtures/copy-spike-report.js"
+import { finalizeCopyReport, PendingMeasurements, reportableMeasurements } from "./fixtures/copy-spike-report.js"
 import { classifyCopyObservation } from "./fixtures/copy-spike-outcome.js"
 import { WorktreeIncludeService as NativeWorktreeIncludeService } from "../worktree-include.js"
 import { CandidateWorktreeIncludeService } from "./fixtures/candidate-worktree-include.js"
@@ -286,13 +286,6 @@ describe.sequential("worktree copy engine measurement spike", () => {
 	afterAll(async () => {
 		const output = path.join(process.cwd(), "test-results", "worktree-copy-spike")
 		const busy = pendingMeasurements.snapshot()
-		const isBusyRow = (row: Outcome) =>
-			busy.some(
-				(key) =>
-					key.scenario === row.scenario &&
-					key.engine === row.engine &&
-					key.boundary === (row.boundary ?? "raw-engine"),
-			)
 		const unsettled: Outcome[] = busy.map((key) => ({
 			...key,
 			status: "unsettled",
@@ -302,7 +295,7 @@ describe.sequential("worktree copy engine measurement spike", () => {
 			error: "Test body has not settled; fixture retained and final report frozen",
 		}))
 		await finalizeCopyReport(
-			outcomes.filter((row) => !isBusyRow(row)),
+			reportableMeasurements(outcomes, busy),
 			unsettled,
 			async (outcomes) => {
 				await fs.mkdir(output, { recursive: true })
