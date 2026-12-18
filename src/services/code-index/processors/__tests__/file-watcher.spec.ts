@@ -209,6 +209,36 @@ describe("FileWatcher", () => {
 		expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledOnce()
 	})
 
+	it("drops completion and upserts from a retired batch that was waiting for embeddings", async () => {
+		await fileWatcher.initialize()
+		const embeddings = deferred<{ embeddings: number[][] }>()
+		const embeddingStarted = deferred<void>()
+		mockEmbedder.createEmbeddings.mockImplementationOnce(() => {
+			embeddingStarted.resolve()
+			return embeddings.promise
+		})
+		await mockOnDidCreate(vscode.Uri.file("/mock/workspace/src/retired.ts"))
+		await vi.advanceTimersByTimeAsync(500)
+		await embeddingStarted.promise
+		fileWatcher.dispose()
+		await fileWatcher.initialize()
+		const onCompletion = vi.fn()
+		const subscription = fileWatcher.onDidFinishBatchProcessing(onCompletion)
+		try {
+			embeddings.resolve({ embeddings: [[1]] })
+			await vi.advanceTimersByTimeAsync(0)
+			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			expect(onCompletion).not.toHaveBeenCalled()
+
+			await mockOnDidCreate(vscode.Uri.file("/mock/workspace/src/current.ts"))
+			await vi.advanceTimersByTimeAsync(500)
+			expect(mockVectorStore.upsertPoints).toHaveBeenCalledOnce()
+			expect(onCompletion).toHaveBeenCalledOnce()
+		} finally {
+			subscription.dispose()
+		}
+	})
+
 	it("defers an unreadable root without deleting existing vectors and retries after recovery", async () => {
 		await fileWatcher.initialize()
 		const changed = vscode.Uri.file("/mock/workspace/src/deferred.ts")
