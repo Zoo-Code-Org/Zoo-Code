@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as fs from "fs/promises"
+import * as path from "path"
+import { tmpdir } from "os"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
 import type { WebviewMessage } from "../../../shared/WebviewMessage"
+import type { ResolveImageMentionsOptions } from "../../mentions/resolveImageMentions"
 
 vi.mock("../../../i18n", () => ({
 	t: vi.fn((key: string) => key),
@@ -32,7 +36,10 @@ vi.mock("vscode", () => ({
 }))
 
 const { resolveImageMentions } = vi.hoisted(() => ({
-	resolveImageMentions: vi.fn(async ({ images }: { images?: string[] }) => ({ text: "", images: images ?? [] })),
+	resolveImageMentions: vi.fn(async ({ images }: ResolveImageMentionsOptions) => ({
+		text: "",
+		images: images ?? [],
+	})),
 }))
 vi.mock("../../mentions/resolveImageMentions", () => ({ resolveImageMentions }))
 
@@ -54,6 +61,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		getState: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
 		log: ReturnType<typeof vi.fn>
+		cwd?: string
 		contextProxy: { globalStorageUri: { fsPath: string } }
 	}
 	let providerAsClineProvider: ClineProvider
@@ -138,6 +146,33 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			await send({ text: "see @/a.png", segments: given })
 			expect(resolveImageMentions).toHaveBeenCalledWith(expect.objectContaining({ text: expected }))
 		})
+	})
+
+	it("applies the workspace ignore rules to first-message attachments before creating a task", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "first-message-images-"))
+		try {
+			provider.cwd = cwd
+			provider.getCurrentTask.mockReturnValue(undefined)
+			const allowed = Buffer.from("allowed image fixture")
+			await Promise.all([
+				fs.writeFile(path.join(cwd, ".rooignore"), "private.png\n"),
+				fs.writeFile(path.join(cwd, "private.png"), "ignored image fixture"),
+				fs.writeFile(path.join(cwd, "public.png"), allowed),
+			])
+			const actual = await vi.importActual<typeof import("../../mentions/resolveImageMentions")>(
+				"../../mentions/resolveImageMentions",
+			)
+			resolveImageMentions.mockImplementationOnce(actual.resolveImageMentions)
+			const text = "Compare @/private.png and @/public.png"
+			await webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments: [user(text)] })
+
+			expect(provider.createTask.mock.calls[0]?.slice(0, 2)).toEqual([
+				text,
+				[`data:image/png;base64,${allowed.toString("base64")}`],
+			])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
 	})
 
 	it("keeps the original text and images when it forwards", async () => {

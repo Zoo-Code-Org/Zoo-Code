@@ -18,12 +18,36 @@ export class RooIgnoreController {
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
-	constructor(cwd: string) {
+	constructor(cwd: string, watch = true) {
 		this.cwd = cwd
 		this.ignoreInstance = ignore()
 		this.rooIgnoreContent = undefined
 		// Set up file watcher for .rooignore
-		this.setupFileWatcher()
+		if (watch) {
+			this.setupFileWatcher()
+		}
+	}
+
+	/** Load a one-time policy for a file scan. Only a missing .rooignore permits an empty policy. */
+	static async loadSnapshot(cwd: string): Promise<Pick<RooIgnoreController, "validateAccess">> {
+		const controller = new RooIgnoreController(cwd, false)
+		let content: string
+		try {
+			content = await fs.readFile(path.join(cwd, ".rooignore"), "utf8")
+		} catch (error) {
+			if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+				return controller
+			}
+			throw error
+		}
+		controller.setIgnoreContent(content)
+		return controller
+	}
+
+	private setIgnoreContent(content: string): void {
+		this.rooIgnoreContent = content
+		this.ignoreInstance.add(content)
+		this.ignoreInstance.add(".rooignore")
 	}
 
 	/**
@@ -68,9 +92,7 @@ export class RooIgnoreController {
 			const ignorePath = path.join(this.cwd, ".rooignore")
 			if (await fileExistsAtPath(ignorePath)) {
 				const content = await fs.readFile(ignorePath, "utf8")
-				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
+				this.setIgnoreContent(content)
 			} else {
 				this.rooIgnoreContent = undefined
 			}

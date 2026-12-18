@@ -2,6 +2,7 @@ import * as path from "path"
 
 import { mentionRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 import { getImageMimeType, isSupportedImageMimeType } from "../../utils/imageMime"
+import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import {
 	isSupportedImageFormat,
 	readImageAsDataUrlWithBuffer,
@@ -17,7 +18,6 @@ export interface ResolveImageMentionsOptions {
 	text: string
 	images?: string[]
 	cwd: string
-	rooIgnoreController?: { validateAccess: (filePath: string) => boolean }
 	/** Whether the current model supports images. Defaults to true. */
 	supportsImages?: boolean
 	/** Maximum size per image file in MB. Defaults to 5MB. */
@@ -59,13 +59,12 @@ function dedupePreserveOrder(values: string[]): string[] {
  * - Respects per-file size limits (default 5MB)
  * - Respects total memory limits (default 20MB)
  * - Skips images if model doesn't support them
- * - Respects `.rooignore` via `rooIgnoreController.validateAccess` when provided
+ * - Loads the workspace's `.rooignore` before opening any mentioned files
  */
 export async function resolveImageMentions({
 	text,
 	images,
 	cwd,
-	rooIgnoreController,
 	supportsImages = true,
 	maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
 	maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
@@ -76,7 +75,7 @@ export async function resolveImageMentions({
 	}
 
 	// If model doesn't support images, skip image processing entirely
-	if (!supportsImages) {
+	if (!supportsImages || !cwd) {
 		return { text, images: existingImages }
 	}
 
@@ -95,6 +94,14 @@ export async function resolveImageMentions({
 	})
 
 	if (imageMentions.length === 0) {
+		return { text, images: existingImages }
+	}
+
+	let rooIgnoreController: Awaited<ReturnType<typeof RooIgnoreController.loadSnapshot>>
+	try {
+		rooIgnoreController = await RooIgnoreController.loadSnapshot(cwd)
+	} catch (error) {
+		console.error("Failed to load .rooignore for image mentions:", error)
 		return { text, images: existingImages }
 	}
 
@@ -118,7 +125,7 @@ export async function resolveImageMentions({
 			continue
 		}
 
-		if (rooIgnoreController && !rooIgnoreController.validateAccess(relPath)) {
+		if (!rooIgnoreController.validateAccess(relPath)) {
 			continue
 		}
 

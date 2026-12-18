@@ -1,4 +1,6 @@
 import * as path from "path"
+import * as fs from "fs/promises"
+import { tmpdir } from "os"
 
 import { resolveImageMentions } from "../resolveImageMentions"
 import { formatResponse } from "../../prompts/responses"
@@ -205,23 +207,24 @@ describe("resolveImageMentions", () => {
 		expect(result.images).toEqual([])
 	})
 
-	it("should respect rooIgnoreController", async () => {
-		const dataUrl = `data:image/jpeg;base64,${Buffer.from("jpg-bytes").toString("base64")}`
-		mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("jpg-bytes") })
-		const rooIgnoreController = {
-			validateAccess: vi.fn().mockReturnValue(false),
+	it.each(["ignore rule", "unreadable policy"])("skips file access with an %s", async (policy) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-mentions-"))
+		try {
+			const ignorePath = path.join(cwd, ".rooignore")
+			if (policy === "ignore rule") {
+				await fs.writeFile(ignorePath, "*.jpg\n")
+			} else {
+				await fs.mkdir(ignorePath)
+			}
+			const images = ["data:image/png;base64,cGFzdGVk"]
+			const result = await resolveImageMentions({ text: "See @/photo.jpg", images, cwd })
+
+			expect(mockValidateImage).not.toHaveBeenCalled()
+			expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
+			expect(result.images).toEqual(images)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
 		}
-
-		const result = await resolveImageMentions({
-			text: "See @/secret.jpg",
-			images: [],
-			cwd: "/workspace",
-			rooIgnoreController,
-		})
-
-		expect(rooIgnoreController.validateAccess).toHaveBeenCalledWith("secret.jpg")
-		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
-		expect(result.images).toEqual([])
 	})
 
 	it("should dedupe when mention repeats", async () => {
