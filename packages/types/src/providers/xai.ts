@@ -77,7 +77,7 @@ export const xaiModels = {
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.3,
 		longContextPricing: {
-			thresholdTokens: 200_000,
+			thresholdTokens: 199_999,
 			inputPriceMultiplier: 2,
 			outputPriceMultiplier: 2,
 			cacheReadsPriceMultiplier: 2,
@@ -102,7 +102,7 @@ export const xaiModels = {
 		cacheWritesPrice: 0.2,
 		cacheReadsPrice: 0.2,
 		longContextPricing: {
-			thresholdTokens: 200_000,
+			thresholdTokens: 199_999,
 			inputPriceMultiplier: 2,
 			outputPriceMultiplier: 2,
 			cacheReadsPriceMultiplier: 2,
@@ -127,7 +127,7 @@ export const xaiModels = {
 		cacheWritesPrice: 0.2,
 		cacheReadsPrice: 0.2,
 		longContextPricing: {
-			thresholdTokens: 200_000,
+			thresholdTokens: 199_999,
 			inputPriceMultiplier: 2,
 			outputPriceMultiplier: 2,
 			cacheReadsPriceMultiplier: 2,
