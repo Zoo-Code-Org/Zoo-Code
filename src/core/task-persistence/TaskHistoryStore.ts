@@ -136,13 +136,12 @@ export class TaskHistoryStore {
 
 			// 3. Repair delegation inconsistencies left by a previous crash
 			await this.reconcileDelegationState(persistedActiveIds)
-
-			// 4. Start fs.watch for cross-instance reactivity
-			this.startWatcher()
-
-			// 5. Start periodic reconciliation as a defensive fallback
-			this.startPeriodicReconciliation()
 		} finally {
+			// Start observing storage even if the initial scan failed. Repair runs only after
+			// a successful initial scan, so a read failure cannot look like missing children.
+			this.startWatcher()
+			this.startPeriodicReconciliation()
+
 			// Mark initialization as complete so callers awaiting `initialized` can proceed
 			this.resolveInitialized()
 		}

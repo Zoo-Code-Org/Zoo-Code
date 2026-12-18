@@ -35,11 +35,37 @@ it("queues same-process writes to one file without blocking other files", async 
 	await releaseFirst()
 	const releaseSecond = await second
 	expect(lockfile.lock).toHaveBeenCalledTimes(3)
+	const third = acquireResolvedFileLock(firstPath)
+	const observed = third.then(
+		(release) => ({ release, error: undefined }),
+		(error: unknown) => ({ release: undefined, error }),
+	)
+	await Promise.resolve()
+	await Promise.resolve()
+	const acquisitionCount = vi.mocked(lockfile.lock).mock.calls.length
 	await releaseSecond()
-
-	const releaseAfter = await acquireResolvedFileLock(firstPath)
-	await releaseAfter()
+	const { release: releaseAfter, error } = await observed
+	expect(acquisitionCount).toBe(3)
+	expect(error).toBeUndefined()
+	await releaseAfter?.()
 	expect(held.size).toBe(0)
+})
+
+it.each([false, true])("uses the selected retry budget for the advisory lock (immediate=%s)", async (immediate) => {
+	const lock = vi.mocked(lockfile.lock)
+	const file = path.resolve("retry-budget.json")
+	lock.mockClear().mockResolvedValueOnce(async () => {})
+	const release = await acquireResolvedFileLock(file, { immediate })
+	try {
+		expect(lock).toHaveBeenCalledExactlyOnceWith(
+			file,
+			expect.objectContaining({
+				retries: immediate ? 0 : expect.objectContaining({ retries: 30 }),
+			}),
+		)
+	} finally {
+		await release()
+	}
 })
 
 it("releases the same-path queue after a queued acquisition rejects", async () => {

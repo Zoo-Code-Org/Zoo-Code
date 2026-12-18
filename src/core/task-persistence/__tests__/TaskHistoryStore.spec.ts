@@ -55,6 +55,27 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("initialize()", () => {
+		it("starts both refresh paths after a failed initial scan and leaves delegation alone", async () => {
+			const item = makeHistoryItem({ id: "saved-task", status: "delegated", awaitingChildId: "absent-child" })
+			const writer = new TaskHistoryStore(tmpDir)
+			await writer.upsert(item)
+			writer.dispose()
+			const unavailable = Object.assign(new Error("scan unavailable"), { code: "EACCES" })
+			vi.mocked(fs.readdir).mockRejectedValueOnce(unavailable)
+			vi.useFakeTimers()
+			try {
+				await expect(store.initialize()).rejects.toBe(unavailable)
+				expect(store.get(item.id)).toBeUndefined()
+				await vi.waitFor(() => expect(store["fsWatcher"]).not.toBeNull())
+				expect(store["reconcileTimer"]).not.toBeNull()
+				await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+				await expect.poll(() => store.get(item.id)?.status).toBe("delegated")
+			} finally {
+				store.dispose()
+				vi.useRealTimers()
+			}
+		})
+
 		it("initializes from empty state (no index, no task dirs)", async () => {
 			await store.initialize()
 			expect(store.getAll()).toEqual([])
