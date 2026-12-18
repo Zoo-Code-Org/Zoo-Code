@@ -1,3 +1,4 @@
+import { Writable } from "node:stream"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
@@ -20,16 +21,54 @@ vi.mock("p-wait-for", () => ({
 	default: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	mkdir: vi.fn().mockResolvedValue(undefined),
-	writeFile: vi.fn().mockResolvedValue(undefined),
-	readFile: vi.fn().mockResolvedValue(""),
-	readdir: vi.fn().mockResolvedValue([]),
-	unlink: vi.fn().mockResolvedValue(undefined),
-	rmdir: vi.fn().mockResolvedValue(undefined),
-	access: vi.fn().mockResolvedValue(undefined),
-	rm: vi.fn().mockResolvedValue(undefined),
-}))
+vi.mock("fs/promises", () => {
+	// The same object backs the named exports and `default`, so default
+	// importers (`import fs from "fs/promises"`) hit the same mocked fns.
+	const mock = {
+		mkdir: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
+		readFile: vi.fn().mockResolvedValue(""),
+		readdir: vi.fn().mockResolvedValue([]),
+		stat: vi.fn(),
+		rename: vi.fn(),
+		open: vi.fn(),
+		unlink: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
+		access: vi.fn().mockResolvedValue(undefined),
+		rm: vi.fn().mockResolvedValue(undefined),
+	}
+	return { ...mock, default: mock }
+})
+
+// The sweep harness runs the real safeWriteJson against the in-memory
+// fs (CR 2873 thread 4814936085). Its temp-file staging writes through
+// the sync createWriteStream, so only that one function is mocked here.
+vi.mock("fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs")>()
+	const createWriteStream = vi.fn()
+	return {
+		...actual,
+		default: { ...actual, createWriteStream },
+		createWriteStream,
+	}
+})
+
+// The advisory lock protocol crosses process boundaries with real lock
+// directories; the in-memory fs has none. The real safeWriteJson keeps
+// its read-merge-write sequence and commits with this no-op lock.
+vi.mock("../../../utils/fileLock", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../../utils/fileLock")>()
+	// withFileLock calls the module-internal acquireFileLock, which the
+	// export-level mock cannot intercept; mock it directly so recovery
+	// helpers run without proper-lockfile touching the real filesystem.
+	return {
+		...actual,
+		acquireFileLock: vi.fn(async () => async () => {}),
+		withFileLock: vi.fn(async <T>(filePath: string, operation: (absoluteFilePath: string) => Promise<T>) =>
+			operation(filePath),
+		),
+	}
+})
 
 vi.mock("axios", () => ({
 	default: {
@@ -1319,5 +1358,917 @@ describe("ClineProvider Task History Synchronization", () => {
 				}
 			},
 		)
+	})
+})
+
+describe("ClineProvider legacy taskHistory blob sweep (#1771)", () => {
+	const STORAGE_ROOT = "/test/storage/path"
+	const TASKS_DIR = `${STORAGE_ROOT}/tasks`
+	const BACKUP_PATH = `${STORAGE_ROOT}/legacy-task-history.backup.json`
+
+	const makeItem = (id: string, task: string): HistoryItem => ({
+		number: 1,
+		ts: 1700000000000 + id.length,
+		tokensIn: 10,
+		tokensOut: 5,
+		totalCost: 0.01,
+		id,
+		task,
+	})
+
+	describe("sweep after a verified migration", () => {
+		let provider: ClineProvider
+		let context: vscode.ExtensionContext
+		let outputChannel: vscode.OutputChannel
+		let state: Record<string, unknown>
+		const memFiles = new Map<string, string>()
+		const memDirs = new Set<string>()
+
+		const errno = (code: string, p: string): NodeJS.ErrnoException => {
+			const err: NodeJS.ErrnoException = new Error(`${code}: ${p}`)
+			err.code = code
+			return err
+		}
+
+		// Normalize separators and the drive anchor: production path.join
+		// emits backslashes on Windows, and the real safeWriteJson resolves
+		// fixture paths against the working drive (path.resolve in
+		// utils/safeWriteJson.ts), so a "/test/..." fixture arrives with a
+		// "D:" prefix on windows CI. The in-memory keys stay forward-slash,
+		// drive-less.
+		const toKey = (p: unknown): string =>
+			String(p)
+				.replace(/\\/g, "/")
+				.replace(/^[A-Za-z]:/, "")
+
+		const wireFsMocks = async () => {
+			renameGate = undefined
+			readGate = undefined
+			fsMockRef = await import("fs/promises")
+			const fsMock = fsMockRef
+			vi.mocked(fsMock.mkdir).mockReset().mockResolvedValue(undefined)
+			vi.mocked(fsMock.access)
+				.mockReset()
+				.mockImplementation(async (p) => {
+					const key = toKey(p)
+					if (memDirs.has(key) || Array.from(memFiles.keys()).some((k) => k.startsWith(`${key}/`))) {
+						return undefined
+					}
+					throw errno("ENOENT", key)
+				})
+			vi.mocked(fsMock.readFile)
+				.mockReset()
+				.mockImplementation(async (p) => {
+					const key = toKey(p)
+					if (readGate && key === BACKUP_PATH) {
+						// The authority test parks the backup read here.
+						await readGate.promise
+					}
+					const content = memFiles.get(key)
+					if (content === undefined) {
+						throw errno("ENOENT", key)
+					}
+					return content
+				})
+			vi.mocked(fsMock.readdir)
+				.mockReset()
+				.mockImplementation(async (p) => {
+					const key = toKey(p)
+					const names = new Set<string>()
+					for (const k of memFiles.keys()) {
+						if (k.startsWith(`${key}/`)) {
+							const rest = k.slice(key.length + 1)
+							if (!rest.includes("/")) names.add(rest)
+						}
+					}
+					for (const d of memDirs) {
+						if (d.startsWith(`${key}/`)) {
+							const rest = d.slice(key.length + 1)
+							if (!rest.includes("/")) names.add(rest)
+						}
+					}
+					return Array.from(names) as never
+				})
+			vi.mocked(fsMock.stat)
+				.mockReset()
+				.mockImplementation(async (p) => {
+					const key = toKey(p)
+					const content = memFiles.get(key)
+					if (content === undefined) {
+						throw errno("ENOENT", key)
+					}
+					return { mtimeMs: content.length } as never
+				})
+			// The sweep's temp-file staging and commit run through the
+			// sync stream and the fs/promises rename, so wire them onto
+			// the same in-memory map (CR 2873 thread 4814936085: the real
+			// writer runs; only the filesystem is mocked).
+			const fsSyncRef = await import("fs")
+			vi.mocked(fsSyncRef.createWriteStream)
+				.mockReset()
+				.mockImplementation(((targetPath: unknown) => {
+					let staged = ""
+					return new Writable({
+						write(chunk: unknown, _enc: unknown, cb: (error?: Error | null) => void) {
+							staged += String(chunk)
+							cb()
+						},
+						final(cb: (error?: Error | null) => void) {
+							memFiles.set(toKey(targetPath), staged)
+							cb()
+						},
+					}) as never
+				}) as never)
+			vi.mocked(fsMock.rename)
+				.mockReset()
+				.mockImplementation(async (fromPath, toPath) => {
+					const from = toKey(fromPath)
+					const to = toKey(toPath)
+					const content = memFiles.get(from)
+					if (content === undefined) {
+						throw errno("ENOENT", from)
+					}
+					if (renameGate && to === BACKUP_PATH) {
+						// The deferred-write test parks the commit rename.
+						await renameGate.promise
+					}
+					memFiles.set(to, content)
+					memFiles.delete(from)
+					return undefined as never
+				})
+			vi.mocked(fsMock.open)
+				.mockReset()
+				.mockImplementation(async () =>
+					Promise.resolve({
+						sync: vi.fn().mockResolvedValue(undefined),
+						close: vi.fn().mockResolvedValue(undefined),
+					} as never),
+				)
+			storageUtilsRef = await import("../../../utils/storage")
+			vi.mocked(storageUtilsRef.getStorageBasePath)
+				.mockReset()
+				.mockImplementation(async (defaultPath: string) => defaultPath)
+			lockRef = await import("../../../utils/fileLock")
+			vi.mocked(lockRef.acquireFileLock)
+				.mockReset()
+				.mockImplementation(async () => async () => {})
+			vi.mocked(lockRef.withFileLock)
+				.mockReset()
+				.mockImplementation(async <T>(filePath: string, operation: (absoluteFilePath: string) => Promise<T>) =>
+					operation(filePath),
+				)
+			const swj = (swjRef = await import("../../../utils/safeWriteJson"))
+			const realWriter =
+				await vi.importActual<typeof import("../../../utils/safeWriteJson")>("../../../utils/safeWriteJson")
+			vi.mocked(swj.safeWriteJson).mockReset().mockImplementation(realWriter.safeWriteJson)
+		}
+
+		let fsMockRef: typeof import("fs/promises")
+		let swjRef: typeof import("../../../utils/safeWriteJson")
+		let lockRef: typeof import("../../../utils/fileLock")
+		let storageUtilsRef: typeof import("../../../utils/storage")
+		let renameGate: { promise: Promise<void>; release: () => void } | undefined
+		let readGate: { promise: Promise<void>; release: () => void } | undefined
+
+		const buildProvider = async (options: {
+			globalState: Record<string, unknown>
+			dirs?: string[]
+			files?: Record<string, string>
+			beforeFlush?: () => void
+		}): Promise<ClineProvider> => {
+			vi.clearAllMocks()
+			// This suite must also pass when it runs without its sibling
+			// suite, whose beforeEach creates the telemetry singleton.
+			if (!TelemetryService.hasInstance()) {
+				TelemetryService.createInstance([])
+			}
+			memFiles.clear()
+			memDirs.clear()
+			for (const d of options.dirs ?? []) {
+				memDirs.add(d)
+			}
+			for (const [k, v] of Object.entries(options.files ?? {})) {
+				memFiles.set(k, v)
+			}
+			state = { taskHistoryMigratedToFiles: false, ...options.globalState }
+
+			const secrets: Record<string, string | undefined> = {}
+			context = {
+				extensionPath: "/test/path",
+				extensionUri: { fsPath: "/test/path" } as vscode.Uri,
+				globalState: {
+					get: vi.fn().mockImplementation((key: string) => state[key]),
+					update: vi.fn().mockImplementation((key: string, value: unknown) => {
+						state[key] = value
+						return Promise.resolve()
+					}),
+					keys: vi.fn().mockImplementation(() => Object.keys(state)),
+				},
+				secrets: {
+					get: vi.fn().mockImplementation((key: string) => secrets[key]),
+					store: vi
+						.fn()
+						.mockImplementation((key: string, value: string | undefined) => (secrets[key] = value)),
+					delete: vi.fn().mockImplementation((key: string) => void delete secrets[key]),
+				},
+				workspaceState: {
+					get: vi.fn().mockReturnValue(undefined),
+					update: vi.fn().mockResolvedValue(undefined),
+					keys: vi.fn().mockReturnValue([]),
+				},
+				subscriptions: [],
+				extension: { packageJSON: { version: "1.0.0" } },
+				globalStorageUri: { fsPath: STORAGE_ROOT },
+			} as unknown as vscode.ExtensionContext
+
+			outputChannel = {
+				appendLine: vi.fn(),
+				clear: vi.fn(),
+				dispose: vi.fn(),
+			} as unknown as vscode.OutputChannel
+
+			await wireFsMocks()
+
+			provider = new ClineProvider(
+				context,
+				outputChannel,
+				"sidebar",
+				new ContextProxy(context),
+				new WebviewFocusTracker(),
+			)
+			// Synchronous hook: it must land before the constructor's async
+			// init chain resumes in the flush below.
+			options.beforeFlush?.()
+			// Long enough for reconcile's ENOENT retry path to settle.
+			await new Promise((resolve) => setTimeout(resolve, 250))
+
+			;(provider as unknown as Record<string, unknown>)["customModesManager"] = {
+				updateCustomMode: vi.fn().mockResolvedValue(undefined),
+				getCustomModes: vi.fn().mockResolvedValue([]),
+				dispose: vi.fn(),
+			}
+			provider.getMcpHub = vi.fn().mockReturnValue({
+				listTools: vi.fn().mockResolvedValue([]),
+				callTool: vi.fn().mockResolvedValue({ content: [] }),
+				listResources: vi.fn().mockResolvedValue({ contents: [] }),
+				readResource: vi.fn().mockResolvedValue({ contents: [] }),
+				getAllServers: vi.fn().mockReturnValue([]),
+			})
+			return provider
+		}
+
+		it("clears the legacy blob and writes a backup after a verified migration", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA, itemB] },
+				dirs: [`${TASKS_DIR}/task-a`, `${TASKS_DIR}/task-b`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	"),
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "	"),
+				},
+			})
+
+			// The migration log proves the marker flow ran before the sweep.
+			const initLog = vi
+				.mocked(outputChannel.appendLine)
+				.mock.calls.map((call) => String(call[0]))
+				.join(" | ")
+			expect(initLog).toContain("[initializeTaskHistoryStore] Migration complete")
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			// The blob must be gone from globalState, and the backup must hold
+			// the full array before the delete.
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toBeUndefined()
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(backup).toStrictEqual([itemA, itemB])
+		})
+
+		it("keeps the blob when an entry with a task directory is not held by the store", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			await buildProvider({
+				globalState: { taskHistory: [itemA, itemB], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`, `${TASKS_DIR}/task-b`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+			})
+
+			// task-b has a task directory but no store entry: deleting the blob
+			// would destroy unverified history, so the sweep must keep it.
+			expect(provider["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA, itemB])
+			expect(memFiles.has(BACKUP_PATH)).toBe(false)
+		})
+
+		it("keeps the blob when the backup write fails", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+				beforeFlush: () => {
+					// Only the sweep's backup write fails; init-time repair writes go through.
+					vi.mocked(swjRef.safeWriteJson).mockImplementation(async (p, data) => {
+						if (toKey(p) === BACKUP_PATH) {
+							throw new Error("disk full")
+						}
+						memFiles.set(toKey(p), JSON.stringify(data, null, "	"))
+						return undefined as never
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA])
+		})
+
+		it("clears the blob on a later startup after a failed sweep", async () => {
+			const itemA = makeItem("task-a", "A")
+			const seeds = {
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+			}
+			const first = await buildProvider({
+				...seeds,
+				beforeFlush: () => {
+					// Only the sweep's backup write fails; init-time repair writes go through.
+					vi.mocked(swjRef.safeWriteJson).mockImplementation(async (p, data) => {
+						if (toKey(p) === BACKUP_PATH) {
+							throw new Error("disk full")
+						}
+						memFiles.set(toKey(p), JSON.stringify(data, null, "	"))
+						return undefined as never
+					})
+				},
+			})
+			const firstContext = context
+			const firstState = state
+			expect(first["taskHistoryStoreInitialized"]).toBe(true)
+			expect(firstContext.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+
+			const second = await buildProvider({ ...seeds, files: { ...seeds.files } })
+			expect(second["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			expect(firstState.taskHistory).toStrictEqual([itemA])
+		})
+
+		it("sweeps the blob when only orphan entries lack task directories", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemOrphan = makeItem("task-orphan", "Orphan")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA, itemOrphan], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+			})
+
+			// The orphan has no task directory, so the store can never hold it.
+			// The backup preserves it and the sweep proceeds.
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(backup).toStrictEqual([itemA, itemOrphan])
+		})
+
+		it("does nothing when a peer window already cleared the blob", async () => {
+			await buildProvider({ globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true } })
+
+			expect(provider["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(memFiles.has(BACKUP_PATH)).toBe(false)
+		})
+
+		it("failed-initialization fallback reads the sweep backup when the blob is gone", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [BACKUP_PATH]: JSON.stringify([itemA], null, "	") },
+				beforeFlush: () => {
+					// Every mkdir call fails, so TaskHistoryStore.initialize() throws.
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+				},
+			})
+
+			// The store never initialized, so the provider still serves the legacy
+			// fallback; the blob was swept by a peer, and the backup takes over.
+			expect(p["taskHistoryStoreInitialized"]).toBe(false)
+			const item = await p["getTaskHistoryItem"]("task-a")
+			expect(item?.id).toBe("task-a")
+		})
+
+		it("keeps the blob when it changes during the sweep", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			const itemC = makeItem("task-c", "C")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA, itemB], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`, `${TASKS_DIR}/task-b`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t"),
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "\t"),
+				},
+				beforeFlush: () => {
+					// A downgraded build appends task-c while the sweep
+					// awaits the directory check for task-a, which runs
+					// after the sweep's read of the blob.
+					let appended = false
+					vi.mocked(fsMockRef.access).mockImplementation(async (p) => {
+						const key = toKey(p)
+						if (key === `${TASKS_DIR}/task-a` && !appended) {
+							appended = true
+							state.taskHistory = [...(state.taskHistory as HistoryItem[]), itemC]
+						}
+						if (memDirs.has(key) || Array.from(memFiles.keys()).some((k) => k.startsWith(`${key}/`))) {
+							return undefined as never
+						}
+						throw errno("ENOENT", key)
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			// The appended entry is not in the backup, so the sweep must
+			// keep the blob and let the next startup retry. Capture the
+			// first window's state before the second build replaces it.
+			const firstContext = context
+			const firstState = state
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(firstContext.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(firstState.taskHistory).toStrictEqual([itemA, itemB, itemC])
+			expect(backup).toStrictEqual([itemA, itemB])
+
+			// The next startup reads all three entries and completes the
+			// sweep.
+			const second = await buildProvider({
+				globalState: { taskHistory: [itemA, itemB, itemC], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`, `${TASKS_DIR}/task-b`, `${TASKS_DIR}/task-c`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t"),
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "\t"),
+					[`${TASKS_DIR}/task-c/history_item.json`]: JSON.stringify(itemC, null, "\t"),
+				},
+			})
+			expect(second["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toBeUndefined()
+		})
+
+		it("merges the sweep backup with entries an earlier sweep backed up", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemOld = makeItem("task-old", "Old")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t"),
+					// An earlier sweep backed up an orphan that has no task
+					// directory; the orphan exists only in the backup.
+					[BACKUP_PATH]: JSON.stringify([itemOld], null, "\t"),
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toBeUndefined()
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(backup).toStrictEqual([itemA, itemOld])
+		})
+
+		it("keeps the blob when the backup file is not an array", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	"),
+					// Valid JSON that is not an array: the sweep must not
+					// treat it as empty and overwrite recoverable content.
+					[BACKUP_PATH]: JSON.stringify({ junk: true }, null, "	"),
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA])
+			// The malformed file is preserved for recovery.
+			expect(memFiles.get(BACKUP_PATH)).toContain("junk")
+		})
+
+		it("keeps entries an earlier sweep backed up when a second sweep runs", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			// First window sweeps [itemA] and writes the backup.
+			await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	"),
+				},
+			})
+			const firstBackup = memFiles.get(BACKUP_PATH)
+			expect(firstBackup).toBeDefined()
+
+			// A second window sweeps [itemB] against the same storage; its
+			// merge must keep the first window's entry.
+			const second = await buildProvider({
+				globalState: { taskHistory: [itemB], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-b`],
+				files: {
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "	"),
+					[BACKUP_PATH]: firstBackup!,
+				},
+			})
+
+			expect(second["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			expect(backup).toStrictEqual([itemB, itemA])
+		})
+		it("keeps ID-less backup entries stable across deferred sweeps", async () => {
+			const itemA = makeItem("task-a", "A")
+			const orphan = { number: 1, ts: 1, task: "no-id" } as unknown as HistoryItem
+			const providerWithOrphan = await buildProvider({
+				globalState: { taskHistory: [orphan, itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t"),
+					// A previous sweep wrote this backup; the blob was retained
+					// because that sweep's clear did not run.
+					[BACKUP_PATH]: JSON.stringify([orphan], null, "\t"),
+				},
+			})
+
+			expect(providerWithOrphan["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			const backup = JSON.parse(memFiles.get(BACKUP_PATH) ?? "[]") as HistoryItem[]
+			// The ID-less entry must not be appended a second time (CR 2873
+			// thread 4814737822).
+			expect(backup).toStrictEqual([orphan, itemA])
+		})
+
+		it("keeps the blob when the backup read-back does not match", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA, itemB], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`, `${TASKS_DIR}/task-b`],
+				files: {
+					[`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t"),
+					[`${TASKS_DIR}/task-b/history_item.json`]: JSON.stringify(itemB, null, "\t"),
+				},
+				beforeFlush: () => {
+					// The backup write succeeds but the stored content
+					// loses an entry, so the read-back cannot match.
+					vi.mocked(swjRef.safeWriteJson).mockImplementation(async (p, data) => {
+						const content = toKey(p) === BACKUP_PATH ? [(data as HistoryItem[])[0]] : data
+						memFiles.set(toKey(p), JSON.stringify(content, null, "\t"))
+						return undefined as never
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA, itemB])
+		})
+
+		it("keeps the blob when the backup read-back cannot be read", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+				beforeFlush: () => {
+					// The pre-check read and the writer's locked merge read
+					// succeed, so the backup write lands; only the post-write
+					// read-back fails.
+					let backupReads = 0
+					vi.mocked(fsMockRef.readFile).mockImplementation(async (p) => {
+						if (toKey(p) === BACKUP_PATH) {
+							backupReads += 1
+							if (backupReads >= 3) {
+								throw errno("EIO", toKey(p))
+							}
+						}
+						const key = toKey(p)
+						const content = memFiles.get(key)
+						if (content === undefined) {
+							throw errno("ENOENT", key)
+						}
+						return content
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			// The backup was written, so this is the read-back keep branch,
+			// not an early defer.
+			expect(memFiles.has(BACKUP_PATH)).toBe(true)
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA])
+		})
+
+		it("leaves the blob untouched while the backup write is pending", async () => {
+			const itemA = makeItem("task-a", "A")
+			let releaseWrite: (() => void) | undefined
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "	") },
+				beforeFlush: () => {
+					// Park the backup commit at its rename: the real writer has
+					// read, merged, and staged the temp file by then, and the
+					// assertions below run before the write lands.
+					let release: (() => void) | undefined
+					renameGate = {
+						promise: new Promise<void>((resolve) => {
+							release = resolve
+						}),
+						release: () => release?.(),
+					}
+					releaseWrite = () => renameGate?.release()
+				},
+			})
+
+			// The sweep is parked on the pending backup write: the blob
+			// must still be in globalState, untouched.
+			expect(releaseWrite).toBeInstanceOf(Function)
+			expect(state.taskHistory).toStrictEqual([itemA])
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+
+			releaseWrite!()
+			await new Promise((resolve) => setTimeout(resolve, 50))
+			expect(context.globalState.update).toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toBeUndefined()
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+		})
+
+		it("keeps the blob when a task directory access fails", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t") },
+				beforeFlush: () => {
+					vi.mocked(fsMockRef.access).mockImplementation(async (p) => {
+						const key = toKey(p)
+						if (key === `${TASKS_DIR}/task-a`) {
+							throw errno("EIO", key)
+						}
+						if (memDirs.has(key) || Array.from(memFiles.keys()).some((k) => k.startsWith(`${key}/`))) {
+							return undefined as never
+						}
+						throw errno("ENOENT", key)
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(true)
+			// An access failure is not evidence of absence: the sweep
+			// defers and keeps the blob.
+			expect(context.globalState.update).not.toHaveBeenCalledWith("taskHistory", undefined)
+			expect(state.taskHistory).toStrictEqual([itemA])
+			expect(memFiles.has(BACKUP_PATH)).toBe(false)
+			const initLog = vi
+				.mocked(outputChannel.appendLine)
+				.mock.calls.map((call) => String(call[0]))
+				.join(" | ")
+			expect(initLog).toContain("Legacy blob sweep deferred")
+		})
+
+		it("retries a transient backup read error in the fallback", async () => {
+			const itemA = makeItem("task-a", "A")
+			const p = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [BACKUP_PATH]: JSON.stringify([itemA], null, "\t") },
+				beforeFlush: () => {
+					// Store init fails, so the provider keeps the legacy
+					// fallback path.
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+					// The first backup read hits a transient I/O error.
+					let backupReads = 0
+					vi.mocked(fsMockRef.readFile).mockImplementation(async (p) => {
+						if (toKey(p) === BACKUP_PATH) {
+							backupReads += 1
+							if (backupReads === 1) {
+								throw errno("EIO", toKey(p))
+							}
+						}
+						const key = toKey(p)
+						const content = memFiles.get(key)
+						if (content === undefined) {
+							throw errno("ENOENT", key)
+						}
+						return content
+					})
+				},
+			})
+
+			expect(p["taskHistoryStoreInitialized"]).toBe(false)
+			const first = await p["getTaskHistoryItem"]("task-a")
+			expect(first).toBeUndefined()
+			// A transient read error must not be cached as absence: the
+			// next lookup reads the backup again.
+			const second = await p["getTaskHistoryItem"]("task-a")
+			expect(second?.id).toBe("task-a")
+		})
+
+		it("re-reads the backup after a cached miss when a peer extends it", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			let backupReads = 0
+			const pStale = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [BACKUP_PATH]: JSON.stringify([itemA], null, "\t") },
+				beforeFlush: () => {
+					// Store init fails, so the provider keeps the legacy
+					// fallback path; count the backup reads from here on.
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+					vi.mocked(fsMockRef.readFile).mockImplementation(async (pathArg) => {
+						if (toKey(pathArg) === BACKUP_PATH) {
+							backupReads += 1
+						}
+						const key = toKey(pathArg)
+						const content = memFiles.get(key)
+						if (content === undefined) {
+							throw errno("ENOENT", key)
+						}
+						return content
+					})
+				},
+			})
+
+			expect(pStale["taskHistoryStoreInitialized"]).toBe(false)
+			const cached = await pStale["getTaskHistoryItem"]("task-a")
+			expect(cached?.id).toBe("task-a")
+			const readsAfterCache = backupReads
+
+			// A peer window merges B into the shared backup and clears the
+			// blob while this window still holds its cached [A].
+			memFiles.set(BACKUP_PATH, JSON.stringify([itemB, itemA], null, "\t"))
+
+			// The cached miss must re-read the file and find B without a
+			// restart (CR 2873 thread 4815042571).
+			const found = await pStale["getTaskHistoryItem"]("task-b")
+			expect(found?.id).toBe("task-b")
+			expect(backupReads).toBe(readsAfterCache + 1)
+
+			// A cached hit keeps using the cache: no further read.
+			const again = await pStale["getTaskHistoryItem"]("task-a")
+			expect(again?.id).toBe("task-a")
+			expect(backupReads).toBe(readsAfterCache + 1)
+		})
+
+		it("re-resolves the backup root when the storage setting changes", async () => {
+			const itemA = makeItem("task-a", "A")
+			const itemB = makeItem("task-b", "B")
+			let backupReads = 0
+			const pRoot = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [BACKUP_PATH]: JSON.stringify([itemA], null, "\t") },
+				beforeFlush: () => {
+					// Store init fails, so the provider keeps the legacy
+					// fallback path.
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+					vi.mocked(fsMockRef.readFile).mockImplementation(async (pathArg) => {
+						if (toKey(pathArg) === BACKUP_PATH) {
+							backupReads += 1
+						}
+						const key = toKey(pathArg)
+						const content = memFiles.get(key)
+						if (content === undefined) {
+							throw errno("ENOENT", key)
+						}
+						return content
+					})
+				},
+			})
+
+			expect(pRoot["taskHistoryStoreInitialized"]).toBe(false)
+			const cached = await pRoot["getTaskHistoryItem"]("task-a")
+			expect(cached?.id).toBe("task-a")
+
+			// The user moves the storage root at runtime; a peer window
+			// writes its backup at the new root and clears the blob.
+			const movedRoot = `${STORAGE_ROOT}-moved`
+			vi.mocked(storageUtilsRef.getStorageBasePath).mockImplementation(async (defaultPath: string) =>
+				toKey(defaultPath) === STORAGE_ROOT ? movedRoot : toKey(defaultPath),
+			)
+			memFiles.set(`${movedRoot}/legacy-task-history.backup.json`, JSON.stringify([itemB, itemA], null, "\t"))
+
+			// The next miss must read at the NEW root (CR 2873 thread
+			// 4816587009), not stay pinned to the first resolution.
+			const found = await pRoot["getTaskHistoryItem"]("task-b")
+			expect(found?.id).toBe("task-b")
+			expect(backupReads).toBeGreaterThan(0)
+		})
+
+		it("recovers an interrupted backup replacement before confirming absence", async () => {
+			const itemA = makeItem("task-a", "A")
+			// The canonical backup is absent; an interrupted replacement
+			// left its committed content in a recovery file.
+			const recoveryFile = `${STORAGE_ROOT}/.legacy-task-history.backup.json.bak_1_unit.tmp`
+			const pRec = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [recoveryFile]: JSON.stringify([itemA], null, "\t") },
+				beforeFlush: () => {
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+				},
+			})
+
+			expect(pRec["taskHistoryStoreInitialized"]).toBe(false)
+			// The committed backup content must be restored and served
+			// instead of answering "Task not found" (CR 2873 thread
+			// 4816587011).
+			const found = await pRec["getTaskHistoryItem"]("task-a")
+			expect(found?.id).toBe("task-a")
+		})
+
+		it("returns no backup item once initialization completes during its read", async () => {
+			const itemA = makeItem("task-a", "A")
+			let releaseRead: (() => void) | undefined
+			const pAuth = await buildProvider({
+				globalState: { taskHistory: undefined, taskHistoryMigratedToFiles: true },
+				files: { [BACKUP_PATH]: JSON.stringify([itemA], null, "\t") },
+				beforeFlush: () => {
+					vi.mocked(fsMockRef.mkdir).mockReset().mockRejectedValue(new Error("store init failed"))
+					// Park the backup read; initialization "completes"
+					// while the lookup is awaiting it.
+					let release: (() => void) | undefined
+					readGate = {
+						promise: new Promise<void>((resolve) => {
+							release = resolve
+						}),
+						release: () => release?.(),
+					}
+					releaseRead = () => readGate?.release()
+				},
+			})
+
+			expect(pAuth["taskHistoryStoreInitialized"]).toBe(false)
+			const lookup = pAuth["getTaskHistoryItem"]("task-a")
+			;(pAuth as unknown as { taskHistoryStoreInitialized: boolean }).taskHistoryStoreInitialized = true
+			releaseRead!()
+			const result = await lookup
+			// The store is authoritative now and does not hold the task,
+			// so the stale backup item must not be delivered (CR 2873
+			// thread 4816587019).
+			expect(result).toBeUndefined()
+		})
+
+		it.each([
+			["mode switch", "mode"],
+			["profile switch", "apiConfigName"],
+		])("keeps a newer cost when a %s persists field-only", async (_name, field) => {
+			const itemA = makeItem("task-a", "A")
+			const pCost = await buildProvider({
+				globalState: { taskHistory: [itemA], taskHistoryMigratedToFiles: true },
+				dirs: [`${TASKS_DIR}/task-a`],
+				files: { [`${TASKS_DIR}/task-a/history_item.json`]: JSON.stringify(itemA, null, "\t") },
+			})
+
+			expect(pCost["taskHistoryStoreInitialized"]).toBe(true)
+			// A token save lands a newer cost after the caller's snapshot
+			// was taken: the cached item now holds it.
+			const newer = { ...itemA, totalCost: 9 }
+			await pCost.updateTaskHistory(newer, { broadcast: false })
+			expect(pCost["taskHistoryStore"].get("task-a")?.totalCost).toBe(9)
+
+			// The switch flow still holds the OLDER full-item snapshot:
+			// stub the lookup so the pre-fix full-item write replays it.
+			vi.spyOn(
+				pCost as unknown as { getTaskHistoryItem: (id: string) => Promise<HistoryItem | undefined> },
+				"getTaskHistoryItem",
+			).mockResolvedValue(itemA)
+
+			const taskDouble = { taskId: "task-a", emit: vi.fn(), setTaskApiConfigName: vi.fn() } as unknown as Task
+			const provider = pCost as unknown as {
+				getTaskHistoryItem: (id: string) => Promise<HistoryItem | undefined>
+				getCurrentTask: () => Task | undefined
+			}
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(taskDouble)
+
+			if (field === "mode") {
+				await (
+					pCost as unknown as {
+						handleModeSwitchUnlocked: (mode: string, task: Task | null) => Promise<void>
+					}
+				).handleModeSwitchUnlocked("arch", taskDouble)
+				const stored = pCost["taskHistoryStore"].get("task-a")
+				expect(stored?.totalCost).toBe(9)
+				expect(stored?.mode).toBe("arch")
+			} else {
+				await (
+					pCost as unknown as {
+						persistStickyProviderProfileToCurrentTask: (name: string) => Promise<void>
+					}
+				).persistStickyProviderProfileToCurrentTask("sticky-profile")
+				const stored = pCost["taskHistoryStore"].get("task-a")
+				expect(stored?.totalCost).toBe(9)
+				expect(stored?.apiConfigName).toBe("sticky-profile")
+			}
+		})
 	})
 })
