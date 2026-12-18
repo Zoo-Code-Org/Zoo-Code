@@ -90,6 +90,24 @@ describe("command output read display", () => {
 		expect(screen.getByText('search: "missing"')).toBeInTheDocument()
 	})
 
+	it("uses available metadata for each partial read descriptor", () => {
+		renderRead(
+			JSON.stringify({
+				tool: "readCommandOutput",
+				batchCommandOutputReads: [
+					{ readStart: 0, totalBytes: 4096 },
+					{ readStart: 0, readEnd: 512 },
+					{ searchPattern: "literal", matchCount: 1 },
+				],
+			}),
+			true,
+		)
+		const items = screen.getAllByRole("listitem")
+		expect(items[0]).toHaveTextContent("4.0 KB")
+		expect(items[1]).toBeEmptyDOMElement()
+		expect(items[2]).toHaveTextContent(/literal.+1 match$/)
+	})
+
 	it("shows every grouped read when expanded", () => {
 		const message = JSON.stringify({
 			tool: "readCommandOutput",

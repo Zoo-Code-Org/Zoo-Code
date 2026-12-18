@@ -536,6 +536,24 @@ describe("ChatView - Tool Batching Tests", () => {
 		},
 	)
 
+	it.each([
+		{ type: "ask", ask: "tool", text: JSON.stringify({ tool: "readCommandOutput" }) },
+		{ type: "say", say: "text", text: JSON.stringify({ tool: "readCommandOutput" }) },
+		{ type: "say", say: "api_req_started", text: JSON.stringify({ streamingFailedMessage: "Socket closed" }) },
+	] as const)("keeps the intervening $type row with payload $text separate from output reads", async (boundary) => {
+		renderChatView()
+		const output = JSON.stringify({ tool: "readCommandOutput", totalBytes: 12 })
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "tool", ts: 2, text: output },
+				{ ...boundary, ts: 3 },
+				{ type: "say", say: "tool", ts: 4, text: output },
+			],
+		})
+		await waitFor(() => expect(mockVirtuosoState.lastData.map(({ ts }) => ts)).toEqual([2, 3, 4]))
+	})
+
 	it("hides a standalone whitespace-only assistant row", async () => {
 		renderChatView()
 		mockPostMessage({
