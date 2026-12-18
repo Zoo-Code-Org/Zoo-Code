@@ -18,6 +18,9 @@
    precedence and fallback. Keep locked settings writes and defer catalog removal. *)
 (* Expected: 256 states and all seven faults unchanged. Real tests cover all
    selection pairs and each remaining catalog method through the public installer. *)
+(* Review: multiple substitutions in one string are covered by real tests.
+   Model gap: this table does not count placeholder occurrences. *)
+(* Refresh result: 256 states pass, seven faults fail, and 88 marketplace tests pass. *)
 EXTENDS Integers
 CONSTANTS ParseFirst, SinglePass, LiteralReplacement, PreserveKeys, SelectFirst, LiteralKeys, OverrideWins, Inputs, MethodIndices
 VARIABLE input

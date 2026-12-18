@@ -286,7 +286,7 @@ describe("SimpleInstaller", () => {
 			const template = {
 				command: "trusted-server",
 				args: ["{{path}}", "{{path}}"],
-				env: { TOKEN: "prefix {{api.key}} suffix", "{{path}}": "fixed" },
+				env: { TOKEN: "prefix {{api.key}} {{path}} suffix", "{{path}}": "fixed" },
 				disabled: false,
 				timeout: 60,
 				nested: [null, { value: "{{missing}}" }],
@@ -330,7 +330,7 @@ describe("SimpleInstaller", () => {
 						"test-mcp": {
 							...template,
 							args: [payload, payload],
-							env: { TOKEN: `prefix ${payload} suffix`, "{{path}}": "fixed" },
+							env: { TOKEN: `prefix ${payload} ${payload} suffix`, "{{path}}": "fixed" },
 						},
 					},
 				})
