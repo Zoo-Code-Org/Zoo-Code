@@ -593,6 +593,22 @@ describe("ChatView approval button behavior", () => {
 		expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
 	})
 
+	it("keeps the command active while Proceed and Kill are available", async () => {
+		const { container } = renderChatView()
+		const messages: ClineMessage[] = [
+			...autoApprovedCommandAsk(),
+			{ type: "ask", ask: "command_output", ts: 3, text: "Running" },
+		]
+		await act(async () => hydrateState(messages, true, "a", 2))
+		await screen.findByText("chat:proceedWhileRunning.title")
+		expect(screen.getByText("chat:killCommand.title")).toBeInTheDocument()
+		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+		expect(container.querySelector("[data-active-tool]")).toHaveAttribute("data-active-tool", "2")
+
+		await act(async () => hydrateState(messages, false, "a", null))
+		await waitFor(() => expect(container.querySelector("[data-active-tool]")).toBeNull())
+	})
+
 	it("moves the spinner between tools and keeps Stop available after the last tool", async () => {
 		const { container } = renderChatView()
 		const first = autoApprovedCommandAsk()

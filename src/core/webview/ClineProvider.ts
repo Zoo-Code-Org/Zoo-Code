@@ -3239,8 +3239,6 @@ export class ClineProvider
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
-			taskLoopActive: currentTask?.isTaskLoopActive ?? false,
-			activeToolTs: currentTask?.activeToolTs ?? null,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
 			clineMessages: currentTask?.clineMessages || [],
 			currentTaskTodos: currentTask?.todoList || [],
@@ -3395,6 +3393,8 @@ export class ClineProvider
 			platform: process.platform,
 			arch: process.arch,
 			debug: vscode.workspace.getConfiguration(Package.name).get<boolean>("debug", false),
+			taskLoopActive: currentTask?.isTaskLoopActive ?? false,
+			activeToolTs: currentTask?.activeToolTs ?? null,
 			// Keep this last. A build can finish during an earlier await (McpToolStatus.tla).
 			mcpToolStatus: currentTask?.mcpToolStatus?.value ?? null,
 		}
