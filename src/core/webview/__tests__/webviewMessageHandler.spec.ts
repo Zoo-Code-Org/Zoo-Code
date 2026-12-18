@@ -2362,14 +2362,12 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		// the members it needs on its own proxy rather than widening the double.
 		const proxy = mockClineProvider.contextProxy as unknown as {
 			setValues: (values: Record<string, unknown>) => Promise<void>
-			setProviderSettings: (settings: unknown) => Promise<void>
-			canReplaceProviderSettings: () => boolean
+			selectImportedProviderSettings: (settings: unknown) => Promise<boolean>
 		}
 		proxy.setValues = vi.fn(async (values) => {
 			Object.assign(stateCopy, values)
 		})
-		proxy.setProviderSettings = vi.fn(async () => undefined)
-		proxy.canReplaceProviderSettings = vi.fn(() => true)
+		proxy.selectImportedProviderSettings = vi.fn(async () => true)
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
 
 		;(fs.readFile as unknown as Mock).mockResolvedValue(
@@ -2488,7 +2486,7 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		vi.mocked(mockClineProvider.contextProxy.setValues).mockImplementation(async (values) => {
 			Object.assign(stateCopy, values)
 		})
-		vi.mocked(mockClineProvider.contextProxy.setProviderSettings).mockResolvedValue(undefined)
+		vi.mocked(mockClineProvider.contextProxy.selectImportedProviderSettings).mockResolvedValue(true)
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
 
 		// `fs` is a module mock whose static type is the real `fs`, so the mock members do

@@ -306,9 +306,7 @@ async function applySettingsImport(
 
 		// Import keeps saved profiles, but an empty selection cannot replace unavailable recovery data.
 		if (currentProvider) {
-			if (contextProxy.canReplaceProviderSettings(currentProvider)) {
-				await contextProxy.setProviderSettings(currentProvider, currentProviderName)
-			} else {
+			if (!(await contextProxy.selectImportedProviderSettings(currentProvider, currentProviderName))) {
 				warnings.push(
 					"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
 				)

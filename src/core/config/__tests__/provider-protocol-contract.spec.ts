@@ -454,7 +454,9 @@ describe("provider protocol contract", () => {
 			expect(save).not.toHaveBeenCalled()
 			if (status === "unreadable") await proxy.initialize()
 			await proxy.withProviderSettingsMutation((commit) => commit(replacement, "selected"), {
-				allowUnloaded: true,
+				kind: "select",
+				name: "selected",
+				profile: replacement,
 			})
 			await proxy.withProviderSettingsMutation(save)
 			expect(save).toHaveBeenCalledOnce()

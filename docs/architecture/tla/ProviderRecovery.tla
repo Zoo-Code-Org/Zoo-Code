@@ -1,6 +1,14 @@
 ------------------------- MODULE ProviderRecovery -------------------------
 EXTENDS TLC
 (***************************************************************************
+Intent refactor: callers declare edit, select, save or create; the owner decides permission before callbacks.
+Expected: decision faults expose both rejected valid selections and permitted destructive edits.
+Source: ContextProxy.assertProviderMutationAllowed. Sink: mutation callback supporting writes.
+Profile binding, raw name absence, target equality and metadata reads remain input oracles.
+Cost: one finite decision table and real mutation-entry regressions. Base passes in 136 states.
+Authority, automatic, metadata and selection-as-edit faults fail at 86, 86, 72 and 89 states.
+The first draft did not advance rejected decisions; its selection fault passed vacuously. The assignment was corrected.
+No new production bug was discovered by the model. Source tests cover the same accepted and rejected inputs.
 Domain ratchet: metadata reads must succeed before a supporting profile write.
 Read success is an oracle. Known finding and real caller tests replay the failed preflight.
 Source: ContextProxy.withProviderSettingsMutation and ordinary active writes.
@@ -20,13 +28,33 @@ Review ratchet #3093: covered 1, added 1, gap 1 (raw named-profile rewriting).
 Raw profile names and schema results are oracles. Tests check those helpers.
 ***************************************************************************)
 CONSTANT Fault
-VARIABLES readable, metadataReadable, entry, written
-vars == <<readable, metadataReadable, entry, written>>
-Init == /\ readable \in BOOLEAN /\ metadataReadable \in BOOLEAN /\ entry \in {"patch", "selection", "new", "automatic", "rename", "save", "delete", "inactive"} /\ written = FALSE
-Save == /\ ~written /\ (metadataReadable \/ Fault = "metadata") /\ (readable \/ entry \in {"selection", "new"} \/ Fault = "unguarded" \/ (Fault = "automatic" /\ entry = "automatic"))
-        /\ written' = TRUE /\ UNCHANGED <<readable, metadataReadable, entry>>
+VARIABLES readable, metadataReadable, entry, bound, rawNew, unchangedTarget, attempted, written
+vars == <<readable, metadataReadable, entry, bound, rawNew, unchangedTarget, attempted, written>>
+ProfileEntries == {"selection", "new", "save"}
+Intent == CASE entry = "selection" -> IF Fault = "selectionAsEdit" THEN "edit" ELSE "select"
+            [] entry = "new" -> "create" [] entry = "save" -> "save" [] OTHER -> "edit"
+Init == /\ readable \in BOOLEAN /\ metadataReadable \in BOOLEAN
+        /\ entry \in {"patch", "selection", "new", "automatic", "rename", "save", "delete", "inactive"}
+        /\ bound \in IF entry \in ProfileEntries THEN BOOLEAN ELSE {FALSE}
+        /\ rawNew \in IF entry \in {"new", "save"} THEN BOOLEAN ELSE {FALSE}
+        /\ unchangedTarget \in IF entry = "selection" THEN BOOLEAN ELSE {TRUE}
+        /\ attempted = FALSE /\ written = FALSE
+Permitted == CASE Intent = "create" -> bound /\ rawNew
+                [] Intent = "select" -> readable \/ (bound /\ unchangedTarget)
+                [] Intent = "save" -> readable \/ (bound /\ rawNew)
+                [] OTHER -> readable
+Attempt == /\ ~attempted /\ attempted' = TRUE
+           /\ written' = ((metadataReadable \/ Fault = "metadata") /\
+                (Permitted \/ Fault = "unguarded" \/ (Fault = "automatic" /\ entry = "automatic")))
+           /\ UNCHANGED <<readable, metadataReadable, entry, bound, rawNew, unchangedTarget>>
 MetadataBeforeSupportingWrites == written => metadataReadable
-Next == Save
-PreserveUnknown == written => readable \/ entry \in {"selection", "new"}
+PreserveUnknown == written => readable \/ (entry = "selection" /\ bound /\ unchangedTarget)
+                                      \/ (entry \in {"new", "save"} /\ bound /\ rawNew)
+DecisionMatchesIntent == attempted =>
+  (written = (metadataReadable /\ CASE entry = "new" -> bound /\ rawNew
+                                  [] entry = "selection" -> readable \/ (bound /\ unchangedTarget)
+                                  [] entry = "save" -> readable \/ (bound /\ rawNew)
+                                  [] OTHER -> readable))
+Next == Attempt
 Spec == Init /\ [][Next]_vars
 =============================================================================

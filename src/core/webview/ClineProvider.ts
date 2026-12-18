@@ -140,11 +140,7 @@ import {
 	ProviderSettingsUnavailableError,
 	ProviderSettingsResetCleanupError,
 } from "../config/ContextProxy"
-import {
-	assertProviderProfileBound,
-	isNewProviderProfileName,
-	parseActiveProviderValues,
-} from "../config/activeProviderSettings"
+import { assertProviderProfileBound, parseActiveProviderValues } from "../config/activeProviderSettings"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
@@ -2375,8 +2371,9 @@ export class ClineProvider
 			return id
 		}
 		return this.contextProxy.withProviderSettingsMutation(persist, {
-			allowUnloaded: async () =>
-				!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
+			kind: "save",
+			name,
+			profile: providerSettings,
 		})
 	}
 
@@ -2431,11 +2428,16 @@ export class ClineProvider
 		}
 	}
 
+	/** Explicit selection can recover a complete profile when ordinary activation is blocked. */
+	async selectProviderProfile(args: { name: string } | { id: string }) {
+		return this.enqueueProviderProfileMutation((signal) =>
+			this.activateProviderProfileUnlocked(args, undefined, signal, "select"),
+		)
+	}
+
 	async activateProviderProfile(
 		args: { name: string } | { id: string },
 		options?: {
-			/** Only an explicit user selection can repair an unavailable record. */
-			allowUnloaded?: boolean
 			/** Mode and history restoration must not revive an empty reset snapshot. */
 			automatic?: boolean
 			persistModeConfig?: boolean
@@ -2453,8 +2455,6 @@ export class ClineProvider
 	private async activateProviderProfileUnlocked(
 		args: { name: string } | { id: string },
 		options?: {
-			/** Only an explicit user selection can repair an unavailable record. */
-			allowUnloaded?: boolean
 			/** Mode and history restoration must not revive an empty reset snapshot. */
 			automatic?: boolean
 			persistModeConfig?: boolean
@@ -2463,6 +2463,7 @@ export class ClineProvider
 			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
+		intent: "edit" | "select" = "edit",
 	): Promise<void> {
 		if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
 		const candidate = await this.providerSettingsManager.getProfile(args)
@@ -2522,7 +2523,7 @@ export class ClineProvider
 					this.emit(RooCodeEventName.ProviderProfileChanged, { name, provider: providerSettings.apiProvider })
 				}
 			},
-			{ allowUnloaded: !!options?.allowUnloaded && !!candidate.apiProvider },
+			intent === "select" ? { kind: "select", name: candidate.name, profile: candidate } : { kind: "edit" },
 		)
 	}
 

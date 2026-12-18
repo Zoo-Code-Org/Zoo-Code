@@ -457,10 +457,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 					confirmProfileDeletion()
 					const { webviewMessageHandler } = await import("../webviewMessageHandler")
 					await webviewMessageHandler(provider, { type: "deleteApiConfiguration", text: "default" })
-				} else
-					await expect(
-						provider.activateProviderProfile({ name: "default" }, { allowUnloaded: true }),
-					).rejects.toThrow()
+				} else await expect(provider.selectProviderProfile({ name: "default" })).rejects.toThrow()
 
 				expect(save).not.toHaveBeenCalled()
 				expect(activate).not.toHaveBeenCalled()
@@ -656,7 +653,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		await provider.contextProxy.initialize()
 		const manager = provider.providerSettingsManager
 		vi.mocked(manager.activateProfile).mockClear()
-		const selection = provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: explicit })
+		const selection = explicit
+			? provider.selectProviderProfile({ name: "test-config" })
+			: provider.activateProviderProfile({ name: "test-config" })
 		if (explicit) {
 			await expect(selection).resolves.toBeUndefined()
 			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
@@ -673,9 +672,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		const manager = provider.providerSettingsManager
 		vi.mocked(manager.getProfile).mockResolvedValue({ name: "test-config" })
 		vi.mocked(manager.activateProfile).mockClear()
-		await expect(
-			provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: true }),
-		).rejects.toThrow("could not be loaded")
+		await expect(provider.selectProviderProfile({ name: "test-config" })).rejects.toThrow("could not be loaded")
 		expect(manager.activateProfile).not.toHaveBeenCalled()
 		expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
 	})
