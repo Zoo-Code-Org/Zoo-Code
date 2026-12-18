@@ -338,10 +338,9 @@ export class DiffViewProvider {
 		const absolutePath = path.resolve(this.cwd, this.relPath)
 		const updatedDocument = this.activeDiffEditor.document
 		const editedContent = updatedDocument.getText()
-		const relPath = this.relPath
 
-		if (!updatedDocument.isDirty || (await updatedDocument.save())) {
-			this.notifyFileEditCommitted(relPath)
+		if (updatedDocument.isDirty) {
+			await updatedDocument.save()
 		}
 
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
@@ -452,16 +451,6 @@ export class DiffViewProvider {
 
 			return { newProblemsMessage, userEdits: undefined, finalContent: normalizedEditedContent }
 		}
-	}
-
-	private notifyFileEditCommitted(relPath: string) {
-		const task = this.taskRef.deref()
-		const provider = task?.providerRef.deref()
-		if (!task || provider?.getCurrentTask() !== task) return
-		void provider.postMessageToWebview({
-			type: "fileEditCommitted",
-			fileEdit: { path: getReadablePath(this.cwd, relPath), taskId: task.taskId },
-		})
 	}
 
 	/**
@@ -1169,7 +1158,6 @@ export class DiffViewProvider {
 		// Write the content directly to the file
 		await createDirectoriesForFile(absolutePath)
 		await fs.writeFile(absolutePath, content, "utf-8")
-		this.notifyFileEditCommitted(relPath)
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1184,8 +1172,8 @@ export class DiffViewProvider {
 			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			if (doc.isDirty && (await doc.save())) {
-				this.notifyFileEditCommitted(relPath)
+			if (doc.isDirty) {
+				await doc.save()
 			}
 
 			// Force a small delay to ensure diagnostics are triggered

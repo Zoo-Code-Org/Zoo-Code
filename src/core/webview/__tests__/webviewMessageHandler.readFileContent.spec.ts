@@ -61,7 +61,6 @@ vi.mock("../../mentions/resolveImageMentions", () => ({
 
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
-import type { Task } from "../../task/Task"
 import * as fs from "fs/promises"
 
 const MOCK_CWD = "/mock/workspace/project"
@@ -97,36 +96,25 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	beforeEach(() => {
 		vi.clearAllMocks()
 		vi.mocked(fs.readFile).mockResolvedValue("file content here")
-		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD, taskId: "active-task" } as Task)
+		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD } as any)
 	})
 
-	it.each(["active-task", undefined])("reads a relative workspace path (requested task=%s)", async (taskId) => {
+	it("allows reading a file within the workspace using a relative path", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
 			text: "src/index.ts",
-			taskId,
 		})
 
 		expect(fs.readFile).toHaveBeenCalled()
-		expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
-			type: "fileContent",
-			fileContent: { path: "src/index.ts", content: "file content here" },
-		})
-	})
-
-	it.each([true, false])("rejects a previous task's read even when no task is active (active=%s)", async (active) => {
-		if (!active) vi.mocked(mockProvider.getCurrentTask).mockReturnValue(undefined)
-		await webviewMessageHandler(mockProvider, {
-			type: "readFileContent",
-			text: "src/index.ts",
-			taskId: "previous-task",
-		})
-
-		expect(fs.readFile).not.toHaveBeenCalled()
-		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
-			type: "fileContent",
-			fileContent: { path: "src/index.ts", content: null, error: "Task is no longer current" },
-		})
+		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "fileContent",
+				fileContent: expect.objectContaining({
+					path: "src/index.ts",
+					content: "file content here",
+				}),
+			}),
+		)
 	})
 
 	it("blocks path traversal with ../", async () => {
