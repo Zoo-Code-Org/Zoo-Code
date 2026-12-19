@@ -7,7 +7,7 @@ import { looksLikeFilePath } from "@roo-code/types"
 // GoogleAuth uses the credential type to select its authentication mechanism.
 // Allow only service-account fields consumed by its JWT client.
 const serviceAccountCredentialsSchema = z.object({
-	type: z.literal("service_account"),
+	type: z.literal("service_account").optional(),
 	client_email: z.string().trim().min(1),
 	private_key: z
 		.string()
@@ -74,7 +74,7 @@ export function parseVertexJsonCredentials(value: string | undefined): JWTInput 
 		return undefined
 	}
 
-	return result.data
+	return { ...result.data, type: "service_account" }
 }
 
 export function logVertexCredentialFallback(hasKeyFile: boolean, isVertex: boolean): void {

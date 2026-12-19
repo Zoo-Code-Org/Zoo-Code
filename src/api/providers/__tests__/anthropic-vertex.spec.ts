@@ -1,5 +1,7 @@
 // npx vitest run src/api/providers/__tests__/anthropic-vertex.spec.ts
 
+import { generateKeyPairSync } from "node:crypto"
+
 import { Anthropic } from "@anthropic-ai/sdk"
 import { AnthropicVertex } from "@anthropic-ai/vertex-sdk"
 import { GoogleAuth } from "google-auth-library"
@@ -92,7 +94,10 @@ describe("VertexHandler", () => {
 			const credentials = {
 				type: "service_account",
 				client_email: "test@test-project.iam.gserviceaccount.com",
-				private_key: "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
+				private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+					type: "pkcs8",
+					format: "pem",
+				}),
 			}
 
 			handler = new AnthropicVertexHandler({

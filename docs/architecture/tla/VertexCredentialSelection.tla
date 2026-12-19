@@ -7,20 +7,22 @@
 \* present and report the chosen fallback.
 \* Expect: base holds; accepting bad keys or hiding fallback fails.
 \* Review ratchet: PR #2992 initial review adds key validity and fallback
-\* diagnostic (2 added). Parsing and provider constructors are real-code tests.
+\* diagnostic. Candidate review adds Gemini environment mode and accepts an
+\* old service-account shape without type (1 covered, 2 added, 1 parser gap).
 \* Cost: one bounded model and focused parser/provider tests.
-\* Result: base 24 states pass; NoKeyCheck 19 and NoFallbackReport 17
-\* states fail. The model found no new defect beyond the review findings.
+\* Result: base 48 states passes; NoKeyCheck 37, NoFallbackReport 33,
+\* and NoGeminiPin 34 fail. Model found no new defect beyond review.
 
-CONSTANT CheckKey, ReportFallback
+CONSTANT CheckKey, ReportFallback, PinGeminiMode
 
-VARIABLES inline, keyFile, provider, selected, reported
-vars == <<inline, keyFile, provider, selected, reported>>
+VARIABLES inline, keyFile, provider, enterprise, selected, reported
+vars == <<inline, keyFile, provider, enterprise, selected, reported>>
 
 Init ==
     /\ inline \in {"valid", "bad-key", "unsupported", "empty"}
     /\ keyFile \in BOOLEAN
     /\ provider \in {"gemini", "vertex"}
+    /\ enterprise \in BOOLEAN
     /\ selected = "none"
     /\ reported = FALSE
 
@@ -31,7 +33,7 @@ Select ==
                     ELSE IF keyFile THEN "file"
                     ELSE IF provider = "vertex" THEN "adc" ELSE "api-key"
     /\ reported' = ReportFallback /\ inline \in {"bad-key", "unsupported"}
-    /\ UNCHANGED <<inline, keyFile, provider>>
+    /\ UNCHANGED <<inline, keyFile, provider, enterprise>>
 
 Next == Select
 Spec == Init /\ [][Next]_vars
@@ -40,6 +42,7 @@ TypeOK ==
     /\ inline \in {"valid", "bad-key", "unsupported", "empty"}
     /\ keyFile \in BOOLEAN
     /\ provider \in {"gemini", "vertex"}
+    /\ enterprise \in BOOLEAN
     /\ selected \in {"none", "inline", "file", "adc", "api-key"}
     /\ reported \in BOOLEAN
 
@@ -48,4 +51,7 @@ RejectedInlineUsesFile ==
 
 RejectedInlineReported ==
     (selected # "none" /\ inline \in {"bad-key", "unsupported"}) => reported
+
+ApiKeyUsesGemini ==
+    selected = "api-key" => (~enterprise \/ PinGeminiMode)
 ====

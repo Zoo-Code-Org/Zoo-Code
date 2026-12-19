@@ -103,15 +103,20 @@ describe("parseVertexJsonCredentials", () => {
 	it.each([
 		EXTERNAL_ACCOUNT_JSON,
 		JSON.stringify({ type: "authorized_user" }),
+		JSON.stringify({ type: "authorized_user", client_id: "id", client_secret: "secret", refresh_token: "token" }),
 		JSON.stringify({ ...VALID_CREDS, type: "external_account" }),
 		JSON.stringify({ ...VALID_CREDS, private_key: "" }),
 		JSON.stringify({ ...VALID_CREDS, client_email: 42 }),
-		JSON.stringify({ ...VALID_CREDS, type: undefined }),
 		"null",
 		"[]",
 	])("rejects unsupported credential JSON without logging input (case %#)", (input) => {
 		expect(parseVertexJsonCredentials(input)).toBeUndefined()
 		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Google Cloud Key File Path"))
+	})
+
+	it("normalizes an older service account without a type field", () => {
+		expect(parseVertexJsonCredentials(JSON.stringify({ ...VALID_CREDS, type: undefined }))).toEqual(VALID_CREDS)
+		expect(warnSpy).not.toHaveBeenCalled()
 	})
 
 	it.each([" ", "not-a-private-key"])("rejects an unusable signing key without logging it", (privateKey) => {
@@ -238,6 +243,7 @@ it.each([
 		} else {
 			const [args] = authCtor.mock.calls[0]
 			expect(args.googleAuthOptions).toBeUndefined()
+			if (_name === "Gemini") expect(args.vertexai).toBe(false)
 		}
 	} finally {
 		warnSpy.mockRestore()
@@ -288,6 +294,7 @@ describe("GeminiHandler vertex credentials wiring", () => {
 		expect(warnSpy).toHaveBeenCalledTimes(2)
 		expect(googleGenAICtor).toHaveBeenCalledTimes(1)
 		const args = googleGenAICtor.mock.calls[0][0]
+		expect(args.vertexai).toBe(true)
 		// With only a path-shaped vertexJsonCredentials (no vertexKeyFile),
 		// the ternary falls all the way through to the bare isVertex branch:
 		// new GoogleGenAI({ vertexai: true, project, location }) — no

@@ -274,7 +274,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 					})
 				: isVertex
 					? new GoogleGenAI({ vertexai: true, project, location })
-					: new GoogleGenAI({ apiKey })
+					: new GoogleGenAI({ apiKey, vertexai: false })
 	}
 
 	async *createMessage(
