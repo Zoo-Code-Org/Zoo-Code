@@ -10,7 +10,6 @@ export const experimentIds = [
 	"preventFocusDisruption",
 	"imageGeneration",
 	"runSlashCommand",
-	"customTools",
 	"parallelToolExecution",
 	"dynamicThinkingEffort",
 ] as const
@@ -27,7 +26,6 @@ export const experimentsSchema = z.object({
 	preventFocusDisruption: z.boolean().optional(),
 	imageGeneration: z.boolean().optional(),
 	runSlashCommand: z.boolean().optional(),
-	customTools: z.boolean().optional(),
 	parallelToolExecution: z.boolean().optional(),
 	dynamicThinkingEffort: z.boolean().optional(),
 })

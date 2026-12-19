@@ -273,6 +273,7 @@ describe("Opencode Go Fetchers", () => {
 				"deepseek-v4-pro",
 				"deepseek-v4-flash",
 				"deepseek-v4.1-flash",
+				"deepseek-v4.1-flash-fast",
 				"deepseek-v4-flash-vision-exp",
 				"qwen3.7-max",
 				"qwen3.8-max",
