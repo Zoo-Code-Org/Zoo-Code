@@ -592,6 +592,31 @@ describe("reasoning.ts", () => {
 				}),
 			).toEqual({ type: "adaptive", display: "summarized" })
 		})
+
+		// Mythos 5.2 is the same model as Fable 5.2 under a gated ID, so it sends
+		// the identical adaptive-thinking shape with the drop_block stopgap.
+		it.each(
+			[true, false, undefined].flatMap((enabled) =>
+				[undefined, 1024, 32768].map((budget) => ({ enabled, budget })),
+			),
+		)("maps Claude Mythos 5.2 enabled=$enabled budget=$budget", ({ enabled, budget }) => {
+			const result = getAnthropicProviderReasoning({
+				modelId: "claude-mythos-5-2",
+				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
+				reasoningBudget: budget,
+				settings: { enableReasoningEffort: enabled },
+			})
+
+			expect(result).toEqual(
+				enabled
+					? {
+							type: "adaptive",
+							display: "summarized",
+							block_binding: { prefix_mismatch_behavior: "drop_block" },
+						}
+					: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+			)
+		})
 	})
 
 	describe("getOpenAiReasoning", () => {

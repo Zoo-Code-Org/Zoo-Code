@@ -2070,7 +2070,7 @@ describe("AnthropicHandler", () => {
 			)
 		})
 
-		describe.each(["claude-fable-5-1", "claude-fable-5-2"])("%s tool choice", (apiModelId) => {
+		describe.each(["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2"])("%s tool choice", (apiModelId) => {
 			it.each([
 				["required with default parallel calls", "required" as const, undefined, false],
 				[
@@ -2459,6 +2459,39 @@ describe("AnthropicHandler", () => {
 				// No effort level is forwarded: the API default (high) applies, as on
 				// Fable 5.1.
 				expect(requestBody?.effort).toBeUndefined()
+				const betas = String(lastRequestOptions()?.headers?.["anthropic-beta"]).split(",")
+				expect(betas).toContain("thinking-binding-controls-2026-08-01")
+				expect(betas).toContain("prompt-caching-2024-07-31")
+			},
+		)
+
+		it.each([true, false, undefined])(
+			"sends valid thinking params for Claude Mythos 5.2 with enableReasoningEffort=%s",
+			async (enableReasoningEffort) => {
+				// Mythos 5.2 is the same model as Fable 5.2 under a gated ID, so it
+				// sends the identical adaptive-thinking shape, stopgap, and betas.
+				const mythosHandler = new AnthropicHandler({
+					apiKey: "test-api-key",
+					apiModelId: "claude-mythos-5-2",
+					enableReasoningEffort,
+				})
+				const stream = mythosHandler.createMessage(systemPrompt, [
+					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
+				])
+				await collectStream(stream)
+
+				const requestBody = lastRequestBody()
+				expect(requestBody?.thinking).toEqual(
+					enableReasoningEffort
+						? {
+								type: "adaptive",
+								display: "summarized",
+								block_binding: { prefix_mismatch_behavior: "drop_block" },
+							}
+						: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+				)
+				expect(requestBody?.thinking).not.toHaveProperty("budget_tokens")
+				expect(requestBody?.temperature).toBeUndefined()
 				const betas = String(lastRequestOptions()?.headers?.["anthropic-beta"]).split(",")
 				expect(betas).toContain("thinking-binding-controls-2026-08-01")
 				expect(betas).toContain("prompt-caching-2024-07-31")
