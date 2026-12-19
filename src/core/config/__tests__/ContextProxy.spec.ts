@@ -1052,7 +1052,7 @@ describe("ContextProxy", () => {
 	})
 
 	describe("legacy plaintext secret migration", () => {
-		it("backs up the plaintext MiMo key before clearing the old location", async () => {
+		it("backs up an unbound plaintext MiMo key without deleting the recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -1065,10 +1065,10 @@ describe("ContextProxy", () => {
 			// An encrypted backup alone is not an authoritative destination/key pair.
 			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
 			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBeUndefined()
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
-		it("keeps an existing MiMo secret when clearing the old location", async () => {
+		it("keeps an existing MiMo secret and the unbound plaintext recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -1083,7 +1083,7 @@ describe("ContextProxy", () => {
 			expect(mockSecrets.store).not.toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
 			// Keep the legacy copy as backup; do not bind it to an independently loaded endpoint.
 			expect(proxyWithExistingSecret.getSecret("mimoApiKey")).toBeUndefined()
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
 		it("does not write when no legacy key exists", async () => {

@@ -8,6 +8,7 @@ import {
 	SECRET_STATE_KEYS,
 	GLOBAL_STATE_KEYS,
 	GLOBAL_SECRET_KEYS,
+	providerIdentifiers,
 	type ProviderSettings,
 	type GlobalSettings,
 	type SecretState,
@@ -214,43 +215,49 @@ export class ContextProxy {
 	}
 
 	/**
-	 * Moves each legacy plaintext secret into secret storage.
-	 *
-	 * A key listed in LEGACY_PLAINTEXT_SECRET_KEYS was stored in plaintext
-	 * global state before it became a secret-state key. The secret value wins
-	 * when both exist. The plaintext copy is deleted only after the secret is
-	 * stored, so a failed write keeps the only copy. A key whose secret read
-	 * failed is skipped: the plaintext value must not overwrite an unreadable
-	 * secret.
-	 *
-	 * Invariants LegacyKeyNotLost and ReadFailureBlocksMigration
-	 * (docs/architecture/tla/ProviderSecretGate.tla) pin this path.
+	 * Back up legacy plaintext keys without guessing their destination.
+	 * Clear a recovery copy only when a complete authoritative MiMo profile
+	 * contains the same key. Failed reads or writes preserve the plaintext.
+	 * ProviderSecretGate models retention and the ban on orphan-key binding.
 	 */
 	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>) {
 		for (const key of LEGACY_PLAINTEXT_SECRET_KEYS) {
 			if (failedSecretReads.has(key)) {
+				console.info("[ContextProxy] Legacy MiMo recovery data retained: secret read failed")
 				continue
 			}
-
 			try {
-				const plaintextValue = this.originalContext.globalState.get<string>(key)
-
-				if (!plaintextValue) {
-					continue
+				const migrate = async () => {
+					const plaintextValue = this.originalContext.globalState.get<unknown>(key)
+					if (typeof plaintextValue !== "string" || !plaintextValue) return
+					// Read the backup before checking profile authority.
+					const existing = await this.originalContext.secrets.get(key)
+					if (!existing) {
+						await this.originalContext.secrets.store(key, plaintextValue)
+					}
+					const active = await loadActiveProviderSettings(
+						this.originalContext.secrets,
+						this.stateCache.currentApiConfigName,
+						ACTIVE_PROVIDER_SECRET_KEY,
+					)
+					if (
+						active.status === "loaded" &&
+						active.values.apiProvider === providerIdentifiers.mimo &&
+						active.values[key] === plaintextValue &&
+						this.originalContext.globalState.get(key) === plaintextValue
+					) {
+						await this.originalContext.globalState.update(key, undefined)
+						console.info("[ContextProxy] Legacy MiMo recovery cleanup completed")
+					} else {
+						console.info(
+							"[ContextProxy] Legacy MiMo recovery data retained: no matching authoritative profile",
+						)
+					}
 				}
-
-				if (!this.secretCache[key]) {
-					await this.originalContext.secrets.store(key, plaintextValue)
-					this.secretCache[key] = plaintextValue
-				}
-
-				await this.originalContext.globalState.update(key, undefined)
+				await migrate()
 			} catch (error) {
-				// The logger is a no-op outside tests; keep the diagnostic visible in the extension host log.
 				console.error(
-					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${
-						error instanceof Error ? error.message : String(error)
-					}`,
+					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${error instanceof Error ? error.message : String(error)}`,
 				)
 			}
 		}
@@ -809,6 +816,7 @@ export class ContextProxy {
 		await this.originalContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, record)
 		this.activeProviderSettings = next
 		this.canPatchProviderSettings = true
+		await this.migrateLegacyPlaintextSecrets(new Set<string>())
 	}
 
 	/**
