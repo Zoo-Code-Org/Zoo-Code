@@ -259,6 +259,33 @@ describe("formatWorkbook", () => {
 	})
 
 	describe("workbook formatting limits", () => {
+		it("does not create missing rows while scanning a sparse sheet", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse rows")
+			sheet.getCell("A50000").value = "last row"
+
+			expect(sheet.findRow(1)).toBeUndefined()
+			expect(formatWorkbook(workbook)).toContain("last row")
+			expect(sheet.findRow(1)).toBeUndefined()
+		})
+
+		it("does not mark a styled blank row past the row limit as truncated", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled tail")
+			sheet.getCell("A1").value = "kept"
+			sheet.getCell("A60000").font = { bold: true }
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: Styled tail ---\nkept")
+		})
+
+		it("reports the first populated row beyond the row limit", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse tail")
+			sheet.getCell("A100000").value = "excluded"
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: Sparse tail ---\n[... truncated at row 100000 ...]")
+		})
+
 		it("charges styled blank rows before scanning a later populated row", async () => {
 			const workbook = new ExcelJS.Workbook()
 			const sheet = workbook.addWorksheet("Styled blanks")

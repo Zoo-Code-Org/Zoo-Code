@@ -62,7 +62,6 @@ export async function extractTextFromXLSX(source: Buffer): Promise<string> {
 export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 	let excelText = ""
 	let remainingCells = CELL_LIMIT
-	const rowLimitReached = Symbol()
 	const workbookLimitReached = Symbol()
 	// Keep room for the truncation notice inside the text limit.
 	const textLimit = TEXT_LIMIT - WORKBOOK_TRUNCATED.length - 1
@@ -82,47 +81,48 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 
 			append(`--- Sheet: ${worksheet.name} ---\n`)
 
-			try {
-				// Check each row before ExcelJS filters rows through hasValues.
-				worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
-					if (rowNumber > ROW_LIMIT) {
+			// findRow skips gaps without creating them. eachRow filters styled blank
+			// rows through hasValues before the cell budget can count them.
+			for (let rowNumber = 1; rowNumber <= worksheet.rowCount; rowNumber++) {
+				const row = worksheet.findRow(rowNumber)
+				if (!row) {
+					continue
+				}
+				if (rowNumber > ROW_LIMIT) {
+					if (row.hasValues) {
 						append(`[... truncated at row ${rowNumber} ...]\n`)
-						// ExcelJS ignores callback return values.
-						throw rowLimitReached
+						break
 					}
+					continue
+				}
 
-					remainingCells -= row.cellCount
-					if (remainingCells < 0) {
+				remainingCells -= row.cellCount
+				if (remainingCells < 0) {
+					throw workbookLimitReached
+				}
+
+				const remainingText = textLimit - excelText.length
+				let rowText = ""
+				let previousColumn = 1
+				let hasContent = false
+				row.eachCell((cell, column) => {
+					const cellText = formatCellValue(cell)
+					const gap = column - previousColumn
+					if (gap + cellText.length > remainingText - rowText.length) {
 						throw workbookLimitReached
 					}
-
-					const remainingText = textLimit - excelText.length
-					let rowText = ""
-					let previousColumn = 1
-					let hasContent = false
-					row.eachCell((cell, column) => {
-						const cellText = formatCellValue(cell)
-						const gap = column - previousColumn
-						if (gap + cellText.length > remainingText - rowText.length) {
-							throw workbookLimitReached
-						}
-						rowText += "\t".repeat(gap) + cellText
-						previousColumn = column
-						hasContent ||= cellText.trim().length > 0
-					})
-
-					if (hasContent) {
-						// Keep trailing empty fields if the row already has cells in those columns.
-						const trailing = row.cellCount - previousColumn
-						if (trailing + 1 > remainingText - rowText.length) {
-							throw workbookLimitReached
-						}
-						append(rowText + "\t".repeat(trailing) + "\n")
-					}
+					rowText += "\t".repeat(gap) + cellText
+					previousColumn = column
+					hasContent ||= cellText.trim().length > 0
 				})
-			} catch (error) {
-				if (error !== rowLimitReached) {
-					throw error
+
+				if (hasContent) {
+					// Keep trailing empty fields if the row already has cells in those columns.
+					const trailing = row.cellCount - previousColumn
+					if (trailing + 1 > remainingText - rowText.length) {
+						throw workbookLimitReached
+					}
+					append(rowText + "\t".repeat(trailing) + "\n")
 				}
 			}
 
