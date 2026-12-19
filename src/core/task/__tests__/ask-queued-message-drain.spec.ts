@@ -1,4 +1,5 @@
 import { Task } from "../Task"
+import { RooCodeEventName } from "@roo-code/types"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 type QueueTaskTestAccess = {
@@ -93,6 +94,44 @@ describe("Task.ask queued message drain", () => {
 		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
 		expect(task.messageQueueService.messages).toHaveLength(1)
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued before output")
+	})
+
+	it.each(["api_req_failed", "auto_approval_max_req_reached"] as const)(
+		"keeps queued feedback for the next request during %s",
+		async (askType) => {
+			const task = await createTask()
+			task.messageQueueService.addMessage("retry feedback")
+
+			const pending = task.ask(askType, "Request failed", false)
+			const access = getQueueTaskTestAccess(task)
+			await vi.waitFor(() => expect(access.lastMessageTs).toBeDefined())
+			task.clineMessages.push({ ts: access.lastMessageTs!, type: "ask", ask: askType, text: "Request failed" })
+			await new Promise<void>((resolve) => setTimeout(resolve, 2_100))
+			expect(task.emit).toHaveBeenCalledWith(RooCodeEventName.TaskIdle, task.taskId)
+			task.approveAsk()
+			await pending
+
+			expect(task.messageQueueService.messages.map((message) => message.text)).toEqual(["retry feedback"])
+		},
+	)
+
+	it("keeps queued feedback during a partial edit cleanup ask", async () => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("keep this feedback")
+
+		const pending = task.ask(
+			"tool",
+			JSON.stringify({ tool: "appliedDiff" }),
+			false,
+			undefined,
+			undefined,
+			undefined,
+			false,
+		)
+		setTimeout(() => task.approveAsk(), 0)
+		await pending
+
+		expect(task.messageQueueService.messages.map((message) => message.text)).toEqual(["keep this feedback"])
 	})
 
 	it.each(["finishTask", "newTask"])("queued feedback overrides auto-approval for %s", async (tool) => {
@@ -351,7 +390,7 @@ describe("Task.ask queued message drain", () => {
 		access.addToClineMessages = vi.fn(() => addingAsk)
 		task.messageQueueService.addMessage("Still durable")
 		const ask = task.ask("tool", JSON.stringify({ tool: "finishTask" }), false)
-		await Promise.resolve()
+		await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
 		access.lastMessageTs = Date.now() + 1
 		finishAddingAsk()
 
@@ -370,7 +409,7 @@ describe("Task.ask queued message drain", () => {
 		access.addToClineMessages = vi.fn(() => addingAsk)
 		task.messageQueueService.addMessage("Persist me later")
 		const ask = task.ask("completion_result", "Done", false)
-		await Promise.resolve()
+		await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
 		setAbortLatch(task, true)
 		finishAddingAsk()
 

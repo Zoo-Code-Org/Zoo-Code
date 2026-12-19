@@ -607,7 +607,9 @@ describe("editFileTool", () => {
 			)
 
 			const askCalls = mockTask.ask.mock.calls
-			const hasFinalToolAsk = askCalls.some((call: any[]) => call[0] === "tool" && call[2] === false)
+			const hasFinalToolAsk = askCalls.some(
+				(call: any[]) => call[0] === "tool" && call[2] === false && call[6] === false,
+			)
 			expect(hasFinalToolAsk).toBe(true)
 		})
 

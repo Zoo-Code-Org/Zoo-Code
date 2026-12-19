@@ -226,7 +226,7 @@ export function isBlanketDenyEngaged(
 }
 
 function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolution | undefined {
-	if (type === "command_output") {
+	if (type === "command_output" || type === "api_req_failed" || type === "auto_approval_max_req_reached") {
 		return undefined
 	}
 
@@ -879,7 +879,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		this.messageQueueService.on("stateChanged", this.messageQueueStateChangedHandler)
-		this.messageQueueService.on("drained", (queued) => this.submitQueuedMessage(queued))
 
 		// Set up diff strategy
 		this.diffStrategy = new MultiSearchReplaceDiffStrategy(diffFuzzyThreshold)
@@ -1465,7 +1464,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		message: Anthropic.MessageParam,
 		reasoning?: string,
 		source = { api: this.api, apiConfiguration: this.apiConfiguration },
-	): Promise<void> {
+	): Promise<boolean> {
 		const resolvesPendingAction =
 			this.pendingAction &&
 			message.role === "user" &&
@@ -1501,6 +1500,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.assistantMessageSavedToHistory = saved
 			this.resolveAssistantMessagePersistence(saved)
 		}
+		return saved
 	}
 
 	/** Cancels the current persistence generation before creating the next assistant-turn boundary. */
@@ -1939,6 +1939,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		progressStatus?: ToolProgressStatus,
 		isProtected?: boolean,
 		autoApprovalContext?: AutoApprovalContext,
+		allowQueuedResponse = true,
 	): Promise<{
 		response: ClineAskResponse
 		text?: string
@@ -1997,6 +1998,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Prequeued feedback can still interrupt a task handoff or answer a
 		// conversation prompt. Operation policy answers always take precedence.
 		const queueMayAnswerThisAsk =
+			allowQueuedResponse &&
 			!isProtected &&
 			!(blanketDenyEngaged && type === "command") &&
 			policy.decision !== "deny" &&
@@ -2163,9 +2165,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// block (via the `pWaitFor`).
 		const isBlocking = !(this.askResponse !== undefined || this.lastMessageTs !== askTs)
 		const isMessageQueued = !this.messageQueueService.isEmpty()
-		// Keep queued user messages intact during command_output asks. Those asks
-		// are terminal flow-control, not conversational turns.
-		const shouldDrainQueuedMessageForAsk = type !== "command_output"
 		const isStatusMutable = !partial && isBlocking && !isMessageQueued && approval.decision === "ask"
 
 		let queuedMessageId: string | undefined
@@ -2316,7 +2315,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			} else {
 				this.messageQueueService.releaseMessage(queuedMessage.id)
 			}
-		} else if (shouldDrainQueuedMessageForAsk && isMessageQueued) {
+		} else if (isMessageQueued) {
 			// The claim gate (per-turn latch, or blanket deny engaged for a command
 			// ask) left the queued message untouched. If the policy still leaves the
 			// prompt pending, the non-empty queue keeps `isStatusMutable` false, so
@@ -2851,9 +2850,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			{ isNonInteractive: true } /* options */,
 			contextCondense,
 		)
-
-		// Process any queued messages after condensing completes
-		this.processQueuedMessages()
 	}
 
 	async say(
@@ -4120,16 +4116,73 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Add environment details as its own text block, separate from tool
 			// results.
-			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+			const baseUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+			const finalUserContent = [...baseUserContent]
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
-			const shouldAddUserMessage = shouldAddUserMessageToHistory({
-				retryAttempt: currentItem.retryAttempt,
-				isEmptyUserContent,
-			})
-			if (shouldAddUserMessage) {
-				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
-				this.messageCounts.user++
+			const firstAttempt = (currentItem.retryAttempt ?? 0) === 0
+			const queuedMessage = firstAttempt && !this.abort ? this.messageQueueService.claimNextMessage() : undefined
+			const shouldAddUserMessage =
+				!!queuedMessage ||
+				shouldAddUserMessageToHistory({
+					retryAttempt: currentItem.retryAttempt,
+					isEmptyUserContent,
+				})
+			let queuedMessageSaved = false
+			let queuedMessageIncluded = false
+			let feedbackTs: number | undefined
+			const historyLength = this.apiConversationHistory.length
+			try {
+				if (queuedMessage) {
+					const queuedContent = await this.userInputContent(queuedMessage.text, queuedMessage.segments)
+					// The user can remove the message while mention expansion waits for a file.
+					if (
+						!this.abort &&
+						this.messageQueueService.messages.some((message) => message.id === queuedMessage.id)
+					) {
+						finalUserContent.push(...queuedContent, ...formatResponse.imageBlocks(queuedMessage.images))
+						queuedMessageIncluded = true
+					}
+				}
+				if (shouldAddUserMessage && (!queuedMessage || queuedMessageIncluded || !isEmptyUserContent)) {
+					// The row timestamp must precede the API turn for edit and rewind.
+					feedbackTs = queuedMessageIncluded ? Date.now() : undefined
+					const saved = await this.addToApiConversationHistory({
+						role: "user",
+						content: finalUserContent,
+					})
+					if (queuedMessageIncluded && !saved) {
+						// Keep the tool results and continue the turn. A later request can
+						// retry the queued feedback without sending it twice.
+						this.apiConversationHistory.pop()
+						if (!isEmptyUserContent) {
+							await this.addToApiConversationHistory({ role: "user", content: baseUserContent })
+						}
+					} else {
+						queuedMessageSaved = queuedMessageIncluded && saved
+					}
+					if (!queuedMessageIncluded || saved || !isEmptyUserContent) this.messageCounts.user++
+				}
+			} catch (error) {
+				if (queuedMessage && this.apiConversationHistory.length > historyLength) {
+					this.apiConversationHistory.pop()
+				}
+				throw error
+			} finally {
+				if (queuedMessage) {
+					if (queuedMessageSaved && queuedMessageIncluded) {
+						this.messageQueueService.removeMessage(queuedMessage.id)
+						await this.addToClineMessages({
+							ts: feedbackTs!,
+							type: "say",
+							say: "user_feedback",
+							text: queuedMessage.text,
+							images: queuedMessage.images,
+						})
+					} else {
+						this.messageQueueService.releaseMessage(queuedMessage.id)
+					}
+				}
 			}
 
 			// Since we sent off a placeholder api_req_started message to update the
@@ -6635,33 +6688,5 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this._messageManager = new MessageManager(this)
 		}
 		return this._messageManager
-	}
-
-	private submitQueuedMessage(queued: QueuedMessage): void {
-		setTimeout(() => {
-			this.submitUserMessage(queued.text, queued.images, undefined, undefined, queued.segments).catch((err) =>
-				console.error(`[Task] Failed to submit queued message:`, err),
-			)
-		}, 0)
-	}
-
-	/**
-	 * Process any queued messages by dequeuing and submitting them.
-	 * This ensures that queued user messages are sent when appropriate,
-	 * preventing them from getting stuck in the queue.
-	 *
-	 * @param context - Context string for logging (e.g., the calling tool name)
-	 */
-	public processQueuedMessages(): void {
-		try {
-			if (!this.messageQueueService.isEmpty()) {
-				const queued = this.messageQueueService.drain()
-				if (queued) {
-					this.submitQueuedMessage(queued)
-				}
-			}
-		} catch (e) {
-			console.error(`[Task] Queue processing error:`, e)
-		}
 	}
 }

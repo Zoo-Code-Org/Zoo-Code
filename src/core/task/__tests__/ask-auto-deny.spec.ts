@@ -742,7 +742,7 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		clearIntervalSpy.mockRestore()
 	})
 
-	it("the next turn's tool ask consumes the queued message once the latch reset clears it", async () => {
+	it("the next turn saves queued feedback after the latch reset clears it", async () => {
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
 		attachTurnHarness(task)
@@ -758,11 +758,8 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		await task.recursivelyMakeClineRequests([{ type: "text", text: "next turn" }], false)
 		expect(task["blanketDeniedCommandThisTurn"]).toBe(false)
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "a.txt" }), false)
-
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("queued feedback")
 		expect(queue.messages).toHaveLength(0)
+		expect(JSON.stringify(task.apiConversationHistory)).toContain("queued feedback")
 	})
 
 	it("does not emit TaskInteractive or retain the armed timer when the task aborts during the 2 s window", async () => {

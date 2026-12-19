@@ -4,8 +4,10 @@ import { DispatchState } from "../../task/dispatchState"
 import { describe, it, expect, beforeEach, beforeAll, vi } from "vitest"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import { presentAssistantMessage } from "../presentAssistantMessage"
+import { useMcpToolTool } from "../../tools/UseMcpToolTool"
 import { validateToolUse } from "../../tools/validateToolUse"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
+import type { Task } from "../../task/Task"
 
 type UserContentBlock = Anthropic.TextBlockParam | Anthropic.ImageBlockParam | Anthropic.ToolResultBlockParam
 
@@ -152,6 +154,37 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 		const imageBlocks = mockTask.userMessageContent.filter((item: any) => item.type === "image")
 		expect(imageBlocks.length).toBeGreaterThan(0)
 		expect(imageBlocks[0].source.data).toBe("base64ImageData")
+	})
+
+	it("keeps image-only feedback when a native MCP approval is declined", async () => {
+		mockTask.assistantMessageContent = [
+			{
+				type: "mcp_tool_use",
+				id: "call_mcp_image_denied",
+				name: "mcp_server_tool",
+				serverName: "server",
+				toolName: "tool",
+				arguments: {},
+				partial: false,
+			},
+		]
+		mockTask.ask = vi
+			.fn()
+			.mockResolvedValue({ response: "messageResponse", images: ["data:image/png;base64,AA=="] })
+		mockTask.providerRef = { deref: () => ({ getMcpHub: () => undefined }) }
+		const handle = vi.spyOn(useMcpToolTool, "handle").mockImplementation(async (_task, _block, callbacks) => {
+			await callbacks.askApproval("tool", "MCP approval")
+		})
+		try {
+			await presentAssistantMessage(mockTask as unknown as Task, baseSnapshot)
+			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", undefined, ["data:image/png;base64,AA=="])
+			expect(mockTask.userMessageContent).toContainEqual(
+				expect.objectContaining({ type: "tool_result", tool_use_id: "call_mcp_image_denied" }),
+			)
+			expect(mockTask.userMessageContent).toContainEqual(expect.objectContaining({ type: "image" }))
+		} finally {
+			handle.mockRestore()
+		}
 	})
 
 	it("should convert to string when no images are present (native tool calling)", async () => {

@@ -36,7 +36,6 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		| "rooIgnoreController"
 		| "rooProtectedController"
 		| "say"
-		| "processQueuedMessages"
 		| "didEditFile"
 	>
 	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
@@ -61,7 +60,6 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 				isWriteProtected: vi.fn().mockReturnValue(false),
 			} as unknown as Task["rooProtectedController"],
 			say: vi.fn().mockResolvedValue(undefined),
-			processQueuedMessages: vi.fn(),
 			didEditFile: false,
 		}
 
