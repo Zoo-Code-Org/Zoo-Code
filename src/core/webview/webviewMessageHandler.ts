@@ -2115,39 +2115,41 @@ export const webviewMessageHandler = async (
 		}
 		case "readFileContent": {
 			const relPath = message.text || ""
-			if (!relPath) {
-				await provider.postMessageToWebview({
+			const { requestId, taskId } = message
+			const task = provider.getCurrentTask()
+			const respond = (content: string | null, error?: string) =>
+				provider.postMessageToWebview({
 					type: "fileContent",
-					fileContent: { path: relPath, content: null, error: "No path provided" },
+					...(requestId !== undefined && { requestId }),
+					fileContent: { path: relPath, content, ...(error !== undefined && { error }) },
 				})
+			if (taskId !== undefined && task?.taskId !== taskId) {
+				await respond(null, "Task is no longer current")
+				break
+			}
+			if (!relPath) {
+				await respond(null, "No path provided")
 				break
 			}
 			try {
-				const cwd = getCurrentCwd()
+				const cwd = taskId === undefined ? getCurrentCwd() : task?.cwd
 				if (!cwd) {
-					await provider.postMessageToWebview({
-						type: "fileContent",
-						fileContent: { path: relPath, content: null, error: "No workspace path available" },
-					})
+					await respond(null, "No workspace path available")
 					break
 				}
 				const absPath = path.resolve(cwd, relPath)
-				// Workspace-boundary validation: prevent path traversal attacks
 				if (isPathOutsideWorkspace(absPath)) {
-					await provider.postMessageToWebview({
-						type: "fileContent",
-						fileContent: { path: relPath, content: null, error: "Path is outside workspace" },
-					})
+					await respond(null, "Path is outside workspace")
 					break
 				}
 				const content = await fs.readFile(absPath, "utf-8")
-				await provider.postMessageToWebview({ type: "fileContent", fileContent: { path: relPath, content } })
+				if (taskId !== undefined && provider.getCurrentTask() !== task) {
+					await respond(null, "Task is no longer current")
+					break
+				}
+				await respond(content)
 			} catch (err) {
-				const errorMsg = err instanceof Error ? err.message : String(err)
-				await provider.postMessageToWebview({
-					type: "fileContent",
-					fileContent: { path: relPath, content: null, error: errorMsg },
-				})
+				await respond(null, err instanceof Error ? err.message : String(err))
 			}
 			break
 		}
