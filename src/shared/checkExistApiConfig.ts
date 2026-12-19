@@ -29,7 +29,7 @@ export function checkExistKey(config: ProviderSettings | undefined, zooCodeIsAut
 
 	// Zoo Gateway uses session auth (profile token and/or global Zoo Code login),
 	// not a traditional API key listed in SECRET_STATE_KEYS.
-	if (config.apiProvider === providerIdentifiers.zooGateway) {
+	if (config.apiProvider === providerIdentifiers.zooPaaS || config.apiProvider === providerIdentifiers.zooGateway) {
 		return Boolean(config.zooSessionToken) || Boolean(zooCodeIsAuthenticated)
 	}
 

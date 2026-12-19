@@ -93,6 +93,7 @@ describe("NanoGPT", () => {
 	const routerModels: RouterModels = {
 		openrouter: {},
 		"vercel-ai-gateway": {},
+		"zoo-paas": {},
 		"zoo-gateway": {},
 		litellm: {},
 		requesty: {},

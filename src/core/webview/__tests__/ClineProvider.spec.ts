@@ -7850,6 +7850,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPaaS]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: mockModels,
 				ollama: {},
@@ -7891,6 +7892,7 @@ describe("ClineProvider - Router Models", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty fail
 			.mockResolvedValueOnce(mockModels) // unbound success
 			.mockResolvedValueOnce(mockModels) // vercel-ai-gateway success
+			.mockResolvedValueOnce(mockModels) // zoo-paas success
 			.mockResolvedValueOnce(mockModels) // zoo-gateway success
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm fail
 			.mockResolvedValueOnce(mockModels) // opencode-go (public endpoint)
@@ -7908,6 +7910,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: {},
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPaaS]: mockModels,
 				"zoo-gateway": mockModels,
 				ollama: {},
 				lmstudio: {},
@@ -8014,6 +8017,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPaaS]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},

@@ -170,6 +170,7 @@ describe("Model Validation Functions", () => {
 		ollama: {},
 		lmstudio: {},
 		"vercel-ai-gateway": {},
+		"zoo-paas": {},
 		poe: {},
 		deepseek: {},
 		"opencode-go": {},
@@ -833,6 +834,20 @@ describe("Model Validation Functions", () => {
 				)
 				expect(result).toContain("settings:validation.providerNotAllowed")
 			})
+		})
+	})
+
+	describe("Zoo PaaS validation", () => {
+		it("requires Zoo Code authentication", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.zooPaaS,
+				zooPaaSModelId: "anthropic/claude-sonnet-4",
+			}
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization, false)).toBe(
+				"settings:validation.zooPaaSSignIn",
+			)
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization, true)).toBeUndefined()
 		})
 	})
 

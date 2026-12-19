@@ -88,6 +88,7 @@ import {
 	Kenari,
 	NanoGPT,
 	ZooGateway,
+	ZooPaaS,
 	MiniMax,
 	Mimo,
 } from "./providers"
@@ -301,7 +302,10 @@ const ApiOptions = ({
 		// Zoo Gateway renders its own auth-state error inline (sign-in card in
 		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
 		// without re-running this effect or threading auth state through validation.
-		if (apiConfiguration.apiProvider === providerIdentifiers.zooGateway) {
+		if (
+			apiConfiguration.apiProvider === providerIdentifiers.zooPaaS ||
+			apiConfiguration.apiProvider === providerIdentifiers.zooGateway
+		) {
 			setErrorMessage(undefined)
 			return
 		}
@@ -441,6 +445,12 @@ const ApiOptions = ({
 		if (zooGatewayIndex > 0) {
 			const [zooGatewayOption] = options.splice(zooGatewayIndex, 1)
 			options.unshift(zooGatewayOption)
+		}
+
+		const zooPaaSIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooPaaS)
+		if (zooPaaSIndex > 0) {
+			const [zooPaaSOption] = options.splice(zooPaaSIndex, 1)
+			options.unshift(zooPaaSOption)
 		}
 
 		return options
@@ -730,6 +740,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooGateway && (
 						<ZooGateway
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.zooPaaS && (
+						<ZooPaaS
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

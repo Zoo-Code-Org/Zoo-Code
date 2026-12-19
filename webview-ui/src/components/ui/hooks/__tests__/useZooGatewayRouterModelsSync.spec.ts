@@ -46,7 +46,9 @@ const makeQueryClient = () => createTestQueryClient()
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mockFetchRouterModels.mockResolvedValue(asRouterModels({ "zoo-gateway": zooModels }))
+	mockFetchRouterModels.mockImplementation(async (provider) =>
+		asRouterModels({ [provider ?? "zoo-gateway"]: zooModels }),
+	)
 })
 
 describe("useZooGatewayRouterModelsSync", () => {
@@ -61,14 +63,17 @@ describe("useZooGatewayRouterModelsSync", () => {
 		expect(mockFetchRouterModels).not.toHaveBeenCalled()
 	})
 
-	it("fetches zoo-gateway models on the zooGatewayCredentialsReady message when authenticated", async () => {
+	it("fetches both Zoo provider catalogs on the credentials-ready message when authenticated", async () => {
 		setAuthenticated(true)
 		const queryClient = makeQueryClient()
 
 		renderSyncHook(queryClient)
 		window.dispatchEvent(new MessageEvent("message", { data: { type: "zooGatewayCredentialsReady" } }))
 
-		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-gateway"))
+		await waitFor(() => {
+			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-gateway")
+			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-paas")
+		})
 	})
 
 	it("fetches once on the false -> true authentication transition", async () => {
@@ -81,7 +86,7 @@ describe("useZooGatewayRouterModelsSync", () => {
 		setAuthenticated(true)
 		rerender()
 
-		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledTimes(1))
+		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledTimes(2))
 	})
 
 	it("merges into the routerModels cache without clobbering other providers", async () => {
@@ -96,6 +101,7 @@ describe("useZooGatewayRouterModelsSync", () => {
 		await waitFor(() => {
 			const cached = queryClient.getQueryData<RouterModels>(["routerModels", "all"])
 			expect(cached?.["zoo-gateway"]).toEqual(zooModels)
+			expect(cached?.["zoo-paas"]).toEqual(zooModels)
 			expect(cached?.openrouter).toEqual(existingOpenrouter)
 		})
 	})

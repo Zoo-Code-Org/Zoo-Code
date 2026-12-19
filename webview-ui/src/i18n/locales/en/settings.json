@@ -716,6 +716,9 @@
 			"authenticated": "Authenticated",
 			"authenticatedAs": "Authenticated as {{name}}"
 		},
+		"zooPaaS": {
+			"signInDescription": "Sign in to use Zoo PaaS with your account"
+		},
 		"customModel": {
 			"capabilities": "Configure the capabilities and pricing for your custom OpenAI-compatible model. Be careful when specifying the model capabilities, as they can affect how Zoo Code performs.",
 			"maxTokens": {
@@ -1110,6 +1113,7 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
+		"zooPaaSSignIn": "Sign in to Zoo Code to use Zoo PaaS.",
 		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or an ARN in a US region with \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or a US region with \"{{crossRegionOption}}\"."

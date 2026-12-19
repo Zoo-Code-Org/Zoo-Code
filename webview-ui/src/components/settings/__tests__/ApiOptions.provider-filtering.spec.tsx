@@ -200,22 +200,29 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama") // dynamic provider
 	})
 
-	it("pins Zoo Gateway first while preserving alphabetical order for the remaining providers", () => {
+	it("pins Zoo PaaS first and Zoo Gateway second while preserving alphabetical order for other providers", () => {
 		renderWithProviders()
 
 		const options = getProviderOptions()
-		const remainingLabels = options.slice(1).map(({ label }) => label)
+		const remainingLabels = options.slice(2).map(({ label }) => label)
 
-		expect(options[0]?.value).toBe(providerIdentifiers.zooGateway)
+		expect(options.slice(0, 2).map(({ value }) => value)).toEqual([
+			providerIdentifiers.zooPaaS,
+			providerIdentifiers.zooGateway,
+		])
 		expect(remainingLabels).toEqual([...remainingLabels].sort((a, b) => a.localeCompare(b)))
 	})
 
-	it("pins Zoo Gateway first and OpenRouter second in the welcome view", () => {
+	it("pins Zoo PaaS, Zoo Gateway, and OpenRouter in that order in the welcome view", () => {
 		renderWithProviders({ ...defaultProps, fromWelcomeView: true })
 
 		const providerValues = getProviderOptions().map(({ value }) => value)
 
-		expect(providerValues.slice(0, 2)).toEqual([providerIdentifiers.zooGateway, providerIdentifiers.openrouter])
+		expect(providerValues.slice(0, 3)).toEqual([
+			providerIdentifiers.zooPaaS,
+			providerIdentifiers.zooGateway,
+			providerIdentifiers.openrouter,
+		])
 	})
 
 	it("does not reintroduce Zoo Gateway when an organization allow list excludes it", () => {

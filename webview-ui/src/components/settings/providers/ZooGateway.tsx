@@ -24,6 +24,14 @@ type ZooGatewayProps = {
 	simplifySettings?: boolean
 }
 
+type ZooProviderSettingsProps = ZooGatewayProps & {
+	provider: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPaaS
+	modelIdKey: "zooGatewayModelId" | "zooPaaSModelId"
+	serviceName: "Zoo Gateway" | "Zoo PaaS"
+	signInError: string
+	signInDescription: string
+}
+
 function isClaudeSonnetModelId(id: string) {
 	return /claude.*sonnet/i.test(id)
 }
@@ -49,14 +57,19 @@ export function pickZooGatewayDefaultModelId(modelIds: string[]) {
 	)
 }
 
-export const ZooGateway = ({
+const ZooProviderSettings = ({
 	apiConfiguration,
 	setApiConfigurationField,
 	routerModels,
 	organizationAllowList,
 	modelValidationError,
 	simplifySettings,
-}: ZooGatewayProps) => {
+	provider,
+	modelIdKey,
+	serviceName,
+	signInError,
+	signInDescription,
+}: ZooProviderSettingsProps) => {
 	const { t } = useAppTranslation()
 	const { zooCodeIsAuthenticated, zooCodeUserEmail, zooCodeUserName, zooCodeBaseUrl, uriScheme, deviceName } =
 		useExtensionState()
@@ -64,20 +77,20 @@ export const ZooGateway = ({
 	const authUrl = getZooCodeAuthUrl(uriScheme, zooCodeBaseUrl, deviceName)
 	const resolvedDashboardBase = zooCodeBaseUrl?.replace(/\/$/, "") || "https://www.zoocode.dev"
 
-	const zooModels = useMemo(() => routerModels?.[providerIdentifiers.zooGateway] ?? {}, [routerModels])
+	const zooModels = useMemo(() => routerModels?.[provider] ?? {}, [provider, routerModels])
 	const modelIds = useMemo(() => Object.keys(zooModels), [zooModels])
 	const resolvedDefaultModelId = useMemo(() => pickZooGatewayDefaultModelId(modelIds), [modelIds])
+	const currentModelId = apiConfiguration[modelIdKey]
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
 			return
 		}
 
-		const current = apiConfiguration.zooGatewayModelId
-		if (!current || !modelIds.includes(current)) {
-			setApiConfigurationField("zooGatewayModelId", resolvedDefaultModelId)
+		if (!currentModelId || !modelIds.includes(currentModelId)) {
+			setApiConfigurationField(modelIdKey, resolvedDefaultModelId)
 		}
-	}, [apiConfiguration.zooGatewayModelId, modelIds, resolvedDefaultModelId, setApiConfigurationField])
+	}, [currentModelId, modelIdKey, modelIds, resolvedDefaultModelId, setApiConfigurationField])
 
 	return (
 		<>
@@ -90,10 +103,8 @@ export const ZooGateway = ({
 				</div>
 				{!zooCodeIsAuthenticated ? (
 					<div className="flex flex-col gap-1">
-						<ApiErrorMessage errorMessage={t("settings:validation.zooGatewaySignIn")} />
-						<p className="text-xs text-vscode-descriptionForeground">
-							{t("settings:providers.zooGateway.signInDescription")}
-						</p>
+						<ApiErrorMessage errorMessage={signInError} />
+						<p className="text-xs text-vscode-descriptionForeground">{signInDescription}</p>
 						<VSCodeButtonLink href={authUrl} appearance="primary">
 							{t("settings:providers.zooGateway.signInButton")}
 						</VSCodeButtonLink>
@@ -114,13 +125,43 @@ export const ZooGateway = ({
 				setApiConfigurationField={setApiConfigurationField}
 				defaultModelId={resolvedDefaultModelId}
 				models={zooModels}
-				modelIdKey="zooGatewayModelId"
-				serviceName="Zoo Gateway"
+				modelIdKey={modelIdKey}
+				serviceName={serviceName}
 				serviceUrl={`${resolvedDashboardBase}/dashboard/models`}
 				organizationAllowList={organizationAllowList}
 				errorMessage={modelValidationError}
 				simplifySettings={simplifySettings}
 			/>
 		</>
+	)
+}
+
+export const ZooGateway = (props: ZooGatewayProps) => {
+	const { t } = useAppTranslation()
+
+	return (
+		<ZooProviderSettings
+			{...props}
+			provider={providerIdentifiers.zooGateway}
+			modelIdKey="zooGatewayModelId"
+			serviceName="Zoo Gateway"
+			signInError={t("settings:validation.zooGatewaySignIn")}
+			signInDescription={t("settings:providers.zooGateway.signInDescription")}
+		/>
+	)
+}
+
+export const ZooPaaS = (props: ZooGatewayProps) => {
+	const { t } = useAppTranslation()
+
+	return (
+		<ZooProviderSettings
+			{...props}
+			provider={providerIdentifiers.zooPaaS}
+			modelIdKey="zooPaaSModelId"
+			serviceName="Zoo PaaS"
+			signInError={t("settings:validation.zooPaaSSignIn")}
+			signInDescription={t("settings:providers.zooPaaS.signInDescription")}
+		/>
 	)
 }

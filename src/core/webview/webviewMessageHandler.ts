@@ -1567,6 +1567,7 @@ export const webviewMessageHandler = async (
 				: {
 						[providerIdentifiers.openrouter]: {},
 						[providerIdentifiers.vercelAiGateway]: {},
+						[providerIdentifiers.zooPaaS]: {},
 						[providerIdentifiers.zooGateway]: {},
 						[providerIdentifiers.litellm]: {},
 						[providerIdentifiers.requesty]: {},
@@ -1620,6 +1621,13 @@ export const webviewMessageHandler = async (
 				{
 					key: providerIdentifiers.vercelAiGateway,
 					options: { provider: providerIdentifiers.vercelAiGateway },
+				},
+				{
+					key: providerIdentifiers.zooPaaS,
+					options: {
+						provider: providerIdentifiers.zooPaaS,
+						apiKey: apiConfiguration.zooSessionToken,
+					},
 				},
 				{
 					key: providerIdentifiers.zooGateway,
@@ -3514,18 +3522,17 @@ export const webviewMessageHandler = async (
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
 
-				// Clear zooSessionToken from ALL provider profiles with apiProvider === "zoo-gateway".
-				// Profiles are user-renameable, so we cannot rely on a hardcoded name like "Zoo Gateway".
-				// We must scan all profiles and clear tokens from any that use the zoo-gateway provider.
+				// Check provider identity so renamed and inactive Zoo profiles also lose their session tokens.
 				try {
 					const allProfiles = await provider.providerSettingsManager.listConfig()
-					// Check if Zoo Gateway is the currently active profile by apiProvider identity
 					const currentSettings = provider.contextProxy.getProviderSettings()
-					const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
 					const currentApiConfigName = provider.contextProxy.getValues().currentApiConfigName
 
 					for (const entry of allProfiles) {
-						if (entry.apiProvider !== providerIdentifiers.zooGateway) {
+						if (
+							entry.apiProvider !== providerIdentifiers.zooGateway &&
+							entry.apiProvider !== providerIdentifiers.zooPaaS
+						) {
 							continue
 						}
 
@@ -3541,7 +3548,8 @@ export const webviewMessageHandler = async (
 							// because currentSettings (and therefore the live API handler) may still
 							// carry a stale token from before sign-out. Persisted-only profiles get
 							// rewritten only when they previously had a token to avoid no-op disk writes.
-							const isThisProfileActive = isZooGatewayActive && currentApiConfigName === entry.name
+							const isThisProfileActive =
+								currentSettings.apiProvider === entry.apiProvider && currentApiConfigName === entry.name
 
 							if (isThisProfileActive) {
 								await provider.upsertProviderProfile(entry.name, cleanedProfile, true)

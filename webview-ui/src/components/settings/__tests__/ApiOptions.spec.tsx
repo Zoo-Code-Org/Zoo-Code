@@ -5,7 +5,12 @@ import { retiredProviderIdentifiers, providerIdentifiers } from "@roo-code/types
 import { renderWithExtensionState, screen, fireEvent, within } from "@/utils/test-utils"
 
 import { type ModelInfo, type ProviderSettings, openAiModelInfoSaneDefaults } from "@roo-code/types"
-import { openAiCodexDefaultModelId, opencodeGoModels, zooGatewayDefaultModelId } from "@roo-code/types"
+import {
+	openAiCodexDefaultModelId,
+	opencodeGoModels,
+	zooPaaSDefaultModelId,
+	zooGatewayDefaultModelId,
+} from "@roo-code/types"
 
 import { useSelectedModel } from "@src/components/ui/hooks/useSelectedModel"
 
@@ -420,6 +425,22 @@ describe("ApiOptions", () => {
 
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("apiProvider", "zoo-gateway")
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("zooGatewayModelId", zooGatewayDefaultModelId, false)
+	})
+
+	it("initializes zooPaaSModelId to its default when switching provider to zoo-paas", () => {
+		const mockSetApiConfigurationField = vi.fn()
+
+		renderApiOptions({
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			setApiConfigurationField: mockSetApiConfigurationField,
+		})
+
+		const providerSelectContainer = screen.getByTestId("provider-select")
+		const providerSelect = providerSelectContainer.querySelector("select") as HTMLSelectElement
+		fireEvent.change(providerSelect, { target: { value: providerIdentifiers.zooPaaS } })
+
+		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("apiProvider", providerIdentifiers.zooPaaS)
+		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("zooPaaSModelId", zooPaaSDefaultModelId, false)
 	})
 
 	it("renders the Friendli provider form when friendli is selected", () => {
