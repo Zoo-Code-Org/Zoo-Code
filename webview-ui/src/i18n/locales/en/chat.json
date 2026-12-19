@@ -245,6 +245,7 @@
 		"wantsToGenerateImage": "Zoo wants to generate an image",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo wants to generate an image outside of the workspace",
 		"wantsToGenerateImageProtected": "Zoo wants to generate an image in a protected location",
+		"uploadImageToOpenRouter": "Send this input image to OpenRouter (openrouter.ai):",
 		"didGenerateImage": "Zoo generated an image",
 		"wantsToInsertWithLineNumber": "Zoo wants to insert content into this file at line {{lineNumber}}",
 		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file"

@@ -1,5 +1,7 @@
 // npx vitest run core/auto-approval/__tests__/allowedWriteFiles.spec.ts
 
+import path from "path"
+
 import { checkAutoApproval } from ".."
 import { CWD, baseState, type State } from "./fixtures"
 
@@ -139,6 +141,44 @@ describe("allowedWriteFiles auto-approval", () => {
 		// The same relative path, in another workspace, is another file.
 		expect(await askToWrite({ path: "notes.md", cwd: "/path/to/other-repo", state })).toEqual({
 			decision: "ask",
+		})
+	})
+
+	describe("image generation with an input", () => {
+		const cwd = process.cwd()
+		const input = path.resolve(cwd, "../fixtures/input.png")
+		const output = path.resolve(cwd, "output.png")
+		const targets = [
+			{ absolutePath: output, isOutsideWorkspace: false },
+			{ absolutePath: input, isOutsideWorkspace: true },
+		]
+		const approveImage = (state: Partial<State>, fileTargets = targets) =>
+			checkAutoApproval({
+				state: { ...baseState, ...state },
+				cwd,
+				ask: "tool",
+				text: JSON.stringify({ tool: "generateImage", path: "output.png", inputImage: input }),
+				fileTargets,
+			})
+
+		it.each<{ state: Partial<State>; decision: string }>([
+			{ state: { allowedWriteFiles: [output] }, decision: "ask" },
+			{ state: { alwaysAllowWrite: true, alwaysAllowReadOnly: true }, decision: "ask" },
+			{ state: { allowedReadFiles: [input] }, decision: "ask" },
+			{ state: { allowedReadFiles: [input], allowedWriteFiles: [output] }, decision: "approve" },
+			{ state: { allowedWriteFiles: [input, output] }, decision: "approve" },
+			{
+				state: { alwaysAllowWrite: true, alwaysAllowReadOnly: true, alwaysAllowReadOnlyOutsideWorkspace: true },
+				decision: "approve",
+			},
+		])("returns $decision with permissions $state", async ({ state, decision }) => {
+			expect(await approveImage(state)).toEqual({ decision })
+		})
+
+		it("asks if the input target is missing", async () => {
+			expect(
+				await approveImage({ allowedReadFiles: [input], allowedWriteFiles: [output] }, [targets[0]]),
+			).toEqual({ decision: "ask" })
 		})
 	})
 

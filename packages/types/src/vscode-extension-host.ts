@@ -1014,6 +1014,8 @@ export interface ClineSayTool {
 		| "updateTodoList"
 		| "skill"
 	path?: string
+	// Canonical input file sent to OpenRouter for generateImage.
+	inputImage?: string
 	// For readCommandOutput
 	readStart?: number
 	readEnd?: number

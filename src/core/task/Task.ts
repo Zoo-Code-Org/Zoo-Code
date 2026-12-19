@@ -2011,7 +2011,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// while the policy would have auto-answered it — holding a prompt no user
 		// has to see and stalling a hands-free session. Leaving the message
 		// unclaimed lets the policy decision stand and keeps the message queued.
-		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
+		// A queued chat message also cannot authorize sending a local image to an external provider.
+		const queueMayAnswerThisAsk =
+			!autoApprovalContext?.disallowQueuedApproval && !(blanketDenyEngaged && type === "command")
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
