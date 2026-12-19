@@ -596,6 +596,15 @@ function getSelectedModel({
 			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
 			return { id, info }
 		}
+		case providerIdentifiers.zooPass: {
+			const id = getValidatedModelId(
+				apiConfiguration.zooPassModelId,
+				routerModels[providerIdentifiers.zooPass],
+				defaultModelId,
+			)
+			const info = routerModels[providerIdentifiers.zooPass]?.[id]
+			return { id, info }
+		}
 		case providerIdentifiers.anthropic:
 		case providerIdentifiers.fakeAi: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId

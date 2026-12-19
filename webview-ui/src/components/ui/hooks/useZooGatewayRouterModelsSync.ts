@@ -14,7 +14,7 @@ import { useExtensionState } from "@src/context/ExtensionStateContext"
 import { fetchRouterModels } from "./useRouterModels"
 
 /**
- * Keeps zoo-gateway models in the shared routerModels query fresh when credentials
+ * Keeps Zoo provider models in the shared routerModels query fresh when credentials
  * become available (sign-in or profile seeding) without coupling auth to modelCache.
  */
 export function useZooGatewayRouterModelsSync() {
@@ -27,20 +27,22 @@ export function useZooGatewayRouterModelsSync() {
 			return
 		}
 
-		try {
-			const partial = await fetchRouterModels(providerIdentifiers.zooGateway)
-			const zooModels = partial[providerIdentifiers.zooGateway]
-			if (!zooModels || Object.keys(zooModels).length === 0) {
-				return
-			}
-
-			queryClient.setQueryData<RouterModels>(
-				[RouterModelsMessageType.routerModels, allRouterModelsProvider],
-				(current) => (current ? { ...current, [providerIdentifiers.zooGateway]: zooModels } : partial),
-			)
-		} catch {
-			// Ignore: bulk router fetch may still be in flight.
-		}
+		await Promise.all(
+			[providerIdentifiers.zooGateway, providerIdentifiers.zooPass].map(async (zooProvider) => {
+				try {
+					const partial = await fetchRouterModels(zooProvider)
+					const zooModels = partial[zooProvider]
+					if (zooModels && Object.keys(zooModels).length > 0) {
+						queryClient.setQueryData<RouterModels>(
+							[RouterModelsMessageType.routerModels, allRouterModelsProvider],
+							(current) => (current ? { ...current, [zooProvider]: zooModels } : partial),
+						)
+					}
+				} catch {
+					// Ignore: the bulk router fetch or the other Zoo catalog may still succeed.
+				}
+			}),
+		)
 	}, [queryClient, zooCodeIsAuthenticated])
 
 	useEffect(() => {
