@@ -498,8 +498,6 @@ Some content here.
 		}
 	})
 
-	// Supported header syntax pins (#3127). Each line is placed above a setext
-	// H2 underline unless the case brings its own underline.
 	describe("supported header syntax", () => {
 		it.each([1, 2, 3, 4, 5, 6])("recognizes ATX header level %i", (level) => {
 			const hashes = "#".repeat(level)
@@ -566,32 +564,56 @@ Some content here.
 			["empty setext text line", "\n---"],
 			["single-character setext text line", " \n---"],
 			["tab-only setext text line", "\t\t\n---"],
-			["excluded character inside the setext text run", " #a\n---"],
+			["invalid setext H1 text", " #a\n==="],
+			["setext H1 underline with a suffix", "Title\n=== x"],
+			["setext H1 underline with a prefix", "Title\na ==="],
+			["setext H2 underline with a suffix", "Title\n--- x"],
+			["setext H2 underline with a prefix", "Title\na ---"],
 			["indented excluded character before trailing text", `${" ".repeat(10)}#x\n---`],
 			["excluded character before the final two characters", "ab#x\n---"],
 		])("does not recognize a header for: %s", (_label, content) => {
 			expect(parseMarkdown(content)).toEqual([])
 		})
+
+		it.each(["#", "<", ">", "!", "[", "]", "`", "\t"])("rejects %j inside setext text", (character) => {
+			expect(parseMarkdown(`a${character}x\n---`)).toEqual([])
+		})
 	})
 
-	// The setext text-line check must keep accepting exactly the documented
-	// syntax, so the linear scan is compared against the original regex contract
-	// over an exhaustive corpus of short lines (#3127).
-	describe("setext text-line acceptance contract", () => {
-		const referenceSetextTextRegex = /^\s*[^#<>![\]`\t]+[^\n]$/
-
-		it("matches the regex contract on every short line above an H2 underline", () => {
-			const alphabet = ["", " ", "\t", "#", "x", "-", "=", "\r"]
-			const lines = [""]
+	// Compare public captures with the original recognition rules.
+	describe("header acceptance contract", () => {
+		function shortLines(alphabet: string[]): string[] {
+			let prefixes = [""]
+			const lines = [...prefixes]
 			for (let depth = 1; depth <= 4; depth++) {
-				const extended: string[] = []
-				for (const prefix of lines) {
-					for (const character of alphabet) {
-						extended.push(prefix + character)
-					}
-				}
-				lines.push(...extended)
+				prefixes = prefixes.flatMap((prefix) => alphabet.map((character) => prefix + character))
+				lines.push(...prefixes)
 			}
+			return lines
+		}
+
+		it("matches the original ATX captures on every short line", () => {
+			const referenceAtxRegex = /^(#{1,6})\s+(.+)$/
+			const mismatches = shortLines(["#", " ", "\t", "x", "\r", "\u00a0", "\u2028", "\u2029"]).filter((line) => {
+				const match = line.match(referenceAtxRegex)
+				const captures = parseMarkdown(line)
+				if (!match) {
+					return captures.length !== 0
+				}
+				const level = match[1].length
+				return (
+					captures.length !== 2 ||
+					captures[0].name !== `name.definition.header.h${level}` ||
+					captures[1].name !== `definition.header.h${level}` ||
+					captures.some((capture) => capture.node.text !== match[2].trim())
+				)
+			})
+			expect(mismatches).toEqual([])
+		})
+
+		it("matches the original setext rule on every short line above an H2 underline", () => {
+			const referenceSetextTextRegex = /^\s*[^#<>![\]`\t]+[^\n]$/
+			const lines = shortLines([" ", "\t", "#", "x", "-", "=", "\r", "\u00a0"])
 
 			const mismatches: string[] = []
 			for (const line of lines) {
@@ -609,24 +631,13 @@ Some content here.
 		})
 	})
 
-	// Recognition work must stay bounded on degenerate input (#3127). The bound
-	// follows the repository's processing-limit convention; the pre-fix regex
-	// took multiple seconds on these inputs.
+	// Long non-matching lines exercise the paths that previously retried whitespace splits.
 	describe("processing limits", () => {
-		it("stays bounded on a single long failing setext text line", () => {
-			const content = `${" ".repeat(100_000)}#x\n---`
-
-			const startedAt = performance.now()
-			const captures = parseMarkdown(content)
-
-			expect(captures).toEqual([])
-			expect(performance.now() - startedAt).toBeLessThan(2_000)
-		})
-
-		it("stays bounded on a large document of repeated degenerate lines", () => {
-			const degeneratePair = `${" ".repeat(10_000)}#x\n---\n`
-			const content = degeneratePair.repeat(100)
-
+		it.each([
+			["a long setext text line", `${" ".repeat(100_000)}#x\n---`],
+			["repeated setext text lines", `${" ".repeat(10_000)}#x\n---\n`.repeat(100)],
+			["a long ATX candidate in a CRLF file", `# ${" ".repeat(200_000)}x\r\n`],
+		])("stays bounded on %s", (_label, content) => {
 			const startedAt = performance.now()
 			const captures = parseMarkdown(content)
 
