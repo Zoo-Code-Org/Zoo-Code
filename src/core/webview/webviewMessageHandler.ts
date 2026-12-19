@@ -2476,13 +2476,19 @@ export const webviewMessageHandler = async (
 
 		case "startRemoteControlSession":
 		case "endRemoteControlSession": {
+			const starting = message.type === "startRemoteControlSession"
+			let success = false
 			try {
 				const { getZooRemoteControlBridge } = await import("../../extension")
-				await getZooRemoteControlBridge()?.setSessionActive(message.type === "startRemoteControlSession")
+				await getZooRemoteControlBridge()?.setSessionActive(starting)
+				success = true
 			} catch (error) {
 				provider.log(
 					`[ZooRemoteControl] session toggle failed: ${error instanceof Error ? error.message : String(error)}`,
 				)
+			}
+			if (starting) {
+				await provider.postMessageToWebview({ type: "remoteControlSessionStarted", success })
 			}
 			break
 		}

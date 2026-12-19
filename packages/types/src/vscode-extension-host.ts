@@ -107,6 +107,7 @@ export interface ExtensionMessage {
 		| "authenticatedUser"
 		| "condenseTaskContextStarted"
 		| "condenseTaskContextResponse"
+		| "remoteControlSessionStarted"
 		| typeof RouterModelsMessageType.singleRouterModelFetchResponse
 		| "indexingStatusUpdate"
 		| "indexCleared"

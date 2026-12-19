@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState, useMemo } from "react"
+import { memo, useRef, useState, useMemo } from "react"
+import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import {
 	ChevronUp,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react"
 import prettyBytes from "pretty-bytes"
 
-import { providerIdentifiers, type ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, type ClineMessage, type ExtensionMessage } from "@roo-code/types"
 
 import { getModelMaxOutputTokens } from "@roo/api"
 
@@ -96,16 +97,12 @@ const TaskHeader = ({
 		vscode.postMessage({ type: "switchTab", tab: "settings" })
 	}
 
-	// Connecting takes a few seconds before the extension reports the session as on.
+	// Connecting takes a few seconds; the extension reports when it has finished, whether it worked or not.
 	const [steerStarting, setSteerStarting] = useState(false)
-	if (steerStarting && remoteControlEnabled) {
-		setSteerStarting(false)
-	}
-	useEffect(() => {
-		if (!steerStarting) return
-		const timer = setTimeout(() => setSteerStarting(false), 15_000)
-		return () => clearTimeout(timer)
-	}, [steerStarting])
+	useEvent("message", (event: MessageEvent) => {
+		const message: ExtensionMessage = event.data
+		if (message.type === "remoteControlSessionStarted") setSteerStarting(false)
+	})
 
 	const startRemoteSessionAndOpenDashboard = () => {
 		setSteerStarting(true)

@@ -2,6 +2,7 @@ import { providerIdentifiers } from "@roo-code/types"
 // npx vitest src/components/chat/__tests__/TaskHeader.spec.tsx
 
 import React from "react"
+import { act } from "@testing-library/react"
 import { renderWithExtensionState, screen, fireEvent } from "@/utils/test-utils"
 
 import type { ProviderSettings } from "@roo-code/types"
@@ -558,6 +559,13 @@ describe("TaskHeader", () => {
 			expect(
 				mockPostMessage.mock.calls.filter(([message]) => message.type === "startRemoteControlSession"),
 			).toHaveLength(1)
+
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success: false } }),
+				)
+			})
+			expect(screen.getByRole("button", { name: "chat:task.steerRemotely" })).toBeEnabled()
 		})
 
 		it("shows the active remote session strip with dashboard and end-session actions", () => {
