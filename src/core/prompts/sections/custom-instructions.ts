@@ -78,6 +78,7 @@ async function directoryExists(dirPath: string, failures?: InstructionFailureCol
 		const stats = await fs.stat(dirPath)
 		return stats.isDirectory()
 	} catch (err) {
+		warnRejectedProjectRule(dirPath, err)
 		collectInstructionFailure(failures, dirPath, err)
 		return false
 	}
@@ -174,6 +175,7 @@ async function resolveSymLink(
 			await resolveSymLink(resolvedTarget, fileInfo, depth + 1, failures, projectRoot)
 		}
 	} catch (err) {
+		warnRejectedProjectRule(symlinkPath, err)
 		collectInstructionFailure(failures, sourcePath, err)
 	}
 }
@@ -246,6 +248,7 @@ async function readTextFilesFromDirectory(
 			})
 			.map(({ filename, content }) => ({ filename, content }))
 	} catch (err) {
+		warnRejectedProjectRule(dirPath, err)
 		collectInstructionFailure(failures, dirPath, err)
 		return []
 	}
@@ -287,6 +290,7 @@ async function readRulesDirectory(
 			? await readTextFilesFromDirectory(rulesDir, failures, boundary)
 			: []
 	} catch (err) {
+		warnRejectedProjectRule(rulesDir, err)
 		collectInstructionFailure(failures, rulesDir, err)
 		return []
 	}
@@ -364,6 +368,7 @@ async function readAgentRulesFile(
 			resolvedPath = fileInfo[0].resolvedPath
 		}
 	} catch (err) {
+		warnRejectedProjectRule(filePath, err)
 		collectInstructionFailure(failures, filePath, err)
 		return ""
 	}

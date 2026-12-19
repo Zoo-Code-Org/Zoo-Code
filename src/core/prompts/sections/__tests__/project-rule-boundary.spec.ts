@@ -108,12 +108,22 @@ it("rejects a different file handle before reading its content", async () => {
 	const outside = path.join(sibling, "fixture.md")
 	await fs.writeFile(local, "local guidance")
 	await fs.writeFile(outside, "external guidance")
-	const opened = await fs.open(outside, "r")
-	const read = vi.spyOn(opened, "readFile")
-	vi.spyOn(fs, "open").mockResolvedValueOnce(opened)
+	const nativeOpen = fs.open.bind(fs)
+	const handles: Awaited<ReturnType<typeof fs.open>>[] = []
+	let readCalls = 0
+	vi.spyOn(fs, "open").mockImplementation(async () => {
+		const opened = await nativeOpen(outside, "r")
+		handles.push(opened)
+		vi.spyOn(opened, "readFile").mockImplementation(async () => {
+			readCalls++
+			return ""
+		})
+		return opened
+	})
 	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
-	expect(read).not.toHaveBeenCalled()
-	expect(opened.fd).toBe(-1)
+	expect(handles).not.toHaveLength(0)
+	expect(readCalls).toBe(0)
+	for (const opened of handles) expect(opened.fd).toBe(-1)
 })
 
 it("accepts a Windows file when path and handle device numbers differ only above 32 bits", async () => {
@@ -230,3 +240,19 @@ it("warns when a project rule link leaves the workspace", async () => {
 	expect(await loadRuleFiles(workspace)).not.toContain("external guidance")
 	expect(warning).toHaveBeenCalledWith(expect.stringContaining(entry))
 })
+
+it.each(["AGENTS.md", ".roo/rules/rule.md", ".roo/rules"])(
+	"warns when %s points outside the workspace",
+	async (name) => {
+		const entry = path.join(workspace, name)
+		const outside = path.join(sibling, "external.md")
+		await fs.mkdir(path.dirname(entry), { recursive: true })
+		await fs.writeFile(outside, "external guidance")
+		await fs.symlink(name === ".roo/rules" ? sibling : outside, entry, "junction")
+		const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+		await addCustomInstructions("", "", workspace, "code", {
+			settings: { useAgentRules: true, enableSubfolderRules: true, todoListEnabled: true, newTaskRequireTodos: false },
+		})
+		expect(warning).toHaveBeenCalledWith(expect.stringContaining(entry))
+	},
+)
