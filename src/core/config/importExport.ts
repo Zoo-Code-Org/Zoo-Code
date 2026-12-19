@@ -142,12 +142,11 @@ function sanitizeGlobalSettings(rawGlobalSettings: unknown): {
 
 /**
  * Imports configuration from a specific file path.
- * Shares base functionality for import settings for both the manual
- * and automatic settings importing.
+ * Applies a settings file selected by the user.
  *
  * Holds the command-list lock for the whole import. Every caller resolves its
- * file path first — the settings dialog runs in `importSettings`, the auto-import
- * path checks its configured file — so the lock is never held across a dialog.
+ * file path first. The settings dialog runs in `importSettings`, so the lock
+ * is never held across a dialog.
  *
  * Uses lenient parsing to handle invalid/removed providers gracefully:
  * - Invalid apiProvider values are removed (profile is kept but needs reconfiguration)

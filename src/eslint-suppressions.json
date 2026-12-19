@@ -96,7 +96,7 @@
 	},
 	"api/providers/__tests__/native-ollama.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 21
+			"count": 18
 		}
 	},
 	"api/providers/__tests__/openai-codex-native-tool-calls.spec.ts": {
@@ -881,7 +881,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 195
+			"count": 194
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {
@@ -1086,7 +1086,7 @@
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 22
+			"count": 21
 		}
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {

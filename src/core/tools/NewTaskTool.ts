@@ -98,6 +98,7 @@ export class NewTaskTool extends BaseTool<"new_task"> {
 			const toolMessage = JSON.stringify({
 				tool: "newTask",
 				mode: targetMode.name,
+				modeSlug: mode,
 				content: message,
 				todos: todoItems,
 			})
@@ -147,6 +148,7 @@ export class NewTaskTool extends BaseTool<"new_task"> {
 		const partialMessage = JSON.stringify({
 			tool: "newTask",
 			mode: mode ?? "",
+			modeSlug: mode ?? "",
 			content: message ?? "",
 			todos: todos,
 		})

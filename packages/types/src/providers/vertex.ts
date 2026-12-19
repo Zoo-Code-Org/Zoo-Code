@@ -87,6 +87,21 @@ export const vertexModels = {
 		outputPrice: 15,
 		cacheReadsPrice: 0.15,
 	},
+	// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-helium
+	"gemini-helium": {
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Only implicit caching is supported.
+		supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		supportsReasoningBudget: false,
+		supportsTemperature: false,
+		inputPrice: 1.5,
+		outputPrice: 7.5,
+		cacheReadsPrice: 0.075,
+	},
 	// https://cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-argon
 	// Available in the global, us, and eu locations.
 	"gemini-4-argon": {
