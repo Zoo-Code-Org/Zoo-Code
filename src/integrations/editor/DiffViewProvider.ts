@@ -90,7 +90,7 @@ export class DiffViewProvider {
 		this.taskRef = new WeakRef(task)
 	}
 
-	async open(relPath: string): Promise<void> {
+	async open(relPath: string, validateTarget?: () => Promise<void>): Promise<void> {
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
@@ -111,6 +111,7 @@ export class DiffViewProvider {
 			)
 
 			if (existingDocument && existingDocument.isDirty) {
+				if (validateTarget) await validateTarget()
 				await existingDocument.save()
 			}
 		}
@@ -120,6 +121,7 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		if (fileExists) {
+			if (validateTarget) await validateTarget()
 			this.originalContent = await fs.readFile(absolutePath, "utf-8")
 		} else {
 			this.originalContent = ""
@@ -127,11 +129,17 @@ export class DiffViewProvider {
 
 		// For new files, create any necessary directories and keep track of new
 		// directories to delete if the user denies the operation.
+		if (validateTarget) await validateTarget()
 		this.createdDirs = await createDirectoriesForFile(absolutePath)
 
 		// Make sure the file exists before we open it.
 		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
+			if (validateTarget) {
+				await validateTarget()
+				await fs.writeFile(absolutePath, "", { flag: "wx" })
+			} else {
+				await fs.writeFile(absolutePath, "")
+			}
 		}
 
 		// If the file was already open, close it (must happen after showing the
@@ -1145,6 +1153,7 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		validateTarget?: () => Promise<void>,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1156,7 +1165,9 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
+		if (validateTarget) await validateTarget()
 		await createDirectoriesForFile(absolutePath)
+		if (validateTarget) await validateTarget()
 		await fs.writeFile(absolutePath, content, "utf-8")
 
 		// Open the document to ensure diagnostics are loaded
@@ -1173,6 +1184,7 @@ export class DiffViewProvider {
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
 			if (doc.isDirty) {
+				if (validateTarget) await validateTarget()
 				await doc.save()
 			}
 

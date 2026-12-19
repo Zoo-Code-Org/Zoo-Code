@@ -1,3 +1,4 @@
+import { resolveApprovalFileTarget } from "../helpers/approvalFileTarget"
 /**
  * Tests for ReadFileTool - Codex-inspired file reading with indentation mode support.
  *
@@ -37,6 +38,20 @@ vi.mock("path", async () => {
 		resolve: vi.fn().mockImplementation((...args) => {
 			return args.join("/")
 		}),
+	}
+})
+
+vi.mock("fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs")>()
+	return {
+		...actual,
+		promises: {
+			...actual.promises,
+			realpath: (target: string) =>
+				target === "/test" || target.startsWith("/test/")
+					? Promise.resolve(target)
+					: actual.promises.realpath(target),
+		},
 	}
 })
 
@@ -925,11 +940,14 @@ describe("ReadFileTool", () => {
 					return { response: answer.response, text: JSON.stringify(permissions) }
 				})
 				const updateFileResult = vi.fn()
-				const filesToApprove = (answer.files ?? ["file1.ts", "file2.ts"]).map((path) => ({
-					path,
-					status: "pending" as const,
-					entry: { path },
-				}))
+				const filesToApprove = await Promise.all(
+					(answer.files ?? ["file1.ts", "file2.ts"]).map(async (path) => ({
+						path,
+						status: "pending" as const,
+						entry: { path },
+						target: await resolveApprovalFileTarget(mockTask.cwd, path),
+					})),
+				)
 
 				await readFileTool["requestApproval"](mockTask as never, "batch-call", filesToApprove, updateFileResult)
 

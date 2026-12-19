@@ -104,8 +104,16 @@ export class RooIgnoreController {
 				realPath = absolutePath
 			}
 
+			// The workspace may itself be opened through a symlink.
+			let realCwd = this.cwd
+			try {
+				realCwd = fsSync.realpathSync(this.cwd)
+			} catch {
+				// Keep the configured cwd if it is unavailable.
+			}
+
 			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
+			const relativePath = path.relative(realCwd, realPath).toPosix()
 
 			// Check if the real path is ignored
 			return !this.ignoreInstance.ignores(relativePath)
