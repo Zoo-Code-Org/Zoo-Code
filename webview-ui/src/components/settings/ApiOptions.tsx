@@ -86,6 +86,7 @@ import {
 	VercelAiGateway,
 	OpenCodeGo,
 	Kenari,
+	CloudWise,
 	NanoGPT,
 	ZooGateway,
 	MiniMax,
@@ -708,6 +709,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.kenari && (
 						<Kenari
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.cloudwise && (
+						<CloudWise
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

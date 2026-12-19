@@ -205,6 +205,11 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
+		case providerIdentifiers.cloudwise:
+			if (!apiConfiguration.cloudWiseApiKey) {
+				return t("settings:validation.apiKey")
+			}
+			break
 		case providerIdentifiers.nanogpt:
 			if (!apiConfiguration.nanoGptApiKey) {
 				return t("settings:validation.apiKey")

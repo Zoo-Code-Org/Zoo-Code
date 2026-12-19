@@ -33,6 +33,7 @@ import {
 	lMStudioDefaultModelInfo,
 	opencodeGoDefaultModelInfo,
 	kenariDefaultModelInfo,
+	cloudWiseDefaultModelInfo,
 	nanoGptDefaultModelInfo,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_DEFAULT_CONTEXT,
@@ -576,6 +577,17 @@ function getSelectedModel({
 			// Fall back to the provider's default ModelInfo so capability-driven UI
 			// keeps working when the /models list is empty or unavailable.
 			const info = routerModels[providerIdentifiers.kenari]?.[id] ?? kenariDefaultModelInfo
+			return { id, info }
+		}
+		case providerIdentifiers.cloudwise: {
+			const id = getValidatedModelId(
+				apiConfiguration.cloudWiseModelId,
+				routerModels[providerIdentifiers.cloudwise],
+				defaultModelId,
+			)
+			// Fall back to the provider's default ModelInfo so capability-driven UI
+			// keeps working when the /models list is empty or unavailable.
+			const info = routerModels[providerIdentifiers.cloudwise]?.[id] ?? cloudWiseDefaultModelInfo
 			return { id, info }
 		}
 		case providerIdentifiers.nanogpt: {

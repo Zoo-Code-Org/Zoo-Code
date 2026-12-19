@@ -1581,6 +1581,7 @@ export const webviewMessageHandler = async (
 						[providerIdentifiers.nanogpt]: {},
 						[providerIdentifiers.kimiCode]: {},
 						[providerIdentifiers.friendli]: {},
+						[providerIdentifiers.cloudwise]: {},
 					}
 
 			const safeGetModels = async (options: GetModelsOptions, handler: ApiHandler): Promise<ModelRecord> => {
@@ -1780,6 +1781,21 @@ export const webviewMessageHandler = async (
 
 			// Friendli's /models catalog is public.
 			candidates.push({ key: providerIdentifiers.friendli, options: { provider: providerIdentifiers.friendli } })
+
+			// CloudWise's /models catalog is public, so it is fetched
+			// unconditionally. Gating it behind a key would leave the picker empty
+			// whenever the key is not yet in apiConfiguration at fetch time; the key
+			// is still forwarded for the base URL override.
+			if (!providerFilter || providerFilter === providerIdentifiers.cloudwise) {
+				candidates.push({
+					key: providerIdentifiers.cloudwise,
+					options: {
+						provider: providerIdentifiers.cloudwise,
+						apiKey: message?.values?.cloudWiseApiKey ?? apiConfiguration.cloudWiseApiKey,
+						baseUrl: apiConfiguration.cloudWiseBaseUrl,
+					},
+				})
+			}
 
 			if (!providerFilter || providerFilter === providerIdentifiers.kimiCode) {
 				const { kimiCodeOAuthManager } = await import("../../integrations/kimi-code/oauth")
