@@ -5839,9 +5839,12 @@ describe("ClineProvider", () => {
 		expect((await provider.getState()).showRooIgnoredFiles).toBe(false)
 	})
 
-	test("handles updatePrompt message correctly", async () => {
+	test.each([false, true])("updatePrompt posts sequenced state with hasOpenedModeSelector=%s", async (opened) => {
+		if (opened) {
+			await provider.setValue("hasOpenedModeSelector", true)
+		}
 		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+		const messageHandler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
 
 		// Mock existing prompts
 		const existingPrompts = {
@@ -5876,6 +5879,7 @@ describe("ClineProvider", () => {
 				type: "state",
 				state: expect.objectContaining({
 					clineMessagesSeq: expect.any(Number),
+					hasOpenedModeSelector: opened,
 					customModePrompts: {
 						...existingPrompts,
 						code: "new code prompt",

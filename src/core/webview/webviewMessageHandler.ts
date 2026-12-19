@@ -2551,6 +2551,7 @@ export const webviewMessageHandler = async (
 				const existingPrompts = getGlobalState("customModePrompts") ?? {}
 				const updatedPrompts = { ...existingPrompts, [message.promptMode]: message.customPrompt }
 				await updateGlobalState("customModePrompts", updatedPrompts)
+				// Include clineMessagesSeq so a delayed prompt refresh cannot restore stale task activity.
 				await provider.postStateToWebview()
 
 				if (TelemetryService.hasInstance()) {
