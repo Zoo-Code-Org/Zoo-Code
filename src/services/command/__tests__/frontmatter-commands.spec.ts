@@ -453,7 +453,7 @@ Build instructions without frontmatter.`
 				{ name: "build.md", isFile: () => true },
 				{ name: "not-markdown.txt", isFile: () => true, isSymbolicLink: () => false }, // Should be ignored
 			])
-			mockFs.readFile = vi.fn(async (filePath: string) => {
+			mockFs.readFile = vi.fn().mockImplementation(async (filePath: string) => {
 				const name = path.basename(filePath)
 				if (name === "setup.md") return setupContent
 				if (name === "deploy.md") return deployContent
@@ -508,7 +508,7 @@ Deploy the app.`
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 			])
-			mockFs.readFile = vi.fn(async (filePath: string) =>
+			mockFs.readFile = vi.fn().mockImplementation(async (filePath: string) =>
 				path.basename(filePath) === "release.md" ? releaseContent : deployContent,
 			)
 
