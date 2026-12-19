@@ -5,7 +5,7 @@
 \* Invariants: RegistrationMatchesAvailability, SupportedLevelsReachRequest, and NoUnsupportedEffort.
 \* Expected: all five models are registered on both providers. Supported levels and defaults reach the request.
 \* Expected: unknown or disabled levels stay absent. Budget selection precedes the effort-support guard.
-\* Helium (#3129): EXPECTED the model stays unregistered until the catalog fix lands.
+\* Helium (#3129): the Unfixed check fails RegistrationMatchesAvailability before the catalog entries land.
 \* Helium adds the minimal level. Its default is high. SupportedLevelsReachRequest covers minimal.
 \* Vendor facts are inputs. This model does not verify prices, provider capabilities, or code correctness.
 \* Review: 2 covered, 1 added, 5 gaps. The effort guard required NoUnsupportedEffort.

@@ -135,9 +135,14 @@ describe.each([
 })
 
 // Public catalog: https://ai-gateway.vercel.sh/v1/models
+// gemini-helium is not yet listed on Vercel AI Gateway.
 it.each(newGeminiModels.filter(({ id }) => id !== "gemini-helium"))(
 	"keeps image and tool support for Gateway model $id",
 	({ id }) => {
 		expect(VERCEL_AI_GATEWAY_VISION_AND_TOOLS_MODELS.has(`google/${id}`)).toBe(true)
 	},
 )
+
+it("keeps gemini-helium absent from the Gateway catalog until it is listed", () => {
+	expect(VERCEL_AI_GATEWAY_VISION_AND_TOOLS_MODELS.has("google/gemini-helium")).toBe(false)
+})
