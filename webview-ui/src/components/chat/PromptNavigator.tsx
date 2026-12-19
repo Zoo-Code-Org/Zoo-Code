@@ -16,9 +16,8 @@ interface PromptNavigatorProps {
 }
 
 const PANEL_BG =
-	"color-mix(in srgb, var(--vscode-sideBar-background, var(--vscode-editor-background)) 92%, var(--vscode-foreground) 4%)"
-const CHIP_BG =
-	"color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-sideBar-background, var(--vscode-editor-background)))"
+	"color-mix(in srgb, var(--vscode-editor-background) 92%, var(--vscode-foreground) 8%)"
+const CHIP_BG = "color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-editor-background))"
 const CHIP_BORDER = "color-mix(in srgb, var(--vscode-foreground) 16%, transparent)"
 const ACTIVE_BG = "color-mix(in srgb, var(--vscode-list-activeSelectionBackground, var(--vscode-focusBorder)) 28%, transparent)"
 const HOVER_BG = "color-mix(in srgb, var(--vscode-foreground) 7%, transparent)"
