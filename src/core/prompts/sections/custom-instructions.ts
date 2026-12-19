@@ -39,7 +39,7 @@ function collectInstructionFailure(
 }
 
 function warnRejectedProjectRule(filePath: string, error: unknown): void {
-	if ((error as NodeJS.ErrnoException).code === "ERR_RULE_PATH") {
+	if (error && typeof error === "object" && "code" in error && error.code === "ERR_RULE_PATH") {
 		console.warn(`Skipped project rule outside the workspace or changed during lookup: ${filePath}`)
 	}
 }
