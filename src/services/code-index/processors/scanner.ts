@@ -31,6 +31,8 @@ import { TelemetryEventName } from "@roo-code/types"
 import { sanitizeErrorMessage } from "../shared/validation-helpers"
 import { Package } from "../../../shared/package"
 
+const INCOMPLETE_REPLACEMENT_HASH = "__incomplete_replacement__"
+
 export class DirectoryScanner implements IDirectoryScanner {
 	private readonly batchSegmentThreshold: number
 
@@ -208,6 +210,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 						if (!isNewFile) {
 							await this.deletePointsForModifiedFile(filePath, signal)
+							this.cacheManager.updateHash(filePath, INCOMPLETE_REPLACEMENT_HASH)
 						}
 
 						if (blocksToIndex.length === 0) {
@@ -230,10 +233,10 @@ export class DirectoryScanner implements IDirectoryScanner {
 								if (currentBatchBlocks.length >= this.batchSegmentThreshold) {
 									// Wait if we've reached the maximum pending batches
 									while (pendingBatchCount >= MAX_PENDING_BATCHES) {
+										await Promise.race(activeBatchPromises)
 										if (signal?.aborted) {
 											throw new DOMException("Indexing aborted", "AbortError")
 										}
-										await Promise.race(activeBatchPromises)
 									}
 
 									// Transfer current batch data and reset accumulators
@@ -282,8 +285,20 @@ export class DirectoryScanner implements IDirectoryScanner {
 			}),
 		)
 
-		// Wait for all parsing to complete
-		await Promise.all(parsePromises)
+		// Wait for all parsing tasks to settle so in-flight work drains before an abort is surfaced.
+		const parseResults = await Promise.allSettled(parsePromises)
+		const parseRejection = parseResults.find(
+			(result): result is PromiseRejectedResult => result.status === "rejected",
+		)
+
+		// Drain in-flight batch writes before returning or rejecting on an aborted scan.
+		if (parseRejection || signal?.aborted) {
+			await Promise.allSettled(activeBatchPromises)
+		}
+
+		if (parseRejection) {
+			throw parseRejection.reason
+		}
 
 		// Check abort signal before processing remaining batch
 		if (signal?.aborted) {
@@ -398,10 +413,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
 	): Promise<boolean> {
-		if (batchBlocks.length === 0) return true
-
 		let attempts = 0
-		let lastError: Error | null = null
 
 		while (attempts < MAX_BATCH_RETRIES) {
 			attempts++
@@ -434,7 +446,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 				onBlocksIndexed?.(batchBlocks.length)
 				return true
 			} catch (error) {
-				lastError = error as Error
+				const lastError = error as Error
 				console.error(
 					`[DirectoryScanner] Error processing batch (attempt ${attempts}) in workspace ${scanWorkspace}:`,
 					error,
@@ -450,25 +462,23 @@ export class DirectoryScanner implements IDirectoryScanner {
 				if (attempts < MAX_BATCH_RETRIES) {
 					const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, attempts - 1)
 					await new Promise((resolve) => setTimeout(resolve, delay))
+				} else {
+					console.error(`[DirectoryScanner] Failed to process batch after ${MAX_BATCH_RETRIES} attempts`)
+					if (onError) {
+						// Preserve the original error message from embedders which now have detailed i18n messages
+						const errorMessage = lastError.message || "Unknown error"
+
+						// For other errors, provide context
+						onError(
+							new Error(
+								t("embeddings:scanner.failedToProcessBatchWithError", {
+									maxRetries: MAX_BATCH_RETRIES,
+									errorMessage,
+								}),
+							),
+						)
+					}
 				}
-			}
-		}
-
-		if (lastError) {
-			console.error(`[DirectoryScanner] Failed to process batch after ${MAX_BATCH_RETRIES} attempts`)
-			if (onError) {
-				// Preserve the original error message from embedders which now have detailed i18n messages
-				const errorMessage = lastError.message || "Unknown error"
-
-				// For other errors, provide context
-				onError(
-					new Error(
-						t("embeddings:scanner.failedToProcessBatchWithError", {
-							maxRetries: MAX_BATCH_RETRIES,
-							errorMessage,
-						}),
-					),
-				)
 			}
 		}
 
@@ -486,6 +496,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 			}
 			try {
 				await this.qdrantClient.deletePointsByMultipleFilePaths([filePath])
+				if (signal?.aborted) {
+					throw new DOMException("Indexing aborted", "AbortError")
+				}
 				return
 			} catch (error) {
 				lastError = error
@@ -495,9 +508,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 				if (attempts < MAX_BATCH_RETRIES) {
 					const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, attempts - 1)
 					await new Promise((resolve) => setTimeout(resolve, delay))
-					if (signal?.aborted) {
-						throw new DOMException("Indexing aborted", "AbortError")
-					}
 				}
 			}
 		}
