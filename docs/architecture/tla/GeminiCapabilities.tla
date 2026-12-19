@@ -3,8 +3,10 @@
 \* Sink: getGeminiReasoning and its thinkingConfig. Transport is an oracle.
 \* Failures: missing registrations, dropped levels, and unsupported effort requests.
 \* Invariants: RegistrationMatchesAvailability, SupportedLevelsReachRequest, and NoUnsupportedEffort.
-\* Expected: all four models are registered on both providers. Supported levels and defaults reach the request.
+\* Expected: all five models are registered on both providers. Supported levels and defaults reach the request.
 \* Expected: unknown or disabled levels stay absent. Budget selection precedes the effort-support guard.
+\* Helium (#3129): EXPECTED the model stays unregistered until the catalog fix lands.
+\* Helium adds the minimal level. Its default is high. SupportedLevelsReachRequest covers minimal.
 \* Vendor facts are inputs. This model does not verify prices, provider capabilities, or code correctness.
 \* Review: 2 covered, 1 added, 5 gaps. The effort guard required NoUnsupportedEffort.
 \* Guard thread: https://github.com/Zoo-Code-Org/Zoo-Code/pull/2640#discussion_r4655065689.
@@ -26,24 +28,27 @@
 \* Cost: about 31 minutes of agent work across implementation and review fixes. The gate takes about three seconds.
 \* Cleanup: explicit registration sets preserve 224 states and all five config outcomes. All 146 focused tests pass.
 \* Cleanup cost: about two minutes of agent work. No new code defect was found.
+\* Helium (#3129): base passes with 256 states. Unfixed fails RegistrationMatchesAvailability.
+\* Helium catalog and reasoning tests fail before the fix and pass after it.
 EXTENDS TLC
 CONSTANT CatalogFixed, LevelsFixed, VertexNeonRegistered, EffortGuard
 VARIABLE input
-NewModels == {"flash", "carbon", "hydrogen", "neon"}
+NewModels == {"flash", "carbon", "hydrogen", "neon", "helium"}
 Models == NewModels \cup {"budget", "standard", "boolean"}
 KnownLevels == {"minimal", "low", "medium", "high", "xhigh"}
 Levels == KnownLevels \cup {"invalid", "disable", "unset"}
 Allowed(model) == IF model \in {"budget", "standard"} THEN {}
                   ELSE IF model = "boolean" THEN KnownLevels
                   ELSE {"low", "medium", "high"} \cup
-                       (IF model \in {"hydrogen", "neon"} THEN {"xhigh"} ELSE {})
+                       (IF model = "helium" THEN {"minimal", "xhigh"}
+                        ELSE IF model \in {"hydrogen", "neon"} THEN {"xhigh"} ELSE {})
 RequiredRegistrations == {"gemini", "vertex"} \X NewModels
 Inputs == [provider : {"gemini", "vertex"}, model : Models, level : Levels, enabled : BOOLEAN]
 Init == input \in Inputs
 Next == UNCHANGED input
 Spec == Init /\ [][Next]_input
 Default == IF input.model \in {"flash", "carbon"} THEN "medium"
-           ELSE IF input.model \in {"hydrogen", "neon"} THEN "high" ELSE "none"
+           ELSE IF input.model \in {"hydrogen", "neon", "helium"} THEN "high" ELSE "none"
 Registered == IF ~CatalogFixed THEN {}
               ELSE RequiredRegistrations \ (IF VertexNeonRegistered THEN {} ELSE {<<"vertex", "neon">>})
 RecognizedLevels == IF LevelsFixed THEN KnownLevels ELSE KnownLevels \ {"xhigh"}

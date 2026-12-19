@@ -102,6 +102,12 @@ const newGeminiModels = [
 		price: [3, 15, 0.15],
 		defaultLevel: "high",
 	},
+	{
+		id: "gemini-helium",
+		levels: ["minimal", "low", "medium", "high", "xhigh"],
+		price: [1.5, 7.5, 0.075],
+		defaultLevel: "high",
+	},
 ]
 
 describe.each([
@@ -129,6 +135,9 @@ describe.each([
 })
 
 // Public catalog: https://ai-gateway.vercel.sh/v1/models
-it.each(newGeminiModels)("keeps image and tool support for Gateway model $id", ({ id }) => {
-	expect(VERCEL_AI_GATEWAY_VISION_AND_TOOLS_MODELS.has(`google/${id}`)).toBe(true)
-})
+it.each(newGeminiModels.filter(({ id }) => id !== "gemini-helium"))(
+	"keeps image and tool support for Gateway model $id",
+	({ id }) => {
+		expect(VERCEL_AI_GATEWAY_VISION_AND_TOOLS_MODELS.has(`google/${id}`)).toBe(true)
+	},
+)

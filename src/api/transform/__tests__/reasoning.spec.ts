@@ -748,6 +748,7 @@ describe("reasoning.ts", () => {
 				{ id: "gemini-4-carbon", defaultLevel: "medium", levels: ["low", "medium", "high"] },
 				{ id: "gemini-4-hydrogen", defaultLevel: "high", levels: ["low", "medium", "high", "xhigh"] },
 				{ id: "gemini-4-neon", defaultLevel: "high", levels: ["low", "medium", "high", "xhigh"] },
+				{ id: "gemini-helium", defaultLevel: "high", levels: ["minimal", "low", "medium", "high", "xhigh"] },
 			]
 			it.each(cases)("preserves each supported choice for $id", ({ id, levels, defaultLevel }) => {
 				const model = catalog[id]
