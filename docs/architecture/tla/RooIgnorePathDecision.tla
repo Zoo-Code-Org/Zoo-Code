@@ -4,31 +4,33 @@
 \* Failure: an ignored physical name passes, or a non-path operand is denied.
 \* Invariants: ignored names deny; harmless lookup failures do not deny.
 \* Expect: old candidate fails both; corrected candidate passes.
-\* Review ratchet: #2996 Claude finding, 0 covered, 2 added, 0 gaps.
+\* Review ratchet: #2996 Claude findings, 0 covered, 3 added, 0 gaps.
 \* Cost: one bounded decision model and focused real-controller tests.
-\* Result: base 48 states pass; NoNonPathAllowance 26 and NoPhysicalName 31 fail.
-\* Real-code replay: 14 security and 22 controller tests pass.
+\* Result: base 96 states pass; NoNativeResolve 52,
+\* NoNonPathAllowance 50 and NoPhysicalName 61 fail.
 
-CONSTANT CheckPhysicalName, AllowNonPathError
-VARIABLES requestedIgnored, physicalIgnored, resolvedIgnored, errorClass, decision
-vars == <<requestedIgnored, physicalIgnored, resolvedIgnored, errorClass, decision>>
+CONSTANT CheckPhysicalName, AllowNonPathError, NativeResolve
+VARIABLES requestedIgnored, physicalIgnored, resolvedIgnored, targetIgnored, errorClass, decision
+vars == <<requestedIgnored, physicalIgnored, resolvedIgnored, targetIgnored, errorClass, decision>>
 
 Init ==
     /\ requestedIgnored \in BOOLEAN
     /\ physicalIgnored \in BOOLEAN
     /\ resolvedIgnored \in BOOLEAN
+    /\ targetIgnored \in BOOLEAN
     /\ errorClass \in {"none", "nonpath", "unsafe"}
     /\ decision = "unchecked"
 
 Check ==
     /\ decision = "unchecked"
     /\ decision' =
-        IF requestedIgnored \/ (CheckPhysicalName /\ physicalIgnored) \/ resolvedIgnored
+        IF requestedIgnored \/ (CheckPhysicalName /\ physicalIgnored) \/
+           (NativeResolve /\ targetIgnored) \/ (~NativeResolve /\ resolvedIgnored)
         THEN "deny"
         ELSE IF errorClass = "unsafe" THEN "deny"
         ELSE IF errorClass = "nonpath" /\ ~AllowNonPathError THEN "deny"
         ELSE "allow"
-    /\ UNCHANGED <<requestedIgnored, physicalIgnored, resolvedIgnored, errorClass>>
+    /\ UNCHANGED <<requestedIgnored, physicalIgnored, resolvedIgnored, targetIgnored, errorClass>>
 
 Next == Check
 Spec == Init /\ [][Next]_vars
@@ -37,13 +39,14 @@ TypeOK ==
     /\ requestedIgnored \in BOOLEAN
     /\ physicalIgnored \in BOOLEAN
     /\ resolvedIgnored \in BOOLEAN
+    /\ targetIgnored \in BOOLEAN
     /\ errorClass \in {"none", "nonpath", "unsafe"}
     /\ decision \in {"unchecked", "allow", "deny"}
 
 IgnoredNameDenied ==
-    (decision # "unchecked" /\ (requestedIgnored \/ physicalIgnored \/ resolvedIgnored)) => decision = "deny"
+    (decision # "unchecked" /\ (requestedIgnored \/ physicalIgnored \/ targetIgnored)) => decision = "deny"
 
 NonPathOperandAllowed ==
     (decision # "unchecked" /\ errorClass = "nonpath" /\
-     ~requestedIgnored /\ ~physicalIgnored /\ ~resolvedIgnored) => decision = "allow"
+     ~requestedIgnored /\ ~physicalIgnored /\ ~targetIgnored /\ ~resolvedIgnored) => decision = "allow"
 ====

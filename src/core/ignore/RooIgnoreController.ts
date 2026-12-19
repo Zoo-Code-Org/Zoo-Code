@@ -19,7 +19,7 @@ function resolveTargetPath(target: string): string {
 	let current = target
 	for (;;) {
 		try {
-			return path.resolve(fsSync.realpathSync(current), path.relative(current, target))
+			return path.resolve(fsSync.realpathSync.native(current), path.relative(current, target))
 		} catch (error) {
 			const parent = path.dirname(current)
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) {
@@ -129,23 +129,29 @@ export class RooIgnoreController {
 			const root = path.resolve(this.cwd)
 			const target = path.resolve(root, filePath)
 			const requestedName = workspaceRelativePath(root, target)
-			if (requestedName && this.ignoreInstance.ignores(requestedName.toPosix())) {
+			if (requestedName && this.ignoreInstance.ignores(requestedName.split(path.sep).join("/"))) {
 				return false
 			}
 
-			const realRoot = fsSync.realpathSync(root)
+			const realRoot = fsSync.realpathSync.native(root)
 			const physicalName = workspaceRelativePath(realRoot, target)
-			if (physicalName && this.ignoreInstance.ignores(physicalName.toPosix())) {
+			if (physicalName && this.ignoreInstance.ignores(physicalName.split(path.sep).join("/"))) {
 				return false
 			}
 			const realName = workspaceRelativePath(realRoot, resolveTargetPath(target))
 			// Outside targets have no workspace-relative name. The root itself has
 			// an empty name, which the ignore library does not accept.
-			return !realName || !this.ignoreInstance.ignores(realName.toPosix())
+			return !realName || !this.ignoreInstance.ignores(realName.split(path.sep).join("/"))
 		} catch (error) {
-			// These path shapes cannot name a readable file.
 			const code = (error as NodeJS.ErrnoException).code
-			return code === "ENOTDIR" || code === "ENAMETOOLONG"
+			if (code !== "ENOTDIR" && code !== "ENAMETOOLONG") return false
+			// Allow a non-path command operand only if its name cannot be opened.
+			try {
+				fsSync.lstatSync(path.resolve(this.cwd, filePath))
+				return false
+			} catch (statError) {
+				return (statError as NodeJS.ErrnoException).code === code
+			}
 		}
 	}
 
