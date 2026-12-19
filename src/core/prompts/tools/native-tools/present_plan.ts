@@ -1,6 +1,7 @@
 import type OpenAI from "openai"
 
 const PRESENT_PLAN_DESCRIPTION = `Present an interactive Markdown implementation plan card to the user and wait for explicit approval or revision feedback before editing files.
+If the user rejects the plan with feedback, revise the plan to address that feedback and present the corrected plan again; do not end the task, and do not implement the rejected version.
 Optionally switch modes (e.g. from 'architect' to 'code') automatically when the user clicks "Approve & Implement".`
 
 export default {
