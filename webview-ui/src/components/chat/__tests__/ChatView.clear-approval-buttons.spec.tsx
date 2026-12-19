@@ -589,7 +589,10 @@ describe("ChatView approval button behavior", () => {
 		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
 	})
 
-	it("hides Stop until the user approves the request limit in the row", async () => {
+	it.each([
+		["request", '{"count":5}', "ask.autoApprovedRequestLimitReached"],
+		["cost", '{"count":5,"type":"cost"}', "ask.autoApprovedCostLimitReached"],
+	])("keeps the %s limit pending across a checkpoint until approval", async (_, text, key) => {
 		renderChatView()
 		const messages: ClineMessage[] = [
 			{ type: "say", say: "task", ts: 1 },
@@ -597,18 +600,24 @@ describe("ChatView approval button behavior", () => {
 		]
 		await act(async () => hydrateState(messages, true))
 		await screen.findByLabelText("chat:stop.title")
-		await act(async () =>
-			hydrateState(
-				[...messages, { type: "ask", ask: "auto_approval_max_req_reached", ts: 3, text: '{"count":5}' }],
-				true,
-			),
-		)
-		const approve = await screen.findByText("ask.autoApprovedRequestLimitReached.button")
+		const pending: ClineMessage[] = [
+			...messages,
+			{ type: "ask", ask: "auto_approval_max_req_reached", ts: 3, text },
+		]
+		await act(async () => hydrateState(pending, true))
+		await screen.findByText(`${key}.button`)
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
-		fireEvent.click(approve)
+
+		await act(async () =>
+			hydrateState([...pending, { type: "say", say: "checkpoint_saved", ts: 4, text: "abc" }], true),
+		)
+		await screen.findByText(/checkpoint_saved/)
+		expect(screen.getByText(`${key}.title`)).toBeInTheDocument()
+		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+		fireEvent.click(screen.getByText(`${key}.button`))
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
 		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
-		expect(approve).not.toBeInTheDocument()
+		expect(screen.queryByText(`${key}.button`)).toBeNull()
 	})
 
 	it("does not show the active tool spinner for an auto-denied ask", async () => {

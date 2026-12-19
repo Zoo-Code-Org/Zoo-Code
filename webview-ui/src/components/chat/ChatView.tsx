@@ -621,11 +621,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [])
 
 	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
+	const latestActivity = messages.findLast(
+		(message) => message.say !== "checkpoint_saved" && message.say !== "api_req_finished",
+	)
 	const pendingLimitTs =
-		lastMessage?.ask === "auto_approval_max_req_reached" &&
-		!lastMessage.isAnswered &&
-		lastMessage.ts !== answeredLimitTs
-			? lastMessage.ts
+		latestActivity?.ask === "auto_approval_max_req_reached" &&
+		!latestActivity.isAnswered &&
+		latestActivity.ts !== answeredLimitTs
+			? latestActivity.ts
 			: undefined
 	const waitingForInput =
 		hasApprovalButtons || pendingLimitTs !== undefined || (clineAsk === "followup" && !sendingDisabled)
@@ -676,9 +679,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// A child can still be saving its turn or returning to its parent after it displays a result.
 	// Only the feedback prompt ends the turn while the loop is active.
-	const latestActivity = messages.findLast(
-		(message) => message.say !== "checkpoint_saved" && message.say !== "api_req_finished",
-	)
 	const turnCompleted =
 		latestActivity?.partial !== true &&
 		(latestActivity?.ask === "completion_result" || latestActivity?.ask === "resume_completed_task")
