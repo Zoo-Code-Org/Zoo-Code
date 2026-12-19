@@ -335,7 +335,7 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("migrateFromGlobalState()", () => {
-		it("writes history_item.json for tasks with existing directories", async () => {
+		it("migrates only safe IDs with existing task directories", async () => {
 			await store.initialize()
 
 			const tasksDir = path.join(tmpDir, "tasks")
@@ -348,6 +348,7 @@ describe("TaskHistoryStore", () => {
 				makeHistoryItem({ id: "legacy-1", task: "Legacy task 1" }),
 				makeHistoryItem({ id: "legacy-2", task: "Legacy task 2" }),
 				makeHistoryItem({ id: "legacy-orphan", task: "Orphaned task" }), // No directory
+				makeHistoryItem({ id: "." }), // The storage root is not a task directory
 			]
 
 			await store.migrateFromGlobalState(items)
@@ -356,6 +357,10 @@ describe("TaskHistoryStore", () => {
 			expect(store.get("legacy-1")).toBeDefined()
 			expect(store.get("legacy-2")).toBeDefined()
 			expect(store.get("legacy-orphan")).toBeUndefined()
+			expect(store.get(".")).toBeUndefined()
+			await expect(fs.stat(path.join(tasksDir, GlobalFileNames.historyItem))).rejects.toMatchObject({
+				code: "ENOENT",
+			})
 		})
 
 		it("does not overwrite existing per-task files", async () => {
