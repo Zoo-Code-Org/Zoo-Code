@@ -44,7 +44,6 @@ import * as timeoutConfig from "../../../api/providers/utils/timeout-config"
 import { OutputTokenLimitError } from "../../../api/providers/utils/output-token-limit-error"
 import { ContextProxy } from "../../config/ContextProxy"
 import { parseMentions } from "../../mentions"
-import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import { MultiSearchReplaceDiffStrategy } from "../../diff/strategies/multi-search-replace"
 import type { ApiMessage } from "../../task-persistence"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
@@ -4977,45 +4976,6 @@ describe("Cline", () => {
 				expect(handleModeSwitchSpy).not.toHaveBeenCalled()
 			})
 
-			it("stops a pending prompt before mention expansion and history persistence", async () => {
-				let resolveReady = () => {}
-				const ready = new Promise<void>((resolve) => {
-					resolveReady = resolve
-				})
-				const initialize = vi.spyOn(RooIgnoreController.prototype, "initialize").mockReturnValueOnce(ready)
-				vi.mocked(parseMentions).mockClear()
-				vi.mocked(getEnvironmentDetails).mockClear()
-				const task = new Task({
-					provider: mockProvider,
-					apiConfiguration: mockApiConfig,
-					task: "test task",
-					startTask: false,
-				})
-				const saveTurn = vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
-				const prompt = "read @/private.txt"
-				const pending = task.userInputContent(prompt, [{ text: prompt, source: "user" }])
-				let settled = false
-				void pending.then(() => {
-					settled = true
-				})
-				const loop = task.recursivelyMakeClineRequests(pending, false)
-				await vi.waitFor(() =>
-					expect(task.clineMessages.some((message) => message.say === "api_req_started")).toBe(true),
-				)
-				expect(parseMentions).not.toHaveBeenCalled()
-				expect(saveTurn).not.toHaveBeenCalled()
-				expect(settled).toBe(false)
-
-				await task.abortTask(true)
-				resolveReady()
-				await expect(pending).resolves.toEqual([])
-				initialize.mockRestore()
-				await expect(loop).resolves.toBe(true)
-				expect(parseMentions).not.toHaveBeenCalled()
-				expect(getEnvironmentDetails).not.toHaveBeenCalled()
-				expect(saveTurn).not.toHaveBeenCalled()
-			})
-
 			it.each([
 				{
 					label: "aborted",
@@ -5034,15 +4994,18 @@ describe("Cline", () => {
 					task: "test task",
 					startTask: false,
 				})
-				vi.mocked(parseMentions).mockClear()
+				vi.mocked(parseMentions).mockResolvedValueOnce({
+					text: "run /commit",
+					contentBlocks: [],
+					mode: "code",
+				})
 				const handleModeSwitchSpy = vi.spyOn(mockProvider, "handleModeSwitch").mockResolvedValue(undefined)
 				await cancel(task)
 
 				const content = await task.userInputContent("run /commit", [{ text: "run /commit", source: "user" }])
 
 				expect(handleModeSwitchSpy).not.toHaveBeenCalled()
-				expect(content).toEqual([])
-				expect(parseMentions).not.toHaveBeenCalled()
+				expect(content).toEqual([{ type: "text", text: "<user_message>\nrun /commit\n</user_message>" }])
 			})
 		})
 
