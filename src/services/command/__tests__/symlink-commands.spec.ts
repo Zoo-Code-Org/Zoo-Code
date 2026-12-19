@@ -164,13 +164,15 @@ description: Symlinked command
 
 		it("uses the shallow path to a shared directory before a longer alias", async () => {
 			const link = (name: string) => ({ name, isFile: () => false, isSymbolicLink: () => true })
+			const normalized = (filePath: string) => filePath.replace(/\\/g, "/").replace(/^[A-Za-z]:/, "")
 			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
-				if (dirPath.includes("project")) {
+				const directory = normalized(dirPath)
+				if (directory.includes("project")) {
 					yield link("a-long")
 					yield link("z-short")
-				} else if (dirPath === "/mock/shared") {
+				} else if (directory === "/mock/shared") {
 					yield link("deep")
-				} else if (dirPath === "/mock/deep") {
+				} else if (directory === "/mock/deep") {
 					yield { name: "leaf.md", isFile: () => true, isSymbolicLink: () => false }
 				}
 			})
@@ -186,13 +188,15 @@ description: Symlinked command
 			})
 			mockFs.lstat = vi.fn().mockImplementation(async (target: string) => ({
 				isFile: () => false,
-				isDirectory: () => target === "/mock/shared" || target === "/mock/deep",
-				isSymbolicLink: () => target === "/mock/hop1" || target === "/mock/hop2",
+				isDirectory: () => normalized(target) === "/mock/shared" || normalized(target) === "/mock/deep",
+				isSymbolicLink: () => normalized(target) === "/mock/hop1" || normalized(target) === "/mock/hop2",
 			}))
 			mockFs.readFile = vi.fn().mockResolvedValue("# Leaf")
 
 			expect((await getCommands("/test/cwd")).map((command) => command.name)).toContain("leaf")
-			expect(mockFs.opendir).toHaveBeenCalledWith("/mock/shared")
+			expect(
+				mockFs.opendir.mock.calls.some(([directory]) => normalized(String(directory)) === "/mock/shared"),
+			).toBe(true)
 		})
 
 		it("stops streaming entries once the shared source budget runs out", async () => {

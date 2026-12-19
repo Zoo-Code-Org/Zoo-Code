@@ -508,9 +508,11 @@ Deploy the app.`
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 			])
-			mockFs.readFile = vi.fn().mockImplementation(async (filePath: string) =>
-				path.basename(filePath) === "release.md" ? releaseContent : deployContent,
-			)
+			mockFs.readFile = vi
+				.fn()
+				.mockImplementation(async (filePath: string) =>
+					path.basename(filePath) === "release.md" ? releaseContent : deployContent,
+				)
 
 			const result = await getCommands("/test/cwd")
 

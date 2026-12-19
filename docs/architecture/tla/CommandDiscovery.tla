@@ -11,6 +11,8 @@
    state. This iterator-only model cannot express them. Focused tests use
    collectCommandFiles through getCommands and check all three outcomes.
    Expect this model to find no new fault in this test-only change.
+   Review at 3d9d3ba: 0 covered, 0 added, 1 gap. Windows path
+   normalization is a test-fixture boundary outside this model.
    Cost: about five minutes for the model and checks.
    Real tests check iterator closure, budget, and ordering.
 *)
