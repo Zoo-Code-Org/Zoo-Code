@@ -2561,7 +2561,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					if (!(await this.saveClineMessages(true, false, message))) {
 						throw new Error("Could not save the approved to-do list. Retry the update.")
 					}
-					if (!this.clineMessages.includes(message) || message.text !== text || message.partial === true) {
+					const currentMessage = this.findMessageByTimestamp(askTs)
+					if (
+						currentMessage?.text !== text ||
+						currentMessage?.partial === true ||
+						currentMessage !== message
+					) {
 						throw new AskIgnoredError("superseded")
 					}
 					message.isAnswered = true
