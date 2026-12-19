@@ -99,6 +99,21 @@ describe("workspace paths on disk", () => {
 		expect(isPathOutsideWorkspace(path.join(third, "new.txt"))).toBe(false)
 	})
 
+	it.runIf(process.platform === "win32")(
+		"uses the filesystem spelling even through a differently cased junction",
+		async () => {
+			const destination = path.join(outside, "DestinationFolder")
+			const junction = path.join(nested, "junction")
+			await mkdir(destination)
+			await symlink(path.join(outside, "destinationfolder"), junction, "junction")
+
+			const canonicalDirectory = await realpath(destination)
+			expect(resolveWorkspaceTarget(path.join(junction, "new.txt"))).toBe(
+				path.join(canonicalDirectory, "new.txt"),
+			)
+		},
+	)
+
 	it("fails closed for a dangling directory link", async () => {
 		const link = path.join(third, "missing-link")
 		await symlink(path.join(temp, "missing"), link, process.platform === "win32" ? "junction" : "dir")
@@ -108,10 +123,10 @@ describe("workspace paths on disk", () => {
 	})
 
 	it("propagates non-ENOENT resolution errors without blocking unrelated roots", () => {
-		const realpathSync = fs.realpathSync
+		const realpathSync = fs.realpathSync.native
 		const error = Object.assign(new Error("denied"), { code: "EACCES" })
 		const nestedTarget = path.join(nested, "blocked.txt")
-		vi.spyOn(fs, "realpathSync").mockImplementation((filePath, options) => {
+		vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) => {
 			if ([parent, nestedTarget].some((blocked) => blocked.toLowerCase() === String(filePath).toLowerCase())) {
 				throw error
 			}

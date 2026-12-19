@@ -34,9 +34,9 @@ describe("RooProtectedController", () => {
 			const root = path.resolve("/test/unavailable")
 			const ordinary = path.resolve(TEST_CWD, "ordinary.txt")
 			const unavailablePath = path.join(root, "ordinary.txt")
-			const resolvePath = fs.realpathSync
+			const resolvePath = fs.realpathSync.native
 			const error = Object.assign(new Error("denied"), { code: "EACCES" })
-			const realpath = vi.spyOn(fs, "realpathSync").mockImplementation((file, options) => {
+			const realpath = vi.spyOn(fs.realpathSync, "native").mockImplementation((file, options) => {
 				if (file === root) throw error
 				if (file === unavailablePath) return unavailablePath
 				return resolvePath(file, options)
@@ -57,7 +57,7 @@ describe("RooProtectedController", () => {
 		it("requires approval when the actual write target cannot be resolved", () => {
 			const target = path.resolve(TEST_CWD, "ordinary.txt")
 			expect(controller.isWriteProtected(target)).toBe(false)
-			const realpath = vi.spyOn(fs, "realpathSync").mockImplementationOnce(() => {
+			const realpath = vi.spyOn(fs.realpathSync, "native").mockImplementationOnce(() => {
 				throw Object.assign(new Error("denied"), { code: "EACCES" })
 			})
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})

@@ -47,7 +47,8 @@ export function resolveWorkspaceTarget(filePath: string): string {
 	let ancestor = filePath
 	for (;;) {
 		try {
-			return path.resolve(fs.realpathSync(ancestor), path.relative(ancestor, filePath))
+			// Use the same filesystem spelling as fs.promises.realpath, including Windows junctions.
+			return path.resolve(fs.realpathSync.native(ancestor), path.relative(ancestor, filePath))
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT") throw error
 			try {

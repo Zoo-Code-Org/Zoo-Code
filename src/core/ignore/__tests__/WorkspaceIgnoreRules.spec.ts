@@ -142,8 +142,8 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateAccess("public.txt")).toBe(true)
 			expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
 
-			const realpath = fsSync.realpathSync
-			vi.spyOn(fsSync, "realpathSync").mockImplementation((file, options) => {
+			const realpath = fsSync.realpathSync.native
+			vi.spyOn(fsSync.realpathSync, "native").mockImplementation((file, options) => {
 				if (file === second) throw inaccessible
 				return realpath(file, options)
 			})
@@ -174,8 +174,8 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateAccess(path.join(alias, "private.txt"))).toBe(false)
 			expect(task.validateAccess(path.join(alias, "public.txt"))).toBe(true)
 
-			const realpath = fsSync.realpathSync
-			vi.spyOn(fsSync, "realpathSync").mockImplementation((file, options) => {
+			const realpath = fsSync.realpathSync.native
+			vi.spyOn(fsSync.realpathSync, "native").mockImplementation((file, options) => {
 				if (file === second) throw error
 				return realpath(file, options)
 			})
