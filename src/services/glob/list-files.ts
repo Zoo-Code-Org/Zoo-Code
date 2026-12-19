@@ -224,7 +224,7 @@ async function listFilesWithRipgrep(
  */
 function buildRipgrepArgs(searchPath: string, recursive: boolean, targetDirPath: string): string[] {
 	// Base arguments to list files
-	const args = ["--files", "--hidden", "--follow"]
+	const args = ["--no-config", "--no-follow", "--files", "--hidden"]
 
 	if (recursive) {
 		return [...args, ...buildRecursiveArgs(targetDirPath), searchPath]
@@ -369,8 +369,9 @@ async function findGitignoreFiles(startPath: string): Promise<string[]> {
 		const gitignorePath = path.join(currentPath, ".gitignore")
 
 		try {
-			await fs.promises.access(gitignorePath)
-			gitignoreFiles.push(gitignorePath)
+			if ((await fs.promises.lstat(gitignorePath)).isFile()) {
+				gitignoreFiles.push(gitignorePath)
+			}
 		} catch {
 			// .gitignore doesn't exist at this level, continue
 		}

@@ -10,6 +10,7 @@ import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import { resolveReadApprovalTarget, verifyReadApprovalTarget } from "./helpers/approvalFileTarget"
 
 interface ListFilesParams {
 	path: string
@@ -34,9 +35,18 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			task.consecutiveMistakeCount = 0
 
-			const absolutePath = path.resolve(task.cwd, relDirPath)
-			const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
+			const message: ClineSayTool = {
+				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
+				path: getReadablePath(task.cwd, absolutePath),
+				isOutsideWorkspace,
+			}
 
+			if (!(await askApproval("tool", JSON.stringify(message)))) {
+				return
+			}
+
+			await verifyReadApprovalTarget(absolutePath)
 			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200)
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
@@ -49,19 +59,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 				task.rooProtectedController,
 			)
 
-			const sharedMessageProps: ClineSayTool = {
-				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				path: getReadablePath(task.cwd, relDirPath),
-				isOutsideWorkspace,
-			}
-
-			const completeMessage = JSON.stringify({ ...sharedMessageProps, content: result } satisfies ClineSayTool)
-			const didApprove = await askApproval("tool", completeMessage)
-
-			if (!didApprove) {
-				return
-			}
-
+			await task.say("tool", JSON.stringify({ ...message, content: result } satisfies ClineSayTool))
 			pushToolResult(result)
 		} catch (error) {
 			await handleError("listing files", error)

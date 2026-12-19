@@ -9,6 +9,7 @@ import { regexSearchFiles } from "../../services/ripgrep"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import { resolveReadApprovalTarget, verifyReadApprovalTarget } from "./helpers/approvalFileTarget"
 
 interface SearchFilesParams {
 	path: string
@@ -44,26 +45,23 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 
 		task.consecutiveMistakeCount = 0
 
-		const absolutePath = path.resolve(task.cwd, relDirPath)
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
-
-		const sharedMessageProps: ClineSayTool = {
-			tool: "searchFiles",
-			path: getReadablePath(task.cwd, relDirPath),
-			regex: regex,
-			filePattern: filePattern,
-			isOutsideWorkspace,
-		}
-
 		try {
-			const results = await regexSearchFiles(task.cwd, absolutePath, regex, filePattern, task.rooIgnoreController)
+			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
+			const message: ClineSayTool = {
+				tool: "searchFiles",
+				path: getReadablePath(task.cwd, absolutePath),
+				regex,
+				filePattern,
+				isOutsideWorkspace,
+			}
 
-			const completeMessage = JSON.stringify({ ...sharedMessageProps, content: results } satisfies ClineSayTool)
-			const didApprove = await askApproval("tool", completeMessage)
-
-			if (!didApprove) {
+			if (!(await askApproval("tool", JSON.stringify(message)))) {
 				return
 			}
+
+			await verifyReadApprovalTarget(absolutePath)
+			const results = await regexSearchFiles(task.cwd, absolutePath, regex, filePattern, task.rooIgnoreController)
+			await task.say("tool", JSON.stringify({ ...message, content: results } satisfies ClineSayTool))
 
 			pushToolResult(results)
 		} catch (error) {

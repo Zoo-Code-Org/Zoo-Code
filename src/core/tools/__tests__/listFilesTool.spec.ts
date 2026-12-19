@@ -19,6 +19,14 @@ vi.mock("../../../utils/path", () => ({
 	getReadablePath: vi.fn(),
 }))
 
+vi.mock("../helpers/approvalFileTarget", () => ({
+	resolveReadApprovalTarget: (cwd: string, input: string) => {
+		const absolutePath = path.resolve(cwd, input)
+		return Promise.resolve({ absolutePath, isOutsideWorkspace: isPathOutsideWorkspace(absolutePath) })
+	},
+	verifyReadApprovalTarget: vi.fn().mockResolvedValue(undefined),
+}))
+
 // Mock formatResponse inline
 vi.mock("../../prompts/responses", () => ({
 	formatResponse: {
@@ -66,6 +74,7 @@ describe("ListFilesTool", () => {
 				}),
 			},
 			ask: vi.fn().mockResolvedValue(undefined),
+			say: vi.fn().mockResolvedValue(undefined),
 		} as unknown as Task
 
 		mockCallbacks = {
@@ -258,7 +267,7 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		expect(mockCallbacks.askApproval).toHaveBeenCalled()
-		expect(mockCallbacks.askApproval).toHaveBeenCalled()
+		expect(listFiles).not.toHaveBeenCalled()
 		expect(mockCallbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(mockCallbacks.handleError).not.toHaveBeenCalled()
 	})
@@ -332,7 +341,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, "src/utils")
+		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, path.resolve(TEST_WORKSPACE, "src/utils"))
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining('"path":"src/utils"'))
 	})
 
@@ -351,8 +360,8 @@ describe("ListFilesTool", () => {
 			tool: "listFilesTopLevel",
 			path: "src",
 			isOutsideWorkspace: false,
-			content: "content",
 		})
+		expect(mockTask.say).toHaveBeenCalledWith("tool", JSON.stringify({ ...message, content: "content" }))
 	})
 
 	it("should construct correct shared message props for recursive listing", async () => {
@@ -368,8 +377,8 @@ describe("ListFilesTool", () => {
 			tool: "listFilesRecursive",
 			path: "src",
 			isOutsideWorkspace: false,
-			content: "recursive content",
 		})
+		expect(mockTask.say).toHaveBeenCalledWith("tool", JSON.stringify({ ...message, content: "recursive content" }))
 	})
 
 	// ===== Error handling tests =====
