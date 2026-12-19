@@ -229,6 +229,24 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error:"))
 		})
 
+		it("should return a corrective error when path is a JSON options object instead of a string", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+
+			await readFileTool.execute(
+				{ path: '{"mode": "slice", "offset": 430, "limit": 100}' } as any,
+				mockTask as any,
+				callbacks,
+			)
+
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("read_file")
+			const result = String((callbacks.pushToolResult as any).mock.calls[0]?.[0] ?? "")
+			expect(result).toContain("path must be a plain file path string")
+			expect(result).toContain("separate parameters")
+			expect(result).not.toContain("ENOENT")
+		})
+
 		it("should return error when path is undefined", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()

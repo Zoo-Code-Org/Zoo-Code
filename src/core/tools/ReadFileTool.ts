@@ -99,6 +99,20 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			return
 		}
 
+		// A common model mistake: passing the whole options object as `path`
+		// (e.g. path='{"mode":"slice","offset":430}') instead of separate
+		// parameters. Fail with a corrective message instead of a raw ENOENT
+		// on a nonsense path, so the model fixes its arguments and retries.
+		if (typeof filePath !== "string" || !filePath.trim() || filePath.trim().startsWith("{")) {
+			task.consecutiveMistakeCount++
+			task.recordToolError("read_file")
+			pushToolResult(
+				`Error: path must be a plain file path string (got ${JSON.stringify(filePath)}). ` +
+					`Pass the file path as "path" and reading options such as mode/offset/limit as separate parameters, then retry.`,
+			)
+			return
+		}
+
 		const supportsImages = modelInfo.supportsImages ?? false
 
 		// Initialize file results tracking
