@@ -75,7 +75,9 @@ import { WorktreeSelector } from "./WorktreeSelector"
 import { StepGroupRow } from "./StepGroupRow"
 import { LiveTodoChecklist } from "./LiveTodoChecklist"
 import FileChangesPanel from "./FileChangesPanel"
+import PromptNavigator from "./PromptNavigator"
 import { fileChangesFromMessages } from "./utils/fileChangesFromMessages"
+import { buildPromptEntries, findCurrentPromptIndex } from "./utils/promptEntries"
 import { useScrollLifecycle } from "@src/hooks/useScrollLifecycle"
 import { useEventCallback } from "@src/hooks/useEventCallback"
 import { isMessageForCurrentTask, useManualCondenseWait } from "./hooks/useManualCondenseWait"
@@ -1562,6 +1564,43 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		hasTask: !!task,
 	})
 
+	const promptEntries = useMemo(() => buildPromptEntries(feedItems), [feedItems])
+	const [firstVisibleFeedIndex, setFirstVisibleFeedIndex] = useState(0)
+
+	useEffect(() => {
+		setFirstVisibleFeedIndex(0)
+	}, [task?.ts])
+
+	const handlePromptNavigatorScroll = useCallback(
+		() => {
+			handleViewportScroll()
+			const virtualizer = virtualizerRef.current
+			if (virtualizer) {
+				setFirstVisibleFeedIndex(virtualizer.findItemIndex(virtualizer.scrollOffset))
+			}
+		},
+		[handleViewportScroll],
+	)
+
+	const currentPromptIndex = useMemo(
+		() => findCurrentPromptIndex(promptEntries, firstVisibleFeedIndex),
+		[promptEntries, firstVisibleFeedIndex],
+	)
+
+	const handleJumpToPrompt = useCallback(
+		(entryIndex: number) => {
+			const entry = promptEntries[entryIndex]
+			if (!entry) {
+				return
+			}
+			checkpointJumpCursorRef.current = null
+			enterUserBrowsingHistory("keyboard-nav-up")
+			setFirstVisibleFeedIndex(entry.feedIndex)
+			virtualizerRef.current?.scrollToIndex(entry.feedIndex, { align: "start", smooth: true })
+		},
+		[promptEntries, enterUserBrowsingHistory],
+	)
+
 	// Expanding a row indicates the user is browsing; disable sticky follow.
 	// Placed after the hook call so enterUserBrowsingHistory is defined.
 	useEffect(() => {
@@ -2025,7 +2064,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							data-testid="virtuoso-item-list"
 							data-count={feedItems.length}
 							className="scrollable flex-1 min-h-0 overflow-y-auto overscroll-contain mb-1"
-							onScroll={handleViewportScroll}>
+							onScroll={handlePromptNavigatorScroll}>
 							<Virtualizer
 								ref={virtualizerRef}
 								key={task.ts}
@@ -2094,6 +2133,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								)}
 							</div>
 						)}
+						<PromptNavigator
+							entries={promptEntries}
+							currentIndex={currentPromptIndex}
+							bottom={showScrollToBottom ? 52 : 8}
+							onJump={handleJumpToPrompt}
+						/>
 					</div>
 					{areButtonsVisible && hasApprovalButtons && (
 						<div
