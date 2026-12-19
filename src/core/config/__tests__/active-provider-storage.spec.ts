@@ -1,3 +1,11 @@
+vi.mock("../providerSettingsLock", async () => {
+	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
+	return makeProviderStorageMock()
+})
+vi.mock("../activeProviderSettings", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../activeProviderSettings")>()
+	return { ...actual, getActiveProviderSecretKey: () => actual.ACTIVE_PROVIDER_SECRET_KEY }
+})
 import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"

@@ -10,6 +10,11 @@ import {
 	type CodebaseIndexProvider,
 } from "@roo-code/types"
 
+/** Use one encrypted record per client and host storage domain. */
+export function getActiveProviderSecretKey(namespace: string | undefined): string | null {
+	return namespace === undefined ? null : `${ACTIVE_PROVIDER_SECRET_KEY}_${namespace}`
+}
+
 // Internal records must not enter the settings export or webview secret status.
 export const ACTIVE_PROVIDER_SECRET_KEY = "zoo_active_provider"
 // Keep the existing saved-profile key so upgrades retain stored profiles.
