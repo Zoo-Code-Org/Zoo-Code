@@ -6,6 +6,9 @@ import { safeWriteJson } from "../../utils/safeWriteJson"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 
+/** Stored path whose vectors must be reconciled before its hash can be trusted. */
+export const PENDING_INDEX_HASH = ""
+
 /**
  * Manages the cache for code indexing
  */

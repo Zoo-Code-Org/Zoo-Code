@@ -76,6 +76,9 @@ describe("RooIgnoreController", () => {
 		// Setup fsSync mocks with default behavior (return path as-is, like regular files)
 		const mockRealpathSync = vi.mocked(fsSync.realpathSync)
 		mockRealpathSync.mockImplementation((filePath) => filePath.toString())
+		vi.mocked(fsSync.lstatSync).mockImplementation(() => {
+			throw missingIgnore
+		})
 
 		// Create controller
 		controller = new RooIgnoreController(TEST_CWD)

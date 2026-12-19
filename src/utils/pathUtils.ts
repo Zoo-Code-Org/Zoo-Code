@@ -35,6 +35,11 @@ export function resolveWorkspaceTarget(filePath: string): string {
 			return path.resolve(fs.realpathSync(ancestor), path.relative(ancestor, filePath))
 		} catch (error) {
 			if (getErrorCode(error) !== "ENOENT") throw error
+			try {
+				if (fs.lstatSync(ancestor).isSymbolicLink()) throw new Error("Workspace path has a dangling link")
+			} catch (statError) {
+				if (getErrorCode(statError) !== "ENOENT") throw statError
+			}
 			const parent = path.dirname(ancestor)
 			if (parent === ancestor) throw error
 			ancestor = parent

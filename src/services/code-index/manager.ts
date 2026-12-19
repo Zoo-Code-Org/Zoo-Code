@@ -322,7 +322,6 @@ export class CodeIndexManager {
 		}
 		this.assertInitialized()
 		await this._orchestrator!.clearIndexData()
-		await this._cacheManager!.clearCacheFile()
 	}
 
 	// --- Private Helpers ---
@@ -353,9 +352,12 @@ export class CodeIndexManager {
 	 * Used by both initialize() and handleSettingsChange().
 	 */
 	private async _recreateServices(): Promise<void> {
-		// Stop watcher if it exists
-		if (this._orchestrator) {
+		// Retire the watcher before reusing its cache or vector store.
+		const prior = this._orchestrator
+		if (prior) {
 			this.stopWatcher()
+			await prior.drainWrites()
+			if (this._orchestrator !== prior || !this.isFeatureEnabled) return
 		}
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {

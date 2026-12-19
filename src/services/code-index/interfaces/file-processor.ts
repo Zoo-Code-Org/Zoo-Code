@@ -51,6 +51,7 @@ export interface IDirectoryScanner {
  * Interface for file watcher
  */
 export interface IFileWatcher extends vscode.Disposable {
+	drainWrites(): Promise<void>
 	/**
 	 * Initializes the file watcher
 	 */

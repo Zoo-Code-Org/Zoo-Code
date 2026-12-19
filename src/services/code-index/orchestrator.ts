@@ -42,6 +42,7 @@ export class CodeIndexOrchestrator {
 		this.stateManager.setSystemState("Indexing", "Initializing file watcher...")
 
 		try {
+			this._fileWatcherSubscriptions.forEach((sub) => sub.dispose())
 			await this.fileWatcher.initialize()
 
 			let circuitBreakerOpen = false
@@ -129,6 +130,7 @@ export class CodeIndexOrchestrator {
 			return
 		}
 
+		if (this._fileWatcherSubscriptions.length > 0) this.stopWatcher()
 		this._isProcessing = true
 		this._abortController = new AbortController()
 		const signal = this._abortController.signal
@@ -138,6 +140,8 @@ export class CodeIndexOrchestrator {
 		let clearIndexOnError = false
 
 		try {
+			await this.fileWatcher.drainWrites()
+			if (signal.aborted) throw new DOMException("Indexing stopped", "AbortError")
 			const collectionCreated = await this.vectorStore.initialize()
 
 			clearIndexOnError = collectionCreated
@@ -262,7 +266,9 @@ export class CodeIndexOrchestrator {
 		this._isProcessing = true
 
 		try {
-			await this.stopWatcher()
+			this.stopWatcher()
+			this._isProcessing = true
+			await this.fileWatcher.drainWrites()
 
 			try {
 				if (this.configManager.isFeatureConfigured) {
@@ -278,6 +284,7 @@ export class CodeIndexOrchestrator {
 					location: "clearIndexData",
 				})
 				this.stateManager.setSystemState("Error", `Failed to clear vector collection: ${error.message}`)
+				return
 			}
 
 			await this.cacheManager.clearCacheFile()
@@ -288,6 +295,10 @@ export class CodeIndexOrchestrator {
 		} finally {
 			this._isProcessing = false
 		}
+	}
+
+	async drainWrites(): Promise<void> {
+		await this.fileWatcher.drainWrites()
 	}
 
 	/**

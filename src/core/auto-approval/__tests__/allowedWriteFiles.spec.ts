@@ -45,6 +45,7 @@ describe("allowedWriteFiles auto-approval", () => {
 		try {
 			await Promise.all([mkdir(cwd), mkdir(protectedDirectory, { recursive: true }), mkdir(outside)])
 			await symlink(protectedDirectory, path.join(cwd, "config-alias"), "junction")
+			await symlink(path.join(protectedDirectory, "missing"), path.join(cwd, "dangling"), "junction")
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
 				configurable: true,
 				value: [cwd, secondary].map((fsPath) => ({ uri: { fsPath } })),
@@ -63,6 +64,8 @@ describe("allowedWriteFiles auto-approval", () => {
 			expect(await decide(path.join(secondary, "notes.md"))).toEqual({ decision: "approve" })
 			expect(await decide(path.join(protectedDirectory, "settings.json"))).toEqual({ decision: "ask" })
 			expect(await decide(path.join(cwd, "config-alias", "settings.json"))).toEqual({ decision: "ask" })
+			expect(await decide(path.join(cwd, "dangling", "settings.json"))).toEqual({ decision: "ask" })
+			expect(await decide(path.join(cwd, "new-dir", "notes.md"))).toEqual({ decision: "approve" })
 			expect(await decide(path.join(outside, "notes.md"))).toEqual({ decision: "ask" })
 		} finally {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })

@@ -12,7 +12,7 @@ import { createHash } from "crypto"
 import { v5 as uuidv5 } from "uuid"
 import pLimit from "p-limit"
 import { Mutex } from "async-mutex"
-import { CacheManager } from "../cache-manager"
+import { CacheManager, PENDING_INDEX_HASH } from "../cache-manager"
 import { t } from "../../../i18n"
 import {
 	QDRANT_CODE_BLOCK_NAMESPACE,
@@ -158,8 +158,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 					// Check against cache
 					const cachedFileHash = this.cacheManager.getHash(filePath)
 					const isNewFile = !cachedFileHash
-					if (cachedFileHash === currentFileHash) {
-						// File is unchanged
+					if (cachedFileHash === PENDING_INDEX_HASH || cachedFileHash === currentFileHash) {
+						// Pending entries are replayed by the watcher that owns their replacement.
 						skippedCount++
 						return
 					}
