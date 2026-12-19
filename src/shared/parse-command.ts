@@ -1731,6 +1731,7 @@ function scanShellSyntax(text: string): ScanOutcome {
 				continue
 			}
 			if (maskTopLevelQuotes) {
+				if (dqOpen) flagOpaqueExpansion("double", i)
 				if (char === '"') {
 					dqOpen = !dqOpen
 					i++

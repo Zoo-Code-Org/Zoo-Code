@@ -848,6 +848,10 @@ describe("getCommandDecision — opaque quoted expansions", () => {
 		'echo "line 1 $\\\n() line 2"',
 		'echo ${value:-"$()"}',
 		'echo $(printf "$()")',
+		'cat <<E; echo "$(id)"\nE',
+		'cat <<EOF\n${x:-"$(id)"}\nEOF',
+		'echo "${values[index]}"',
+		'echo "${HOME:offset} ${HOME}"',
 	])("requires explicit approval for %j", (command) => {
 		expect(getCommandDecision(command, ["*"])).toBe("ask_user")
 	})
