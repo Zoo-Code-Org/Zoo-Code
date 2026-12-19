@@ -1024,17 +1024,6 @@ describe("QdrantVectorStore", () => {
 		)
 		;(console.warn as any).mockRestore()
 	})
-	describe("deletePointsByMultipleFilePaths", () => {
-		it.each([404, 503])("acknowledges only a missing collection (HTTP %s)", async (status) => {
-			const error = Object.assign(new Error("delete rejected"), { status })
-			mockQdrantClientInstance.delete.mockRejectedValueOnce(error)
-			const result = vectorStore.deletePointsByMultipleFilePaths(["src/old.ts"])
-			if (status === 404) await expect(result).resolves.toBeUndefined()
-			else await expect(result).rejects.toBe(error)
-			expect(mockQdrantClientInstance.delete).toHaveBeenCalledOnce()
-		})
-	})
-
 	describe("deleteCollection", () => {
 		it("should delete collection when it exists", async () => {
 			// Mock collectionExists to return true

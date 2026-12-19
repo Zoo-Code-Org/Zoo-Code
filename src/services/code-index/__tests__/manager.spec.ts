@@ -307,7 +307,6 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
-						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),
@@ -354,11 +353,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			;(manager as any)._cacheManager = mockCacheManager
 
 			// Simulate an initialized manager by setting the required properties
-			;(manager as any)._orchestrator = {
-				stopWatcher: vi.fn(),
-				stopIndexing: vi.fn(),
-				drainWrites: vi.fn().mockResolvedValue(undefined),
-			}
+			;(manager as any)._orchestrator = { stopWatcher: vi.fn(), stopIndexing: vi.fn() }
 			;(manager as any)._searchService = {}
 
 			// Verify manager is considered initialized
@@ -388,7 +383,6 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
-						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),
@@ -637,7 +631,6 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 					vectorStore: {},
 					scanner: {},
 					fileWatcher: {
-						drainWrites: vi.fn().mockResolvedValue(undefined),
 						onDidStartBatchProcessing: vi.fn(),
 						onBatchProgressUpdate: vi.fn(),
 						watch: vi.fn(),

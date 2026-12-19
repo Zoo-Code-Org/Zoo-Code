@@ -9,6 +9,7 @@ import { CodeIndexSearchService } from "./search-service"
 import { CodeIndexOrchestrator } from "./orchestrator"
 import { CacheManager } from "./cache-manager"
 import { SembleProvider } from "./semble"
+import { RooIgnoreController } from "../../core/ignore/RooIgnoreController"
 import fs from "fs/promises"
 import ignore from "ignore"
 import path from "path"
@@ -322,6 +323,7 @@ export class CodeIndexManager {
 		}
 		this.assertInitialized()
 		await this._orchestrator!.clearIndexData()
+		await this._cacheManager!.clearCacheFile()
 	}
 
 	// --- Private Helpers ---
@@ -352,12 +354,9 @@ export class CodeIndexManager {
 	 * Used by both initialize() and handleSettingsChange().
 	 */
 	private async _recreateServices(): Promise<void> {
-		// Retire the watcher before reusing its cache or vector store.
-		const prior = this._orchestrator
-		if (prior) {
+		// Stop watcher if it exists
+		if (this._orchestrator) {
 			this.stopWatcher()
-			await prior.drainWrites()
-			if (this._orchestrator !== prior || !this.isFeatureEnabled) return
 		}
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {
@@ -406,11 +405,16 @@ export class CodeIndexManager {
 			})
 		}
 
+		// Create RooIgnoreController instance
+		const rooIgnoreController = new RooIgnoreController(workspacePath)
+		await rooIgnoreController.initialize()
+
 		// (Re)Create shared service instances
 		const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(
 			this.context,
 			this._cacheManager!,
 			ignoreInstance,
+			rooIgnoreController,
 		)
 
 		// (Re)Initialize orchestrator

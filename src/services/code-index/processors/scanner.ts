@@ -12,7 +12,7 @@ import { createHash } from "crypto"
 import { v5 as uuidv5 } from "uuid"
 import pLimit from "p-limit"
 import { Mutex } from "async-mutex"
-import { CacheManager, PENDING_INDEX_HASH } from "../cache-manager"
+import { CacheManager } from "../cache-manager"
 import { t } from "../../../i18n"
 import {
 	QDRANT_CODE_BLOCK_NAMESPACE,
@@ -83,20 +83,13 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Filter out directories (marked with trailing '/')
 		const filePaths = allPaths.filter((p) => !p.endsWith("/"))
 
+		// Initialize RooIgnoreController if not provided
 		const ignoreController = new RooIgnoreController(directoryPath)
-		let allowedPaths: string[]
-		const deferredPaths = new Set<string>()
-		try {
-			await ignoreController.initialize()
-			if (ignoreController.hasUnloadedRulesForDirectory(directoryPath)) {
-				for (const cachedPath of Object.keys(this.cacheManager.getAllHashes())) {
-					if (ignoreController.hasUnloadedRulesForDirectory(cachedPath)) deferredPaths.add(cachedPath)
-				}
-			}
-			allowedPaths = ignoreController.filterPaths(filePaths)
-		} finally {
-			ignoreController.dispose()
-		}
+
+		await ignoreController.initialize()
+
+		// Filter paths using .rooignore
+		const allowedPaths = ignoreController.filterPaths(filePaths)
 
 		// Filter by supported extensions, ignore patterns, and excluded directories
 		const supportedPaths = allowedPaths.filter((filePath) => {
@@ -158,8 +151,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 					// Check against cache
 					const cachedFileHash = this.cacheManager.getHash(filePath)
 					const isNewFile = !cachedFileHash
-					if (cachedFileHash === PENDING_INDEX_HASH || cachedFileHash === currentFileHash) {
-						// Pending entries are replayed by the watcher that owns their replacement.
+					if (cachedFileHash === currentFileHash) {
+						// File is unchanged
 						skippedCount++
 						return
 					}
@@ -341,7 +334,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Handle deleted files
 		const oldHashes = this.cacheManager.getAllHashes()
 		for (const cachedFilePath of Object.keys(oldHashes)) {
-			if (!processedFiles.has(cachedFilePath) && !deferredPaths.has(cachedFilePath)) {
+			if (!processedFiles.has(cachedFilePath)) {
 				// File was deleted or is no longer supported/indexed
 				if (this.qdrantClient) {
 					try {

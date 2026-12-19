@@ -1,7 +1,6 @@
 // npx vitest services/code-index/processors/__tests__/scanner.spec.ts
 
 import { DirectoryScanner } from "../scanner"
-import { RooIgnoreController } from "../../../../core/ignore/RooIgnoreController"
 import { stat } from "fs/promises"
 
 // Mock TelemetryService
@@ -155,28 +154,6 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
-		it("scans allowed parent files and retains cache records in an unreadable nested root", async () => {
-			const nested = "test/nested/cached.ts"
-			const removed = "test/removed.ts"
-			const parent = "test/file1.js"
-			const unavailable = vi
-				.spyOn(RooIgnoreController.prototype, "hasUnloadedRulesForDirectory")
-				.mockImplementation((path) => path === "/test" || path === nested)
-			const filter = vi.spyOn(RooIgnoreController.prototype, "filterPaths").mockReturnValue([parent])
-			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
-			mockCacheManager.getAllHashes.mockReturnValue({ [nested]: "cached", [removed]: "cached" })
-			try {
-				const result = await scanner.scanDirectory("/test")
-				expect(result.stats.processed).toBe(1)
-				expect(dispose).toHaveBeenCalledOnce()
-				expect(mockVectorStore.deletePointsByFilePath.mock.calls).toEqual([[removed]])
-				expect(mockCacheManager.deleteHash.mock.calls).toEqual([[removed]])
-			} finally {
-				unavailable.mockRestore()
-				filter.mockRestore()
-				dispose.mockRestore()
-			}
-		})
 		it("should skip files larger than MAX_FILE_SIZE_BYTES", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
@@ -241,19 +218,6 @@ describe("DirectoryScanner", () => {
 			await scanner.scanDirectory("/test")
 			expect(mockEmbedder.createEmbeddings).toHaveBeenCalled()
 			expect(mockVectorStore.upsertPoints).toHaveBeenCalled()
-		})
-
-		it("leaves incomplete watcher entries for replay while scanning other files", async () => {
-			const file = "test/file1.js"
-			mockCacheManager.getHash.mockImplementation((target: string) => (target === file ? "" : undefined))
-			mockCacheManager.getAllHashes.mockReturnValue({ [file]: "" })
-			const result = await scanner.scanDirectory("/test")
-			expect(result.stats).toEqual({ processed: 1, skipped: 1 })
-			expect(mockCodeParser.parseFile.mock.calls.map(([target]: [string]) => target)).toEqual(["test/file2.js"])
-			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
-			expect(mockCacheManager.updateHash.mock.calls.map(([target]: [string]) => target)).toEqual([
-				"test/file2.js",
-			])
 		})
 
 		it("should clean up a threshold-triggered batch", async () => {

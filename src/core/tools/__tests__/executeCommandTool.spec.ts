@@ -1211,41 +1211,35 @@ describe("executeCommandTool", () => {
 			expect(mockPushToolResult).not.toHaveBeenCalled()
 		})
 
-		it.each([undefined, "../other"])(
-			"handles rooignore denial in the selected working directory (%s)",
-			async (cwd) => {
-				// Setup
-				mockToolUse.params.command = "cat .env"
-				mockToolUse.nativeArgs = { command: "cat .env", cwd }
-				// Override the validateCommand mock to return a filename
-				const validateCommandMock = vitest.fn().mockReturnValue(".env")
-				mockCline.rooIgnoreController = {
-					validateCommand: validateCommandMock,
-				}
+		it("should handle rooignore validation failures", async () => {
+			// Setup
+			mockToolUse.params.command = "cat .env"
+			mockToolUse.nativeArgs = { command: "cat .env" }
+			// Override the validateCommand mock to return a filename
+			const validateCommandMock = vitest.fn().mockReturnValue(".env")
+			mockCline.rooIgnoreController = {
+				validateCommand: validateCommandMock,
+			}
 
-				const mockRooIgnoreError = "RooIgnore error"
-				;(formatResponse.rooIgnoreError as any).mockReturnValue(mockRooIgnoreError)
+			const mockRooIgnoreError = "RooIgnore error"
+			;(formatResponse.rooIgnoreError as any).mockReturnValue(mockRooIgnoreError)
 
-				// Execute
-				await executeCommandTool.handle(mockCline as unknown as Task, mockToolUse, {
-					askApproval: mockAskApproval as unknown as AskApproval,
-					handleError: mockHandleError as unknown as HandleError,
-					pushToolResult: mockPushToolResult as unknown as PushToolResult,
-					toolCallId: "test-tool-call-id",
-				})
+			// Execute
+			await executeCommandTool.handle(mockCline as unknown as Task, mockToolUse, {
+				askApproval: mockAskApproval as unknown as AskApproval,
+				handleError: mockHandleError as unknown as HandleError,
+				pushToolResult: mockPushToolResult as unknown as PushToolResult,
+				toolCallId: "test-tool-call-id",
+			})
 
-				// Verify
-				expect(validateCommandMock).toHaveBeenCalledExactlyOnceWith(
-					"cat .env",
-					cwd ? path.resolve(mockCline.cwd, cwd) : mockCline.cwd,
-				)
-				expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", ".env")
-				expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith(".env")
-				expect(mockPushToolResult).toHaveBeenCalledWith(mockRooIgnoreError)
-				expect(mockAskApproval).not.toHaveBeenCalled()
-				// executeCommandInTerminal should not be called since rooignore blocked it
-			},
-		)
+			// Verify
+			expect(validateCommandMock).toHaveBeenCalledWith("cat .env")
+			expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", ".env")
+			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith(".env")
+			expect(mockPushToolResult).toHaveBeenCalledWith(mockRooIgnoreError)
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			// executeCommandInTerminal should not be called since rooignore blocked it
+		})
 
 		it("allows Execa retry when shell integration fails before command submission", () => {
 			const error = new executeCommandModule.ShellIntegrationError("startup failed", false)

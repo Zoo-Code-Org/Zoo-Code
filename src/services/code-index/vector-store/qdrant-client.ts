@@ -481,6 +481,15 @@ export class QdrantVectorStore implements IVectorStore {
 		}
 
 		try {
+			// First check if the collection exists
+			const collectionExists = await this.collectionExists()
+			if (!collectionExists) {
+				console.warn(
+					`[QdrantVectorStore] Skipping deletion - collection "${this.collectionName}" does not exist`,
+				)
+				return
+			}
+
 			const workspaceRoot = this.workspacePath
 
 			// Build filters using pathSegments to match the indexed fields
@@ -516,7 +525,6 @@ export class QdrantVectorStore implements IVectorStore {
 			// Extract more detailed error information
 			const errorMessage = error?.message || String(error)
 			const errorStatus = error?.status || error?.response?.status || error?.statusCode
-			if (errorStatus === 404) return
 			const errorDetails = error?.response?.data || error?.data || ""
 
 			console.error(`[QdrantVectorStore] Failed to delete points by file paths:`, {
@@ -528,7 +536,6 @@ export class QdrantVectorStore implements IVectorStore {
 				// Include first few file paths for debugging (avoid logging too many)
 				samplePaths: filePaths.slice(0, 3),
 			})
-			throw error
 		}
 	}
 

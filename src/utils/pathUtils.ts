@@ -15,15 +15,20 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	}
 
 	// Normalize and resolve the path to handle .. and . components correctly
-	const absolutePath = path.resolve(filePath)
+	const absolutePath = resolveForContainment(filePath)
 
 	return !vscode.workspace.workspaceFolders.some((folder) =>
-		isPathInRoot(path.resolve(folder.uri.fsPath), absolutePath),
+		isPathInRoot(resolveForContainment(folder.uri.fsPath), absolutePath),
 	)
 }
 
-/** Check normalized absolute paths without treating different case as proof of identity. */
-export function isPathInRoot(root: string, target: string): boolean {
+function resolveForContainment(filePath: string): string {
+	const resolved = path.resolve(filePath)
+	// VS Code file URIs can lowercase a drive letter. Directory case can still be significant.
+	return process.platform === "win32" ? resolved.replace(/^[A-Z]:/, (drive) => drive.toLowerCase()) : resolved
+}
+
+function isPathInRoot(root: string, target: string): boolean {
 	return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
 

@@ -1,24 +1,19 @@
-import path from "node:path"
-import type * as vscode from "vscode"
+import * as vscode from "vscode"
 import { toolNamesSchema } from "@roo-code/types"
 
-import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import type { Task } from "../../task/Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import type { CodeIndexManager } from "../../../services/code-index/manager"
 import type { VectorStoreSearchResult } from "../../../services/code-index/interfaces"
 import type { ToolUse } from "../../../shared/tools"
 import { CodeIndexManagerRegistry } from "../../../services/code-index/code-index-manager-registry"
-import { deferred } from "../../../test-utils/deferred"
 import { makeExtensionContext } from "../../../test-utils/vscode"
-import { fileExistsAtPath } from "../../../utils/fs"
 import { getWorkspacePath } from "../../../utils/path"
 import { formatResponse } from "../../prompts/responses"
 import type { ToolCallbacks } from "../BaseTool"
 import { CodebaseSearchTool, codebaseSearchTool } from "../CodebaseSearchTool"
 
-vi.mock("../../../utils/fs", () => ({ fileExistsAtPath: vi.fn() }))
-vi.mock("../../ignore/RooIgnoreController")
+vi.mock("vscode", () => ({ workspace: { asRelativePath: vi.fn() } }))
 vi.mock("../../../utils/path", () => ({ getWorkspacePath: vi.fn() }))
 vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 	CodeIndexManagerRegistry: { getOrCreate: vi.fn() },
@@ -43,7 +38,6 @@ describe("CodebaseSearchTool", () => {
 
 	beforeEach(() => {
 		vi.resetAllMocks()
-		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 		tool = new CodebaseSearchTool()
 		context = makeExtensionContext()
 		// Structural doubles expose only the provider/task/manager members consumed by the tool.
@@ -68,7 +62,7 @@ describe("CodebaseSearchTool", () => {
 			say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 			ask: vi.fn<Task["ask"]>().mockResolvedValue({ response: "yesButtonClicked" }),
 		}
-		task = { ...taskStub, rooIgnoreController: new RooIgnoreController(taskStub.cwd) } as Task
+		task = taskStub as Task
 		callbacks = {
 			askApproval: vi.fn<ToolCallbacks["askApproval"]>().mockResolvedValue(true),
 			handleError: vi.fn<ToolCallbacks["handleError"]>().mockResolvedValue(undefined),
@@ -85,6 +79,7 @@ describe("CodebaseSearchTool", () => {
 		}
 		vi.mocked(CodeIndexManagerRegistry.getOrCreate).mockReturnValue(manager as CodeIndexManager)
 		vi.mocked(getWorkspacePath).mockReturnValue("/fallback")
+		vi.mocked(vscode.workspace.asRelativePath).mockReturnValue("src/result.ts")
 	})
 
 	afterEach(() => {
@@ -100,67 +95,6 @@ describe("CodebaseSearchTool", () => {
 			...overrides,
 		}
 	}
-
-	it("applies current ignore rules before exposing cached snippets to the UI or model", async () => {
-		const pending = deferred<VectorStoreSearchResult[]>()
-		const started = deferred<void>()
-		vi.mocked(manager.searchIndex).mockImplementationOnce(() => {
-			started.resolve()
-			return pending.promise
-		})
-		const execution = tool.execute({ query }, task, callbacks)
-		await started.promise
-		const first = { filePath: "src/first.ts", score: 0.95, startLine: 2, endLine: 4, codeChunk: "first code" }
-		const last = { filePath: "src/last.ts", score: 0.61, startLine: 12, endLine: 18, codeChunk: "last code" }
-		const denied = "src/ignored.ts"
-		const deleted = "src/deleted.ts"
-		const deletedPath = path.resolve(task.cwd, deleted)
-		const exists = deferred<boolean>()
-		const checkingExistence = deferred<void>()
-		const deniedPath = path.resolve(task.cwd, denied)
-		vi.mocked(fileExistsAtPath).mockImplementation(async (file) => {
-			if (file !== deniedPath) return file !== deletedPath
-			checkingExistence.resolve()
-			return exists.promise
-		})
-		const allow = vi.spyOn(task.rooIgnoreController!, "validateAccess").mockReturnValue(true)
-		pending.resolve([
-			result({ score: first.score, payload: first }),
-			result({ payload: { filePath: denied, startLine: 1, endLine: 1, codeChunk: "blocked code" } }),
-			...["deleted first chunk", "deleted second chunk"].map((codeChunk) =>
-				result({ payload: { filePath: deleted, startLine: 1, endLine: 1, codeChunk } }),
-			),
-			result({
-				payload: {
-					filePath: "../another-root/secret.ts",
-					startLine: 1,
-					endLine: 1,
-					codeChunk: "outside index",
-				},
-			}),
-			result({ score: last.score, payload: last }),
-		])
-		await checkingExistence.promise
-		expect(task.say).not.toHaveBeenCalled()
-		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
-		allow.mockImplementation((file) => file !== deniedPath)
-		exists.resolve(true)
-		await execution
-		expect(vi.mocked(fileExistsAtPath).mock.calls.filter(([file]) => file === deletedPath)).toHaveLength(1)
-		expect(allow.mock.calls).toEqual(
-			[first.filePath, denied, last.filePath].map((file) => [path.resolve(task.cwd, file)]),
-		)
-		expect(task.say).toHaveBeenCalledExactlyOnceWith(
-			"codebase_search_result",
-			JSON.stringify({
-				tool: "codebaseSearch",
-				content: { query, results: [first, last] },
-			}),
-		)
-		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
-			`Query: ${query}\nResults:\n\nFile path: src/first.ts\nScore: 0.95\nLines: 2-4\nCode Chunk: first code\n\nFile path: src/last.ts\nScore: 0.61\nLines: 12-18\nCode Chunk: last code\n`,
-		)
-	})
 
 	it("exports a named tool instance", () => {
 		expect(codebaseSearchTool).toBeInstanceOf(CodebaseSearchTool)
@@ -183,6 +117,7 @@ describe("CodebaseSearchTool", () => {
 		expect(deref).not.toHaveBeenCalled()
 		expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -200,6 +135,7 @@ describe("CodebaseSearchTool", () => {
 		expect(deref).not.toHaveBeenCalled()
 		expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -217,6 +153,7 @@ describe("CodebaseSearchTool", () => {
 		expect(deref).not.toHaveBeenCalled()
 		expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -231,6 +168,7 @@ describe("CodebaseSearchTool", () => {
 		expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -247,6 +185,7 @@ describe("CodebaseSearchTool", () => {
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(task.consecutiveMistakeCount).toBe(0)
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -282,6 +221,7 @@ describe("CodebaseSearchTool", () => {
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(task.consecutiveMistakeCount).toBe(0)
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -300,6 +240,7 @@ describe("CodebaseSearchTool", () => {
 			expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 			expect(task.consecutiveMistakeCount).toBe(0)
 			expect(manager.searchIndex).not.toHaveBeenCalled()
+			expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 			expect(task.say).not.toHaveBeenCalled()
 		},
 	)
@@ -333,6 +274,7 @@ describe("CodebaseSearchTool", () => {
 			)
 			expect(callbacks.handleError).not.toHaveBeenCalled()
 			expect(task.say).not.toHaveBeenCalled()
+			expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 			expect(getWorkspacePath).not.toHaveBeenCalled()
 		},
 	)
@@ -348,6 +290,7 @@ describe("CodebaseSearchTool", () => {
 			)
 			expect(callbacks.handleError).not.toHaveBeenCalled()
 			expect(task.say).not.toHaveBeenCalled()
+			expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		},
 	)
 
@@ -360,9 +303,15 @@ describe("CodebaseSearchTool", () => {
 				payload: { filePath: "/task/lib/other.ts", startLine: 10, endLine: 10, codeChunk: " \t " },
 			}),
 		])
+		vi.mocked(vscode.workspace.asRelativePath)
+			.mockReturnValueOnce("src/result.ts")
+			.mockReturnValueOnce("lib/other.ts")
 		await tool.execute({ query }, task, callbacks)
 		expect(CodeIndexManagerRegistry.getOrCreate).toHaveBeenCalledExactlyOnceWith(context, "/task")
 		expect(manager.searchIndex).toHaveBeenCalledExactlyOnceWith(query, undefined)
+		expect(vscode.workspace.asRelativePath).toHaveBeenCalledTimes(2)
+		expect(vscode.workspace.asRelativePath).toHaveBeenNthCalledWith(1, "/task/src/result.ts", false)
+		expect(vscode.workspace.asRelativePath).toHaveBeenNthCalledWith(2, "/task/lib/other.ts", false)
 		expect(task.say).toHaveBeenCalledExactlyOnceWith(
 			"codebase_search_result",
 			JSON.stringify({
@@ -399,6 +348,7 @@ describe("CodebaseSearchTool", () => {
 			result(),
 		])
 		await tool.execute({ query }, task, callbacks)
+		expect(vscode.workspace.asRelativePath).toHaveBeenCalledExactlyOnceWith("/task/src/result.ts", false)
 		expect(task.say).toHaveBeenCalledExactlyOnceWith(
 			"codebase_search_result",
 			JSON.stringify({
@@ -434,6 +384,7 @@ describe("CodebaseSearchTool", () => {
 
 		await tool.execute({ query }, task, callbacks)
 
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).toHaveBeenCalledExactlyOnceWith(
 			"codebase_search_result",
 			JSON.stringify({ tool: "codebaseSearch", content: { query, results: [] } }),
@@ -454,6 +405,7 @@ describe("CodebaseSearchTool", () => {
 		expect(vi.mocked(callbacks.handleError).mock.calls[0][1]).toBe(error)
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(manager.searchIndex).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -467,6 +419,7 @@ describe("CodebaseSearchTool", () => {
 		expect(callbacks.handleError).toHaveBeenCalledExactlyOnceWith(toolNamesSchema.enum.codebase_search, error)
 		expect(vi.mocked(callbacks.handleError).mock.calls[0][1]).toBe(error)
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
+		expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 	})
 
@@ -541,6 +494,7 @@ describe("CodebaseSearchTool", () => {
 			expect(deref).not.toHaveBeenCalled()
 			expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 			expect(manager.searchIndex).not.toHaveBeenCalled()
+			expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 			expect(task.say).not.toHaveBeenCalled()
 			expect(callbacks.askApproval).not.toHaveBeenCalled()
 			expect(callbacks.pushToolResult).not.toHaveBeenCalled()
@@ -563,6 +517,7 @@ describe("CodebaseSearchTool", () => {
 			expect(deref).not.toHaveBeenCalled()
 			expect(CodeIndexManagerRegistry.getOrCreate).not.toHaveBeenCalled()
 			expect(manager.searchIndex).not.toHaveBeenCalled()
+			expect(vscode.workspace.asRelativePath).not.toHaveBeenCalled()
 			expect(task.say).not.toHaveBeenCalled()
 		})
 	})

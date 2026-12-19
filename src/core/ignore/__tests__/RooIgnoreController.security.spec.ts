@@ -5,15 +5,16 @@ import type { Mock } from "vitest"
 import { RooIgnoreController } from "../RooIgnoreController"
 import * as path from "path"
 import * as fs from "fs/promises"
+import { fileExistsAtPath } from "../../../utils/fs"
 
 // Mock dependencies
 vi.mock("fs/promises")
+vi.mock("../../../utils/fs")
 vi.mock("vscode", () => {
 	const mockDisposable = { dispose: vi.fn() }
 
 	return {
 		workspace: {
-			onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 			createFileSystemWatcher: vi.fn(() => ({
 				onDidCreate: vi.fn(() => mockDisposable),
 				onDidChange: vi.fn(() => mockDisposable),
@@ -33,18 +34,19 @@ vi.mock("vscode", () => {
 describe("RooIgnoreController Security Tests", () => {
 	const TEST_CWD = "/test/path"
 	let controller: RooIgnoreController
+	let mockFileExists: Mock<typeof fileExistsAtPath>
 	let mockReadFile: Mock<typeof fs.readFile>
-	const missingIgnore = Object.assign(new Error("Missing .rooignore"), { code: "ENOENT" })
 
 	beforeEach(async () => {
 		// Reset mocks
 		vi.clearAllMocks()
 
 		// Setup mocks
+		mockFileExists = fileExistsAtPath as Mock<typeof fileExistsAtPath>
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
-		mockReadFile.mockReset().mockRejectedValue(missingIgnore)
 
 		// By default, setup .rooignore to exist with some patterns
+		mockFileExists.mockResolvedValue(true)
 		mockReadFile.mockResolvedValue("node_modules\n.git\nsecrets/**\n*.log\nprivate/")
 
 		// Create and initialize controller

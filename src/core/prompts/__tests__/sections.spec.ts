@@ -269,8 +269,6 @@ describe("getRulesSection", () => {
 		expect(result.includes("respect working directory specified by the response to execute_command")).toBe(
 			commandsAvailable,
 		)
-		expect(result.includes("Use the execute_command cwd parameter")).toBe(commandsAvailable)
-		expect(result).not.toContain("prepend with")
 		expect(result).not.toContain("All file paths must be relative to this directory")
 	})
 

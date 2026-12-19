@@ -1,6 +1,5 @@
 import * as vscode from "vscode"
 import { toolNamesSchema } from "@roo-code/types"
-import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import type { Task } from "../../task/Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import type { ToolCallbacks } from "../BaseTool"
@@ -8,14 +7,11 @@ import { CodebaseSearchTool } from "../CodebaseSearchTool"
 import { CodeIndexManagerRegistry } from "../../../services/code-index/code-index-manager-registry"
 import { CodeIndexManager } from "../../../services/code-index/manager"
 import { CodeIndexStateManager } from "../../../services/code-index/state-manager"
-import { fileExistsAtPath } from "../../../utils/fs"
 import { getWorkspacePath } from "../../../utils/path"
 import { makeExtensionContext, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
 
-vi.mock("../../../utils/fs", () => ({ fileExistsAtPath: vi.fn() }))
-vi.mock("../../ignore/RooIgnoreController")
 vi.mock("vscode", () => ({
-	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn() },
+	workspace: { workspaceFolders: undefined, getWorkspaceFolder: vi.fn(), asRelativePath: vi.fn() },
 	window: { activeTextEditor: undefined },
 	Uri: { file: vi.fn() },
 }))
@@ -66,13 +62,15 @@ describe("CodebaseSearchTool workspace selection", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		vi.mocked(fileExistsAtPath).mockResolvedValue(true)
 		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [first, second] })
 		Object.defineProperty(vscode.window, "activeTextEditor", {
 			configurable: true,
 			value: makeTextEditor({ document: makeTextDocument({ uri: makeUri("/first/editor.ts") }) }),
 		})
 		vi.mocked(vscode.workspace.getWorkspaceFolder).mockReturnValue(first)
+		vi.mocked(vscode.workspace.asRelativePath).mockImplementation((value) =>
+			typeof value === "string" ? value : value.fsPath,
+		)
 		vi.mocked(vscode.Uri.file).mockImplementation((value) => makeUri(value))
 		vi.mocked(getWorkspacePath).mockReturnValue(first.uri.fsPath)
 		// Only the provider context and task members consumed by this tool are needed.
@@ -83,7 +81,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 			consecutiveMistakeCount: 0,
 			say: vi.fn<Task["say"]>().mockResolvedValue(undefined),
 		}
-		task = { ...taskStub, rooIgnoreController: new RooIgnoreController(taskStub.cwd) } as Task
+		task = taskStub as Task
 		callbacks = {
 			askApproval: vi.fn<ToolCallbacks["askApproval"]>().mockResolvedValue(true),
 			handleError: vi.fn<ToolCallbacks["handleError"]>().mockResolvedValue(undefined),
@@ -113,7 +111,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 		expect(editorManager.searchIndex).not.toHaveBeenCalled()
 		expect(getWorkspacePath).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining("File path: src/result.ts"),
+			expect.stringContaining("File path: /second/src/result.ts"),
 		)
 		expect(task.say).toHaveBeenCalledExactlyOnceWith(
 			"codebase_search_result",
@@ -121,7 +119,9 @@ describe("CodebaseSearchTool workspace selection", () => {
 				tool: "codebaseSearch",
 				content: {
 					query: "find match",
-					results: [{ filePath: "src/result.ts", score: 0.9, startLine: 2, endLine: 4, codeChunk: "match" }],
+					results: [
+						{ filePath: "/second/src/result.ts", score: 0.9, startLine: 2, endLine: 4, codeChunk: "match" },
+					],
 				},
 			}),
 		)
@@ -141,7 +141,7 @@ describe("CodebaseSearchTool workspace selection", () => {
 		expect(editorManager.searchIndex).not.toHaveBeenCalled()
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).toHaveBeenCalledExactlyOnceWith(
-			expect.stringContaining("File path: src/result.ts"),
+			expect.stringContaining("File path: /second/src/result.ts"),
 		)
 	})
 

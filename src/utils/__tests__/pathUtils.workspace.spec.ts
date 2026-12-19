@@ -26,6 +26,16 @@ describe("isPathOutsideWorkspace with multiple roots", () => {
 		expect(isPathOutsideWorkspace(path.join(parent, "second-copy", "two.ts"))).toBe(true)
 	})
 
+	it.runIf(process.platform === "win32")("accepts either casing of a Windows drive letter", () => {
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: String.raw`c:\primary` } }, { uri: { fsPath: String.raw`c:\secondary` } }],
+		})
+		expect(isPathOutsideWorkspace(String.raw`C:\secondary\file.ts`)).toBe(false)
+		expect(isPathOutsideWorkspace(String.raw`C:\SECONDARY\file.ts`)).toBe(true)
+		expect(isPathOutsideWorkspace(String.raw`D:\secondary\file.ts`)).toBe(true)
+	})
+
 	it("requires the workspace path's casing for approval", () => {
 		expect(isPathOutsideWorkspace(path.join(parent, "SECOND", "two.ts"))).toBe(true)
 		expect(isPathOutsideWorkspace(path.join(second, "SRC", "two.ts"))).toBe(false)

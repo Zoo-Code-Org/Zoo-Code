@@ -1,43 +1,29 @@
-\* Models RooProtectedController and ExecuteCommandTool root selection.
-\* Expect protected writes and relative command arguments to use the target root.
-\* Cost: two roots and two policy operations. Preparation time was not measured.
-\* TLC found five states. Both primary-only configs violated their invariants.
-\* PR #2753: model covers protected patterns and command working directory.
-\* Added 0. Covered 0. Gap 1 for cost reporting, which is outside the state model.
-\* File naming, prompt paths, and command parsing are covered in unit tests.
-\* PR #2753 review 6400944930: moved fault overrides into the MC module.
+\* Models direct writes under RooProtectedController and workspace approval.
+\* Expect ordinary files in an open root to use normal approval settings.
+\* Expect protected and outside files to require separate approval.
+\* Cost: two open roots, one outside path, and one requested write.
+\* Index writes and command execution are outside this model.
 ---- MODULE WorkspaceRootPolicy ----
-VARIABLES target, workingRoot, kind, denied
-vars == <<target, workingRoot, kind, denied>>
+VARIABLES target, protected, ask
+vars == <<target, protected, ask>>
 
 Roots == {"primary", "secondary"}
-Init ==
+Targets == Roots \cup {"outside"}
+Init == /\ target = "none" /\ protected = FALSE /\ ask = FALSE
+
+IsInWorkspace(root) == root \in Roots
+IsProtected(root) == root \in Roots
+
+CheckWrite(root, sensitive) ==
     /\ target = "none"
-    /\ workingRoot = "primary"
-    /\ kind = "none"
-    /\ denied = FALSE
-
-HasProtection(root) == root \in Roots
-CommandRoot(root) == root
-
-CheckWrite(root) ==
-    /\ kind = "none"
-    /\ kind' = "protectedWrite"
     /\ target' = root
-    /\ denied' = HasProtection(root)
-    /\ UNCHANGED workingRoot
+    /\ protected' = sensitive
+    /\ ask' = (~IsInWorkspace(root) \/ (sensitive /\ IsProtected(root)))
 
-CheckCommand(root) ==
-    /\ kind = "none"
-    /\ kind' = "relativeRead"
-    /\ workingRoot' = root
-    /\ target' = CommandRoot(root)
-    /\ denied' = (target' = "secondary")
-
-Next == \E root \in Roots : CheckWrite(root) \/ CheckCommand(root)
+Next == \E root \in Targets, sensitive \in BOOLEAN : CheckWrite(root, sensitive)
 Spec == Init /\ [][Next]_vars
 
-ProtectedWritesNeedApproval == kind = "protectedWrite" => denied
-CommandUsesSelectedRoot ==
-    kind = "relativeRead" => (target = workingRoot /\ denied = (workingRoot = "secondary"))
+ProtectedWritesNeedApproval == (target \in Roots /\ protected) => ask
+OrdinaryWorkspaceWritesAllowed == (target \in Roots /\ ~protected) => ~ask
+OutsideWritesNeedApproval == (target = "outside") => ask
 ====
