@@ -368,6 +368,8 @@ interface PatternAlternative {
 
 /**
  * Check whether a file path is covered by any of the configured patterns.
+ * This is a lexical matcher. File approval must first reject paths that
+ * traverse links below the workspace root or along an outside path.
  *
  * Patterns are applied in the order given and the last one to match decides, so
  * a `!` pattern excludes files matched by the patterns before it. A pattern only

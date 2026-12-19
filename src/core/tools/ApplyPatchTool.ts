@@ -8,6 +8,7 @@ import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
+import { assertDirectFilePath } from "../../utils/directFilePath"
 import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
@@ -88,6 +89,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Process each hunk
 			const readFile = async (filePath: string): Promise<string> => {
 				const absolutePath = path.resolve(task.cwd, filePath)
+				assertDirectFilePath(absolutePath, task.cwd)
 				return await fs.readFile(absolutePath, "utf8")
 			}
 
@@ -114,6 +116,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					pushToolResult(formatResponse.rooIgnoreError(relPath))
 					return
 				}
+
+				assertDirectFilePath(absolutePath, task.cwd)
 
 				// Check if file is write-protected
 				const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
@@ -273,6 +277,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		// Delete the file
 		try {
+			assertDirectFilePath(absolutePath, task.cwd)
 			await fs.unlink(absolutePath)
 		} catch (error) {
 			const errorMessage = `Failed to delete file '${relPath}': ${error instanceof Error ? error.message : String(error)}`
@@ -406,6 +411,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
+			assertDirectFilePath(moveAbsolutePath, task.cwd)
+
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {
 				await task.diffViewProvider.saveDirectly(
@@ -419,11 +426,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// Write to new path and delete old file
 				const parentDir = path.dirname(moveAbsolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
+				assertDirectFilePath(moveAbsolutePath, task.cwd)
 				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
 			}
 
 			// Delete the original file
 			try {
+				assertDirectFilePath(absolutePath, task.cwd)
 				await fs.unlink(absolutePath)
 			} catch (error) {
 				console.error(`Failed to delete original file after move: ${error}`)

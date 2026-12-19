@@ -1,3 +1,5 @@
+import os from "node:os"
+import path from "node:path"
 import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
 import { DecorationController } from "../DecorationController"
 import type { Task } from "../../../core/task/Task"
@@ -26,10 +28,15 @@ vi.mock("../../../utils/fs", () => ({
 }))
 
 // Mock path
-vi.mock("path", () => ({
-	resolve: vi.fn((cwd, relPath) => `${cwd}/${relPath}`),
-	basename: vi.fn((path) => path.split("/").pop()),
-}))
+vi.mock("path", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("path")>()
+	return {
+		...actual,
+		default: actual,
+		resolve: vi.fn((cwd, relPath) => `${cwd}/${relPath}`),
+		basename: vi.fn((path) => path.split("/").pop()),
+	}
+})
 
 // Mock vscode
 vi.mock("vscode", () => ({
@@ -774,6 +781,26 @@ describe("DiffViewProvider", () => {
 			// Mock vscode functions
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
 			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
+		})
+
+		it("rejects directory links at the direct save boundary", async () => {
+			const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-save-"))
+			try {
+				const cwd = path.join(sandbox, "workspace")
+				const destination = path.join(sandbox, "destination")
+				await fs.mkdir(cwd)
+				await fs.mkdir(destination)
+				await fs.symlink(destination, path.join(cwd, "linked"), "junction")
+
+				const editor = new DiffViewProvider(cwd, mockTask)
+				await expect(editor.saveDirectly(path.join("linked", "notes.md"), "new content")).rejects.toThrow(
+					"symbolic link",
+				)
+				expect(await fs.readdir(destination)).toEqual([])
+			} finally {
+				await fs.rm(sandbox, { recursive: true, force: true })
+			}
 		})
 
 		it("should write content directly to file without opening diff view", async () => {

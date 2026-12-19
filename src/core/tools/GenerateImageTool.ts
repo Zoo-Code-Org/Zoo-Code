@@ -12,6 +12,7 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { fileExistsAtPath } from "../../utils/fs"
 import { getReadablePath } from "../../utils/path"
+import { assertDirectFilePath } from "../../utils/directFilePath"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { OpenRouterHandler } from "../../api/providers/openrouter"
@@ -228,9 +229,11 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			const imageBuffer = Buffer.from(base64Data, "base64")
 
 			const absolutePath = path.resolve(task.cwd, finalPath)
+			assertDirectFilePath(absolutePath, task.cwd)
 			const directory = path.dirname(absolutePath)
 			await fs.mkdir(directory, { recursive: true })
 
+			assertDirectFilePath(absolutePath, task.cwd)
 			await fs.writeFile(absolutePath, imageBuffer)
 
 			if (finalPath) {
