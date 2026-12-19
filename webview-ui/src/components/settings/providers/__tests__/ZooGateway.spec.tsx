@@ -3,7 +3,7 @@ import React from "react"
 import { render, screen, waitFor } from "@/utils/test-utils"
 import type { ModelInfo, ProviderSettings, RouterModels } from "@roo-code/types"
 
-import { ZooGateway, pickZooGatewayDefaultModelId } from "../ZooGateway"
+import { ZooGateway, pickZooGatewayDefaultModelId, pickZooPassDefaultModelId } from "../ZooGateway"
 
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
@@ -186,5 +186,20 @@ describe("ZooGateway component", () => {
 		} finally {
 			extensionStateMock.zooCodeIsAuthenticated = original
 		}
+	})
+})
+
+describe("pickZooPassDefaultModelId", () => {
+	it("prefers the Zoo Pass default when the pass lists it", () => {
+		expect(pickZooPassDefaultModelId(["deepseek/deepseek-v4.1-flash-1214", "zai/glm-5.3-flash"])).toBe(
+			"zai/glm-5.3-flash",
+		)
+	})
+
+	it("uses the first listed model otherwise, and the static default when the list is empty", () => {
+		expect(pickZooPassDefaultModelId(["deepseek/deepseek-v4.1-flash-1214"])).toBe(
+			"deepseek/deepseek-v4.1-flash-1214",
+		)
+		expect(pickZooPassDefaultModelId([])).toBe("zai/glm-5.3-flash")
 	})
 })

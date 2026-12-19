@@ -2,10 +2,20 @@ import { z } from "zod"
 
 import { providerIdentifiers } from "../provider-identifiers.js"
 import { baseProviderSettingsShape, createModelIdAccessor, createProviderDefinition } from "./common.js"
-import { zooGatewayDefaultModelId, zooGatewayDefaultModelInfo } from "./zoo-gateway.js"
+import type { ModelInfo } from "../model.js"
 
-export const zooPassDefaultModelId = zooGatewayDefaultModelId
-export const zooPassDefaultModelInfo = zooGatewayDefaultModelInfo
+export const zooPassDefaultModelId = "zai/glm-5.3-flash"
+
+// Placeholder until the signed-in catalog loads; the Zoo Pass models endpoint is the source of truth.
+export const zooPassDefaultModelInfo: ModelInfo = {
+	maxTokens: 131000,
+	contextWindow: 1000000,
+	supportsImages: true,
+	supportsPromptCache: true,
+	inputPrice: 0,
+	outputPrice: 0,
+	description: "GLM 5.3 Flash, included with Zoo Pass.",
+}
 
 export const ZOO_PASS_MODEL_ID_FIELD = "zooPassModelId"
 

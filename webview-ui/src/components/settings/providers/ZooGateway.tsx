@@ -4,6 +4,7 @@ import {
 	type OrganizationAllowList,
 	type RouterModels,
 	zooGatewayDefaultModelId,
+	zooPassDefaultModelId,
 	providerIdentifiers,
 } from "@roo-code/types"
 
@@ -30,6 +31,7 @@ type ZooProviderSettingsProps = ZooGatewayProps & {
 	serviceName: "Zoo Gateway" | "Zoo Pass"
 	signInError: string
 	signInDescription: string
+	pickDefaultModelId: (modelIds: string[]) => string
 }
 
 function isClaudeSonnetModelId(id: string) {
@@ -57,6 +59,11 @@ export function pickZooGatewayDefaultModelId(modelIds: string[]) {
 	)
 }
 
+// Exported for unit tests.
+export function pickZooPassDefaultModelId(modelIds: string[]) {
+	return modelIds.includes(zooPassDefaultModelId) ? zooPassDefaultModelId : (modelIds[0] ?? zooPassDefaultModelId)
+}
+
 const ZooProviderSettings = ({
 	apiConfiguration,
 	setApiConfigurationField,
@@ -69,6 +76,7 @@ const ZooProviderSettings = ({
 	serviceName,
 	signInError,
 	signInDescription,
+	pickDefaultModelId,
 }: ZooProviderSettingsProps) => {
 	const { t } = useAppTranslation()
 	const { zooCodeIsAuthenticated, zooCodeUserEmail, zooCodeUserName, zooCodeBaseUrl, uriScheme, deviceName } =
@@ -79,7 +87,7 @@ const ZooProviderSettings = ({
 
 	const zooModels = useMemo(() => routerModels?.[provider] ?? {}, [provider, routerModels])
 	const modelIds = useMemo(() => Object.keys(zooModels), [zooModels])
-	const resolvedDefaultModelId = useMemo(() => pickZooGatewayDefaultModelId(modelIds), [modelIds])
+	const resolvedDefaultModelId = useMemo(() => pickDefaultModelId(modelIds), [modelIds, pickDefaultModelId])
 	const currentModelId = apiConfiguration[modelIdKey]
 
 	useEffect(() => {
@@ -147,6 +155,7 @@ export const ZooGateway = (props: ZooGatewayProps) => {
 			serviceName="Zoo Gateway"
 			signInError={t("settings:validation.zooGatewaySignIn")}
 			signInDescription={t("settings:providers.zooGateway.signInDescription")}
+			pickDefaultModelId={pickZooGatewayDefaultModelId}
 		/>
 	)
 }
@@ -162,6 +171,7 @@ export const ZooPass = (props: ZooGatewayProps) => {
 			serviceName="Zoo Pass"
 			signInError={t("settings:validation.zooPassSignIn")}
 			signInDescription={t("settings:providers.zooPass.signInDescription")}
+			pickDefaultModelId={pickZooPassDefaultModelId}
 		/>
 	)
 }

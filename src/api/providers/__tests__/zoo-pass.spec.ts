@@ -4,6 +4,9 @@ vi.mock("vscode", () => ({
 			get: (_key: string, defaultValue: unknown) => defaultValue,
 		}),
 	},
+	window: { showErrorMessage: vi.fn().mockResolvedValue(undefined) },
+	env: { openExternal: vi.fn(), uriScheme: "vscode", appName: "VS Code" },
+	Uri: { parse: (value: string) => value },
 }))
 
 const { getZooGatewayModels } = vi.hoisted(() => ({
@@ -11,27 +14,39 @@ const { getZooGatewayModels } = vi.hoisted(() => ({
 }))
 
 vi.mock("../fetchers/zoo-gateway", () => ({ getZooGatewayModels }))
+vi.mock("../../../services/zoo-code-auth", () => ({
+	clearZooCodeToken: vi.fn(),
+	getZooCodeBaseUrl: () => "https://zoo.example",
+	resolveZooGatewaySessionToken: (token?: string) => token,
+}))
 
 import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
 
-import { ZooPassHandler, ZOO_PASS_INFERENCE_ENDPOINT_PLACEHOLDER } from "../zoo-pass"
-
-const NOT_CONFIGURED_ERROR =
-	"Zoo Pass inference is not configured. The provider is available for setup, but it cannot send prompts yet."
+import { classifyGatewayApiError } from "../zoo-gateway"
+import { ZooPassHandler } from "../zoo-pass"
 
 describe("ZooPassHandler", () => {
 	beforeEach(() => {
 		getZooGatewayModels.mockReset()
 	})
 
-	it("uses a reserved placeholder endpoint and exposes the configured model", () => {
-		const handler = new ZooPassHandler({ zooPassModelId: "anthropic/claude-sonnet-4.5" })
+	it("sends requests to the Zoo Pass endpoint with the configured model", () => {
+		const handler = new ZooPassHandler({
+			zooSessionToken: "zoo_ext_test_token",
+			zooPassModelId: "deepseek/deepseek-v4.1-flash-1214",
+		})
 
-		expect(ZOO_PASS_INFERENCE_ENDPOINT_PLACEHOLDER).toBe("https://inference.zoo-pass.invalid/v1")
-		expect(handler.getModel().id).toBe("anthropic/claude-sonnet-4.5")
+		expect(handler["client"].baseURL).toBe("https://zoo.example/api/zoo-pass/v1")
+		expect(handler.getModel().id).toBe("deepseek/deepseek-v4.1-flash-1214")
 	})
 
-	it("uses the Zoo Gateway catalog with the signed-in session", async () => {
+	it("falls back to the Zoo Pass default model", () => {
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+
+		expect(handler.getModel().id).toBe(zooPassDefaultModelId)
+	})
+
+	it("lists models from the Zoo Pass endpoint with the signed-in session", async () => {
 		const models = { [zooPassDefaultModelId]: { maxTokens: 8192, contextWindow: 200000 } }
 		getZooGatewayModels.mockResolvedValue(models)
 		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
@@ -39,25 +54,31 @@ describe("ZooPassHandler", () => {
 		await expect(
 			handler.fetchModels({ provider: providerIdentifiers.zooPass, apiKey: "zoo_ext_test_token" }),
 		).resolves.toBe(models)
-		expect(getZooGatewayModels).toHaveBeenCalledWith({ zooSessionToken: "zoo_ext_test_token" })
+		expect(getZooGatewayModels).toHaveBeenCalledWith({
+			zooSessionToken: "zoo_ext_test_token",
+			zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
+		})
 	})
 
-	it("fails locally before dispatching streaming prompts", async () => {
-		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const dispatch = vi.spyOn(handler["client"].chat.completions, "create")
-		const stream = handler.createMessage("system", [], { taskId: "task-1" })
+	it("refuses to send a prompt without a Zoo Code session", async () => {
+		const handler = new ZooPassHandler({})
 
-		await expect(stream.next()).rejects.toThrow(NOT_CONFIGURED_ERROR)
-		expect(dispatch).not.toHaveBeenCalled()
-		expect(getZooGatewayModels).not.toHaveBeenCalled()
+		await expect(handler.completePrompt("prompt")).rejects.toThrow(
+			"Zoo Pass requires authentication. Please sign in to Zoo Code first.",
+		)
+	})
+})
+
+describe("classifyGatewayApiError for Zoo Pass", () => {
+	it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])("routes %s to Zoo Pass", (code) => {
+		const status = code === "zoo_pass_paused" ? 403 : 402
+		expect(classifyGatewayApiError({ status, code })).toEqual({ kind: "zoo_pass", code })
 	})
 
-	it("fails locally before dispatching single prompts", async () => {
-		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const dispatch = vi.spyOn(handler["client"].chat.completions, "create")
-
-		await expect(handler.completePrompt("prompt")).rejects.toThrow(NOT_CONFIGURED_ERROR)
-		expect(dispatch).not.toHaveBeenCalled()
-		expect(getZooGatewayModels).not.toHaveBeenCalled()
+	it("keeps the credits prompt for other 402s", () => {
+		expect(classifyGatewayApiError({ status: 402, code: "insufficient_credits" })).toEqual({
+			kind: "add_credits",
+			budgetExceeded: false,
+		})
 	})
 })
