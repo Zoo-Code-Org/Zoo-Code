@@ -8,7 +8,10 @@ import type { InstructionFailureCollector } from "../sections/custom-instruction
 vi.mock("fs/promises", () => {
 	const promises = {
 		stat: vi.fn(),
-		lstat: vi.fn(),
+		realpath: async (filename: string) => {
+			if (filename.endsWith(".rooignore")) throw { code: "ENOENT" }
+			return filename
+		},
 		readFile: vi.fn(),
 		readdir: vi.fn(),
 		readlink: vi.fn(),
@@ -82,7 +85,6 @@ describe("SYSTEM_PROMPT instruction refresh integration", () => {
 	beforeEach(() => {
 		vi.resetAllMocks()
 		vi.mocked(fs.stat).mockRejectedValue(missing)
-		vi.mocked(fs.lstat).mockRejectedValue(missing)
 		vi.mocked(fs.readdir).mockResolvedValue([])
 	})
 

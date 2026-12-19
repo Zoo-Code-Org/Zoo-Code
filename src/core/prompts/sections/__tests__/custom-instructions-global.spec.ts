@@ -35,6 +35,11 @@ vi.mock("os", () => ({
 vi.mock("fs/promises", () => ({
 	default: {
 		stat: mockStat,
+		realpath: async (filename: string) => {
+			if (filename.endsWith(".rooignore")) throw { code: "ENOENT" }
+			if (filename.endsWith(".md") && !filename.includes(`${path.sep}rules`)) await mockLstat(filename)
+			return filename
+		},
 		readFile: mockReadFile,
 		readdir: mockReaddir,
 		lstat: mockLstat,

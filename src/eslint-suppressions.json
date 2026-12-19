@@ -616,7 +616,7 @@
 	},
 	"core/prompts/sections/__tests__/custom-instructions.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 55
+			"count": 34
 		}
 	},
 	"core/prompts/tools/__tests__/filter-tools-for-mode.spec.ts": {
