@@ -16,14 +16,14 @@
 		"openUiHistory": "Buka Riwayat UI",
 		"backToParentTask": "Tugas Induk",
 		"waitingOnSubtask": "Menunggu subtugas",
-		"steerRemotely": "Steer this task remotely",
-		"steerRemotelyHint": "Sends this task's conversation, file contents, and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply, and continue the task from the dashboard.",
-		"steerRemotelyNeedsGateway": "Switch this profile to Zoo Gateway before you can steer the task remotely.",
-		"steerRemotelyOpenSettings": "Open settings",
-		"steerRemotelyActive": "Remote session is active, control this task from the Zoo dashboard.",
-		"steerRemotelyUnavailable": "Remote session is on, but the Zoo dashboard endpoint is unreachable. Retry shortly or check your connection.",
-		"openRemoteDashboard": "Open dashboard",
-		"endRemoteSession": "End remote session"
+		"steerRemotely": "Kendalikan tugas ini dari jarak jauh",
+		"steerRemotelyHint": "Mengirim percakapan tugas ini, termasuk subtugas yang dimulainya, isi file, dan output perintah ke akun Zoo Anda. Zoo menyimpan transkrip itu selama 7 hari agar Anda dapat menyetujui, membalas, dan melanjutkan tugas dari dasbor.",
+		"steerRemotelyNeedsGateway": "Ubah profil ini ke Zoo Gateway agar dapat mengendalikan tugas dari jarak jauh.",
+		"steerRemotelyOpenSettings": "Buka pengaturan",
+		"steerRemotelyActive": "Sesi jarak jauh aktif. Kendalikan tugas ini dari dasbor Zoo.",
+		"steerRemotelyUnavailable": "Sesi jarak jauh aktif, tetapi dasbor Zoo tidak dapat dijangkau. Coba lagi sebentar lagi atau periksa koneksi Anda.",
+		"openRemoteDashboard": "Buka dasbor",
+		"endRemoteSession": "Akhiri sesi jarak jauh"
 	},
 	"history": {
 		"title": "Riwayat"

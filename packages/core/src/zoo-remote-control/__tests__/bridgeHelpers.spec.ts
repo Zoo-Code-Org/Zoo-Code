@@ -11,7 +11,9 @@ import {
 	resolveRemoteMessageAction,
 	blockingAskTimestamp,
 	partitionRemoteCommands,
-	resolveZooRemoteEventSeq,
+	nextZooRemoteEventSeq,
+	isRemoteRetryableStatus,
+	chunkRemoteEvents,
 	workspaceNicknameFromFsPath,
 } from "../bridgeHelpers.js"
 
@@ -83,10 +85,30 @@ describe("bridgeHelpers", () => {
 		expect(classifyRemoteControlHttpResult({ ok: false, status: 500 })).toBe("failed")
 	})
 
-	it("normalizes event seq and instance ids", () => {
-		expect(resolveZooRemoteEventSeq(undefined)).toBe(0)
-		expect(resolveZooRemoteEventSeq(-1)).toBe(0)
-		expect(resolveZooRemoteEventSeq(12)).toBe(12)
+	it("derives event seq from the clock and keeps it strictly increasing", () => {
+		expect(nextZooRemoteEventSeq(0, 1_700_000_000_000)).toBe(1_700_000_000_000_000)
+		// A snapshot stored right before cannot outrank the next event: one millisecond is 1000 seq.
+		expect(nextZooRemoteEventSeq(1_700_000_000_000_000, 1_700_000_000_000)).toBe(1_700_000_000_000_001)
+		expect(nextZooRemoteEventSeq(5, 0)).toBe(6)
+		expect(Number.isSafeInteger(nextZooRemoteEventSeq(0, Date.UTC(2100, 0, 1)))).toBe(true)
+	})
+
+	it("retries only transient failures", () => {
+		for (const status of [0, 408, 429, 500, 503]) expect(isRemoteRetryableStatus(status)).toBe(true)
+		for (const status of [400, 404, 413, 422]) expect(isRemoteRetryableStatus(status)).toBe(false)
+	})
+
+	it("splits event batches by size and count", () => {
+		const events = Array.from({ length: 5 }, (_, i) => ({ i, text: "x".repeat(100) }))
+		const bySize = chunkRemoteEvents(events, 250)
+		expect(bySize.map((chunk) => chunk.length)).toEqual([2, 2, 1])
+		expect(bySize.flat()).toEqual(events)
+		expect(chunkRemoteEvents(events, 10_000, 2).map((chunk) => chunk.length)).toEqual([2, 2, 1])
+		// One event larger than the budget still goes out on its own.
+		expect(chunkRemoteEvents([{ text: "y".repeat(500) }], 100)).toHaveLength(1)
+	})
+
+	it("normalizes instance ids", () => {
 		expect(generateZooRemoteInstanceId(1, "sess-1")).toBe("sess-1")
 		expect(generateZooRemoteInstanceId(1, undefined)).toMatch(/^zoo-1-/)
 	})

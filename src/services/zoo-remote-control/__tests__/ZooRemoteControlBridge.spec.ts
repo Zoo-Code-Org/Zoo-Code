@@ -3,7 +3,7 @@ import { EventEmitter } from "events"
 
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 
-import type { ZooRemoteControlClient } from "@roo-code/core"
+import { isZooRemoteControlTaskConsented, type ZooRemoteControlClient } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
 
@@ -55,6 +55,7 @@ describe("ZooRemoteControlBridge", () => {
 		secrets: { onDidChange: ReturnType<typeof vi.fn> }
 	}
 	let sessionActive = false
+	let queueMessage: ReturnType<typeof vi.fn>
 	let storedState: Record<string, unknown>
 
 	beforeEach(() => {
@@ -62,6 +63,7 @@ describe("ZooRemoteControlBridge", () => {
 		vi.clearAllMocks()
 
 		sessionActive = false
+		queueMessage = vi.fn()
 		storedState = {
 			"zooRemoteControl.instanceId": "other-window",
 			"zooRemoteControl.eventSeq": 0,
@@ -122,13 +124,21 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	function createBridge() {
-		return new ZooRemoteControlBridge({
+		const bridge = new ZooRemoteControlBridge({
 			api: api as never,
 			provider: provider as never,
 			context: context as never,
 			client: client as unknown as ZooRemoteControlClient,
 			now: () => Date.now(),
 		})
+		if (sessionActive) {
+			// The user opts in from the task header, which consents the task open at that moment.
+			if (!(provider.getCurrentTask as () => { taskId?: string } | undefined)()?.taskId) {
+				provider.getCurrentTask.mockReturnValueOnce({ taskId: "task-1" })
+			}
+			void bridge.setSessionActive(true)
+		}
+		return bridge
 	}
 
 	function useLiveTask(options?: { taskId?: string; pendingAskTs?: number }) {
@@ -146,6 +156,7 @@ describe("ZooRemoteControlBridge", () => {
 			approveAsk: vi.fn(),
 			denyAsk: vi.fn(),
 			submitUserMessage: api.sendMessage,
+			messageQueueService: { addMessage: queueMessage },
 		}
 		provider.getCurrentTask.mockReturnValue(task)
 		return task
@@ -225,24 +236,6 @@ describe("ZooRemoteControlBridge", () => {
 		provider.contextProxy.getProviderSettings.mockReturnValue({
 			apiProvider: providerIdentifiers.zooGateway,
 		})
-		context.globalState.get.mockImplementation((key: string) => {
-			if (key === "zooRemoteControl.eventSeq") return 0
-			if (key === "zooRemoteControl.sessionActive") return true
-			return undefined
-		})
-		let releaseId: () => void = () => {}
-		const idGate = new Promise<void>((resolve) => {
-			releaseId = resolve
-		})
-		context.globalState.update.mockImplementation(async (key: string, value: unknown) => {
-			if (key === "zooRemoteControl.instanceId") {
-				await idGate
-			}
-			if (key === "zooRemoteControl.sessionActive") {
-				sessionActive = value === true
-			}
-		})
-
 		const bridge = createBridge()
 		await Promise.resolve()
 		provider.contextProxy.getProviderSettings.mockReturnValue({
@@ -252,7 +245,6 @@ describe("ZooRemoteControlBridge", () => {
 			name: "Anthropic",
 			provider: providerIdentifiers.anthropic,
 		})
-		releaseId()
 		await vi.advanceTimersByTimeAsync(0)
 
 		expect(bridge.isActive()).toBe(false)
@@ -300,7 +292,9 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(0)
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(api.sendMessage).toHaveBeenCalledWith("hello from remote", undefined)
+		// Nothing is waiting for an answer, so the message is queued like one typed while the agent works.
+		expect(queueMessage).toHaveBeenCalledWith("hello from remote", undefined)
+		expect(api.sendMessage).not.toHaveBeenCalled()
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-1", status: "acked" })
 		bridge.dispose()
 	})
@@ -398,48 +392,6 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("stops the session when clearing the consented task fails", async () => {
-		const bridge = await activateEligibleBridge()
-		client.postPresence.mockClear()
-		provider.postStateToWebview.mockClear()
-		context.globalState.update.mockImplementation(async (key: string, value: unknown) => {
-			if (key === "zooRemoteControl.consentedTaskId") {
-				throw new Error("consent write failed")
-			}
-			if (key === "zooRemoteControl.sessionActive") {
-				sessionActive = value === true
-			}
-			storedState[key] = value
-		})
-
-		await bridge.setSessionActive(false)
-
-		expect(bridge.isActive()).toBe(false)
-		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ online: false }))
-		expect(provider.postStateToWebview).toHaveBeenCalled()
-		bridge.dispose()
-	})
-
-	it("does not start a session when the consented task cannot be stored", async () => {
-		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
-		provider.contextProxy.getProviderSettings.mockReturnValue({
-			apiProvider: providerIdentifiers.zooGateway,
-		})
-		useLiveTask({ taskId: "task-1" })
-		context.globalState.update.mockImplementation(async (key: string) => {
-			if (key === "zooRemoteControl.consentedTaskId") {
-				throw new Error("consent write failed")
-			}
-		})
-
-		const bridge = createBridge()
-		await expect(bridge.setSessionActive(true)).rejects.toThrow("consent write failed")
-		expect(bridge.isActive()).toBe(false)
-		expect(client.postPresence).not.toHaveBeenCalled()
-		expect(provider.postStateToWebview).toHaveBeenCalled()
-		bridge.dispose()
-	})
-
 	it("does not start a session when there is no live task", async () => {
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
 		provider.contextProxy.getProviderSettings.mockReturnValue({
@@ -450,21 +402,16 @@ describe("ZooRemoteControlBridge", () => {
 		await expect(bridge.setSessionActive(true)).rejects.toThrow("remote session requires a task")
 		expect(bridge.isSessionActive()).toBe(false)
 		expect(bridge.isActive()).toBe(false)
-		expect(context.globalState.update).not.toHaveBeenCalledWith("zooRemoteControl.sessionActive", true)
 		expect(client.postPresence).not.toHaveBeenCalled()
 		bridge.dispose()
 	})
 
-	it("does not upload task content when no task was consented", async () => {
-		delete storedState["zooRemoteControl.consentedTaskId"]
-		sessionActive = true
-		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
-		provider.contextProxy.getProviderSettings.mockReturnValue({
-			apiProvider: providerIdentifiers.zooGateway,
-		})
+	it("stops uploading and posts offline presence when the session ends", async () => {
+		const bridge = await activateEligibleBridge()
+		client.postPresence.mockClear()
+		provider.postStateToWebview.mockClear()
 
-		const bridge = createBridge()
-		await vi.advanceTimersByTimeAsync(0)
+		await bridge.setSessionActive(false)
 		api.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
@@ -472,10 +419,26 @@ describe("ZooRemoteControlBridge", () => {
 		})
 		await vi.advanceTimersByTimeAsync(100)
 
+		expect(bridge.isSessionActive()).toBe(false)
+		expect(bridge.isActive()).toBe(false)
 		expect(client.postEvents).not.toHaveBeenCalled()
+		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ online: false }))
+		expect(provider.postStateToWebview).toHaveBeenCalled()
 		bridge.dispose()
 	})
 
+	it("keeps the session in this window only", async () => {
+		const bridge = await activateEligibleBridge()
+		expect(context.globalState.update).not.toHaveBeenCalled()
+		const otherWindow = createBridge()
+		expect(otherWindow.isSessionActive()).toBe(true)
+		sessionActive = false
+		const freshWindow = createBridge()
+		expect(freshWindow.isSessionActive()).toBe(false)
+		otherWindow.dispose()
+		freshWindow.dispose()
+		bridge.dispose()
+	})
 	it("does not start a second event post while one is still in flight", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -630,7 +593,7 @@ describe("ZooRemoteControlBridge", () => {
 			body: {
 				commands: [
 					{ commandId: "c1", type: "cancel_task", taskId: "task-1" },
-					{ commandId: "r1", type: "resume_task", taskId: "task-9" },
+					{ commandId: "r1", type: "resume_task", taskId: "task-1" },
 					{ commandId: "s1", type: "start_task", payload: { text: "new work" } },
 					{ commandId: "m1", type: "switch_mode", payload: { mode: "code" } },
 				],
@@ -641,7 +604,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(api.cancelCurrentTask).toHaveBeenCalled()
-		expect(api.resumeTask).toHaveBeenCalledWith("task-9")
+		expect(api.resumeTask).toHaveBeenCalledWith("task-1")
 		expect(api.startNewTask).toHaveBeenCalledWith({ text: "new work", images: undefined })
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
@@ -698,7 +661,9 @@ describe("ZooRemoteControlBridge", () => {
 
 	it("acks execution_failed when a command throws", async () => {
 		useLiveTask()
-		api.sendMessage.mockRejectedValueOnce(new Error("boom"))
+		queueMessage.mockImplementationOnce(() => {
+			throw new Error("boom")
+		})
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
 			status: 200,
@@ -785,7 +750,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(api.sendMessage).toHaveBeenCalledWith("hello", ["img"])
+		expect(queueMessage).toHaveBeenCalledWith("hello", ["img"])
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
 		bridge.dispose()
 	})
@@ -1033,44 +998,21 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("awaits serialized event-seq persistence and stops enqueueing after persist failure", async () => {
-		sessionActive = true
-		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
-		provider.contextProxy.getProviderSettings.mockReturnValue({
-			apiProvider: providerIdentifiers.zooGateway,
-		})
-
-		let rejectSeq: (error: Error) => void = () => {}
-		const seqWrite = new Promise<void>((_resolve, reject) => {
-			rejectSeq = reject
-		})
-		context.globalState.update.mockImplementation((key: string) => {
-			if (key === "zooRemoteControl.eventSeq") {
-				return seqWrite
-			}
-			return Promise.resolve()
-		})
-
-		const bridge = createBridge()
-		await vi.advanceTimersByTimeAsync(0)
-		expect(bridge.isActive()).toBe(true)
+	it("numbers events from the clock so a stored snapshot cannot outrank them", async () => {
+		vi.setSystemTime(new Date("2026-12-18T00:00:00Z"))
+		const bridge = await activateEligibleBridge()
 
 		api.emit(RooCodeEventName.TaskIdle, "task-1")
-		await Promise.resolve()
-		await Promise.resolve()
-		expect(context.globalState.update).toHaveBeenCalledWith("zooRemoteControl.eventSeq", expect.any(Number))
+		api.emit(RooCodeEventName.TaskActive, "task-1")
+		await vi.advanceTimersByTimeAsync(100)
 
-		rejectSeq(new Error("seq write failed"))
-		await Promise.resolve()
-		await Promise.resolve()
-
-		client.postEvents.mockClear()
-		api.emit(RooCodeEventName.TaskIdle, "task-2")
-		await vi.advanceTimersByTimeAsync(200)
-		expect(client.postEvents).not.toHaveBeenCalled()
+		const sent = client.postEvents.mock.calls.flatMap((call) => call[1] as { seq: number }[])
+		expect(sent).toHaveLength(2)
+		expect(sent[0].seq).toBeGreaterThanOrEqual(Date.parse("2026-12-18T00:00:00Z") * 1000)
+		expect(sent[1].seq).toBeGreaterThan(sent[0].seq)
+		expect(context.globalState.update).not.toHaveBeenCalled()
 		bridge.dispose()
 	})
-
 	it("tolerates provider settings lookup failures", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -1195,7 +1137,7 @@ describe("ZooRemoteControlBridge", () => {
 			status: "failed",
 			errorCode: "invalid_command",
 		})
-		expect(api.sendMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(queueMessage).toHaveBeenCalledWith("hi", undefined)
 		bridge.dispose()
 	})
 
@@ -1218,6 +1160,130 @@ describe("ZooRemoteControlBridge", () => {
 				errorCode: "unknown_command",
 			}),
 		)
+		bridge.dispose()
+	})
+
+	function sentEvents() {
+		return client.postEvents.mock.calls.flatMap(
+			(call) => call[1] as { type: string; taskId: string; action?: string; message?: Record<string, unknown> }[],
+		)
+	}
+
+	it("tells the dashboard when an ask is answered, from either side", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		const bridge = await activateEligibleBridge()
+		client.postEvents.mockClear()
+
+		api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+		api.emit(RooCodeEventName.TaskActive, "task-1")
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(sentEvents()).toEqual([
+			expect.objectContaining({
+				type: "message",
+				taskId: "task-1",
+				action: "updated",
+				message: expect.objectContaining({ ts: 42, type: "ask", ask: "command", isAnswered: true }),
+			}),
+			expect.objectContaining({ type: "task_active", taskId: "task-1" }),
+		])
+		// The local transcript is left as it was.
+		expect(task.clineMessages[0]).not.toHaveProperty("isAnswered")
+		bridge.dispose()
+	})
+
+	it("drops a batch the server rejects so later events still arrive", async () => {
+		client.postEvents.mockResolvedValueOnce({ ok: false, status: 400 })
+		const bridge = await activateEligibleBridge()
+
+		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		await vi.advanceTimersByTimeAsync(100)
+		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(client.postEvents).toHaveBeenCalledTimes(2)
+		expect(client.postEvents.mock.calls[1][1]).toEqual([expect.objectContaining({ type: "task_completed" })])
+		bridge.dispose()
+	})
+
+	it("splits large event batches into requests under the size budget", async () => {
+		const bridge = await activateEligibleBridge()
+		client.postEvents.mockClear()
+		const big = "x".repeat(40_000)
+		for (let index = 0; index < 60; index += 1) {
+			api.emit(RooCodeEventName.Message, {
+				taskId: "task-1",
+				action: "created",
+				message: { ts: index, type: "say", say: "text", text: big, reasoning: big, partial: false },
+			})
+		}
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(client.postEvents.mock.calls.length).toBeGreaterThan(1)
+		for (const call of client.postEvents.mock.calls) {
+			expect(JSON.stringify(call[1]).length).toBeLessThan(2_000_000)
+		}
+		expect(sentEvents()).toHaveLength(60)
+		bridge.dispose()
+	})
+
+	it("brings a task started from the dashboard into the session", async () => {
+		useLiveTask({ taskId: "task-1" })
+		api.startNewTask.mockImplementation(async () => {
+			provider.getCurrentTask.mockReturnValue({
+				taskId: "task-new",
+				clineMessages: [{ ts: 1, type: "say", say: "text", text: "new work" }],
+			})
+			return "task-new"
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s1", type: "start_task", payload: { text: "new work" } }] },
+		})
+
+		const bridge = await activateEligibleBridge()
+		client.postSnapshot.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-new" }))
+		expect(client.postPresence).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "task-new" }))
+		api.emit(RooCodeEventName.TaskIdle, "task-new")
+		await vi.advanceTimersByTimeAsync(100)
+		expect(sentEvents()).toContainEqual(expect.objectContaining({ type: "task_idle", taskId: "task-new" }))
+		bridge.dispose()
+	})
+
+	it("follows subtasks of the task the user opted in", async () => {
+		useLiveTask({ taskId: "task-1" })
+		const bridge = await activateEligibleBridge()
+		client.postSnapshot.mockClear()
+
+		provider.getCurrentTask.mockReturnValue({
+			taskId: "child-1",
+			clineMessages: [{ ts: 5, type: "say", say: "text", text: "child" }],
+		})
+		api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+		api.emit(RooCodeEventName.TaskDelegated, "unrelated", "child-2")
+		await vi.advanceTimersByTimeAsync(0)
+		api.emit(RooCodeEventName.TaskIdle, "child-1")
+		api.emit(RooCodeEventName.TaskIdle, "child-2")
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "child-1" }))
+		const idle = sentEvents().filter((event) => event.type === "task_idle")
+		expect(idle.map((event) => event.taskId)).toEqual(["child-1"])
+		bridge.dispose()
+	})
+
+	it("shows the session in the task header only for opted-in tasks", async () => {
+		useLiveTask({ taskId: "task-1" })
+		const bridge = await activateEligibleBridge()
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+		expect(isZooRemoteControlTaskConsented("task-2")).toBe(false)
+
+		await bridge.setSessionActive(false)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
 		bridge.dispose()
 	})
 })

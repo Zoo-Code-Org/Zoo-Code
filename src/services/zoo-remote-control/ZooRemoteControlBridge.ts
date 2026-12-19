@@ -1,18 +1,21 @@
 import * as vscode from "vscode"
 
 import {
+	chunkRemoteEvents,
 	classifyRemoteControlHttpResult,
 	executeRemoteCommand,
 	generateZooRemoteInstanceId,
+	isRemoteRetryableStatus,
 	isZooRemoteControlEligible,
+	nextZooRemoteEventSeq,
 	partialFlushDecision,
 	projectClineMessageForRemote,
 	projectClineMessagesForSnapshot,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
-	resolveZooRemoteEventSeq,
 	setZooRemoteControlAvailable,
+	setZooRemoteControlConsentedTasks,
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	type ZooRemoteCommand,
@@ -36,11 +39,7 @@ const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const UNAVAILABLE_BACKOFF_MS = 60_000
 const NOT_ELIGIBLE_BACKOFF_MS = 30_000
-const EVENT_SEQ_STATE_KEY = "zooRemoteControl.eventSeq"
-/** Built-in remote session flag (not a VS Code Configuration setting). */
-const SESSION_ACTIVE_STATE_KEY = "zooRemoteControl.sessionActive"
-const CONSENTED_TASK_STATE_KEY = "zooRemoteControl.consentedTaskId"
-const LEGACY_SETTING_KEY = "remoteControl.enabled"
+const EVENT_BATCH_MAX_CHARS = 1_500_000
 
 export type ZooRemoteControlBridgeDeps = {
 	api: Pick<RooCodeAPI, "on" | "off" | "sendMessage" | "cancelCurrentTask" | "resumeTask" | "startNewTask">
@@ -66,14 +65,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private serverAvailable = true
 	private lastPostedAvailability: boolean | undefined
 	private unavailableUntil = 0
-	private eventSeq: number
+	private eventSeq = 0
+	/**
+	 * Tasks the user opted in, plus subtasks they spawn and tasks started from the dashboard.
+	 * Held in memory so each window keeps its own session and a reload ends it.
+	 */
+	private readonly consentedTaskIds = new Set<string>()
 	private pendingEvents: ZooRemoteEvent[] = []
 	private lastPartialFlushAt = 0
 	private pendingPartials = new Map<string, { taskId: string; action?: string; message: ClineMessage }>()
-	/** Resolves true once instance id is durable in globalState (or already was). */
-	/** Serializes event-seq writes so updates cannot complete out of order. */
-	private eventSeqPersistChain: Promise<void> = Promise.resolve()
-	private eventSeqPersistFailed = false
 	/** Bumped on deactivate/dispose so in-flight polls/flushes become no-ops. */
 	private lifecycleEpoch = 0
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
@@ -100,6 +100,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	private readonly onTaskActive = this.taskEventHandler("task_active")
 	private readonly onTaskInteractive = this.taskEventHandler("task_interactive")
 	private readonly onTaskIdle = this.taskEventHandler("task_idle")
 	private readonly onTaskResumable = this.taskEventHandler("task_resumable")
@@ -108,6 +109,30 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private readonly onModeSwitched = (taskId: string, mode: string) => {
 		this.enqueueEvent({ type: "mode_switched", taskId, mode, timestamp: this.now() })
+	}
+
+	/** The dashboard learns an ask was answered here, whichever side answered it. */
+	private readonly onTaskAskResponded = (taskId: string) => {
+		const task = this.provider.getCurrentTask()
+		if (task?.taskId !== taskId) return
+		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
+		if (!ask) return
+		this.enqueueMessageEvent({
+			taskId,
+			action: "updated",
+			message: { ...projectClineMessageForRemote(ask), isAnswered: true },
+		})
+	}
+
+	private readonly onSubtaskStarted = (parentTaskId: string, childTaskId: string) => {
+		if (!this.active || !this.consentedTaskIds.has(parentTaskId)) return
+		this.consentTask(childTaskId)
+		void this.publishCurrentTask()
+	}
+
+	private readonly onDelegationResumed = (parentTaskId: string) => {
+		if (!this.active || !this.consentedTaskIds.has(parentTaskId)) return
+		void this.publishCurrentTask()
 	}
 
 	private readonly onProviderProfileChanged = () => {
@@ -122,7 +147,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.now = deps.now ?? (() => Date.now())
 		// sessionId is per window. A shared globalState id lets a second window ack the first window's commands.
 		this.instanceId = generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)
-		this.eventSeq = this.resolveEventSeq()
 		this.client =
 			deps.client ??
 			new ZooRemoteControlClient({
@@ -145,15 +169,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			)
 		}
 
-		void this.migrateLegacySettingThenSync()
+		void this.syncActiveState()
 	}
 
-	/** Test helper / webview: whether the user has an active remote session. */
+	/** Whether the user has an active remote session in this window. */
 	public isSessionActive(): boolean {
-		return this.context.globalState.get<boolean>(SESSION_ACTIVE_STATE_KEY) === true
+		return this.consentedTaskIds.size > 0
 	}
 
-	/** Start or end remote session (does not cancel the task). */
+	/** Start or end remote session (does not cancel the task). The session covers the current task only. */
 	public async setSessionActive(active: boolean): Promise<void> {
 		try {
 			if (active) {
@@ -161,18 +185,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (!taskId) {
 					throw new Error("remote session requires a task")
 				}
-				// Record the task before the flag. A failed consent write must not turn the session on.
-				await this.context.globalState.update(CONSENTED_TASK_STATE_KEY, taskId)
-				await this.context.globalState.update(SESSION_ACTIVE_STATE_KEY, true)
+				this.consentedTaskIds.clear()
+				this.consentTask(taskId)
 			} else {
-				await this.context.globalState.update(SESSION_ACTIVE_STATE_KEY, false)
-				try {
-					await this.context.globalState.update(CONSENTED_TASK_STATE_KEY, undefined)
-				} catch (error) {
-					this.log(
-						`[ZooRemoteControl] failed to clear consented task: ${error instanceof Error ? error.message : String(error)}`,
-					)
-				}
+				this.consentedTaskIds.clear()
+				setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 			}
 			await this.syncActiveState()
 		} finally {
@@ -180,29 +197,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
-	private async migrateLegacySettingThenSync(): Promise<void> {
-		try {
-			const existing = this.context.globalState.get<boolean>(SESSION_ACTIVE_STATE_KEY)
-			if (existing === undefined) {
-				const legacy =
-					vscode.workspace.getConfiguration(Package.name).get<boolean>(LEGACY_SETTING_KEY, false) === true
-				if (legacy) {
-					await this.context.globalState.update(SESSION_ACTIVE_STATE_KEY, true)
-					try {
-						await vscode.workspace
-							.getConfiguration(Package.name)
-							.update(LEGACY_SETTING_KEY, undefined, vscode.ConfigurationTarget.Global)
-					} catch {
-						// Best-effort clear of the removed setting.
-					}
-				}
-			}
-		} catch (error) {
-			this.log(
-				`[ZooRemoteControl] legacy setting migrate failed: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		}
-		await this.syncActiveState()
+	private consentTask(taskId: string): void {
+		this.consentedTaskIds.add(taskId)
+		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
+	}
+
+	/** Tell the dashboard which task is current and send its messages, after the current task changed. */
+	private async publishCurrentTask(): Promise<void> {
+		await this.publishPresence(true)
+		await this.publishSnapshot()
 	}
 
 	/** Awaitable teardown so offline presence can finish before extension deactivate returns. */
@@ -223,6 +226,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private releaseResources(): void {
 		this.disposed = true
 		setZooRemoteControlAvailable(false)
+		this.consentedTaskIds.clear()
+		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 		if (typeof this.provider.off === "function") {
 			this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		}
@@ -244,25 +249,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Test helper */
 	public getInstanceId(): string {
 		return this.instanceId
-	}
-
-	private resolveEventSeq(): number {
-		return resolveZooRemoteEventSeq(this.context.globalState.get<number>(EVENT_SEQ_STATE_KEY))
-	}
-
-	private persistEventSeq(): void {
-		this.eventSeqPersistChain = this.eventSeqPersistChain
-			.then(async () => {
-				if (this.disposed || this.eventSeqPersistFailed) return
-				await this.context.globalState.update(EVENT_SEQ_STATE_KEY, this.eventSeq)
-			})
-			.catch((error: unknown) => {
-				this.eventSeqPersistFailed = true
-				this.pendingEvents = []
-				this.log(
-					`[ZooRemoteControl] failed to persist event seq: ${error instanceof Error ? error.message : String(error)}`,
-				)
-			})
 	}
 
 	private getApiProvider(): string | undefined {
@@ -373,6 +359,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private bindApiListeners(bind: boolean): void {
 		const method = bind ? "on" : "off"
 		this.api[method](RooCodeEventName.Message, this.onMessage)
+		this.api[method](RooCodeEventName.TaskActive, this.onTaskActive)
+		this.api[method](RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
+		this.api[method](RooCodeEventName.TaskSpawned, this.onSubtaskStarted)
+		this.api[method](RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
+		this.api[method](RooCodeEventName.TaskDelegationResumed, this.onDelegationResumed)
 		this.api[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
 		this.api[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
 		this.api[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
@@ -382,8 +373,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private acceptsTaskContent(taskId: string | undefined): boolean {
-		const consented = this.context.globalState.get<string>(CONSENTED_TASK_STATE_KEY)
-		return typeof consented === "string" && consented.length > 0 && taskId === consented
+		return typeof taskId === "string" && this.consentedTaskIds.has(taskId)
 	}
 
 	private async handleMessageEvent(payload: {
@@ -438,10 +428,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private enqueueEvent(event: Omit<ZooRemoteEvent, "seq">): void {
-		if (!this.active || this.eventSeqPersistFailed || !this.acceptsTaskContent(event.taskId)) return
+		if (!this.active || !this.acceptsTaskContent(event.taskId)) return
 
-		this.pendingEvents.push({ ...event, seq: this.eventSeq++ })
-		this.persistEventSeq()
+		this.eventSeq = nextZooRemoteEventSeq(this.eventSeq, this.now())
+		this.pendingEvents.push({ ...event, seq: this.eventSeq })
 	}
 
 	private markBackoff(ms: number): void {
@@ -549,7 +539,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async flushEvents(): Promise<void> {
-		if (!this.active || this.eventSeqPersistFailed || !this.canCallServer() || this.flushInFlight) return
+		if (!this.active || !this.canCallServer() || this.flushInFlight) return
 
 		this.flushInFlight = true
 		try {
@@ -564,28 +554,35 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.flushPendingPartials()
 		if (this.pendingEvents.length === 0) return
 
-		const batch = this.pendingEvents.splice(0, this.pendingEvents.length)
-		const result = await this.client.postEvents(this.instanceId, batch)
-		if (!this.isLifecycleCurrent(epoch)) return
+		const chunks = chunkRemoteEvents(this.pendingEvents.splice(0, this.pendingEvents.length), EVENT_BATCH_MAX_CHARS)
+		for (let index = 0; index < chunks.length; index += 1) {
+			const batch = chunks[index]
+			const result = await this.client.postEvents(this.instanceId, batch)
+			if (!this.isLifecycleCurrent(epoch)) return
 
-		const kind = classifyRemoteControlHttpResult(result)
-		if (kind === "auth_blocked") {
-			this.markBackoff(NOT_ELIGIBLE_BACKOFF_MS)
-			// Keep the failed batch ahead of anything enqueued during the await; cap from the
+			const kind = classifyRemoteControlHttpResult(result)
+			if (kind === "success") {
+				this.setServerAvailable(true)
+				continue
+			}
+			if (kind === "unavailable") {
+				this.markBackoff(UNAVAILABLE_BACKOFF_MS)
+				// Drop events while the public endpoint is not available yet.
+				return
+			}
+			if (kind === "failed" && !isRemoteRetryableStatus(result.status)) {
+				// The server will reject this batch every time. Retrying it would block every later event.
+				this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
+				continue
+			}
+			if (kind === "auth_blocked") {
+				this.markBackoff(NOT_ELIGIBLE_BACKOFF_MS)
+			}
+			// Keep the unsent batches ahead of anything enqueued during the await; cap from the
 			// tail so the newest events survive under pressure.
-			this.pendingEvents = requeueRemoteEventsKeepingNewest(batch, this.pendingEvents)
+			this.pendingEvents = requeueRemoteEventsKeepingNewest(chunks.slice(index).flat(), this.pendingEvents)
 			return
 		}
-		if (kind === "unavailable") {
-			this.markBackoff(UNAVAILABLE_BACKOFF_MS)
-			// Drop batch while the public endpoint is not available yet.
-			return
-		}
-		if (kind === "failed") {
-			this.pendingEvents = requeueRemoteEventsKeepingNewest(batch, this.pendingEvents)
-			return
-		}
-		this.setServerAvailable(true)
 	}
 
 	private async pollCommands(): Promise<void> {
@@ -639,6 +636,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			host: {
 				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
 				isEligible: () => this.evaluateEligible(),
+				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
 				handleModeSwitch: (mode) => this.provider.handleModeSwitch(mode),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()
@@ -652,12 +650,25 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 								: undefined,
 						approveAsk: (payload) => task.approveAsk(payload),
 						denyAsk: (payload) => task.denyAsk(payload),
-						submitMessage: (text, images) => task.submitUserMessage(text, images),
+						submitMessage: async (text, images) => {
+							if (task.hasPendingAsk()) {
+								await task.submitUserMessage(text, images)
+								return
+							}
+							// Nothing is waiting for an answer, so the text would be lost. Queue it
+							// the way the chat box does while the agent is busy.
+							task.messageQueueService.addMessage(text, images)
+						},
 					}
 				},
 				cancelCurrentTask: () => this.api.cancelCurrentTask(),
 				resumeTask: (taskId) => this.api.resumeTask(taskId),
-				startNewTask: async (payload) => void (await this.api.startNewTask(payload)),
+				startNewTask: async (payload) => {
+					const taskId = await this.api.startNewTask(payload)
+					// The user started this task from the dashboard, so it belongs to the session.
+					this.consentTask(taskId)
+					await this.publishCurrentTask()
+				},
 				endRemoteSession: () => this.setSessionActive(false),
 			},
 		})

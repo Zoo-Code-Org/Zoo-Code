@@ -3,8 +3,11 @@ import type { ClineMessage } from "@roo-code/types"
 /** Cap remote tool payloads so dashboard mirror stays usable without huge transfers. */
 export const REMOTE_MESSAGE_TEXT_MAX_CHARS = 48_000
 export const REMOTE_MESSAGE_IMAGE_MAX_COUNT = 2
-export const REMOTE_MESSAGE_IMAGE_MAX_CHARS = 8_000
+/** Images are data URLs: a cut one cannot render, so larger images are left out instead. */
+export const REMOTE_MESSAGE_IMAGE_MAX_CHARS = 300_000
 export const REMOTE_SNAPSHOT_MAX_MESSAGES = 80
+/** Serialized budget for one snapshot request, well under common serverless body limits. */
+export const REMOTE_SNAPSHOT_MAX_CHARS = 2_500_000
 /** Cap nested arrays (e.g. batchDiffs) so snapshots stay bounded. */
 export const REMOTE_MESSAGE_ARRAY_MAX_ITEMS = 20
 /** Aggregate serialized-character budget for a single tool JSON payload. */
@@ -117,14 +120,23 @@ export function projectClineMessageForRemote(message: ClineMessage): ClineMessag
 
 	if (Array.isArray(next.images) && next.images.length > 0) {
 		next.images = next.images
+			.filter((image) => image.length <= REMOTE_MESSAGE_IMAGE_MAX_CHARS)
 			.slice(0, REMOTE_MESSAGE_IMAGE_MAX_COUNT)
-			.map((image) => truncateString(image, REMOTE_MESSAGE_IMAGE_MAX_CHARS))
 	}
 
 	return next
 }
 
 export function projectClineMessagesForSnapshot(messages: ClineMessage[]): ClineMessage[] {
-	const window = messages.slice(-REMOTE_SNAPSHOT_MAX_MESSAGES)
-	return window.map(projectClineMessageForRemote)
+	const projected = messages.slice(-REMOTE_SNAPSHOT_MAX_MESSAGES).map(projectClineMessageForRemote)
+	// Keep the newest messages that fit the request budget.
+	let size = 0
+	let start = projected.length
+	while (start > 0) {
+		const next = JSON.stringify(projected[start - 1]).length
+		if (size + next > REMOTE_SNAPSHOT_MAX_CHARS) break
+		size += next
+		start -= 1
+	}
+	return projected.slice(start)
 }

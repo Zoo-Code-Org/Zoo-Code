@@ -19,6 +19,7 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 	return {
 		isLifecycleCurrent: () => true,
 		isEligible: () => true,
+		isTaskConsented: () => true,
 		handleModeSwitch: vi.fn().mockResolvedValue(undefined),
 		getCurrentTask: () => undefined,
 		cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
@@ -30,6 +31,48 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 }
 
 describe("executeRemoteCommand", () => {
+	it("rejects task commands for a task the user did not opt in", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+		const cancelCurrentTask = vi.fn().mockResolvedValue(undefined)
+		const host = makeHost({ getCurrentTask: () => task, isTaskConsented: () => false, cancelCurrentTask })
+
+		for (const command of [
+			{ commandId: "a", type: "approve_ask" as const, taskId: "t1", payload: { askTs: 42 } },
+			{ commandId: "b", type: "message" as const, taskId: "t1", payload: { text: "hi", askTs: 42 } },
+			{ commandId: "c", type: "cancel_task" as const, taskId: "t1" },
+		]) {
+			await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host })
+			expect(ackCommand).toHaveBeenLastCalledWith({
+				commandId: command.commandId,
+				status: "failed",
+				errorCode: "task_not_consented",
+			})
+		}
+		expect(task.approveAsk).not.toHaveBeenCalled()
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(cancelCurrentTask).not.toHaveBeenCalled()
+	})
+
+	it("does not resume a task the user did not opt in", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const resumeTask = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "resume_task", taskId: "other" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ resumeTask, isTaskConsented: (taskId) => taskId === "t1" }),
+		})
+
+		expect(resumeTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "task_not_consented",
+		})
+	})
+
 	it("rejects a message that would answer a different pending ask", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })

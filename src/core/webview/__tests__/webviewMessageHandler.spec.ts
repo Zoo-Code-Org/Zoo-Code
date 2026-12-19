@@ -847,11 +847,6 @@ vi.mock("vscode", () => {
 		env: {
 			isTelemetryEnabled: true,
 		},
-		ConfigurationTarget: {
-			Global: 1,
-			Workspace: 2,
-			WorkspaceFolder: 3,
-		},
 	}
 })
 

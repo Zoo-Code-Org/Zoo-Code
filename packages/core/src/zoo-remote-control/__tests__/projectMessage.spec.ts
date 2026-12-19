@@ -7,6 +7,7 @@ import {
 	REMOTE_MESSAGE_IMAGE_MAX_COUNT,
 	REMOTE_MESSAGE_JSON_MAX_CHARS,
 	REMOTE_MESSAGE_TEXT_MAX_CHARS,
+	REMOTE_SNAPSHOT_MAX_CHARS,
 	REMOTE_SNAPSHOT_MAX_MESSAGES,
 } from "../projectMessage.js"
 
@@ -187,21 +188,21 @@ describe("projectClineMessageForRemote", () => {
 		expect(parsed.batchDiffs[2]).toBeNull()
 	})
 
-	it("truncates plain text, reasoning, and image payloads", () => {
+	it("truncates plain text and reasoning, and leaves out images too large to send whole", () => {
 		const hugeText = "t".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS + 20)
 		const hugeImage = "i".repeat(REMOTE_MESSAGE_IMAGE_MAX_CHARS + 20)
+		const image = "data:image/png;base64,AAAA"
 		const shaped = projectClineMessageForRemote({
 			ts: 1,
 			type: "say",
 			say: "text",
 			text: hugeText,
 			reasoning: hugeText,
-			images: [hugeImage, hugeImage, hugeImage],
+			images: [hugeImage, image, image, image],
 		})
 		expect(shaped.text).toContain("[truncated")
 		expect(shaped.reasoning).toContain("[truncated")
-		expect(shaped.images).toHaveLength(REMOTE_MESSAGE_IMAGE_MAX_COUNT)
-		expect(shaped.images?.[0]).toContain("[truncated")
+		expect(shaped.images).toEqual([image, image].slice(0, REMOTE_MESSAGE_IMAGE_MAX_COUNT))
 	})
 
 	it("leaves short non-tool messages unchanged", () => {
@@ -231,5 +232,20 @@ describe("projectClineMessageForRemote", () => {
 		expect(window).toHaveLength(REMOTE_SNAPSHOT_MAX_MESSAGES)
 		expect(window[0]?.text).toBe(`m${40}`)
 		expect(window.at(-1)?.text).toBe(`m${REMOTE_SNAPSHOT_MAX_MESSAGES + 39}`)
+	})
+
+	it("keeps a snapshot inside the request size budget, newest messages first", () => {
+		const big = "b".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS)
+		const messages = Array.from({ length: REMOTE_SNAPSHOT_MAX_MESSAGES }, (_, i) => ({
+			ts: i,
+			type: "say" as const,
+			say: "text" as const,
+			text: big,
+			reasoning: big,
+		}))
+		const window = projectClineMessagesForSnapshot(messages)
+		expect(JSON.stringify(window).length).toBeLessThanOrEqual(REMOTE_SNAPSHOT_MAX_CHARS + window.length + 2)
+		expect(window.length).toBeLessThan(messages.length)
+		expect(window.at(-1)?.ts).toBe(REMOTE_SNAPSHOT_MAX_MESSAGES - 1)
 	})
 })

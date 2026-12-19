@@ -47,6 +47,7 @@ export type ZooRemoteCommandsResponse = {
 
 export const zooRemoteEventTypeSchema = z.enum([
 	"message",
+	"task_active",
 	"task_interactive",
 	"task_idle",
 	"task_resumable",

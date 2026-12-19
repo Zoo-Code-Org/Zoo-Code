@@ -111,7 +111,7 @@ import WorkspaceTracker from "../../integrations/workspace/WorkspaceTracker"
 
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
-import { getZooRemoteControlAvailable } from "@roo-code/core"
+import { getZooRemoteControlAvailable, isZooRemoteControlTaskConsented } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
 import { ShadowCheckpointService } from "../../services/checkpoints/ShadowCheckpointService"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
@@ -3421,7 +3421,7 @@ export class ClineProvider
 				}
 			})(),
 			...zooCodeState,
-			remoteControlEnabled: this.context.globalState.get<boolean>("zooRemoteControl.sessionActive") === true,
+			remoteControlEnabled: isZooRemoteControlTaskConsented(this.getCurrentTask()?.taskId),
 			remoteControlAvailable: getZooRemoteControlAvailable(),
 			platform: process.platform,
 			arch: process.arch,

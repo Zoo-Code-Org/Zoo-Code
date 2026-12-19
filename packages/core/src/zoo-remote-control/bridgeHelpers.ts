@@ -70,8 +70,37 @@ export function isRemoteNotFoundStatus(status: number | undefined) {
 	return status === 404
 }
 
-export function resolveZooRemoteEventSeq(existing: number | undefined) {
-	return typeof existing === "number" && Number.isFinite(existing) && existing >= 0 ? existing : 0
+/**
+ * Event sequence numbers come from the clock (microsecond scale) so they stay above any
+ * sequence the server has already stored for this instance, including a snapshot written
+ * after earlier events, and never repeat across windows or reloads.
+ */
+export function nextZooRemoteEventSeq(previous: number, nowMs: number) {
+	return Math.max(previous + 1, Math.floor(nowMs) * 1000)
+}
+
+/** Only network failures, timeouts, rate limits and server errors are worth sending again. */
+export function isRemoteRetryableStatus(status: number | undefined) {
+	return status === undefined || status === 0 || status === 408 || status === 429 || status >= 500
+}
+
+/** Split events into batches that stay under the request size budget and the per-request count limit. */
+export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 200) {
+	const chunks: T[][] = []
+	let current: T[] = []
+	let size = 0
+	for (const event of events) {
+		const eventSize = JSON.stringify(event).length
+		if (current.length > 0 && (size + eventSize > maxChars || current.length >= maxCount)) {
+			chunks.push(current)
+			current = []
+			size = 0
+		}
+		current.push(event)
+		size += eventSize
+	}
+	if (current.length > 0) chunks.push(current)
+	return chunks
 }
 
 import { zooRemoteCommandSchema, type ZooRemoteCommand, type ZooRemoteCommandsResponse } from "./types.js"

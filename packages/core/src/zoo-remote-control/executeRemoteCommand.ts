@@ -15,6 +15,8 @@ export type ZooRemoteCommandHostTask = {
 export type ZooRemoteCommandHost = {
 	isLifecycleCurrent: (epoch: number) => boolean
 	isEligible: () => boolean
+	/** Whether the user opted this task in to remote control. */
+	isTaskConsented: (taskId: string) => boolean
 	handleModeSwitch: (mode: string) => Promise<void>
 	getCurrentTask: () => ZooRemoteCommandHostTask | undefined
 	cancelCurrentTask: () => Promise<void>
@@ -49,6 +51,9 @@ type TaskBind = { task: ZooRemoteCommandHostTask } | { errorCode: string }
 function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBind {
 	if (!command.taskId) {
 		return { errorCode: "missing_task_id" }
+	}
+	if (!host.isTaskConsented(command.taskId)) {
+		return { errorCode: "task_not_consented" }
 	}
 	const task = host.getCurrentTask()
 	if (task?.taskId !== command.taskId) {
@@ -197,6 +202,10 @@ export async function executeRemoteCommand(options: {
 				case "resume_task":
 					if (!command.taskId) {
 						await failCommand(client, host, epoch, command.commandId, "missing_task_id")
+						return
+					}
+					if (!host.isTaskConsented(command.taskId)) {
+						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
