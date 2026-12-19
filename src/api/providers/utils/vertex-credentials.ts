@@ -1,4 +1,5 @@
 import type { JWTInput } from "google-auth-library"
+import { createPrivateKey } from "node:crypto"
 import { z } from "zod"
 
 import { looksLikeFilePath } from "@roo-code/types"
@@ -8,7 +9,10 @@ import { looksLikeFilePath } from "@roo-code/types"
 const serviceAccountCredentialsSchema = z.object({
 	type: z.literal("service_account"),
 	client_email: z.string().trim().min(1),
-	private_key: z.string().min(1),
+	private_key: z
+		.string()
+		.min(1)
+		.refine((key) => key.trim().length > 0),
 	private_key_id: z.string().optional(),
 	project_id: z.string().optional(),
 	quota_project_id: z.string().optional(),
@@ -56,10 +60,25 @@ export function parseVertexJsonCredentials(value: string | undefined): JWTInput 
 	const result = serviceAccountCredentialsSchema.safeParse(parsed)
 	if (!result.success) {
 		console.warn(
-			"[Vertex] The 'Google Cloud Credentials' field requires service account JSON with a client email and private key.",
+			"[Vertex] The 'Google Cloud Credentials' field requires service account JSON with a client email and private key. Use the 'Google Cloud Key File Path' field or Application Default Credentials for other credential types.",
+		)
+		return undefined
+	}
+	try {
+		if (createPrivateKey(result.data.private_key).asymmetricKeyType !== "rsa")
+			throw new Error("Unsupported key type")
+	} catch {
+		console.warn(
+			"[Vertex] The inline service account has an invalid signing key. Use a valid key file or Application Default Credentials.",
 		)
 		return undefined
 	}
 
 	return result.data
+}
+
+export function logVertexCredentialFallback(hasKeyFile: boolean, isVertex: boolean): void {
+	console.warn(
+		`[Vertex] Invalid inline credentials. Authentication will use ${hasKeyFile ? "the configured key file" : isVertex ? "Application Default Credentials" : "the Gemini API key"}.`,
+	)
 }

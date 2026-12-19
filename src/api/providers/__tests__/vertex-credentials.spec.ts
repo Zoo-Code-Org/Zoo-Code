@@ -1,5 +1,7 @@
 // npx vitest run src/api/providers/__tests__/vertex-credentials.spec.ts
 
+import { generateKeyPairSync } from "node:crypto"
+
 // Mock vscode first to avoid import errors when the provider stack pulls
 // transitive vscode-dependent modules during construction.
 vitest.mock("vscode", () => ({
@@ -59,7 +61,10 @@ import { parseVertexJsonCredentials } from "../utils/vertex-credentials"
 const VALID_CREDS = {
 	type: "service_account",
 	client_email: "test@example.iam.gserviceaccount.com",
-	private_key: "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
+	private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+		type: "pkcs8",
+		format: "pem",
+	}),
 }
 const VALID_CREDS_JSON = JSON.stringify(VALID_CREDS)
 
@@ -106,11 +111,13 @@ describe("parseVertexJsonCredentials", () => {
 		"[]",
 	])("rejects unsupported credential JSON without logging input (case %#)", (input) => {
 		expect(parseVertexJsonCredentials(input)).toBeUndefined()
-		expect(warnSpy.mock.calls).toEqual([
-			[
-				"[Vertex] The 'Google Cloud Credentials' field requires service account JSON with a client email and private key.",
-			],
-		])
+		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Google Cloud Key File Path"))
+	})
+
+	it.each([" ", "not-a-private-key"])("rejects an unusable signing key without logging it", (privateKey) => {
+		expect(parseVertexJsonCredentials(JSON.stringify({ ...VALID_CREDS, private_key: privateKey }))).toBeUndefined()
+		expect(warnSpy).toHaveBeenCalledTimes(1)
+		if (privateKey.trim()) expect(warnSpy.mock.calls[0][0]).not.toContain(privateKey)
 	})
 
 	it.each([
@@ -186,6 +193,57 @@ it.each([
 	}
 })
 
+it.each([
+	["Gemini", GeminiHandler, googleGenAICtor],
+	["Vertex Gemini", VertexHandler, googleGenAICtor],
+	["Vertex Anthropic", AnthropicVertexHandler, googleAuthCtor],
+] as const)("uses a configured key file after %s rejects an invalid inline key", (_name, Handler, authCtor) => {
+	const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+	authCtor.mockClear()
+	try {
+		new Handler({
+			apiModelId: "test-model",
+			vertexProjectId: "p",
+			vertexRegion: "us-central1",
+			vertexJsonCredentials: JSON.stringify({ ...VALID_CREDS, private_key: "invalid-private-key" }),
+			vertexKeyFile: "configured-key-file.json",
+		})
+		const [args] = authCtor.mock.calls[0]
+		const options = authCtor === googleGenAICtor ? args.googleAuthOptions : args
+		expect(options.keyFile).toBe("configured-key-file.json")
+		expect(options.credentials).toBeUndefined()
+		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("configured key file"))
+	} finally {
+		warnSpy.mockRestore()
+	}
+})
+
+it.each([
+	["Gemini", GeminiHandler, googleGenAICtor, "Gemini API key"],
+	["Vertex Gemini", VertexHandler, googleGenAICtor, "Application Default Credentials"],
+	["Vertex Anthropic", AnthropicVertexHandler, googleAuthCtor, "Application Default Credentials"],
+] as const)("reports the %s fallback after rejecting inline credentials", (_name, Handler, authCtor, fallback) => {
+	const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+	authCtor.mockClear()
+	try {
+		new Handler({
+			apiModelId: "test-model",
+			vertexProjectId: "p",
+			vertexRegion: "us-central1",
+			vertexJsonCredentials: EXTERNAL_ACCOUNT_JSON,
+		})
+		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(fallback))
+		if (authCtor === googleAuthCtor) {
+			expect(authCtor).not.toHaveBeenCalled()
+		} else {
+			const [args] = authCtor.mock.calls[0]
+			expect(args.googleAuthOptions).toBeUndefined()
+		}
+	} finally {
+		warnSpy.mockRestore()
+	}
+})
+
 describe("GeminiHandler vertex credentials wiring", () => {
 	let warnSpy: ReturnType<typeof vi.spyOn>
 	let errorSpy: ReturnType<typeof vi.spyOn>
@@ -227,7 +285,7 @@ describe("GeminiHandler vertex credentials wiring", () => {
 			isVertex: true,
 		})
 
-		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledTimes(2)
 		expect(googleGenAICtor).toHaveBeenCalledTimes(1)
 		const args = googleGenAICtor.mock.calls[0][0]
 		// With only a path-shaped vertexJsonCredentials (no vertexKeyFile),
@@ -257,7 +315,7 @@ describe("GeminiHandler vertex credentials wiring", () => {
 		expect(args.googleAuthOptions?.keyFile).toBe("my-key-file.json")
 		expect(args.googleAuthOptions?.credentials).toBeUndefined()
 		// The warning for the path-shaped input still fires.
-		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledTimes(2)
 		// Generic "Error parsing JSON" must not fire for the path case.
 		expect(errorSpy).not.toHaveBeenCalled()
 	})
@@ -298,7 +356,7 @@ describe("VertexHandler inherits the path-shape guard from GeminiHandler", () =>
 			vertexJsonCredentials: "/home/dev/sa.json",
 		})
 
-		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledTimes(2)
 		const args = googleGenAICtor.mock.calls[0][0]
 		// VertexHandler extends GeminiHandler with isVertex:true. With only a
 		// path-shaped vertexJsonCredentials, the ternary falls through to the
@@ -345,7 +403,7 @@ describe("AnthropicVertexHandler vertex credentials wiring", () => {
 			vertexJsonCredentials: "C:\\Users\\dev\\sa.json",
 		})
 
-		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledTimes(2)
 		// With only a path-shaped vertexJsonCredentials (no vertexKeyFile),
 		// every branch in the constructor falls through to the bare
 		// `new AnthropicVertex({ projectId, region })` and GoogleAuth is
@@ -370,7 +428,7 @@ describe("AnthropicVertexHandler vertex credentials wiring", () => {
 		expect(args.keyFile).toBe("my-key-file.json")
 		expect(args.credentials).toBeUndefined()
 		// The warning for the path-shaped input still fires.
-		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledTimes(2)
 		// Generic "Error parsing JSON" must not fire for the path case.
 		expect(errorSpy).not.toHaveBeenCalled()
 	})
