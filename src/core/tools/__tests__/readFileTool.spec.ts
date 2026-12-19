@@ -857,6 +857,24 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: legacy.ts"))
 		})
 
+		it("should return a corrective error when legacy path is a JSON options object", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+
+			await readFileTool.execute(
+				{ files: [{ path: '{"mode": "slice", "offset": 430, "limit": 100}' }] } as any,
+				mockTask as any,
+				callbacks,
+			)
+
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("read_file")
+			const result = String((callbacks.pushToolResult as any).mock.calls[0]?.[0] ?? "")
+			expect(result).toContain("path must be a plain file path string")
+			expect(result).toContain("separate parameters")
+			expect(result).not.toContain("ENOENT")
+		})
+
 		it("should return error when legacy files array is empty", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
