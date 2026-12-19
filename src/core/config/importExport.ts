@@ -18,6 +18,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { ProviderSettingsManager, providerProfilesSchema } from "./ProviderSettingsManager"
 import { ContextProxy } from "./ContextProxy"
+import { isActiveProviderKey } from "./activeProviderSettings"
 import { CustomModesManager } from "./CustomModesManager"
 import { downgradeLegacyRooConfig, ROUTER_REMOVAL_IMPORT_WARNING } from "./routerRemoval"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
@@ -291,19 +292,27 @@ async function applySettingsImport(
 		// once and returns the result, so an entry such as `["echo", " "]` lands as
 		// `["echo"]` in the settings file and in the state copy, instead of the two
 		// stores holding lists that differ only by the normalization.
-		const globalSettingsToPersist: GlobalSettings = { ...sanitizedGlobalSettings, ...normalizedCommandLists }
+		// The selected profile owns provider values, including keys also accepted by the global schema.
+		const globalSettingsToPersist: GlobalSettings = Object.fromEntries(
+			Object.entries({ ...sanitizedGlobalSettings, ...normalizedCommandLists }).filter(
+				([key]) => !isActiveProviderKey(key),
+			),
+		)
 		await contextProxy.setValues(globalSettingsToPersist)
 
 		// Set the current provider.
 		const currentProviderName = providerProfiles.currentApiConfigName
 		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
-		await contextProxy.setValue("currentApiConfigName", currentProviderName)
 
-		// TODO: It seems like we don't need to have the provider settings in
-		// the proxy; we can just use providerSettingsManager as the source of
-		// truth.
+		// Import keeps saved profiles, but an empty selection cannot replace unavailable recovery data.
 		if (currentProvider) {
-			await contextProxy.setProviderSettings(currentProvider)
+			if (contextProxy.canReplaceProviderSettings(currentProvider)) {
+				await contextProxy.setProviderSettings(currentProvider, currentProviderName)
+			} else {
+				warnings.push(
+					"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
+				)
+			}
 		}
 
 		await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())

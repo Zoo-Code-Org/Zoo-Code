@@ -489,7 +489,7 @@ describe("ClineProvider", () => {
 	let mockPostMessage: any
 	let updateGlobalStateSpy: any
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks()
 
 		if (!TelemetryService.hasInstance()) {
@@ -586,6 +586,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
 		provider["initialModeConfigIds"] = Promise.resolve({})
 
@@ -5431,7 +5432,7 @@ describe("ClineProvider", () => {
 		// Should load the saved config for architect mode
 		expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "test-config" })
-		expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+		expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 	})
 
 	it("prefers this window's mode profile over one another window saved in shared storage", async () => {
@@ -5534,7 +5535,8 @@ describe("ClineProvider", () => {
 			await expect(first.providerSettingsManager.getModeConfigId("new-mode")).resolves.toBe("id2")
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
-			await first.contextProxy.setValue("currentApiConfigName", "first")
+			await first.contextProxy.initialize()
+			await first.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
 			await first.handleModeSwitch("new-mode")
@@ -5679,6 +5681,7 @@ describe("ClineProvider", () => {
 			setModeConfig: vi.fn(),
 		} as any
 
+		await provider.contextProxy.initialize()
 		await provider.setValue("currentApiConfigName", "current-config")
 
 		// Switch to architect mode
@@ -5700,6 +5703,7 @@ describe("ClineProvider", () => {
 
 		;(provider as any).providerSettingsManager = {
 			activateProfile: vi.fn().mockResolvedValue(profile),
+			getProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
@@ -5727,6 +5731,7 @@ describe("ClineProvider", () => {
 
 		;(provider as any).providerSettingsManager = {
 			activateProfile: vi.fn().mockResolvedValue(profile),
+			getProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
@@ -5898,6 +5903,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		await provider.resolveWebviewView(mockWebviewView)
 		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
@@ -6269,7 +6275,7 @@ describe("ClineProvider", () => {
 			// Verify saved config was loaded
 			expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 			expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "saved-config" })
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "saved-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("saved-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6707,7 +6713,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6759,7 +6765,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 		})
 
 		test("handles successful saveApiConfiguration", async () => {

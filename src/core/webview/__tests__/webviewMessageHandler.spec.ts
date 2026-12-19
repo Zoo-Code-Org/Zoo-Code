@@ -2363,11 +2363,13 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 		const proxy = mockClineProvider.contextProxy as unknown as {
 			setValues: (values: Record<string, unknown>) => Promise<void>
 			setProviderSettings: (settings: unknown) => Promise<void>
+			canReplaceProviderSettings: () => boolean
 		}
 		proxy.setValues = vi.fn(async (values) => {
 			Object.assign(stateCopy, values)
 		})
 		proxy.setProviderSettings = vi.fn(async () => undefined)
+		proxy.canReplaceProviderSettings = vi.fn(() => true)
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) => stateCopy[key])
 
 		;(fs.readFile as unknown as Mock).mockResolvedValue(
