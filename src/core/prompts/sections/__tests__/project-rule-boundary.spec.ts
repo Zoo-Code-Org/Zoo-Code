@@ -251,7 +251,12 @@ it.each(["AGENTS.md", ".roo/rules/rule.md", ".roo/rules"])(
 		await fs.symlink(name === ".roo/rules" ? sibling : outside, entry, "junction")
 		const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
 		await addCustomInstructions("", "", workspace, "code", {
-			settings: { useAgentRules: true, enableSubfolderRules: true, todoListEnabled: true, newTaskRequireTodos: false },
+			settings: {
+				useAgentRules: true,
+				enableSubfolderRules: true,
+				todoListEnabled: true,
+				newTaskRequireTodos: false,
+			},
 		})
 		expect(warning).toHaveBeenCalledWith(expect.stringContaining(entry))
 	},
