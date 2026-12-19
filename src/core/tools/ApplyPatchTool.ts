@@ -15,6 +15,7 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface ApplyPatchParams {
 	patch: string
@@ -309,7 +310,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		const originalContent = change.originalContent || ""
 		const newContent = change.newContent || ""
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const source = resolveApprovalFileTarget(task.cwd, relPath)
+		const movePath = change.movePath
+		const destination = movePath ? resolveApprovalFileTarget(task.cwd, movePath) : undefined
 
 		// Initialize diff view
 		task.diffViewProvider.editType = "modify"
@@ -336,19 +339,26 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const sanitizedDiff = sanitizeUnifiedDiff(diff)
 		const diffStats = computeDiffStats(sanitizedDiff) || undefined
 
-		const sharedMessageProps: ClineSayTool = {
-			tool: "appliedDiff",
-			path: getReadablePath(task.cwd, relPath),
-			diff: sanitizedDiff,
-			originalContent,
-			isOutsideWorkspace,
-		}
-
+		const sourceDisplay = getReadablePath(task.cwd, relPath)
+		const destinationDisplay = movePath ? getReadablePath(task.cwd, movePath) : undefined
 		const completeMessage = JSON.stringify({
-			...sharedMessageProps,
-			content: sanitizedDiff,
+			tool: "appliedDiff",
+			...(destinationDisplay !== undefined
+				? {
+						batchDiffs: [
+							{ path: sourceDisplay, key: "source", changeCount: 1, content: "Remove the source file." },
+							{
+								path: destinationDisplay,
+								key: "destination",
+								changeCount: 1,
+								content: sanitizedDiff || "Write the source content to this file.",
+								diffStats,
+							},
+						],
+					}
+				: { path: sourceDisplay, diff: sanitizedDiff, content: sanitizedDiff, originalContent, diffStats }),
+			isOutsideWorkspace: source.isOutsideWorkspace || (destination?.isOutsideWorkspace ?? false),
 			isProtected: isWriteProtected,
-			diffStats,
 		} satisfies ClineSayTool)
 
 		// Show diff view if focus disruption prevention is disabled
@@ -358,7 +368,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+			fileTargets: destination ? [source, destination] : [source],
+		})
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {
@@ -370,36 +382,23 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		}
 
 		// Handle file move if specified
-		if (change.movePath) {
-			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
-
-			// Validate destination path access permissions
-			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
-			if (!moveAccessAllowed) {
-				await task.say("rooignore_error", change.movePath)
-				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+		if (movePath && destination) {
+			// Keep destination restrictions in force at the point of the write.
+			if (!task.rooIgnoreController?.validateAccess(movePath)) {
+				await task.say("rooignore_error", movePath)
+				pushToolResult(formatResponse.rooIgnoreError(movePath))
 				await task.diffViewProvider.reset()
 				return
 			}
 
-			// Check if destination path is write-protected
-			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
-			if (isMovePathWriteProtected) {
+			const errorMessage = task.rooProtectedController?.isWriteProtected(movePath)
+				? `Cannot move file to write-protected path: ${movePath}`
+				: destination.isOutsideWorkspace
+					? `Cannot move file to path outside workspace: ${movePath}`
+					: undefined
+			if (errorMessage) {
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
-				return
-			}
-
-			// Check if destination path is outside workspace
-			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
-			if (isMoveOutsideWorkspace) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
 				await task.diffViewProvider.reset()
@@ -408,18 +407,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 			// Save new content to the new path
 			if (isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.saveDirectly(
-					change.movePath,
-					newContent,
-					false,
-					diagnosticsEnabled,
-					writeDelayMs,
-				)
+				await task.diffViewProvider.saveDirectly(movePath, newContent, false, diagnosticsEnabled, writeDelayMs)
 			} else {
 				// Write to new path and delete old file
-				const parentDir = path.dirname(moveAbsolutePath)
+				const parentDir = path.dirname(destination.absolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
-				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
+				await fs.writeFile(destination.absolutePath, newContent, "utf8")
 			}
 
 			// Delete the original file
@@ -429,7 +422,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				console.error(`Failed to delete original file after move: ${error}`)
 			}
 
-			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
+			await task.fileContextTracker.trackFileContext(movePath, "roo_edited" as RecordSource)
 		} else {
 			// Save changes to the same file
 			if (isPreventFocusDisruptionEnabled) {
