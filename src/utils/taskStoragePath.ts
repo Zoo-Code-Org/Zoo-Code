@@ -21,10 +21,5 @@ export function resolveTaskStoragePath(tasksDir: string, taskId: string): string
 		throw new Error("Invalid task ID")
 	}
 
-	const root = path.resolve(tasksDir)
-	const target = path.resolve(root, taskId)
-	if (target === root || path.dirname(target) !== root) {
-		throw new Error("Invalid task storage path")
-	}
-	return target
+	return path.resolve(tasksDir, taskId)
 }

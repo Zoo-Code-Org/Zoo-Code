@@ -181,13 +181,13 @@ describe("getTaskDirectoryPath", () => {
 	it.each(["1750000000000", "019766e8-0000-7000-8000-000000000000", "custom-task.1"])(
 		"creates task %s under the configured storage root",
 		async (taskId) => {
-			const customPath = path.resolve("custom-storage")
+			const customPath = "/test/storage/path"
 			vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(
 				makeWorkspaceConfiguration({ customStoragePath: customPath }),
 			)
 			const { mkdir } = await import("fs/promises")
 			const { getTaskDirectoryPath } = await import("../storage")
-			const target = path.join(customPath, "tasks", taskId)
+			const target = path.resolve(customPath, "tasks", taskId)
 
 			await expect(getTaskDirectoryPath("/test/global-storage", taskId)).resolves.toBe(target)
 			expect(mkdir).toHaveBeenCalledWith(target, { recursive: true })

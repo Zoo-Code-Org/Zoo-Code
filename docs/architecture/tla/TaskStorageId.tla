@@ -2,9 +2,10 @@
 \* Models the task ID boundary in resolveTaskStoragePath and TaskHistoryStore.readTaskFile.
 \* Failure: an unsafe ID selects another directory or a mismatched record enters the cache.
 \* Invariants: NoOutsideWrite and MatchedHistory. The fault configs remove each guard.
-\* Cost: bounded to three IDs and one storage action; no filesystem or symlink race is modeled.
+\* Cost: Safe passes in 19 states; NoGuard fails in 3 and NoRecordMatch fails in 11 states.
+\* The model has three ID classes and one action. It does not model filesystem paths or symlink races.
 \* Review #3053: 0 covered, 2 added (store guard and record match), 1 gap (portable name clauses are tested in TypeScript).
-\* Real-code replay: TaskHistoryStore.spec.ts tests unsafe IDs at every storage entry point and mismatched records.
+\* Real-code replay: TaskHistoryStore.spec.ts tests four store methods and mismatched records.
 
 EXTENDS TLC
 
