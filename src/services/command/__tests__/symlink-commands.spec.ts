@@ -1,4 +1,5 @@
 import fs from "fs/promises"
+import path from "path"
 
 import { getCommand, getCommands } from "../commands"
 
@@ -133,6 +134,65 @@ description: Symlinked command
 			expect(await getCommands("/test/cwd")).toEqual([expect.objectContaining({ name: "shared" })])
 			expect(mockFs.opendir).toHaveBeenCalledTimes(3) // Global, project, and one shared directory.
 			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
+		})
+
+		it("accepts a file at the symlink depth limit and rejects one beyond it", async () => {
+			const link = (name: string) => ({ name, isFile: () => false, isSymbolicLink: () => true })
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				if (dirPath.includes("project")) {
+					yield link("allowed.md")
+					yield link("too-deep.md")
+				}
+			})
+			mockFs.readlink = vi.fn().mockImplementation(async (linkPath: string) => {
+				const name = path.basename(linkPath)
+				const match = /^(allowed|too-deep)(?:-(\d+))?\.md$/.exec(name)
+				if (!match) throw new Error("Unexpected link")
+				const step = Number(match[2] ?? 0) + 1
+				return `/mock/${match[1]}-${step}.md`
+			})
+			mockFs.lstat = vi.fn().mockImplementation(async (target: string) => {
+				const isFinalFile = target.endsWith("allowed-5.md") || target.endsWith("too-deep-6.md")
+				return { isFile: () => isFinalFile, isSymbolicLink: () => !isFinalFile, isDirectory: () => false }
+			})
+			mockFs.readFile = vi.fn().mockResolvedValue("# Command")
+
+			const names = (await getCommands("/test/cwd")).map((command) => command.name)
+			expect(names).toContain("allowed-4")
+			expect(names).not.toContain("too-deep-5")
+		})
+
+		it("uses the shallow path to a shared directory before a longer alias", async () => {
+			const link = (name: string) => ({ name, isFile: () => false, isSymbolicLink: () => true })
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				if (dirPath.includes("project")) {
+					yield link("a-long")
+					yield link("z-short")
+				} else if (dirPath === "/mock/shared") {
+					yield link("deep")
+				} else if (dirPath === "/mock/deep") {
+					yield { name: "leaf.md", isFile: () => true, isSymbolicLink: () => false }
+				}
+			})
+			mockFs.readlink = vi.fn().mockImplementation(async (linkPath: string) => {
+				const targets: Record<string, string> = {
+					"a-long": "/mock/hop1",
+					hop1: "/mock/hop2",
+					hop2: "/mock/shared",
+					"z-short": "/mock/shared",
+					deep: "/mock/deep",
+				}
+				return targets[path.basename(linkPath)]
+			})
+			mockFs.lstat = vi.fn().mockImplementation(async (target: string) => ({
+				isFile: () => false,
+				isDirectory: () => target === "/mock/shared" || target === "/mock/deep",
+				isSymbolicLink: () => target === "/mock/hop1" || target === "/mock/hop2",
+			}))
+			mockFs.readFile = vi.fn().mockResolvedValue("# Leaf")
+
+			expect((await getCommands("/test/cwd")).map((command) => command.name)).toContain("leaf")
+			expect(mockFs.opendir).toHaveBeenCalledWith("/mock/shared")
 		})
 
 		it("stops streaming entries once the shared source budget runs out", async () => {
@@ -442,15 +502,28 @@ description: Symlinked command
 					isSymbolicLink: () => true,
 					parentPath: "/mock/project/.roo/commands",
 				},
+				{
+					name: "valid.md",
+					isFile: () => false,
+					isSymbolicLink: () => true,
+					parentPath: "/mock/project/.roo/commands",
+				},
 			])
 
 			// Broken symlink points to nonexistent file
-			mockFs.readlink = vi.fn().mockResolvedValue("../nonexistent.md")
+			mockFs.readlink = vi
+				.fn()
+				.mockImplementation(async (linkPath: string) =>
+					linkPath.endsWith("broken.md") ? "../nonexistent.md" : "../valid-target.md",
+				)
 
 			mockFs.readFile = vi.fn().mockImplementation((filePath: string) => {
 				const normalizedPath = filePath.toString().replace(/\\/g, "/")
 				if (normalizedPath.includes("regular.md")) {
 					return Promise.resolve(regularContent)
+				}
+				if (normalizedPath.includes("valid-target.md")) {
+					return Promise.resolve("# Valid Command")
 				}
 				return Promise.reject(new Error("ENOENT: no such file or directory"))
 			})
@@ -458,8 +531,7 @@ description: Symlinked command
 			// Should not throw, just skip the broken symlink
 			const result = await getCommands("/test/cwd")
 
-			expect(result.length).toBe(1)
-			expect(result[0].name).toBe("regular")
+			expect(result.map((command) => command.name)).toEqual(["regular", "valid"])
 		})
 
 		it("should use symlink name for command name when symlink points to file", async () => {

@@ -6,6 +6,11 @@
    truncation is not modeled as independent of filesystem order.
    Review ratchet: 2 added. Budget and ordering fault checks must fail.
    Observed: six states pass, and both fault checks fail.
+   Final review at 64cb9e8a: 0 covered, 0 added, 3 gaps.
+   Depth, shortest alias, and broken-link continuation need path and error
+   state. This iterator-only model cannot express them. Focused tests use
+   collectCommandFiles through getCommands and check all three outcomes.
+   Expect this model to find no new fault in this test-only change.
    Cost: about five minutes for the model and checks.
    Real tests check iterator closure, budget, and ordering.
 *)
