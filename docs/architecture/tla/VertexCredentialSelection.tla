@@ -10,10 +10,10 @@
 \* diagnostic. Candidate review adds Gemini environment mode and accepts an
 \* old service-account shape without type (1 covered, 2 added, 1 parser gap).
 \* Cost: one bounded model and focused parser/provider tests.
-\* Result: base 48 states passes; NoKeyCheck 37, NoFallbackReport 33,
-\* and NoGeminiPin 34 fail. Model found no new defect beyond review.
+\* Result: base 64 states passes; NoFallbackReport 41, NoGeminiPin 42,
+\* NoInlinePrecedence 37 and NoKeyCheck 45 fail.
 
-CONSTANT CheckKey, ReportFallback, PinGeminiMode
+CONSTANT CheckKey, ReportFallback, PinGeminiMode, PreferInline
 
 VARIABLES inline, keyFile, provider, enterprise, selected, reported
 vars == <<inline, keyFile, provider, enterprise, selected, reported>>
@@ -28,11 +28,11 @@ Init ==
 
 Select ==
     /\ selected = "none"
-    /\ selected' = IF inline = "valid" \/ (inline = "bad-key" /\ ~CheckKey)
+    /\ selected' = IF (inline = "valid" /\ (PreferInline \/ ~keyFile)) \/ (inline = "bad-key" /\ ~CheckKey)
                     THEN "inline"
                     ELSE IF keyFile THEN "file"
                     ELSE IF provider = "vertex" THEN "adc" ELSE "api-key"
-    /\ reported' = ReportFallback /\ inline \in {"bad-key", "unsupported"}
+    /\ reported' = (ReportFallback /\ inline \in {"bad-key", "unsupported"})
     /\ UNCHANGED <<inline, keyFile, provider, enterprise>>
 
 Next == Select
