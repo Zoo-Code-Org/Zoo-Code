@@ -1577,7 +1577,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "test.ts" }, mockTask as any, callbacks)
 
-			// Should use DEFAULT_LINE_LIMIT (which is typically 2000)
+			// Should use DEFAULT_LINE_LIMIT (currently 1000)
 			expect(mockedReadWithSlice).toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Number))
 		})
 

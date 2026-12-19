@@ -2,8 +2,8 @@ import type OpenAI from "openai"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-/** Default maximum lines to return per file (Codex-inspired predictable limit) */
-export const DEFAULT_LINE_LIMIT = 2000
+/** Default maximum lines to return per file (predictable context budget) */
+export const DEFAULT_LINE_LIMIT = 1000
 
 /** Maximum characters per line before truncation */
 export const MAX_LINE_LENGTH = 2000
@@ -45,7 +45,7 @@ export interface ReadFileToolOptions {
  *
  * 1. **Slice Mode** (default): Simple offset/limit reading
  *    - Reads contiguous lines starting from `offset` (1-based, default: 1)
- *    - Limited to `limit` lines (default: 2000)
+ *    - Limited to `limit` lines (default: 1000)
  *    - Predictable and efficient for agent planning
  *
  * 2. **Indentation Mode**: Semantic code block extraction
