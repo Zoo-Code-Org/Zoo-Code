@@ -519,7 +519,7 @@ describe("Cline", () => {
 		expect(task.activeToolTs).toBeUndefined()
 	})
 
-	it.each(["return", "throw", "abort"])(
+	it.each(["return", "throw", "abort", "abandon"])(
 		"publishes task activity until the request loop exits by %s",
 		async (exit) => {
 			const task = await createTaskWithManualRetries()
@@ -533,6 +533,10 @@ describe("Cline", () => {
 				task.activeToolTs = 42
 				if (exit === "abort") {
 					task.requestAbort(false)
+					expect(task.isTaskLoopActive).toBe(false)
+				}
+				if (exit === "abandon") {
+					task.abandoned = true
 					expect(task.isTaskLoopActive).toBe(false)
 				}
 				if (exit === "throw") throw new Error("request failed")
