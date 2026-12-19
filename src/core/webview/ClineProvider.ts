@@ -1450,10 +1450,11 @@ export class ClineProvider
 	 * Called once per webview init; handleZooCodeCallback is idempotent so repeated calls are safe.
 	 */
 	private async ensureZooGatewayProfileSeeded(): Promise<void> {
-		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
+		const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
+		const { getConfiguredZooGatewayBaseUrl } = await import("../../api/providers/fetchers/zoo-gateway")
 		const token = getCachedZooCodeToken()
 		if (!token) return
-		const expectedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+		const expectedGatewayBaseUrl = getConfiguredZooGatewayBaseUrl()
 
 		// Check ALL zoo-gateway profiles — only skip seeding if every profile has the current token.
 		// Using .find() would miss stale tokens in duplicate/renamed profiles since handleZooCodeCallback
@@ -2705,8 +2706,8 @@ export class ClineProvider
 			// (staging, local dev) route completions to the correct backend instead of always
 			// hard-coding production. An already-set value in the profile is NOT preserved here —
 			// it must always align with the auth server the user just authenticated against.
-			const { getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
-			const derivedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+			const { getConfiguredZooGatewayBaseUrl } = await import("../../api/providers/fetchers/zoo-gateway")
+			const derivedGatewayBaseUrl = getConfiguredZooGatewayBaseUrl()
 
 			// Check if Zoo Gateway is the currently active profile by apiProvider identity,
 			// not by profile name (profile names are user-renameable).

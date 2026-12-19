@@ -2,8 +2,13 @@
 
 import axios from "axios"
 
-import { resolveZooGatewaySessionToken } from "../../../../services/zoo-code-auth"
-import { getZooGatewayModels, parseZooGatewayModel } from "../zoo-gateway"
+import { getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../../../services/zoo-code-auth"
+import {
+	getConfiguredZooGatewayBaseUrl,
+	getTrustedZooGatewayBaseUrl,
+	getZooGatewayModels,
+	parseZooGatewayModel,
+} from "../zoo-gateway"
 
 vitest.mock("axios")
 vitest.mock("../../../../services/zoo-code-auth", () => ({
@@ -22,11 +27,23 @@ const mockedAxios = vitest.mocked(axios)
 describe("Zoo Gateway Fetchers", () => {
 	beforeEach(() => {
 		vitest.clearAllMocks()
+		vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://example.test")
 	})
 
 	describe("getZooGatewayModels", () => {
 		const baseUrl = "https://example.test/api/gateway/v1"
 		const token = "zoo_ext_test_token"
+
+		it.each([
+			["https://example.test/api/gateway/v1", baseUrl],
+			["https://EXAMPLE.test:443/api/gateway/v1/", baseUrl],
+			["https://user@example.test/api/gateway/v1", undefined],
+			["https://example.test/api/gateway/v1?x=1", undefined],
+			["https://example.test/api/gateway/v1#x", undefined],
+			["https://example.test/api/gateway/v1/other", undefined],
+		])("binds profile URL %s to expected gateway destination", (candidate, expected) => {
+			expect(getTrustedZooGatewayBaseUrl(candidate)).toBe(expected)
+		})
 
 		const mockResponse = {
 			data: {
@@ -76,16 +93,31 @@ describe("Zoo Gateway Fetchers", () => {
 				expect.objectContaining({
 					headers: expect.objectContaining({ Authorization: `Bearer ${token}` }),
 					timeout: expect.any(Number),
+					maxRedirects: 0,
 				}),
 			)
 			expect(Object.keys(models)).toHaveLength(1)
 			expect(models["anthropic/claude-sonnet-4"]).toBeDefined()
 		})
 
+		it("uses the configured staging endpoint when its base URL ends in a slash", async () => {
+			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.example.test/")
+			expect(getConfiguredZooGatewayBaseUrl()).toBe("https://staging.example.test/api/gateway/v1")
+			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
+			mockedAxios.get.mockResolvedValueOnce(mockResponse)
+			await getZooGatewayModels({ zooGatewayBaseUrl: "https://staging.example.test/api/gateway/v1" })
+			expect(mockedAxios.get).toHaveBeenCalledWith(
+				"https://staging.example.test/api/gateway/v1/models",
+				expect.objectContaining({ maxRedirects: 0 }),
+			)
+		})
+
 		it.each([
 			"https://other.example/api/gateway/v1",
 			"https://example.test/other",
 			"https://example.test/api/gateway/v1?extra=1",
+			"https://example.test/api/gateway/v1#fragment",
+			"https://user@example.test/api/gateway/v1",
 			"http://example.test/api/gateway/v1",
 		])("skips discovery for gateway URL %s", async (zooGatewayBaseUrl) => {
 			const resolver = vitest.mocked(resolveZooGatewaySessionToken)

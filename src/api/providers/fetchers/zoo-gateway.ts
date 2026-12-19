@@ -16,8 +16,22 @@ const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
 // Profiles may be imported, but Zoo session tokens belong to the configured auth backend.
 export function getTrustedZooGatewayBaseUrl(profileBaseUrl?: string): string | undefined {
-	const baseUrl = `${getZooCodeBaseUrl().replace(/\/$/, "")}/api/gateway/v1`
-	return profileBaseUrl === undefined || profileBaseUrl.replace(/\/$/, "") === baseUrl ? baseUrl : undefined
+	const baseUrl = getConfiguredZooGatewayBaseUrl()
+	if (profileBaseUrl === undefined) return baseUrl
+	try {
+		const profile = new URL(profileBaseUrl)
+		const trusted = new URL(baseUrl)
+		if (profile.username || profile.password || profile.search || profile.hash) return undefined
+		return profile.origin === trusted.origin && profile.pathname.replace(/\/$/, "") === trusted.pathname
+			? baseUrl
+			: undefined
+	} catch {
+		return undefined
+	}
+}
+
+export function getConfiguredZooGatewayBaseUrl(): string {
+	return `${getZooCodeBaseUrl().replace(/\/+$/, "")}/api/gateway/v1`
 }
 
 /**
@@ -46,6 +60,7 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 		const response = await axios.get(`${baseURL}/models`, {
 			headers,
 			timeout: MODEL_DISCOVERY_TIMEOUT_MS,
+			maxRedirects: 0,
 		})
 		const result = vercelAiGatewayModelsResponseSchema.safeParse(response.data)
 
