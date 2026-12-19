@@ -20,7 +20,6 @@ const PANEL_BG =
 const CHIP_BG = "color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-editor-background))"
 const CHIP_BORDER = "color-mix(in srgb, var(--vscode-foreground) 16%, transparent)"
 const ACTIVE_BG = "color-mix(in srgb, var(--vscode-list-activeSelectionBackground, var(--vscode-focusBorder)) 28%, transparent)"
-const HOVER_BG = "color-mix(in srgb, var(--vscode-foreground) 7%, transparent)"
 const SUBTLE_BORDER = "color-mix(in srgb, var(--vscode-foreground) 12%, transparent)"
 
 function PromptNavigator({ entries, currentIndex, bottom, onJump }: PromptNavigatorProps) {
@@ -132,17 +131,7 @@ function PromptNavigator({ entries, currentIndex, bottom, onJump }: PromptNaviga
 										"block w-full cursor-pointer px-3 py-1.5 text-left transition-colors",
 										isCurrent ? "" : "hover:bg-[var(--vscode-list-hoverBackground)]",
 									)}
-									style={isCurrent ? { backgroundColor: ACTIVE_BG } : undefined}
-									onMouseEnter={(event) => {
-										if (!isCurrent) {
-											event.currentTarget.style.backgroundColor = HOVER_BG
-										}
-									}}
-									onMouseLeave={(event) => {
-										if (!isCurrent) {
-											event.currentTarget.style.backgroundColor = ""
-										}
-									}}>
+									style={isCurrent ? { backgroundColor: ACTIVE_BG } : undefined}>
 									<span className="block truncate text-[12px] font-medium">{entry.title}</span>
 									{entry.subtitle && (
 										<span className="block truncate text-[11px] opacity-60">{entry.subtitle}</span>
@@ -158,6 +147,7 @@ function PromptNavigator({ entries, currentIndex, bottom, onJump }: PromptNaviga
 				onClick={() => setOpen((value) => !value)}
 				aria-label={t("chat:promptNavigatorOpen")}
 				aria-expanded={open}
+				aria-haspopup="dialog"
 				style={chipStyle}
 				className="inline-flex cursor-pointer items-center justify-center border text-vscode-foreground shadow-md transition-opacity hover:opacity-90">
 				<ListOrdered className="size-4" aria-hidden="true" />
