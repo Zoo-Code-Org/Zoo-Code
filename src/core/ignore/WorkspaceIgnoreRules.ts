@@ -12,13 +12,15 @@ const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
 const ROOT_WARNING_INTERVAL_MS = 60_000
 const recentRootWarnings = new Map<string, number>()
 
+type RuleRead = { abort: AbortController; directory?: string; done?: Promise<void> }
+
 type RootRules = {
 	watchers: vscode.Disposable[]
 	// undefined means rules are unavailable, null means the file is absent.
 	rules?: Ignore | null
 	retryAt?: number
 	canonicalRoot?: string
-	load?: { ready: Promise<void>; settle: () => void }
+	load?: RuleRead
 }
 
 export class WorkspaceIgnoreRules {
@@ -29,17 +31,12 @@ export class WorkspaceIgnoreRules {
 	constructor(private readonly cwd: string) {
 		this.reconcileRoots()
 		this.workspaceListener = vscode.workspace.onDidChangeWorkspaceFolders(() => {
-			if (!this.disposed) this.reconcileRoots().forEach((root) => this.loadRooIgnore(root))
+			if (!this.disposed) this.reconcileRoots().forEach((root) => void this.loadRooIgnore(root))
 		})
 	}
 
 	async initialize(): Promise<void> {
-		await Promise.all(
-			Array.from(this.roots, async ([root, state]) => {
-				if (!state.load) this.loadRooIgnore(root)
-				while (state.load) await state.load.ready
-			}),
-		)
+		await Promise.all(Array.from(this.roots, ([root, state]) => state.load?.done ?? this.loadRooIgnore(root)))
 	}
 
 	private reconcileRoots(): string[] {
@@ -55,7 +52,7 @@ export class WorkspaceIgnoreRules {
 		for (const root of current.values()) {
 			if (this.roots.has(root)) continue
 			const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".rooignore"))
-			const reload = () => this.loadRooIgnore(root)
+			const reload = () => void this.loadRooIgnore(root)
 			this.roots.set(root, {
 				watchers: [
 					watcher,
@@ -71,52 +68,59 @@ export class WorkspaceIgnoreRules {
 
 	private removeRoot(root: string, state: RootRules): void {
 		this.roots.delete(root)
-		state.load?.settle()
+		state.load?.abort.abort()
 		state.load = undefined
 		state.watchers.forEach((watcher) => watcher.dispose())
 	}
 
-	private loadRooIgnore(root: string): void {
+	private loadRooIgnore(root: string): Promise<void> | undefined {
 		const state = this.roots.get(root)
 		if (!state) return
-		state.load?.settle()
-		// A create event can invalidate the prior conclusion that no rules exist.
+		state.load?.abort.abort()
+		// A create event invalidates a previous absence even before the new read completes.
 		if (state.rules === null) state.rules = undefined
-		let settle!: () => void
-		const ready = new Promise<void>((resolve) => {
-			settle = resolve
+		const load: RuleRead = { abort: new AbortController() }
+		state.load = load
+		load.done = this.readRules(root, state, load).finally(() => {
+			if (state.load === load) state.load = undefined
 		})
-		const load = (state.load = { ready, settle })
-		const isCurrent = () => this.roots.get(root) === state && state.load === load
-		void this.readRules(root, state, isCurrent).finally(() => {
-			if (isCurrent()) state.load = undefined
-			settle()
-		})
+		return load.done
 	}
 
-	private async readRules(root: string, state: RootRules, isCurrent: () => boolean): Promise<void> {
-		const ignorePath = path.join(root, ".rooignore")
+	private async readRules(root: string, state: RootRules, load: RuleRead): Promise<void> {
+		const { signal } = load.abort
 		try {
+			// Read from the resolved directory so retargeting the link cannot change the source of this snapshot.
+			const directory = await fs.realpath(root)
+			signal.throwIfAborted()
+			load.directory = directory
+			const ignorePath = path.join(directory, ".rooignore")
 			let content: string | undefined
-			for (let attempt = 0; isCurrent(); attempt++) {
+			for (let attempt = 0; ; attempt++) {
 				try {
-					content = await fs.readFile(ignorePath, "utf8")
+					content = await fs.readFile(ignorePath, { encoding: "utf8", signal })
 					break
 				} catch (error) {
 					if (getErrorCode(error) === "ENOENT") break
 					const retryDelay = INITIAL_RETRY_DELAYS_MS[attempt]
-					if (state.rules !== undefined || retryDelay === undefined) throw error
-					await delay(retryDelay)
+					if (
+						signal.aborted ||
+						(state.rules !== undefined && state.canonicalRoot === directory) ||
+						retryDelay === undefined
+					)
+						throw error
+					await delay(retryDelay, { signal })
 				}
 			}
-			if (!isCurrent()) return
+			if (signal.aborted) return
 			state.rules = content === undefined ? null : ignore().add(content).add(".rooignore")
-			state.canonicalRoot = tryResolveWorkspaceTarget(root) ?? state.canonicalRoot
+			state.canonicalRoot = directory
 			state.retryAt = undefined
 		} catch (error) {
-			if (!isCurrent()) return
+			if (signal.aborted) return
 			console.error("Unexpected error loading .rooignore:", error)
-			if (state.retryAt === undefined) this.warnAboutUnreadableRules(root, state.rules === undefined)
+			const pending = state.rules === undefined || state.canonicalRoot !== load.directory
+			if (state.retryAt === undefined) this.warnAboutUnreadableRules(root, pending)
 			state.retryAt = Date.now() + FAILED_ROOT_RETRY_INTERVAL_MS
 		}
 	}
@@ -139,8 +143,15 @@ export class WorkspaceIgnoreRules {
 		return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 	}
 
-	private retryFailedRead(root: string, state: RootRules): void {
-		if (state.retryAt !== undefined && Date.now() >= state.retryAt && !state.load) this.loadRooIgnore(root)
+	private refreshRules(root: string, state: RootRules, canonical: string | undefined): void {
+		if (canonical && state.load?.directory && state.load.directory !== canonical) {
+			void this.loadRooIgnore(root)
+		} else if (
+			!state.load &&
+			(state.retryAt !== undefined ? Date.now() >= state.retryAt : canonical !== state.canonicalRoot)
+		) {
+			void this.loadRooIgnore(root)
+		}
 	}
 
 	/**
@@ -151,22 +162,21 @@ export class WorkspaceIgnoreRules {
 	 */
 	validateAccess(filePath: string): boolean {
 		if (this.disposed) return false
-		const active = [...this.roots].filter(([, state]) => state.rules !== null)
-		if (active.length === 0) return true
+
 		const lexical = path.resolve(this.cwd, filePath)
 		const target = tryResolveWorkspaceTarget(lexical)
 		if (target === undefined) return false
 
-		for (const [root, state] of active) {
+		for (const [root, state] of this.roots) {
 			const canonical = tryResolveWorkspaceTarget(root)
-			// Keep the last known target so a failed resolution cannot widen access via an alias.
-			if (canonical !== undefined) state.canonicalRoot = canonical
 			const lexicalMatch = this.contains(root, lexical)
-			const canonicalMatch = state.canonicalRoot !== undefined && this.contains(state.canonicalRoot, target)
+			const knownDirectory = canonical ?? state.canonicalRoot
+			const canonicalMatch = knownDirectory !== undefined && this.contains(knownDirectory, target)
 			if (!lexicalMatch && !canonicalMatch) continue
 
-			this.retryFailedRead(root, state)
-			if (canonical === undefined || state.rules === undefined) return false
+			this.refreshRules(root, state, canonical)
+			if (canonical === undefined || canonical !== state.canonicalRoot || state.rules === undefined) return false
+			if (state.rules === null) continue
 
 			const lexicalRelative = lexicalMatch ? path.relative(root, lexical) : ""
 			const canonicalRelative = canonicalMatch ? path.relative(canonical, target) : ""

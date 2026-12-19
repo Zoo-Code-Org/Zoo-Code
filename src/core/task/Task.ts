@@ -477,7 +477,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	toolRepetitionDetector: ToolRepetitionDetector
 	rooIgnoreController?: RooIgnoreController
-	readonly ignoreRulesReady: Promise<void>
 	rooProtectedController?: RooProtectedController
 	fileContextTracker: FileContextTracker
 	terminalProcesses = new Map<string, RooTerminalProcess>()
@@ -821,7 +820,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.rooProtectedController = new RooProtectedController(this.cwd)
 		this.fileContextTracker = new FileContextTracker(provider, this.taskId)
 
-		this.ignoreRulesReady = this.rooIgnoreController.initialize().catch((error) => {
+		this.rooIgnoreController.initialize().catch((error) => {
 			console.error("Failed to initialize RooIgnoreController:", error)
 		})
 
@@ -3977,12 +3976,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * A slash command in the input can switch the mode.
 	 */
 	public async userInputContent(text: string, segments?: MentionSegment[]): Promise<Anthropic.TextBlockParam[]> {
-		await this.ignoreRulesReady
-		if (this.abort || this.abandoned) return []
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
-		const currentMode = await this.getTaskMode()
-		if (this.abort || this.abandoned) return []
 
 		const { content, mode } = await expandUserMentions({
 			segments: wrapUserMessage(normalizeSegments(text, segments)),
@@ -3993,11 +3988,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			includeDiagnosticMessages: state?.includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: state?.maxDiagnosticMessages ?? 50,
 			skillsManager: provider?.getSkillsManager(),
-			currentMode,
+			currentMode: await this.getTaskMode(),
 		})
 
 		// A cancelled task must not switch the mode. A listener can cancel while the content loads.
-		if (this.abort || this.abandoned) return []
+		if (this.abort || this.abandoned) return content
 
 		// Switch mode if specified in a slash command's frontmatter
 		if (mode && provider && getModeBySlug(mode, state?.customModes)) {
@@ -4141,11 +4136,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Mention expansion can take time. The request row already shows.
 			if (currentItem.pendingContent) {
 				currentUserContent.push(...(await currentItem.pendingContent))
-				if (this.abort || this.abandoned) return true
 			}
 
 			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
-			if (this.abort || this.abandoned) return true
 
 			// Remove any existing environment_details blocks before adding fresh ones.
 			// This prevents duplicate environment details when resuming tasks,

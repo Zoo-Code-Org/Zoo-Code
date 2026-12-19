@@ -10,26 +10,44 @@ import { getErrorCode } from "./errorCode"
  */
 export function isPathOutsideWorkspace(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
-	const roots = workspaceRootsForContainment()
-	if (!roots.some((root) => isPathInRoot(root, absolutePath))) return true
+	const roots = workspaceRootsForContainment().filter(isProjectRoot)
+	const namedRoots = roots.filter((root) => isNamedPathInRoot(root, absolutePath))
+	if (namedRoots.length === 0) return true
 
 	// A workspace link can point outside every open folder.
 	const target = tryResolveWorkspaceTarget(absolutePath)
 	if (target === undefined) return true
 	const canonical = resolveForContainment(target)
-	return !roots.some((root) => {
+	// Check the named roots first. A junction may also lead to another open root.
+	return ![...new Set([...namedRoots, ...roots])].some((root) => {
 		const realRoot = tryResolveWorkspaceTarget(root)
-		return realRoot !== undefined && isPathInRoot(resolveForContainment(realRoot), canonical)
+		return (
+			realRoot !== undefined &&
+			isProjectRoot(realRoot) &&
+			isPathInRoot(resolveForContainment(realRoot), canonical)
+		)
 	})
 }
 
 export function isLexicallyInWorkspace(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
-	return workspaceRootsForContainment().some((root) => isPathInRoot(root, absolutePath))
+	return workspaceRootsForContainment().some((root) => isNamedPathInRoot(root, absolutePath))
 }
 
 function workspaceRootsForContainment(): string[] {
 	return (vscode.workspace.workspaceFolders ?? []).map((folder) => resolveForContainment(folder.uri.fsPath))
+}
+
+// Opening a whole volume does not grant blanket read or write approval.
+function isProjectRoot(root: string): boolean {
+	return root !== path.parse(root).root
+}
+
+function isNamedPathInRoot(root: string, target: string): boolean {
+	// On Windows case only selects candidates. The native filesystem resolves their actual spelling.
+	return process.platform === "win32"
+		? isPathInRoot(root.toLowerCase(), target.toLowerCase())
+		: isPathInRoot(root, target)
 }
 
 function resolveForContainment(filePath: string): string {

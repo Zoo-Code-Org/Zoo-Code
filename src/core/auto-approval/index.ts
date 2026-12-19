@@ -131,7 +131,7 @@ function areAllFilesMatched(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
-	matchFun: (filePath: string) => boolean,
+	matchFun: (filePath: string, namedPathForExclusions?: string) => boolean,
 ): boolean {
 	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
 		if (!isOutsideWorkspace || (!cwd && !path.isAbsolute(filePath))) return matchFun(filePath)
@@ -139,7 +139,7 @@ function areAllFilesMatched(
 		if (!isLexicallyInWorkspace(absolute)) return matchFun(filePath)
 		// A workspace-relative pattern must not authorize an external link target.
 		const target = tryResolveWorkspaceTarget(absolute)
-		return target !== undefined && matchFun(target)
+		return target !== undefined && matchFun(target, absolute)
 	}
 	if (targets) {
 		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
@@ -210,9 +210,21 @@ async function isReadAllowedByPatterns(
 		tool,
 		targets,
 		cwd,
-		(filePath) =>
-			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
-			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
+		(filePath, namedPathForExclusions) =>
+			isFileMatchedByPatterns({
+				filePath,
+				namedPathForExclusions,
+				cwd,
+				canonicalCwd,
+				patterns: state.allowedReadFiles,
+			}) ||
+			isFileMatchedByPatterns({
+				filePath,
+				namedPathForExclusions,
+				cwd,
+				canonicalCwd,
+				patterns: state.allowedWriteFiles,
+			}),
 	)
 }
 
@@ -229,8 +241,8 @@ function isWriteAllowedByPatterns(
 	state: Pick<ExtensionState, "allowedWriteFiles">,
 ): boolean {
 	if (!state.allowedWriteFiles?.length) return false
-	return areAllFilesMatched(tool, targets, cwd, (filePath) =>
-		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
+	return areAllFilesMatched(tool, targets, cwd, (filePath, namedPathForExclusions) =>
+		isFileMatchedByPatterns({ filePath, namedPathForExclusions, cwd, patterns: state.allowedWriteFiles }),
 	)
 }
 

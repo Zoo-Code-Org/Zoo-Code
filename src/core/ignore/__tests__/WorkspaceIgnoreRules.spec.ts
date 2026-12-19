@@ -47,7 +47,7 @@ describe("task workspace ignore policy", () => {
 		vi.clearAllMocks()
 		host.onCreate.clear()
 		vi.spyOn(console, "error").mockImplementation(() => {})
-		temp = await mkdtemp(path.join(tmpdir(), "zoo-task-roots-"))
+		temp = await fs.realpath(await mkdtemp(path.join(tmpdir(), "zoo-task-roots-")))
 		first = path.join(temp, "first")
 		second = path.join(temp, "second")
 		await Promise.all([mkdir(first), mkdir(second)])
@@ -141,6 +141,14 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
 			expect(task.validateAccess("public.txt")).toBe(true)
 			expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+			const anotherTask = new RooIgnoreController(first, "workspace")
+			try {
+				await anotherTask.initialize()
+				expect(anotherTask.validateAccess(path.join(second, "private.txt"))).toBe(false)
+				expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+			} finally {
+				anotherTask.dispose()
+			}
 
 			const realpath = fsSync.realpathSync.native
 			vi.spyOn(fsSync.realpathSync, "native").mockImplementation((file, options) => {
@@ -182,6 +190,101 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateAccess(path.join(alias, "public.txt"))).toBe(false)
 			expect(task.validateAccess("unrelated.txt")).toBe(true)
 		} finally {
+			task.dispose()
+		}
+	})
+
+	it("recovers a transient read without blocking an independent root", async () => {
+		const readFile = fs.readFile
+		const entered = vi.fn()
+		let finish = () => {}
+		const stalled = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		let firstAttempt = true
+		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
+		vi.spyOn(fs, "readFile").mockImplementation(async (file, options) => {
+			if (file === path.join(second, ".rooignore")) {
+				entered()
+				if (firstAttempt) {
+					firstAttempt = false
+					throw Object.assign(new Error("busy"), { code: "EBUSY" })
+				}
+				await stalled
+			}
+			return readFile(file, options)
+		})
+
+		const task = new RooIgnoreController(first, "workspace")
+		const ready = task.initialize()
+		try {
+			await vi.waitFor(() => {
+				expect(entered).toHaveBeenCalledTimes(2)
+				expect(task.validateAccess("public.txt")).toBe(true)
+			})
+			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(false)
+			expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+			finish()
+			await ready
+			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true)
+			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
+		} finally {
+			finish()
+			task.dispose()
+			await ready
+		}
+	})
+
+	it("loads rules from a retargeted root before allowing access and ignores late reads from the old directory", async () => {
+		const link = path.join(temp, "linked")
+		const replacement = path.join(temp, "replacement")
+		const type = process.platform === "win32" ? "junction" : "dir"
+		await mkdir(replacement)
+		await symlink(second, link, type)
+		await writeFile(path.join(second, ".rooignore"), "old.txt\n")
+		await writeFile(path.join(replacement, ".rooignore"), "new.txt\n")
+		host.roots = [first, link]
+		const task = new RooIgnoreController(first, "workspace")
+		const readFile = fs.readFile
+		let releaseOld!: (content: string) => void
+		let releaseNew!: (content: string) => void
+		const oldRead = new Promise<string>((resolve) => {
+			releaseOld = resolve
+		})
+		const newRead = new Promise<string>((resolve) => {
+			releaseNew = resolve
+		})
+		try {
+			await task.initialize()
+			expect(task.validateAccess(path.join(link, "new.txt"))).toBe(true)
+			const reads = vi.spyOn(fs, "readFile").mockImplementation((file, options) => {
+				if (file === path.join(second, ".rooignore")) return oldRead
+				if (file === path.join(replacement, ".rooignore")) return newRead
+				return readFile(file, options)
+			})
+			host.onCreate.get(link)?.()
+			await vi.waitFor(() =>
+				expect(reads.mock.calls.some(([file]) => file === path.join(second, ".rooignore"))).toBe(true),
+			)
+
+			await rm(link)
+			await symlink(replacement, link, type)
+			expect(task.validateAccess(path.join(link, "new.txt"))).toBe(false)
+			expect(task.validateAccess(path.join(replacement, "public.txt"))).toBe(false)
+			expect(task.validateAccess("healthy.txt")).toBe(true)
+			await vi.waitFor(() =>
+				expect(reads.mock.calls.some(([file]) => file === path.join(replacement, ".rooignore"))).toBe(true),
+			)
+
+			releaseNew("new.txt\n")
+			await task.initialize()
+			releaseOld("old.txt\n")
+			await oldRead
+			expect(task.validateAccess(path.join(link, "new.txt"))).toBe(false)
+			expect(task.validateAccess(path.join(link, "old.txt"))).toBe(true)
+		} finally {
+			releaseOld("old.txt\n")
+			releaseNew("new.txt\n")
 			task.dispose()
 		}
 	})

@@ -1,4 +1,4 @@
-\* Models direct writes under protected-file policy and blanket workspace approval.
+\* Models isPathOutsideWorkspace, RooProtectedController.isWriteProtected, and checkAutoApproval.
 \* Expect ordinary files in an open root to use normal approval settings.
 \* Expect protected and outside files to require separate approval.
 \* Cost: three open roots and one write. Path resolution is an input.

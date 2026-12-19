@@ -43,13 +43,14 @@ describe("isPathOutsideWorkspace with multiple roots", () => {
 		expect(isPathOutsideWorkspace(path.join(second, "SRC", "two.ts"))).toBe(false)
 	})
 
-	it("accepts a child of a workspace folder at the filesystem root", () => {
+	it("keeps filesystem roots outside blanket workspace approval while accepting nested open projects", () => {
 		const root = path.parse(second).root
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {
 			configurable: true,
-			value: [{ uri: { fsPath: root } }],
+			value: [{ uri: { fsPath: root } }, { uri: { fsPath: second } }],
 		})
-		expect(isPathOutsideWorkspace(path.join(root, "child.ts"))).toBe(false)
+		expect(isPathOutsideWorkspace(path.join(root, "child.ts"))).toBe(true)
+		expect(isPathOutsideWorkspace(path.join(second, "child.ts"))).toBe(false)
 	})
 })
 
@@ -111,6 +112,22 @@ describe("workspace paths on disk", () => {
 			expect(resolveWorkspaceTarget(path.join(junction, "new.txt"))).toBe(
 				path.join(canonicalDirectory, "new.txt"),
 			)
+		},
+	)
+
+	it.runIf(process.platform === "win32")(
+		"uses actual directory casing while keeping distinct siblings outside",
+		async () => {
+			expect(isPathOutsideWorkspace(path.join(parent, "PROJECTA", "new.txt"))).toBe(false)
+			const native = fs.realpathSync.native
+			const otherFile = path.join(temp, "THIRD", "existing.txt")
+			const realpath = vi
+				.spyOn(fs.realpathSync, "native")
+				.mockImplementation((filePath, options) =>
+					String(filePath).toLowerCase() === otherFile.toLowerCase() ? otherFile : native(filePath, options),
+				)
+			expect(isPathOutsideWorkspace(otherFile)).toBe(true)
+			expect(realpath.mock.calls.some(([file]) => String(file).toLowerCase() === third.toLowerCase())).toBe(true)
 		},
 	)
 

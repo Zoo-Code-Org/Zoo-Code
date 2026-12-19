@@ -19,7 +19,6 @@ import { formatReminderSection } from "./reminder"
 import { getFullModeDetails } from "./getFullModeDetails"
 
 export async function getEnvironmentDetails(cline: Task, includeFileDetails: boolean = false) {
-	await cline.ignoreRulesReady
 	let details = ""
 
 	const clineProvider = cline.providerRef.deref()
@@ -220,49 +219,42 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 	details += `<name>${modeDetails.name}</name>\n`
 	details += `<model>${modelId}</model>\n`
 
+	const roots = vscode.workspace.workspaceFolders?.map(({ uri }) => uri.fsPath) ?? []
+	if (roots.length > 1 || roots.some((root) => !arePathsEqual(root, cline.cwd))) {
+		details += `\n\n# Open Workspace Folders\n${roots.map((root) => root.toPosix()).join("\n")}`
+	}
+
 	if (includeFileDetails) {
-		const roots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
-		const hasTaskRoot = roots.some((root) => arePathsEqual(root, cline.cwd))
-		const workspaceRoots = hasTaskRoot ? roots : [...roots, cline.cwd]
-		const maxFiles = maxWorkspaceFiles ?? 200
-		const { showRooIgnoredFiles = false } = state ?? {}
-		const desktop = path.join(os.homedir(), "Desktop")
-		const listedRootCount = workspaceRoots.filter((root) => !arePathsEqual(root, desktop)).length
-		let listedIndex = 0
-		for (const [index, root] of workspaceRoots.entries()) {
-			const heading =
-				roots.length > 0 && index === roots.length
-					? "Task Working Directory"
-					: workspaceRoots.length === 1
-						? "Current Workspace Directory"
-						: `Workspace Root ${index + 1}`
-			details += `\n\n# ${heading} (${root.toPosix()}) Files\n`
-			if (arePathsEqual(root, desktop)) {
-				// Don't access Desktop automatically; it can trigger a permission popup.
-				details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
-				continue
-			}
-			const quota = Math.floor(maxFiles / listedRootCount) + (listedIndex < maxFiles % listedRootCount ? 1 : 0)
-			listedIndex++
-			if (quota === 0) {
-				details +=
-					"(Workspace files context disabled or omitted by the shared file budget. Use list_files to explore if needed.)"
-				continue
-			}
-			if (!arePathsEqual(root, cline.cwd)) {
-				details += "Paths below are relative to this root. Use absolute paths when passing them to tools.\n"
-			}
-			try {
-				const [files, didHitLimit] = await listFiles(root, true, quota)
-				details += formatResponse.formatFilesList(
-					root,
-					files,
-					didHitLimit,
-					cline.rooIgnoreController,
-					showRooIgnoredFiles,
-				)
-			} catch (error) {
-				details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
+		details += `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
+		const isDesktop = arePathsEqual(cline.cwd, path.join(os.homedir(), "Desktop"))
+
+		if (isDesktop) {
+			// Don't want to immediately access desktop since it would show
+			// permission popup.
+			details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
+		} else {
+			const maxFiles = maxWorkspaceFiles ?? 200
+
+			// Early return for limit of 0
+			if (maxFiles === 0) {
+				details += "(Workspace files context disabled. Use list_files to explore if needed.)"
+			} else {
+				try {
+					const [files, didHitLimit] = await listFiles(cline.cwd, true, maxFiles)
+					const { showRooIgnoredFiles = false } = state ?? {}
+
+					const result = formatResponse.formatFilesList(
+						cline.cwd,
+						files,
+						didHitLimit,
+						cline.rooIgnoreController,
+						showRooIgnoredFiles,
+					)
+
+					details += result
+				} catch (error) {
+					details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
+				}
 			}
 		}
 	}

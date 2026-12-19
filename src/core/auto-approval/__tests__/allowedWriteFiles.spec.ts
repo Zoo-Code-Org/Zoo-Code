@@ -90,6 +90,51 @@ describe("allowedWriteFiles auto-approval", () => {
 				})
 			expect(await decideRead(["**/*.md"])).toEqual({ decision: "ask" })
 			expect(await decideRead([target])).toEqual({ decision: "approve" })
+
+			const namedExclusion = "!outside-alias/notes.md"
+			const canonicalExclusion = `!${target}`
+			const decideWrite = (allowedWriteFiles: string[]) =>
+				askToWrite({ cwd, path: alias, isOutsideWorkspace, state: { allowedWriteFiles } })
+			for (const exclusion of [namedExclusion, canonicalExclusion]) {
+				expect(await decideRead([target, exclusion])).toEqual({ decision: "ask" })
+				expect(await decideWrite([target, exclusion])).toEqual({ decision: "ask" })
+			}
+			expect(await decideWrite([target, namedExclusion, target])).toEqual({ decision: "approve" })
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
+			await rm(temp, { recursive: true, force: true })
+		}
+	})
+
+	it("requires approval for volume-root files while recognizing an open project on that volume", async () => {
+		const temp = await mkdtemp(path.join(tmpdir(), "zoo-volume-approval-"))
+		const cwd = path.join(temp, "project")
+		const original = vscode.workspace.workspaceFolders
+		try {
+			await mkdir(cwd)
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [path.parse(cwd).root, cwd].map((fsPath) => ({ uri: { fsPath } })),
+			})
+			for (const [file, decision] of [
+				[path.join(temp, "outside.txt"), "ask"],
+				[path.join(cwd, "project.txt"), "approve"],
+			]) {
+				const target = resolveApprovalFileTarget(cwd, file)
+				const state = { ...baseState, alwaysAllowReadOnly: true, alwaysAllowWrite: true }
+				expect(
+					await askToWrite({ cwd, path: file, isOutsideWorkspace: target.isOutsideWorkspace, state }),
+				).toEqual({ decision })
+				expect(
+					await checkAutoApproval({
+						cwd,
+						ask: "tool",
+						text: JSON.stringify({ tool: "readFile", path: file }),
+						fileTargets: [target],
+						state,
+					}),
+				).toEqual({ decision })
+			}
 		} finally {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
 			await rm(temp, { recursive: true, force: true })

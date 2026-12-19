@@ -1,7 +1,5 @@
 // npx vitest core/environment/__tests__/getEnvironmentDetails.spec.ts
 
-import os from "os"
-import path from "path"
 import pWaitFor from "p-wait-for"
 import delay from "delay"
 import type { Mock } from "vitest"
@@ -72,7 +70,7 @@ describe("getEnvironmentDetails", () => {
 	let mockProvider: any
 	let mockState: any
 
-	beforeEach(async () => {
+	beforeEach(() => {
 		vi.clearAllMocks()
 		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [] })
 
@@ -105,6 +103,7 @@ describe("getEnvironmentDetails", () => {
 				cwd: mockCwd,
 				ignoreInstance: {},
 				disposables: [],
+				rooIgnoreContent: "",
 				isPathIgnored: vi.fn(),
 				getIgnoreContent: vi.fn(),
 				updateIgnoreContent: vi.fn(),
@@ -134,9 +133,7 @@ describe("getEnvironmentDetails", () => {
 		;(isToolAllowedForMode as Mock).mockReturnValue(true)
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
-		const { arePathsEqual: realArePathsEqual } =
-			await vi.importActual<typeof import("../../../utils/path")>("../../../utils/path")
-		vi.mocked(arePathsEqual).mockImplementation(realArePathsEqual)
+		;(arePathsEqual as Mock).mockReturnValue(false)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -190,82 +187,18 @@ describe("getEnvironmentDetails", () => {
 		)
 	})
 
-	it("lists every workspace root with a shared file budget", async () => {
-		Object.defineProperty(vscode.workspace, "workspaceFolders", {
-			configurable: true,
-			value: [
-				{ name: "first", uri: { fsPath: mockCwd } },
-				{ name: "second", uri: { fsPath: "/test/other" } },
-			],
-		})
-		const result = await getEnvironmentDetails(mockCline as Task, true)
-		expect(result).toContain(mockCwd)
-		expect(result).toContain(
-			"# Workspace Root 2 (/test/other) Files\nPaths below are relative to this root. Use absolute paths when passing them to tools.",
-		)
-		expect(listFiles).toHaveBeenCalledWith(mockCwd, true, 25)
-		expect(listFiles).toHaveBeenCalledWith("/test/other", true, 25)
-	})
-
-	it("includes the working directory of a task reopened outside the current workspace roots", async () => {
-		Object.defineProperty(vscode.workspace, "workspaceFolders", {
-			configurable: true,
-			value: [{ name: "other", uri: { fsPath: "/test/other" } }],
-		})
-		const result = await getEnvironmentDetails(mockCline as Task, true)
-		expect(result).toContain("# Workspace Root 1 (/test/other) Files")
-		expect(result).toContain(`# Task Working Directory (${mockCwd}) Files`)
-		expect(vi.mocked(listFiles).mock.calls).toEqual([
-			["/test/other", true, 25],
-			[mockCwd, true, 25],
-		])
-	})
-
-	it.each([
-		{ budget: 5, quotas: [2, 2, 1] },
-		{ budget: 2, quotas: [1, 1] },
-	])("shares a budget of $budget files across workspace roots", async ({ budget, quotas }) => {
-		const roots = [mockCwd, "/test/other", "/test/third"]
+	it("reports nested and independent roots without scanning their trees", async () => {
+		const roots = [mockCwd, `${mockCwd}/projectA`, "/test/third"]
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {
 			configurable: true,
 			value: roots.map((fsPath) => ({ uri: { fsPath } })),
 		})
-		mockProvider.getState.mockResolvedValue({ ...mockState, maxWorkspaceFiles: budget })
-		vi.mocked(listFiles).mockRejectedValueOnce(new Error("unavailable root"))
 		const details = await getEnvironmentDetails(mockCline as Task, true)
-		expect(vi.mocked(listFiles).mock.calls).toEqual(quotas.map((quota, index) => [roots[index], true, quota]))
-		expect(details).toContain(`# Workspace Root 1 (${mockCwd}) Files\n(File listing unavailable: unavailable root)`)
-		if (quotas.length < roots.length) {
-			expect(details).toContain(
-				"# Workspace Root 3 (/test/third) Files\n(Workspace files context disabled or omitted",
-			)
-		}
-	})
-
-	it("gives the full file budget to a project when Desktop is skipped", async () => {
-		const desktop = path.join(os.homedir(), "Desktop")
-		Object.defineProperty(vscode.workspace, "workspaceFolders", {
-			configurable: true,
-			value: [{ uri: { fsPath: desktop } }, { uri: { fsPath: mockCwd } }],
-		})
-		mockProvider.getState.mockResolvedValue({ ...mockState, maxWorkspaceFiles: 1 })
-
-		const details = await getEnvironmentDetails(mockCline as Task, true)
-
-		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 1)
-		expect(details).toContain("Desktop files not shown automatically")
-	})
-
-	it("waits for ignore rules before checking the workspace", async () => {
-		let finish!: () => void
-		const ignoreRulesReady = new Promise<void>((resolve) => {
-			finish = resolve
-		})
-		const result = getEnvironmentDetails({ ...mockCline, ignoreRulesReady } as Task, true)
-		await Promise.resolve()
-		expect(mockProvider.getState).not.toHaveBeenCalled()
-		finish()
-		await result
+		expect(details).toContain(`# Open Workspace Folders\n${roots.join("\n")}`)
+		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 50)
+		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+			`# Open Workspace Folders\n${roots.join("\n")}`,
+		)
 		expect(listFiles).toHaveBeenCalledOnce()
 	})
 
