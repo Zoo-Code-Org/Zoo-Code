@@ -78,7 +78,8 @@ type TaskTestAccess = {
 	backoffAndAnnounce: (retryAttempt: number, error: unknown) => Promise<void>
 	requestPolicySnapshot?: RequestPolicySnapshot
 	getFilesReadByRooSafely: (context: string) => Promise<string[] | undefined>
-	addToApiConversationHistory: (message: unknown, reasoning?: string) => Promise<void>
+	addToApiConversationHistory: (message: unknown, reasoning?: string) => Promise<boolean>
+	saveApiConversationHistory: () => Promise<boolean>
 	resetAssistantMessagePersistence: () => void
 	buildCleanConversationHistory: (
 		messages: ApiMessage[],
@@ -3847,7 +3848,6 @@ describe("Cline", () => {
 				{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 			])
 			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			vi.mocked(summarizeConversation).mockResolvedValueOnce({
 				messages: task.apiConversationHistory,
 				summary: "new summary while waiting",
@@ -3906,7 +3906,6 @@ describe("Cline", () => {
 					{ sourcePath: "/workspace/.roorules", code: "EACCES" },
 				])
 				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-				vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 				task["pendingInstructionRefresh"] = false
 				task["instructionRefreshWarned"] = true
 				const result = {
@@ -3968,7 +3967,6 @@ describe("Cline", () => {
 		it.each(["manual", "recovery"] as const)("arms refresh only for a successful %s summary", async (trigger) => {
 			const { task, saySpy } = await armRefreshRequest([])
 			vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
-			vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
 			for (const summary of ["", "fresh summary"]) {
 				task["pendingInstructionRefresh"] = false
 				const result = { messages: task.apiConversationHistory, summary, cost: 0, prevContextTokens: 1 }
@@ -8451,7 +8449,9 @@ describe("Cline", () => {
 				startTask: false,
 			})
 			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
-			const addToHistory = vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory").mockResolvedValue()
+			const addToHistory = vi
+				.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+				.mockResolvedValue(true)
 			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
 			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
 			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
@@ -8482,6 +8482,343 @@ describe("Cline", () => {
 			)
 		})
 
+		it.each([
+			{ label: "after a tool result", content: [{ type: "text" as const, text: "tool result" }], image: false },
+			{ label: "after a text-only turn", content: [], image: false },
+			{ label: "with an image and no text", content: [], image: true },
+		])("saves queued feedback at the next request $label", async ({ content, image }) => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "userInputContent").mockResolvedValue(
+				image ? [] : [{ type: "text", text: "expanded feedback" }],
+			)
+			const addToHistory = vi
+				.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+				.mockResolvedValue(true)
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				throw new Error("stop after history")
+			})
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			const segments = image ? undefined : [{ text: "queued feedback", source: "user" as const }]
+			task.messageQueueService.addMessage(
+				image ? "" : "queued feedback",
+				image ? ["data:image/png;base64,AA=="] : undefined,
+				segments,
+			)
+
+			await task.recursivelyMakeClineRequests(content, false)
+			expect(addToHistory).toHaveBeenCalledWith(
+				expect.objectContaining({
+					content: expect.arrayContaining([
+						image
+							? expect.objectContaining({ type: "image" })
+							: { type: "text", text: "expanded feedback" },
+					]),
+				}),
+			)
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+			expect(task.userInputContent).toHaveBeenCalledWith(image ? "" : "queued feedback", segments)
+			if (image) {
+				expect(task.clineMessages.find((message) => message.say === "user_feedback")?.images).toEqual([
+					"data:image/png;base64,AA==",
+				])
+			}
+		})
+
+		it("keeps queued feedback when saving the request fails", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(task, "userInputContent").mockResolvedValue([{ type: "text", text: "expanded feedback" }])
+			const addToHistory = vi
+				.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+				.mockResolvedValueOnce(false)
+				.mockResolvedValueOnce(true)
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				throw new Error("stop after history")
+			})
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			task.messageQueueService.addMessage("queued feedback")
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "tool result" }], false)
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+			expect(addToHistory).toHaveBeenCalledTimes(2)
+			expect(addToHistory.mock.calls[1]?.[0]).toMatchObject({
+				content: expect.arrayContaining([{ type: "text", text: "tool result" }]),
+			})
+			expect(JSON.stringify(addToHistory.mock.calls[1]?.[0])).not.toContain("expanded feedback")
+		})
+
+		it("keeps the tool result in real history when queued feedback fails to save", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory")
+				.mockResolvedValueOnce(false)
+				.mockResolvedValueOnce(true)
+			vi.spyOn(task, "userInputContent").mockResolvedValue([{ type: "text", text: "expanded feedback" }])
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				throw new Error("stop after history")
+			})
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			task.messageQueueService.addMessage("queued feedback")
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "tool result" }], false)
+
+			expect(task.apiConversationHistory).toHaveLength(2)
+			expect(JSON.stringify(task.apiConversationHistory[1]?.content)).toContain("tool result")
+			expect(JSON.stringify(task.apiConversationHistory[1]?.content)).not.toContain("expanded feedback")
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+		})
+
+		it("places the queued feedback row before its API turn for rewind", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			let clock = 1_000
+			const now = vi.spyOn(Date, "now").mockImplementation(() => ++clock)
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(true)
+			vi.spyOn(task, "userInputContent").mockResolvedValue([{ type: "text", text: "expanded feedback" }])
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				throw new Error("stop after history")
+			})
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			task.messageQueueService.addMessage("queued feedback")
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "tool result" }], false)
+
+			const row = task.clineMessages.find((message) => message.say === "user_feedback")
+			const userTurn = task.apiConversationHistory.at(-1)
+			expect(row?.ts).toBeDefined()
+			expect(userTurn?.ts).toBeGreaterThanOrEqual(row!.ts)
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+			now.mockRestore()
+		})
+
+		it("keeps the original task when first-turn queued feedback is later deleted", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "build X",
+				startTask: false,
+			})
+			let clock = 1_000
+			const now = vi.spyOn(Date, "now").mockImplementation(() => ++clock)
+			try {
+				Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+				vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+				vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(true)
+				vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+				vi.spyOn(task, "userInputContent").mockResolvedValue([{ type: "text", text: "also add tests" }])
+				vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+					throw new Error("stop after history")
+				})
+				vi.spyOn(task, "say").mockImplementation(async (type) => {
+					if (type === "api_req_started") {
+						task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+					}
+					return undefined as never
+				})
+				task.messageQueueService.addMessage("also add tests")
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "build X" }], false)
+				expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+				expect(JSON.stringify(task.apiConversationHistory[0]?.content)).toContain("build X")
+				expect(JSON.stringify(task.apiConversationHistory[0]?.content)).not.toContain("also add tests")
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "next result" }], false)
+				const row = task.clineMessages.find((message) => message.say === "user_feedback")
+				expect(row).toBeDefined()
+				vi.spyOn(task, "overwriteClineMessages").mockImplementation(async (messages) => {
+					task.clineMessages = messages
+				})
+				vi.spyOn(task, "overwriteApiConversationHistory").mockImplementation(async (messages) => {
+					task.apiConversationHistory = messages
+				})
+				await task.messageManager.rewindToTimestamp(row!.ts)
+
+				expect(task.apiConversationHistory).toHaveLength(1)
+				expect(JSON.stringify(task.apiConversationHistory[0]?.content)).toContain("build X")
+			} finally {
+				now.mockRestore()
+			}
+		})
+
+		it.each([false, true])(
+			"does not deliver a queued message removed during expansion (tool result: %s)",
+			async (hasToolResult) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				task.apiConversationHistory = [
+					{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 },
+				]
+				Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+				vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+				vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+				const addToHistory = vi
+					.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+					.mockResolvedValue(true)
+				vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+					throw new Error("stop after history")
+				})
+				vi.spyOn(task, "say").mockImplementation(async (type) => {
+					if (type === "api_req_started") {
+						task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+					}
+					return undefined as never
+				})
+				let finishExpansion!: (content: Anthropic.TextBlockParam[]) => void
+				const expansion = new Promise<Anthropic.TextBlockParam[]>((resolve) => (finishExpansion = resolve))
+				const expand = vi.spyOn(task, "userInputContent").mockReturnValue(expansion)
+				const queued = task.messageQueueService.addMessage("remove this")!
+
+				const request = task.recursivelyMakeClineRequests(
+					hasToolResult ? [{ type: "text", text: "tool result" }] : [],
+					false,
+				)
+				await vi.waitFor(() => expect(expand).toHaveBeenCalled())
+				task.messageQueueService.removeMessage(queued.id)
+				finishExpansion([{ type: "text", text: "removed content" }])
+				await request
+
+				if (hasToolResult) {
+					expect(addToHistory).toHaveBeenCalledOnce()
+					expect(JSON.stringify(addToHistory.mock.calls[0]?.[0])).toContain("tool result")
+					expect(JSON.stringify(addToHistory.mock.calls[0]?.[0])).not.toContain("removed content")
+				} else {
+					expect(addToHistory).not.toHaveBeenCalled()
+				}
+				expect(task.clineMessages.some((message) => message.say === "user_feedback")).toBe(false)
+			},
+		)
+
+		it.each(["throws", "aborts"] as const)("releases queued feedback when expansion %s", async (outcome) => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			vi.spyOn(task, "userInputContent").mockImplementation(async () => {
+				if (outcome === "throws") throw new Error("mention expansion failed")
+				setAbortLatch(task, true)
+				return [{ type: "text", text: "aborted feedback" }]
+			})
+			const addToHistory = vi
+				.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+				.mockResolvedValue(true)
+			task.messageQueueService.addMessage("queued feedback")
+
+			await task.recursivelyMakeClineRequests([], false).catch(() => {})
+
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+			expect(addToHistory).not.toHaveBeenCalled()
+		})
+
+		it("leaves feedback queued when a saved request is retried", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith({ autoApprovalEnabled: true }))
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(true)
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockImplementation(async () => {
+				task.messageQueueService.addMessage("queued on retry")
+			})
+			const expand = vi.spyOn(task, "userInputContent")
+			const request = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(() =>
+					(async function* (): AsyncGenerator<ApiStreamChunk> {
+						yield { type: "text", text: "partial" }
+						throw new Error("stream failed")
+					})(),
+				)
+				.mockImplementationOnce(() => {
+					throw new Error("stop on retry")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "tool result" }], false)
+
+			expect(request).toHaveBeenCalledTimes(2)
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+			expect(expand).not.toHaveBeenCalledWith("queued on retry", undefined)
+		})
+
 		it("fetches model metadata before caching the streaming model", async () => {
 			const task = new Task({
 				provider: mockProvider,
@@ -8508,7 +8845,7 @@ describe("Cline", () => {
 			})
 			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
 			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
-			vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory").mockResolvedValue(true)
 
 			task.clineMessages = [
 				{
@@ -9928,306 +10265,6 @@ describe("Cline", () => {
 				boom,
 			)
 		})
-	})
-})
-
-describe("Queued message processing after condense", () => {
-	function createProvider(): ClineProvider {
-		const storageUri = { fsPath: path.join(os.tmpdir(), "test-storage") }
-		const ctx = {
-			globalState: {
-				get: vi.fn().mockImplementation((_key: keyof GlobalState) => undefined),
-				update: vi.fn().mockResolvedValue(undefined),
-				keys: vi.fn().mockReturnValue([]),
-			},
-			globalStorageUri: storageUri,
-			workspaceState: {
-				get: vi.fn().mockImplementation((_key) => undefined),
-				update: vi.fn().mockResolvedValue(undefined),
-				keys: vi.fn().mockReturnValue([]),
-			},
-			secrets: {
-				get: vi.fn().mockResolvedValue(undefined),
-				store: vi.fn().mockResolvedValue(undefined),
-				delete: vi.fn().mockResolvedValue(undefined),
-			},
-			extensionUri: { fsPath: "/mock/extension/path" },
-			extension: { packageJSON: { version: "1.0.0" } },
-		} as unknown as vscode.ExtensionContext
-
-		const output = {
-			appendLine: vi.fn(),
-			append: vi.fn(),
-			clear: vi.fn(),
-			show: vi.fn(),
-			hide: vi.fn(),
-			dispose: vi.fn(),
-		}
-
-		const provider = new ClineProvider(
-			ctx,
-			output as unknown as vscode.OutputChannel,
-			"sidebar",
-			new ContextProxy(ctx),
-			new WebviewFocusTracker(),
-		)
-		provider.postMessageToWebview = vi.fn().mockResolvedValue(undefined)
-		provider.postStateToWebview = vi.fn().mockResolvedValue(undefined)
-		provider.postStateToWebviewWithoutTaskHistory = vi.fn().mockResolvedValue(undefined)
-		provider.getState = vi.fn().mockResolvedValue({})
-		return provider
-	}
-
-	const apiConfig: ProviderSettings = {
-		apiProvider: providerIdentifiers.anthropic,
-		apiModelId: "claude-3-5-sonnet-20241022",
-		apiKey: "test-api-key",
-	}
-
-	it("processes queued message after condense completes", async () => {
-		const provider = createProvider()
-		const task = new Task({
-			provider,
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-
-		// Make condense fast + deterministic
-		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system")
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-
-		// Queue a message during condensing
-		task.messageQueueService.addMessage("queued text", ["img1.png"], [{ text: "queued text", source: "user" }])
-
-		// Use fake timers to capture setTimeout(0) in processQueuedMessages
-		vi.useFakeTimers()
-		await task.condenseContext()
-
-		// Flush the microtask that submits the queued message
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy).toHaveBeenCalledWith("queued text", ["img1.png"], undefined, undefined, [
-			{ text: "queued text", source: "user" },
-		])
-		expect(task.messageQueueService.isEmpty()).toBe(true)
-	})
-
-	it("retries a drain that an edit blocked, once the edit commits", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		const id = queue.addMessage("old")!.id
-		const token = queue.beginEdit(id)!
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		vi.runAllTimers()
-		expect(submitSpy).not.toHaveBeenCalled()
-
-		queue.commitEdit(id, token, "edited", ["data:b"], [{ text: "edited", source: "user" }])
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy).toHaveBeenCalledWith("edited", ["data:b"], undefined, undefined, [
-			{ text: "edited", source: "user" },
-		])
-		expect(queue.isEmpty()).toBe(true)
-	})
-
-	it("retries each drain that edits blocked, one per held message", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		const first = queue.addMessage("one")!.id
-		const second = queue.addMessage("two")!.id
-		const tokens = [queue.beginEdit(first)!, queue.beginEdit(second)!]
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		task.processQueuedMessages()
-		queue.commitEdit(first, tokens[0], "one edited")
-		queue.commitEdit(second, tokens[1], "two edited")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["one edited", "two edited"])
-		expect(queue.isEmpty()).toBe(true)
-	})
-
-	it("does not let a surplus blocked drain send a message that arrived later", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		const id = queue.addMessage("old")!.id
-		const token = queue.beginEdit(id)!
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		task.processQueuedMessages()
-		queue.addMessage("later")
-		queue.commitEdit(id, token, "edited")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["edited"])
-		expect(queue.messages.map((m) => m.text)).toEqual(["later"])
-	})
-
-	it("serves a blocked drain when the first of two held messages commits", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		const a = queue.addMessage("a")!.id
-		const b = queue.addMessage("b")!.id
-		const tokenA = queue.beginEdit(a)!
-		queue.beginEdit(b)
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		queue.commitEdit(a, tokenA, "a edited")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["a edited"])
-	})
-
-	it("keeps a blocked drain when one of its held messages is removed, then serves it", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		const a = queue.addMessage("a")!.id
-		const b = queue.addMessage("b")!.id
-		const tokenA = queue.beginEdit(a)!
-		queue.beginEdit(b)
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		queue.removeMessage(b)
-		vi.runAllTimers()
-		expect(submitSpy).not.toHaveBeenCalled()
-
-		queue.commitEdit(a, tokenA, "a edited")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["a edited"])
-	})
-
-	it("sends the edited message, not a consumer's released message, for a blocked drain", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-		queue.addMessage("x")
-		const x = queue.claimNextMessage()!
-		const a = queue.addMessage("a")!.id
-		const token = queue.beginEdit(a)!
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		queue.releaseMessage(x.id)
-		queue.commitEdit(a, token, "a edited")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy.mock.calls.map((call) => call[0])).toEqual(["a edited"])
-		expect(queue.messages.map((m) => m.text)).toEqual(["x"])
-	})
-
-	it("does not retry a drain that no edit blocked", async () => {
-		const task = new Task({
-			provider: createProvider(),
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-		})
-		const submitSpy = vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
-		const queue = task.messageQueueService
-
-		vi.useFakeTimers()
-		task.processQueuedMessages()
-		queue.addMessage("later")
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(submitSpy).not.toHaveBeenCalled()
-	})
-
-	it("does not cross-drain queues between separate tasks", async () => {
-		const providerA = createProvider()
-		const providerB = createProvider()
-
-		const taskA = new Task({
-			provider: providerA,
-			apiConfiguration: apiConfig,
-			task: "task A",
-			startTask: false,
-		})
-		const taskB = new Task({
-			provider: providerB,
-			apiConfiguration: apiConfig,
-			task: "task B",
-			startTask: false,
-		})
-
-		vi.spyOn(getTaskTestAccess(taskA), "getSystemPrompt").mockResolvedValue("system")
-		vi.spyOn(getTaskTestAccess(taskB), "getSystemPrompt").mockResolvedValue("system")
-
-		const spyA = vi.spyOn(taskA, "submitUserMessage").mockResolvedValue(undefined)
-		const spyB = vi.spyOn(taskB, "submitUserMessage").mockResolvedValue(undefined)
-
-		taskA.messageQueueService.addMessage("A message")
-		taskB.messageQueueService.addMessage("B message")
-
-		// Condense in task A should only drain A's queue
-		vi.useFakeTimers()
-		await taskA.condenseContext()
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(spyA).toHaveBeenCalledWith("A message", undefined, undefined, undefined, undefined)
-		expect(spyB).not.toHaveBeenCalled()
-		expect(taskB.messageQueueService.isEmpty()).toBe(false)
-
-		// Now condense in task B should drain B's queue
-		vi.useFakeTimers()
-		await taskB.condenseContext()
-		vi.runAllTimers()
-		vi.useRealTimers()
-
-		expect(spyB).toHaveBeenCalledWith("B message", undefined, undefined, undefined, undefined)
-		expect(taskB.messageQueueService.isEmpty()).toBe(true)
 	})
 })
 

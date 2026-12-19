@@ -316,10 +316,8 @@ describe("Task.ask judges command asks by the command's working directory", () =
 		expect(result.autoDenyDetail).toBeUndefined()
 	})
 
-	it("re-checks a queued command drained at ask entry with no approval context", async () => {
+	it("uses the task folder to approve a command with prequeued feedback and no approval context", async () => {
 		openTwoFolders()
-		// A message is already queued and the claim gate is open, so the entry drain
-		// performs the re-check. Folder A's entry approves.
 		const provider: ProviderStub = {
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			cwd: PROVIDER_CWD,
@@ -329,15 +327,11 @@ describe("Task.ask judges command asks by the command's working directory", () =
 		await attachQueue(task)
 		task.messageQueueService.addMessage("run it")
 
-		// Without approval context the entry re-check uses the task folder.
-		// A throw there is only logged, so the log is the witness.
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 		const result = await task.ask("command", "echo hi", false)
 
-		expect(result.response).toBe("yesButtonClicked")
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
 		expect(result.autoDenyDetail).toBeUndefined()
-		expect(errorSpy).not.toHaveBeenCalled()
-		errorSpy.mockRestore()
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("run it")
 	})
 
 	it("re-checks an entry-drained queued command against the task folder's policy once blanket deny engages", async () => {
@@ -356,7 +350,7 @@ describe("Task.ask judges command asks by the command's working directory", () =
 			// Second read (entry-drain re-check): blanket deny engaged.
 			getState: vi
 				.fn()
-				.mockResolvedValueOnce(commandState({ alwaysDenyUnapprovedCommands: false }))
+				.mockResolvedValueOnce(commandState({ alwaysAllowExecute: false, alwaysDenyUnapprovedCommands: false }))
 				.mockResolvedValue(commandState({ alwaysDenyUnapprovedCommands: true })),
 		}
 		const task = buildTask(provider, FOLDER_A)
@@ -394,7 +388,7 @@ describe("Task.ask judges command asks by the command's working directory", () =
 		expect(result.autoDenyDetail?.kind).toBe("denylist")
 	})
 
-	it("denies a drained queued command whose working directory the policy denies, although the blanket path would accept it", async () => {
+	it("denies a drained queued command whose working directory the denylist blocks with blanket deny off", async () => {
 		openTwoFolders()
 		const provider: ProviderStub = {
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
@@ -402,7 +396,7 @@ describe("Task.ask judges command asks by the command's working directory", () =
 			getState: vi
 				.fn()
 				.mockResolvedValueOnce(commandState({ alwaysAllowExecute: false, alwaysDenyUnapprovedCommands: false }))
-				.mockResolvedValue(commandState({ alwaysDenyUnapprovedCommands: true })),
+				.mockResolvedValue(commandState({ alwaysDenyUnapprovedCommands: false })),
 		}
 		// The task folder (A) allows. The command runs in B, which denies.
 		const task = buildTask(provider, FOLDER_A)

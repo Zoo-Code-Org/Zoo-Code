@@ -1,4 +1,5 @@
 import { Task } from "../Task"
+import { RooCodeEventName } from "@roo-code/types"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 type QueueTaskTestAccess = {
@@ -95,6 +96,53 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued before output")
 	})
 
+	it.each(["api_req_failed", "auto_approval_max_req_reached"] as const)(
+		"keeps queued feedback for the next request during %s",
+		async (askType) => {
+			const task = await createTask()
+			task.messageQueueService.addMessage("retry feedback")
+
+			const pending = task.ask(askType, "Request failed", false)
+			const access = getQueueTaskTestAccess(task)
+			await vi.waitFor(() => expect(access.lastMessageTs).toBeDefined())
+			task.clineMessages.push({ ts: access.lastMessageTs!, type: "ask", ask: askType, text: "Request failed" })
+			await new Promise<void>((resolve) => setTimeout(resolve, 2_100))
+			expect(task.emit).toHaveBeenCalledWith(RooCodeEventName.TaskIdle, task.taskId)
+			task.approveAsk()
+			await pending
+
+			expect(task.messageQueueService.messages.map((message) => message.text)).toEqual(["retry feedback"])
+		},
+	)
+
+	it("keeps queued feedback during a partial edit cleanup ask", async () => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("keep this feedback")
+
+		const pending = task.ask(
+			"tool",
+			JSON.stringify({ tool: "appliedDiff" }),
+			false,
+			undefined,
+			undefined,
+			undefined,
+			false,
+		)
+		setTimeout(() => task.approveAsk(), 0)
+		await pending
+
+		expect(task.messageQueueService.messages.map((message) => message.text)).toEqual(["keep this feedback"])
+	})
+
+	it("does not claim queued feedback for a partial ask", async () => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("keep me")
+
+		await expect(task.ask("tool", JSON.stringify({ tool: "readFile" }), true)).rejects.toThrow("new partial")
+
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("keep me")
+	})
+
 	it.each(["finishTask", "newTask"])("queued feedback overrides auto-approval for %s", async (tool) => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowSubtasks: true }),
@@ -114,28 +162,50 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
-	it("preserves approve-with-feedback behavior for ordinary tool asks", async () => {
-		const task = await createTask()
-		task.messageQueueService.addMessage("Use this context")
+	it.each([
+		["command", "npm test"],
+		["use_mcp_server", JSON.stringify({ type: "use_mcp_tool", serverName: "test", toolName: "read" })],
+		["tool", JSON.stringify({ tool: "readFile" })],
+		["tool", "not-json"],
+	] as const)("treats queued text as feedback for %s (%s)", async (type, text) => {
+		for (const arrival of ["before", "during"]) {
+			const task = await createTask()
+			const queue = task.messageQueueService
+			if (arrival === "before") {
+				queue.addMessage("Please revise this first")
+			}
+			const ask = task.ask(type, text, false)
+			if (arrival === "during") {
+				await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
+				queue.addMessage("Please revise this first")
+			}
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
+			expect(await ask).toMatchObject({ response: "messageResponse", text: "Please revise this first" })
+			expect(queue.isEmpty()).toBe(true)
+		}
+	})
 
-		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Use this context" })
-		expect(task.messageQueueService.isEmpty()).toBe(true)
+	it("leaves feedback queued when MCP policy approves an operation", async () => {
+		const task = await createTask({ getState: async () => ({ autoApprovalEnabled: true, alwaysAllowMcp: true }) })
+		task.messageQueueService.addMessage("For a later turn")
+
+		const result = await task.ask("use_mcp_server", JSON.stringify({ type: "access_mcp_resource" }), false)
+
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For a later turn")
 	})
 
 	it.each([
-		["command", "npm test"],
-		["use_mcp_server", "{}"],
-		["tool", "not-json"],
-	] as const)("preserves approve-with-feedback behavior for %s asks", async (type, text) => {
-		const task = await createTask()
-		task.messageQueueService.addMessage("Approval context")
+		{ tool: "readFile", allow: "alwaysAllowReadOnly" },
+		{ tool: "newFileCreated", allow: "alwaysAllowWrite" },
+	] as const)("leaves feedback queued when $tool is auto-approved", async ({ tool, allow }) => {
+		const task = await createTask({ getState: async () => ({ autoApprovalEnabled: true, [allow]: true }) })
+		task.messageQueueService.addMessage("For the next request")
 
-		const result = await task.ask(type, text, false)
+		const result = await task.ask("tool", JSON.stringify({ tool, path: "a.txt" }), false)
 
-		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Approval context" })
-		expect(task.messageQueueService.isEmpty()).toBe(true)
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For the next request")
 	})
 
 	it("does not auto-approve a protected command ask from a queued message", async () => {
@@ -342,7 +412,7 @@ describe("Task.ask queued message drain", () => {
 		access.addToClineMessages = vi.fn(() => addingAsk)
 		task.messageQueueService.addMessage("Still durable")
 		const ask = task.ask("tool", JSON.stringify({ tool: "finishTask" }), false)
-		await Promise.resolve()
+		await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
 		access.lastMessageTs = Date.now() + 1
 		finishAddingAsk()
 
@@ -361,7 +431,7 @@ describe("Task.ask queued message drain", () => {
 		access.addToClineMessages = vi.fn(() => addingAsk)
 		task.messageQueueService.addMessage("Persist me later")
 		const ask = task.ask("completion_result", "Done", false)
-		await Promise.resolve()
+		await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
 		setAbortLatch(task, true)
 		finishAddingAsk()
 

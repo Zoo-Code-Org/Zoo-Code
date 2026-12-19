@@ -2844,7 +2844,7 @@ describe("Task persistence", () => {
 					role: "user",
 					content: [{ type: "tool_result", tool_use_id: "finish-action", content: "Denied" }],
 				}),
-			).resolves.toBeUndefined()
+			).resolves.toBe(true)
 
 			expect((task as unknown as { pendingAction?: PendingTaskAction }).pendingAction).toEqual(pendingAction)
 			expect(consoleError).toHaveBeenCalledWith(

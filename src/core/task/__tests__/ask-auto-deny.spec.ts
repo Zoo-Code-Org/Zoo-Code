@@ -283,10 +283,6 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 	it("denies a blanket-denied command ask even when a queued message would auto-approve it", async () => {
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
-		// A queued message answers command asks with an unconditional
-		// yesButtonClicked — exactly the shortcut that must never stand in for
-		// approval while blanket deny is engaged. The policy denial must win,
-		// and it must carry the same structured detail as the main path.
 		queue.addMessage("queued feedback arriving while blanket deny is engaged")
 
 		const result = await task.ask("command", "rm x", false)
@@ -301,60 +297,38 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		expect(queue.messages).toHaveLength(1)
 	})
 
-	it("still lets a queued message answer a command ask when blanket deny is off", async () => {
-		// Behavior unchanged while the blanket configuration is disengaged: the
-		// queued-message auto-approval shortcut keeps working.
+	it.each(["alwaysDenyUnapprovedCommands", "autoApprovalEnabled", "alwaysAllowExecute"] as const)(
+		"routes queued command feedback without approval when %s is off",
+		async (setting) => {
+			state[setting] = false
+			const task = buildTask(provider, TASK_CWD)
+			const queue = await attachQueue(task)
+			queue.addMessage("Please revise the command")
+
+			const result = await task.ask("command", "rm x", false)
+
+			expect(result).toMatchObject({ response: "messageResponse", text: "Please revise the command" })
+			expect(result.autoDenyDetail).toBeUndefined()
+			expect(queue.messages).toHaveLength(0)
+		},
+	)
+
+	it("preserves the command denylist with prequeued feedback and blanket deny off", async () => {
 		state.alwaysDenyUnapprovedCommands = false
-
+		state.deniedCommands = ["rm"]
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
-		queue.addMessage("queued feedback with blanket deny off")
+		queue.addMessage("Please revise the command")
 
 		const result = await task.ask("command", "rm x", false)
 
-		expect(result.response).toBe("yesButtonClicked")
-		expect(result.autoDenyDetail).toBeUndefined()
-		// Non-durable resolution consumed the queued message.
-		expect(queue.messages).toHaveLength(0)
-	})
-
-	it("keeps the queue gate open (queued message answers the command ask) while autoApprovalEnabled is false", async () => {
-		// The blanket gate is a conjunction of three settings; each false member
-		// alone must disengage it, so the queued shortcut stays live.
-		state.autoApprovalEnabled = false
-
-		const task = buildTask(provider, TASK_CWD)
-		const queue = await attachQueue(task)
-		queue.addMessage("queued feedback with the conjunction incomplete")
-
-		const result = await task.ask("command", "rm x", false)
-
-		expect(result.response).toBe("yesButtonClicked")
-		expect(result.text).toBe("queued feedback with the conjunction incomplete")
-		expect(queue.messages).toHaveLength(0)
-	})
-
-	it("keeps the queue gate open (queued message answers the command ask) while alwaysAllowExecute is false", async () => {
-		state.alwaysAllowExecute = false
-
-		const task = buildTask(provider, TASK_CWD)
-		const queue = await attachQueue(task)
-		queue.addMessage("queued feedback with the conjunction incomplete")
-
-		const result = await task.ask("command", "rm x", false)
-
-		expect(result.response).toBe("yesButtonClicked")
-		expect(result.text).toBe("queued feedback with the conjunction incomplete")
-		expect(queue.messages).toHaveLength(0)
+		expect(result).toMatchObject({ response: "noButtonClicked", autoDenyDetail: { kind: "denylist" } })
+		expect(queue.claimNextMessage()?.text).toBe("Please revise the command")
 	})
 
 	it("denies the command ask when blanket deny engages between the snapshot and the immediate queued consume", async () => {
-		// The ask-time snapshot must not be the last word: the queued shortcut
-		// skips checkAutoApproval, so a blanket-deny engagement landing after the
-		// snapshot is invisible to it and would auto-approve an unallowlisted
-		// command. Interleaving here: first getState = snapshot (deny OFF, so the
-		// message is claimed); second getState = the consume-site re-check, at
-		// which the settings save has landed (deny ON).
+		// The settings change after the first policy decision and before
+		// feedback can answer the pending prompt.
 		state.alwaysDenyUnapprovedCommands = false
 		let getStateCalls = 0
 		provider.getState = async () => {
@@ -380,10 +354,7 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 	})
 
 	it("the user's Deny during the immediate re-check await is not overwritten", async () => {
-		// The Deny lands while the fresh policy read is pending (queued behind
-		// the backlog). The re-check itself still resolves `consume` — applying
-		// that outcome would answer the ask with the queued message's
-		// yesButtonClicked over the user's decision.
+		// The user's response wins over feedback waiting on the fresh policy read.
 		state.alwaysDenyUnapprovedCommands = false
 		const task = buildTask(provider, TASK_CWD)
 		let getStateCalls = 0
@@ -771,10 +742,13 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		clearIntervalSpy.mockRestore()
 	})
 
-	it("the next turn's tool ask consumes the queued message once the latch reset clears it", async () => {
+	it("the next turn saves queued feedback after the latch reset clears it", async () => {
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
 		attachTurnHarness(task)
+		// A real next turn follows an already saved task turn. The first API
+		// turn keeps queued feedback separate so editing it cannot erase the task.
+		task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "original task" }] }]
 		queue.addMessage("queued feedback")
 
 		const denied = await task.ask("command", "rm x", false)
@@ -787,11 +761,8 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		await task.recursivelyMakeClineRequests([{ type: "text", text: "next turn" }], false)
 		expect(task["blanketDeniedCommandThisTurn"]).toBe(false)
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "a.txt" }), false)
-
-		expect(result.response).toBe("yesButtonClicked")
-		expect(result.text).toBe("queued feedback")
 		expect(queue.messages).toHaveLength(0)
+		expect(JSON.stringify(task.apiConversationHistory)).toContain("queued feedback")
 	})
 
 	it("does not emit TaskInteractive or retain the armed timer when the task aborts during the 2 s window", async () => {
@@ -1014,7 +985,7 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		// Past a full abort-watcher poll: enough for any retained continuation
 		// of the late read to have run and been caught by the spy.
 		await new Promise((resolve) => setTimeout(resolve, 150))
-		expect(checkAutoApprovalSpy).not.toHaveBeenCalled()
+		expect(checkAutoApprovalSpy).toHaveBeenCalledTimes(1)
 		// No post-abort consume: the message survives, unclaimed, for a later
 		// consumer.
 		expect(queue.messages).toHaveLength(1)
