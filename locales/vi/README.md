@@ -108,7 +108,7 @@ Có một số cách để chạy phần mở rộng Zoo Code:
 
 Nhấn `F5` (hoặc vào **Run** → **Start Debugging**) trong VSCode. Thao tác này sẽ mở một cửa sổ VSCode mới với phần mở rộng Zoo Code đang chạy.
 
-- Các thay đổi đối với webview sẽ xuất hiện ngay lập tức.
+- Sau khi bản dựng webview hoàn tất, chạy **Developer: Reload Webviews** để xem các thay đổi.
 - Các thay đổi đối với phần mở rộng cốt lõi cũng sẽ tự động được tải lại nóng.
 
 ### Cài đặt VSIX tự động
