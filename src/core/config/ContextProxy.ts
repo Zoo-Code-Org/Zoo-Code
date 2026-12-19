@@ -1,6 +1,11 @@
 import * as vscode from "vscode"
 import { randomUUID } from "node:crypto"
-import { ProviderRevisionReadError, readProviderRevision, reserveProviderRevision } from "./providerSettingsLock"
+import {
+	ProviderRevisionReadError,
+	withProviderSettingsLock,
+	readProviderRevision,
+	reserveProviderRevision,
+} from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
 
@@ -28,7 +33,6 @@ import { logger } from "../../utils/logging"
 import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import {
-	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 	ACTIVE_PROVIDER_SECRET_KEY,
 	getActiveProviderSecretKey,
 	isActiveProviderKey,
@@ -69,6 +73,34 @@ export class SettingsWriteError extends Error {
 	}
 }
 
+/** Reset committed the empty record, but later cleanup did not finish. */
+export class ProviderSettingsResetCleanupError extends Error {
+	constructor(override readonly cause: unknown) {
+		super("Reset cleared the active provider. Some stored settings remain. Run reset again.")
+		this.name = "ProviderSettingsResetCleanupError"
+	}
+}
+
+/** A stale edit must not replace another window's saved provider state. */
+export class ProviderSettingsConflictError extends Error {
+	constructor() {
+		super(
+			"Provider settings changed in another window, or a previous write did not complete. Reload this window and try again.",
+		)
+		this.name = "ProviderSettingsConflictError"
+	}
+}
+
+/** An ordinary save must not overwrite provider data that this window could not load. */
+export class ProviderSettingsUnavailableError extends Error {
+	constructor() {
+		super(
+			"Provider settings could not be loaded. Reload this window or select a complete provider profile before saving settings.",
+		)
+		this.name = "ProviderSettingsUnavailableError"
+	}
+}
+
 /** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
 const SECRET_READBACK_TIMEOUT_MS = 5_000
 
@@ -94,22 +126,14 @@ const globalSettingsExportSchema = globalSettingsSchema.omit({
 	workspaceCommandListsEnabled: true,
 })
 
-/** An ordinary save must preserve provider data that this window could not load. */
-export class ProviderSettingsUnavailableError extends Error {
-	constructor() {
-		super(
-			"Provider settings could not be loaded. Reload this window or select a complete provider profile before saving settings.",
-		)
-		this.name = "ProviderSettingsUnavailableError"
-	}
-}
-
 export class ContextProxy {
 	private readonly originalContext: vscode.ExtensionContext
 	private readonly providerSettingsLock = new Mutex()
+	private activeProviderSettings: ActiveProviderSettings = {}
+	private activeProviderRecord: string | undefined
+	private activeProviderRevision: string | undefined
 	private activeProviderNamespace: string | undefined
 	private canPatchProviderSettings = false
-	private activeProviderSettings: ActiveProviderSettings = {}
 
 	public get isProviderSettingsAvailable(): boolean {
 		return this.canPatchProviderSettings
@@ -118,6 +142,14 @@ export class ContextProxy {
 	/** Recovery needs an explicit provider. A loaded or fresh record can also accept an empty profile. */
 	public canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
 		return this.canPatchProviderSettings || !!values.apiProvider
+	}
+
+	/** Keep an acknowledged empty reset empty during automatic mode or history changes. */
+	public canAutomaticallyRestoreProviderSettings(): boolean {
+		return (
+			this.canPatchProviderSettings &&
+			(this.activeProviderRecord === undefined || Object.keys(this.activeProviderSettings).length > 0)
+		)
 	}
 
 	private stateCache: GlobalState
@@ -139,7 +171,7 @@ export class ContextProxy {
 		return this.providerSettingsLock.runExclusive(() => this.initializeState())
 	}
 
-	private async initializeState() {
+	private async initializeState(providerLockHeld = false) {
 		this.canPatchProviderSettings = false
 		this.activeProviderSettings = {}
 		for (const key of GLOBAL_STATE_KEYS) {
@@ -187,13 +219,15 @@ export class ContextProxy {
 
 		let revisionReadable = true
 		try {
-			this.activeProviderNamespace = (await readProviderRevision(this.originalContext))?.namespace
+			const reservation = await readProviderRevision(this.originalContext)
+			this.activeProviderRevision = reservation?.revision
+			this.activeProviderNamespace = reservation?.namespace
 		} catch {
 			revisionReadable = false
 		}
 
 		// Migration: Move keys that are now secrets out of legacy plaintext global state
-		await this.migrateLegacyPlaintextSecrets(failedSecretReads)
+		await this.migrateLegacyPlaintextSecrets(failedSecretReads, providerLockHeld)
 
 		// Migration: Check for old nested image generation settings and migrate them
 		await this.migrateImageGenerationSettings()
@@ -215,12 +249,18 @@ export class ContextProxy {
 			this.stateCache.currentApiConfigName,
 			getActiveProviderSecretKey(this.activeProviderNamespace),
 		)
-		const active = revisionReadable ? loadedActive : ({ status: "unreadable" } as const)
+		const active =
+			!revisionReadable ||
+			(this.activeProviderRevision !== undefined &&
+				(loadedActive.status !== "loaded" || loadedActive.revision !== this.activeProviderRevision))
+				? { status: "unreadable" as const, record: loadedActive.record }
+				: loadedActive
 
 		this.activeProviderSettings = active.status === "loaded" ? active.values : {}
 		this.canPatchProviderSettings =
 			active.status === "loaded" ||
 			(active.status === "missing" && (await canInitializeEmptyProviderSettings(this.originalContext.secrets)))
+		this.activeProviderRecord = active.record
 		if (active.status === "invalid" || active.status === "unreadable") {
 			console.error(`[ContextProxy] Provider settings are ${active.status}; credentials were not loaded`)
 		}
@@ -233,7 +273,7 @@ export class ContextProxy {
 	 * contains the same key. Failed reads or writes preserve the plaintext.
 	 * ProviderSecretGate models retention and the ban on orphan-key binding.
 	 */
-	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>) {
+	private async migrateLegacyPlaintextSecrets(failedSecretReads: ReadonlySet<string>, providerLockHeld = false) {
 		for (const key of LEGACY_PLAINTEXT_SECRET_KEYS) {
 			if (failedSecretReads.has(key)) {
 				console.info("[ContextProxy] Legacy MiMo recovery data retained: secret read failed")
@@ -248,13 +288,15 @@ export class ContextProxy {
 					if (!existing) {
 						await this.originalContext.secrets.store(key, plaintextValue)
 					}
+					const reservation = await readProviderRevision(this.originalContext)
 					const active = await loadActiveProviderSettings(
 						this.originalContext.secrets,
 						this.stateCache.currentApiConfigName,
-						getActiveProviderSecretKey(this.activeProviderNamespace),
+						getActiveProviderSecretKey(reservation?.namespace),
 					)
 					if (
 						active.status === "loaded" &&
+						(reservation === undefined || active.revision === reservation.revision) &&
 						active.values.apiProvider === providerIdentifiers.mimo &&
 						active.values[key] === plaintextValue &&
 						this.originalContext.globalState.get(key) === plaintextValue
@@ -267,7 +309,12 @@ export class ContextProxy {
 						)
 					}
 				}
-				await migrate()
+				if (providerLockHeld) await migrate()
+				else {
+					const plaintext = this.originalContext.globalState.get<unknown>(key)
+					if (typeof plaintext !== "string" || !plaintext) continue
+					await withProviderSettingsLock(this.originalContext, migrate)
+				}
 			} catch (error) {
 				console.error(
 					`[ContextProxy] Legacy plaintext secret migration failed for ${key}: ${error instanceof Error ? error.message : String(error)}`,
@@ -774,12 +821,8 @@ export class ContextProxy {
 		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
 	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
-			(async () => {
-				try {
-					await readProviderRevision(this.originalContext)
-				} catch {
-					throw new ProviderSettingsUnavailableError()
-				}
+			withProviderSettingsLock(this.originalContext, async () => {
+				await this.assertProviderSettingsFresh()
 				const allowUnloaded =
 					!this.canPatchProviderSettings &&
 					(typeof options.allowUnloaded === "function"
@@ -806,20 +849,37 @@ export class ContextProxy {
 					// Keep the fence until storage settles without hiding a callback error.
 					if (pending) await Promise.allSettled([pending])
 				}
-			})(),
+			}),
 		)
+	}
+
+	private async assertProviderSettingsFresh() {
+		const reservation = await readProviderRevision(this.originalContext)
+		if (
+			reservation?.revision !== this.activeProviderRevision ||
+			reservation?.namespace !== this.activeProviderNamespace
+		)
+			throw new ProviderSettingsConflictError()
+		const key = getActiveProviderSecretKey(this.activeProviderNamespace)
+		if (key !== null) {
+			const stored = await this.originalContext.secrets.get(key)
+			if (stored !== this.activeProviderRecord) throw new ProviderSettingsConflictError()
+		}
 	}
 
 	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
 	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
 		const patch = pickActiveProviderValues(values)
-		return this.providerSettingsLock.runExclusive(() => this.commitProviderSettingsUnlocked(patch, replace))
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, () => this.commitProviderSettingsUnlocked(patch, replace)),
+		)
 	}
 
 	private async commitProviderSettingsUnlocked(patch: ActiveProviderSettings, replace: boolean) {
 		if (replace ? !this.canReplaceProviderSettings(patch) : !this.canPatchProviderSettings) {
 			throw new ProviderSettingsUnavailableError()
 		}
+		await this.assertProviderSettingsFresh()
 		const candidate: ActiveProviderSettings = replace
 			? {
 					...(this.activeProviderSettings.currentApiConfigName === undefined
@@ -830,21 +890,33 @@ export class ContextProxy {
 			: { ...this.activeProviderSettings, ...patch }
 		const next = parseActiveProviderValues(candidate)
 		assertProviderProfileBound(next)
-		const namespace =
-			(await readProviderRevision(this.originalContext))?.namespace ??
-			this.activeProviderNamespace ??
-			randomUUID()
 		const revision = randomUUID()
 		const record = JSON.stringify({ version: 1, revision, values: next })
+		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record)
+		this.activeProviderRevision = revision
+		this.activeProviderSettings = next
+		this.canPatchProviderSettings = true
+		this.activeProviderRecord = record
+		this.canPatchProviderSettings = true
+		await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)
+	}
+
+	private async reserveAndStoreProviderRecord(revision: string, record: string, reset = false): Promise<string> {
+		let namespace = this.activeProviderNamespace
+		if (reset) {
+			try {
+				namespace = (await readProviderRevision(this.originalContext))?.namespace ?? namespace
+			} catch (error) {
+				if (!(error instanceof ProviderRevisionReadError) || error.reason !== "invalid") throw error
+				// Invalid content can be reset; failed I/O must not replace an unknown domain.
+			}
+		}
+		namespace ??= randomUUID()
 		await reserveProviderRevision(this.originalContext, revision, namespace)
 		const key = getActiveProviderSecretKey(namespace)
 		if (key === null) throw new ProviderSettingsUnavailableError()
 		await this.originalContext.secrets.store(key, record)
-		this.activeProviderNamespace = namespace
-		this.canPatchProviderSettings = true
-		this.activeProviderSettings = next
-		this.canPatchProviderSettings = true
-		await this.migrateLegacyPlaintextSecrets(new Set<string>())
+		return namespace
 	}
 
 	/**
@@ -930,37 +1002,41 @@ export class ContextProxy {
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
 	public resetAllState() {
-		return this.providerSettingsLock.runExclusive(async () => {
-			this.canPatchProviderSettings = false
-			let namespace = this.activeProviderNamespace
-			try {
-				namespace = (await readProviderRevision(this.originalContext))?.namespace ?? namespace
-			} catch (error) {
-				if (!(error instanceof ProviderRevisionReadError) || error.reason !== "invalid") throw error
-				// Repair invalid content, but never replace a domain that could not be read.
-			}
-			this.activeProviderNamespace = namespace
-			const activeKey = getActiveProviderSecretKey(namespace)
-			if (activeKey !== null) await this.originalContext.secrets.delete(activeKey)
-			await this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
-			await this.originalContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
-			// Clear in-memory caches
-			this.stateCache = {}
-			this.secretCache = {}
-			this.activeProviderSettings = {}
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, () => this.resetState()),
+		)
+	}
 
-			await Promise.all([
-				...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
-				// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
-				...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
-				...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
-				...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
-			])
+	private async resetState() {
+		// Commit the tombstone before deleting recovery data. If storage rejects,
+		// the previous complete configuration and its recovery copies remain.
+		const revision = randomUUID()
+		const record = JSON.stringify({ version: 1, revision, values: {} })
+		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record, true)
+		this.activeProviderRevision = revision
+		this.activeProviderSettings = {}
+		this.activeProviderRecord = record
+		this.canPatchProviderSettings = true
+		this.stateCache = {}
+		this.secretCache = {}
 
-			// Reset repairs damaged metadata before reloading the cleared domain.
-			await reserveProviderRevision(this.originalContext, randomUUID(), namespace ?? randomUUID())
-			await this.initializeState()
-		})
+		const legacyActiveRecord =
+			getActiveProviderSecretKey(this.activeProviderNamespace) === ACTIVE_PROVIDER_SECRET_KEY
+				? []
+				: [this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)]
+		const results = await Promise.allSettled([
+			...legacyActiveRecord,
+			...GLOBAL_STATE_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
+			// A legacy plaintext copy is no longer a global state key, so reset must clear it explicitly.
+			...LEGACY_PLAINTEXT_SECRET_KEYS.map((key) => this.originalContext.globalState.update(key, undefined)),
+			...SECRET_STATE_KEYS.map((key) => this.originalContext.secrets.delete(key)),
+			...GLOBAL_SECRET_KEYS.map((key) => this.originalContext.secrets.delete(key)),
+		])
+
+		const failed = results.find((result) => result.status === "rejected")
+		if (failed?.status === "rejected") throw new ProviderSettingsResetCleanupError(failed.reason)
+
+		await this.initializeState(true)
 	}
 
 	private static _instance: ContextProxy | null = null

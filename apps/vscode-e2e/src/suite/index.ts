@@ -1,3 +1,4 @@
+import * as assert from "node:assert/strict"
 import { providerIdentifiers } from "@roo-code/types"
 import * as path from "path"
 import Mocha from "mocha"
@@ -30,7 +31,7 @@ export async function run() {
 	const aimockUrl = process.env.AIMOCK_URL
 	const isRecord = process.env.AIMOCK_RECORD === "true"
 
-	await api.setConfiguration({
+	const configuration = {
 		apiProvider: providerIdentifiers.openrouter,
 		// The fetch wrapper supplies mock authentication; the parent owns recording keys.
 		// In replay mode, "mock-key" is sufficient — aimock never contacts the real API.
@@ -40,7 +41,18 @@ export async function run() {
 		// Title requests embed the task prompt, so they match prompt-substring fixtures and
 		// consume their sequenceIndex slots ahead of the task's own requests.
 		taskTitleGenerationEnabled: false,
-	})
+	}
+	if (process.env.E2E_SCENARIO === "restart-persistence" && process.env.E2E_PHASE === "verify") {
+		// Verify before any setup can recreate the profile or mask a missing encrypted record.
+		const restored = api.getConfiguration()
+		assert.equal(restored.apiProvider, configuration.apiProvider, "Provider must survive restart")
+		assert.equal(restored.openRouterModelId, configuration.openRouterModelId, "Model must survive restart")
+		assert.equal(restored.openRouterBaseUrl, configuration.openRouterBaseUrl, "Endpoint must survive restart")
+		assert.equal(api.getActiveProfile(), "default", "Selected name must survive restart")
+	} else {
+		await api.setConfiguration(configuration)
+		await api.upsertProfile("default", configuration, true)
+	}
 
 	await vscode.commands.executeCommand("zoo-code.SidebarProvider.focus")
 	await waitFor(() => api.isReady())

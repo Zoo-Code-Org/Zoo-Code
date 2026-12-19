@@ -176,12 +176,12 @@ it.each(
 	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(raw)
 })
 
-it("clears the active snapshot on reset and on a fresh read", async () => {
+it("commits an empty active snapshot on reset and on a fresh read", async () => {
 	const { proxy, context, secrets } = await setup()
 	await proxy.setProviderSettings(profiles[0], "work")
 	await proxy.resetAllState()
-	expect(context.secrets.delete).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY)
-	expect(secrets.has(ACTIVE_PROVIDER_SECRET_KEY)).toBe(false)
+	expect((await loadActiveProviderSettings(context.secrets)).status).toBe("loaded")
+	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toContain('"values":{}')
 	const fresh = new ContextProxy(context)
 	await fresh.initialize()
 	expect(fresh.getProviderSettings().apiProvider).toBeUndefined()

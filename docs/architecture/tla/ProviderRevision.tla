@@ -1,0 +1,80 @@
+---- MODULE ProviderRevision ----
+(* Windows can rename a directory out of the target path during replacement.
+   The failure replay injects the writer rejection, not a directory fixture. *)
+(* PR #2990 ratchet: SecretStorage can lag after an acknowledged store.
+   Source: ContextProxy full replacement, patch, and reset. Sink: encrypted
+   active record and named writes inside withProviderSettingsMutation.
+   Failure: a stale window writes after a newer acknowledged write.
+   Failure: reset releases its lock while its store can still complete.
+   Failure: a stale matching cache record deletes the last recovery source.
+   Expected: the old cache comparison admits stale writes. A file epoch
+   reserved before every encrypted store must reject them without a delay.
+   One reservation replaces pending/committed metadata and its heal action.
+   Crash after reservation leaves patches unavailable; explicit replacement
+   or reset can repair. A corrupt file requires reset. Neither path uses
+   unloaded credentials.
+   Epochs are distinct action names. Store outcome and propagation are oracles.
+   The held lock covers the actual encrypted store, including reset.
+   This extends the complete-snapshot write contract with revision authority.
+   It couples reset and ordinary writes to the same durable record and lock.
+   Historical #2990 replay accepted a stale patch before its fix.
+   Invariant NoStaleWrite is the opposite of that observed failure.
+   Results: base passes in 1011 states. All three fault configs fail.
+   Milestone: real three-host handoff and fresh-host workflow passed.
+   Review #3095: added stale-cache cleanup authority after a real-file failure.
+   The same regression passes after revision validation.
+   Cost: reused model plus cleanup action, real-file regression and rerun.
+   Review ratchet: covered 0, added 1, gap 0 for the cleanup finding.
+   The model is an abstraction, not a proof of the code.
+*)
+CONSTANTS UseFileEpoch, HoldResetLock, CheckCleanupEpoch
+Windows == {"a", "b"}
+VARIABLES epoch, secret, visible, accepted, loaded, phase, owner, kind,
+          safeWrite, safeReset, safeRecovery
+vars == <<epoch,secret,visible,accepted,loaded,phase,owner,kind,
+          safeWrite,safeReset,safeRecovery>>
+Init == /\ epoch = "initial" /\ secret = "initial"
+        /\ visible = [w \in Windows |-> "initial"]
+        /\ accepted = [w \in Windows |-> "initial"]
+        /\ loaded = [w \in Windows |-> TRUE]
+        /\ phase = [w \in Windows |-> "ready"] /\ owner = "none"
+        /\ kind \in [Windows -> {"patch","replace","reset"}]
+        /\ safeWrite = TRUE /\ safeReset = TRUE /\ safeRecovery = TRUE
+Fresh(w) == IF UseFileEpoch THEN accepted[w] = epoch ELSE visible[w] = accepted[w]
+Begin(w) == /\ phase[w] = "ready" /\ owner = "none"
+            /\ (kind[w] = "reset" \/ (Fresh(w) /\ (kind[w] = "replace" \/ loaded[w])))
+            /\ safeWrite' = (safeWrite /\ (kind[w] = "reset" \/ accepted[w] = epoch))
+            /\ epoch' = w /\ phase' = [phase EXCEPT ![w] = "reserved"]
+            /\ owner' = IF kind[w] = "reset" /\ ~HoldResetLock THEN "none" ELSE w
+            /\ UNCHANGED <<secret,visible,accepted,loaded,kind,safeReset,safeRecovery>>
+Store(w) == /\ phase[w] = "reserved"
+            /\ secret' = w /\ visible' = [visible EXCEPT ![w] = w]
+            /\ phase' = [phase EXCEPT ![w] = "stored"]
+            /\ safeReset' = (safeReset /\ (kind[w] # "reset" \/ epoch = w))
+            /\ UNCHANGED <<epoch,accepted,loaded,owner,kind,safeWrite,safeRecovery>>
+Finish(w) == /\ phase[w] = "stored"
+             /\ phase' = [phase EXCEPT ![w] = "done"]
+             /\ accepted' = [accepted EXCEPT ![w] = w]
+             /\ loaded' = [loaded EXCEPT ![w] = TRUE]
+             /\ owner' = IF owner = w THEN "none" ELSE owner
+             /\ UNCHANGED <<epoch,secret,visible,kind,safeWrite,safeReset,safeRecovery>>
+Crash(w) == /\ phase[w] \in {"reserved","stored"}
+            /\ phase' = [phase EXCEPT ![w] = "done"]
+            /\ owner' = IF owner = w THEN "none" ELSE owner
+            /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,kind,safeWrite,safeReset,safeRecovery>>
+Propagate(w) == /\ visible' = [visible EXCEPT ![w] = secret]
+                /\ UNCHANGED <<epoch,secret,accepted,loaded,phase,owner,kind,safeWrite,safeReset,safeRecovery>>
+Hydrate(w) == /\ phase[w] = "ready"
+              /\ accepted' = [accepted EXCEPT ![w] = epoch]
+              /\ loaded' = [loaded EXCEPT ![w] = (visible[w] = epoch)]
+              /\ UNCHANGED <<epoch,secret,visible,phase,owner,kind,safeWrite,safeReset,safeRecovery>>
+Cleanup(w) == /\ owner = "none" /\ visible[w] = "initial"
+              /\ (~CheckCleanupEpoch \/ visible[w] = epoch)
+              /\ safeRecovery' = (safeRecovery /\ visible[w] = secret)
+              /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,phase,owner,kind,safeWrite,safeReset>>
+Next == \E w \in Windows : Begin(w) \/ Store(w) \/ Finish(w) \/ Crash(w) \/ Propagate(w) \/ Hydrate(w) \/ Cleanup(w)
+RecoveryAuthority == safeRecovery
+NoStaleWrite == safeWrite
+ResetCannotOverwriteLaterReservation == safeReset
+Spec == Init /\ [][Next]_vars
+====
