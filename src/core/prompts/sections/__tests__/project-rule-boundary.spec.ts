@@ -115,3 +115,118 @@ it("rejects a different file handle before reading its content", async () => {
 	expect(read).not.toHaveBeenCalled()
 	expect(opened.fd).toBe(-1)
 })
+
+it("accepts a Windows file when path and handle device numbers differ only above 32 bits", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+	const lstat = fs.lstat.bind(fs)
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === local && args[1]?.bigint) {
+			Object.defineProperty(result, "dev", { value: BigInt(result.dev) + (1n << 32n) })
+		}
+		return result
+	})
+	expect(await readProjectRuleFile(workspace, local)).toBe("local guidance")
+})
+
+it.skipIf(process.platform !== "linux")("rejects a handle whose descriptor target leaves the workspace", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	const readlink = fs.readlink.bind(fs)
+	vi.spyOn(fs, "readlink").mockImplementation(async (...args) =>
+		String(args[0]).startsWith("/proc/self/fd/") ? path.join(sibling, "rule.md") : readlink(...args),
+	)
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+})
+
+it("retries a changed file entry after opening on non-Linux platforms", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+	const lstat = fs.lstat.bind(fs)
+	let fileLookups = 0
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === local && ++fileLookups === 2 && args[1]?.bigint) {
+			Object.defineProperty(result, "ino", { value: BigInt(result.ino) + 1n })
+		}
+		return result
+	})
+	expect(await readProjectRuleFile(workspace, local)).toBe("local guidance")
+	expect(fileLookups).toBeGreaterThan(2)
+})
+
+it("rejects different Windows devices in the low 32 bits", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+	const lstat = fs.lstat.bind(fs)
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === local && args[1]?.bigint) {
+			Object.defineProperty(result, "dev", { value: BigInt(result.dev) + 1n })
+		}
+		return result
+	})
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+})
+
+it("rejects a parent whose identity keeps changing", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+	const lstat = fs.lstat.bind(fs)
+	let parentLookups = 0
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === workspace && "ctimeNs" in result && ++parentLookups % 2 === 0) {
+			Object.defineProperty(result, "ctimeNs", { value: BigInt(result.ctimeNs) + 1n })
+		}
+		return result
+	})
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+	expect(parentLookups).toBe(6)
+})
+
+it("rejects a second path lookup that leaves the workspace", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+	const realpath = fs.realpath.bind(fs)
+	let fileLookups = 0
+	vi.spyOn(fs, "realpath").mockImplementation(async (...args) => {
+		if (args[0] === local && ++fileLookups === 2) return path.join(sibling, "external.md")
+		return realpath(...args)
+	})
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+	expect(fileLookups).toBe(2)
+})
+
+it("rejects a file whose change time keeps changing", async () => {
+	const local = path.join(workspace, "rule.md")
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+	const lstat = fs.lstat.bind(fs)
+	let fileLookups = 0
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === local && "ctimeNs" in result && ++fileLookups % 2 === 0) {
+			Object.defineProperty(result, "ctimeNs", { value: BigInt(result.ctimeNs) + 1n })
+		}
+		return result
+	})
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+	expect(fileLookups).toBe(6)
+})
+
+it("warns when a project rule link leaves the workspace", async () => {
+	const entry = path.join(workspace, ".roorules")
+	const outside = path.join(sibling, "external.md")
+	await fs.writeFile(outside, "external guidance")
+	await fs.symlink(outside, entry)
+	const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+	expect(await loadRuleFiles(workspace)).not.toContain("external guidance")
+	expect(warning).toHaveBeenCalledWith(expect.stringContaining(entry))
+})

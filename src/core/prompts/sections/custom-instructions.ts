@@ -38,6 +38,12 @@ function collectInstructionFailure(
 	}
 }
 
+function warnRejectedProjectRule(filePath: string, error: unknown): void {
+	if ((error as NodeJS.ErrnoException).code === "ERR_RULE_PATH") {
+		console.warn(`Skipped project rule outside the workspace or changed during lookup: ${filePath}`)
+	}
+}
+
 async function safeReadFile(
 	filePath: string,
 	failures?: InstructionFailureCollector,
@@ -49,6 +55,7 @@ async function safeReadFile(
 			: await fs.readFile(filePath, "utf-8")
 		return content.trim()
 	} catch (err) {
+		warnRejectedProjectRule(filePath, err)
 		if (failures) {
 			collectInstructionFailure(failures, filePath, err)
 			return ""
@@ -217,6 +224,7 @@ async function readTextFilesFromDirectory(
 					}
 					return null
 				} catch (err) {
+					warnRejectedProjectRule(resolvedPath, err)
 					collectInstructionFailure(failures, resolvedPath, err)
 					return null
 				}

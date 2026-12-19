@@ -12,6 +12,10 @@ function denied(): NodeJS.ErrnoException {
 	})
 }
 
+function changed(): NodeJS.ErrnoException {
+	return Object.assign(new Error("Rule path changed during lookup"), { code: "ERR_RULE_CHANGED" })
+}
+
 export async function resolveProjectRulePath(root: string, candidate: string): Promise<string> {
 	const resolved = await fs.realpath(candidate)
 	if (!isWithin(root, resolved)) throw denied()
@@ -19,7 +23,9 @@ export async function resolveProjectRulePath(root: string, candidate: string): P
 }
 
 function sameEntry(a: BigIntStats, b: BigIntStats): boolean {
-	return a.dev === b.dev && a.ino === b.ino && a.ctimeNs === b.ctimeNs
+	const sameDevice =
+		process.platform === "win32" ? BigInt.asUintN(32, a.dev) === BigInt.asUintN(32, b.dev) : a.dev === b.dev
+	return sameDevice && a.ino === b.ino && a.ctimeNs === b.ctimeNs
 }
 
 // Node does not expose descriptor-relative opens on all supported platforms. Check
@@ -36,7 +42,7 @@ async function snapshotParents(root: string, filename: string): Promise<Array<[s
 	return directories
 }
 
-export async function readProjectRuleFile(root: string, candidate: string): Promise<string> {
+async function readProjectRuleFileOnce(root: string, candidate: string): Promise<string> {
 	const filename = await resolveProjectRulePath(root, candidate)
 	if (filename === root) return ""
 	const parents = process.platform === "linux" ? [] : await snapshotParents(root, filename)
@@ -49,7 +55,7 @@ export async function readProjectRuleFile(root: string, candidate: string): Prom
 	)
 	try {
 		const opened = await handle.stat({ bigint: true })
-		if (!opened.isFile() || !sameEntry(expected, opened)) throw denied()
+		if (!opened.isFile() || !sameEntry(expected, opened)) throw changed()
 		if (process.platform === "linux") {
 			// Verify the opened object itself, including substitutions of parent directories.
 			// readlink observes the descriptor target without resolving that pathname again.
@@ -57,16 +63,28 @@ export async function readProjectRuleFile(root: string, candidate: string): Prom
 			if (!path.isAbsolute(openedPath) || !isWithin(root, openedPath)) throw denied()
 		} else {
 			const current = await resolveProjectRulePath(root, filename)
-			if (current !== filename) throw denied()
+			if (current !== filename) throw changed()
 			const entry = await fs.lstat(filename, { bigint: true })
-			if (!entry.isFile() || !sameEntry(opened, entry)) throw denied()
+			if (!entry.isFile() || !sameEntry(opened, entry)) throw changed()
 			for (const [directory, before] of parents.reverse()) {
 				const after = await fs.lstat(directory, { bigint: true })
-				if (!after.isDirectory() || !sameEntry(before, after)) throw denied()
+				if (!after.isDirectory() || !sameEntry(before, after)) throw changed()
 			}
 		}
 		return await handle.readFile("utf-8")
 	} finally {
 		await handle.close()
+	}
+}
+
+export async function readProjectRuleFile(root: string, candidate: string): Promise<string> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await readProjectRuleFileOnce(root, candidate)
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ERR_RULE_CHANGED") throw error
+			if (process.platform === "linux" || attempt >= 2) throw denied()
+			// Recheck the full path and a new handle after concurrent directory activity.
+		}
 	}
 }
