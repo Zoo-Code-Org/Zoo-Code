@@ -741,7 +741,8 @@
 			"setupInstructions": "Installatie-instructies"
 		},
 		"commandCodeApiKey": "Command Code API-sleutel",
-		"getCommandCodeApiKey": "Command Code API-sleutel ophalen"
+		"getCommandCodeApiKey": "Command Code API-sleutel ophalen",
+		"requestyInvalidBaseUrl": "Voer een geldige HTTP- of HTTPS-basis-URL in zonder gebruikersnaam of wachtwoord."
 	},
 	"checkpoints": {
 		"timeout": {

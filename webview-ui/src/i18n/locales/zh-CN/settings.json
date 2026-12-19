@@ -740,7 +740,8 @@
 			"setupInstructions": "设置说明"
 		},
 		"commandCodeApiKey": "Command Code API 密钥",
-		"getCommandCodeApiKey": "获取 Command Code API 密钥"
+		"getCommandCodeApiKey": "获取 Command Code API 密钥",
+		"requestyInvalidBaseUrl": "请输入不含用户名或密码的有效 HTTP 或 HTTPS 基础 URL。"
 	},
 	"checkpoints": {
 		"timeout": {

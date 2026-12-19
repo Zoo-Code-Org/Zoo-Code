@@ -252,7 +252,10 @@ export const getModels = async (options: GetModelsOptions, handler: ApiHandler):
 				memoryCache.set(cacheKey, fetched)
 
 				await writeModels(cacheKey, fetched).catch((err) =>
-					console.error(`[MODEL_CACHE] Error writing ${cacheKey} models to file cache:`, err),
+					console.error(
+						`[MODEL_CACHE] Error writing ${cacheKeyToFilename(cacheKey)} models to file cache:`,
+						err,
+					),
 				)
 			}
 		} else {
@@ -462,7 +465,7 @@ export const refreshModels = async (options: GetModelsOptions, handler: ApiHandl
 			memoryCache.set(cacheKey, models)
 
 			await writeModels(cacheKey, models).catch((err) =>
-				console.error(`[refreshModels] Error writing ${cacheKey} models to disk:`, err),
+				console.error(`[refreshModels] Error writing ${cacheKeyToFilename(cacheKey)} models to disk:`, err),
 			)
 		}
 
@@ -471,7 +474,7 @@ export const refreshModels = async (options: GetModelsOptions, handler: ApiHandl
 		// Log the error for debugging, then return existing cache if available (graceful degradation).
 		// For auth-scoped providers (zoo-gateway) we MUST NOT return cached models from a prior
 		// session, since they could belong to a different user -- return empty instead.
-		console.error(`[refreshModels] Failed to refresh ${cacheKey} models:`, error)
+		console.error(`[refreshModels] Failed to refresh ${cacheKeyToFilename(cacheKey)} models:`, error)
 		if (shouldSkipCache) {
 			return {}
 		}
@@ -589,7 +592,7 @@ export function getModelsFromCache(options: GetModelsOptions, handler: ApiHandle
 			const validation = modelRecordSchema.safeParse(models)
 			if (!validation.success) {
 				console.error(
-					`[MODEL_CACHE] Invalid disk cache data structure for ${cacheKey}:`,
+					`[MODEL_CACHE] Invalid disk cache data structure for ${cacheKeyToFilename(cacheKey)}:`,
 					validation.error.format(),
 				)
 				return undefined
@@ -601,7 +604,7 @@ export function getModelsFromCache(options: GetModelsOptions, handler: ApiHandle
 			return validation.data
 		}
 	} catch (error) {
-		console.error(`[MODEL_CACHE] Error loading ${cacheKey} models from disk:`, error)
+		console.error(`[MODEL_CACHE] Error loading ${cacheKeyToFilename(cacheKey)} models from disk:`, error)
 	}
 
 	return undefined

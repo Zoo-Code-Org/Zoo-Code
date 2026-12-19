@@ -742,7 +742,8 @@
 			"setupInstructions": "Instructions de configuration"
 		},
 		"commandCodeApiKey": "Clé API Command Code",
-		"getCommandCodeApiKey": "Obtenir la clé API Command Code"
+		"getCommandCodeApiKey": "Obtenir la clé API Command Code",
+		"requestyInvalidBaseUrl": "Saisissez une URL de base HTTP ou HTTPS valide sans nom d’utilisateur ni mot de passe."
 	},
 	"checkpoints": {
 		"timeout": {

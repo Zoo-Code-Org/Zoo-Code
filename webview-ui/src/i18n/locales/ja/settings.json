@@ -740,7 +740,8 @@
 			"setupInstructions": "セットアップ手順"
 		},
 		"commandCodeApiKey": "Command Code API キー",
-		"getCommandCodeApiKey": "Command Code API キーを取得"
+		"getCommandCodeApiKey": "Command Code API キーを取得",
+		"requestyInvalidBaseUrl": "ユーザー名やパスワードを含まない有効な HTTP または HTTPS のベース URL を入力してください。"
 	},
 	"checkpoints": {
 		"timeout": {

@@ -1,3 +1,4 @@
+import * as worktreeHandlers from "../worktree/handlers"
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
 import type { Mock } from "vitest"
@@ -6865,3 +6866,21 @@ it.each([null, { mcpServers: { existing: { command: "keep" } }, extra: true }])(
 		}
 	},
 )
+
+describe("worktree draft command isolation", () => {
+	beforeEach(() => vi.clearAllMocks())
+	afterEach(() => vi.restoreAllMocks())
+
+	it.each(["opened", "failed", "rejected"] as const)(
+		"handles %s with native feedback and no modal reply",
+		async (outcome) => {
+			const handler = vi.spyOn(worktreeHandlers, "handleCreateWorktreeInclude")
+			if (outcome === "rejected") handler.mockRejectedValue(new Error("editor failed"))
+			else handler.mockResolvedValue({ success: outcome === "opened", message: "draft result" })
+			await webviewMessageHandler(mockClineProvider, { type: "createWorktreeInclude" })
+			expect(handler).toHaveBeenCalledExactlyOnceWith(mockClineProvider)
+			expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+			if (outcome === "rejected") expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("editor failed")
+		},
+	)
+})

@@ -740,7 +740,8 @@
 			"setupInstructions": "Hướng dẫn thiết lập"
 		},
 		"commandCodeApiKey": "Khóa API Command Code",
-		"getCommandCodeApiKey": "Lấy khóa API Command Code"
+		"getCommandCodeApiKey": "Lấy khóa API Command Code",
+		"requestyInvalidBaseUrl": "Nhập URL cơ sở HTTP hoặc HTTPS hợp lệ không chứa tên người dùng hoặc mật khẩu."
 	},
 	"checkpoints": {
 		"timeout": {

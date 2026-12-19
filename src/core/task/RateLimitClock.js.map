@@ -1,0 +1,1 @@
+{"version":3,"file":"RateLimitClock.js","sourceRoot":"","sources":["RateLimitClock.ts"],"names":[],"mappings":"AAAA,MAAM,OAAO,cAAc;IAClB,eAAe,CAAS;IAEhC,kBAAkB;QACjB,OAAO,IAAI,CAAC,eAAe,CAAA;IAC5B,CAAC;IAED,aAAa;QACZ,IAAI,CAAC,eAAe,GAAG,WAAW,CAAC,GAAG,EAAE,CAAA;IACzC,CAAC;CACD;AAED,MAAM,UAAU,oBAAoB;IACnC,OAAO,IAAI,cAAc,EAAE,CAAA;AAC5B,CAAC"}

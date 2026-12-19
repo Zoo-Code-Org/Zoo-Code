@@ -1,0 +1,645 @@
+import * as fsSyncActual from "fs";
+import { Writable } from "stream";
+import * as path from "path";
+import * as os from "os";
+import { safeWriteJson } from "../safeWriteJson";
+// Capture actual implementations before the vi.mock factory runs,
+// so they are never wrapped by vi.fn() — avoids infinite recursion when
+// test mockImplementation callbacks delegate to the real implementation.
+const fsPromisesActuals = vi.hoisted(() => ({
+    rename: undefined,
+    unlink: undefined,
+    writeFile: undefined,
+}));
+vi.mock("fs/promises", async () => {
+    const actual = await vi.importActual("fs/promises");
+    fsPromisesActuals.rename = actual.rename;
+    fsPromisesActuals.unlink = actual.unlink;
+    fsPromisesActuals.writeFile = actual.writeFile;
+    // Start with all actual implementations.
+    const mockedFs = {
+        ...actual,
+        writeFile: vi.fn(actual.writeFile),
+        readFile: vi.fn(actual.readFile),
+        rename: vi.fn(actual.rename),
+        unlink: vi.fn(actual.unlink),
+        access: vi.fn(actual.access),
+        stat: vi.fn(actual.stat),
+        open: vi.fn(actual.open),
+        mkdtemp: vi.fn(actual.mkdtemp),
+        rm: vi.fn(actual.rm),
+        readdir: vi.fn(actual.readdir),
+        mkdir: vi.fn(actual.mkdir),
+    };
+    // fs.lstat is available via { ...actual }
+    return mockedFs;
+});
+// Mock the 'fs' module for fsSync.createWriteStream
+vi.mock("fs", async () => {
+    const actualFs = await vi.importActual("fs");
+    return {
+        ...actualFs, // Spread actual implementations
+        createWriteStream: vi.fn(actualFs.createWriteStream), // Default to actual, but mockable
+    };
+});
+import * as fs from "fs/promises"; // This will now be the mocked version
+function makeErrorWriteStream(message) {
+    const stream = Object.assign(new Writable({
+        write(_chunk, _encoding, callback) {
+            callback(new Error(message));
+        },
+    }), { close: () => { }, bytesWritten: 0, path: "", pending: false });
+    // The double provides the Writable behavior and WriteStream properties consumed by the serializer.
+    return stream;
+}
+describe("safeWriteJson", () => {
+    let originalConsoleError;
+    beforeAll(() => {
+        // Store original console.error
+        originalConsoleError = console.error;
+    });
+    afterAll(() => {
+        // Restore original console.error
+        console.error = originalConsoleError;
+    });
+    let tempDir;
+    let currentTestFilePath;
+    beforeEach(async () => {
+        // Create a temporary directory for each test
+        // Match the writer's canonical paths, including Windows drive and directory aliases.
+        tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "safeWriteJson-test-")));
+        // Create a unique file path for each test
+        currentTestFilePath = path.join(tempDir, "test-file.json");
+        // Pre-create the file with initial content to ensure it exists
+        // This allows proper-lockfile to acquire a lock on an existing file.
+        await fs.writeFile(currentTestFilePath, JSON.stringify({ initial: "content" }));
+    });
+    afterEach(async () => {
+        // Clean up the temporary directory after each test
+        await fs.rm(tempDir, { recursive: true, force: true });
+        // Reset all mocks to their actual implementations
+        vi.restoreAllMocks();
+    });
+    // Helper function to read file content
+    async function readFileContent(filePath) {
+        const readContent = await fs.readFile(filePath, "utf-8");
+        return JSON.parse(readContent);
+    }
+    // Helper function to check if a file exists
+    async function fileExists(filePath) {
+        try {
+            await fs.access(filePath);
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    // Success Scenarios
+    // Note: Since we pre-create the file in beforeEach, this test will overwrite it.
+    // If "creation from non-existence" is critical and locking prevents it, safeWriteJson or locking strategy needs review.
+    test("should successfully write a new file (overwriting initial content from beforeEach)", async () => {
+        const data = { message: "Hello, new world!" };
+        await safeWriteJson(currentTestFilePath, data);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(data);
+    });
+    test("should successfully overwrite an existing file", async () => {
+        const initialData = { message: "Initial content" };
+        const newData = { message: "Updated content" };
+        // Write initial data (overwriting the pre-created file from beforeEach)
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        await safeWriteJson(currentTestFilePath, newData);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+    });
+    // Failure Scenarios
+    test("should handle failure when writing to tempNewFilePath", async () => {
+        // currentTestFilePath exists due to beforeEach, allowing lock acquisition.
+        const data = { message: "test write failure" };
+        const mockErrorStream = makeErrorWriteStream("Write stream error");
+        // Mock createWriteStream to return a stream that errors on write
+        vi.mocked(fsSyncActual.createWriteStream).mockImplementationOnce(() => mockErrorStream);
+        await expect(safeWriteJson(currentTestFilePath, data)).rejects.toThrow("Write stream error");
+        // Verify the original file still exists and is unchanged
+        const exists = await fileExists(currentTestFilePath);
+        expect(exists).toBe(true);
+        // Verify content is unchanged (should still have the initial content from beforeEach)
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual({ initial: "content" });
+    });
+    test("should fall back to the two-step replacement when the commit rename fails with EPERM", async () => {
+        const initialData = { message: "Initial content" };
+        const newData = { message: "Windows-style EPERM replacement" };
+        // Overwrite the pre-created file with specific initial data
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // fs.rename is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        // First call: the single-rename commit fails with the Windows-style EPERM
+        // (a reader holds the target open). The fallback then renames the target
+        // to a backup and the replacement into place, using real renames.
+        vi.mocked(fs.rename).mockImplementationOnce(async () => {
+            throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        });
+        await safeWriteJson(currentTestFilePath, newData);
+        // Verify the new content was committed by the fallback
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+        // Verify the fallback backup was cleaned up
+        const leftovers = (await fs.readdir(tempDir)).filter((entry) => entry.includes(".bak_"));
+        expect(leftovers).toEqual([]);
+    });
+    test("should restore the committed file when the EPERM fallback's replacement rename fails", async () => {
+        const initialData = { message: "Initial content, should be restored" };
+        const newData = { message: "New content" };
+        // Overwrite the pre-created file with specific initial data
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // Track rename calls
+        let renameCallCount = 0;
+        // fs.rename is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.rename).mockImplementation(async (oldPath, newPath) => {
+            renameCallCount++;
+            if (renameCallCount === 1) {
+                // First call: the single-rename commit fails with EPERM, which
+                // triggers the two-step fallback.
+                throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+            }
+            else if (renameCallCount === 2) {
+                // Second call: filePath -> tempBackupFilePath (fallback backup, succeeds)
+                return fsPromisesActuals.rename(oldPath, newPath);
+            }
+            else if (renameCallCount === 3) {
+                // Third call: tempNewFilePath -> filePath (fallback replacement, fails)
+                throw new Error("Fallback replacement rename failed");
+            }
+            // Fourth call: tempBackupFilePath -> filePath (rollback, succeeds)
+            return fsPromisesActuals.rename(oldPath, newPath);
+        });
+        await expect(safeWriteJson(currentTestFilePath, newData)).rejects.toThrow("Fallback replacement rename failed");
+        // Verify the file was restored to initial content
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(initialData);
+    });
+    // Tests for directory creation functionality
+    test("should create parent directory if it doesn't exist", async () => {
+        // Create a path in a non-existent subdirectory of the temp dir
+        const subDir = path.join(tempDir, "new-subdir");
+        const filePath = path.join(subDir, "file.json");
+        const data = { test: "directory creation" };
+        // Verify directory doesn't exist
+        await expect(fs.access(subDir)).rejects.toThrow();
+        // Write file
+        await safeWriteJson(filePath, data);
+        // Verify directory was created
+        await expect(fs.access(subDir)).resolves.toBeUndefined();
+        // Verify file was written
+        const content = await readFileContent(filePath);
+        expect(content).toEqual(data);
+    });
+    test("should handle multi-level directory creation", async () => {
+        // Create a new non-existent subdirectory path with multiple levels
+        const deepDir = path.join(tempDir, "level1", "level2", "level3");
+        const filePath = path.join(deepDir, "deep-file.json");
+        const data = { nested: "deeply" };
+        // Verify none of the directories exist
+        await expect(fs.access(path.join(tempDir, "level1"))).rejects.toThrow();
+        // Write file
+        await safeWriteJson(filePath, data);
+        // Verify all directories were created
+        await expect(fs.access(path.join(tempDir, "level1"))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(tempDir, "level1", "level2"))).resolves.toBeUndefined();
+        await expect(fs.access(deepDir)).resolves.toBeUndefined();
+        // Verify file was written
+        const content = await readFileContent(filePath);
+        expect(content).toEqual(data);
+    });
+    test("should handle directory creation permission errors", async () => {
+        // fs.mkdir is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.mkdir).mockImplementationOnce(async () => {
+            const error = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+            throw error;
+        });
+        const subDir = path.join(tempDir, "forbidden-dir");
+        const filePath = path.join(subDir, "file.json");
+        const data = { test: "permission error" };
+        // Should throw the permission error
+        await expect(safeWriteJson(filePath, data)).rejects.toThrow("EACCES: permission denied");
+        // Verify directory was not created
+        await expect(fs.access(subDir)).rejects.toThrow();
+    });
+    test("should successfully write to a non-existent file in an existing directory", async () => {
+        // Create directory but not the file
+        const subDir = path.join(tempDir, "existing-dir");
+        await fs.mkdir(subDir);
+        const filePath = path.join(subDir, "new-file.json");
+        const data = { fresh: "file" };
+        // Verify file doesn't exist yet
+        await expect(fs.access(filePath)).rejects.toThrow();
+        // Write file
+        await safeWriteJson(filePath, data);
+        // Verify file was created with correct content
+        const content = await readFileContent(filePath);
+        expect(content).toEqual(data);
+    });
+    test("should handle failure when deleting tempBackupFilePath (EPERM fallback, all renames succeed)", async () => {
+        const initialData = { message: "Initial content" };
+        const newData = { message: "Successfully written new content" };
+        // Overwrite the pre-created file with specific initial data
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // Force the two-step fallback so a backup exists, then let its deletion fail
+        vi.mocked(fs.rename).mockImplementationOnce(async () => {
+            throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        });
+        // fs.unlink is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.unlink).mockImplementationOnce(async () => {
+            throw new Error("Failed to delete backup file");
+        });
+        // The write should succeed even if backup deletion fails
+        await safeWriteJson(currentTestFilePath, newData);
+        // Verify the new content was written successfully
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+    });
+    // Test for console error suppression during backup deletion
+    test("should suppress console.error when backup deletion fails", async () => {
+        const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => { }); // Suppress console.error
+        const initialData = { message: "Initial" };
+        const newData = { message: "New" };
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // Force the two-step fallback so a backup exists, then fail its deletion
+        vi.mocked(fs.rename).mockImplementationOnce(async () => {
+            throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        });
+        // fs.unlink is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.unlink).mockImplementation(async (filePath) => {
+            if (filePath.toString().includes(".bak_")) {
+                throw new Error("Backup deletion failed");
+            }
+            return fsPromisesActuals.unlink(filePath);
+        });
+        await safeWriteJson(currentTestFilePath, newData);
+        // Verify console.error was called with the expected message
+        expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Successfully wrote"), expect.any(Error));
+        consoleErrorSpy.mockRestore();
+        vi.mocked(fs.unlink).mockRestore();
+    });
+    // The expected error message might need to change if the mock behaves differently.
+    test("should keep the committed file when the commit rename fails with a non-EPERM error", async () => {
+        // currentTestFilePath exists due to beforeEach.
+        const initialData = { message: "Initial content" };
+        const newData = { message: "New content" };
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // fs.rename is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.rename).mockImplementationOnce(async () => {
+            throw new Error("Rename failed");
+        });
+        await expect(safeWriteJson(currentTestFilePath, newData)).rejects.toThrow("Rename failed");
+        // No backup is made on the single-rename path, and the committed file
+        // keeps its previous content
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(initialData);
+    });
+    test("should throw an error if an inter-process lock is already held for the filePath", async () => {
+        vi.resetModules(); // Clear module cache to ensure fresh imports for this test
+        const data = { message: "test lock failure" };
+        // Create a new file path for this specific test to avoid conflicts
+        const lockTestFilePath = path.join(tempDir, "lock-test-file.json");
+        await fs.writeFile(lockTestFilePath, JSON.stringify({ initial: "lock test content" }));
+        vi.doMock("proper-lockfile", () => ({
+            ...vi.importActual("proper-lockfile"),
+            lock: vi.fn().mockRejectedValueOnce(new Error("Failed to get lock.")),
+        }));
+        // Re-import safeWriteJson to use the mocked proper-lockfile
+        const { safeWriteJson: mockedSafeWriteJson } = await import("../safeWriteJson");
+        await expect(mockedSafeWriteJson(lockTestFilePath, data)).rejects.toThrow("Failed to get lock.");
+        // Clean up
+        await fs.unlink(lockTestFilePath).catch(() => { }); // Ignore errors if file doesn't exist
+        vi.unmock("proper-lockfile"); // Ensure the mock is removed after this test
+    });
+    test("should release lock even if an error occurs mid-operation", async () => {
+        const data = { message: "test lock release on error" };
+        // Mock createWriteStream to throw an error
+        const createWriteStreamSpy = vi.spyOn(fsSyncActual, "createWriteStream");
+        createWriteStreamSpy.mockImplementationOnce(() => makeErrorWriteStream("Stream write error"));
+        // This should throw but still release the lock
+        await expect(safeWriteJson(currentTestFilePath, data)).rejects.toThrow("Stream write error");
+        // Reset the mock to allow the second call to work normally
+        createWriteStreamSpy.mockRestore();
+        // If the lock wasn't released, this second attempt would fail with a lock error
+        // Instead, it should succeed (proving the lock was released)
+        await expect(safeWriteJson(currentTestFilePath, data)).resolves.toBeUndefined();
+    });
+    test("should handle fs.access error that is not ENOENT", async () => {
+        const data = { message: "access error test" };
+        // fs.access is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        vi.mocked(fs.access).mockImplementationOnce(async () => {
+            const error = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+            throw error;
+        });
+        // Create a path that will trigger the access check
+        const testPath = path.join(tempDir, "access-error-test.json");
+        await expect(safeWriteJson(testPath, data)).rejects.toThrow("EACCES: permission denied");
+        // Verify access was called
+        expect(vi.mocked(fs.access)).toHaveBeenCalled();
+    });
+    // Test for rollback failure scenario
+    test("should log error and re-throw original if rollback fails", async () => {
+        const initialData = { message: "Initial, preserved if rollback fails" };
+        const newData = { message: "New content" };
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => { }); // Suppress console.error
+        // fs.rename is already vi.fn() — use vi.mocked to avoid double-wrapping via vi.spyOn
+        let renameCallCount = 0;
+        vi.mocked(fs.rename).mockImplementation(async (oldPath, newPath) => {
+            renameCallCount++;
+            if (renameCallCount === 1) {
+                // First call: the single-rename commit fails with EPERM, which
+                // triggers the two-step fallback.
+                throw Object.assign(new Error("Primary rename failed"), { code: "EPERM" });
+            }
+            else if (renameCallCount === 2) {
+                // Second call: filePath -> tempBackupFilePath (fallback backup, succeeds)
+                return fsPromisesActuals.rename(oldPath, newPath);
+            }
+            else if (renameCallCount === 3) {
+                // Third call: tempNewFilePath -> filePath (fallback replacement, fails)
+                throw new Error("Fallback replacement rename failed");
+            }
+            else if (renameCallCount === 4) {
+                // Fourth call: tempBackupFilePath -> filePath (rollback, also fails)
+                throw new Error("Rollback rename failed");
+            }
+            return fsPromisesActuals.rename(oldPath, newPath);
+        });
+        // The fallback's replacement error rejects the write; the rollback error
+        // is only logged.
+        await expect(safeWriteJson(currentTestFilePath, newData)).rejects.toThrow("Fallback replacement rename failed");
+        const backups = (await fs.readdir(tempDir)).filter((entry) => entry.includes(".bak_"));
+        expect(backups).toHaveLength(1);
+        expect(await readFileContent(path.join(tempDir, backups[0]))).toEqual(initialData);
+        await safeWriteJson(currentTestFilePath, newData, {
+            merge: (existing) => {
+                expect(existing).toEqual(initialData);
+                return newData;
+            },
+        });
+        // Verify console.error was called for the rollback failure
+        expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining("Failed to restore backup"), expect.objectContaining({ message: "Rollback rename failed" }));
+        consoleErrorSpy.mockRestore();
+    });
+    // Merge option tests
+    test("should merge incoming data with existing file content when merge callback is provided", async () => {
+        const initial = { a: 1, b: 2 };
+        await safeWriteJson(currentTestFilePath, initial);
+        const incoming = { b: 3, c: 4 };
+        await safeWriteJson(currentTestFilePath, incoming, {
+            merge: (existing, data) => ({
+                ...existing,
+                ...data,
+            }),
+        });
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual({ a: 1, b: 3, c: 4 });
+    });
+    test("should pass null to merge callback when file does not exist", async () => {
+        const newFilePath = path.join(tempDir, "nonexistent.json");
+        const mergeFn = vi.fn((_existing, incoming) => incoming);
+        await safeWriteJson(newFilePath, { value: 42 }, { merge: mergeFn });
+        expect(mergeFn).toHaveBeenCalledWith(null, { value: 42 });
+        const content = await readFileContent(newFilePath);
+        expect(content).toEqual({ value: 42 });
+    });
+    test("should propagate non-ENOENT read errors during merge instead of silently losing data", async () => {
+        const initial = { a: 1, b: 2 };
+        await safeWriteJson(currentTestFilePath, initial);
+        const eio = Object.assign(new Error("I/O error"), { code: "EIO" });
+        vi.mocked(fs.readFile).mockRejectedValueOnce(eio);
+        await expect(safeWriteJson(currentTestFilePath, { b: 99 }, {
+            merge: (existing, incoming) => ({
+                ...existing,
+                ...incoming,
+            }),
+        })).rejects.toThrow("I/O error");
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual({ a: 1, b: 2 });
+    });
+    test("should treat corrupt JSON as null during merge", async () => {
+        await fs.writeFile(currentTestFilePath, "not valid json", "utf8");
+        const mergeFn = vi.fn((_existing, incoming) => incoming);
+        await safeWriteJson(currentTestFilePath, { value: 1 }, { merge: mergeFn });
+        expect(mergeFn).toHaveBeenCalledWith(null, { value: 1 });
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual({ value: 1 });
+    });
+    test("should write incoming data directly when no merge callback is provided", async () => {
+        const initial = { a: 1, b: 2 };
+        await safeWriteJson(currentTestFilePath, initial);
+        const replacement = { c: 3 };
+        await safeWriteJson(currentTestFilePath, replacement);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual({ c: 3 });
+    });
+    // Interrupted-write recovery tests
+    it.each(["EMFILE", "EIO"])("should preserve committed history when the recovery scan fails with %s", async (code) => {
+        await fs.unlink(currentTestFilePath);
+        const backupPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_saved.tmp`);
+        const committed = { history: ["saved"] };
+        await fs.writeFile(backupPath, JSON.stringify(committed));
+        const error = Object.assign(new Error("Recovery scan failed"), { code });
+        vi.mocked(fs.readdir).mockRejectedValueOnce(error);
+        const merge = vi.fn((existing) => existing);
+        const trace = vi.fn();
+        await expect(safeWriteJson(currentTestFilePath, {}, { merge, trace })).rejects.toBe(error);
+        expect(merge).not.toHaveBeenCalled();
+        expect(trace).toHaveBeenCalledExactlyOnceWith({ stage: "recover", detail: `failed:${code}` });
+        expect(await readFileContent(backupPath)).toEqual(committed);
+        await expect(fs.readFile(currentTestFilePath)).rejects.toMatchObject({ code: "ENOENT" });
+        // Once the fault clears, a later merge still sees the committed state.
+        await safeWriteJson(currentTestFilePath, {}, { merge });
+        expect(merge).toHaveBeenCalledExactlyOnceWith(committed, {});
+        expect(await readFileContent(currentTestFilePath)).toEqual(committed);
+    });
+    test("should allow a write when the recovery directory scan reports ENOENT", async () => {
+        vi.mocked(fs.readdir).mockRejectedValueOnce(Object.assign(new Error("Directory missing"), { code: "ENOENT" }));
+        await safeWriteJson(currentTestFilePath, { saved: true });
+        expect(await readFileContent(currentTestFilePath)).toEqual({ saved: true });
+    });
+    test("should restore an orphaned backup when the canonical path is missing after an interrupted write", async () => {
+        const committedData = { message: "Committed before the interruption" };
+        // Simulate the crash state of the two-step replacement: the target was
+        // renamed to a backup, the replacement never landed, and the
+        // replacement temp file was left behind. The canonical path is absent.
+        await fsPromisesActuals.unlink(currentTestFilePath);
+        const backupPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_abc.tmp`);
+        const orphanedNewPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.new_1_def.tmp`);
+        await fsPromisesActuals.writeFile(backupPath, JSON.stringify(committedData));
+        await fsPromisesActuals.writeFile(orphanedNewPath, "{}");
+        // A merge write must observe the restored committed content, not null.
+        const incoming = { message: "New content" };
+        let mergedWith;
+        await safeWriteJson(currentTestFilePath, incoming, {
+            merge: (existing) => {
+                mergedWith = existing;
+                return incoming;
+            },
+        });
+        expect(mergedWith).toEqual(committedData);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(incoming);
+        // The restored backup is consumed and the leftover replacement file is
+        // garbage collected.
+        const leftovers = (await fs.readdir(tempDir)).filter((entry) => entry.includes(".new_") || entry.includes(".bak_"));
+        expect(leftovers).toEqual([]);
+    });
+    it.each(["EACCES", "EIO", "EPERM", undefined])("should preserve committed content when canonical access fails with %s", async (code) => {
+        const backupPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_stale.tmp`);
+        await fs.writeFile(backupPath, JSON.stringify({ stale: true }));
+        // Directory access succeeds; only the canonical-path check fails.
+        const error = Object.assign(new Error("Canonical access failed"), { code });
+        vi.mocked(fs.access).mockResolvedValueOnce(undefined).mockRejectedValueOnce(error);
+        const merge = vi.fn((existing) => existing);
+        const trace = vi.fn();
+        await expect(safeWriteJson(currentTestFilePath, {}, { merge, trace })).rejects.toBe(error);
+        expect(trace).toHaveBeenCalledExactlyOnceWith({ stage: "recover", detail: `failed:${code ?? "unknown"}` });
+        expect(merge).not.toHaveBeenCalled();
+        expect(await readFileContent(currentTestFilePath)).toEqual({ initial: "content" });
+        expect(await readFileContent(backupPath)).toEqual({ stale: true });
+    });
+    it.each(["ENOENT", "EACCES", "EIO"])("should preserve backups when another backup stat fails with %s", async (code) => {
+        await fs.unlink(currentTestFilePath);
+        const unreadableBackup = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_bad.tmp`);
+        const readableBackup = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_2_good.tmp`);
+        await fs.writeFile(unreadableBackup, JSON.stringify({ stale: true }));
+        await fs.writeFile(readableBackup, JSON.stringify({ committed: true }));
+        const actual = await vi.importActual("fs/promises");
+        vi.mocked(fs.stat).mockImplementation(async (backupPath) => {
+            if (backupPath === unreadableBackup) {
+                throw Object.assign(new Error("Backup stat failed"), { code });
+            }
+            return actual.stat(backupPath);
+        });
+        const merge = vi.fn((existing) => existing);
+        if (code === "ENOENT") {
+            await safeWriteJson(currentTestFilePath, {}, { merge });
+            expect(merge).toHaveBeenCalledWith({ committed: true }, {});
+        }
+        else {
+            await expect(safeWriteJson(currentTestFilePath, {}, { merge })).rejects.toMatchObject({ code });
+            expect(merge).not.toHaveBeenCalled();
+            expect(await readFileContent(unreadableBackup)).toEqual({ stale: true });
+            expect(await readFileContent(readableBackup)).toEqual({ committed: true });
+        }
+    });
+    it.each(["rename", "stat"])("should abort recovery and preserve history when backup %s fails", async (operation) => {
+        await fs.unlink(currentTestFilePath);
+        const backupPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_saved.tmp`);
+        const committed = { history: ["saved"] };
+        await fs.writeFile(backupPath, JSON.stringify(committed));
+        const error = Object.assign(new Error("Recovery failed"), { code: "EACCES" });
+        vi.mocked(fs[operation]).mockRejectedValueOnce(error);
+        const merge = vi.fn();
+        const trace = vi.fn();
+        await expect(safeWriteJson(currentTestFilePath, {}, { merge, trace })).rejects.toBe(error);
+        expect(trace).toHaveBeenCalledExactlyOnceWith({ stage: "recover", detail: "failed:EACCES" });
+        expect(merge).not.toHaveBeenCalled();
+        expect(await readFileContent(backupPath)).toEqual(committed);
+        await expect(fs.readFile(currentTestFilePath)).rejects.toMatchObject({ code: "ENOENT" });
+        await safeWriteJson(currentTestFilePath, {}, { merge: (existing) => existing });
+        expect(await readFileContent(currentTestFilePath)).toEqual(committed);
+    });
+    test("should restore by mtime and preserve unrelated siblings", async () => {
+        await fs.unlink(currentTestFilePath);
+        const prefix = `.${path.basename(currentTestFilePath)}`;
+        const newest = path.join(tempDir, `${prefix}.bak_1_newest.tmp`);
+        const older = path.join(tempDir, `${prefix}.bak_9_older.tmp`);
+        const unrelated = path.join(tempDir, ".other.json.bak_1_saved.tmp");
+        const wrongSuffix = path.join(tempDir, `${prefix}.bak_1_saved.txt`);
+        await fs.writeFile(newest, JSON.stringify({ newest: true }));
+        await fs.writeFile(older, JSON.stringify({ older: true }));
+        await fs.writeFile(unrelated, "keep");
+        await fs.writeFile(wrongSuffix, "keep");
+        await fs.utimes(older, new Date(1000), new Date(1000));
+        await fs.utimes(newest, new Date(2000), new Date(2000));
+        await safeWriteJson(currentTestFilePath, {}, { merge: (existing) => existing });
+        expect(await readFileContent(currentTestFilePath)).toEqual({ newest: true });
+        expect(await fs.readFile(unrelated, "utf8")).toBe("keep");
+        expect(await fs.readFile(wrongSuffix, "utf8")).toBe("keep");
+    });
+    test("should open the replacement with write access for flushing", async () => {
+        const open = vi.mocked(fs.open);
+        open.mockClear();
+        await safeWriteJson(currentTestFilePath, { flushed: true });
+        expect(open).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".new_"), "r+");
+        expect(await readFileContent(currentTestFilePath)).toEqual({ flushed: true });
+    });
+    it.each([false, true])("should close the flush handle before commit when sync fails: %s", async (failSync) => {
+        const actual = await vi.importActual("fs/promises");
+        const steps = [];
+        vi.mocked(fs.open).mockImplementation(async (filePath, flags) => {
+            const handle = await actual.open(filePath, flags);
+            const sync = handle.sync.bind(handle);
+            const close = handle.close.bind(handle);
+            vi.spyOn(handle, "sync").mockImplementation(async () => {
+                steps.push("sync");
+                if (failSync)
+                    throw Object.assign(new Error("Flush failed"), { code: "EIO" });
+                await sync();
+            });
+            vi.spyOn(handle, "close").mockImplementation(async () => {
+                steps.push("close");
+                await close();
+            });
+            return handle;
+        });
+        await safeWriteJson(currentTestFilePath, { saved: true }, { trace: ({ stage }) => steps.push(stage) });
+        expect(steps).toEqual(["write-start", "sync", "close", "replacement-rename", "write-complete"]);
+        expect(await readFileContent(currentTestFilePath)).toEqual({ saved: true });
+    });
+    test("should garbage collect orphaned replacement files when the canonical path exists", async () => {
+        const initialData = { message: "Initial content" };
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        // Leftovers from an interrupted write whose commit rename never ran.
+        const backupPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.bak_1_abc.tmp`);
+        const orphanedNewPath = path.join(tempDir, `.${path.basename(currentTestFilePath)}.new_1_def.tmp`);
+        await fsPromisesActuals.writeFile(backupPath, JSON.stringify({ message: "stale backup" }));
+        await fsPromisesActuals.writeFile(orphanedNewPath, "{}");
+        const newData = { message: "New content" };
+        await safeWriteJson(currentTestFilePath, newData);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+        const leftovers = (await fs.readdir(tempDir)).filter((entry) => entry.includes(".new_") || entry.includes(".bak_"));
+        expect(leftovers).toEqual([]);
+    });
+    test("should report replacement-protocol trace events when a trace callback is provided", async () => {
+        const traceEvents = [];
+        const newData = { message: "traced write" };
+        await safeWriteJson(currentTestFilePath, newData, {
+            trace: (event) => traceEvents.push(event),
+        });
+        expect(traceEvents.map((event) => event.stage)).toEqual(["write-start", "replacement-rename", "write-complete"]);
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+    });
+    test("should trace the EPERM fallback backup rename", async () => {
+        const traceEvents = [];
+        const initialData = { message: "Initial content" };
+        const newData = { message: "Traced fallback write" };
+        await fsPromisesActuals.writeFile(currentTestFilePath, JSON.stringify(initialData));
+        vi.mocked(fs.rename).mockImplementationOnce(async () => {
+            throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        });
+        await safeWriteJson(currentTestFilePath, newData, {
+            trace: (event) => traceEvents.push(event),
+        });
+        expect(traceEvents.map((event) => event.stage)).toEqual([
+            "write-start",
+            "replacement-rename",
+            "backup-rename",
+            "replacement-rename",
+            "write-complete",
+        ]);
+        expect(traceEvents.find((event) => event.stage === "backup-rename")?.detail).toBe("eperm-fallback");
+        const content = await readFileContent(currentTestFilePath);
+        expect(content).toEqual(newData);
+    });
+});
+//# sourceMappingURL=safeWriteJson.test.js.map

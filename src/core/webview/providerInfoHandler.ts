@@ -104,7 +104,13 @@ async function getOpenRouterModelProviders({ modelId, baseUrl }: ProviderInfoPar
 async function getRequestyKeyInfo({ apiKey, baseUrl }: ProviderInfoParams) {
 	if (!apiKey) return null
 
-	const apiKeyUrl = new URL("x/apikey", toRequestyServiceUrl(baseUrl, "api"))
+	let apiKeyUrl: URL
+	try {
+		apiKeyUrl = new URL("x/apikey", toRequestyServiceUrl(baseUrl, "api"))
+	} catch {
+		return null
+	}
+
 	const body = await getJson(apiKeyUrl.toString(), {
 		Authorization: `Bearer ${apiKey}`,
 		"Content-Type": "application/json",

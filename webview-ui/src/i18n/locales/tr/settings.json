@@ -741,7 +741,8 @@
 			"setupInstructions": "Kurulum talimatları"
 		},
 		"commandCodeApiKey": "Command Code API Anahtarı",
-		"getCommandCodeApiKey": "Command Code API Anahtarı Al"
+		"getCommandCodeApiKey": "Command Code API Anahtarı Al",
+		"requestyInvalidBaseUrl": "Kullanıcı adı veya parola içermeyen geçerli bir HTTP ya da HTTPS temel URL girin."
 	},
 	"checkpoints": {
 		"timeout": {

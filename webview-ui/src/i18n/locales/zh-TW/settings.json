@@ -767,7 +767,8 @@
 			"setupInstructions": "設定說明"
 		},
 		"commandCodeApiKey": "Command Code API 金鑰",
-		"getCommandCodeApiKey": "取得 Command Code API 金鑰"
+		"getCommandCodeApiKey": "取得 Command Code API 金鑰",
+		"requestyInvalidBaseUrl": "請輸入不含使用者名稱或密碼的有效 HTTP 或 HTTPS 基底 URL。"
 	},
 	"checkpoints": {
 		"timeout": {

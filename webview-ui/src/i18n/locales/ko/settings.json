@@ -740,7 +740,8 @@
 			"setupInstructions": "설정 안내"
 		},
 		"commandCodeApiKey": "Command Code API 키",
-		"getCommandCodeApiKey": "Command Code API 키 받기"
+		"getCommandCodeApiKey": "Command Code API 키 받기",
+		"requestyInvalidBaseUrl": "사용자 이름이나 비밀번호가 없는 유효한 HTTP 또는 HTTPS 기본 URL을 입력하세요."
 	},
 	"checkpoints": {
 		"timeout": {

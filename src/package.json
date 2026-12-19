@@ -51,6 +51,17 @@
 	],
 	"main": "./dist/extension.js",
 	"contributes": {
+		"languages": [
+			{
+				"id": "worktreeinclude",
+				"aliases": [
+					"Worktree Include"
+				],
+				"filenames": [
+					".worktreeinclude"
+				]
+			}
+		],
 		"viewsContainers": {
 			"activitybar": [
 				{

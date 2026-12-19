@@ -740,7 +740,8 @@
 			"setupInstructions": "Petunjuk penyiapan"
 		},
 		"commandCodeApiKey": "Kunci API Command Code",
-		"getCommandCodeApiKey": "Dapatkan Kunci API Command Code"
+		"getCommandCodeApiKey": "Dapatkan Kunci API Command Code",
+		"requestyInvalidBaseUrl": "Masukkan URL dasar HTTP atau HTTPS yang valid tanpa nama pengguna atau kata sandi."
 	},
 	"checkpoints": {
 		"timeout": {

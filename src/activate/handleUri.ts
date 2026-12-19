@@ -56,10 +56,13 @@ export const handleUri = async (uri: vscode.Uri) => {
 			if (code) {
 				// Deep links are untrusted. Require consent before installing credentials
 				// or redirecting an existing task's conversation to this destination.
-				// Remove user info. "router.requesty.ai@evil.example" has the host evil.example.
-				const destination = new URL(toRequestyServiceUrl(baseUrl))
-				destination.username = ""
-				destination.password = ""
+				let destination: URL
+				try {
+					destination = new URL(toRequestyServiceUrl(baseUrl))
+				} catch {
+					await vscode.window.showErrorMessage(t("common:errors.invalid_requesty_url"))
+					return
+				}
 				const approve = t("common:answers.activate_requesty")
 				// JSON.stringify quotes and escapes the URL. This stops control characters
 				// in the untrusted baseUrl from faking dialog text.

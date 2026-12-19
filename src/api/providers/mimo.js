@@ -1,0 +1,137 @@
+import { mimoModels, mimoDefaultModelId, MIMO_DEFAULT_TEMPERATURE } from "@roo-code/types";
+import { convertToR1Format } from "../transform/r1-format";
+import { getModelParams } from "../transform/model-params";
+import { calculateApiCostOpenAI } from "../../shared/cost";
+import { handleProviderError } from "./utils/error-handler";
+import { extractReasoningFromDelta } from "./utils/extract-reasoning";
+import { extractCacheReadTokens } from "./utils/usage-tokens";
+import { OpenAiHandler } from "./openai";
+import { NOT_PROVIDED } from "./constants";
+import { sanitizeOpenAiCallId } from "../../utils/tool-id";
+/**
+ * MiMoHandler extends OpenAiHandler with MiMo-specific adaptations.
+ *
+ * CRITICAL: Per MiMo's official docs, reasoning_content MUST be passed back
+ * in multi-turn conversations with tool calls. Without it, the API returns 400.
+ *
+ * Reference: https://platform.xiaomimimo.com/#/docs/usage-guide/passing-back-reasoning_content
+ */
+export class MimoHandler extends OpenAiHandler {
+    constructor(options) {
+        super({
+            ...options,
+            openAiUseResponsesApi: false,
+            openAiApiKey: options.mimoApiKey ?? NOT_PROVIDED,
+            openAiModelId: options.apiModelId ?? mimoDefaultModelId,
+            openAiBaseUrl: options.mimoBaseUrl || "https://token-plan-sgp.xiaomimimo.com/v1",
+            openAiStreamingEnabled: true,
+            includeMaxTokens: false,
+        });
+    }
+    /**
+     * Maps the configured model ID to its MiMo model info and parameters.
+     * Falls back to the default model (mimo-v2.5-pro) if the stored ID
+     * doesn't match any known model — this can happen when users manually
+     * type a model name in settings.
+     */
+    getModel() {
+        const id = this.options.apiModelId ?? mimoDefaultModelId;
+        const info = mimoModels[id] || mimoModels[mimoDefaultModelId];
+        const params = getModelParams({
+            format: "openai",
+            modelId: id,
+            model: info,
+            settings: this.options,
+            defaultTemperature: MIMO_DEFAULT_TEMPERATURE,
+        });
+        return { id, info, ...params };
+    }
+    /**
+     * Streams a chat completion from MiMo's OpenAI-compatible API.
+     *
+     * Uses convertToR1Format (shared with DeepSeek/Z.ai) for message conversion
+     * with mergeToolResultText and normalizeToolCallId options enabled.
+     * MiMo-specific: enables thinking mode via extra_body.thinking.
+     *
+     * supportsPromptCache is false because MiMo doesn't support client-side
+     * cache_control injection. However, MiMo's server-side cache CAN return
+     * cached_tokens in usage, so cacheReadsPrice/cacheWritesPrice in the model
+     * definitions are correct for cost calculation.
+     */
+    async *createMessage(systemPrompt, messages, metadata) {
+        const { id: modelId, info: modelInfo } = this.getModel();
+        // Use shared R1-format conversion with tool ID sanitization and text merging
+        const convertedMessages = convertToR1Format(messages, {
+            mergeToolResultText: true,
+            normalizeToolCallId: sanitizeOpenAiCallId,
+        });
+        const tools = metadata?.tools;
+        // Build request per MiMo's OpenAI-compatible API
+        // https://developer.puter.com/ai/xiaomi/mimo-v2.5-pro/
+        // Note: temperature is omitted because MiMo forces it to 1.0 when thinking mode
+        // is enabled, regardless of what is passed (see model-hyperparameters docs).
+        const params = {
+            model: modelId,
+            messages: [{ role: "system", content: systemPrompt }, ...convertedMessages],
+            stream: true,
+            stream_options: { include_usage: true },
+            // MiMo requires thinking to be enabled via extra_body
+            extra_body: { thinking: { type: "enabled" } },
+        };
+        if (tools && tools.length > 0) {
+            params.tools = tools;
+        }
+        let stream;
+        try {
+            stream = (await this.client.chat.completions.create(params));
+        }
+        catch (error) {
+            throw handleProviderError(error, "MiMo");
+        }
+        let lastUsage;
+        const activeToolCallIds = new Set();
+        for await (const chunk of stream) {
+            const delta = chunk.choices?.[0]?.delta ?? {};
+            const finishReason = chunk.choices?.[0]?.finish_reason;
+            const sanitizedDelta = delta.tool_calls
+                ? {
+                    ...delta,
+                    tool_calls: delta.tool_calls.map((toolCall) => ({
+                        ...toolCall,
+                        id: toolCall.id ? sanitizeOpenAiCallId(toolCall.id) : toolCall.id,
+                    })),
+                }
+                : delta;
+            const reasoningText = extractReasoningFromDelta(delta);
+            if (reasoningText) {
+                yield { type: "reasoning", text: reasoningText };
+            }
+            if (delta.content) {
+                yield {
+                    type: "text",
+                    text: delta.content,
+                };
+            }
+            yield* this.processToolCalls(sanitizedDelta, finishReason, activeToolCallIds);
+            if (chunk.usage) {
+                lastUsage = chunk.usage;
+            }
+        }
+        if (lastUsage) {
+            const inputTokens = lastUsage?.prompt_tokens || 0;
+            const outputTokens = lastUsage?.completion_tokens || 0;
+            const cacheWriteTokens = lastUsage?.prompt_tokens_details?.cache_write_tokens || 0;
+            const cacheReadTokens = extractCacheReadTokens(lastUsage) ?? 0;
+            const { totalCost } = calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens);
+            yield {
+                type: "usage",
+                inputTokens,
+                outputTokens,
+                cacheWriteTokens: cacheWriteTokens || undefined,
+                cacheReadTokens: cacheReadTokens || undefined,
+                totalCost,
+            };
+        }
+    }
+}
+//# sourceMappingURL=mimo.js.map

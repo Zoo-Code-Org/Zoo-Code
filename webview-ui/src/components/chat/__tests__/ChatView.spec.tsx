@@ -31,6 +31,8 @@ const mockVirtualizerState = vi.hoisted(() => ({
 		itemKeys: Array<React.Key | null>
 	} | null,
 	lastData: [] as ClineMessage[],
+	scrollToIndex: vi.fn(),
+	checkpointCallbacks: new Map<number, () => void>(),
 }))
 
 // Define minimal types needed for testing
@@ -66,11 +68,14 @@ vi.mock("../ChatRow", () => ({
 		message,
 		onSuggestionClick,
 		isFollowUpAnswered,
+		onJumpToPreviousCheckpoint,
 	}: {
 		message: ClineMessage
 		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
 		isFollowUpAnswered?: boolean
+		onJumpToPreviousCheckpoint: () => void
 	}) {
+		mockVirtualizerState.checkpointCallbacks.set(message.ts, onJumpToPreviousCheckpoint)
 		const [instance] = React.useState(() => ++nextRowInstance)
 		if (message.type === "ask" && message.ask === "followup" && message.text) {
 			try {
@@ -135,18 +140,26 @@ vi.mock("../AutoApproveMenu", () => ({
 
 // Mock virtua to render items directly without virtualization
 // This allows tests to verify items rendered in the chat list
-vi.mock("virtua", () => ({
-	Virtualizer: function MockVirtualizer({
-		data = [],
-		children,
-		itemSize,
-		bufferSize,
-	}: {
-		data?: ClineMessage[]
-		children: (item: ClineMessage, index: number) => React.ReactElement
-		itemSize?: number
-		bufferSize?: number
-	}) {
+vi.mock("virtua", () => {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const React = require("react")
+	const MockVirtualizer = React.forwardRef(function MockVirtualizer(
+		{
+			data = [],
+			children,
+			itemSize,
+			bufferSize,
+		}: {
+			data?: ClineMessage[]
+			children: (item: ClineMessage, index: number) => React.ReactElement
+			itemSize?: number
+			bufferSize?: number
+		},
+		ref: React.Ref<unknown>,
+	) {
+		React.useImperativeHandle(ref, () => ({
+			scrollToIndex: mockVirtualizerState.scrollToIndex,
+		}))
 		const elements = data.map((item, index) => children(item, index))
 		mockVirtualizerState.lastConfig = {
 			itemSize,
@@ -156,8 +169,9 @@ vi.mock("virtua", () => ({
 		mockVirtualizerState.lastData = data
 
 		return <>{elements}</>
-	},
-}))
+	})
+	return { Virtualizer: MockVirtualizer }
+})
 
 // Mock VersionIndicator - returns null by default to prevent rendering in tests
 vi.mock("../../common/VersionIndicator", () => ({
@@ -261,6 +275,7 @@ interface ChatTextAreaProps {
 
 const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
+const captureOnSend = vi.fn<(send: () => void) => void>()
 
 vi.mock("../ChatTextArea", () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -270,6 +285,7 @@ vi.mock("../ChatTextArea", () => {
 		props: ChatTextAreaProps,
 		ref: React.ForwardedRef<{ focus: () => void }>,
 	) {
+		captureOnSend(props.onSend)
 		// Use useImperativeHandle to expose the mock focus method
 		mockReact.useImperativeHandle(ref, () => ({
 			focus: mockFocus,
@@ -757,6 +773,46 @@ describe("ChatView - Virtualization Configuration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockVirtualizerState.lastConfig = null
+	})
+
+	it("keeps the send callback stable while using the latest draft", async () => {
+		renderChatView()
+		const input = screen.getByRole("textbox")
+		const send = captureOnSend.mock.lastCall?.[0]
+
+		fireEvent.change(input, { target: { value: "latest draft" } })
+		expect(send).toBeDefined()
+		expect(captureOnSend.mock.lastCall?.[0]).toBe(send)
+		fireEvent.keyDown(input, { key: "Enter" })
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "newTask", text: "latest draft" }),
+		)
+	})
+
+	it("keeps the checkpoint callback stable and uses the current transcript", async () => {
+		mockVirtualizerState.checkpointCallbacks.clear()
+		renderChatView()
+		const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Task" }
+		const text: ClineMessage = { type: "say", say: "text", ts: 2, text: "Starting" }
+		mockPostMessage({ clineMessages: [task, text] })
+		await screen.findByTestId("chat-row")
+		const original = mockVirtualizerState.checkpointCallbacks.get(text.ts)
+		expect(typeof original).toBe("function")
+
+		mockVirtualizerState.scrollToIndex.mockClear()
+		act(() => original?.())
+		expect(mockVirtualizerState.scrollToIndex).not.toHaveBeenCalled()
+
+		const checkpoint: ClineMessage = { type: "say", say: "checkpoint_saved", ts: 3, text: "new-checkpoint" }
+		mockPostMessage({ clineMessages: [task, text, checkpoint] })
+		await waitFor(() => expect(mockVirtualizerState.lastData.some((row) => row.ts === checkpoint.ts)).toBe(true))
+		expect(mockVirtualizerState.checkpointCallbacks.get(text.ts)).toBe(original)
+		act(() => original?.())
+		expect(mockVirtualizerState.scrollToIndex).toHaveBeenLastCalledWith(
+			mockVirtualizerState.lastData.findIndex((row) => row.ts === checkpoint.ts),
+			{ align: "center", smooth: true },
+		)
 	})
 
 	it("preserves the row instance when a partial message completes", async () => {

@@ -741,7 +741,8 @@
 			"setupInstructions": "Einrichtungsanleitung"
 		},
 		"commandCodeApiKey": "Command Code API-Schlüssel",
-		"getCommandCodeApiKey": "Command Code API-Schlüssel abrufen"
+		"getCommandCodeApiKey": "Command Code API-Schlüssel abrufen",
+		"requestyInvalidBaseUrl": "Geben Sie eine gültige HTTP- oder HTTPS-Basis-URL ohne Benutzername oder Passwort ein."
 	},
 	"checkpoints": {
 		"timeout": {

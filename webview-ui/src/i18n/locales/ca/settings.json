@@ -742,7 +742,8 @@
 			"setupInstructions": "Instruccions de configuració"
 		},
 		"commandCodeApiKey": "Clau API de Command Code",
-		"getCommandCodeApiKey": "Obtén la clau API de Command Code"
+		"getCommandCodeApiKey": "Obtén la clau API de Command Code",
+		"requestyInvalidBaseUrl": "Introduïu un URL base HTTP o HTTPS vàlid sense nom d'usuari ni contrasenya."
 	},
 	"checkpoints": {
 		"timeout": {

@@ -741,7 +741,8 @@
 			"setupInstructions": "सेटअप निर्देश"
 		},
 		"commandCodeApiKey": "Command Code API कुंजी",
-		"getCommandCodeApiKey": "Command Code API कुंजी प्राप्त करें"
+		"getCommandCodeApiKey": "Command Code API कुंजी प्राप्त करें",
+		"requestyInvalidBaseUrl": "उपयोगकर्ता नाम या पासवर्ड के बिना एक मान्य HTTP या HTTPS बेस URL दर्ज करें।"
 	},
 	"checkpoints": {
 		"timeout": {
