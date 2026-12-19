@@ -1,1 +1,0 @@
-{"version":3,"file":"dispose-api-handler.js","sourceRoot":"","sources":["dispose-api-handler.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AACH,MAAM,UAAU,iBAAiB,CAAC,OAAkC;IACnE,IAAI,OAAO,IAAI,SAAS,IAAI,OAAO,IAAI,OAAO,OAAO,CAAC,OAAO,KAAK,UAAU,EAAE,CAAC;QAC9E,OAAO,CAAC,OAAO,EAAE,CAAA;IAClB,CAAC;AACF,CAAC"}

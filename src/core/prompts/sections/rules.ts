@@ -130,6 +130,11 @@ export function getRulesSection(
 	if (hasReadFile) {
 		rules.push("The user may provide a file's contents directly; do not call read_file for content already given.")
 	}
+	if (policy.tools.has("code_navigation")) {
+		rules.push(
+			"Prefer code_navigation (symbols outline/search, definition, references) and search_files to locate code before reading whole files; use read_file with offset/limit or indentation mode for targeted slices instead of full-file reads.",
+		)
+	}
 	rules.push(
 		hasAttemptCompletion
 			? "Your goal is to accomplish the task directly, not hold a conversation. Never end attempt_completion with a question; give a final answer that needs no reply."

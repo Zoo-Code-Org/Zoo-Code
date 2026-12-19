@@ -7143,6 +7143,84 @@ describe("Cline", () => {
 					expect(createMessageSpy).toHaveBeenCalledTimes(1)
 				})
 
+				it("fails a silent mid-stream chunk with TimeoutError after apiRequestTimeoutMs and passes timeoutMs in metadata", async () => {
+					const task = new Task({
+						provider: mockProvider,
+						apiConfiguration: mockApiConfig,
+						task: "test task",
+					})
+					vi.spyOn(timeoutConfig, "getApiRequestTimeout").mockReturnValue(25)
+					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+					vi.spyOn(task.api, "getModel").mockReturnValue({
+						id: mockApiConfig.apiModelId!,
+						info: {
+							supportsImages: false,
+							supportsPromptCache: true,
+							contextWindow: 200000,
+							maxTokens: 4096,
+							inputPrice: 0.3,
+							outputPrice: 1.5,
+						} as ModelInfo,
+					})
+
+					const providerState = await mockProvider.getState()
+					vi.spyOn(mockProvider, "getState").mockResolvedValue({
+						...providerState,
+						apiConfiguration: mockApiConfig,
+						autoApprovalEnabled: true,
+						requestDelaySeconds: 0,
+					})
+
+					let returnCalled = false
+					const createMessageSpy = vi.fn((_systemPrompt, _messages, metadata) => {
+						let callCount = 0
+						return {
+							[Symbol.asyncIterator]() {
+								return this
+							},
+							next: () => {
+								callCount++
+								if (callCount === 1) {
+									return Promise.resolve({
+										done: false,
+										value: { type: "text", text: "first chunk" },
+									})
+								}
+								return new Promise<IteratorResult<ApiStreamChunk>>(() => {})
+							},
+							async return() {
+								returnCalled = true
+								return { done: true, value: undefined }
+							},
+							async throw(e: unknown) {
+								throw e
+							},
+							[Symbol.asyncDispose]: async () => {},
+						} as AsyncGenerator<ApiStreamChunk>
+					})
+					vi.spyOn(task.api, "createMessage").mockImplementation(createMessageSpy)
+
+					task.apiConversationHistory = [
+						{
+							role: "user" as const,
+							content: [{ type: "text" as const, text: "test message" }],
+							ts: Date.now(),
+						},
+					]
+
+					const streamIterator = task.attemptApiRequest(0)
+					await expect(streamIterator.next()).resolves.toMatchObject({
+						done: false,
+						value: { type: "text", text: "first chunk" },
+					})
+					expect(createMessageSpy.mock.calls[0]?.[2]?.timeoutMs).toBe(25)
+
+					const error = await streamIterator.next().catch((e: unknown) => e)
+					expect(error).toBeInstanceOf(Error)
+					expect((error as Error).name).toBe("TimeoutError")
+					expect(returnCalled).toBe(true)
+				})
+
 				it("should use the same AbortController signal as currentRequestAbortController", async () => {
 					const task = new Task({
 						provider: mockProvider,

@@ -4,6 +4,15 @@ import type { Readable } from "stream"
 
 export type BackgroundProcessStatus = "running" | "exited" | "stopped"
 
+export interface BackgroundProcessFinishedSnapshot {
+	id: string
+	command: string
+	cwd: string
+	status: BackgroundProcessStatus
+	exitCode: number | null
+	finishedAt?: number
+}
+
 interface ManagedBackgroundProcess {
 	id: string
 	taskId: string
@@ -13,6 +22,9 @@ interface ManagedBackgroundProcess {
 	status: BackgroundProcessStatus
 	exitCode: number | null
 	startedAt: number
+	finishedAt?: number
+	onFinish?: (snapshot: BackgroundProcessFinishedSnapshot) => void
+	finishNotified?: boolean
 	output: string
 	truncatedBytes: number
 	child: ChildProcessByStdio<null, Readable, Readable>
@@ -25,6 +37,7 @@ export interface BackgroundProcessSnapshot {
 	status: BackgroundProcessStatus
 	exitCode: number | null
 	startedAt: number
+	finishedAt?: number
 	output: string
 	nextOffset: number
 	totalChars: number
@@ -78,6 +91,35 @@ export class BackgroundCommandManager {
 		return map
 	}
 
+	private notifyFinish(proc: ManagedBackgroundProcess): void {
+		if (proc.finishNotified || !proc.onFinish) {
+			return
+		}
+		proc.finishNotified = true
+		try {
+			proc.onFinish({
+				id: proc.id,
+				command: proc.command,
+				cwd: proc.cwd,
+				status: proc.status,
+				exitCode: proc.exitCode,
+				finishedAt: proc.finishedAt,
+			})
+		} catch {
+			// A consumer callback must never break process bookkeeping.
+		}
+	}
+
+	private finishProcess(proc: ManagedBackgroundProcess, status: BackgroundProcessStatus, exitCode: number | null): void {
+		if (proc.finishedAt !== undefined) {
+			return
+		}
+		proc.status = status
+		proc.exitCode = exitCode
+		proc.finishedAt = Date.now()
+		this.notifyFinish(proc)
+	}
+
 	private appendOutput(proc: ManagedBackgroundProcess, chunk: string): void {
 		if (!chunk) return
 		proc.output += chunk
@@ -88,7 +130,13 @@ export class BackgroundCommandManager {
 		}
 	}
 
-	start(options: { taskId: string; command: string; displayCommand?: string; cwd: string }): {
+	start(options: {
+		taskId: string
+		command: string
+		displayCommand?: string
+		cwd: string
+		onFinish?: (snapshot: BackgroundProcessFinishedSnapshot) => void
+	}): {
 		id: string
 		command: string
 		cwd: string
@@ -119,6 +167,7 @@ export class BackgroundCommandManager {
 			status: "running",
 			exitCode: null,
 			startedAt: Date.now(),
+			onFinish: options.onFinish,
 			output: "",
 			truncatedBytes: 0,
 			child,
@@ -131,16 +180,14 @@ export class BackgroundCommandManager {
 			this.appendOutput(managed, buf.toString("utf8"))
 		})
 		child.on("close", (code) => {
-			if (managed.status === "running") {
-				managed.status = "exited"
+			this.finishProcess(managed, managed.status === "running" ? "exited" : managed.status, code)
+			if (managed.finishedAt !== undefined) {
+				managed.exitCode = code
 			}
-			managed.exitCode = code
 		})
 		child.on("error", (err) => {
 			this.appendOutput(managed, `\n[process error] ${err.message}\n`)
-			if (managed.status === "running") {
-				managed.status = "exited"
-			}
+			this.finishProcess(managed, managed.status === "running" ? "exited" : managed.status, managed.exitCode)
 		})
 
 		taskMap.set(id, managed)
@@ -173,6 +220,7 @@ export class BackgroundCommandManager {
 			status: proc.status,
 			exitCode: proc.exitCode,
 			startedAt: proc.startedAt,
+			finishedAt: proc.finishedAt,
 			output: slice,
 			nextOffset: totalAbsolute,
 			totalChars: proc.output.length,
@@ -200,6 +248,8 @@ export class BackgroundCommandManager {
 		}
 		if (proc.status === "running") {
 			proc.status = "stopped"
+			proc.finishedAt = Date.now()
+			this.notifyFinish(proc)
 			killProcessTree(proc, "SIGTERM")
 			const timer = setTimeout(() => {
 				if (proc.exitCode === null) {
@@ -223,6 +273,8 @@ export class BackgroundCommandManager {
 		for (const proc of map.values()) {
 			if (proc.status === "running") {
 				proc.status = "stopped"
+				proc.finishedAt = Date.now()
+				this.notifyFinish(proc)
 				killProcessTree(proc, "SIGTERM")
 				const timer = setTimeout(() => {
 					if (proc.exitCode === null) {

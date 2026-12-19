@@ -1416,6 +1416,44 @@ export async function continueSubagentSession(options: {
 	})
 }
 
+/**
+ * Best-effort sweep for orphaned subagent worktrees left in the canonical
+ * subagent workspace directory by crashed/killed sessions. Only prunes
+ * directories matching the `zoo-subagents-*` naming produced by
+ * prepareWorkspaceSandbox; foreign directories are never touched.
+ */
+export async function pruneOrphanedSubagentWorktrees(cwd: string): Promise<{ removed: string[] }> {
+	const removed: string[] = []
+	try {
+		const gitRoot = await worktreeService.getGitRootPath(cwd)
+		if (!gitRoot) {
+			return { removed }
+		}
+		const worktrees = await worktreeService.listWorktrees(gitRoot)
+		const active = new Set<string>()
+		for (const sessions of subagentSessionsByParent.values()) {
+			for (const record of sessions.values()) {
+				if (record.sandbox.isolated && record.sandbox.worktreePath) {
+					active.add(record.sandbox.worktreePath)
+				}
+			}
+		}
+		for (const wt of worktrees) {
+			const p = wt.path
+			if (!p || active.has(p) || !path.basename(p).startsWith("zoo-subagents-")) {
+				continue
+			}
+			const gone = await worktreeService.deleteWorktree(gitRoot, p, true).catch(() => null)
+			if (gone?.success) {
+				removed.push(p)
+			}
+		}
+	} catch {
+		// Sweep is best-effort: never fail a subagent run over cleanup.
+	}
+	return { removed }
+}
+
 export async function runParallelSubagents(options: {
 	briefs: SubagentBrief[]
 	parentTask: Task

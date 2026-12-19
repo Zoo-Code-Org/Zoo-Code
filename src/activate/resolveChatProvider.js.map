@@ -1,1 +1,0 @@
-{"version":3,"file":"resolveChatProvider.js","sourceRoot":"","sources":["resolveChatProvider.ts"],"names":[],"mappings":"AAAA,OAAO,EAAE,aAAa,EAAE,MAAM,+BAA+B,CAAA;AAG7D,MAAM,CAAC,KAAK,UAAU,mBAAmB,CACxC,mBAAwC;IAExC,MAAM,QAAQ,GAAG,mBAAmB,CAAC,qBAAqB,EAAE,CAAA;IAC5D,yFAAyF;IACzF,OAAO,QAAQ,EAAE,aAAa,CAAC,CAAC,CAAC,QAAQ,CAAC,CAAC,CAAC,aAAa,CAAC,WAAW,EAAE,CAAA;AACxE,CAAC"}

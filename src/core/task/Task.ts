@@ -69,6 +69,11 @@ import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { resolveAdaptiveReasoningEffort } from "../../api/transform/auto-reasoning"
+import {
+	classifyModelTier,
+	isModelRoutingEnabled,
+	resolveRoutedModelConfig,
+} from "../../api/transform/model-routing"
 import { OutputTokenLimitError } from "../../api/providers/utils/output-token-limit-error"
 
 // shared
@@ -164,7 +169,7 @@ import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
-import { detachOnAbort } from "../../api/providers/utils/abort-signal"
+import { createTimeoutError, detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
@@ -6299,6 +6304,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} = state ?? {}
 		// Use task-local values, not provider state, to prevent cross-task configuration leaks.
 		const mode = await this.getTaskMode()
+		// Opt-in model routing (Stage 3): switch the handler between turns
+		// based on the latest ask. Disabled unless the profile sets a cheap
+		// tier; the strong tier always falls back to the profile model, so
+		// an explicit UI choice is never silently replaced.
+		const baseApiConfiguration = state?.apiConfiguration
+		if (baseApiConfiguration && isModelRoutingEnabled(baseApiConfiguration)) {
+			const tier = classifyModelTier({
+				messages: this.apiConversationHistory as unknown as Anthropic.Messages.MessageParam[],
+				mode,
+				didToolFailInCurrentTurn: this.didToolFailInCurrentTurn,
+				retryAttempt,
+			})
+			const targetApiConfiguration = resolveRoutedModelConfig(baseApiConfiguration, tier) ?? baseApiConfiguration
+			if (JSON.stringify(targetApiConfiguration) !== JSON.stringify(this.apiConfiguration)) {
+				this.cachedStreamingModel = undefined
+				this.updateApiConfiguration(targetApiConfiguration)
+			}
+		}
 		const apiConfiguration = this.apiConfiguration
 
 		// Get condensing configuration for automatic triggers.
@@ -6618,11 +6641,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.currentRequestAbortController = new AbortController()
 		const abortSignal = this.currentRequestAbortController.signal
 
+		const apiRequestTimeoutMs = getApiRequestTimeout()
 		const metadata: ApiHandlerCreateMessageMetadata = {
 			mode: mode,
 			taskId: this.taskId,
 			suppressPreviousResponseId: this.skipPrevResponseIdOnce,
 			abortSignal,
+			timeoutMs: apiRequestTimeoutMs,
 			...(adaptiveReasoningEffort ? { reasoningEffort: adaptiveReasoningEffort } : {}),
 			// Include tools whenever they are present.
 			...(shouldIncludeTools
@@ -6667,6 +6692,70 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 		const iterator = stream[Symbol.asyncIterator]()
 
+		// Idle deadline per chunk: a stream that goes silent (no chunk for
+		// apiRequestTimeoutMs) fails as a distinct TimeoutError instead of
+		// hanging forever, while a user Stop still aborts via abortSignal
+		// with its own reason. Covers the first chunk and every mid-stream
+		// chunk, so new messages, Stop and Continue/resume all share it.
+		const closeIterator = () => {
+			try {
+				void Promise.resolve(iterator.return?.(undefined)).catch(() => {})
+			} catch {
+				// Closing a broken provider iterator must not mask the real error.
+			}
+		}
+		const nextChunk = async () => {
+			const pending = iterator.next()
+			// A late provider rejection after this race settled must not surface
+			// as an unhandled rejection.
+			void pending.catch(() => {})
+			return await new Promise<Awaited<ReturnType<typeof iterator.next>>>((resolve, reject) => {
+				let settled = false
+				const cleanup = () => {
+					clearTimeout(timer)
+					abortSignal.removeEventListener("abort", onUserAbort)
+				}
+				const finishResolve = (value: Awaited<ReturnType<typeof iterator.next>>) => {
+					if (settled) {
+						return
+					}
+					settled = true
+					cleanup()
+					resolve(value)
+				}
+				const finishReject = (error: unknown) => {
+					if (settled) {
+						return
+					}
+					settled = true
+					cleanup()
+					reject(error)
+				}
+				const onUserAbort = () => {
+					// Defer one microtask: a provider that rejects its pending
+					// next() from its own abort listener queues that rejection
+					// ahead of this callback, so the provider's error (not the
+					// generic abort reason) wins the race.
+					queueMicrotask(() =>
+						finishReject(abortSignal.reason ?? new Error("This operation was aborted")),
+					)
+				}
+				const timer = setTimeout(() => {
+					closeIterator()
+					finishReject(createTimeoutError(this.api.getModel().id))
+				}, apiRequestTimeoutMs)
+				// Subscribe before the aborted check: an already-rejected pending
+				// (signal aborted before nextChunk ran) enqueues its handler
+				// ahead of onUserAbort's deferred rejection.
+				pending.then(finishResolve, finishReject)
+				if (abortSignal.aborted) {
+					onUserAbort()
+				} else {
+					abortSignal.addEventListener("abort", onUserAbort, { once: true })
+				}
+			})
+		}
+
 		// Set up abort handling - when the signal is aborted, clean up the controller reference
 		abortSignal.addEventListener(
 			"abort",
@@ -6681,7 +6770,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Awaiting first chunk to see if it will throw an error.
 			this.isWaitingForFirstChunk = true
 
-			const firstChunk = await detachOnAbort(iterator.next(), abortSignal)
+			const firstChunk = await nextChunk()
 			// Retries after a first-chunk failure or an empty stream keep tolerance; it ends only on a real chunk.
 			if (!firstChunk.done && servedRefreshGeneration === this.instructionRefreshGeneration) {
 				this.pendingInstructionRefresh = false
@@ -6756,7 +6845,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// it's saying "yield all remaining values from this iterator". This
 		// effectively passes along all subsequent chunks from the original
 		// stream.
-		yield* iterator
+		let streamSettled = false
+		try {
+			while (true) {
+				const chunk = await nextChunk()
+				if (chunk.done) {
+					streamSettled = true
+					break
+				}
+				yield chunk.value
+			}
+		} finally {
+			if (!streamSettled) {
+				// Consumer stopped (Stop) or the idle deadline fired: close the
+				// provider stream so its pending next()/fetch is released.
+				closeIterator()
+			}
+		}
 	}
 
 	// Shared exponential backoff for retries (first-chunk and mid-stream)

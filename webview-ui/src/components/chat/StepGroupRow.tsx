@@ -1,10 +1,38 @@
 import React, { memo, useEffect, useState } from "react"
-import { ChevronRight, Loader2 } from "lucide-react"
+import {
+	Brain,
+	ChevronRight,
+	FileSearch,
+	Globe,
+	ListChecks,
+	Loader2,
+	Pencil,
+	Search,
+	Terminal,
+	type LucideIcon,
+} from "lucide-react"
 import type { ClineMessage } from "@roo-code/types"
 
 import { cn } from "@src/lib/utils"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { countMeaningfulSteps, inferLatestStepCategory, type StepGroupItem } from "@src/utils/stepGrouping"
+import {
+	countMeaningfulSteps,
+	inferLatestStepCategory,
+	type StepActionCategory,
+	type StepGroupItem,
+} from "@src/utils/stepGrouping"
+
+/** AGY-style phase icon per inferred step category. */
+const CATEGORY_ICON: Record<StepActionCategory, LucideIcon> = {
+	readingFiles: FileSearch,
+	editingFiles: Pencil,
+	searchingCode: Search,
+	runningCommand: Terminal,
+	browsing: Globe,
+	thinking: Brain,
+	updatingPlan: ListChecks,
+	working: Loader2,
+}
 
 interface StepGroupRowProps {
 	group: StepGroupItem
@@ -69,18 +97,31 @@ export const StepGroupRow: React.FC<StepGroupRowProps> = memo(
 			summaryText = workedPart ? `${workedPart} · ${stepsPart}` : stepsPart
 		}
 
+		const PhaseIcon = CATEGORY_ICON[category]
+
 		return (
-			<div className="px-3 py-0.5" data-testid={`step-group-${group.ts}`}>
+			<div className="px-3 py-1" data-testid={`step-group-${group.ts}`} data-category={category}>
 				<button
 					type="button"
 					onClick={() => onToggleExpand(group.ts)}
 					aria-expanded={isExpanded}
 					className={cn(
-						"inline-flex max-w-full items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 py-1 text-left text-[12.5px] font-medium text-vscode-descriptionForeground transition-colors",
-						"hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder cursor-pointer select-none",
+						"flex w-full max-w-full items-center gap-2 rounded-xl border border-vscode-foreground/10 bg-vscode-foreground/[0.03] px-2.5 py-1.5 text-left text-[12.5px] font-medium text-vscode-descriptionForeground shadow-none transition-colors",
+						"hover:bg-vscode-foreground/[0.06] hover:text-vscode-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder cursor-pointer select-none",
+						group.isActive && "border-vscode-focusBorder/40",
 					)}>
-					{group.isActive && <Loader2 className="size-3.5 shrink-0 animate-spin text-vscode-focusBorder" />}
-					<span className="truncate">{summaryText}</span>
+					<span
+						className={cn(
+							"flex size-6 shrink-0 items-center justify-center rounded-md bg-vscode-foreground/[0.06] text-vscode-descriptionForeground",
+							group.isActive && "text-vscode-focusBorder",
+						)}
+						aria-hidden="true">
+						<PhaseIcon className={cn("size-3.5", group.isActive && category === "working" && "animate-spin")} />
+					</span>
+					<span className="min-w-0 flex-1 truncate">{summaryText}</span>
+					{group.isActive && category !== "working" && (
+						<Loader2 className="size-3.5 shrink-0 animate-spin text-vscode-focusBorder" />
+					)}
 					<ChevronRight
 						className={cn(
 							"size-3.5 shrink-0 opacity-70 transition-transform duration-150",
@@ -89,7 +130,7 @@ export const StepGroupRow: React.FC<StepGroupRowProps> = memo(
 					/>
 				</button>
 				{isExpanded && (
-					<div className="mt-1 ml-2 border-l border-vscode-panel-border/60 pl-1">
+					<div className="mt-1 ml-4 border-l border-vscode-panel-border/60 pl-2">
 						{group.messages.map((msg, idx) => renderMessage(msg, idx, idx === group.messages.length - 1))}
 					</div>
 				)}

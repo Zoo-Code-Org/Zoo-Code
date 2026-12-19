@@ -135,6 +135,10 @@ export class StartBackgroundCommandTool extends BaseTool<"start_background_comma
 				command: freshSandbox.wrappedCommand,
 				displayCommand: normalizedCommand,
 				cwd: workingDirectory,
+				onFinish: (snapshot) => {
+					const text = `Background process finished.\nprocess_id: ${snapshot.id}\nstatus: ${snapshot.status}\nexit_code: ${snapshot.exitCode ?? "n/a"}\ncommand: ${snapshot.command}`
+					void task.say("text", text, undefined, false).catch(() => {})
+				},
 			})
 
 			pushToolResult(
