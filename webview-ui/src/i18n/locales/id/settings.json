@@ -721,7 +721,8 @@
 			"step2": "2. Autentikasi menggunakan akunmu",
 			"step3": "3. Kredensial OAuth akan disimpan secara otomatis",
 			"setupInstructions": "Petunjuk penyiapan"
-		}
+		},
+		"requestyInvalidBaseUrl": "Masukkan URL dasar HTTP atau HTTPS yang valid tanpa nama pengguna atau kata sandi."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -946,18 +947,6 @@
 		"RUN_SLASH_COMMAND": {
 			"name": "Aktifkan perintah slash yang dimulai model",
 			"description": "Ketika diaktifkan, Zoo dapat menjalankan perintah slash Anda untuk mengeksekusi alur kerja."
-		},
-		"CUSTOM_TOOLS": {
-			"name": "Aktifkan tool kustom",
-			"description": "Ketika diaktifkan, Zoo dapat memuat dan menggunakan tool TypeScript/JavaScript kustom dari direktori .roo/tools proyek Anda atau ~/.roo/tools untuk tool global. Catatan: tool ini akan disetujui otomatis.",
-			"toolsHeader": "Tool Kustom yang Tersedia",
-			"noTools": "Tidak ada tool kustom yang dimuat. Tambahkan file .ts atau .js ke direktori .roo/tools proyek Anda atau ~/.roo/tools untuk tool global.",
-			"refreshButton": "Refresh",
-			"refreshing": "Merefresh...",
-			"refreshSuccess": "Tool berhasil direfresh",
-			"refreshError": "Gagal merefresh tool",
-			"toolParameters": "Parameter",
-			"required": "wajib"
 		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Usaha berpikir dinamis",

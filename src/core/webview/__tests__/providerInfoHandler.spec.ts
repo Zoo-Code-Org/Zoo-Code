@@ -93,16 +93,26 @@ describe("handleRequestProviderInfo", () => {
 		})
 	})
 
-	it("fetches Requesty key info from a custom base URL with auth headers", async () => {
+	it("sends the Requesty bearer token to the configured custom origin", async () => {
 		fetchSpy.mockResolvedValue(jsonResponse(REQUESTY_KEY_INFO))
 
 		await send({ kind: "requestyKeyInfo", apiKey: "rk", baseUrl: "https://router.custom.example/v1" })
 
 		const [url, init] = fetchSpy.mock.calls[0]!
-		expect(url).not.toBe("https://api.requesty.ai/x/apikey")
-		expect(String(url)).toMatch(/^https:\/\/[^/]*custom\.example\/.*x\/apikey$/)
+		expect(url).toBe("https://router.custom.example/x/apikey")
 		expect(init).toMatchObject({
 			headers: { Authorization: "Bearer rk", "Content-Type": "application/json" },
+		})
+	})
+
+	it("does not send the Requesty bearer token if the custom URL is invalid", async () => {
+		await send({ kind: "requestyKeyInfo", apiKey: "rk", baseUrl: "https://router.custom.example:bad/v1" })
+
+		expect(fetchSpy).not.toHaveBeenCalled()
+		expect(postMessageToWebview).toHaveBeenCalledWith({
+			type: "providerInfo",
+			requestId: "req-1",
+			values: { data: null },
 		})
 	})
 

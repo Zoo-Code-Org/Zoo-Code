@@ -664,4 +664,54 @@ describe("newTaskTool delegation flow", () => {
 		// Assert: tool result reflects delegation
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Delegated to child task child-1"))
 	})
+
+	describe("modeSlug contract (issue 2906)", () => {
+		// One cast for the double: it provides ask, providerRef, pushToolResult
+		// collaborators, recordToolError, and consecutiveMistakeCount.
+		const taskDouble = mockCline as unknown as Parameters<typeof newTaskTool.handle>[0]
+
+		it("emits the target mode slug in the execute approval message", async () => {
+			const block: ToolUse<"new_task"> = {
+				type: "tool_use",
+				name: "new_task",
+				params: { mode: "code", message: "Child task" },
+				partial: false,
+			}
+
+			await newTaskTool.handle(taskDouble, withNativeArgs(block), {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				toolCallId: "",
+			})
+
+			// The approval check reads the slug from this message. The display
+			// mode name rides beside it and stays what the webview renders.
+			expect(mockAskApproval).toHaveBeenCalled()
+			const text = mockAskApproval.mock.calls[0][1]
+			expect(JSON.parse(text as string).modeSlug).toBe("code")
+		})
+
+		it("emits the streamed slug in the partial message, empty when none", async () => {
+			// handlePartial awaits task.ask(...).catch, so the mock must resolve.
+			mockCline.ask.mockResolvedValue(undefined)
+			for (const mode of ["code", undefined]) {
+				mockCline.ask.mockClear()
+
+				const block: ToolUse<"new_task"> = {
+					type: "tool_use",
+					name: "new_task",
+					params: { mode, message: "Child task" },
+					partial: true,
+				}
+
+				await newTaskTool.handlePartial(taskDouble, block)
+
+				const [type, text, partial] = mockCline.ask.mock.calls[0]
+				expect(type).toBe("tool")
+				expect(JSON.parse(text as string).modeSlug).toBe(mode ?? "")
+				expect(partial).toBe(true)
+			}
+		})
+	})
 })
