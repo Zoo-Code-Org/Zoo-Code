@@ -94,6 +94,18 @@ description: Symlinked command
 	})
 
 	describe("getCommands with symlinks", () => {
+		it("lists commands in name order within a directory", async () => {
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				if (dirPath.includes("project")) {
+					for (const name of ["zeta.md", "alpha.md"]) {
+						yield { name, isFile: () => true, isSymbolicLink: () => false }
+					}
+				}
+			})
+			mockFs.readFile = vi.fn().mockResolvedValue("# Command")
+			expect((await getCommands("/test/cwd")).map((command) => command.name)).toEqual(["alpha", "zeta"])
+		})
+
 		it("enumerates a shared directory once even when its parent has aliases", async () => {
 			const link = (name: string) => ({ name, isFile: () => false, isSymbolicLink: () => true })
 			mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) =>
@@ -132,7 +144,7 @@ description: Symlinked command
 				try {
 					if (dirPath.includes("project")) {
 						yield { name: "direct.md", isFile: () => true, isSymbolicLink: () => false }
-						for (const name of ["first", "second"]) {
+						for (const name of ["first", "second", "third"]) {
 							yield { name, isFile: () => false, isSymbolicLink: () => true }
 						}
 					} else if (!dirPath.includes("global")) {
@@ -147,14 +159,13 @@ description: Symlinked command
 			})
 			mockFs.readlink = vi
 				.fn()
-				.mockImplementation(async (linkPath: string) =>
-					linkPath.endsWith("first") ? "/mock/first-dir" : "/mock/second-dir",
-				)
+				.mockImplementation(async (linkPath: string) => `/mock/${linkPath.split(/[\\/]/).pop()}-dir`)
 			mockFs.lstat = vi.fn().mockResolvedValue({ isFile: () => false, isDirectory: () => true })
 			mockFs.readFile = vi.fn().mockResolvedValue("# Direct command")
 
 			expect(await getCommands("/test/cwd")).toEqual([expect.objectContaining({ name: "direct" })])
-			expect(visited).toBe(4096 - 3)
+			expect(visited).toBe(4096 - 4)
+			expect(mockFs.opendir).not.toHaveBeenCalledWith(expect.stringContaining("third-dir"))
 			expect(peakOpenDirectories).toBe(1)
 			expect(openDirectories).toBe(0)
 		})

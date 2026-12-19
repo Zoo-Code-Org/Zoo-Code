@@ -57,17 +57,20 @@ async function collectCommandFiles(dirPath: string): Promise<CommandFileInfo[]> 
 
 				const directory = await fs.opendir(item.path)
 				visitedDirectories.add(identity)
+				const entries = []
 				for await (const entry of directory) {
+					entries.push(entry)
+					if (--remainingEntries === 0) break
+				}
+
+				// Preserve name order within the entries admitted by the scan budget.
+				entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+				for (const entry of entries) {
 					const fullPath = path.resolve(item.path, entry.name)
 					if (entry.isFile() && isMarkdownFile(entry.name)) {
 						files.push({ originalPath: fullPath, resolvedPath: fullPath })
 					} else if (item.depth < MAX_DEPTH && entry.isSymbolicLink()) {
 						pending.push({ path: fullPath, depth: item.depth + 1, kind: "symlink" })
-					}
-
-					// Count every entry, including non-command files and broken links.
-					if (--remainingEntries === 0) {
-						break
 					}
 				}
 			} else {

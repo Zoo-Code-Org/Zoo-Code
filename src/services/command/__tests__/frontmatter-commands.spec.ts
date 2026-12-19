@@ -5,9 +5,9 @@ import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
-vi.mock("../roo-config", () => ({
+vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
-	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),
+	getProjectRooDirectoryForCwd: vi.fn((cwd: string) => path.join(cwd, ".roo")),
 }))
 vi.mock("../built-in-commands", () => ({
 	getBuiltInCommands: vi.fn(() => Promise.resolve([])),
@@ -451,13 +451,14 @@ Build instructions without frontmatter.`
 				{ name: "setup.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 				{ name: "build.md", isFile: () => true },
-				{ name: "not-markdown.txt", isFile: () => true }, // Should be ignored
+				{ name: "not-markdown.txt", isFile: () => true, isSymbolicLink: () => false }, // Should be ignored
 			])
-			mockFs.readFile = vi
-				.fn()
-				.mockResolvedValueOnce(setupContent)
-				.mockResolvedValueOnce(deployContent)
-				.mockResolvedValueOnce(buildContent)
+			mockFs.readFile = vi.fn(async (filePath: string) => {
+				const name = path.basename(filePath)
+				if (name === "setup.md") return setupContent
+				if (name === "deploy.md") return deployContent
+				return buildContent
+			})
 
 			const result = await getCommands("/test/cwd")
 
@@ -507,7 +508,9 @@ Deploy the app.`
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 			])
-			mockFs.readFile = vi.fn().mockResolvedValueOnce(releaseContent).mockResolvedValueOnce(deployContent)
+			mockFs.readFile = vi.fn(async (filePath: string) =>
+				path.basename(filePath) === "release.md" ? releaseContent : deployContent,
+			)
 
 			const result = await getCommands("/test/cwd")
 
