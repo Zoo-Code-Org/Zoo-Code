@@ -543,7 +543,7 @@ describe("TaskHeader", () => {
 			const offer = screen.getByTestId("remote-steer-offer")
 			expect(offer).toHaveTextContent("chat:task.steerRemotelyHint")
 			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotely" }))
-			expect(mockPostMessage).toHaveBeenCalledWith({ type: "startRemoteControlSession" })
+			expect(mockPostMessage).toHaveBeenCalledWith({ type: "startRemoteControlSession", text: "test-task-id" })
 			expect(mockPostMessage).toHaveBeenCalledWith({
 				type: "openExternal",
 				url: "https://www.zoocode.dev/dashboard/agents/ide",

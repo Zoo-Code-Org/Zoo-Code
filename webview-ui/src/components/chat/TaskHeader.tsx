@@ -106,7 +106,7 @@ const TaskHeader = ({
 
 	const startRemoteSessionAndOpenDashboard = () => {
 		setSteerStarting(true)
-		vscode.postMessage({ type: "startRemoteControlSession" })
+		vscode.postMessage({ type: "startRemoteControlSession", text: currentTaskItem?.id })
 		openRemoteDashboard()
 	}
 

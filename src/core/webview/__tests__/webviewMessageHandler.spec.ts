@@ -6465,21 +6465,39 @@ describe("webviewMessageHandler - remote control session", () => {
 	})
 
 	it("starts and ends a remote session through the bridge", async () => {
-		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession" })
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
 		await webviewMessageHandler(mockClineProvider, { type: "endRemoteControlSession" })
 
-		expect(mockSetSessionActive).toHaveBeenNthCalledWith(1, true)
-		expect(mockSetSessionActive).toHaveBeenNthCalledWith(2, false)
+		expect(mockSetSessionActive).toHaveBeenNthCalledWith(1, true, "task-1")
+		expect(mockSetSessionActive).toHaveBeenNthCalledWith(2, false, "task-1")
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: true,
+		})
 	})
 
-	it("no-ops when the bridge is unavailable", async () => {
+	it("reports a failed start when the panel's task is no longer the one that asked", async () => {
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-2" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+
+		expect(mockSetSessionActive).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
+		})
+	})
+
+	it("reports a failed start when the bridge is not running", async () => {
 		mockGetZooRemoteControlBridge.mockReturnValue(undefined)
 
-		await expect(
-			webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession" }),
-		).resolves.not.toThrow()
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession" })
+
 		expect(mockSetSessionActive).not.toHaveBeenCalled()
-		expect(mockClineProvider.log).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
+		})
 	})
 
 	it("selects the narrowest ConfigurationTarget for updateVSCodeSetting", async () => {
@@ -6615,7 +6633,7 @@ describe("updateProfileModel", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(undefined)
+		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(true)
 		mockClineProvider.updateProfileModel = updateProfileModel
 	})
 

@@ -38,6 +38,16 @@ describe("bridgeHelpers", () => {
 		]
 		expect(blockingAskTimestamp(messages, 42, false)).toBe(42)
 		expect(blockingAskTimestamp(messages, 42, true)).toBeUndefined()
+		expect(
+			blockingAskTimestamp(
+				[
+					{ ts: 42, type: "say" },
+					{ ts: 42, type: "ask", partial: false },
+				],
+				42,
+				false,
+			),
+		).toBe(42)
 		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
 		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
 	})

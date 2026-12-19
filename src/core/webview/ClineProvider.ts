@@ -2216,7 +2216,8 @@ export class ClineProvider
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
 	 * A `null` patch value clears the key.
 	 */
-	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<void> {
+	/** Resolves false when the update failed; the user has already been shown why. */
+	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<boolean> {
 		let partialState = false
 
 		try {
@@ -2298,6 +2299,7 @@ export class ClineProvider
 				},
 				{ runToCompletion: true },
 			)
+			return true
 		} catch (error) {
 			this.log(`Error update profile model: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`)
 
@@ -2308,6 +2310,7 @@ export class ClineProvider
 						? error.message
 						: t("common:errors.create_api_config"),
 			)
+			return false
 		}
 	}
 
@@ -3421,7 +3424,7 @@ export class ClineProvider
 				}
 			})(),
 			...zooCodeState,
-			remoteControlEnabled: isZooRemoteControlTaskConsented(this.getCurrentTask()?.taskId),
+			remoteControlEnabled: isZooRemoteControlTaskConsented(currentTask?.taskId),
 			remoteControlAvailable: getZooRemoteControlAvailable(),
 			platform: process.platform,
 			arch: process.arch,

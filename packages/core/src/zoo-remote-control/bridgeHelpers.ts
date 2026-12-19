@@ -140,8 +140,9 @@ export function blockingAskTimestamp(
 	settled: boolean,
 ): number | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
-	const blocking = messages.find((message) => message.ts === lastMessageTs)
-	if (!blocking || blocking.type !== "ask" || blocking.partial === true) return undefined
+	// A say can share the ask's millisecond, so match the ask itself.
+	const blocking = messages.find((message) => message.ts === lastMessageTs && message.type === "ask")
+	if (!blocking || blocking.partial === true) return undefined
 	return lastMessageTs
 }
 

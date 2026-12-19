@@ -1,4 +1,4 @@
-import type { ZooRemoteCommand } from "./types.js"
+import type { ZooRemoteCommand, ZooRemoteCommandAck } from "./types.js"
 import type { ZooRemoteControlClient } from "./ZooRemoteControlClient.js"
 
 export type ZooRemoteCommandHostTask = {
@@ -70,10 +70,11 @@ function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBi
 /** A message that can answer an ask must name that ask, so a late delivery cannot hit a newer one. */
 function messageAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteCommand): string | undefined {
 	const pending = task.hasPendingAsk()
-	if (!pending) {
-		return command.type === "answer_followup" ? "no_pending_ask" : undefined
-	}
 	const askTs = command.payload?.askTs
+	if (!pending) {
+		// A reply to an ask that has since closed must not land as new input.
+		return command.type === "answer_followup" || typeof askTs === "number" ? "no_pending_ask" : undefined
+	}
 	if (typeof askTs !== "number") {
 		return "missing_ask_id"
 	}
@@ -97,28 +98,54 @@ function approvalAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteComm
 	return undefined
 }
 
+function hasContent(payload: ZooRemoteCommand["payload"]): boolean {
+	return Boolean(payload?.text?.trim()) || (payload?.images?.length ?? 0) > 0
+}
+
+/**
+ * Session-scoped at-most-once record. An entry resolves to the ack the first delivery sent once the
+ * host action landed, or to undefined when it did not, so the server may deliver the command again.
+ */
+export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | undefined>>
+
 /** Apply one remote command through host callbacks, respecting lifecycle epoch checks. */
 export async function executeRemoteCommand(options: {
 	command: ZooRemoteCommand
 	epoch: number
 	client: Pick<ZooRemoteControlClient, "ackCommand">
 	host: ZooRemoteCommandHost
-	/** Session-scoped at-most-once set (especially for start_task). */
-	handledCommandIds?: Set<string>
+	handledCommands?: ZooRemoteHandledCommands
 }): Promise<void> {
-	const { command, epoch, client, host, handledCommandIds } = options
+	const { command, epoch, host, handledCommands } = options
 
 	if (!host.isLifecycleCurrent(epoch)) {
 		return
 	}
 
-	if (handledCommandIds?.has(command.commandId)) {
-		await client.ackCommand({ commandId: command.commandId, status: "acked" })
+	const earlier = handledCommands?.get(command.commandId)
+	if (earlier) {
+		// A duplicate waits for the first delivery and repeats its result, without applying it again.
+		const ack = await earlier
+		if (ack && host.isLifecycleCurrent(epoch)) {
+			await options.client.ackCommand(ack)
+		}
 		return
 	}
-	// Claim for the in-flight window so concurrent polls cannot double-apply.
-	// Release on every non-applied path so the server can redeliver after a real failure.
-	handledCommandIds?.add(command.commandId)
+
+	let lastAck: ZooRemoteCommandAck | undefined
+	const client: Pick<ZooRemoteControlClient, "ackCommand"> = {
+		ackCommand: (ack) => {
+			lastAck = ack
+			return options.client.ackCommand(ack)
+		},
+	}
+	let settle!: (ack: ZooRemoteCommandAck | undefined) => void
+	handledCommands?.set(
+		command.commandId,
+		new Promise((resolve) => {
+			settle = resolve
+		}),
+	)
 	let applied = false
 
 	try {
@@ -134,6 +161,10 @@ export async function executeRemoteCommand(options: {
 					const bound = bindTask(host, command)
 					if ("errorCode" in bound) {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
+						return
+					}
+					if (!hasContent(command.payload)) {
+						await failCommand(client, host, epoch, command.commandId, "empty_message")
 						return
 					}
 					const askError = messageAskError(bound.task, command)
@@ -256,6 +287,11 @@ export async function executeRemoteCommand(options: {
 					applied = true
 					break
 				case "start_task":
+					// Starting a task replaces the current one, so an empty start would lose it for nothing.
+					if (!hasContent(command.payload)) {
+						await failCommand(client, host, epoch, command.commandId, "empty_task")
+						return
+					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
@@ -314,7 +350,8 @@ export async function executeRemoteCommand(options: {
 		}
 	} finally {
 		if (!applied) {
-			handledCommandIds?.delete(command.commandId)
+			handledCommands?.delete(command.commandId)
 		}
+		settle?.(applied ? lastAck : undefined)
 	}
 }

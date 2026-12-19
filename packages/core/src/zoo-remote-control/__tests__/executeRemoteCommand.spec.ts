@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { executeRemoteCommand } from "../executeRemoteCommand.js"
-import type { ZooRemoteCommandHost, ZooRemoteCommandHostTask } from "../executeRemoteCommand.js"
+import type {
+	ZooRemoteCommandHost,
+	ZooRemoteCommandHostTask,
+	ZooRemoteHandledCommands,
+} from "../executeRemoteCommand.js"
 
 function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteCommandHostTask {
 	return {
@@ -359,7 +363,7 @@ describe("executeRemoteCommand", () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask()
 		const handleModeSwitch = vi.fn().mockRejectedValue(new Error("bad mode"))
-		const handledCommandIds = new Set<string>()
+		const handledCommands: ZooRemoteHandledCommands = new Map()
 		const command = {
 			commandId: "c1",
 			type: "message" as const,
@@ -368,8 +372,8 @@ describe("executeRemoteCommand", () => {
 		}
 		const host = makeHost({ handleModeSwitch, getCurrentTask: () => task })
 
-		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommandIds })
-		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommandIds })
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
 
 		expect(task.submitMessage).toHaveBeenCalledTimes(1)
 		expect(ackCommand).toHaveBeenNthCalledWith(1, {
@@ -378,7 +382,12 @@ describe("executeRemoteCommand", () => {
 			errorCode: "mode_switch_failed",
 			message: "bad mode",
 		})
-		expect(ackCommand).toHaveBeenNthCalledWith(2, { commandId: "c1", status: "acked" })
+		expect(ackCommand).toHaveBeenNthCalledWith(2, {
+			commandId: "c1",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+			message: "bad mode",
+		})
 	})
 
 	it("acks end_remote_session and leaves the remote session", async () => {
@@ -579,14 +588,14 @@ describe("executeRemoteCommand", () => {
 			markStarted()
 			await canFinish
 		})
-		const handledCommandIds = new Set<string>()
+		const handledCommands: ZooRemoteHandledCommands = new Map()
 
 		const firstExecution = executeRemoteCommand({
 			command: { commandId: "dup", type: "start_task", payload: { text: "first" } },
 			epoch: 1,
 			client: { ackCommand },
 			host: makeHost({ startNewTask }),
-			handledCommandIds,
+			handledCommands,
 		})
 		await started
 		const secondExecution = executeRemoteCommand({
@@ -594,29 +603,126 @@ describe("executeRemoteCommand", () => {
 			epoch: 1,
 			client: { ackCommand },
 			host: makeHost({ startNewTask }),
-			handledCommandIds,
+			handledCommands,
 		})
 
 		expect(startNewTask).toHaveBeenCalledTimes(1)
+		await Promise.resolve()
+		expect(ackCommand).not.toHaveBeenCalled()
 		releaseStart()
 		await Promise.all([firstExecution, secondExecution])
 		expect(ackCommand).toHaveBeenCalledTimes(2)
 		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "dup", status: "acked" })
 	})
 
+	it("sends no ack for a duplicate whose first delivery fails, so the server can deliver it again", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let failStart: (error: Error) => void = () => {}
+		const startNewTask = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					failStart = reject
+				}),
+		)
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		const host = makeHost({ startNewTask })
+		const command = { commandId: "dup", type: "start_task" as const, payload: { text: "go" } }
+
+		const first = executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		const second = executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		await Promise.resolve()
+		failStart(new Error("boom"))
+		await Promise.all([first, second])
+
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "dup",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "boom",
+		})
+		expect(handledCommands.has("dup")).toBe(false)
+	})
+
+	it("refuses a start with no text or images, so the current task is not replaced", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const startNewTask = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "start_task", payload: { text: "  " } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+		})
+
+		expect(startNewTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "empty_task" })
+	})
+
+	it("refuses an empty message or answer, but accepts images alone", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+		const host = makeHost({ getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "" } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+		await executeRemoteCommand({
+			command: { commandId: "c2", type: "answer_followup", taskId: "t1", payload: { askTs: 42 } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+		await executeRemoteCommand({
+			command: {
+				commandId: "c3",
+				type: "message",
+				taskId: "t1",
+				payload: { askTs: 42, images: ["data:image/png;base64,AA=="] },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(ackCommand).toHaveBeenNthCalledWith(1, { commandId: "c1", status: "failed", errorCode: "empty_message" })
+		expect(ackCommand).toHaveBeenNthCalledWith(2, { commandId: "c2", status: "failed", errorCode: "empty_message" })
+		expect(task.submitMessage).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenNthCalledWith(3, { commandId: "c3", status: "acked" })
+	})
+
+	it("refuses a reply to an ask that has already closed instead of queuing it", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "yes", askTs: 42 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "no_pending_ask" })
+	})
+
 	it("releases a failed commandId so redelivery can retry", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const startNewTask = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(undefined)
-		const handledCommandIds = new Set<string>()
+		const handledCommands: ZooRemoteHandledCommands = new Map()
 
 		await executeRemoteCommand({
 			command: { commandId: "retry-me", type: "start_task", payload: { text: "go" } },
 			epoch: 1,
 			client: { ackCommand },
 			host: makeHost({ startNewTask }),
-			handledCommandIds,
+			handledCommands,
 		})
-		expect(handledCommandIds.has("retry-me")).toBe(false)
+		expect(handledCommands.has("retry-me")).toBe(false)
 		expect(ackCommand).toHaveBeenLastCalledWith({
 			commandId: "retry-me",
 			status: "failed",
@@ -629,11 +735,11 @@ describe("executeRemoteCommand", () => {
 			epoch: 1,
 			client: { ackCommand },
 			host: makeHost({ startNewTask }),
-			handledCommandIds,
+			handledCommands,
 		})
 
 		expect(startNewTask).toHaveBeenCalledTimes(2)
-		expect(handledCommandIds.has("retry-me")).toBe(true)
+		expect(handledCommands.has("retry-me")).toBe(true)
 		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "retry-me", status: "acked" })
 	})
 

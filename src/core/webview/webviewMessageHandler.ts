@@ -2480,7 +2480,11 @@ export const webviewMessageHandler = async (
 			let success = false
 			try {
 				const { getZooRemoteControlBridge } = await import("../../extension")
-				await getZooRemoteControlBridge()?.setSessionActive(starting)
+				const bridge = getZooRemoteControlBridge()
+				if (!bridge) throw new Error("remote control is not running")
+				const taskId = provider.getCurrentTask()?.taskId
+				if (starting && message.text && message.text !== taskId) throw new Error("the task changed")
+				await bridge.setSessionActive(starting, taskId)
 				success = true
 			} catch (error) {
 				provider.log(

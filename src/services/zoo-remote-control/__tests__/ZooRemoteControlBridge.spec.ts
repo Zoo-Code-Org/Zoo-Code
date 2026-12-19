@@ -3,7 +3,11 @@ import { EventEmitter } from "events"
 
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 
-import { isZooRemoteControlTaskConsented, type ZooRemoteControlClient } from "@roo-code/core"
+import {
+	getZooRemoteControlAvailable,
+	isZooRemoteControlTaskConsented,
+	type ZooRemoteControlClient,
+} from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
 
@@ -133,10 +137,11 @@ describe("ZooRemoteControlBridge", () => {
 		})
 		if (sessionActive) {
 			// The user opts in from the task header, which consents the task open at that moment.
-			if (!(provider.getCurrentTask as () => { taskId?: string } | undefined)()?.taskId) {
+			const currentTaskId = (provider.getCurrentTask as () => { taskId?: string } | undefined)()?.taskId
+			if (!currentTaskId) {
 				provider.getCurrentTask.mockReturnValueOnce({ taskId: "task-1" })
 			}
-			void bridge.setSessionActive(true)
+			void bridge.setSessionActive(true, currentTaskId ?? "task-1")
 		}
 		return bridge
 	}
@@ -266,6 +271,34 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("reports a failed model switch to the dashboard instead of acking it", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		Object.assign(provider, {
+			getState: vi.fn().mockResolvedValue({ currentApiConfigName: "default", customModes: [] }),
+			updateProfileModel: vi.fn().mockResolvedValue(false),
+		})
+		client.getCommands.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-model", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith(
+			expect.objectContaining({ commandId: "cmd-model", status: "failed", errorCode: "execution_failed" }),
+		)
+		expect(client.ackCommand).not.toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
 	it("executes a remote message command and acks success", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -320,6 +353,46 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("does not report the connection as available until a request succeeds", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		client.postPresence.mockResolvedValue({ ok: false, status: 500 })
+		client.postSnapshot.mockResolvedValue({ ok: false, status: 500 })
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(bridge.isActive()).toBe(true)
+		expect(getZooRemoteControlAvailable()).toBe(false)
+		bridge.dispose()
+	})
+
+	it("sends the parent's snapshot once it is current again after its subtask returns", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask({ taskId: "task-1" })
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		client.postSnapshot.mockClear()
+
+		api.emit(RooCodeEventName.TaskDelegationCompleted, "task-1", "child-1", "done")
+		api.emit(RooCodeEventName.TaskInteractive, "task-1")
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		await vi.advanceTimersByTimeAsync(0)
+		expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+		bridge.dispose()
+	})
+
 	it("publishes non-partial message events while active", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -360,7 +433,7 @@ describe("ZooRemoteControlBridge", () => {
 		useLiveTask({ taskId: "task-1" })
 
 		const bridge = createBridge()
-		await bridge.setSessionActive(true)
+		await bridge.setSessionActive(true, "task-1")
 		await vi.advanceTimersByTimeAsync(0)
 		client.postEvents.mockClear()
 		client.postSnapshot.mockClear()
@@ -392,6 +465,20 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("does not share a task other than the one whose header asked", async () => {
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask({ taskId: "task-a" })
+
+		const bridge = createBridge()
+		await expect(bridge.setSessionActive(true, "task-b")).rejects.toThrow(
+			"remote session requires the task that asked for it to be current",
+		)
+		expect(bridge.isSessionActive()).toBe(false)
+	})
+
 	it("does not start a session when there is no live task", async () => {
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
 		provider.contextProxy.getProviderSettings.mockReturnValue({
@@ -399,7 +486,9 @@ describe("ZooRemoteControlBridge", () => {
 		})
 
 		const bridge = createBridge()
-		await expect(bridge.setSessionActive(true)).rejects.toThrow("remote session requires a task")
+		await expect(bridge.setSessionActive(true, "task-1")).rejects.toThrow(
+			"remote session requires the task that asked for it to be current",
+		)
 		expect(bridge.isSessionActive()).toBe(false)
 		expect(bridge.isActive()).toBe(false)
 		expect(client.postPresence).not.toHaveBeenCalled()
@@ -972,7 +1061,7 @@ describe("ZooRemoteControlBridge", () => {
 			apiProvider: providerIdentifiers.zooGateway,
 		})
 		useLiveTask()
-		await bridge.setSessionActive(true)
+		await bridge.setSessionActive(true, "task-1")
 		await vi.advanceTimersByTimeAsync(0)
 		expect(bridge.isActive()).toBe(true)
 
