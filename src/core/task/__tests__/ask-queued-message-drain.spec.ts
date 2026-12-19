@@ -186,6 +186,19 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For a later turn")
 	})
 
+	it.each([
+		{ tool: "readFile", allow: "alwaysAllowReadOnly" },
+		{ tool: "newFileCreated", allow: "alwaysAllowWrite" },
+	] as const)("leaves feedback queued when $tool is auto-approved", async ({ tool, allow }) => {
+		const task = await createTask({ getState: async () => ({ autoApprovalEnabled: true, [allow]: true }) })
+		task.messageQueueService.addMessage("For the next request")
+
+		const result = await task.ask("tool", JSON.stringify({ tool, path: "a.txt" }), false)
+
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For the next request")
+	})
+
 	it("does not auto-approve a protected command ask from a queued message", async () => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowExecute: true }),

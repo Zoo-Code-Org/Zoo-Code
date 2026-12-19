@@ -155,6 +155,8 @@ Merged PR #1625 changed the confirmed downstream readers: `getEnvironmentDetails
 
 `QueuedDelivery.tla` checks that an added message stays queued until an ask consumes it or the next API request saves it. The `EarlyAck` fault removes a claimed message before saving and violates `NoLoss`. The model treats mention expansion and storage as success or failure. It does not model process restart or other processes.
 
+`QueuedFirstTurn.tla` checks that deleting queued feedback cannot erase the original task turn. Its `EarlyMerge` fault puts feedback in the first API turn and fails `TaskPreserved`. The fixed policy sends first-turn queued feedback at a later request. A focused `Task` test runs the actual request boundary and `MessageManager` rewind.
+
 `scripts/check-queue-ask-landing.ts` explores the real `MessageQueueService` through claim, release, save, acknowledge, ask, edit, and user removal actions. It checks conservation for two messages across bounded action orders. Focused `Task` tests check the actual request and ask boundaries. The script does not execute `Task` because it requires the VS Code host.
 
 ## Task fan-out protocol model

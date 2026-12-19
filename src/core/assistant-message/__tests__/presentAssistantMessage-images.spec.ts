@@ -156,11 +156,11 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 		expect(imageBlocks[0].source.data).toBe("base64ImageData")
 	})
 
-	it("keeps image-only feedback when a native MCP approval is declined", async () => {
+	it.each([false, true])("keeps image-only feedback when native MCP approval is %s", async (approved) => {
 		mockTask.assistantMessageContent = [
 			{
 				type: "mcp_tool_use",
-				id: "call_mcp_image_denied",
+				id: "call_mcp_image_feedback",
 				name: "mcp_server_tool",
 				serverName: "server",
 				toolName: "tool",
@@ -168,18 +168,19 @@ describe("presentAssistantMessage - Image Handling in Native Tool Calling", () =
 				partial: false,
 			},
 		]
-		mockTask.ask = vi
-			.fn()
-			.mockResolvedValue({ response: "messageResponse", images: ["data:image/png;base64,AA=="] })
+		mockTask.ask = vi.fn().mockResolvedValue({
+			response: approved ? "yesButtonClicked" : "messageResponse",
+			images: ["data:image/png;base64,AA=="],
+		})
 		mockTask.providerRef = { deref: () => ({ getMcpHub: () => undefined }) }
 		const handle = vi.spyOn(useMcpToolTool, "handle").mockImplementation(async (_task, _block, callbacks) => {
-			await callbacks.askApproval("tool", "MCP approval")
+			if (await callbacks.askApproval("tool", "MCP approval")) callbacks.pushToolResult("MCP result")
 		})
 		try {
 			await presentAssistantMessage(mockTask as unknown as Task, baseSnapshot)
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", undefined, ["data:image/png;base64,AA=="])
 			expect(mockTask.userMessageContent).toContainEqual(
-				expect.objectContaining({ type: "tool_result", tool_use_id: "call_mcp_image_denied" }),
+				expect.objectContaining({ type: "tool_result", tool_use_id: "call_mcp_image_feedback" }),
 			)
 			expect(mockTask.userMessageContent).toContainEqual(expect.objectContaining({ type: "image" }))
 		} finally {

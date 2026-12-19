@@ -4121,7 +4121,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
 			const firstAttempt = (currentItem.retryAttempt ?? 0) === 0
-			const queuedMessage = firstAttempt && !this.abort ? this.messageQueueService.claimNextMessage() : undefined
+			const queuedMessage =
+				firstAttempt && !this.abort && this.apiConversationHistory.length > 0
+					? this.messageQueueService.claimNextMessage()
+					: undefined
 			const shouldAddUserMessage =
 				!!queuedMessage ||
 				shouldAddUserMessageToHistory({
