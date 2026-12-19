@@ -15,7 +15,16 @@
 		"openApiHistory": "API इतिहास खोलें",
 		"openUiHistory": "UI इतिहास खोलें",
 		"backToParentTask": "मूल कार्य",
-		"waitingOnSubtask": "उपकार्य की प्रतीक्षा"
+		"waitingOnSubtask": "उपकार्य की प्रतीक्षा",
+		"steerRemotely": "इस कार्य को दूर से चलाएँ",
+		"steerRemotelyStarting": "शुरू हो रहा है…",
+		"steerRemotelyHint": "इस कार्य की बातचीत, इसके शुरू किए गए उप-कार्य, फ़ाइलों की सामग्री और कमांड आउटपुट आपके Zoo खाते में भेजता है। Zoo यह ट्रांसक्रिप्ट 7 दिनों तक रखता है ताकि आप डैशबोर्ड से कार्य को स्वीकृत कर सकें, जवाब दे सकें और जारी रख सकें।",
+		"steerRemotelyNeedsGateway": "कार्य को दूर से चलाने के लिए पहले इस प्रोफ़ाइल को Zoo Gateway पर बदलें।",
+		"steerRemotelyOpenSettings": "सेटिंग्स खोलें",
+		"steerRemotelyActive": "रिमोट सत्र सक्रिय है। इस कार्य को Zoo डैशबोर्ड से नियंत्रित करें।",
+		"steerRemotelyUnavailable": "रिमोट सत्र चालू है, लेकिन Zoo डैशबोर्ड तक पहुँचा नहीं जा सकता। थोड़ी देर में फिर से प्रयास करें या अपना कनेक्शन जाँचें।",
+		"openRemoteDashboard": "डैशबोर्ड खोलें",
+		"endRemoteSession": "रिमोट सत्र समाप्त करें"
 	},
 	"unpin": "पिन करें",
 	"pin": "अवपिन करें",

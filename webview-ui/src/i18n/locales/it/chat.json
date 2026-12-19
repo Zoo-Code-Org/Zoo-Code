@@ -15,7 +15,16 @@
 		"openApiHistory": "Apri cronologia API",
 		"openUiHistory": "Apri cronologia UI",
 		"backToParentTask": "Attività principale",
-		"waitingOnSubtask": "In attesa di sottoattività"
+		"waitingOnSubtask": "In attesa di sottoattività",
+		"steerRemotely": "Controlla questa attività da remoto",
+		"steerRemotelyStarting": "Avvio…",
+		"steerRemotelyHint": "Invia la conversazione di questa attività, comprese le sottoattività che avvia, il contenuto dei file e l'output dei comandi al tuo account Zoo. Zoo conserva questa trascrizione per 7 giorni così puoi approvare, rispondere e continuare l'attività dalla dashboard.",
+		"steerRemotelyNeedsGateway": "Passa questo profilo a Zoo Gateway per poter controllare l'attività da remoto.",
+		"steerRemotelyOpenSettings": "Apri impostazioni",
+		"steerRemotelyActive": "La sessione remota è attiva. Controlla questa attività dalla dashboard di Zoo.",
+		"steerRemotelyUnavailable": "La sessione remota è attiva, ma la dashboard di Zoo non è raggiungibile. Riprova tra poco o controlla la connessione.",
+		"openRemoteDashboard": "Apri dashboard",
+		"endRemoteSession": "Termina sessione remota"
 	},
 	"unpin": "Rilascia",
 	"pin": "Fissa",

@@ -15,7 +15,16 @@
 		"openApiHistory": "API履歴を開く",
 		"openUiHistory": "UI履歴を開く",
 		"backToParentTask": "親タスク",
-		"waitingOnSubtask": "サブタスク待ち"
+		"waitingOnSubtask": "サブタスク待ち",
+		"steerRemotely": "このタスクをリモートで操作",
+		"steerRemotelyStarting": "開始中…",
+		"steerRemotelyHint": "このタスクの会話（開始したサブタスクを含む）、ファイルの内容、コマンド出力を Zoo アカウントに送信します。ダッシュボードから承認、返信、タスクの続行ができるよう、Zoo はこの記録を 7 日間保存します。",
+		"steerRemotelyNeedsGateway": "タスクをリモートで操作するには、このプロファイルを Zoo Gateway に切り替えてください。",
+		"steerRemotelyOpenSettings": "設定を開く",
+		"steerRemotelyActive": "リモートセッションが有効です。Zoo ダッシュボードからこのタスクを操作できます。",
+		"steerRemotelyUnavailable": "リモートセッションはオンですが、Zoo ダッシュボードに接続できません。しばらくしてから再試行するか、接続を確認してください。",
+		"openRemoteDashboard": "ダッシュボードを開く",
+		"endRemoteSession": "リモートセッションを終了"
 	},
 	"unpin": "ピン留めを解除",
 	"pin": "ピン留め",

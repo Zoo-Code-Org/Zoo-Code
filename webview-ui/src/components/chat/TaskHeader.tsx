@@ -1,4 +1,5 @@
 import { memo, useRef, useState, useMemo } from "react"
+import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import {
 	ChevronUp,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react"
 import prettyBytes from "pretty-bytes"
 
-import type { ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, type ClineMessage, type ExtensionMessage } from "@roo-code/types"
 
 import { getModelMaxOutputTokens } from "@roo/api"
 
@@ -65,7 +66,16 @@ const TaskHeader = ({
 	todos,
 }: TaskHeaderProps) => {
 	const { t } = useAppTranslation()
-	const { apiConfiguration, currentTaskItem, timeFormat, dateFormat } = useExtensionState()
+	const {
+		apiConfiguration,
+		currentTaskItem,
+		timeFormat,
+		dateFormat,
+		zooCodeIsAuthenticated,
+		zooCodeBaseUrl,
+		remoteControlEnabled,
+		remoteControlAvailable,
+	} = useExtensionState()
 	const { id: modelId, info: model } = useSelectedModel(apiConfiguration)
 	const [isTaskExpanded, setIsTaskExpanded] = useState(false)
 	const [isRenaming, setIsRenaming] = useState(false)
@@ -74,6 +84,35 @@ const TaskHeader = ({
 	const textContainerRef = useRef<HTMLDivElement>(null)
 	const textRef = useRef<HTMLDivElement>(null)
 	const contextWindow = model?.contextWindow || 1
+
+	const isZooGateway = apiConfiguration?.apiProvider === providerIdentifiers.zooGateway
+	const canShowRemoteSteer = Boolean(zooCodeIsAuthenticated && currentTaskItem)
+
+	const openRemoteDashboard = () => {
+		const base = (zooCodeBaseUrl || "https://www.zoocode.dev").replace(/\/$/, "")
+		vscode.postMessage({ type: "openExternal", url: `${base}/dashboard/agents/ide` })
+	}
+
+	const openProviderSettings = () => {
+		vscode.postMessage({ type: "switchTab", tab: "settings" })
+	}
+
+	// Connecting takes a few seconds; the extension reports when it has finished, whether it worked or not.
+	const [steerStarting, setSteerStarting] = useState(false)
+	useEvent("message", (event: MessageEvent) => {
+		const message: ExtensionMessage = event.data
+		if (message.type === "remoteControlSessionStarted") setSteerStarting(false)
+	})
+
+	const startRemoteSessionAndOpenDashboard = () => {
+		setSteerStarting(true)
+		vscode.postMessage({ type: "startRemoteControlSession", text: currentTaskItem?.id })
+		openRemoteDashboard()
+	}
+
+	const endRemoteSession = () => {
+		vscode.postMessage({ type: "endRemoteControlSession" })
+	}
 
 	// Calculate maxTokens (reserved for output) once for reuse in percentage and tooltip
 	const maxTokens = useMemo(
@@ -143,6 +182,81 @@ const TaskHeader = ({
 						<span className="codicon codicon-sync text-[11px]" />
 						{t("chat:task.waitingOnSubtask")}
 						<ArrowRight className="size-3" />
+					</Button>
+				</div>
+			)}
+			{canShowRemoteSteer && isZooGateway && remoteControlEnabled && remoteControlAvailable && (
+				<div
+					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-badge-background/80 p-2 text-sm text-vscode-badge-foreground"
+					onClick={(e) => e.stopPropagation()}
+					data-testid="remote-steer-active">
+					<span>{t("chat:task.steerRemotelyActive")}</span>
+					<div className="flex shrink-0 items-center gap-2">
+						<button
+							type="button"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							onClick={openRemoteDashboard}>
+							{t("chat:task.openRemoteDashboard")}
+						</button>
+						<button
+							type="button"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							onClick={endRemoteSession}>
+							{t("chat:task.endRemoteSession")}
+						</button>
+					</div>
+				</div>
+			)}
+			{canShowRemoteSteer && isZooGateway && remoteControlEnabled && !remoteControlAvailable && (
+				<div
+					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
+					onClick={(e) => e.stopPropagation()}
+					data-testid="remote-steer-unavailable">
+					<span className="text-vscode-descriptionForeground">{t("chat:task.steerRemotelyUnavailable")}</span>
+					<div className="flex shrink-0 items-center gap-2">
+						<button
+							type="button"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							onClick={openRemoteDashboard}>
+							{t("chat:task.openRemoteDashboard")}
+						</button>
+						<button
+							type="button"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							onClick={endRemoteSession}>
+							{t("chat:task.endRemoteSession")}
+						</button>
+					</div>
+				</div>
+			)}
+			{canShowRemoteSteer && isZooGateway && !remoteControlEnabled && (
+				<div
+					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
+					onClick={(e) => e.stopPropagation()}
+					data-testid="remote-steer-offer">
+					<span className="min-w-0 flex-1 text-vscode-descriptionForeground">
+						{t("chat:task.steerRemotelyHint")}
+					</span>
+					<Button
+						variant="primary"
+						size="sm"
+						disabled={steerStarting}
+						aria-busy={steerStarting}
+						onClick={startRemoteSessionAndOpenDashboard}>
+						{steerStarting ? t("chat:task.steerRemotelyStarting") : t("chat:task.steerRemotely")}
+					</Button>
+				</div>
+			)}
+			{canShowRemoteSteer && !isZooGateway && (
+				<div
+					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
+					onClick={(e) => e.stopPropagation()}
+					data-testid="remote-steer-needs-gateway">
+					<span className="text-vscode-descriptionForeground">
+						{t("chat:task.steerRemotelyNeedsGateway")}
+					</span>
+					<Button variant="primary" size="sm" onClick={openProviderSettings}>
+						{t("chat:task.steerRemotelyOpenSettings")}
 					</Button>
 				</div>
 			)}

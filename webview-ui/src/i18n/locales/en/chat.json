@@ -15,7 +15,16 @@
 		"openApiHistory": "Open API History",
 		"openUiHistory": "Open UI History",
 		"backToParentTask": "Parent task",
-		"waitingOnSubtask": "Waiting on subtask"
+		"waitingOnSubtask": "Waiting on subtask",
+		"steerRemotely": "Steer this task remotely",
+		"steerRemotelyStarting": "Starting…",
+		"steerRemotelyHint": "Sends this task's conversation, including any subtasks it starts, its file contents and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply and continue the task from the dashboard.",
+		"steerRemotelyNeedsGateway": "Switch this profile to Zoo Gateway before you can steer the task remotely.",
+		"steerRemotelyOpenSettings": "Open settings",
+		"steerRemotelyActive": "Remote session is active. Control this task from the Zoo dashboard.",
+		"steerRemotelyUnavailable": "Remote session is on, but the Zoo dashboard can't be reached. Retry shortly or check your connection.",
+		"openRemoteDashboard": "Open dashboard",
+		"endRemoteSession": "End remote session"
 	},
 	"unpin": "Unpin",
 	"pin": "Pin",

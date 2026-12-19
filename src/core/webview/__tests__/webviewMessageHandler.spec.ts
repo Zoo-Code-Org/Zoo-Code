@@ -71,6 +71,17 @@ vi.mock("../rulesMessageHandler", () => ({
 	handleOpenRulesDirectory: vi.fn(),
 }))
 
+const mockSetSessionActive = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockGetZooRemoteControlBridge = vi.hoisted(() =>
+	vi.fn((): { setSessionActive: typeof mockSetSessionActive } | undefined => ({
+		setSessionActive: mockSetSessionActive,
+	})),
+)
+
+vi.mock("../../../extension", () => ({
+	getZooRemoteControlBridge: () => mockGetZooRemoteControlBridge(),
+}))
+
 // The save tests script the configuration state directly, so the import entry
 // points stay mocks. The lock is the module's own, delegated through the mock: the
 // save and the import are the two writers it serialises, and a case can only show
@@ -6443,6 +6454,98 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		await Promise.resolve()
 
 		expect(TelemetryService.instance.updateTelemetryState).not.toHaveBeenCalled()
+	})
+})
+
+describe("webviewMessageHandler - remote control session", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mockSetSessionActive.mockResolvedValue(undefined)
+		mockGetZooRemoteControlBridge.mockImplementation(() => ({ setSessionActive: mockSetSessionActive }))
+	})
+
+	it("starts and ends a remote session through the bridge", async () => {
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+		await webviewMessageHandler(mockClineProvider, { type: "endRemoteControlSession" })
+
+		expect(mockSetSessionActive).toHaveBeenNthCalledWith(1, true, "task-1")
+		expect(mockSetSessionActive).toHaveBeenNthCalledWith(2, false, "task-1")
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: true,
+		})
+	})
+
+	it("reports a failed start when the panel's task is no longer the one that asked", async () => {
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-2" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+
+		expect(mockSetSessionActive).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
+		})
+	})
+
+	it("reports a failed start when the bridge is not running", async () => {
+		mockGetZooRemoteControlBridge.mockReturnValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession" })
+
+		expect(mockSetSessionActive).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
+		})
+	})
+
+	it("selects the narrowest ConfigurationTarget for updateVSCodeSetting", async () => {
+		const update = vi.fn().mockResolvedValue(undefined)
+		const inspect = vi
+			.fn()
+			.mockReturnValueOnce({ workspaceFolderValue: true })
+			.mockReturnValueOnce({ workspaceValue: false })
+			.mockReturnValueOnce({ globalValue: undefined })
+
+		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+			inspect,
+			update,
+			get: vi.fn(),
+		} as never)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateVSCodeSetting",
+			setting: "terminal.integrated.inheritEnv",
+			bool: true,
+		})
+		expect(update).toHaveBeenLastCalledWith(
+			"terminal.integrated.inheritEnv",
+			true,
+			vscode.ConfigurationTarget.WorkspaceFolder,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateVSCodeSetting",
+			setting: "terminal.integrated.inheritEnv",
+			bool: false,
+		})
+		expect(update).toHaveBeenLastCalledWith(
+			"terminal.integrated.inheritEnv",
+			false,
+			vscode.ConfigurationTarget.Workspace,
+		)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateVSCodeSetting",
+			setting: "terminal.integrated.inheritEnv",
+			bool: true,
+		})
+		expect(update).toHaveBeenLastCalledWith(
+			"terminal.integrated.inheritEnv",
+			true,
+			vscode.ConfigurationTarget.Global,
+		)
 	})
 })
 

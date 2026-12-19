@@ -15,7 +15,16 @@
 		"openApiHistory": "Ouvrir l'historique de l'API",
 		"openUiHistory": "Ouvrir l'historique de l'UI",
 		"backToParentTask": "Tâche parente",
-		"waitingOnSubtask": "En attente de sous-tâche"
+		"waitingOnSubtask": "En attente de sous-tâche",
+		"steerRemotely": "Piloter cette tâche à distance",
+		"steerRemotelyStarting": "Démarrage…",
+		"steerRemotelyHint": "Envoie la conversation de cette tâche, y compris les sous-tâches qu'elle lance, le contenu des fichiers et la sortie des commandes à ton compte Zoo. Zoo conserve cette transcription pendant 7 jours pour que tu puisses approuver, répondre et poursuivre la tâche depuis le tableau de bord.",
+		"steerRemotelyNeedsGateway": "Passe ce profil sur Zoo Gateway pour pouvoir piloter la tâche à distance.",
+		"steerRemotelyOpenSettings": "Ouvrir les paramètres",
+		"steerRemotelyActive": "La session à distance est active. Pilote cette tâche depuis le tableau de bord Zoo.",
+		"steerRemotelyUnavailable": "La session à distance est activée, mais le tableau de bord Zoo est injoignable. Réessaie dans un instant ou vérifie ta connexion.",
+		"openRemoteDashboard": "Ouvrir le tableau de bord",
+		"endRemoteSession": "Terminer la session à distance"
 	},
 	"unpin": "Désépingler",
 	"pin": "Épingler",

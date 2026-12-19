@@ -15,7 +15,16 @@
 		"openApiHistory": "Otwórz historię API",
 		"openUiHistory": "Otwórz historię UI",
 		"backToParentTask": "Zadanie nadrzędne",
-		"waitingOnSubtask": "Oczekuje na podzadanie"
+		"waitingOnSubtask": "Oczekuje na podzadanie",
+		"steerRemotely": "Steruj tym zadaniem zdalnie",
+		"steerRemotelyStarting": "Uruchamianie…",
+		"steerRemotelyHint": "Wysyła rozmowę z tego zadania, w tym uruchomione przez nie podzadania, zawartość plików i wyniki poleceń na Twoje konto Zoo. Zoo przechowuje ten zapis przez 7 dni, abyś mógł zatwierdzać, odpowiadać i kontynuować zadanie z panelu.",
+		"steerRemotelyNeedsGateway": "Przełącz ten profil na Zoo Gateway, aby sterować zadaniem zdalnie.",
+		"steerRemotelyOpenSettings": "Otwórz ustawienia",
+		"steerRemotelyActive": "Sesja zdalna jest aktywna. Steruj tym zadaniem z panelu Zoo.",
+		"steerRemotelyUnavailable": "Sesja zdalna jest włączona, ale panel Zoo jest nieosiągalny. Spróbuj ponownie za chwilę lub sprawdź połączenie.",
+		"openRemoteDashboard": "Otwórz panel",
+		"endRemoteSession": "Zakończ sesję zdalną"
 	},
 	"unpin": "Odepnij",
 	"pin": "Przypnij",

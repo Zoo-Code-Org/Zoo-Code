@@ -2474,12 +2474,43 @@ export const webviewMessageHandler = async (
 			stopTts()
 			break
 
+		case "startRemoteControlSession":
+		case "endRemoteControlSession": {
+			const starting = message.type === "startRemoteControlSession"
+			let success = false
+			try {
+				const { getZooRemoteControlBridge } = await import("../../extension")
+				const bridge = getZooRemoteControlBridge()
+				if (!bridge) throw new Error("remote control is not running")
+				const taskId = provider.getCurrentTask()?.taskId
+				if (starting && message.text && message.text !== taskId) throw new Error("the task changed")
+				await bridge.setSessionActive(starting, taskId)
+				success = true
+			} catch (error) {
+				provider.log(
+					`[ZooRemoteControl] session toggle failed: ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+			if (starting) {
+				await provider.postMessageToWebview({ type: "remoteControlSessionStarted", success })
+			}
+			break
+		}
 		case "updateVSCodeSetting": {
-			const { setting, value } = message
+			const { setting } = message
+			const value = message.bool ?? message.value
 
 			if (setting !== undefined && value !== undefined) {
 				if (ALLOWED_VSCODE_SETTINGS.has(setting)) {
-					await vscode.workspace.getConfiguration().update(setting, value, true)
+					const config = vscode.workspace.getConfiguration()
+					const inspected = config.inspect(setting)
+					const target =
+						inspected?.workspaceFolderValue !== undefined
+							? vscode.ConfigurationTarget.WorkspaceFolder
+							: inspected?.workspaceValue !== undefined
+								? vscode.ConfigurationTarget.Workspace
+								: vscode.ConfigurationTarget.Global
+					await config.update(setting, value, target)
 				} else {
 					vscode.window.showErrorMessage(`Cannot update restricted VSCode setting: ${setting}`)
 				}

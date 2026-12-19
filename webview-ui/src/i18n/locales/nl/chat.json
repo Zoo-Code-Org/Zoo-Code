@@ -15,7 +15,16 @@
 		"openApiHistory": "API-geschiedenis openen",
 		"openUiHistory": "UI-geschiedenis openen",
 		"backToParentTask": "Bovenliggende taak",
-		"waitingOnSubtask": "Wacht op subtaak"
+		"waitingOnSubtask": "Wacht op subtaak",
+		"steerRemotely": "Deze taak op afstand besturen",
+		"steerRemotelyStarting": "Bezig met starten…",
+		"steerRemotelyHint": "Stuurt het gesprek van deze taak, inclusief subtaken die ze start, de bestandsinhoud en de opdrachtuitvoer naar je Zoo-account. Zoo bewaart dat verslag 7 dagen zodat je de taak vanuit het dashboard kunt goedkeuren, beantwoorden en voortzetten.",
+		"steerRemotelyNeedsGateway": "Zet dit profiel op Zoo Gateway om de taak op afstand te kunnen besturen.",
+		"steerRemotelyOpenSettings": "Instellingen openen",
+		"steerRemotelyActive": "De externe sessie is actief. Bestuur deze taak vanuit het Zoo-dashboard.",
+		"steerRemotelyUnavailable": "De externe sessie staat aan, maar het Zoo-dashboard is niet bereikbaar. Probeer het zo opnieuw of controleer je verbinding.",
+		"openRemoteDashboard": "Dashboard openen",
+		"endRemoteSession": "Externe sessie beëindigen"
 	},
 	"unpin": "Losmaken",
 	"pin": "Vastmaken",

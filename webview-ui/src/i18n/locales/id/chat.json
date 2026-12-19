@@ -15,7 +15,16 @@
 		"openApiHistory": "Buka Riwayat API",
 		"openUiHistory": "Buka Riwayat UI",
 		"backToParentTask": "Tugas Induk",
-		"waitingOnSubtask": "Menunggu subtugas"
+		"waitingOnSubtask": "Menunggu subtugas",
+		"steerRemotely": "Kendalikan tugas ini dari jarak jauh",
+		"steerRemotelyStarting": "Memulai…",
+		"steerRemotelyHint": "Mengirim percakapan tugas ini, termasuk subtugas yang dimulainya, isi file, dan output perintah ke akun Zoo Anda. Zoo menyimpan transkrip itu selama 7 hari agar Anda dapat menyetujui, membalas, dan melanjutkan tugas dari dasbor.",
+		"steerRemotelyNeedsGateway": "Ubah profil ini ke Zoo Gateway agar dapat mengendalikan tugas dari jarak jauh.",
+		"steerRemotelyOpenSettings": "Buka pengaturan",
+		"steerRemotelyActive": "Sesi jarak jauh aktif. Kendalikan tugas ini dari dasbor Zoo.",
+		"steerRemotelyUnavailable": "Sesi jarak jauh aktif, tetapi dasbor Zoo tidak dapat dijangkau. Coba lagi sebentar lagi atau periksa koneksi Anda.",
+		"openRemoteDashboard": "Buka dasbor",
+		"endRemoteSession": "Akhiri sesi jarak jauh"
 	},
 	"history": {
 		"title": "Riwayat"
