@@ -1207,7 +1207,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		)
 		expect(mockGetModels).toHaveBeenCalledWith({ provider: providerIdentifiers.vercelAiGateway }, expect.anything())
 		expect(mockGetModels).toHaveBeenCalledWith(
-			{ provider: providerIdentifiers.zooPaaS, apiKey: undefined },
+			{ provider: providerIdentifiers.zooPass, apiKey: undefined },
 			expect.anything(),
 		)
 		expect(mockGetModels).toHaveBeenCalledWith(
@@ -1242,7 +1242,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
-				"zoo-paas": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: mockModels,
 				ollama: {},
@@ -1542,7 +1542,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
-				"zoo-paas": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -1576,7 +1576,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty
 			.mockResolvedValueOnce(mockModels) // unbound
 			.mockResolvedValueOnce(mockModels) // vercel-ai-gateway
-			.mockResolvedValueOnce(mockModels) // zoo-paas
+			.mockResolvedValueOnce(mockModels) // zoo-pass
 			.mockResolvedValueOnce(mockModels) // zoo-gateway
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm
 			.mockResolvedValueOnce(mockModels) // opencode-go
@@ -1610,7 +1610,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: {},
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
-				"zoo-paas": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -1635,7 +1635,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty
 			.mockRejectedValueOnce(new Error("Unbound error")) // unbound
 			.mockRejectedValueOnce(new Error("Vercel AI Gateway error")) // vercel-ai-gateway
-			.mockRejectedValueOnce(new Error("Zoo PaaS error")) // zoo-paas
+			.mockRejectedValueOnce(new Error("Zoo Pass error")) // zoo-pass
 			.mockRejectedValueOnce(new Error("Zoo Gateway error")) // zoo-gateway
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm
 
@@ -1675,8 +1675,8 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "singleRouterModelFetchResponse",
 			success: false,
-			error: "Zoo PaaS error",
-			values: { provider: providerIdentifiers.zooPaaS },
+			error: "Zoo Pass error",
+			values: { provider: providerIdentifiers.zooPass },
 		})
 
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
@@ -5981,7 +5981,7 @@ describe("zooCodeSignOut", () => {
 		vi.clearAllMocks()
 	})
 
-	it("disconnects Zoo Code and clears tokens from Zoo Gateway and Zoo PaaS profiles", async () => {
+	it("disconnects Zoo Code and clears tokens from Zoo Gateway and Zoo Pass profiles", async () => {
 		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
 		const upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
 		const saveConfig = vi.fn().mockResolvedValue(undefined)
@@ -5994,7 +5994,7 @@ describe("zooCodeSignOut", () => {
 		;(mockClineProvider as any).providerSettingsManager = {
 			listConfig: vi.fn().mockResolvedValue([
 				{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
-				{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooPaaS },
+				{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooPass },
 			]),
 			getProfile: vi
 				.fn()
@@ -6004,7 +6004,7 @@ describe("zooCodeSignOut", () => {
 					zooGatewayModelId: "anthropic/claude-sonnet-4",
 				})
 				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooPaaS,
+					apiProvider: providerIdentifiers.zooPass,
 					zooSessionToken: "token-backup",
 				}),
 			saveConfig,

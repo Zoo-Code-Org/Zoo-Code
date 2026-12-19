@@ -81,7 +81,7 @@ import {
 	GitHubCopilotHandler,
 	XAIHandler,
 	ZAiHandler,
-	ZooPaaSHandler,
+	ZooPassHandler,
 	ZooGatewayHandler,
 } from "../providers"
 import { NativeOllamaHandler } from "../providers/native-ollama"
@@ -119,7 +119,7 @@ const expectedHandlers = {
 	[providerIdentifiers.opencodeGo]: OpencodeGoHandler,
 	[providerIdentifiers.kenari]: KenariHandler,
 	[providerIdentifiers.nanogpt]: NanoGptHandler,
-	[providerIdentifiers.zooPaaS]: ZooPaaSHandler,
+	[providerIdentifiers.zooPass]: ZooPassHandler,
 	[providerIdentifiers.zooGateway]: ZooGatewayHandler,
 	[providerIdentifiers.minimax]: MiniMaxHandler,
 	[providerIdentifiers.baseten]: BasetenHandler,

@@ -88,7 +88,7 @@ import {
 	Kenari,
 	NanoGPT,
 	ZooGateway,
-	ZooPaaS,
+	ZooPass,
 	MiniMax,
 	Mimo,
 } from "./providers"
@@ -303,7 +303,7 @@ const ApiOptions = ({
 		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
 		// without re-running this effect or threading auth state through validation.
 		if (
-			apiConfiguration.apiProvider === providerIdentifiers.zooPaaS ||
+			apiConfiguration.apiProvider === providerIdentifiers.zooPass ||
 			apiConfiguration.apiProvider === providerIdentifiers.zooGateway
 		) {
 			setErrorMessage(undefined)
@@ -447,10 +447,10 @@ const ApiOptions = ({
 			options.unshift(zooGatewayOption)
 		}
 
-		const zooPaaSIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooPaaS)
-		if (zooPaaSIndex > 0) {
-			const [zooPaaSOption] = options.splice(zooPaaSIndex, 1)
-			options.unshift(zooPaaSOption)
+		const zooPassIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooPass)
+		if (zooPassIndex > 0) {
+			const [zooPassOption] = options.splice(zooPassIndex, 1)
+			options.unshift(zooPassOption)
 		}
 
 		return options
@@ -749,8 +749,8 @@ const ApiOptions = ({
 						/>
 					)}
 
-					{selectedProvider === providerIdentifiers.zooPaaS && (
-						<ZooPaaS
+					{selectedProvider === providerIdentifiers.zooPass && (
+						<ZooPass
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

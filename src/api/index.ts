@@ -46,7 +46,7 @@ import {
 	OpencodeGoHandler,
 	KenariHandler,
 	NanoGptHandler,
-	ZooPaaSHandler,
+	ZooPassHandler,
 	ZooGatewayHandler,
 	MiniMaxHandler,
 	MimoHandler,
@@ -293,8 +293,8 @@ export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 			return new KenariHandler(options)
 		case providerIdentifiers.nanogpt:
 			return new NanoGptHandler(options)
-		case providerIdentifiers.zooPaaS:
-			return new ZooPaaSHandler(options)
+		case providerIdentifiers.zooPass:
+			return new ZooPassHandler(options)
 		case providerIdentifiers.zooGateway:
 			return new ZooGatewayHandler(options)
 		case providerIdentifiers.minimax:

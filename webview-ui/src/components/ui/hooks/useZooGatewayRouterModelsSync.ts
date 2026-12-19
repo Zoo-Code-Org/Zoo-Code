@@ -28,7 +28,7 @@ export function useZooGatewayRouterModelsSync() {
 		}
 
 		await Promise.all(
-			[providerIdentifiers.zooGateway, providerIdentifiers.zooPaaS].map(async (zooProvider) => {
+			[providerIdentifiers.zooGateway, providerIdentifiers.zooPass].map(async (zooProvider) => {
 				try {
 					const partial = await fetchRouterModels(zooProvider)
 					const zooModels = partial[zooProvider]

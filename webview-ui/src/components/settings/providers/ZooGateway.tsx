@@ -25,9 +25,9 @@ type ZooGatewayProps = {
 }
 
 type ZooProviderSettingsProps = ZooGatewayProps & {
-	provider: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPaaS
-	modelIdKey: "zooGatewayModelId" | "zooPaaSModelId"
-	serviceName: "Zoo Gateway" | "Zoo PaaS"
+	provider: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPass
+	modelIdKey: "zooGatewayModelId" | "zooPassModelId"
+	serviceName: "Zoo Gateway" | "Zoo Pass"
 	signInError: string
 	signInDescription: string
 }
@@ -151,17 +151,17 @@ export const ZooGateway = (props: ZooGatewayProps) => {
 	)
 }
 
-export const ZooPaaS = (props: ZooGatewayProps) => {
+export const ZooPass = (props: ZooGatewayProps) => {
 	const { t } = useAppTranslation()
 
 	return (
 		<ZooProviderSettings
 			{...props}
-			provider={providerIdentifiers.zooPaaS}
-			modelIdKey="zooPaaSModelId"
-			serviceName="Zoo PaaS"
-			signInError={t("settings:validation.zooPaaSSignIn")}
-			signInDescription={t("settings:providers.zooPaaS.signInDescription")}
+			provider={providerIdentifiers.zooPass}
+			modelIdKey="zooPassModelId"
+			serviceName="Zoo Pass"
+			signInError={t("settings:validation.zooPassSignIn")}
+			signInDescription={t("settings:providers.zooPass.signInDescription")}
 		/>
 	)
 }

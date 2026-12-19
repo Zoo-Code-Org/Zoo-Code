@@ -72,7 +72,7 @@ describe("useZooGatewayRouterModelsSync", () => {
 
 		await waitFor(() => {
 			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-gateway")
-			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-paas")
+			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-pass")
 		})
 	})
 
@@ -101,7 +101,7 @@ describe("useZooGatewayRouterModelsSync", () => {
 		await waitFor(() => {
 			const cached = queryClient.getQueryData<RouterModels>(["routerModels", "all"])
 			expect(cached?.["zoo-gateway"]).toEqual(zooModels)
-			expect(cached?.["zoo-paas"]).toEqual(zooModels)
+			expect(cached?.["zoo-pass"]).toEqual(zooModels)
 			expect(cached?.openrouter).toEqual(existingOpenrouter)
 		})
 	})

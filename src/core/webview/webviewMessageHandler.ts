@@ -1567,7 +1567,7 @@ export const webviewMessageHandler = async (
 				: {
 						[providerIdentifiers.openrouter]: {},
 						[providerIdentifiers.vercelAiGateway]: {},
-						[providerIdentifiers.zooPaaS]: {},
+						[providerIdentifiers.zooPass]: {},
 						[providerIdentifiers.zooGateway]: {},
 						[providerIdentifiers.litellm]: {},
 						[providerIdentifiers.requesty]: {},
@@ -1623,9 +1623,9 @@ export const webviewMessageHandler = async (
 					options: { provider: providerIdentifiers.vercelAiGateway },
 				},
 				{
-					key: providerIdentifiers.zooPaaS,
+					key: providerIdentifiers.zooPass,
 					options: {
-						provider: providerIdentifiers.zooPaaS,
+						provider: providerIdentifiers.zooPass,
 						apiKey: apiConfiguration.zooSessionToken,
 					},
 				},
@@ -3531,7 +3531,7 @@ export const webviewMessageHandler = async (
 					for (const entry of allProfiles) {
 						if (
 							entry.apiProvider !== providerIdentifiers.zooGateway &&
-							entry.apiProvider !== providerIdentifiers.zooPaaS
+							entry.apiProvider !== providerIdentifiers.zooPass
 						) {
 							continue
 						}

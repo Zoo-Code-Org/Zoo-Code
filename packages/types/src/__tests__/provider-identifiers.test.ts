@@ -26,7 +26,7 @@ import {
 const expectedProviderIdentifiers = [
 	"openrouter",
 	"vercel-ai-gateway",
-	"zoo-paas",
+	"zoo-pass",
 	"zoo-gateway",
 	"litellm",
 	"requesty",
@@ -103,7 +103,7 @@ describe("provider identifiers", () => {
 		expect(dynamicProviders).toEqual([
 			providerIdentifiers.openrouter,
 			providerIdentifiers.vercelAiGateway,
-			providerIdentifiers.zooPaaS,
+			providerIdentifiers.zooPass,
 			providerIdentifiers.zooGateway,
 			providerIdentifiers.litellm,
 			providerIdentifiers.requesty,

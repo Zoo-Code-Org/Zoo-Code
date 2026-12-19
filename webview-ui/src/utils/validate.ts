@@ -210,9 +210,9 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
-		case providerIdentifiers.zooPaaS:
+		case providerIdentifiers.zooPass:
 			if (!apiConfiguration.zooSessionToken && !zooCodeIsAuthenticated) {
-				return t("settings:validation.zooPaaSSignIn")
+				return t("settings:validation.zooPassSignIn")
 			}
 			break
 		case providerIdentifiers.zooGateway:
@@ -381,7 +381,7 @@ export function validateApiConfigurationExcludingModelErrors(
 	organizationAllowList?: OrganizationAllowList,
 ): string | undefined {
 	if (
-		apiConfiguration.apiProvider !== providerIdentifiers.zooPaaS &&
+		apiConfiguration.apiProvider !== providerIdentifiers.zooPass &&
 		apiConfiguration.apiProvider !== providerIdentifiers.zooGateway
 	) {
 		const keysAndIdsPresentErrorMessage = validateModelsAndKeysProvided(apiConfiguration, t)

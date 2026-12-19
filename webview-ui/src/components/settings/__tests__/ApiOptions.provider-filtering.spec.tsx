@@ -200,26 +200,26 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama") // dynamic provider
 	})
 
-	it("pins Zoo PaaS first and Zoo Gateway second while preserving alphabetical order for other providers", () => {
+	it("pins Zoo Pass first and Zoo Gateway second while preserving alphabetical order for other providers", () => {
 		renderWithProviders()
 
 		const options = getProviderOptions()
 		const remainingLabels = options.slice(2).map(({ label }) => label)
 
 		expect(options.slice(0, 2).map(({ value }) => value)).toEqual([
-			providerIdentifiers.zooPaaS,
+			providerIdentifiers.zooPass,
 			providerIdentifiers.zooGateway,
 		])
 		expect(remainingLabels).toEqual([...remainingLabels].sort((a, b) => a.localeCompare(b)))
 	})
 
-	it("pins Zoo PaaS, Zoo Gateway, and OpenRouter in that order in the welcome view", () => {
+	it("pins Zoo Pass, Zoo Gateway, and OpenRouter in that order in the welcome view", () => {
 		renderWithProviders({ ...defaultProps, fromWelcomeView: true })
 
 		const providerValues = getProviderOptions().map(({ value }) => value)
 
 		expect(providerValues.slice(0, 3)).toEqual([
-			providerIdentifiers.zooPaaS,
+			providerIdentifiers.zooPass,
 			providerIdentifiers.zooGateway,
 			providerIdentifiers.openrouter,
 		])
