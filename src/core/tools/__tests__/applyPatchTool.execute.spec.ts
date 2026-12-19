@@ -1,5 +1,6 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
+import path from "path"
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -22,7 +23,7 @@ vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
 }))
 
-describe("ApplyPatchTool.execute - delete file success path", () => {
+describe("ApplyPatchTool.execute", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 
@@ -38,6 +39,8 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		| "say"
 		| "processQueuedMessages"
 		| "didEditFile"
+		| "providerRef"
+		| "diffViewProvider"
 	>
 	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
 	let mockHandleError: MockedFunction<(...args: unknown[]) => Promise<void>>
@@ -63,6 +66,15 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 			say: vi.fn().mockResolvedValue(undefined),
 			processQueuedMessages: vi.fn(),
 			didEditFile: false,
+			// Only the provider lookup and diff preview methods are used before approval.
+			providerRef: { deref: () => undefined } as Task["providerRef"],
+			diffViewProvider: {
+				open: vi.fn(),
+				update: vi.fn(),
+				scrollToFirstDiff: vi.fn(),
+				revertChanges: vi.fn(),
+				reset: vi.fn(),
+			} as unknown as Task["diffViewProvider"],
 		}
 
 		mockAskApproval = vi.fn().mockResolvedValue(true)
@@ -93,5 +105,36 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		// attribution point, not locally by the handler.
 		expect(mockTask.recordToolUsage).not.toHaveBeenCalled()
 		expect(mockTask.recordToolError).not.toHaveBeenCalled()
+	})
+	it("names both move paths in the approval request", async () => {
+		mockAskApproval.mockResolvedValue(false)
+		const patch = `*** Begin Patch
+*** Update File: docs/notes.md
+*** Move to: docs/draft.md
+@@
+-original file content
++updated file content
+*** End Patch`
+
+		await tool.execute({ patch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, false, {
+			fileTargets: ["docs/notes.md", "docs/draft.md"].map((file) => ({
+				absolutePath: path.resolve(mockTask.cwd, file),
+				isOutsideWorkspace: false,
+			})),
+		})
+		const message = mockAskApproval.mock.calls[0]?.[1]
+		expect(typeof message === "string" && JSON.parse(message)).toMatchObject({
+			path: "docs/notes.md",
+			movePath: "docs/draft.md",
+		})
+		expect(mockTask.didEditFile).toBe(false)
+		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 })
