@@ -77,8 +77,6 @@ describe("ChatRow - inline diff stats and actions", () => {
 		mockPostMessage.mockClear()
 	})
 
-	const spinner = ".codicon-loading.codicon-modifier-spin"
-
 	it.each([
 		{ tool: "appliedDiff", icon: ".codicon-diff" },
 		{ tool: "readFile", icon: ".lucide-file-code-2" },
@@ -99,11 +97,11 @@ describe("ChatRow - inline diff stats and actions", () => {
 	])("restores $icon after $tool finishes", ({ icon, ...payload }) => {
 		const message = createToolAskMessage({ path: "src/file.ts", ...payload })
 		const { container, rerender } = renderWithExtensionState(chatRow(message, true))
-		expect(container.querySelector(spinner)).toBeInTheDocument()
+		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
 		expect(container.querySelector(icon)).toBeNull()
 
 		rerender(chatRow(message, false))
-		expect(container.querySelector(spinner)).toBeNull()
+		expect(screen.queryByRole("progressbar")).toBeNull()
 		expect(container.querySelector(icon)).toBeInTheDocument()
 	})
 
@@ -121,14 +119,14 @@ describe("ChatRow - inline diff stats and actions", () => {
 				? { ...message, text: text + COMMAND_OUTPUT_STRING + "hi" }
 				: { type: "say", say: "mcp_server_request_started", ts: 2 }
 		const { container, rerender } = renderWithExtensionState(chatRow(message, undefined, latest))
-		expect(container.querySelector(spinner)).toBeInTheDocument()
+		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
 
 		rerender(chatRow(message, false, latest))
-		expect(container.querySelector(spinner)).toBeNull()
+		expect(screen.queryByRole("progressbar")).toBeNull()
 		expect(container.querySelector(icon)).toBeInTheDocument()
 
 		rerender(chatRow(message, true))
-		expect(container.querySelector(spinner)).toBeInTheDocument()
+		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
 		expect(container.querySelector(icon)).toBeNull()
 	})
 

@@ -632,8 +632,9 @@ describe("ChatView approval button behavior", () => {
 			),
 		)
 		await screen.findByText(/autoApprovalDecision/)
-		expect(container.querySelector(".lucide-file-code-2")).toBeInTheDocument()
-		expect(container.querySelector(".codicon-loading.codicon-modifier-spin")).toBeNull()
+		const fileIcon = container.querySelector(".lucide-file-code-2")
+		expect(fileIcon).toBeInTheDocument()
+		expect(fileIcon?.parentElement?.querySelector('[role="progressbar"]')).toBeNull()
 		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
 		expect(container.querySelector("[data-active-tool]")).toBeNull()
 	})
