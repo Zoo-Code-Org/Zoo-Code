@@ -549,6 +549,17 @@ describe("TaskHeader", () => {
 			})
 		})
 
+		it("shows that the remote session is starting until the extension reports it on", () => {
+			renderTaskHeader()
+			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotely" }))
+			const starting = screen.getByRole("button", { name: "chat:task.steerRemotelyStarting" })
+			expect(starting).toBeDisabled()
+			fireEvent.click(starting)
+			expect(
+				mockPostMessage.mock.calls.filter(([message]) => message.type === "startRemoteControlSession"),
+			).toHaveLength(1)
+		})
+
 		it("shows the active remote session strip with dashboard and end-session actions", () => {
 			mockExtensionState.remoteControlEnabled = true
 			mockExtensionState.remoteControlAvailable = true

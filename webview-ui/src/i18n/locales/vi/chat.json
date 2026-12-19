@@ -17,6 +17,7 @@
 		"backToParentTask": "Nhiệm vụ cha",
 		"waitingOnSubtask": "Đang chờ nhiệm vụ con",
 		"steerRemotely": "Điều khiển tác vụ này từ xa",
+		"steerRemotelyStarting": "Đang bắt đầu…",
 		"steerRemotelyHint": "Gửi cuộc trò chuyện của tác vụ này, bao gồm các tác vụ con mà nó khởi chạy, nội dung tệp và kết quả lệnh đến tài khoản Zoo của bạn. Zoo lưu bản ghi đó trong 7 ngày để bạn có thể phê duyệt, trả lời và tiếp tục tác vụ từ bảng điều khiển.",
 		"steerRemotelyNeedsGateway": "Chuyển hồ sơ này sang Zoo Gateway để có thể điều khiển tác vụ từ xa.",
 		"steerRemotelyOpenSettings": "Mở cài đặt",

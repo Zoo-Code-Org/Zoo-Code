@@ -1,4 +1,4 @@
-import { memo, useRef, useState, useMemo } from "react"
+import { memo, useEffect, useRef, useState, useMemo } from "react"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import {
 	ChevronUp,
@@ -96,7 +96,19 @@ const TaskHeader = ({
 		vscode.postMessage({ type: "switchTab", tab: "settings" })
 	}
 
+	// Connecting takes a few seconds before the extension reports the session as on.
+	const [steerStarting, setSteerStarting] = useState(false)
+	if (steerStarting && remoteControlEnabled) {
+		setSteerStarting(false)
+	}
+	useEffect(() => {
+		if (!steerStarting) return
+		const timer = setTimeout(() => setSteerStarting(false), 15_000)
+		return () => clearTimeout(timer)
+	}, [steerStarting])
+
 	const startRemoteSessionAndOpenDashboard = () => {
+		setSteerStarting(true)
 		vscode.postMessage({ type: "startRemoteControlSession" })
 		openRemoteDashboard()
 	}
@@ -185,13 +197,13 @@ const TaskHeader = ({
 					<div className="flex shrink-0 items-center gap-2">
 						<button
 							type="button"
-							className="rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
 							onClick={openRemoteDashboard}>
 							{t("chat:task.openRemoteDashboard")}
 						</button>
 						<button
 							type="button"
-							className="rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
 							onClick={endRemoteSession}>
 							{t("chat:task.endRemoteSession")}
 						</button>
@@ -207,13 +219,13 @@ const TaskHeader = ({
 					<div className="flex shrink-0 items-center gap-2">
 						<button
 							type="button"
-							className="rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
 							onClick={openRemoteDashboard}>
 							{t("chat:task.openRemoteDashboard")}
 						</button>
 						<button
 							type="button"
-							className="rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
+							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
 							onClick={endRemoteSession}>
 							{t("chat:task.endRemoteSession")}
 						</button>
@@ -228,12 +240,14 @@ const TaskHeader = ({
 					<span className="min-w-0 flex-1 text-vscode-descriptionForeground">
 						{t("chat:task.steerRemotelyHint")}
 					</span>
-					<button
-						type="button"
-						className="shrink-0 rounded bg-vscode-button-background px-2 py-1 text-xs font-medium text-vscode-button-foreground hover:bg-vscode-button-hoverBackground"
+					<Button
+						variant="primary"
+						size="sm"
+						disabled={steerStarting}
+						aria-busy={steerStarting}
 						onClick={startRemoteSessionAndOpenDashboard}>
-						{t("chat:task.steerRemotely")}
-					</button>
+						{steerStarting ? t("chat:task.steerRemotelyStarting") : t("chat:task.steerRemotely")}
+					</Button>
 				</div>
 			)}
 			{canShowRemoteSteer && !isZooGateway && (
@@ -244,12 +258,9 @@ const TaskHeader = ({
 					<span className="text-vscode-descriptionForeground">
 						{t("chat:task.steerRemotelyNeedsGateway")}
 					</span>
-					<button
-						type="button"
-						className="shrink-0 rounded bg-vscode-button-background px-2 py-1 text-xs font-medium text-vscode-button-foreground hover:bg-vscode-button-hoverBackground"
-						onClick={openProviderSettings}>
+					<Button variant="primary" size="sm" onClick={openProviderSettings}>
 						{t("chat:task.steerRemotelyOpenSettings")}
-					</button>
+					</Button>
 				</div>
 			)}
 			<div

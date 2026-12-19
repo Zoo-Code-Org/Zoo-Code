@@ -17,6 +17,7 @@
 		"backToParentTask": "Übergeordnete Aufgabe",
 		"waitingOnSubtask": "Wartet auf Unteraufgabe",
 		"steerRemotely": "Diese Aufgabe aus der Ferne steuern",
+		"steerRemotelyStarting": "Wird gestartet…",
 		"steerRemotelyHint": "Sendet den Verlauf dieser Aufgabe, einschließlich gestarteter Unteraufgaben, Dateiinhalte und Befehlsausgaben an dein Zoo-Konto. Zoo speichert dieses Protokoll 7 Tage lang, damit du die Aufgabe im Dashboard genehmigen, beantworten und fortsetzen kannst.",
 		"steerRemotelyNeedsGateway": "Stelle dieses Profil auf Zoo Gateway um, bevor du die Aufgabe aus der Ferne steuern kannst.",
 		"steerRemotelyOpenSettings": "Einstellungen öffnen",

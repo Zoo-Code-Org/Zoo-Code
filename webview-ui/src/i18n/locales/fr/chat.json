@@ -17,6 +17,7 @@
 		"backToParentTask": "Tâche parente",
 		"waitingOnSubtask": "En attente de sous-tâche",
 		"steerRemotely": "Piloter cette tâche à distance",
+		"steerRemotelyStarting": "Démarrage…",
 		"steerRemotelyHint": "Envoie la conversation de cette tâche, y compris les sous-tâches qu'elle lance, le contenu des fichiers et la sortie des commandes à ton compte Zoo. Zoo conserve cette transcription pendant 7 jours pour que tu puisses approuver, répondre et poursuivre la tâche depuis le tableau de bord.",
 		"steerRemotelyNeedsGateway": "Passe ce profil sur Zoo Gateway pour pouvoir piloter la tâche à distance.",
 		"steerRemotelyOpenSettings": "Ouvrir les paramètres",

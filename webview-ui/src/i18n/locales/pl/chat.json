@@ -17,6 +17,7 @@
 		"backToParentTask": "Zadanie nadrzędne",
 		"waitingOnSubtask": "Oczekuje na podzadanie",
 		"steerRemotely": "Steruj tym zadaniem zdalnie",
+		"steerRemotelyStarting": "Uruchamianie…",
 		"steerRemotelyHint": "Wysyła rozmowę z tego zadania, w tym uruchomione przez nie podzadania, zawartość plików i wyniki poleceń na Twoje konto Zoo. Zoo przechowuje ten zapis przez 7 dni, abyś mógł zatwierdzać, odpowiadać i kontynuować zadanie z panelu.",
 		"steerRemotelyNeedsGateway": "Przełącz ten profil na Zoo Gateway, aby sterować zadaniem zdalnie.",
 		"steerRemotelyOpenSettings": "Otwórz ustawienia",

@@ -17,6 +17,7 @@
 		"backToParentTask": "親タスク",
 		"waitingOnSubtask": "サブタスク待ち",
 		"steerRemotely": "このタスクをリモートで操作",
+		"steerRemotelyStarting": "開始中…",
 		"steerRemotelyHint": "このタスクの会話（開始したサブタスクを含む）、ファイルの内容、コマンド出力を Zoo アカウントに送信します。ダッシュボードから承認、返信、タスクの続行ができるよう、Zoo はこの記録を 7 日間保存します。",
 		"steerRemotelyNeedsGateway": "タスクをリモートで操作するには、このプロファイルを Zoo Gateway に切り替えてください。",
 		"steerRemotelyOpenSettings": "設定を開く",
