@@ -7041,6 +7041,8 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "exportModeResult", error: "export failed" }),
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("invalid mode")
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("export failed")
 	})
 
 	it("covers all changed import-mode response paths", async () => {

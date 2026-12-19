@@ -1275,9 +1275,13 @@ describe("CustomModesManager", () => {
 			})
 
 			const result = await manager.exportModeWithRules("test-mode")
-			expect(result.success).toBe(true)
-			expect(result.yaml?.includes("rulesFiles")).toBe(allowed)
-			expect(result.yaml?.includes("Example rule content")).toBe(allowed)
+			if (!allowed && !file) {
+				expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			} else {
+				expect(result.success).toBe(true)
+				expect(result.yaml?.includes("rulesFiles")).toBe(allowed)
+				expect(result.yaml?.includes("Example rule content")).toBe(allowed)
+			}
 			expect(await manager.checkRulesDirectoryHasContent("test-mode")).toBe(allowed)
 			if (allowed) {
 				expect(fs.readFile).toHaveBeenCalledWith(resolvedFile, "utf-8")
@@ -1286,6 +1290,22 @@ describe("CustomModesManager", () => {
 				expect(fs.readFile).not.toHaveBeenCalledWith(path.join(rulesDir, "rule.md"), "utf-8")
 				if (!file) expect(fs.readdir).not.toHaveBeenCalled()
 			}
+		})
+
+		it("refuses to import through an outside .roo link before changing a mode or removing rules", async () => {
+			const rooDir = path.join(mockWorkspacePath, ".roo")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rooDir) return outsideDir
+				return String(target)
+			})
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.rm).not.toHaveBeenCalled()
+			expect(fs.writeFile).not.toHaveBeenCalled()
 		})
 	})
 
@@ -1342,7 +1362,7 @@ describe("CustomModesManager", () => {
 				}
 				throw new Error("File not found")
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 
 			const result = await manager.checkRulesDirectoryHasContent("test-mode")
 
@@ -1475,7 +1495,7 @@ describe("CustomModesManager", () => {
 				}
 				throw new Error("File not found")
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 
 			const result = await manager.exportModeWithRules("test-mode")
 
@@ -1587,7 +1607,7 @@ describe("CustomModesManager", () => {
 			expect(fs.rm).not.toHaveBeenCalled()
 		})
 
-		it("should handle file read errors gracefully", async () => {
+		it("fails export when a rule file cannot be read", async () => {
 			const roomodesContent = {
 				customModes: [
 					{
@@ -1618,9 +1638,8 @@ describe("CustomModesManager", () => {
 
 			const result = await manager.exportModeWithRules("test-mode")
 
-			// Should still succeed even if file read fails
-			expect(result.success).toBe(true)
-			expect(result.yaml).toContain("test-mode")
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("Permission denied")
 		})
 
 		it("should successfully export global mode with rules from global .roo directory", async () => {
@@ -1691,7 +1710,7 @@ describe("CustomModesManager", () => {
 			;(fileExistsAtPath as Mock).mockImplementation(async (path: string) => {
 				return path === mockSettingsPath
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 
 			const result = await freshManager.exportModeWithRules("global-test-mode")
 

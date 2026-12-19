@@ -626,7 +626,7 @@ export class CustomModesManager {
 			const workspaceRoot = await fs.realpath(baseDir)
 			rulesDir = await fs.realpath(rulesDir)
 			if (!isStrictDescendant(workspaceRoot, rulesDir)) {
-				return
+				throw new Error("Project mode rules are outside the workspace")
 			}
 		}
 
@@ -789,8 +789,9 @@ export class CustomModesManager {
 				for await (const rule of this.readModeRules(baseDir, slug, isGlobalMode)) {
 					rulesFiles.push(rule)
 				}
-			} catch {
-				// Missing or unreadable rules do not prevent exporting the mode.
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+				// A missing rules folder is an export without rules.
 			}
 
 			// Create an export mode with rules files preserved
@@ -850,6 +851,7 @@ export class CustomModesManager {
 			const workspacePath = getWorkspacePath()
 			baseDir = path.join(workspacePath, ".roo")
 			rulesFolderPath = path.join(baseDir, `rules-${importMode.slug}`)
+			await this.assertProjectRulesParentInWorkspace(workspacePath)
 		}
 
 		// Always remove the existing rules folder for this mode if it exists
@@ -909,6 +911,21 @@ export class CustomModesManager {
 		}
 	}
 
+	private async assertProjectRulesParentInWorkspace(workspacePath: string): Promise<void> {
+		try {
+			const [workspaceRoot, resolvedRooDir] = await Promise.all([
+				fs.realpath(workspacePath),
+				fs.realpath(path.join(workspacePath, ".roo")),
+			])
+			if (!isStrictDescendant(workspaceRoot, resolvedRooDir)) {
+				throw new Error("Project mode rules are outside the workspace")
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+			// A missing .roo folder has no existing rules to remove.
+		}
+	}
+
 	/**
 	 * Imports modes from YAML content, including their associated rules files
 	 * @param yamlContent - The YAML content containing mode configurations
@@ -961,6 +978,7 @@ export class CustomModesManager {
 						error: `Invalid mode configuration for ${modeConfig.slug}: ${validationResult.error.issues.map((e) => e.message).join(", ")}`,
 					}
 				}
+				if (source === "project") await this.assertProjectRulesParentInWorkspace(getWorkspacePath())
 
 				// Check for existing mode conflicts
 				const existingModes = await this.getCustomModes()

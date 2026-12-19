@@ -1,0 +1,45 @@
+---- MODULE ModeRulesExportImport ----
+\* Source: project rules path and export/import action in CustomModesManager.
+\* Sink: export YAML and importRulesFiles recursive removal.
+\* Failure: outside rules are omitted from export, then import removes them.
+\* Invariants: outside rules cannot export successfully or be removed.
+\* Expect: the original behavior fails both checks; guarded behavior passes.
+\* Review ratchet: #2994 Claude finding, 0 covered, 2 added, 0 gaps.
+\* Cost: one small model and focused export/import tests.
+\* Result: base 9 states pass; NoExportGuard 5 and NoImportGuard 8 fail.
+\* Real-code replay: focused manager and webview response tests pass.
+
+CONSTANT FailOutsideExport, GuardOutsideImport
+VARIABLES location, action, exported, removed
+vars == <<location, action, exported, removed>>
+
+Init ==
+    /\ location \in {"inside", "outside", "missing"}
+    /\ action = "start"
+    /\ exported = FALSE
+    /\ removed = FALSE
+
+Export ==
+    /\ action = "start"
+    /\ action' = "exported"
+    /\ exported' = ~(location = "outside" /\ FailOutsideExport)
+    /\ UNCHANGED <<location, removed>>
+
+Import ==
+    /\ action = "exported"
+    /\ action' = "imported"
+    /\ removed' = (location = "outside" /\ ~GuardOutsideImport)
+    /\ UNCHANGED <<location, exported>>
+
+Next == Export \/ Import
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+    /\ location \in {"inside", "outside", "missing"}
+    /\ action \in {"start", "exported", "imported"}
+    /\ exported \in BOOLEAN
+    /\ removed \in BOOLEAN
+
+NoSilentOutsideExport == (location = "outside" => ~exported)
+NoOutsideRemoval == (location = "outside" => ~removed)
+====
