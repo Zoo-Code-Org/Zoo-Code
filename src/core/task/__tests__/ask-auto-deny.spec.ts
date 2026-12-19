@@ -746,6 +746,9 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
 		attachTurnHarness(task)
+		// A real next turn follows an already saved task turn. The first API
+		// turn keeps queued feedback separate so editing it cannot erase the task.
+		task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "original task" }] }]
 		queue.addMessage("queued feedback")
 
 		const denied = await task.ask("command", "rm x", false)
