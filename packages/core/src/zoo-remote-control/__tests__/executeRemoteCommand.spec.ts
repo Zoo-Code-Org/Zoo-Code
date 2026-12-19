@@ -8,8 +8,10 @@ function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteC
 		taskId: "t1",
 		hasPendingAsk: () => false,
 		pendingAskTs: () => undefined,
+		pendingAskType: () => undefined,
 		approveAsk: vi.fn(),
 		denyAsk: vi.fn(),
+		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
 		submitMessage: vi.fn().mockResolvedValue(undefined),
 		...overrides,
 	}
@@ -21,6 +23,7 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 		isEligible: () => true,
 		isTaskConsented: () => true,
 		handleModeSwitch: vi.fn().mockResolvedValue(undefined),
+		switchModel: vi.fn().mockResolvedValue(undefined),
 		getCurrentTask: () => undefined,
 		cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
 		resumeTask: vi.fn().mockResolvedValue(undefined),
@@ -31,6 +34,80 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 }
 
 describe("executeRemoteCommand", () => {
+	it("answers a running command with the chosen terminal operation", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({
+			hasPendingAsk: () => true,
+			pendingAskTs: () => 42,
+			pendingAskType: () => "command_output",
+		})
+
+		await executeRemoteCommand({
+			command: {
+				commandId: "k1",
+				type: "terminal_operation",
+				taskId: "t1",
+				payload: { askTs: 42, terminalOperation: "abort" },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).toHaveBeenCalledWith("abort")
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "k1", status: "acked" })
+	})
+
+	it("refuses a terminal operation when no command is running", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, pendingAskType: () => "tool" })
+
+		await executeRemoteCommand({
+			command: {
+				commandId: "k2",
+				type: "terminal_operation",
+				taskId: "t1",
+				payload: { askTs: 42, terminalOperation: "continue" },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "k2", status: "failed", errorCode: "no_running_command" })
+	})
+
+	it("switches the model and acks", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const switchModel = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "m1", type: "switch_model", payload: { modelId: "zai/glm-5.3-flash" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ switchModel }),
+		})
+
+		expect(switchModel).toHaveBeenCalledWith("zai/glm-5.3-flash")
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
+	})
+
+	it("fails a model switch without a model", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const switchModel = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "m2", type: "switch_model" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ switchModel }),
+		})
+
+		expect(switchModel).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m2", status: "failed", errorCode: "missing_model" })
+	})
+
 	it("rejects task commands for a task the user did not opt in", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })

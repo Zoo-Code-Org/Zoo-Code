@@ -6,8 +6,11 @@ export type ZooRemoteCommandHostTask = {
 	hasPendingAsk: () => boolean
 	/** Timestamp of the ask currently blocking the task, when one is pending. */
 	pendingAskTs: () => number | undefined
+	/** Ask type of the ask currently blocking the task, when one is pending. */
+	pendingAskType: () => string | undefined
 	approveAsk: (payload?: { text?: string; images?: string[] }) => void
 	denyAsk: (payload?: { text?: string; images?: string[] }) => void
+	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
 	/** Deliver text on this task. Call it on the object returned by the same getCurrentTask read. */
 	submitMessage: (text: string, images?: string[]) => Promise<void>
 }
@@ -18,6 +21,8 @@ export type ZooRemoteCommandHost = {
 	/** Whether the user opted this task in to remote control. */
 	isTaskConsented: (taskId: string) => boolean
 	handleModeSwitch: (mode: string) => Promise<void>
+	/** Pick a model on the IDE's current profile, as its model picker does. */
+	switchModel: (modelId: string) => Promise<void>
 	getCurrentTask: () => ZooRemoteCommandHostTask | undefined
 	cancelCurrentTask: () => Promise<void>
 	resumeTask: (taskId: string) => Promise<void>
@@ -183,6 +188,46 @@ export async function executeRemoteCommand(options: {
 					} else {
 						bound.task.denyAsk(answer)
 					}
+					applied = true
+					break
+				}
+				case "terminal_operation": {
+					const operation = command.payload?.terminalOperation
+					if (!operation) {
+						await failCommand(client, host, epoch, command.commandId, "missing_terminal_operation")
+						return
+					}
+					const bound = bindTask(host, command)
+					if ("errorCode" in bound) {
+						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
+						return
+					}
+					const askError = approvalAskError(bound.task, command)
+					if (askError) {
+						await failCommand(client, host, epoch, command.commandId, askError)
+						return
+					}
+					if (bound.task.pendingAskType() !== "command_output") {
+						await failCommand(client, host, epoch, command.commandId, "no_running_command")
+						return
+					}
+					if (!host.isLifecycleCurrent(epoch)) {
+						return
+					}
+					await bound.task.handleTerminalOperation(operation)
+					applied = true
+					break
+				}
+				case "switch_model": {
+					const modelId = command.payload?.modelId
+					if (!modelId) {
+						await failCommand(client, host, epoch, command.commandId, "missing_model")
+						return
+					}
+					if (!host.isLifecycleCurrent(epoch)) {
+						return
+					}
+					await host.switchModel(modelId)
 					applied = true
 					break
 				}

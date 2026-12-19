@@ -16,6 +16,8 @@ export const zooRemoteCommandTypeSchema = z.enum([
 	"start_task",
 	"switch_mode",
 	"answer_followup",
+	"terminal_operation",
+	"switch_model",
 	"end_remote_session",
 ])
 
@@ -32,6 +34,9 @@ export const zooRemoteCommandSchema = z.object({
 			mode: z.string().max(64).optional(),
 			/** Timestamp of the ask the user approved or denied. */
 			askTs: z.number().optional(),
+			/** What the user chose while a command is still running. */
+			terminalOperation: z.enum(["continue", "abort"]).optional(),
+			modelId: z.string().max(200).optional(),
 		})
 		.optional(),
 	timestamp: z.number().optional(),
@@ -80,6 +85,11 @@ export const zooRemotePresenceSchema = z.object({
 	online: z.boolean(),
 	editorName: z.string().optional(),
 	extensionVersion: z.string().optional(),
+	/** The mode the IDE is in now, and every mode its picker offers. */
+	mode: z.string().optional(),
+	modes: z.array(z.object({ slug: z.string(), name: z.string(), description: z.string().optional() })).optional(),
+	/** The Zoo Gateway model the IDE's current profile uses. */
+	modelId: z.string().optional(),
 })
 
 export type ZooRemotePresence = z.infer<typeof zooRemotePresenceSchema>

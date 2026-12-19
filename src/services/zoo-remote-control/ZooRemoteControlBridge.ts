@@ -30,6 +30,7 @@ import {
 } from "@roo-code/types"
 
 import type { ClineProvider } from "../../core/webview/ClineProvider"
+import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
 import { getCachedZooCodeToken, getZooCodeBaseUrl } from "../zoo-code-auth"
 
@@ -109,6 +110,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private readonly onModeSwitched = (taskId: string, mode: string) => {
 		this.enqueueEvent({ type: "mode_switched", taskId, mode, timestamp: this.now() })
+		if (this.active) void this.publishPresence(true)
 	}
 
 	/** The dashboard learns an ask was answered here, whichever side answered it. */
@@ -137,6 +139,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private readonly onProviderProfileChanged = () => {
 		void this.syncActiveState()
+		if (this.active) void this.publishPresence(true)
 	}
 
 	constructor(deps: ZooRemoteControlBridgeDeps) {
@@ -468,6 +471,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const workspacePath = workspaceNicknameFromFsPath(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 		const currentTaskId = this.provider.getCurrentTask()?.taskId
 		const taskId = this.acceptsTaskContent(currentTaskId) ? currentTaskId : undefined
+		const picker = online ? await this.readPickerState() : {}
 		const epoch = this.lifecycleEpoch
 		const result = await this.client.postPresence({
 			instanceId: this.instanceId,
@@ -477,6 +481,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			online,
 			editorName: vscode.env.appName,
 			extensionVersion: Package.version,
+			...picker,
 		})
 
 		// Online publishes must still belong to the active lifecycle. Offline notify is allowed
@@ -500,6 +505,42 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (kind === "success") {
 			this.setServerAvailable(true)
 		}
+	}
+
+	/** What the chat box's mode and model pickers show, so the dashboard can offer the same choices. */
+	private async readPickerState(): Promise<{
+		mode?: string
+		modes?: { slug: string; name: string; description?: string }[]
+		modelId?: string
+	}> {
+		try {
+			const state = await this.provider.getState()
+			return {
+				mode: state.mode,
+				modes: getAllModes(state.customModes).map((mode) => ({
+					slug: mode.slug,
+					name: mode.name,
+					...(mode.description ? { description: mode.description } : {}),
+				})),
+				modelId: state.apiConfiguration?.zooGatewayModelId,
+			}
+		} catch {
+			return {}
+		}
+	}
+
+	/** Same change the chat box's model picker makes on the current profile. */
+	private async switchModel(modelId: string): Promise<void> {
+		const state = await this.provider.getState()
+		const profileName = state.currentApiConfigName
+		if (!profileName) throw new Error("No provider profile is selected")
+		await this.provider.updateProfileModel(profileName, providerIdentifiers.zooGateway, {
+			zooGatewayModelId: modelId,
+			reasoningEffort: null,
+			modelMaxTokens: null,
+			modelMaxThinkingTokens: null,
+		})
+		await this.publishPresence(true)
 	}
 
 	private async publishSnapshot(): Promise<void> {
@@ -638,6 +679,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isEligible: () => this.evaluateEligible(),
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
 				handleModeSwitch: (mode) => this.provider.handleModeSwitch(mode),
+				switchModel: (modelId) => this.switchModel(modelId),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()
 					if (!task) return undefined
@@ -648,8 +690,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							task.hasPendingAsk() && typeof task.lastMessageTs === "number"
 								? task.lastMessageTs
 								: undefined,
+						pendingAskType: () =>
+							task.hasPendingAsk()
+								? task.clineMessages.find((message) => message.ts === task.lastMessageTs)?.ask
+								: undefined,
 						approveAsk: (payload) => task.approveAsk(payload),
 						denyAsk: (payload) => task.denyAsk(payload),
+						handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),
 						submitMessage: async (text, images) => {
 							if (task.hasPendingAsk()) {
 								await task.submitUserMessage(text, images)
