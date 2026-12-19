@@ -181,6 +181,26 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		expect(result.allowedFunctionNames).not.toContain("schedule")
 	})
 
+	it("keeps the fresh code-mode tool payload within the measured budget", async () => {
+		const result = await buildNativeToolsArrayWithRestrictions({
+			task: makeTaskDouble(),
+			provider: makeProvider(),
+			cwd: "/workspace",
+			mode: "code",
+			customModes: [],
+			experiments: {},
+			apiConfiguration: undefined,
+			hasActiveSubagents: false,
+			hasBackgroundCommands: false,
+			hasTruncatedCommandOutput: false,
+		})
+		const bytes = Buffer.byteLength(JSON.stringify(result.tools))
+		// Measured baseline via this builder (includes load_tools, fresh task:
+		// no subagents/background/truncated output). Failing here means schemas
+		// grew again — defer or trim before raising the budget.
+		expect(bytes).toBeLessThanOrEqual(22000)
+	})
+
 	it("advertises read_command_output only after a truncated command output exists", async () => {
 		const task = makeTaskDouble()
 		const build = (hasTruncatedCommandOutput: boolean) =>
