@@ -6,7 +6,7 @@ import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
-import { fileExistsAtPath, createDirectoriesForFile } from "../../utils/fs"
+import { fileExistsAtPath } from "../../utils/fs"
 import { stripLineNumbers, everyLineHasLineNumbers } from "../../integrations/misc/extract-text"
 import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -27,6 +27,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 
 	async execute(params: WriteToFileParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { pushToolResult, handleError, askApproval } = callbacks
+		this.resetPartialState()
 		const relPath = params.path
 		let newContent = params.content
 
@@ -54,24 +55,6 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			return
 		}
 
-		const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
-
-		let fileExists: boolean
-		const absolutePath = path.resolve(task.cwd, relPath)
-
-		if (task.diffViewProvider.editType !== undefined) {
-			fileExists = task.diffViewProvider.editType === "modify"
-		} else {
-			fileExists = await fileExistsAtPath(absolutePath)
-			task.diffViewProvider.editType = fileExists ? "modify" : "create"
-		}
-
-		// Create parent directories early for new files to prevent ENOENT errors
-		// in subsequent operations (e.g., diffViewProvider.open, fs.readFile)
-		if (!fileExists) {
-			await createDirectoriesForFile(absolutePath)
-		}
-
 		if (newContent.startsWith("```")) {
 			newContent = newContent.split("\n").slice(1).join("\n")
 		}
@@ -84,17 +67,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			newContent = unescapeHtmlEntities(newContent)
 		}
 
-		const fullPath = relPath ? path.resolve(task.cwd, relPath) : ""
-		const isOutsideWorkspace = isPathOutsideWorkspace(fullPath)
-
-		const sharedMessageProps: ClineSayTool = {
-			tool: fileExists ? "editedExistingFile" : "newFileCreated",
-			path: getReadablePath(task.cwd, relPath),
-			content: newContent,
-			isOutsideWorkspace,
-			isProtected: isWriteProtected,
-		}
-
+		let startedWrite = false
 		try {
 			task.consecutiveMistakeCount = 0
 
@@ -107,64 +80,49 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 				EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION,
 			)
 
+			const absolutePath = path.resolve(task.cwd, relPath)
+			const fileExists = await fileExistsAtPath(absolutePath)
+			const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
+
+			if (!isPreventFocusDisruptionEnabled && everyLineHasLineNumbers(newContent)) {
+				newContent = stripLineNumbers(newContent)
+			}
+
+			// The editor diff uses a real file. Use the inline diff for approval so
+			// that partial calls and denied writes cannot change the filesystem.
+			const originalContent = fileExists ? await fs.readFile(absolutePath, "utf-8") : ""
+			const unified = sanitizeUnifiedDiff(
+				fileExists
+					? formatResponse.createPrettyPatch(relPath, originalContent, newContent)
+					: convertNewFileToUnifiedDiff(newContent, relPath),
+			)
+			const completeMessage = JSON.stringify({
+				tool: fileExists ? "editedExistingFile" : "newFileCreated",
+				path: getReadablePath(task.cwd, relPath),
+				content: unified,
+				isOutsideWorkspace: isPathOutsideWorkspace(absolutePath),
+				isProtected: isWriteProtected,
+				diffStats: computeDiffStats(unified) || undefined,
+			} satisfies ClineSayTool)
+
+			if (!(await askApproval("tool", completeMessage, undefined, isWriteProtected))) {
+				return
+			}
+
 			if (isPreventFocusDisruptionEnabled) {
-				task.diffViewProvider.editType = fileExists ? "modify" : "create"
-				if (fileExists) {
-					const absolutePath = path.resolve(task.cwd, relPath)
-					task.diffViewProvider.originalContent = await fs.readFile(absolutePath, "utf-8")
-				} else {
-					task.diffViewProvider.originalContent = ""
-				}
-
-				let unified = fileExists
-					? formatResponse.createPrettyPatch(relPath, task.diffViewProvider.originalContent, newContent)
-					: convertNewFileToUnifiedDiff(newContent, relPath)
-				unified = sanitizeUnifiedDiff(unified)
-				const completeMessage = JSON.stringify({
-					...sharedMessageProps,
-					content: unified,
-					diffStats: computeDiffStats(unified) || undefined,
-				} satisfies ClineSayTool)
-
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
-
-				if (!didApprove) {
-					return
-				}
-
+				startedWrite = true
 				await task.diffViewProvider.saveDirectly(relPath, newContent, false, diagnosticsEnabled, writeDelayMs)
 			} else {
-				if (!task.diffViewProvider.isEditing) {
-					const partialMessage = JSON.stringify(sharedMessageProps)
-					await task.ask("tool", partialMessage, true).catch(() => {})
-					await task.diffViewProvider.open(relPath)
+				if (task.diffViewProvider.isEditing) {
+					throw new Error("Cannot open the approved file while another edit is active.")
 				}
 
-				await task.diffViewProvider.update(
-					everyLineHasLineNumbers(newContent) ? stripLineNumbers(newContent) : newContent,
-					true,
-				)
-
-				task.diffViewProvider.scrollToFirstDiff()
-
-				let unified = fileExists
-					? formatResponse.createPrettyPatch(relPath, task.diffViewProvider.originalContent, newContent)
-					: convertNewFileToUnifiedDiff(newContent, relPath)
-				unified = sanitizeUnifiedDiff(unified)
-				const completeMessage = JSON.stringify({
-					...sharedMessageProps,
-					content: unified,
-					diffStats: computeDiffStats(unified) || undefined,
-				} satisfies ClineSayTool)
-
-				const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
-
-				if (!didApprove) {
-					await task.diffViewProvider.revertChanges()
-					return
-				}
-
-				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
+				startedWrite = true
+				task.diffViewProvider.editType = fileExists ? "modify" : "create"
+				await task.diffViewProvider.open(relPath)
+				task.diffViewProvider.assertEditTarget(absolutePath)
+				await task.diffViewProvider.update(newContent, true)
+				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs, absolutePath)
 			}
 
 			if (relPath) {
@@ -178,15 +136,15 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			pushToolResult(message)
 
 			await task.diffViewProvider.reset()
-			this.resetPartialState()
 
 			task.processQueuedMessages()
 
 			return
 		} catch (error) {
 			await handleError("writing file", error as Error)
-			await task.diffViewProvider.reset()
-			this.resetPartialState()
+			if (startedWrite) {
+				await task.diffViewProvider.reset()
+			}
 			return
 		}
 	}
@@ -195,45 +153,28 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		const relPath: string | undefined = block.params.path
 		const newContent: string | undefined = block.params.content
 
-		// Wait for path to stabilize before showing UI (prevents truncated paths)
-		if (!this.hasPathStabilized(relPath) || newContent === undefined) {
+		if (!relPath || newContent === undefined || !this.hasPathStabilized(relPath)) {
 			return
 		}
 
-		const provider = task.providerRef.deref()
-		const state = await provider?.getState()
-		const isPreventFocusDisruptionEnabled = experiments.isEnabled(
-			state?.experiments ?? {},
-			EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION,
-		)
-
-		if (isPreventFocusDisruptionEnabled) {
+		if (!task.rooIgnoreController?.validateAccess(relPath)) {
 			return
 		}
 
-		// relPath is guaranteed non-null after hasPathStabilized
-		let fileExists: boolean
-		const absolutePath = path.resolve(task.cwd, relPath!)
-
-		if (task.diffViewProvider.editType !== undefined) {
-			fileExists = task.diffViewProvider.editType === "modify"
-		} else {
-			fileExists = await fileExistsAtPath(absolutePath)
-			task.diffViewProvider.editType = fileExists ? "modify" : "create"
+		const state = await task.providerRef.deref()?.getState()
+		if (experiments.isEnabled(state?.experiments ?? {}, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)) {
+			return
 		}
 
-		// Create parent directories early for new files to prevent ENOENT errors
-		// in subsequent operations (e.g., diffViewProvider.open)
-		if (!fileExists) {
-			await createDirectoriesForFile(absolutePath)
-		}
+		const absolutePath = path.resolve(task.cwd, relPath)
+		const fileExists = await fileExistsAtPath(absolutePath)
 
-		const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath!) || false
+		const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
 		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: fileExists ? "editedExistingFile" : "newFileCreated",
-			path: getReadablePath(task.cwd, relPath!),
+			path: getReadablePath(task.cwd, relPath),
 			content: newContent || "",
 			isOutsideWorkspace,
 			isProtected: isWriteProtected,
@@ -241,17 +182,6 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 
 		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
-
-		if (newContent) {
-			if (!task.diffViewProvider.isEditing) {
-				await task.diffViewProvider.open(relPath!)
-			}
-
-			await task.diffViewProvider.update(
-				everyLineHasLineNumbers(newContent) ? stripLineNumbers(newContent) : newContent,
-				false,
-			)
-		}
 	}
 }
 
