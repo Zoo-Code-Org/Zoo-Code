@@ -161,6 +161,52 @@ describe("CommandCodeHandler", () => {
 		expect(body.parallel_tool_calls).toBeUndefined()
 	})
 
+	it("sends prompt_cache_key from taskId only when the model supports prompt cache", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "deepseek/deepseek-v4.1-flash",
+		})
+		;(handler as unknown as { models: Record<string, unknown> }).models = {
+			"deepseek/deepseek-v4.1-flash": {
+				maxTokens: 4096,
+				contextWindow: 128_000,
+				supportsPromptCache: true,
+			},
+		}
+		attachClientMock(handler)
+
+		await drainStream(
+			handler.createMessage("sys", [{ role: "user", content: "hi" }] as Anthropic.Messages.MessageParam[], {
+				taskId: "t-cache-key",
+			}),
+		)
+
+		expect(mockCreate.mock.calls[0][0].prompt_cache_key).toBe("t-cache-key")
+	})
+
+	it("omits prompt_cache_key when the model does not support prompt cache", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "deepseek/deepseek-v4.1-flash",
+		})
+		;(handler as unknown as { models: Record<string, unknown> }).models = {
+			"deepseek/deepseek-v4.1-flash": {
+				maxTokens: 4096,
+				contextWindow: 128_000,
+				supportsPromptCache: false,
+			},
+		}
+		attachClientMock(handler)
+
+		await drainStream(
+			handler.createMessage("sys", [{ role: "user", content: "hi" }] as Anthropic.Messages.MessageParam[], {
+				taskId: "t-cache-key",
+			}),
+		)
+
+		expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("prompt_cache_key")
+	})
+
 	it("omits tools when the resolved model reports supportsToolCalling=false", async () => {
 		const handler = new CommandCodeHandler({
 			commandCodeApiKey: "cmd_test_key",

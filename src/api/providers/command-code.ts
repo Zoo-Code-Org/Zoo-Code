@@ -1,3 +1,5 @@
+import { createHash } from "crypto"
+
 import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
@@ -57,6 +59,13 @@ function resolveSupportedReasoningEffort(
 		return "high"
 	}
 	return undefined
+}
+
+/** OpenAI-compatible gateways cap `prompt_cache_key` at 64 chars (see openai-native). */
+const PROMPT_CACHE_KEY_MAX_LENGTH = 64
+
+function normalizePromptCacheKey(key: string): string {
+	return key.length > PROMPT_CACHE_KEY_MAX_LENGTH ? createHash("sha256").update(key).digest("hex") : key
 }
 
 /**
@@ -148,6 +157,9 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 
 		const body: OpenAI.Chat.ChatCompletionCreateParams = {
 			model: modelId,
+			...(info.supportsPromptCache && metadata?.taskId
+				? { prompt_cache_key: normalizePromptCacheKey(metadata.taskId) }
+				: {}),
 			messages: openAiMessages,
 			...(this.options.modelTemperature !== undefined ? { temperature: this.options.modelTemperature } : {}),
 			max_tokens: info.maxTokens,
