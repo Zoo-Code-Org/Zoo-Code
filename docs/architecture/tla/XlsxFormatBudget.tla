@@ -3,8 +3,8 @@
 \* Failure: a sparse span or a later sheet exceeds the shared cell budget.
 \* Invariant: accepted spans and text stay within their workbook budgets.
 \* Cost: two sheets and spans up to four; TLC runs in seconds. Agent time is not measured.
-\* Result: 110 safe states; populated-count and sheet-reset faults fail at 43 and 88 states.
-\* Finding: a count of populated cells or a sheet reset exceeds the real span budget.
+\* Result: 110 safe states; populated, reset, and blank-filter faults fail at 43, 88, and 28 states.
+\* Finding: a count of populated cells, a sheet reset, or a skipped blank span exceeds the budget.
 \* Limits: ExcelJS loading, string allocation, and row rendering are tested in code.
 
 EXTENDS Naturals
@@ -18,7 +18,8 @@ Init == /\ sheet = 1 /\ used = 0 /\ realUsed = 0 /\ textLen = 0 /\ stopped = FAL
 AddRow(span, populated, chars) ==
     /\ ~stopped
     /\ span \in 1..4 /\ populated \in 1..span /\ chars \in 0..3
-    /\ LET charge == IF Mode = "Populated" THEN populated ELSE span
+    /\ LET charge == IF Mode = "Populated" THEN populated
+                     ELSE IF Mode = "SkipBlank" /\ chars = 0 THEN 0 ELSE span
        IN IF used + charge > CellCap \/ textLen + chars > TextCap
           THEN /\ stopped' = TRUE
                /\ UNCHANGED <<used, realUsed, textLen>>

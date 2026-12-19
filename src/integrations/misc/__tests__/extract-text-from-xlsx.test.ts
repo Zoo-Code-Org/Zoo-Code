@@ -259,6 +259,21 @@ describe("formatWorkbook", () => {
 	})
 
 	describe("workbook formatting limits", () => {
+		it("charges styled blank rows before scanning a later populated row", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled blanks")
+			for (let row = 1; row <= 16; row++) {
+				const cell = sheet.getCell(`XFD${row}`)
+				cell.value = null
+				cell.font = { bold: true }
+			}
+			sheet.getCell("A17").value = "must not be read"
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toBe("--- Sheet: Styled blanks ---\n[... workbook text truncated ...]")
+		})
+
 		it("counts sparse column spans toward the workbook cell budget", () => {
 			const workbook = new ExcelJS.Workbook()
 			const sheet = workbook.addWorksheet("Sparse")

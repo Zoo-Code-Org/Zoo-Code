@@ -83,7 +83,8 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 			append(`--- Sheet: ${worksheet.name} ---\n`)
 
 			try {
-				worksheet.eachRow((row, rowNumber) => {
+				// Check each row before ExcelJS filters rows through hasValues.
+				worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
 					if (rowNumber > ROW_LIMIT) {
 						append(`[... truncated at row ${rowNumber} ...]\n`)
 						// ExcelJS ignores callback return values.
