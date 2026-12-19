@@ -109,7 +109,7 @@ Gebruik voor actieve ontwikkeling de ingebouwde foutopsporing van VSCode:
 
 Druk op `F5` (of ga naar **Uitvoeren** → **Foutopsporing starten**) in VSCode. Dit opent een nieuw VSCode-venster waarin de Zoo Code-extensie wordt uitgevoerd.
 
-- Wijzigingen in de webweergave verschijnen onmiddellijk.
+- Voer na de webview-build **Developer: Reload Webviews** uit om de wijzigingen te zien.
 - Wijzigingen in de kernextensie worden ook automatisch hot-herladen.
 
 ### Geautomatiseerde VSIX-installatie
