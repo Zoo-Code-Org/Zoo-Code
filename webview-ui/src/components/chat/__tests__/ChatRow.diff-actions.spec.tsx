@@ -100,11 +100,12 @@ describe("ChatRow - inline diff stats and actions", () => {
 	])("restores $icon after $tool finishes", ({ icon, ...payload }) => {
 		const message = createToolAskMessage({ path: "src/file.ts", ...payload })
 		const { container, rerender } = renderWithExtensionState(chatRow(message, true))
-		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
+		expect(screen.getByRole("progressbar", { hidden: true })).toBeVisible()
+		expect(screen.queryByRole("progressbar")).toBeNull()
 		expect(container.querySelector(icon)).toBeNull()
 
 		rerender(chatRow(message, false))
-		expect(screen.queryByRole("progressbar")).toBeNull()
+		expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull()
 		expect(container.querySelector(icon)).toBeInTheDocument()
 	})
 
@@ -122,14 +123,14 @@ describe("ChatRow - inline diff stats and actions", () => {
 				? { ...message, text: text + COMMAND_OUTPUT_STRING + "hi" }
 				: { type: "say", say: "mcp_server_request_started", ts: 2 }
 		const { container, rerender } = renderWithExtensionState(chatRow(message, undefined, latest))
-		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
+		expect(screen.getByRole("progressbar", { hidden: true })).toBeVisible()
 
 		rerender(chatRow(message, false, latest))
-		expect(screen.queryByRole("progressbar")).toBeNull()
+		expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull()
 		expect(container.querySelector(icon)).toBeInTheDocument()
 
 		rerender(chatRow(message, true))
-		expect(screen.queryByRole("progressbar")).toBeInTheDocument()
+		expect(screen.getByRole("progressbar", { hidden: true })).toBeVisible()
 		expect(container.querySelector(icon)).toBeNull()
 	})
 
