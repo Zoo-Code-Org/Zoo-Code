@@ -788,7 +788,7 @@ export class ProviderSettingsManager {
 							Object.hasOwn(providerProfiles.apiConfigs, name)
 						) {
 							throw new Error(
-								"The saved profile name is not available. Import the recovery profile to replace it.",
+								"A profile with this name exists but did not load. Use a different name, or import a settings file that contains this profile.",
 							)
 						}
 						continue

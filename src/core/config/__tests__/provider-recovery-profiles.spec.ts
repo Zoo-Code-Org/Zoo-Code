@@ -149,7 +149,7 @@ it.each(["save", "cloud-create", "cloud-rename", "cloud-relocate"] as const)(
 		}
 		const writing =
 			operation === "save" ? manager.saveConfig("work", next) : manager.syncCloudProfiles({ work: next })
-		await expect(writing).rejects.toThrow("saved profile name is not available")
+		await expect(writing).rejects.toThrow("A profile with this name exists but did not load")
 		expect(context.secrets.store).not.toHaveBeenCalled()
 		expect(raw).toBe(before)
 	},
