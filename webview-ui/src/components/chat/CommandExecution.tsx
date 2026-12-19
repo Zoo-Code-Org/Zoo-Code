@@ -44,6 +44,12 @@ interface CommandExecutionProps {
 	isDenied?: boolean
 	/** Render completed commands as a single expandable summary row */
 	compact?: boolean
+	/**
+	 * True while this command is the newest row in the feed. Auto-approval sets
+	 * isAnswered before the "started" status arrives, which would otherwise let
+	 * the row flash into compact form and back, jumping the chat layout.
+	 */
+	isLive?: boolean
 }
 
 export const CommandExecution = ({
@@ -53,6 +59,7 @@ export const CommandExecution = ({
 	title,
 	isDenied = false,
 	compact = false,
+	isLive = false,
 }: CommandExecutionProps) => {
 	const { t } = useAppTranslation()
 	const {
@@ -195,7 +202,11 @@ export const CommandExecution = ({
 	useEvent("message", onMessage)
 
 	const singleLineCommand = useMemo(() => command.replace(/\s+/g, " ").trim(), [command])
-	const showCompactSummary = compact && !isCompactExpanded && !isDenied && status?.status !== "started"
+	const isTerminalStatus = status?.status === "exited" || status?.status === "error" || status?.status === "timeout"
+	// Compact only once we know the command finished, or for older rows whose
+	// status is unavailable. A live row without "started" yet stays expanded.
+	const showCompactSummary =
+		compact && !isCompactExpanded && !isDenied && (isTerminalStatus || (!isLive && status === null))
 
 	if (showCompactSummary) {
 		return (

@@ -2084,6 +2084,7 @@ export const ChatRowContent = ({
 							title={title}
 							isDenied={message.autoApprovalDecision === "deny"}
 							compact={message.autoApprovalDecision !== "deny" && message.isAnswered === true}
+							isLive={isLast}
 						/>
 					)
 				case "use_mcp_server":

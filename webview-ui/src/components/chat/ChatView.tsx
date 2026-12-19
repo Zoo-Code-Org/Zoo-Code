@@ -1575,7 +1575,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		() => {
 			handleViewportScroll()
 			const virtualizer = virtualizerRef.current
-			if (virtualizer) {
+			// Test doubles for the virtualizer may not implement findItemIndex.
+			if (virtualizer && typeof virtualizer.findItemIndex === "function") {
 				setFirstVisibleFeedIndex(virtualizer.findItemIndex(virtualizer.scrollOffset))
 			}
 		},
