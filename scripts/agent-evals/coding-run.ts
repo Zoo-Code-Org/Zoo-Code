@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks"
 import {
 	runAgentFixture,
 	isFinalCompletionMessage,
@@ -81,7 +82,6 @@ export function withWorkspaceCapture(inner: AgentRuntime): {
 } {
 	let snapshot: FinalWorkspaceSnapshot | undefined
 	// Local binding preserves the narrowing for the optional identity reader.
-	const readIdentity = inner.readIdentity?.bind(inner)
 	const runtime: AgentRuntime = {
 		launch: (files) => inner.launch(files),
 		connect: () => inner.connect(),
@@ -97,9 +97,12 @@ export function withWorkspaceCapture(inner: AgentRuntime): {
 		},
 		writeArtifact: (fileName, value) => inner.writeArtifact(fileName, value),
 		onInterrupt: (listener) => inner.onInterrupt(listener),
+		monotonicNow: inner.monotonicNow?.bind(inner),
 		now: () => inner.now(),
 		pause: (ms) => inner.pause(ms),
-		readIdentity: readIdentity ? () => readIdentity() : undefined,
+		readIdentity: inner.readIdentity?.bind(inner),
+		prepareHostPerformance: inner.prepareHostPerformance?.bind(inner),
+		readHostPerformance: inner.readHostPerformance?.bind(inner),
 		readFinalWorkspace: () =>
 			inner.readFinalWorkspace?.() ?? Promise.reject(new Error("finalWorkspaceUnsupported")),
 	}
@@ -131,12 +134,14 @@ export async function runCodingFixtureOnce(inputs: CodingRunInputs): Promise<Cod
 	const snapshot = getSnapshot()
 	const finalWorkspaceAvailable = snapshot !== undefined
 	let grading: GraderVerdict | undefined
+	let gradingDurationMs: number | undefined
 	let graderImageDigest: string | undefined
 	const code = result.execution.code
 	// A truncated capture is incomplete harness data. The grader never sees
 	// it, so missing files can never become an incorrect verdict. Complete
 	// snapshots keep grading.
 	if ((code === "COMPLETED" || code === "STOPPED") && snapshot && !snapshot.truncated) {
+		const gradingStart = performance.now()
 		grading = await runGrader({
 			finalFiles: snapshot.files,
 			visibleTests: bundle.fixture.workspace.files.filter((file) => file.path.startsWith("test/")),
@@ -155,6 +160,7 @@ export async function runCodingFixtureOnce(inputs: CodingRunInputs): Promise<Cod
 			},
 			scratchDir: inputs.scratchDir,
 		})
+		gradingDurationMs = performance.now() - gradingStart
 	}
 	const outcome = classifyRunOutcome({
 		hasTrace: true,
@@ -168,6 +174,7 @@ export async function runCodingFixtureOnce(inputs: CodingRunInputs): Promise<Cod
 		repIndex: inputs.repIndex,
 		trace,
 		grading,
+		gradingDurationMs,
 		outcome,
 		modelIdentifier: modelIdentifierFromProjection(bundle.fixture.settingsProjection),
 	})

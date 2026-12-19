@@ -1,3 +1,4 @@
+import type { InputAccounting } from "./performance.js"
 import { z } from "zod"
 
 import type { GlobalSettings, RooCodeSettings } from "./global-settings.js"
@@ -1088,6 +1089,7 @@ export interface ClineAskUseMcpServer {
 }
 
 export interface ClineApiReqInfo {
+	inputAccounting?: InputAccounting
 	request?: string
 	tokensIn?: number
 	tokensOut?: number

@@ -1230,4 +1230,188 @@ describe("agent fixture controller", () => {
 		assert.deepEqual(holdPauses, [])
 		assert.equal(result.teardown.status, "ok")
 	})
+	it("freezes task timing before drain and rejects foreign host samples", async () => {
+		registerTestFixture("controller-performance")
+		for (const id of ["root", "foreign"]) {
+			const f = harness("success")
+			f.emit({
+				eventName: RooCodeEventName.Message,
+				payload: [
+					{
+						taskId: "root",
+						action: "created",
+						message: { ts: 1, type: "say", say: "completion_result", text: "done" },
+					},
+				],
+			})
+
+			let monotonic = 0
+			f.runtime.monotonicNow = () => {
+				monotonic += 10
+				return monotonic
+			}
+			f.runtime.readHostPerformance = async () => ({
+				version: 1,
+				taskId: id,
+				scope: "extension-host-process",
+				pid: 42,
+				sampleIntervalMs: 50,
+				samples: 2,
+				cpuUserMs: 1,
+				cpuSystemMs: 1,
+				peakRssBytes: 100,
+				durationMs: 10,
+				terminal: "completionMessage",
+			})
+			const result = await runAgentFixture(f.runtime, {
+				fixtureName: "controller-performance",
+				credential: CREDENTIAL,
+				observers: { shouldStop: () => true },
+			})
+			assert.equal(result.trace.execution.timings.taskExecutionMs, 10)
+			assert.equal(result.trace.hostPerformance !== undefined, id === "root")
+			assert.ok(result.trace.run.durationMs >= 0)
+		}
+	})
+	it("measures the whole timeout when a completion message does not stop the run", async () => {
+		registerTestFixture("controller-timed-completion", {
+			limits: {
+				activationTimeoutMs: 100,
+				taskStartTimeoutMs: 100,
+				taskRunTimeoutMs: 500,
+				usageDrainMs: 100,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("no-events")
+		f.emit({
+			eventName: RooCodeEventName.Message,
+			payload: [
+				{
+					taskId: "root",
+					action: "created",
+					message: { ts: 1, type: "say", say: "completion_result", text: "Done", partial: false },
+				},
+			],
+		})
+		const result = await runAgentFixture(f.runtime, {
+			fixtureName: "controller-timed-completion",
+			credential: CREDENTIAL,
+		})
+		assert.equal(result.execution.code, "TASK_RUN_TIMEOUT")
+		assert.ok(result.trace.execution.timings.taskExecutionMs! >= 500)
+	})
 })
+
+it("records collector write failure without losing the correctness result", async () => {
+	registerTestFixture("collector-write-failure")
+	const f = harness("success", {
+		onPause: (count) => {
+			if (count === 1)
+				f.emit({
+					eventName: RooCodeEventName.TaskCompleted,
+					payload: [
+						"root",
+						{ totalTokensIn: 7, totalTokensOut: 3, totalCost: 0, contextTokens: 9 },
+						{},
+						{ isSubtask: false },
+					],
+				})
+		},
+	})
+	const { HostPerformanceWriteError } = await import("./performance-handoff.ts")
+	f.runtime.readHostPerformance = async () => {
+		throw new HostPerformanceWriteError()
+	}
+	const result = await runAgentFixture(f.runtime, { fixtureName: "collector-write-failure", credential: CREDENTIAL })
+	assert.equal(result.execution.code, "COMPLETED")
+	assert.ok(result.trace.notes.includes("hostPerformanceWriteFailed"))
+	assert.equal(result.trace.hostPerformance, undefined)
+})
+
+for (const fails of [false, true])
+	it(`keeps optional collector preparation outside activation (fails=${fails})`, async () => {
+		registerTestFixture(`collector-activation-${fails}`, {
+			limits: {
+				activationTimeoutMs: 1,
+				taskStartTimeoutMs: 1000,
+				taskRunTimeoutMs: 100,
+				usageDrainMs: 1,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("success")
+		let prepared = false
+		let release!: () => void
+		let entered!: () => void
+		const preparing = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const pending = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		f.runtime.prepareHostPerformance = async () => {
+			entered()
+			await pending
+			await f.runtime.pause(2000)
+			prepared = true
+			if (fails) throw new Error("optional collector failed")
+		}
+		const running = runAgentFixture(f.runtime, {
+			fixtureName: `collector-activation-${fails}`,
+			credential: CREDENTIAL,
+			observers: { shouldStop: () => true },
+		})
+		await preparing
+		try {
+			await new Promise((resolve) => setImmediate(resolve))
+			assert.equal(
+				f.commands.some((command) => command.commandName === TaskCommandName.StartNewTask),
+				false,
+			)
+		} finally {
+			release()
+		}
+		const result = await running
+		assert.equal(prepared, true)
+		assert.equal(result.execution.activated, true)
+		assert.equal(result.execution.taskAccepted, true)
+		assert.notEqual(result.execution.code, "ACTIVATION_FAILED")
+		assert.ok((result.trace.execution.timings.setupMs ?? 0) >= 2000)
+	})
+
+for (const completionSeen of [false, true])
+	it(`starts timeout shutdown without reading telemetry (completionSeen=${completionSeen})`, async () => {
+		const name = `timeout-no-telemetry-${completionSeen}`
+		registerTestFixture(name, {
+			limits: {
+				activationTimeoutMs: 100,
+				taskStartTimeoutMs: 100,
+				taskRunTimeoutMs: 100,
+				usageDrainMs: 1,
+				teardownStepMs: 100,
+			},
+		})
+		const f = harness("success")
+		if (completionSeen)
+			f.emit({
+				eventName: RooCodeEventName.Message,
+				payload: [
+					{
+						taskId: "root",
+						action: "created",
+						message: { ts: 1, type: "say", say: "completion_result", text: "done" },
+					},
+				],
+			})
+		let reads = 0
+		f.runtime.readHostPerformance = async () => {
+			reads++
+			return undefined
+		}
+		const result = await runAgentFixture(f.runtime, { fixtureName: name, credential: CREDENTIAL })
+		assert.equal(result.execution.code, "TASK_RUN_TIMEOUT")
+		assert.equal(reads, 0)
+		assert.equal(result.trace.hostPerformance, undefined)
+		assert.ok(f.commands.some((command) => command.commandName === TaskCommandName.CloseTask))
+	})
