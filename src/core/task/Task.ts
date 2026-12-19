@@ -2561,6 +2561,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					if (!(await this.saveClineMessages(true, false, message))) {
 						throw new Error("Could not save the approved to-do list. Retry the update.")
 					}
+					if (!this.clineMessages.includes(message) || message.text !== text || message.partial === true) {
+						throw new AskIgnoredError("superseded")
+					}
 					message.isAnswered = true
 					this.todoList = todos
 					void this.updateClineMessage(message).catch((error: unknown) => {

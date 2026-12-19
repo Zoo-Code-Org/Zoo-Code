@@ -1699,11 +1699,14 @@ describe("Task persistence", () => {
 			{ partial: undefined, response: "noButtonClicked" },
 			{ partial: false, response: "noButtonClicked" },
 			{ partial: true, response: "noButtonClicked" },
+			{ partial: false, response: "messageResponse" },
 			{ partial: true, response: "yesButtonClicked", fails: false },
 			{ partial: true, response: "yesButtonClicked", fails: true },
+			{ partial: false, response: "yesButtonClicked", rewound: true },
 		] as const)("persists only the accepted checklist (partial=$partial, response=$response)", async (scenario) => {
 			const { partial, response } = scenario
 			const fails = "fails" in scenario && scenario.fails
+			const rewound = "rewound" in scenario && scenario.rewound
 			const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
 			const task = new Task({
 				provider: mockProvider,
@@ -1745,7 +1748,10 @@ describe("Task persistence", () => {
 				const write = createDeferred<void>()
 				const savesBeforeResponse = mockSaveTaskMessages.mock.calls.length
 				if (response === "yesButtonClicked") mockSaveTaskMessages.mockReturnValueOnce(write.promise)
-				task.handleWebviewAskResponse(response)
+				task.handleWebviewAskResponse(
+					response,
+					response === "messageResponse" ? "Keep the existing checklist" : undefined,
+				)
 				expect(mockSaveTaskMessages).toHaveBeenCalledTimes(savesBeforeResponse)
 				responseGate.resolve()
 				if (response === "yesButtonClicked") {
@@ -1756,9 +1762,15 @@ describe("Task persistence", () => {
 						expect(settled).toBe(false)
 						expect(getLatestTodo(task.clineMessages)).toEqual(seed)
 						expect(task.todoList).toEqual(seed)
-						expect(mockSaveTaskMessages.mock.lastCall?.[0].messages).toContainEqual(
-							expect.objectContaining({ ask: "tool", text, isAnswered: true }),
-						)
+						expect(mockSaveTaskMessages.mock.lastCall?.[0]).toMatchObject({
+							merge: true,
+							messages: expect.arrayContaining([
+								expect.objectContaining({ ask: "tool", text, isAnswered: true }),
+							]),
+						})
+						if (rewound) {
+							await task.overwriteClineMessages(task.clineMessages.filter((row) => row.text !== text))
+						}
 					} finally {
 						if (fails) write.reject(new Error("disk unavailable"))
 						else write.resolve()
@@ -1767,6 +1779,8 @@ describe("Task persistence", () => {
 				if (fails) {
 					await expect(pending).rejects.toThrow("Could not save the approved to-do list")
 					await task.say("text", "A later save must not commit the failed proposal")
+				} else if (rewound) {
+					await expect(pending).rejects.toThrow("superseded")
 				} else {
 					await expect(pending).resolves.toMatchObject({ response })
 				}
@@ -1775,10 +1789,24 @@ describe("Task persistence", () => {
 				await Promise.allSettled([pending])
 				mockPWaitFor.mockImplementation(previousWait)
 			}
-			const approved = response === "yesButtonClicked" && !fails
+			const approved = response === "yesButtonClicked" && !fails && !rewound
 			expect(task.todoList).toEqual(approved ? replacement : seed)
+			if (approved) {
+				expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+					type: "messageUpdated",
+					clineMessage: expect.objectContaining({ ask: "tool", text, isAnswered: true }),
+				})
+			}
 			const saved = mockSaveTaskMessages.mock.lastCall?.[0].messages
-			expect(saved).toContainEqual(expect.objectContaining({ ask: "tool", text, isAnswered: approved }))
+			if (rewound) {
+				expect(saved).not.toContainEqual(expect.objectContaining({ ask: "tool", text }))
+				expect(mockProvider.postMessageToWebview).not.toHaveBeenCalledWith({
+					type: "messageUpdated",
+					clineMessage: expect.objectContaining({ ask: "tool", text, isAnswered: true }),
+				})
+			} else {
+				expect(saved).toContainEqual(expect.objectContaining({ ask: "tool", text, isAnswered: approved }))
+			}
 			const restored = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
 			await restored.overwriteClineMessages(saved, false)
 			expect(restored.todoList).toEqual(approved ? replacement : seed)
