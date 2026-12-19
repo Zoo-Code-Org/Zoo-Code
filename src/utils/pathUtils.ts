@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 import * as path from "path"
-import * as fs from "fs"
+import fs from "fs"
 import { getErrorCode } from "./errorCode"
 
 /**
@@ -9,17 +9,27 @@ import { getErrorCode } from "./errorCode"
  * @returns true if the path is outside all workspace folders, false otherwise
  */
 export function isPathOutsideWorkspace(filePath: string): boolean {
-	// If there are no workspace folders, consider everything outside workspace for safety
-	if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
-		return true
-	}
-
-	// Normalize and resolve the path to handle .. and . components correctly
 	const absolutePath = resolveForContainment(filePath)
+	const roots = workspaceRootsForContainment()
+	if (!roots.some((root) => isPathInRoot(root, absolutePath))) return true
 
-	return !vscode.workspace.workspaceFolders.some((folder) =>
-		isPathInRoot(resolveForContainment(folder.uri.fsPath), absolutePath),
-	)
+	// A workspace link can point outside every open folder.
+	const target = tryResolveWorkspaceTarget(absolutePath)
+	if (target === undefined) return true
+	const canonical = resolveForContainment(target)
+	return !roots.some((root) => {
+		const realRoot = tryResolveWorkspaceTarget(root)
+		return realRoot !== undefined && isPathInRoot(resolveForContainment(realRoot), canonical)
+	})
+}
+
+export function isLexicallyInWorkspace(filePath: string): boolean {
+	const absolutePath = resolveForContainment(filePath)
+	return workspaceRootsForContainment().some((root) => isPathInRoot(root, absolutePath))
+}
+
+function workspaceRootsForContainment(): string[] {
+	return (vscode.workspace.workspaceFolders ?? []).map((folder) => resolveForContainment(folder.uri.fsPath))
 }
 
 function resolveForContainment(filePath: string): string {
@@ -49,6 +59,15 @@ export function resolveWorkspaceTarget(filePath: string): string {
 			if (parent === ancestor) throw error
 			ancestor = parent
 		}
+	}
+}
+
+/** Return undefined when this path cannot be resolved safely. */
+export function tryResolveWorkspaceTarget(filePath: string): string | undefined {
+	try {
+		return resolveWorkspaceTarget(filePath)
+	} catch {
+		return undefined
 	}
 }
 

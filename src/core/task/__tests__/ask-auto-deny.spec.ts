@@ -72,7 +72,6 @@ async function attachQueue(task: Task) {
 function attachTurnHarness(task: Task) {
 	task.messageCounts = { user: 0, assistant: 0 }
 	task.apiConversationHistory = []
-	task["abandoned"] = true
 	Object.defineProperty(task, "api", {
 		value: { getModel: () => ({ id: "gpt-4.1", info: {} }) },
 	})
@@ -89,6 +88,7 @@ function attachTurnHarness(task: Task) {
 	task["attemptApiRequest"] = vi.fn().mockImplementation(() =>
 		(async function* () {
 			yield { type: "text" as const, text: "next turn reply" }
+			task["abandoned"] = true
 		})(),
 	)
 }

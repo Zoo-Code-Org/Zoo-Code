@@ -3,4 +3,5 @@
 EXTENDS WorkspaceRuleLoad
 
 FirstReadFinished == 1 \in completed
+IgnoreCancellation == ready
 ====

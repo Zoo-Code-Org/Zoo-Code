@@ -1,8 +1,10 @@
 import path from "path"
+import fs from "fs"
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "fs/promises"
 import os from "os"
 import * as vscode from "vscode"
 
-import { isPathOutsideWorkspace } from "../pathUtils"
+import { isPathOutsideWorkspace, resolveWorkspaceTarget } from "../pathUtils"
 
 vi.mock("vscode", () => ({ workspace: { workspaceFolders: [] } }))
 
@@ -48,5 +50,75 @@ describe("isPathOutsideWorkspace with multiple roots", () => {
 			value: [{ uri: { fsPath: root } }],
 		})
 		expect(isPathOutsideWorkspace(path.join(root, "child.ts"))).toBe(false)
+	})
+})
+
+describe("workspace paths on disk", () => {
+	let temp: string
+	let parent: string
+	let nested: string
+	let third: string
+	let outside: string
+
+	beforeEach(async () => {
+		temp = await mkdtemp(path.join(os.tmpdir(), "zoo-workspace-targets-"))
+		parent = path.join(temp, "parent")
+		nested = path.join(parent, "projectA")
+		third = path.join(temp, "third")
+		outside = path.join(temp, "external")
+		await Promise.all([mkdir(nested, { recursive: true }), mkdir(third), mkdir(outside)])
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [parent, nested, third].map((fsPath) => ({ uri: { fsPath } })),
+		})
+	})
+
+	afterEach(async () => {
+		vi.restoreAllMocks()
+		await rm(temp, { recursive: true, force: true })
+	})
+
+	it("resolves existing links and missing descendants, and rejects external targets for approval", async () => {
+		const externalLink = path.join(nested, "external-link")
+		const internalLink = path.join(parent, "third-link")
+		const linkType = process.platform === "win32" ? "junction" : "dir"
+		await Promise.all([symlink(outside, externalLink, linkType), symlink(third, internalLink, linkType)])
+		await writeFile(path.join(outside, "existing.txt"), "existing")
+
+		const externalReal = await realpath(outside)
+		expect(resolveWorkspaceTarget(path.join(externalLink, "existing.txt"))).toBe(
+			path.join(externalReal, "existing.txt"),
+		)
+		expect(resolveWorkspaceTarget(path.join(externalLink, "missing", "new.txt"))).toBe(
+			path.join(externalReal, "missing", "new.txt"),
+		)
+		expect(isPathOutsideWorkspace(path.join(externalLink, "existing.txt"))).toBe(true)
+		expect(isPathOutsideWorkspace(path.join(externalLink, "missing", "new.txt"))).toBe(true)
+		expect(isPathOutsideWorkspace(path.join(internalLink, "new.txt"))).toBe(false)
+		expect(isPathOutsideWorkspace(path.join(nested, "new.txt"))).toBe(false)
+		expect(isPathOutsideWorkspace(path.join(third, "new.txt"))).toBe(false)
+	})
+
+	it("fails closed for a dangling directory link", async () => {
+		const link = path.join(third, "missing-link")
+		await symlink(path.join(temp, "missing"), link, process.platform === "win32" ? "junction" : "dir")
+		const target = path.join(link, "child.txt")
+		expect(() => resolveWorkspaceTarget(target)).toThrow("dangling link")
+		expect(isPathOutsideWorkspace(target)).toBe(true)
+	})
+
+	it("propagates non-ENOENT resolution errors without blocking unrelated roots", () => {
+		const realpathSync = fs.realpathSync
+		const error = Object.assign(new Error("denied"), { code: "EACCES" })
+		const nestedTarget = path.join(nested, "blocked.txt")
+		vi.spyOn(fs, "realpathSync").mockImplementation((filePath, options) => {
+			if ([parent, nestedTarget].some((blocked) => blocked.toLowerCase() === String(filePath).toLowerCase())) {
+				throw error
+			}
+			return realpathSync(filePath, options)
+		})
+		expect(() => resolveWorkspaceTarget(nestedTarget)).toThrow(error)
+		expect(isPathOutsideWorkspace(nestedTarget)).toBe(true)
+		expect(isPathOutsideWorkspace(path.join(third, "new.txt"))).toBe(false)
 	})
 })

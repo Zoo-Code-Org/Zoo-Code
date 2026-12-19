@@ -1,5 +1,6 @@
 ---- MODULE WorkspaceRootPolicyMC ----
 EXTENDS WorkspaceRootPolicy
-UsePrimaryOnly(root) == root = "primary"
-ProtectPrimaryOnly(root) == root = "primary"
+UsePrimaryOnly(root) == root = "parent"
+ProtectPrimaryOnly(root) == root = "parent"
+TrustNamedPath(requested, resolved) == ~IsInWorkspace(requested)
 ====

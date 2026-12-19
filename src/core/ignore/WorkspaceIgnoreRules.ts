@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import delay from "delay"
 import { getErrorCode } from "../../utils/errorCode"
 import { t } from "../../i18n"
-import { resolveWorkspaceTarget } from "../../utils/pathUtils"
+import { tryResolveWorkspaceTarget } from "../../utils/pathUtils"
 
 const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
 const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
@@ -17,6 +17,7 @@ type RootRules = {
 	// undefined means rules are unavailable, null means the file is absent.
 	rules?: Ignore | null
 	retryAt?: number
+	canonicalRoot?: string
 	load?: { ready: Promise<void>; settle: () => void }
 }
 
@@ -110,6 +111,7 @@ export class WorkspaceIgnoreRules {
 			}
 			if (!isCurrent()) return
 			state.rules = content === undefined ? null : ignore().add(content).add(".rooignore")
+			state.canonicalRoot = tryResolveWorkspaceTarget(root) ?? state.canonicalRoot
 			state.retryAt = undefined
 		} catch (error) {
 			if (!isCurrent()) return
@@ -151,27 +153,32 @@ export class WorkspaceIgnoreRules {
 		if (this.disposed) return false
 		const active = [...this.roots].filter(([, state]) => state.rules !== null)
 		if (active.length === 0) return true
-		try {
-			const lexical = path.resolve(this.cwd, filePath)
-			const target = resolveWorkspaceTarget(lexical)
-			for (const [root, state] of active) {
-				const canonical = resolveWorkspaceTarget(path.resolve(root))
-				const targets = [
-					[root, lexical],
-					[canonical, target],
-				]
-				for (const [parent, file] of targets) {
-					if (!this.contains(parent, file)) continue
-					this.retryFailedRead(root, state)
-					const relative = path.relative(parent, file)
-					if (state.rules === undefined || (relative && state.rules?.ignores(relative.toPosix())))
-						return false
-				}
+		const lexical = path.resolve(this.cwd, filePath)
+		const target = tryResolveWorkspaceTarget(lexical)
+		if (target === undefined) return false
+
+		for (const [root, state] of active) {
+			const canonical = tryResolveWorkspaceTarget(root)
+			// Keep the last known target so a failed resolution cannot widen access via an alias.
+			if (canonical !== undefined) state.canonicalRoot = canonical
+			const lexicalMatch = this.contains(root, lexical)
+			const canonicalMatch = state.canonicalRoot !== undefined && this.contains(state.canonicalRoot, target)
+			if (!lexicalMatch && !canonicalMatch) continue
+
+			this.retryFailedRead(root, state)
+			if (canonical === undefined || state.rules === undefined) return false
+
+			const lexicalRelative = lexicalMatch ? path.relative(root, lexical) : ""
+			const canonicalRelative = canonicalMatch ? path.relative(canonical, target) : ""
+			if (
+				[lexicalRelative, canonicalRelative].some(
+					(relative) => relative && state.rules?.ignores(relative.toPosix()),
+				)
+			) {
+				return false
 			}
-			return true
-		} catch {
-			return false
 		}
+		return true
 	}
 
 	/**

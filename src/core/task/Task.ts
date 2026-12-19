@@ -3978,8 +3978,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	public async userInputContent(text: string, segments?: MentionSegment[]): Promise<Anthropic.TextBlockParam[]> {
 		await this.ignoreRulesReady
+		if (this.abort || this.abandoned) return []
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
+		const currentMode = await this.getTaskMode()
+		if (this.abort || this.abandoned) return []
 
 		const { content, mode } = await expandUserMentions({
 			segments: wrapUserMessage(normalizeSegments(text, segments)),
@@ -3990,11 +3993,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			includeDiagnosticMessages: state?.includeDiagnosticMessages ?? true,
 			maxDiagnosticMessages: state?.maxDiagnosticMessages ?? 50,
 			skillsManager: provider?.getSkillsManager(),
-			currentMode: await this.getTaskMode(),
+			currentMode,
 		})
 
 		// A cancelled task must not switch the mode. A listener can cancel while the content loads.
-		if (this.abort || this.abandoned) return content
+		if (this.abort || this.abandoned) return []
 
 		// Switch mode if specified in a slash command's frontmatter
 		if (mode && provider && getModeBySlug(mode, state?.customModes)) {
@@ -4138,9 +4141,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Mention expansion can take time. The request row already shows.
 			if (currentItem.pendingContent) {
 				currentUserContent.push(...(await currentItem.pendingContent))
+				if (this.abort || this.abandoned) return true
 			}
 
 			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
+			if (this.abort || this.abandoned) return true
 
 			// Remove any existing environment_details blocks before adding fresh ones.
 			// This prevents duplicate environment details when resuming tasks,
