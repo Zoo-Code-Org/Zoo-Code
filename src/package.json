@@ -256,7 +256,7 @@
 				},
 				{
 					"command": "zoo-code.popoutButtonClicked",
-					"group": "overflow@1",
+					"group": "navigation@5",
 					"when": "view == zoo-code.SidebarProvider"
 				}
 			],
@@ -283,7 +283,7 @@
 				},
 				{
 					"command": "zoo-code.popoutButtonClicked",
-					"group": "overflow@1",
+					"group": "navigation@5",
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				}
 			]
