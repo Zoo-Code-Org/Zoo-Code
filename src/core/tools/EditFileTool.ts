@@ -4,7 +4,11 @@ import path from "path"
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import {
+	isCanonicalPathOutsideWorkspace,
+	isPathOutsideWorkspace,
+	resolveUntrustedFilePath,
+} from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
@@ -206,10 +210,15 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 							return `replacing: "${preview}"`
 						})()
 
-			const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
+			const requestedPath = path.resolve(task.cwd, relPath)
+			const absolutePath = await resolveUntrustedFilePath(requestedPath)
+			const canonicalCwd = await fs.realpath(task.cwd)
+			const policyPath = path.relative(canonicalCwd, absolutePath)
+			const accessAllowed =
+				task.rooIgnoreController?.validateAccess(relPath) &&
+				task.rooIgnoreController.validateResolvedAccess(policyPath)
 
 			if (!accessAllowed) {
-				// Finalize the partial tool preview before emitting any say() messages.
 				await finalizePartialToolAskIfNeeded(relPath)
 				task.didToolFailInCurrentTurn = true
 				await task.say("rooignore_error", relPath)
@@ -217,11 +226,21 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 				return
 			}
 
-			// Check if file is write-protected
-			const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
-
-			const absolutePath = path.resolve(task.cwd, relPath)
+			const isWriteProtected =
+				(task.rooProtectedController?.isWriteProtected(relPath) ||
+					task.rooProtectedController?.isWriteProtected(policyPath)) ??
+				false
 			const fileExists = await fileExistsAtPath(absolutePath)
+			const assertTargetUnchanged = async (expectedToExist: boolean) => {
+				if (
+					(await resolveUntrustedFilePath(requestedPath)) !== absolutePath ||
+					(await resolveUntrustedFilePath(absolutePath)) !== absolutePath ||
+					(await fileExistsAtPath(absolutePath)) !== expectedToExist
+				) {
+					throw new Error(`Edit target changed: ${absolutePath}`)
+				}
+			}
+			await assertTargetUnchanged(fileExists)
 
 			let currentContent: string | null = null
 			let currentContentLF: string | null = null
@@ -377,7 +396,11 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			task.diffViewProvider.originalContent = currentContent || ""
 
 			// Generate and validate diff
-			const diff = formatResponse.createPrettyPatch(relPath, currentContent || "", newContent)
+			const diff = formatResponse.createPrettyPatch(
+				path.relative(task.cwd, absolutePath),
+				currentContent || "",
+				newContent,
+			)
 			if (!diff && !isNewFile) {
 				task.consecutiveMistakeCount = 0
 				task.consecutiveMistakeCountForEditFile.delete(relPath)
@@ -399,11 +422,11 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 
 			const sanitizedDiff = sanitizeUnifiedDiff(diff || "")
 			const diffStats = computeDiffStats(sanitizedDiff) || undefined
-			const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+			const isOutsideWorkspace = await isCanonicalPathOutsideWorkspace(absolutePath)
 
 			const sharedMessageProps: ClineSayTool = {
 				tool: isNewFile ? "newFileCreated" : "appliedDiff",
-				path: getReadablePath(task.cwd, relPath),
+				path: getReadablePath(task.cwd, absolutePath),
 				diff: sanitizedDiff,
 				isOutsideWorkspace,
 			}
@@ -415,44 +438,53 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 				diffStats,
 			} satisfies ClineSayTool)
 
-			// Show diff view if focus disruption prevention is disabled
-			if (!isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.open(relPath)
+			// Opening the diff can save a dirty document or create a placeholder.
+			// Use the chat diff until approval for these targets.
+			const showPreviewBeforeApproval =
+				!isPreventFocusDisruptionEnabled && !isNewFile && !isWriteProtected && !isOutsideWorkspace
+			const showDiff = async () => {
+				await task.diffViewProvider.open(absolutePath, assertTargetUnchanged)
 				await task.diffViewProvider.update(newContent, true)
 				task.diffViewProvider.scrollToFirstDiff()
 			}
+			if (showPreviewBeforeApproval) {
+				await showDiff()
+			}
 
-			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+				fileTargets: [{ absolutePath, isOutsideWorkspace }],
+			})
 
 			if (!didApprove) {
-				// Revert changes if diff view was shown
-				if (!isPreventFocusDisruptionEnabled) {
-					await task.diffViewProvider.revertChanges()
+				if (showPreviewBeforeApproval) {
+					await task.diffViewProvider.revertChanges(assertTargetUnchanged)
 				}
 				pushToolResult("Changes were rejected by the user.")
 				await task.diffViewProvider.reset()
 				return
 			}
 
-			// Save the changes
+			await assertTargetUnchanged(!isNewFile)
 			if (isPreventFocusDisruptionEnabled) {
-				// Direct file write without diff view or opening the file
 				await task.diffViewProvider.saveDirectly(
-					relPath,
+					absolutePath,
 					newContent,
 					isNewFile,
 					diagnosticsEnabled,
 					writeDelayMs,
+					{ isNewFile, verify: assertTargetUnchanged },
 				)
 			} else {
-				// Call saveChanges to update the DiffViewProvider properties
-				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
+				if (!showPreviewBeforeApproval) {
+					await showDiff()
+				}
+				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs, assertTargetUnchanged)
 			}
 
-			// Track file edit operation
-			if (relPath) {
-				await task.fileContextTracker.trackFileContext(relPath, "roo_edited" as RecordSource)
-			}
+			await task.fileContextTracker.trackFileContext(
+				path.relative(task.cwd, absolutePath),
+				"roo_edited" as RecordSource,
+			)
 
 			task.didEditFile = true
 

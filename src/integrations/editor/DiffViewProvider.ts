@@ -21,6 +21,8 @@ import { Task } from "../../core/task/Task"
 
 import { DecorationController } from "./DecorationController"
 
+type VerifyEditTarget = (expectedToExist: boolean) => Promise<void>
+
 export const DIFF_VIEW_URI_SCHEME = "cline-diff"
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 
@@ -90,10 +92,11 @@ export class DiffViewProvider {
 		this.taskRef = new WeakRef(task)
 	}
 
-	async open(relPath: string): Promise<void> {
+	async open(relPath: string, verifyTarget?: VerifyEditTarget): Promise<void> {
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
+		await verifyTarget?.(fileExists)
 		this.isEditing = true
 
 		// Capture the current scroll position before we close the tab so we can
@@ -111,6 +114,7 @@ export class DiffViewProvider {
 			)
 
 			if (existingDocument && existingDocument.isDirty) {
+				await verifyTarget?.(true)
 				await existingDocument.save()
 			}
 		}
@@ -127,11 +131,13 @@ export class DiffViewProvider {
 
 		// For new files, create any necessary directories and keep track of new
 		// directories to delete if the user denies the operation.
+		await verifyTarget?.(fileExists)
 		this.createdDirs = await createDirectoriesForFile(absolutePath)
 
 		// Make sure the file exists before we open it.
 		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
+			await verifyTarget?.(false)
+			await fs.writeFile(absolutePath, "", verifyTarget ? { flag: "wx" } : undefined)
 		}
 
 		// If the file was already open, close it (must happen after showing the
@@ -326,6 +332,7 @@ export class DiffViewProvider {
 	async saveChanges(
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		verifyTarget?: VerifyEditTarget,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -340,6 +347,7 @@ export class DiffViewProvider {
 		const editedContent = updatedDocument.getText()
 
 		if (updatedDocument.isDirty) {
+			await verifyTarget?.(true)
 			await updatedDocument.save()
 		}
 
@@ -513,7 +521,7 @@ export class DiffViewProvider {
 		return JSON.stringify(result)
 	}
 
-	async revertChanges(): Promise<void> {
+	async revertChanges(verifyTarget?: VerifyEditTarget): Promise<void> {
 		if (!this.relPath || !this.activeDiffEditor) {
 			return
 		}
@@ -529,6 +537,7 @@ export class DiffViewProvider {
 
 		if (!fileExists) {
 			if (updatedDocument.isDirty) {
+				await verifyTarget?.(true)
 				await updatedDocument.save()
 			}
 
@@ -536,6 +545,7 @@ export class DiffViewProvider {
 			// The file was newly created for this edit; close its transiently
 			// opened tab before deleting it from disk.
 			await this.closeFileTab(absolutePath)
+			await verifyTarget?.(true)
 			await fs.unlink(absolutePath)
 
 			// Remove only the directories we created, in reverse order.
@@ -556,7 +566,9 @@ export class DiffViewProvider {
 			// Apply the edit and save, since contents shouldn't have changed
 			// this won't show in local history unless of course the user made
 			// changes and saved during the edit.
+			await verifyTarget?.(true)
 			await vscode.workspace.applyEdit(edit)
+			await verifyTarget?.(true)
 			await updatedDocument.save()
 
 			await this.closeAllDiffViews()
@@ -1145,6 +1157,7 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		approvedTarget?: { isNewFile: boolean; verify: VerifyEditTarget },
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1156,8 +1169,20 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
+		if (approvedTarget) {
+			await approvedTarget.verify(!approvedTarget.isNewFile)
+		}
 		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		if (approvedTarget) {
+			await approvedTarget.verify(!approvedTarget.isNewFile)
+			if (approvedTarget.isNewFile) {
+				await fs.writeFile(absolutePath, content, { encoding: "utf-8", flag: "wx" })
+			} else {
+				await this.writeApprovedFile(absolutePath, content, approvedTarget.verify)
+			}
+		} else {
+			await fs.writeFile(absolutePath, content, "utf-8")
+		}
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1173,6 +1198,7 @@ export class DiffViewProvider {
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
 			if (doc.isDirty) {
+				await approvedTarget?.verify(true)
 				await doc.save()
 			}
 
@@ -1222,6 +1248,24 @@ export class DiffViewProvider {
 			newProblemsMessage,
 			userEdits: undefined,
 			finalContent: content,
+		}
+	}
+
+	private async writeApprovedFile(absolutePath: string, content: string, verifyTarget: VerifyEditTarget) {
+		// Open without truncation and keep the handle through the write. Verify
+		// that it refers to the file at the approved path before changing bytes.
+		const file = await fs.open(absolutePath, "r+")
+		try {
+			const opened = await file.stat({ bigint: true })
+			const current = await fs.stat(absolutePath, { bigint: true })
+			await verifyTarget(true)
+			if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
+				throw new Error(`Edit target changed: ${absolutePath}`)
+			}
+			await file.writeFile(content, "utf-8")
+			await file.truncate(Buffer.byteLength(content, "utf-8"))
+		} finally {
+			await file.close()
 		}
 	}
 }

@@ -66,11 +66,11 @@ export function decodeUntrustedPathToStable(filePath: string, maxIterations = 8)
 // nonexistent path: creation flows (mkdir -p) would follow it and could
 // escape the workspace, so such entries fail closed. Returns null on
 // unexpected errors: containment for untrusted paths fails closed.
-async function realPathOfExistingAncestor(filePath: string): Promise<string | null> {
+async function realPathOfExistingAncestor(filePath: string): Promise<{ real: string; original: string } | null> {
 	let current = filePath
 	for (;;) {
 		try {
-			return await fs.promises.realpath(current)
+			return { real: await fs.promises.realpath(current), original: current }
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code
 			// Stryker disable next-line EqualityOperator,ConditionalExpression,BlockStatement: ENOENT is the only expected code on a walk toward an existing ancestor; anything else (EACCES, EIO, ...) must fail closed
@@ -105,6 +105,15 @@ async function realPathOfExistingAncestor(filePath: string): Promise<string | nu
 	}
 }
 
+/** Resolve an existing file or append its missing suffix to a resolved parent. */
+export async function resolveUntrustedFilePath(filePath: string): Promise<string> {
+	const ancestor = await realPathOfExistingAncestor(filePath)
+	if (!ancestor) {
+		throw new Error(`Cannot resolve file target: ${filePath}`)
+	}
+	return path.join(ancestor.real, path.relative(ancestor.original, filePath))
+}
+
 /**
  * Realpath-based containment for untrusted paths: resolves the filesystem's
  * real targets before checking containment, so a symlink inside a workspace
@@ -115,21 +124,22 @@ async function realPathOfExistingAncestor(filePath: string): Promise<string | nu
  * fs error, counts as outside.
  */
 export async function isRealPathOutsideWorkspace(filePath: string): Promise<boolean> {
+	const target = await realPathOfExistingAncestor(filePath)
+	return !target || isCanonicalPathOutsideWorkspace(target.real)
+}
+
+/** Classify a resolved target without resolving that target again. */
+export async function isCanonicalPathOutsideWorkspace(target: string): Promise<boolean> {
 	const folders = vscode.workspace.workspaceFolders
 	// Stryker disable next-line ConditionalExpression,LogicalOperator: equivalent - with no folders the realFolders set stays empty and the empty-set fail-closed below returns the same result
 	if (!folders || folders.length === 0) {
 		// Stryker disable next-line BlockStatement: no workspace means no allowed root; everything is outside (mirrors isPathOutsideWorkspace)
 		return true
 	}
-	const target = await realPathOfExistingAncestor(filePath)
-	// Stryker disable next-line ConditionalExpression,BlockStatement: unresolvable target (unexpected fs error) fails closed
-	if (!target) {
-		return true
-	}
 	// Stryker disable next-line ArrayDeclaration: equivalent - the array is always populated (or fails closed at the empty check) before the containment test, so the initial literal is unobservable
 	const realFolders: string[] = []
 	for (const folder of folders) {
-		const real = await realPathOfExistingAncestor(folder.uri.fsPath)
+		const real = await fs.promises.realpath(folder.uri.fsPath).catch(() => null)
 		// Stryker disable next-line ConditionalExpression: equivalent - a null real can never match a resolved target, and the empty-set fail-closed is unaffected by an extra null entry
 		if (real) {
 			realFolders.push(real)
@@ -139,5 +149,9 @@ export async function isRealPathOutsideWorkspace(filePath: string): Promise<bool
 	if (realFolders.length === 0) {
 		return true
 	}
-	return !realFolders.some((folderPath) => target === folderPath || target.startsWith(folderPath + path.sep))
+	return !realFolders.some(
+		(folderPath) =>
+			target === folderPath ||
+			target.startsWith(folderPath.endsWith(path.sep) ? folderPath : folderPath + path.sep),
+	)
 }
