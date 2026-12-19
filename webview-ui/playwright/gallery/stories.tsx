@@ -351,8 +351,8 @@ export const stories: Record<string, Story> = {
 		return <AutoApproveSettingsStory />
 	},
 	"chat-tool-activity": async () => {
-		const { ChatTextAreaStory } = await import("@/components/chat/__tests__/ChatTextArea.visual.fixture")
-		return <ChatTextAreaStory working />
+		const { ChatToolActivityStory } = await import("@/components/chat/__tests__/ChatToolActivity.visual.fixture")
+		return <ChatToolActivityStory />
 	},
 	"chat-text-area": async (props) => {
 		const { ChatTextAreaStory } = await import("@/components/chat/__tests__/ChatTextArea.visual.fixture")

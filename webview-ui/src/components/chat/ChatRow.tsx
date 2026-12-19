@@ -150,13 +150,6 @@ function getLinkedChildTaskId(
 	return isAssignedToAnotherAsk ? undefined : childTaskId
 }
 
-const toolSpinner = (
-	<span
-		aria-hidden="true"
-		className="codicon codicon-loading codicon-modifier-spin size-4 shrink-0 motion-reduce:animate-none!"
-	/>
-)
-
 interface ChatRowProps {
 	message: ClineMessage
 	lastModifiedMessage?: ClineMessage
@@ -352,7 +345,7 @@ export const ChatRowContent = ({
 					]
 				}
 				return [
-					isCommandExecuting ? toolSpinner : <SquareTerminal className="size-4" />,
+					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4" />,
 					<span style={{ color: normalColor, fontWeight: "bold" }}>
 						{t("chat:commandExecution.running")}
 					</span>,
@@ -364,7 +357,7 @@ export const ChatRowContent = ({
 				}
 				return [
 					isMcpServerResponding ? (
-						toolSpinner
+						<ProgressIndicator />
 					) : (
 						<span
 							className="codicon codicon-server"
@@ -493,7 +486,7 @@ export const ChatRowContent = ({
 	}, [message.type, message.ask, message.partial, message.text])
 
 	if (tool) {
-		const activityIcon = isToolActive ? toolSpinner : null
+		const activityIcon = isToolActive ? <ProgressIndicator /> : null
 		const toolIcon = (name: string) =>
 			activityIcon ?? (
 				<span
