@@ -213,7 +213,7 @@ describe("RooIgnoreController Security Tests", () => {
 
 		beforeEach(async () => {
 			const realFs = await disk()
-			temp = await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-rooignore-"))
+			temp = await realFs.realpath(await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-rooignore-")))
 			root = path.join(temp, "workspace")
 			alias = path.join(temp, "alias")
 			outside = path.join(temp, "workspace-other")
