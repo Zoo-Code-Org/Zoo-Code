@@ -256,13 +256,16 @@ describe("RooIgnoreController Security Tests", () => {
 			expect(linkedController.validateAccess("private/public.txt")).toBe(false)
 			expect(linkedController.validateAccess("linked/data.txt")).toBe(false)
 			expect(linkedController.validateAccess("linked/new/sub/file.txt")).toBe(false)
+			expect(linkedController.validateAccess(path.join(root, "private", "public.txt"))).toBe(false)
 		})
 
 		it("denies paths it cannot resolve safely", async () => {
 			const realFs = await disk()
 			await realFs.symlink(path.join(temp, "missing"), path.join(root, "dangling"), "junction")
 			expect(linkedController.validateAccess("dangling/file.txt")).toBe(false)
-			expect(linkedController.validateAccess("public.txt/child.txt")).toBe(false)
+			expect(linkedController.validateAccess("public.txt/child.txt")).toBe(true)
+			expect(linkedController.validateCommand(`grep ${"a".repeat(300)} public.txt`)).toBeUndefined()
+			expect(linkedController.validateAccess(".")).toBe(true)
 		})
 	})
 

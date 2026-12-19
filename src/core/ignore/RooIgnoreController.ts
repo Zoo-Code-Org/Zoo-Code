@@ -134,12 +134,18 @@ export class RooIgnoreController {
 			}
 
 			const realRoot = fsSync.realpathSync(root)
+			const physicalName = workspaceRelativePath(realRoot, target)
+			if (physicalName && this.ignoreInstance.ignores(physicalName.toPosix())) {
+				return false
+			}
 			const realName = workspaceRelativePath(realRoot, resolveTargetPath(target))
 			// Outside targets have no workspace-relative name. The root itself has
 			// an empty name, which the ignore library does not accept.
 			return !realName || !this.ignoreInstance.ignores(realName.toPosix())
-		} catch {
-			return false
+		} catch (error) {
+			// These path shapes cannot name a readable file.
+			const code = (error as NodeJS.ErrnoException).code
+			return code === "ENOTDIR" || code === "ENAMETOOLONG"
 		}
 	}
 
