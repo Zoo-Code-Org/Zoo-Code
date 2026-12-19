@@ -2584,19 +2584,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
+		// A silent command can leave the approval prompt as the last message until it finishes.
 		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+			const lastAsk = findLast(this.clineMessages, (msg) => msg.type === "ask")
+			if (lastAsk && !lastAsk.isAnswered && (lastAsk.ask === "tool" || lastAsk.ask === "command")) {
+				lastAsk.isAnswered = true
+				void this.updateClineMessage(lastAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
 				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered tool-ask state:", error)
+					console.error("Failed to save approval state:", error)
 				})
 			}
 		}

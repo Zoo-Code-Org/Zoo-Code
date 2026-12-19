@@ -158,7 +158,7 @@ const askMessages = (ask: string): ClineMessage[] => [
 
 const commandAsk = (): ClineMessage[] => askMessages("command")
 
-const autoApprovedCommandAsk = (): ClineMessage[] => [
+const answeredCommandAsk = (): ClineMessage[] => [
 	{ type: "say", say: "task", ts: 1, text: "Initial task" },
 	{ type: "ask", ask: "command", ts: 2, text: "echo hi", partial: false, isAnswered: true },
 ]
@@ -696,7 +696,7 @@ describe("ChatView approval button behavior", () => {
 	it("keeps the command active while Proceed and Kill are available", async () => {
 		const { container } = renderChatView()
 		const messages: ClineMessage[] = [
-			...autoApprovedCommandAsk(),
+			...answeredCommandAsk(),
 			{ type: "ask", ask: "command_output", ts: 3, text: "Running" },
 		]
 		await act(async () => hydrateState(messages, true, "a", 2))
@@ -711,7 +711,7 @@ describe("ChatView approval button behavior", () => {
 
 	it("moves the spinner between tools and keeps Stop available after the last tool", async () => {
 		const { container } = renderChatView()
-		const first = autoApprovedCommandAsk()
+		const first = answeredCommandAsk()
 		const second: ClineMessage = {
 			type: "ask",
 			ask: "tool",
@@ -769,6 +769,28 @@ describe("ChatView approval button behavior", () => {
 		},
 	)
 
+	it("shows Stop after external approval and on remount before any command output", async () => {
+		const view = renderChatView()
+		await act(async () => hydrateState(commandAsk(), true, "a", 2))
+		expect(await screen.findByText(RUN_BUTTON_LABEL)).toBeEnabled()
+
+		const answered = answeredCommandAsk()
+		window.postMessage({ type: "messageUpdated", clineMessage: answered[1] }, "*")
+
+		const expectRunning = async (container: HTMLElement) => {
+			expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
+			expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
+			expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+			expect(container.querySelector("[data-active-tool]")).toBeInTheDocument()
+		}
+		await expectRunning(view.container)
+
+		view.unmount()
+		const remounted = renderChatView()
+		await act(async () => hydrateState(answered, true, "a", 2))
+		await expectRunning(remounted.container)
+	})
+
 	it("restores Stop after manual approval and clears it on a task switch", async () => {
 		const { container } = renderChatView()
 		await act(async () => hydrateState(commandAsk(), true, "a", 2))
@@ -801,7 +823,7 @@ describe("ChatView approval button behavior", () => {
 		const { queryByText } = renderChatView()
 
 		await act(async () => {
-			hydrateState(autoApprovedCommandAsk())
+			hydrateState(answeredCommandAsk())
 		})
 
 		// isAnswered:true on the message means the ask was resolved before the
