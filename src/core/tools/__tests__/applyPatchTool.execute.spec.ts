@@ -1,5 +1,6 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
+import fs from "fs/promises"
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -70,6 +71,31 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		mockPushToolResult = vi.fn()
 
 		tool = new ApplyPatchTool()
+	})
+
+	it("checks every patch target before reading files or asking for approval", async () => {
+		if (!mockTask.rooIgnoreController) throw new Error("Missing ignore controller")
+		vi.mocked(mockTask.rooIgnoreController.validateAccess).mockImplementation((target) => target !== "ignored.ts")
+		const patch = `*** Begin Patch
+*** Delete File: src/obsolete.ts
+*** Update File: src/movable.ts
+*** Move to: ignored.ts
+@@
+-original file content
++new file content
+*** End Patch`
+
+		await tool.execute({ patch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "ignored.ts")
+		expect(fs.readFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
 	})
 
 	it("deletes the file and records no local tool usage on success", async () => {

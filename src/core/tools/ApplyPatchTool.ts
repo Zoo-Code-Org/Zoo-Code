@@ -85,6 +85,30 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
+			// Validate all source and destination paths before reading any patch targets.
+			for (const hunk of parsedPatch.hunks) {
+				const movePath = hunk.type === "UpdateFile" ? hunk.movePath : undefined
+				for (const target of movePath ? [hunk.path, movePath] : [hunk.path]) {
+					if (!task.rooIgnoreController?.validateAccess(target)) {
+						await task.say("rooignore_error", target)
+						pushToolResult(formatResponse.rooIgnoreError(target))
+						return
+					}
+				}
+				if (
+					movePath &&
+					(task.rooProtectedController?.isWriteProtected(movePath) ||
+						isPathOutsideWorkspace(path.resolve(task.cwd, movePath)))
+				) {
+					task.consecutiveMistakeCount++
+					task.recordToolError("apply_patch")
+					const errorMessage = `Cannot move file to a protected path or a path outside the workspace: ${movePath}`
+					await task.say("error", errorMessage)
+					pushToolResult(formatResponse.toolError(errorMessage))
+					return
+				}
+			}
+
 			// Process each hunk
 			const readFile = async (filePath: string): Promise<string> => {
 				const absolutePath = path.resolve(task.cwd, filePath)
@@ -106,14 +130,6 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			for (const change of changes) {
 				const relPath = change.path
 				const absolutePath = path.resolve(task.cwd, relPath)
-
-				// Check access permissions
-				const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
-				if (!accessAllowed) {
-					await task.say("rooignore_error", relPath)
-					pushToolResult(formatResponse.rooIgnoreError(relPath))
-					return
-				}
 
 				// Check if file is write-protected
 				const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
@@ -342,6 +358,23 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			diff: sanitizedDiff,
 			originalContent,
 			isOutsideWorkspace,
+		}
+
+		if (change.movePath) {
+			sharedMessageProps.batchDiffs = [
+				{
+					path: getReadablePath(task.cwd, relPath),
+					changeCount: 1,
+					key: relPath,
+					content: "Source file will be removed.",
+				},
+				{
+					path: getReadablePath(task.cwd, change.movePath),
+					changeCount: 1,
+					key: change.movePath,
+					content: sanitizedDiff,
+				},
+			]
 		}
 
 		const completeMessage = JSON.stringify({
