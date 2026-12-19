@@ -234,6 +234,33 @@ description: Symlinked command
 			expect(openDirectories).toBe(0)
 		})
 
+		it("scans project commands after the global source reaches its entry limit", async () => {
+			let globalEntriesRead = 0
+			let globalClosed = false
+			mockFs.opendir = vi.fn().mockImplementation(async function* (dirPath: string) {
+				const directory = dirPath.replace(/\\/g, "/")
+				if (directory.includes("/global/")) {
+					try {
+						for (let index = 0; index < 5000; index++) {
+							globalEntriesRead++
+							yield { name: `ignored-${index}.txt`, isFile: () => true, isSymbolicLink: () => false }
+						}
+					} finally {
+						globalClosed = true
+					}
+				} else if (directory.includes("/project/")) {
+					yield { name: "project.md", isFile: () => true, isSymbolicLink: () => false }
+				}
+			})
+			mockFs.readFile = vi.fn().mockResolvedValue("# Project command")
+
+			expect((await getCommands("/test/cwd")).map(({ name, source }) => ({ name, source }))).toEqual([
+				{ name: "project", source: "project" },
+			])
+			expect(globalEntriesRead).toBe(4096)
+			expect(globalClosed).toBe(true)
+		})
+
 		it("should discover commands from symlinked files", async () => {
 			const regularContent = `# Regular Command`
 			const symlinkedContent = `# Symlinked Command`
