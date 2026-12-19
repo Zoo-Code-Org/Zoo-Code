@@ -29,6 +29,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import { RequestyHandler } from "../../../api/providers/requesty"
 import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
@@ -1964,6 +1965,47 @@ describe("Cline", () => {
 	})
 
 	describe("updateApiConfiguration", () => {
+		it("replaces the previous handler with an inert handler for an invalid Requesty destination", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const previous = task.api
+			const previousRequests = vi.spyOn(previous, "createMessage")
+			const invalid = {
+				apiProvider: providerIdentifiers.requesty,
+				requestyBaseUrl: "https://",
+				requestyApiKey: "custom-key",
+			}
+			task.updateApiConfiguration(invalid)
+			expect(task.api).toBeInstanceOf(RequestyHandler)
+			expect(task.api).not.toBe(previous)
+			expect(task.apiConfiguration).toEqual(invalid)
+			await expect(task.api.createMessage("system", []).next()).rejects.toThrow("Invalid Requesty base URL")
+			expect(previousRequests).not.toHaveBeenCalled()
+			await task.dispose()
+		})
+
+		it("keeps a new task available when its Requesty URL is invalid", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.requesty,
+					requestyBaseUrl: "https://",
+					requestyApiKey: "custom-key",
+				},
+				task: "test task",
+				startTask: false,
+			})
+			expect(task.api).toBeInstanceOf(RequestyHandler)
+			await expect(task.api.createMessage("system", []).next()).rejects.toThrow(
+				"Invalid Requesty base URL setting",
+			)
+			await task.dispose()
+		})
+
 		it("refreshes the soft limit but preserves the task-level hard limit when the provider profile changes", () => {
 			const cline = new Task({
 				provider: mockProvider,
@@ -4131,13 +4173,13 @@ describe("Cline", () => {
 			const requestTimeState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 			})
 			const laterState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: [],
-				experiments: { customTools: false },
+				experiments: { imageGeneration: false },
 				customModes: [],
 			})
 
@@ -4197,7 +4239,7 @@ describe("Cline", () => {
 			// divergent live values.
 			expect(delivered).toEqual({
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 				modelInfo: stubModelInfo,
 			})
@@ -4224,13 +4266,13 @@ describe("Cline", () => {
 			const firstAttemptState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 			})
 			const retryAttemptState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["execute_command"],
-				experiments: { customTools: false },
+				experiments: { imageGeneration: false },
 				customModes: [],
 			})
 
@@ -7486,6 +7528,28 @@ describe("Cline", () => {
 			const retryForwardingOptions = (): { skipProviderRateLimit: boolean; requestModelInfo: ModelInfo } => ({
 				skipProviderRateLimit: true,
 				requestModelInfo: { contextWindow: 200_000, maxTokens: 4096, supportsPromptCache: true },
+			})
+
+			it("requires user action for an invalid Requesty URL even with auto-approval", async () => {
+				const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+				task.updateApiConfiguration({
+					apiProvider: providerIdentifiers.requesty,
+					requestyBaseUrl: "https://",
+					requestyApiKey: "custom-key",
+				})
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi
+					.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+					.mockRejectedValue(new Error("Unexpected automatic retry"))
+				try {
+					await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+						"API request failed",
+					)
+					expect(ask).toHaveBeenCalledWith("api_req_failed", "Invalid Requesty base URL setting")
+					expect(backoff).not.toHaveBeenCalled()
+				} finally {
+					await task.dispose()
+				}
 			})
 
 			it("forwards the caller's options to the context-window retry recursion", async () => {
