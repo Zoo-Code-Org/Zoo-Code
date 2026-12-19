@@ -115,7 +115,7 @@ export class CodeParser implements ICodeParser {
 					await pendingLoad
 				} catch (error) {
 					this.recordParserLoadFailure(ext, filePath, error)
-					return []
+					throw error
 				}
 			} else {
 				const loadPromise = loadRequiredLanguageParsers([filePath])
@@ -127,7 +127,7 @@ export class CodeParser implements ICodeParser {
 					}
 				} catch (error) {
 					this.recordParserLoadFailure(ext, filePath, error)
-					return []
+					throw error
 				} finally {
 					this.pendingLoads.delete(ext)
 				}
@@ -136,8 +136,9 @@ export class CodeParser implements ICodeParser {
 
 		const language = this.loadedParsers[ext]
 		if (!language) {
-			console.warn(`No parser available for file extension: ${ext}`)
-			return []
+			const error = new Error(`No parser available for file extension: ${ext}`)
+			this.recordParserLoadFailure(ext, filePath, error)
+			throw error
 		}
 
 		const tree = language.parser.parse(content)

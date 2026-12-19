@@ -24,7 +24,6 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 
 	const filePath = "/workspace/src/file.ts"
 	const relativeFilePath = path[platform].join("src", "file.ts")
-	const normalizedFilePath = path[platform].resolve(filePath)
 	const content = "test content"
 	const hash = createHash("sha256").update(content).digest("hex")
 	const block: CodeBlock = {
@@ -176,7 +175,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		})
 		dependencies.parser.parseFile.mockResolvedValue([
 			{ ...block, file_path: "src/../src/file.ts" },
-			{ ...block, start_line: 8, end_line: 10, content: "second" },
+			{ ...block, start_line: 8, end_line: 10, content: "second", segmentHash: "segment-2" },
 		])
 		dependencies.embedder.createEmbeddings.mockResolvedValue({
 			embeddings: [
@@ -191,14 +190,26 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 			embeddingOutcome: "success",
 			pointsToUpsert: [
 				{
-					id: uuidv5(`${normalizedFilePath}:2`, QDRANT_CODE_BLOCK_NAMESPACE),
+					id: uuidv5("segment", QDRANT_CODE_BLOCK_NAMESPACE),
 					vector: [0.1, 0.2],
-					payload: { filePath: relativeFilePath, codeChunk: content, startLine: 2, endLine: 5 },
+					payload: {
+						filePath: relativeFilePath,
+						codeChunk: content,
+						startLine: 2,
+						endLine: 5,
+						segmentHash: "segment",
+					},
 				},
 				{
-					id: uuidv5(`${normalizedFilePath}:8`, QDRANT_CODE_BLOCK_NAMESPACE),
+					id: uuidv5("segment-2", QDRANT_CODE_BLOCK_NAMESPACE),
 					vector: [0.3, 0.4],
-					payload: { filePath: relativeFilePath, codeChunk: "second", startLine: 8, endLine: 10 },
+					payload: {
+						filePath: relativeFilePath,
+						codeChunk: "second",
+						startLine: 8,
+						endLine: 10,
+						segmentHash: "segment-2",
+					},
 				},
 			],
 		})
@@ -206,6 +217,49 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		expect(dependencies.fileSystem.readFile).toHaveBeenCalledWith(Uri.file(filePath))
 		expect(dependencies.parser.parseFile).toHaveBeenCalledWith(filePath, { content, fileHash: hash })
 		expect(dependencies.embedder.createEmbeddings).toHaveBeenCalledWith([content, "second"])
+	})
+
+	it("uses segmentHash for point IDs so chunks that share a start line remain distinct", async () => {
+		const dependencies = setup()
+		const sharedLineBlock = { ...block, start_line: 4, end_line: 4 }
+		dependencies.parser.parseFile.mockResolvedValue([
+			{ ...sharedLineBlock, content: "first oversized-line segment", segmentHash: "segment-a" },
+			{ ...sharedLineBlock, content: "second oversized-line segment", segmentHash: "segment-b" },
+		])
+		dependencies.embedder.createEmbeddings.mockResolvedValue({
+			embeddings: [
+				[0.1, 0.2],
+				[0.3, 0.4],
+			],
+		})
+
+		const result = await new FilePreparation(dependencies).prepareFile(filePath)
+
+		expect(result.pointsToUpsert).toEqual([
+			{
+				id: uuidv5("segment-a", QDRANT_CODE_BLOCK_NAMESPACE),
+				vector: [0.1, 0.2],
+				payload: {
+					filePath: relativeFilePath,
+					codeChunk: "first oversized-line segment",
+					startLine: 4,
+					endLine: 4,
+					segmentHash: "segment-a",
+				},
+			},
+			{
+				id: uuidv5("segment-b", QDRANT_CODE_BLOCK_NAMESPACE),
+				vector: [0.3, 0.4],
+				payload: {
+					filePath: relativeFilePath,
+					codeChunk: "second oversized-line segment",
+					startLine: 4,
+					endLine: 4,
+					segmentHash: "segment-b",
+				},
+			},
+		])
+		expect(result.pointsToUpsert?.[0].id).not.toBe(result.pointsToUpsert?.[1].id)
 	})
 
 	it("calls service methods with their original receivers", async () => {

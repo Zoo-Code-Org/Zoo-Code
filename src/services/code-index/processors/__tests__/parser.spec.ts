@@ -83,6 +83,10 @@ describe("CodeParser", () => {
 			expect(result).toEqual([])
 		})
 
+		it("returns an empty array for a legitimately empty supported file", async () => {
+			await expect(parser.parseFile("empty.js", { content: "" })).resolves.toEqual([])
+		})
+
 		it("should use provided content instead of reading file when options.content is provided", async () => {
 			const content = `/* This is a long test content string that exceeds 100 characters to properly test the parser's behavior with large inputs.
 			It includes multiple lines and various JavaScript constructs to simulate real-world code.
@@ -180,27 +184,26 @@ describe("CodeParser", () => {
 			load.mockReturnValueOnce(deferred)
 			const content = "const value = 123;\n".repeat(30)
 			const completed = vi.fn()
-			const resultsPromise = Promise.all([
-				parser.parseFile("first.js", { content }).then((result) => {
-					completed()
-					return result
-				}),
-				parser.parseFile("second.js", { content }).then((result) => {
-					completed()
-					return result
-				}),
+			const resultsPromise = Promise.allSettled([
+				parser.parseFile("first.js", { content }).finally(() => completed()),
+				parser.parseFile("second.js", { content }).finally(() => completed()),
 			])
 			expect(load).toHaveBeenCalledExactlyOnceWith(["first.js"])
 			expect(mockLanguageParser.js.parser.parse).not.toHaveBeenCalled()
 			expect(completed).not.toHaveBeenCalled()
-			if (fails) reject(new Error("WASM load failed"))
+			const failure = new Error("WASM load failed")
+			if (fails) reject(failure)
 			else resolve(fixture)
 			const results = await resultsPromise
 			expect(completed).toHaveBeenCalledTimes(2)
 			if (fails) {
-				expect(results).toEqual([[], []])
+				for (const result of results) {
+					expect(result.status).toBe("rejected")
+					expect(result.status === "rejected" ? result.reason : undefined).toBe(failure)
+				}
 			} else {
-				expect(results.map((blocks) => blocks[0]?.type)).toEqual(["fallback_chunk", "fallback_chunk"])
+				const blocks = results.map((result) => (result.status === "fulfilled" ? result.value : []))
+				expect(blocks.map((value) => value[0]?.type)).toEqual(["fallback_chunk", "fallback_chunk"])
 			}
 			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledTimes(fails ? 0 : 2)
 		})
@@ -215,20 +218,19 @@ describe("CodeParser", () => {
 			expect(mockLanguageParser.js.parser.parse.mock.results.at(-1)?.value?.delete).toHaveBeenCalledOnce()
 		})
 
-		it("should handle parser load errors", async () => {
-			;(loadRequiredLanguageParsers as any).mockRejectedValue(new Error("Load failed"))
-			const result = await parser["parseContent"]("test.js", "const test = 123", "hash")
-			expect(result).toEqual([])
+		it("should reject when the parser fails to load", async () => {
+			const failure = new Error("Load failed")
+			;(loadRequiredLanguageParsers as any).mockRejectedValue(failure)
+			await expect(parser["parseContent"]("test.js", "const test = 123", "hash")).rejects.toBe(failure)
 		})
 
 		it("skips indexing after a failed load and retries on the next file", async () => {
 			vi.mocked(loadRequiredLanguageParsers).mockRejectedValueOnce(new Error("WASM load failed"))
 			const content = "const value = 123;\n".repeat(30)
-			const first = await parser.parseFile("first.js", { content })
+			await expect(parser.parseFile("first.js", { content })).rejects.toThrow("WASM load failed")
 			const second = await parser.parseFile("second.js", { content })
 			expect(loadRequiredLanguageParsers).toHaveBeenCalledTimes(2)
 			expect(mockLanguageParser.js.parser.parse).toHaveBeenCalledExactlyOnceWith(content)
-			expect(first).toEqual([])
 			expect(second.length).toBeGreaterThan(0)
 		})
 
@@ -241,8 +243,8 @@ describe("CodeParser", () => {
 			const log = vi.spyOn(console, "error").mockImplementation(() => {})
 			try {
 				load.mockRejectedValueOnce(jsFailure).mockRejectedValueOnce(jsFailure).mockRejectedValueOnce(pyFailure)
-				await expect(parser.parseFile("first.js", { content })).resolves.toEqual([])
-				await expect(parser.parseFile("second.js", { content })).resolves.toEqual([])
+				await expect(parser.parseFile("first.js", { content })).rejects.toBe(jsFailure)
+				await expect(parser.parseFile("second.js", { content })).rejects.toBe(jsFailure)
 				expect(load).toHaveBeenCalledTimes(2)
 				expect(log).toHaveBeenCalledExactlyOnceWith("Error loading language parser for first.js:", jsFailure)
 				expect(telemetry).toHaveBeenCalledExactlyOnceWith(
@@ -250,7 +252,7 @@ describe("CodeParser", () => {
 					expect.objectContaining({ error: jsFailure.message, location: "parseContent:loadParser" }),
 				)
 
-				await expect(parser.parseFile("third.py", { content })).resolves.toEqual([])
+				await expect(parser.parseFile("third.py", { content })).rejects.toBe(pyFailure)
 				expect(log).toHaveBeenCalledTimes(2)
 				expect(log).toHaveBeenLastCalledWith("Error loading language parser for third.py:", pyFailure)
 				expect(telemetry).toHaveBeenCalledTimes(2)
@@ -263,10 +265,16 @@ describe("CodeParser", () => {
 			}
 		})
 
-		it("should return empty array when no parser is available", async () => {
+		it("should reject when no parser is available", async () => {
 			;(loadRequiredLanguageParsers as any).mockResolvedValue({} as any)
-			const result = await parser["parseContent"]("test.js", "const test = 123", "hash")
-			expect(result).toEqual([])
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await expect(parser["parseContent"]("test.js", "const test = 123", "hash")).rejects.toThrow(
+					"No parser available for file extension: js",
+				)
+			} finally {
+				log.mockRestore()
+			}
 		})
 	})
 
