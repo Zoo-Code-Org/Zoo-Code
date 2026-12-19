@@ -1,17 +1,14 @@
 {
-	"greeting": "Benvingut a Zoo Code!",
 	"task": {
 		"title": "Tasca",
 		"expand": "Expandir tasca",
 		"collapse": "Replegar tasca",
 		"seeMore": "Veure més",
-		"seeLess": "Veure menys",
 		"tokens": "Tokens",
 		"cache": "Caché",
 		"apiCost": "Cost d'API",
 		"size": "Mida",
 		"contextWindow": "Finestra de context",
-		"closeAndStart": "Tancar tasca i iniciar-ne una de nova",
 		"export": "Exportar historial de tasques",
 		"delete": "Eliminar tasca (Shift + Clic per ometre confirmació)",
 		"condenseContext": "Condensar context de forma intel·ligent",
@@ -19,7 +16,6 @@
 		"openUiHistory": "Obrir historial d'UI",
 		"backToParentTask": "Tasca principal",
 		"waitingOnSubtask": "Esperant subtasca",
-		"goToSubtask": "Anar a la subtasca",
 		"steerRemotely": "Steer this task remotely",
 		"steerRemotelyHint": "Sends this task's conversation, file contents, and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply, and continue the task from the dashboard.",
 		"steerRemotelyNeedsGateway": "Switch this profile to Zoo Gateway before you can steer the task remotely.",
@@ -32,7 +28,10 @@
 	"unpin": "Desfixar",
 	"pin": "Fixar",
 	"fileChangesInConversation": {
-		"header": "{{count}} fitxer(s) canviat(s) en aquesta conversa"
+		"header_one": "{{count}} fitxer canviat en aquesta conversa",
+		"header_many": "{{count}} fitxers canviats en aquesta conversa",
+		"header_other": "{{count}} fitxers canviats en aquesta conversa",
+		"lineStatsAriaLabel": "Línies afegides: {{added}}, línies eliminades: {{removed}}"
 	},
 	"tokenProgress": {
 		"availableSpace": "Espai disponible: {{amount}} tokens",
@@ -96,19 +95,16 @@
 		"tooltip": "Finalitza la tasca actual"
 	},
 	"stop": {
-		"title": "Atura",
-		"tooltip": "Atura la tasca actual"
+		"title": "Atura"
 	},
 	"cancel": {
-		"title": "Cancel·lar",
-		"tooltip": "Cancel·la l'operació actual"
+		"title": "Cancel·lar"
 	},
 	"enqueueMessage": "Afegeix el missatge a la cua (s'enviarà quan acabi la tasca actual)",
 	"scrollToBottom": "Desplaça't al final del xat",
 	"scrollToLatestCheckpoint": "Desplaça't al checkpoint anterior",
 	"about": "Zoo Code és tot un equip de desenvolupament d'IA al teu editor.",
 	"docs": "Consulta els nostres <DocsLink>documents</DocsLink> per a més informació.",
-	"onboarding": "La teva llista de tasques en aquest espai de treball està buida.",
 	"rooTips": {
 		"customizableModes": {
 			"title": "Modes personalitzables",
@@ -134,7 +130,6 @@
 	"unlockApiConfigAcrossModes": "La configuració de l'API està bloquejada a tots els modes en aquest espai de treball (fes clic per desbloquejar)",
 	"enhancePrompt": "Millora la sol·licitud amb context addicional",
 	"addImages": "Afegeix imatges al missatge",
-	"sendMessage": "Envia el missatge",
 	"pressToSend": "Prem {{keyCombination}} per enviar",
 	"stopTts": "Atura la síntesi de veu",
 	"typeMessage": "Escriu un missatge...",
@@ -153,7 +148,6 @@
 	},
 	"errorReadingFile": "Error en llegir el fitxer",
 	"noValidImages": "No s'ha processat cap imatge vàlida",
-	"separator": "Separador",
 	"edit": "Edita...",
 	"forNextMode": "per al següent mode",
 	"forPreviousMode": "per al mode anterior",
@@ -186,7 +180,6 @@
 	},
 	"checkpoint": {
 		"regular": "Punt de control",
-		"initializingWarning": "Encara s'està inicialitzant el punt de control... Si això triga massa, pots desactivar els punts de control a la <settingsLink>configuració</settingsLink> i reiniciar la teva tasca.",
 		"menu": {
 			"viewDiff": "Veure diferències",
 			"more": "Més opcions",
@@ -213,10 +206,8 @@
 		"wantsToEdit": "Zoo vol editar aquest fitxer",
 		"wantsToEditOutsideWorkspace": "Zoo vol editar aquest fitxer fora de l'espai de treball",
 		"wantsToEditProtected": "Zoo vol editar un fitxer de configuració protegit",
-		"wantsToCreate": "Zoo vol crear un nou fitxer",
 		"wantsToSearchReplace": "Zoo vol realitzar cerca i substitució en aquest fitxer",
 		"didSearchReplace": "Zoo ha realitzat cerca i substitució en aquest fitxer",
-		"wantsToInsert": "Zoo vol inserir contingut en aquest fitxer",
 		"wantsToInsertWithLineNumber": "Zoo vol inserir contingut a la línia {{lineNumber}} d'aquest fitxer",
 		"wantsToInsertAtEnd": "Zoo vol afegir contingut al final d'aquest fitxer",
 		"wantsToReadAndXMore": "En Zoo vol llegir aquest fitxer i {{count}} més",
@@ -239,14 +230,11 @@
 		"wantsToViewTopLevelOutsideWorkspace": "Zoo vol veure els fitxers de nivell superior en aquest directori (fora de l'espai de treball)",
 		"didViewTopLevelOutsideWorkspace": "Zoo ha vist els fitxers de nivell superior en aquest directori (fora de l'espai de treball)",
 		"wantsToViewRecursiveOutsideWorkspace": "Zoo vol veure recursivament tots els fitxers en aquest directori (fora de l'espai de treball)",
-		"didViewRecursiveOutsideWorkspace": "Zoo ha vist recursivament tots els fitxers en aquest directori (fora de l'espai de treball)",
-		"wantsToViewMultipleDirectories": "Zoo vol veure diversos directoris"
+		"didViewRecursiveOutsideWorkspace": "Zoo ha vist recursivament tots els fitxers en aquest directori (fora de l'espai de treball)"
 	},
-	"commandOutput": "Sortida de la comanda",
 	"commandExecution": {
 		"abort": "Avortar",
 		"running": "En execució",
-		"pid": "PID: {{pid}}",
 		"exitStatus": "S'ha sortit amb l'estat {{exitCode}}",
 		"malformedCommand": "Ordre mal formada: error de sintaxi del shell",
 		"manageCommands": "Comandes aprovades automàticament",
@@ -255,14 +243,9 @@
 		"removeFromAllowed": "Elimina de la llista permesa",
 		"addToDenied": "Afegeix a la llista denegada",
 		"removeFromDenied": "Elimina de la llista denegada",
-		"abortCommand": "Interrompre l'execució de l'ordre",
-		"expandOutput": "Amplia la sortida",
-		"collapseOutput": "Redueix la sortida",
-		"expandManagement": "Amplia la secció de gestió de comandaments",
-		"collapseManagement": "Redueix la secció de gestió de comandaments"
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Fes clic per editar el patró"
 	},
-	"response": "Resposta",
-	"arguments": "Arguments",
 	"text": {
 		"rooSaid": "En Zoo ha dit"
 	},
@@ -282,10 +265,8 @@
 	"subtasks": {
 		"wantsToCreate": "Zoo vol crear una nova subtasca en mode <code>{{mode}}</code>",
 		"wantsToFinish": "Zoo vol finalitzar aquesta subtasca",
-		"newTaskContent": "Instruccions de la subtasca",
 		"completionContent": "Subtasca completada",
 		"resultContent": "Resultats de la subtasca",
-		"defaultResult": "Si us plau, continua amb la següent tasca.",
 		"completionInstructions": "Subtasca completada! Pots revisar els resultats i suggerir correccions o següents passos. Si tot sembla correcte, confirma per tornar el resultat a la tasca principal.",
 		"goToSubtask": "Veure tasca"
 	},
@@ -308,9 +289,6 @@
 		"diagnostics": "Obtenir informació d'error detallada",
 		"proxyProvider": "Sembla que estàs utilitzant un proveïdor basat en proxy. Assegura't de comprovar els seus registres i de garantir que no estàs reescrivint les sol·licituds de Zoo."
 	},
-	"powershell": {
-		"issues": "Sembla que estàs tenint problemes amb Windows PowerShell, si us plau consulta aquesta documentació per a més informació."
-	},
 	"autoApprove": {
 		"tooltipManage": "Gestiona la configuració d'aprovació automàtica",
 		"tooltipStatus": "Aprovació automàtica activada per a: {{toggles}}",
@@ -319,19 +297,23 @@
 		"all": "Tot",
 		"none": "Cap",
 		"description": "Executa aquestes accions sense demanar permís. Activa-ho només per a accions de confiança.",
-		"selectOptionsFirst": "Selecciona almenys una opció a continuació per activar l'aprovació automàtica",
-		"toggleAriaLabel": "Commuta l'aprovació automàtica",
-		"disabledAriaLabel": "Aprovació automàtica desactivada - selecciona primer les opcions",
 		"triggerLabelOff": "Aprovació automàtica desactivada",
 		"triggerLabelOffShort": "Off",
 		"triggerLabel_zero": "0 aprovacions automàtiques",
-		"triggerLabel_one": "1 aprovació automàtica",
+		"triggerLabel_one": "{{count}} aprovació automàtica",
+		"triggerLabel_many": "{{count}} aprovacions automàtiques",
 		"triggerLabel_other": "{{count}} aprovacions automàtiques",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Activat",
+		"toggleAriaLabel": "Commuta l'aprovació automàtica"
 	},
 	"reasoning": {
 		"thinking": "Pensant",
 		"seconds": "{{count}}s"
+	},
+	"instructionRefresh": {
+		"warningHeader": "No s'han pogut tornar a carregar algunes instruccions",
+		"description": "Continuant amb les instruccions que s'han pogut carregar. Fonts afectades:"
 	},
 	"contextManagement": {
 		"tokens": "tokens",
@@ -343,7 +325,8 @@
 		"truncation": {
 			"title": "Context truncat",
 			"inProgress": "Truncant context...",
-			"messagesRemoved": "{{count}} missatge eliminat",
+			"messagesRemoved_one": "{{count}} missatge eliminat",
+			"messagesRemoved_many": "{{count}} missatges eliminats",
 			"messagesRemoved_other": "{{count}} missatges eliminats",
 			"description": "S'han eliminat missatges més antics de la conversa per mantenir-se dins del límit de la finestra de context. Aquest és un enfocament ràpid però menys conservador del context en comparació amb la condensació."
 		}
@@ -360,16 +343,11 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Què hi ha de nou al Zoo Code v3.92.0",
-			"highlight1": "✨ Tria de models més ràpida i compatibilitat millorada: Canvia de model des de l'editor de missatges del xat. Utilitza Claude Haiku 5.5 a Amazon Bedrock, obtén unes capacitats de Kimi K3 més precises a OpenRouter i utilitza els límits corregits de Gemini 4 Argon a Vercel AI Gateway.",
-			"highlight2": "🧭 Fluxos de treball de terminal, edició, xat i remots més fiables: Configura la sortida de les ordres perquè es replegui per defecte quan vulguis, obtén errors d'edició més clars, mantén visibles les files de raonament i d'API i evita problemes d'inici i de proxy als espais de treball remots.",
-			"highlight3": "🔌 Marketplace d'MCP ampliat: Connecta Zoo Code a AnySearch, Mailtea i Tradehand mitjançant el marketplace d'MCP."
-		},
-		"cloudAgents": {
-			"heading": "Novetats al núvol:",
-			"specialized": "Presentem <bold>Explainer</bold>, <bold>Planner</bold> i <bold>Coder</bold> - tres agents al núvol especialitzats per millorar els teus fluxos de treball.",
-			"description": "Els agents treballen junts al núvol i es poden activar des del web o mitjançant Slack.",
-			"tryButton": "Prova els Agents al Núvol"
+			"heading": "Novetats de Zoo Code v3.102.0",
+			"highlight0": "🤖 Nous models: Utilitza GPT-6.3 Astra als proveïdors OpenAI i OpenAI - ChatGPT Plus/Pro (Codex). Afegeix MiniMax M4 amb una finestra de context d'1M. Afegeix Claude Fable 5.2 al proveïdor Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Tria la shell que fa servir l'Inline Terminal a Ajustos → Features → Terminal. Un valor buit torna a la shell predeterminada del VS Code.",
+			"highlight2": "🧰 Eines MCP: Zoo Code ordena les eines MCP segons la tasca actual i només envia les millors coincidències quan un servidor exposa moltes eines. Les seleccions ordenades es mantenen entre torns."
 		}
 	},
 	"costs": {
@@ -393,7 +371,9 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "S'ha arribat al límit de sol·licituds aprovades automàticament",
-			"description": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licitud(s) d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_one": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licitud d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_many": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licituds d'API. Vols reiniciar el comptador i continuar amb la tasca?",
+			"description_other": "Zoo ha arribat al límit aprovat automàticament de {{count}} sol·licituds d'API. Vols reiniciar el comptador i continuar amb la tasca?",
 			"button": "Reiniciar i continuar"
 		},
 		"autoApprovedCostLimitReached": {
@@ -405,9 +385,11 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zoo vol cercar a la base de codi <code>{{query}}</code>",
 		"wantsToSearchWithPath": "Zoo vol cercar a la base de codi <code>{{query}}</code> a <code>{{path}}</code>",
-		"didSearch_one": "S'ha trobat 1 resultat",
+		"didSearch_one": "S'ha trobat {{count}} resultat",
+		"didSearch_many": "S'han trobat {{count}} resultats",
 		"didSearch_other": "S'han trobat {{count}} resultats",
-		"resultTooltip": "Puntuació de similitud: {{score}} (fes clic per obrir el fitxer)"
+		"resultTooltip": "Puntuació de similitud: {{score}} (fes clic per obrir el fitxer)",
+		"displayError": "Error en mostrar els resultats de la cerca."
 	},
 	"read-batch": {
 		"approve": {
@@ -452,28 +434,8 @@
 	"editMessage": {
 		"placeholder": "Edita el teu missatge..."
 	},
-	"command": {
-		"triggerDescription": "Activa la comanda {{name}}"
-	},
 	"slashCommands": {
-		"tooltip": "Gestionar ordres de barra",
-		"title": "Ordres de Barra",
-		"description": "Utilitza ordres de barra integrades o crea personalitzades per accedir ràpidament a indicacions i fluxos de treball utilitzats amb freqüència. <DocsLink>Documentació</DocsLink>",
-		"manageCommands": "Gestiona les ordres de barra a la configuració",
-		"builtInCommands": "Ordres Integrades",
-		"globalCommands": "Ordres Globals",
-		"workspaceCommands": "Ordres de l'Espai de Treball",
-		"globalCommand": "Ordre global",
-		"editCommand": "Editar ordre",
-		"deleteCommand": "Eliminar ordre",
-		"newGlobalCommandPlaceholder": "Nova ordre global...",
-		"newWorkspaceCommandPlaceholder": "Nova ordre de l'espai de treball...",
-		"deleteDialog": {
-			"title": "Eliminar Ordre",
-			"description": "Estàs segur que vols eliminar l'ordre \"{{name}}\"? Aquesta acció no es pot desfer.",
-			"cancel": "Cancel·lar",
-			"confirm": "Eliminar"
-		}
+		"manageCommands": "Gestiona les ordres de barra a la configuració"
 	},
 	"queuedMessages": {
 		"title": "Missatges en cua",
@@ -487,23 +449,46 @@
 		"noResults": "Sense resultats",
 		"problems": "Problemes",
 		"terminal": "Terminal",
-		"url": "Enganxa la URL per obtenir-ne el contingut"
+		"url": "Enganxa la URL per obtenir-ne el contingut",
+		"gitCommits": "Commits de Git",
+		"gitCommitsDescription": "Cerca a l'historial del repositori",
+		"workingChanges": "Canvis en curs",
+		"workingChangesDescription": "Canvis actuals sense confirmar",
+		"commit": "Commit {{hash}}",
+		"commitHashDescription": "Hash del commit de Git",
+		"addFile": "Afegeix un fitxer",
+		"addFolder": "Afegeix una carpeta",
+		"commands": "Ordres",
+		"modes": "Modes"
 	},
 	"todo": {
 		"partial": "{{completed}} de {{total}} tasques pendents fetes",
 		"complete": "{{total}} tasques pendents fetes",
 		"updated": "S'ha actualitzat la llista de tasques pendents",
-		"completed": "Completat",
-		"started": "Iniciat"
+		"listUpdated": "Llista de tasques actualitzada",
+		"userEdit": "Edició de l'usuari",
+		"userEdits": "Edicions de l'usuari",
+		"edit": "Edita",
+		"done": "Fet",
+		"itemPlaceholder": "Introdueix una tasca",
+		"newItemPlaceholder": "Introdueix una tasca i prem Retorn per afegir-la",
+		"remove": "Elimina",
+		"add": "Afegeix",
+		"cancel": "Cancel·la",
+		"addTodo": "+ Afegeix una tasca",
+		"status": {
+			"notStarted": "No iniciada",
+			"inProgress": "En curs",
+			"completed": "Completada"
+		},
+		"deleteDialog": {
+			"title": "Elimina la tasca",
+			"description": "Segur que vols eliminar aquesta tasca?",
+			"confirm": "Elimina"
+		}
 	},
-	"tooManyTools": {
-		"title": "Massa eines habilitades",
-		"toolsPart_one": "{{count}} eina",
-		"toolsPart_other": "{{count}} eines",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_other": "{{count}} servidors MCP",
-		"messageTemplate": "Tens {{tools}} habilitades via {{servers}}. Un nombre tant alt pot confondre el model i portar a errors. Intenta mantenir-lo per sota de {{threshold}}.",
-		"openMcpSettings": "Obrir configuració de MCP"
+	"dynamicToolsStatus": {
+		"summary": "Eines MCP adjuntes en aquest torn: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Eina desactivada ignorada",
@@ -516,5 +501,26 @@
 		"title": "Proveïdor ja no compatible",
 		"message": "Aquest proveïdor ja no està disponible. Selecciona un proveïdor compatible per continuar.",
 		"openSettings": "Obrir configuració"
+	},
+	"zooCodeAuth": {
+		"signIn": "Inicia sessió a Zoo Code",
+		"goToDashboard": "Ves al tauler",
+		"signOut": "Tanca la sessió",
+		"avatarAlt": "Avatar",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Connectat"
+	},
+	"arguments": "Arguments:",
+	"copyAsMarkdown": "Copia com a Markdown",
+	"openInPreview": "Obre a la previsualització",
+	"codeAccordion": {
+		"userEdits": "Edicions de l'usuari",
+		"consoleLogs": "Registres de la consola",
+		"openFileAriaLabel": "Obre el fitxer: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} línia oculta",
+		"hiddenLines_many": "{{count}} de línies ocultes",
+		"hiddenLines_other": "{{count}} línies ocultes"
 	}
 }

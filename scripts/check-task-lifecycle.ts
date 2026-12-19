@@ -424,6 +424,10 @@ function runRepresentativeScenarios(): void {
 
 	const childB = task("child-b", "child-a")
 	const nestedParent = delegateTaskToChild(childA, childB.id)
+	// A child must return from its own delegation before completing for its parent.
+	const nestedSnapshot = structuredClone(nestedParent)
+	assert.throws(() => completeDelegatedChild(delegated, nestedParent, "premature"), /Invalid task status transition/)
+	assert.deepEqual(nestedParent, nestedSnapshot)
 	const nestedCompletion = completeDelegatedChild(nestedParent, childB, "nested result")
 	assert.equal(nestedCompletion.parent.status, "active")
 	assert.equal(nestedCompletion.parent.completedByChildId, childB.id)

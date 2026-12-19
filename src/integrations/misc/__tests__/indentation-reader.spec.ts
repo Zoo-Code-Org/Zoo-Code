@@ -108,6 +108,19 @@ const CODE_WITH_BLANKS = `class Example:
 // ─── parseLines Tests ─────────────────────────────────────────────────────────
 
 describe("parseLines", () => {
+	it.each([
+		["arrow with mixed trailing whitespace", "const fn = () =>\t\u00a0\r", true],
+		["arrow with opening brace", "const fn = () => \t{\r", true],
+		["arrow followed by an expression", "const fn = () => value", false],
+		["then keyword", "if ready then\u2028", true],
+		["do keyword", "while ready do\t", true],
+		["identifier ending in then", "strengthen", false],
+		["identifier ending in do", "undo", false],
+		["arrow with long trailing whitespace", `const fn = () =>${" ".repeat(10_000)}`, true],
+	])("classifies block starts: %s", (_label, content, expected) => {
+		expect(parseLines(content)[0].isBlockStart).toBe(expected)
+	})
+
 	it("should parse lines with correct line numbers", () => {
 		const content = "line1\nline2\nline3"
 		const lines = parseLines(content)
@@ -282,7 +295,7 @@ describe("readWithSlice", () => {
 		const result = readWithSlice(SIMPLE_CODE, 1000, 10)
 
 		expect(result.returnedLines).toBe(0)
-		expect(result.content).toContain("Error")
+		expect(result.content).toContain("Error: offset 1001 is beyond file end")
 	})
 
 	it("should handle negative offset", () => {

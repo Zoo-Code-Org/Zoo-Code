@@ -1,6 +1,6 @@
 import { RooCodeEventName, TodoItem } from "@roo-code/types"
 
-import { AttemptCompletionToolUse } from "../../../shared/tools"
+import { ToolUse } from "../../../shared/tools"
 
 // Mock the formatResponse module before importing the tool
 vi.mock("../../prompts/responses", () => ({
@@ -33,6 +33,7 @@ import { AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import * as vscode from "vscode"
 
 describe("attemptCompletionTool", () => {
+	const expandedContent = [{ type: "text" as const, text: "expanded" }]
 	let mockTask: Partial<Task>
 	let mockPushToolResult: ReturnType<typeof vi.fn<PushToolResult>>
 	let mockAskApproval: ReturnType<typeof vi.fn<AskApproval>>
@@ -60,6 +61,8 @@ describe("attemptCompletionTool", () => {
 		vi.mocked(vscode.workspace.getConfiguration).mockImplementation(mockGetConfiguration)
 
 		mockTask = {
+			userMessageContent: [],
+			userInputContent: vi.fn().mockResolvedValue(expandedContent),
 			consecutiveMistakeCount: 0,
 			recordToolError: vi.fn(),
 			todoList: undefined,
@@ -82,7 +85,7 @@ describe("attemptCompletionTool", () => {
 
 	describe("todo list validation", () => {
 		it("should allow completion when there is no todo list", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -108,7 +111,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should allow completion when todo list is empty", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -133,7 +136,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should allow completion when all todos are completed", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -163,7 +166,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should prevent completion when there are pending todos", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -206,7 +209,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should prevent completion when there are in-progress todos", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -249,7 +252,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should prevent completion when there are mixed incomplete todos", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -293,7 +296,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should allow completion when setting is disabled even with incomplete todos", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -337,7 +340,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should prevent completion when setting is enabled with incomplete todos", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -381,7 +384,7 @@ describe("attemptCompletionTool", () => {
 		})
 
 		it("should allow completion when setting is enabled but all todos are completed", async () => {
-			const block: AttemptCompletionToolUse = {
+			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",
 				name: "attempt_completion",
 				params: { result: "Task completed successfully" },
@@ -426,7 +429,7 @@ describe("attemptCompletionTool", () => {
 
 		describe("tool failure guardrail", () => {
 			it("should prevent completion when a previous tool failed in the current turn", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Task completed successfully" },
@@ -461,7 +464,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("should allow completion when no tools failed", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Task completed successfully" },
@@ -494,7 +497,7 @@ describe("attemptCompletionTool", () => {
 				const persistenceReady = new Promise<boolean>((resolve) => {
 					markPersistenceReady = () => resolve(true)
 				})
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -520,10 +523,12 @@ describe("attemptCompletionTool", () => {
 					emitDelegatedTaskCompleted: vi.fn(),
 				}
 
+				const emitFinalTokenUsageUpdate = vi.fn()
 				Object.assign(mockTask, {
 					taskId: "child-1",
 					parentTaskId: "parent-1",
 					providerRef: { deref: () => mockProvider },
+					emitFinalTokenUsageUpdate,
 					waitForCurrentAssistantMessagePersistence: vi.fn(() => persistenceReady),
 				})
 				mockAskFinishSubTaskApproval.mockResolvedValue(true)
@@ -562,6 +567,12 @@ describe("attemptCompletionTool", () => {
 				expect(mockPushToolResult).toHaveBeenCalledWith("")
 				expect(mockTask.emitFinalTokenUsageUpdate).toHaveBeenCalledTimes(1)
 				expect(mockProvider.emitDelegatedTaskCompleted).toHaveBeenCalledTimes(1)
+				expect(mockPushToolResult.mock.invocationCallOrder[0]).toBeLessThan(
+					emitFinalTokenUsageUpdate.mock.invocationCallOrder[0],
+				)
+				expect(emitFinalTokenUsageUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+					mockProvider.emitDelegatedTaskCompleted.mock.invocationCallOrder[0],
+				)
 				expect(mockTask.emit).not.toHaveBeenCalledWith(
 					RooCodeEventName.TaskCompleted,
 					expect.anything(),
@@ -572,7 +583,7 @@ describe("attemptCompletionTool", () => {
 
 			it("does not delegate or emit completion when child history persistence fails", async () => {
 				const persistenceError = new Error("history unavailable")
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -621,7 +632,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not delegate or report an error when child history persistence is cancelled", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -670,7 +681,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not reopen the parent when persistence is cancelled during approval", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -722,7 +733,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("falls through to standalone completion when parent delegation becomes stale after approval", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -782,7 +793,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not resume the parent when the parent is no longer awaiting this child", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -832,7 +843,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("delegates an interrupted subtask completion when the parent is still delegated and awaiting that child", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -886,7 +897,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not resume the parent when the parent is active but awaiting a different child", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "9" },
@@ -936,7 +947,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("emits TaskCompleted only when completion is accepted", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "2" },
@@ -973,7 +984,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not emit TaskCompleted when persistence is cancelled", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "2" },
@@ -1003,7 +1014,7 @@ describe("attemptCompletionTool", () => {
 
 			it("reports accepted-completion persistence failures with persistence context", async () => {
 				const persistenceError = new Error("history write failed")
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "2" },
@@ -1032,7 +1043,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("reports telemetry but does not emit the public TaskCompleted event when user provides follow-up feedback", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "2" },
@@ -1074,7 +1085,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("durably persists queued completion feedback before continuing", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Done" },
@@ -1105,7 +1116,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("does not continue when queued completion feedback persistence fails", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Done" },
@@ -1136,7 +1147,7 @@ describe("attemptCompletionTool", () => {
 			})
 
 			it("records image-only completion feedback before continuing", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Done" },
@@ -1161,8 +1172,43 @@ describe("attemptCompletionTool", () => {
 				expect(mockPushToolResult).toHaveBeenCalledTimes(1)
 			})
 
+			it.each([
+				{ label: "user segments", text: "@/allowed", segments: [{ text: "@/allowed", source: "user" }] },
+				{
+					label: "mixed segments",
+					text: "@/secret @/mine",
+					segments: [
+						{ text: "@/secret ", source: "generated" },
+						{ text: "@/mine", source: "user" },
+					],
+				},
+				{ label: "missing segments", text: "@/secret", segments: undefined },
+				{ label: "undefined feedback", text: undefined, segments: undefined },
+			])("hands the feedback with $label to Task.userInputContent", async ({ text, segments }) => {
+				const block: ToolUse<"attempt_completion"> = {
+					type: "tool_use",
+					name: "attempt_completion",
+					params: { result: "Done" },
+					nativeArgs: { result: "Done" },
+					partial: false,
+				}
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "messageResponse", text, images: [], segments })
+
+				await attemptCompletionTool.handle(mockTask as Task, block, {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "",
+					askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+					toolDescription: mockToolDescription,
+				})
+
+				expect(mockTask.userInputContent).toHaveBeenCalledWith(text ?? "", segments)
+				expect(mockTask.userMessageContent).toEqual(expandedContent)
+			})
+
 			it("does not clear pending metadata when stale delegation continues without an action id", async () => {
-				const block: AttemptCompletionToolUse = {
+				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
 					params: { result: "Done" },
@@ -1207,6 +1253,202 @@ describe("attemptCompletionTool", () => {
 				expect(mockProvider.clearPendingTaskAction).not.toHaveBeenCalled()
 				expect(mockTask.ask).toHaveBeenCalledWith("completion_result", "", false)
 			})
+
+			it("returns the ball to a still-awaiting parent when the user accepts the completion ask after a failed handoff", async () => {
+				const block: ToolUse<"attempt_completion"> = {
+					type: "tool_use",
+					name: "attempt_completion",
+					params: { result: "9" },
+					nativeArgs: { result: "9" },
+					partial: false,
+				}
+				const mockProvider = {
+					log: vi.fn(),
+					getTaskWithId: vi.fn().mockImplementation((id: string) => {
+						if (id === "child-1") {
+							return Promise.resolve({ historyItem: { id, status: "active" } })
+						}
+						if (id === "parent-1") {
+							return Promise.resolve({
+								historyItem: { id, status: "delegated", awaitingChildId: "child-1" },
+							})
+						}
+						throw new Error(`unexpected task id ${id}`)
+					}),
+					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+					reopenParentFromDelegation: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true),
+					emitDelegatedTaskCompleted: vi.fn(),
+				}
+
+				Object.assign(mockTask, {
+					taskId: "child-1",
+					parentTaskId: "parent-1",
+					providerRef: { deref: () => mockProvider },
+				})
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
+				mockAskFinishSubTaskApproval.mockResolvedValue(true)
+
+				const callbacks: AttemptCompletionCallbacks = {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+					toolDescription: mockToolDescription,
+					toolCallId: "call-retry",
+				}
+
+				await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+
+				// The first handoff fails once (transient), the tool falls through to the
+				// completion ask, and the user's yes must re-attempt the delegation instead
+				// of acknowledging a subtask its parent still awaits (issue #2677).
+				expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(2)
+				expect(mockProvider.reopenParentFromDelegation).toHaveBeenNthCalledWith(1, {
+					parentTaskId: "parent-1",
+					childTaskId: "child-1",
+					completionResultSummary: "9",
+					pendingActionId: "call-retry",
+				})
+				expect(mockProvider.reopenParentFromDelegation).toHaveBeenNthCalledWith(2, {
+					parentTaskId: "parent-1",
+					childTaskId: "child-1",
+					completionResultSummary: "9",
+				})
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledWith("child-1", "call-retry")
+				expect(mockProvider.emitDelegatedTaskCompleted).toHaveBeenCalledTimes(1)
+				expect(mockPushToolResult).toHaveBeenCalledWith("")
+				expect(mockTask.emit).not.toHaveBeenCalledWith(
+					RooCodeEventName.TaskCompleted,
+					expect.anything(),
+					expect.anything(),
+					expect.anything(),
+				)
+			})
+
+			it.each(["read failure", "missing parent"] as const)(
+				"acknowledges without another handoff when the retry gate has a %s",
+				async (failure) => {
+					let parentReads = 0
+					const mockProvider = {
+						log: vi.fn(),
+						getTaskWithId: vi.fn().mockImplementation((id: string) => {
+							if (id === "child-1") {
+								return Promise.resolve({ historyItem: { id, status: "active" } })
+							}
+							if (id !== "parent-1") throw new Error(`Unexpected task ${id}`)
+							if (++parentReads === 1) {
+								return Promise.resolve({
+									historyItem: { id, status: "delegated", awaitingChildId: "child-1" },
+								})
+							}
+							return failure === "read failure"
+								? Promise.reject(new Error("Parent history is unavailable"))
+								: Promise.resolve({ historyItem: undefined })
+						}),
+						setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+						clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+						reopenParentFromDelegation: vi.fn().mockResolvedValue(false),
+						emitDelegatedTaskCompleted: vi.fn(),
+					}
+					Object.assign(mockTask, {
+						taskId: "child-1",
+						parentTaskId: "parent-1",
+						providerRef: { deref: () => mockProvider },
+					})
+					mockAskFinishSubTaskApproval.mockResolvedValue(true)
+
+					await attemptCompletionTool.handle(
+						mockTask as Task,
+						{
+							type: "tool_use",
+							name: "attempt_completion",
+							partial: false,
+							params: { result: "9" },
+							nativeArgs: { result: "9" },
+						},
+						{
+							askApproval: mockAskApproval,
+							handleError: mockHandleError,
+							pushToolResult: mockPushToolResult,
+							toolDescription: mockToolDescription,
+							askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+							toolCallId: "retry-gate",
+						},
+					)
+
+					expect(parentReads).toBe(2)
+					expect(mockTask.ask).toHaveBeenCalledWith("completion_result", "", false)
+					expect(mockAskFinishSubTaskApproval).toHaveBeenCalledTimes(1)
+					expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(1)
+					expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledWith("child-1", "retry-gate")
+					expect(mockProvider.emitDelegatedTaskCompleted).not.toHaveBeenCalled()
+					expect(mockTask.emit).toHaveBeenCalledTimes(1)
+					expect(mockTask.emit).toHaveBeenCalledWith(RooCodeEventName.TaskCompleted, "child-1", {}, {})
+					expect(mockHandleError).not.toHaveBeenCalled()
+				},
+			)
+
+			it("falls back to a standalone acknowledgment when the user denies the retried finish ask", async () => {
+				const block: ToolUse<"attempt_completion"> = {
+					type: "tool_use",
+					name: "attempt_completion",
+					params: { result: "9" },
+					nativeArgs: { result: "9" },
+					partial: false,
+				}
+				const mockProvider = {
+					log: vi.fn(),
+					getTaskWithId: vi.fn().mockImplementation((id: string) => {
+						if (id === "child-1") {
+							return Promise.resolve({ historyItem: { id, status: "active" } })
+						}
+						if (id === "parent-1") {
+							return Promise.resolve({
+								historyItem: { id, status: "delegated", awaitingChildId: "child-1" },
+							})
+						}
+						throw new Error(`unexpected task id ${id}`)
+					}),
+					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+					reopenParentFromDelegation: vi.fn().mockResolvedValue(false),
+					emitDelegatedTaskCompleted: vi.fn(),
+				}
+
+				Object.assign(mockTask, {
+					taskId: "child-1",
+					parentTaskId: "parent-1",
+					providerRef: { deref: () => mockProvider },
+				})
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
+				mockAskFinishSubTaskApproval.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+
+				const callbacks: AttemptCompletionCallbacks = {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+					toolDescription: mockToolDescription,
+					toolCallId: "call-retry-deny",
+				}
+
+				await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+
+				expect(mockAskFinishSubTaskApproval).toHaveBeenCalledTimes(2)
+				expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(1)
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledWith("child-1", "call-retry-deny")
+				expect(mockProvider.emitDelegatedTaskCompleted).not.toHaveBeenCalled()
+				// The user chose to keep the subtask open: the retried finish ask resolves
+				// like the first one, with a tool denial the model can act on.
+				expect(mockPushToolResult).toHaveBeenCalledWith("Denied")
+				expect(mockTask.emit).not.toHaveBeenCalledWith(
+					RooCodeEventName.TaskCompleted,
+					expect.anything(),
+					expect.anything(),
+					expect.anything(),
+				)
+			})
 		})
 	})
 })
@@ -1232,7 +1474,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 	}
 
 	it("does not emit a duplicate telemetry installment when replaying an already-completed subtask from history", async () => {
-		const block: AttemptCompletionToolUse = {
+		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
 			params: { result: "done" },
@@ -1269,7 +1511,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 	})
 
 	it("does not emit the public TaskCompleted event when replaying an already-completed subtask from history", async () => {
-		const block: AttemptCompletionToolUse = {
+		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
 			params: { result: "done" },
@@ -1310,7 +1552,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 	})
 
 	it("emits the public TaskCompleted API event only when completion is accepted, but reports telemetry either way", async () => {
-		const block: AttemptCompletionToolUse = {
+		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
 			params: { result: "done" },
@@ -1342,7 +1584,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 	})
 
 	it("still reports telemetry for a model-initiated completion even when the user provides follow-up feedback instead of accepting", async () => {
-		const block: AttemptCompletionToolUse = {
+		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
 			params: { result: "done" },

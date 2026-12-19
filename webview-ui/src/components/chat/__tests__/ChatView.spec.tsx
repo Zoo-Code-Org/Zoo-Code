@@ -23,6 +23,8 @@ const mockVirtuosoState = vi.hoisted(() => ({
 		increaseViewportBy?: number | { top?: number; bottom?: number }
 	} | null,
 	lastData: [] as ClineMessage[],
+	scrollToIndex: vi.fn(),
+	checkpointCallbacks: new Map<number, () => void>(),
 }))
 
 // Define minimal types needed for testing
@@ -58,11 +60,14 @@ vi.mock("../ChatRow", () => ({
 		message,
 		onSuggestionClick,
 		isFollowUpAnswered,
+		onJumpToPreviousCheckpoint,
 	}: {
 		message: ClineMessage
 		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
 		isFollowUpAnswered?: boolean
+		onJumpToPreviousCheckpoint: () => void
 	}) {
+		mockVirtuosoState.checkpointCallbacks.set(message.ts, onJumpToPreviousCheckpoint)
 		const [instance] = React.useState(() => ++nextRowInstance)
 		if (message.type === "ask" && message.ask === "followup" && message.text) {
 			try {
@@ -98,7 +103,15 @@ const mockTaskHeaderState = vi.hoisted(() => ({
 }))
 
 vi.mock("../TaskHeader", () => ({
-	default: function MockTaskHeader({ task, aggregatedCost }: { task: ClineMessage; aggregatedCost?: number }) {
+	default: function MockTaskHeader({
+		task,
+		aggregatedCost,
+		handleCondenseContext,
+	}: {
+		task: ClineMessage
+		aggregatedCost?: number
+		handleCondenseContext?: (taskId: string) => void
+	}) {
 		mockTaskHeaderState.renders.push({ taskId: task.text, aggregatedCost })
 
 		return (
@@ -106,8 +119,9 @@ vi.mock("../TaskHeader", () => ({
 				data-aggregated-cost={aggregatedCost ?? ""}
 				data-task-id={task.text}
 				data-task-ts={task.ts}
-				data-testid="task-header"
-			/>
+				data-testid="task-header">
+				<button data-testid="mock-condense" onClick={() => handleCondenseContext?.("test-task-id")} />
+			</div>
 		)
 	},
 }))
@@ -119,19 +133,26 @@ vi.mock("../AutoApproveMenu", () => ({
 // Mock react-virtuoso to render items directly without virtualization
 // This allows tests to verify items rendered in the chat list
 vi.mock("react-virtuoso", () => ({
-	Virtuoso: function MockVirtuoso({
-		data,
-		itemContent,
-		computeItemKey,
-		defaultItemHeight,
-		increaseViewportBy,
-	}: {
-		data: ClineMessage[]
-		itemContent: (index: number, item: ClineMessage) => React.ReactNode
-		computeItemKey?: (index: number, item: ClineMessage) => React.Key
-		defaultItemHeight?: number
-		increaseViewportBy?: number | { top?: number; bottom?: number }
-	}) {
+	Virtuoso: React.forwardRef(function MockVirtuoso(
+		{
+			data,
+			itemContent,
+			computeItemKey,
+			defaultItemHeight,
+			increaseViewportBy,
+		}: {
+			data: ClineMessage[]
+			itemContent: (index: number, item: ClineMessage) => React.ReactNode
+			computeItemKey?: (index: number, item: ClineMessage) => React.Key
+			defaultItemHeight?: number
+			increaseViewportBy?: number | { top?: number; bottom?: number }
+		},
+		ref,
+	) {
+		React.useImperativeHandle(ref, () => ({
+			scrollToIndex: mockVirtuosoState.scrollToIndex,
+			scrollTo: vi.fn(),
+		}))
 		mockVirtuosoState.lastConfig = {
 			computeItemKey,
 			defaultItemHeight,
@@ -148,7 +169,7 @@ vi.mock("react-virtuoso", () => ({
 				))}
 			</div>
 		)
-	},
+	}),
 }))
 
 // Mock VersionIndicator - returns null by default to prevent rendering in tests
@@ -222,8 +243,8 @@ vi.mock("../common/TelemetryBanner", () => ({
 }))
 
 // Mock i18n
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({
+vi.mock("@src/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({
 		t: (key: string, options?: any) => {
 			if (key === "chat:versionIndicator.ariaLabel" && options?.version) {
 				return `Version ${options.version}`
@@ -231,10 +252,9 @@ vi.mock("react-i18next", () => ({
 			return key
 		},
 	}),
-	initReactI18next: {
-		type: "3rdParty",
-		init: () => {},
-	},
+}))
+
+vi.mock("react-i18next", () => ({
 	Trans: ({ i18nKey, children }: { i18nKey: string; children?: React.ReactNode }) => {
 		return <>{children || i18nKey}</>
 	},
@@ -252,6 +272,7 @@ interface ChatTextAreaProps {
 
 const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
+const captureOnSend = vi.fn<(send: () => void) => void>()
 
 vi.mock("../ChatTextArea", () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -261,6 +282,7 @@ vi.mock("../ChatTextArea", () => {
 		props: ChatTextAreaProps,
 		ref: React.ForwardedRef<{ focus: () => void }>,
 	) {
+		captureOnSend(props.onSend)
 		// Use useImperativeHandle to expose the mock focus method
 		mockReact.useImperativeHandle(ref, () => ({
 			focus: mockFocus,
@@ -512,6 +534,25 @@ describe("ChatView - Tool Batching Tests", () => {
 	})
 })
 
+describe("ChatView - Dynamic MCP Tools", () => {
+	it("shows the tool status of a task and hides old warning messages", async () => {
+		const { findByText, getAllByTestId } = renderChatView()
+		mockPostMessage({
+			currentTaskId: "task-a",
+			mcpToolStatus: { attachedToolNames: ["mcp--s--a"], totalScoped: 60 },
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "task" },
+				{ type: "say", say: "too_many_tools_warning", ts: 2, text: "{}" },
+				{ type: "say", say: "text", ts: 3, text: "answer" },
+			],
+		})
+
+		expect(await findByText("chat:dynamicToolsStatus.summary")).toBeInTheDocument()
+		// Only the answer has a row.
+		expect(getAllByTestId("chat-row")).toHaveLength(1)
+	})
+})
+
 describe("ChatView - Aggregated Costs Lifecycle", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -727,6 +768,47 @@ describe("ChatView - Virtualization Configuration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockVirtuosoState.lastConfig = null
+	})
+
+	it("keeps the send callback stable while using the latest draft", async () => {
+		renderChatView()
+		const input = screen.getByRole("textbox")
+		const send = captureOnSend.mock.lastCall?.[0]
+
+		fireEvent.change(input, { target: { value: "latest draft" } })
+		expect(send).toBeDefined()
+		expect(captureOnSend.mock.lastCall?.[0]).toBe(send)
+		fireEvent.keyDown(input, { key: "Enter" })
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "newTask", text: "latest draft" }),
+		)
+	})
+
+	it("keeps the checkpoint callback stable and uses the current transcript", async () => {
+		mockVirtuosoState.checkpointCallbacks.clear()
+		renderChatView()
+		const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Task" }
+		const text: ClineMessage = { type: "say", say: "text", ts: 2, text: "Starting" }
+		mockPostMessage({ clineMessages: [task, text] })
+		await screen.findByTestId("chat-row")
+		const original = mockVirtuosoState.checkpointCallbacks.get(text.ts)
+		expect(typeof original).toBe("function")
+
+		mockVirtuosoState.scrollToIndex.mockClear()
+		act(() => original?.())
+		expect(mockVirtuosoState.scrollToIndex).not.toHaveBeenCalled()
+
+		const checkpoint: ClineMessage = { type: "say", say: "checkpoint_saved", ts: 3, text: "new-checkpoint" }
+		mockPostMessage({ clineMessages: [task, text, checkpoint] })
+		await waitFor(() => expect(mockVirtuosoState.lastData.some((row) => row.ts === checkpoint.ts)).toBe(true))
+		expect(mockVirtuosoState.checkpointCallbacks.get(text.ts)).toBe(original)
+		act(() => original?.())
+		expect(mockVirtuosoState.scrollToIndex).toHaveBeenLastCalledWith({
+			index: mockVirtuosoState.lastData.findIndex((row) => row.ts === checkpoint.ts),
+			align: "center",
+			behavior: "smooth",
+		})
 	})
 
 	it("preserves the row instance when a partial message completes", async () => {
@@ -1243,6 +1325,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "follow-up question during spinner",
 				images: [],
+				segments: [{ text: "follow-up question during spinner", source: "user" }],
 			})
 		})
 
@@ -1314,6 +1397,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				askResponse: "messageResponse",
 				text: "follow-up after completion",
 				images: [],
+				segments: [{ text: "follow-up after completion", source: "user" }],
 			})
 		})
 
@@ -1373,6 +1457,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "message during queue drain",
 				images: [],
+				segments: [{ text: "message during queue drain", source: "user" }],
 			})
 		})
 
@@ -1436,6 +1521,7 @@ describe("ChatView - Message Queueing Tests", () => {
 				type: "queueMessage",
 				text: "message during command execution",
 				images: [],
+				segments: [{ text: "message during command execution", source: "user" }],
 			})
 		})
 
@@ -1556,6 +1642,52 @@ describe("ChatView - Follow-up Suggestions", () => {
 			askResponse: "messageResponse",
 			text: "Use code mode",
 			images: [],
+			segments: [{ text: "Use code mode", source: "generated" }],
+		})
+	})
+
+	it("keeps a shift-clicked suggestion generated and the typed draft user text", async () => {
+		const { getByRole, getByTestId } = renderChatView()
+
+		mockPostMessage({
+			mode: "ask",
+			customModes: [],
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 1000, text: "Initial task" },
+				{
+					type: "ask",
+					ask: "followup",
+					ts: Date.now(),
+					text: JSON.stringify({ question: "Next?", suggest: [{ answer: "Use @/secret" }] }),
+					partial: false,
+				},
+			],
+		})
+
+		const suggestion = await waitFor(() => getByRole("button", { name: "Use @/secret" }))
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "mine" } })
+		})
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.click(suggestion, { shiftKey: true })
+		})
+		await act(async () => {
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					segments: [
+						{ text: "mine", source: "user" },
+						{ text: " \nUse @/secret", source: "generated" },
+					],
+				}),
+			)
 		})
 	})
 
@@ -1596,6 +1728,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				askResponse: "messageResponse",
 				text: "Use invalid mode",
 				images: [],
+				segments: [{ text: "Use invalid mode", source: "generated" }],
 			})
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
@@ -1656,6 +1789,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				askResponse: "messageResponse",
 				text: "Valid answer",
 				images: [],
+				segments: [{ text: "Valid answer", source: "generated" }],
 			})
 		})
 	})
@@ -1759,14 +1893,15 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		vi.clearAllMocks()
 	})
 
-	it("should add a condensing message to groupedMessages when isCondensing is true", async () => {
-		// This test verifies that when the condenseTaskContextStarted message is received,
-		// the isCondensing state is set to true and a synthetic condensing message is added
-		// to the grouped messages list
+	it.each([
+		["test-task-id", true],
+		["other-task-id", false],
+	])("shows condensation progress only for the current task: %s", async (messageTaskId, expectedProgress) => {
 		const { getByTestId, container } = renderChatView()
 
 		// First hydrate state with an active task
 		mockPostMessage({
+			currentTaskId: "test-task-id",
 			clineMessages: [
 				{
 					type: "say",
@@ -1799,7 +1934,7 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 			const event = new MessageEvent("message", {
 				data: {
 					type: "condenseTaskContextStarted",
-					text: "test-task-id",
+					text: messageTaskId,
 				},
 			})
 			window.dispatchEvent(event)
@@ -1817,9 +1952,38 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 					const text = row.textContent || ""
 					return text.includes('"say":"condense_context"') && text.includes('"partial":true')
 				})
-				expect(condensingRow).toBeTruthy()
+				expect(Boolean(condensingRow)).toBe(expectedProgress)
 			},
 			{ timeout: 2000 },
 		)
+	})
+
+	it("keeps the manual wait until the matching response arrives", async () => {
+		const { getByTestId } = renderChatView()
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [{ type: "say", say: "task", ts: Date.now() - 2000, text: "Initial task" }],
+		})
+		await waitFor(() => expect(getByTestId("task-header")).toBeInTheDocument())
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+		const respond = async (taskId: string) =>
+			act(async () => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "condenseTaskContextResponse", text: taskId } }),
+				)
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			})
+
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+		fireEvent.click(getByTestId("mock-condense"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "condenseTaskContextRequest", text: "test-task-id" })
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("true"))
+
+		await respond("other-task-id")
+		expect(input().getAttribute("data-sending-disabled")).toBe("true")
+
+		await respond("test-task-id")
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
 	})
 })

@@ -212,20 +212,26 @@ vi.mock("fs/promises", () => ({
 	rmdir: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("@roo-code/telemetry", () => ({
-	TelemetryService: {
-		hasInstance: vi.fn().mockReturnValue(true),
-		createInstance: vi.fn(),
-		get instance() {
-			return {
-				trackEvent: vi.fn(),
-				trackError: vi.fn(),
-				setProvider: vi.fn(),
-				captureModeSwitch: vi.fn(),
-			}
+vi.mock("@roo-code/telemetry", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@roo-code/telemetry")>()
+	return {
+		// Keep the real hashDistinctId: getStateToPostToWebview hashes the machine ID
+		// before posting it to the webview (issue #830).
+		...actual,
+		TelemetryService: {
+			hasInstance: vi.fn().mockReturnValue(true),
+			createInstance: vi.fn(),
+			get instance() {
+				return {
+					trackEvent: vi.fn(),
+					trackError: vi.fn(),
+					setProvider: vi.fn(),
+					captureModeSwitch: vi.fn(),
+				}
+			},
 		},
-	},
-}))
+	}
+})
 
 describe("ClineProvider - Lock API Config Across Modes", () => {
 	let provider: ClineProvider
@@ -331,6 +337,8 @@ describe("ClineProvider - Lock API Config Across Modes", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
+		provider["initialModeConfigIds"] = Promise.resolve({})
 
 		// Mock getMcpHub method
 		provider.getMcpHub = vi.fn().mockReturnValue({
@@ -372,6 +380,7 @@ describe("ClineProvider - Lock API Config Across Modes", () => {
 		})
 
 		it("keeps normal mode-specific lookup/load behavior when lockApiConfigAcrossModes is false", async () => {
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "architect-profile-id" })
 			await mockContext.workspaceState.update("lockApiConfigAcrossModes", false)
 
 			const getModeConfigIdSpy = vi
@@ -392,7 +401,7 @@ describe("ClineProvider - Lock API Config Across Modes", () => {
 
 			await provider.handleModeSwitch("architect")
 
-			expect(getModeConfigIdSpy).toHaveBeenCalledWith("architect")
+			expect(getModeConfigIdSpy).not.toHaveBeenCalled()
 			expect(activateProfileSpy).toHaveBeenCalledWith({ name: "architect-profile" })
 		})
 	})

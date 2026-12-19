@@ -46,11 +46,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What's New in v3.92.0
+## What is new in Zoo Code v3.102.0
 
-- ✨ **Faster model choice and stronger model support:** Switch models from the chat composer. Use Claude Haiku 5.5 on Amazon Bedrock, get more accurate Kimi K3 capabilities on OpenRouter, and use corrected Gemini 4 Argon limits on Vercel AI Gateway.
-- 🧭 **More reliable terminal, editing, chat, and remote workflows:** Collapse command output by default when you choose, get clearer editing failures, keep reasoning and API rows visible, and avoid startup and proxy issues in remote workspaces.
-- 🔌 **Expanded MCP marketplace:** Connect Zoo Code to AnySearch, Mailtea, and Tradehand through the MCP marketplace.
+- 🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.
+- 💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.
+- 🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.
 
 <details>
   <summary>🌐 Available languages</summary>
@@ -101,6 +101,19 @@ Zoo Code adapts to how you work:
 Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 [Custom Modes](https://docs.zoocode.dev/advanced-usage/custom-modes)
 
+## Dynamic MCP Tool Loading
+
+When a mode can use many MCP tools, Zoo Code sends only the tools that best match the task. The model can call `mcp_load` to attach more tools.
+
+To turn off dynamic tool loading, set **Search turns** to `0`. Change these settings in **Settings > MCP Servers > Dynamic tool loading**. Each setting shows its help text there.
+
+| Setting                                               | Default |
+| ----------------------------------------------------- | ------- |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      |
+
 ## Resources
 
 - **[Documentation](https://docs.zoocode.dev):** The official guide to
@@ -141,7 +154,8 @@ For active development, use VSCode's built-in debugging:
 Press `F5` (or go to **Run** → **Start Debugging**) in VSCode. This will open a
 new VSCode window with the Zoo Code extension running.
 
-- Changes to the webview will appear immediately.
+- The webview builds on save. After the build finishes, run **Developer: Reload Webviews** in the Extension Development Host.
+
 - Changes to the core extension will also hot reload automatically.
 
 ### Automated VSIX Installation

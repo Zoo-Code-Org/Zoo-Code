@@ -239,6 +239,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
+		provider["initialModeConfigIds"] = Promise.resolve({})
 
 		// Mock providerSettingsManager
 		;(provider as any).providerSettingsManager = {
@@ -593,12 +595,16 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				})
 			})
 
-			test("rejects selecting custom-arn when the profile has no ARN", async () => {
+			test.each([
+				["no ARN", undefined],
+				["a blank ARN", "  "],
+			])("rejects selecting custom-arn when the profile has %s", async (_name, awsCustomArn) => {
 				provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 					name: "test-config",
 					id: "test-id",
 					apiProvider: providerIdentifiers.bedrock,
 					apiModelId: "anthropic.claude-3-haiku-20240307-v1:0",
+					awsCustomArn,
 				})
 
 				await provider.updateProfileModel("test-config", providerIdentifiers.bedrock, {
@@ -967,6 +973,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("fan-out preparation leaves the focused task untouched", async () => {
+			provider["initialModeConfigIds"] = Promise.resolve({ ask: "ask-id" })
 			const mockTask = new Task({
 				...defaultTaskOptions,
 				apiConfiguration: {

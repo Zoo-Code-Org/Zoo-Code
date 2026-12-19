@@ -19,8 +19,12 @@ export const RequestyBalanceDisplay = ({ baseUrl, apiKey }: RequestyBalanceDispl
 	const balance = parseFloat(keyInfo.org_balance)
 	const formattedBalance = balance.toFixed(2)
 
-	const resolvedBaseUrl = toRequestyServiceUrl(baseUrl, "app")
-	const settingsUrl = new URL("settings", resolvedBaseUrl)
+	let settingsUrl: URL
+	try {
+		settingsUrl = new URL("settings", toRequestyServiceUrl(baseUrl, "app"))
+	} catch {
+		return null
+	}
 
 	return (
 		<VSCodeLink href={settingsUrl.toString()} className="text-vscode-foreground hover:underline">

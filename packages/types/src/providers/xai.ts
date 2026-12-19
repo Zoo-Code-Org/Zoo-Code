@@ -1,4 +1,13 @@
-import type { ModelInfo } from "../model.js"
+import { z } from "zod"
+
+import { type ModelInfo } from "../model.js"
+import { providerIdentifiers } from "../provider-identifiers.js"
+import {
+	API_MODEL_ID_FIELD,
+	apiModelIdProviderModelShape,
+	createModelIdAccessor,
+	createProviderDefinition,
+} from "./common.js"
 
 // https://docs.x.ai/docs/api-reference
 export type XAIModelId = keyof typeof xaiModels
@@ -6,6 +15,56 @@ export type XAIModelId = keyof typeof xaiModels
 export const xaiDefaultModelId: XAIModelId = "grok-4.5"
 
 export const xaiModels = {
+	"grok-4.7": {
+		maxTokens: 65_536,
+		contextWindow: 500_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Base rates apply below 200k prompt tokens. Requests at or above 200k
+		// prompt tokens bill at double these input and cache rates and 2x output.
+		inputPrice: 2.0,
+		outputPrice: 6.0,
+		cacheWritesPrice: 0.5,
+		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 199_999,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+		},
+		description:
+			"xAI's flagship Grok 4.7 model with 500K ctx, configurable reasoning (low/medium/high/xhigh), and agentic tool calling. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		includedTools: ["search_replace"],
+		excludedTools: ["apply_diff"],
+	},
+	"grok-4.6": {
+		maxTokens: 65_536,
+		contextWindow: 500_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Base rates apply below 200k prompt tokens. Requests at or above 200k
+		// prompt tokens bill at double these input and cache rates and 2x output.
+		inputPrice: 2.0,
+		outputPrice: 6.0,
+		cacheWritesPrice: 0.5,
+		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 199_999,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+		},
+		description:
+			"xAI's Grok 4.6 model with 500K ctx, configurable reasoning (low/medium/high/xhigh), and agentic tool calling. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		includedTools: ["search_replace"],
+		excludedTools: ["apply_diff"],
+	},
 	"grok-4.5": {
 		maxTokens: 65_536,
 		contextWindow: 500_000,
@@ -16,7 +75,7 @@ export const xaiModels = {
 		cacheWritesPrice: 0.5,
 		cacheReadsPrice: 0.5,
 		description:
-			"xAI's flagship Grok 4.5 model with 500K context, configurable reasoning (low/medium/high), and agentic tool calling via Responses API.",
+			"xAI's Grok 4.5 model with 500K context, configurable reasoning (low/medium/high), and agentic tool calling via Responses API.",
 		supportsReasoningEffort: ["low", "medium", "high"],
 		reasoningEffort: "high",
 		includedTools: ["search_replace"],
@@ -159,3 +218,14 @@ export const xaiModels = {
 		excludedTools: ["apply_diff"],
 	},
 } as const satisfies Record<string, ModelInfo>
+
+export const xaiProviderDefinition = createProviderDefinition({
+	apiProvider: providerIdentifiers.xai,
+	modelIdKey: API_MODEL_ID_FIELD,
+	getModelId: createModelIdAccessor(API_MODEL_ID_FIELD),
+	getDefaultModelId: () => xaiDefaultModelId,
+	schema: {
+		...apiModelIdProviderModelShape,
+		xaiApiKey: z.string().optional(),
+	},
+})

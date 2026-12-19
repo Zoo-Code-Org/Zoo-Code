@@ -5,6 +5,7 @@ import { act } from "@testing-library/react"
 
 import { vscode } from "@/utils/vscode"
 import { DEFAULT_CHECKPOINT_TIMEOUT_SECONDS, type ProviderSettings } from "@roo-code/types"
+import { experimentDefault } from "@roo/experiments"
 import type { ApiOptionsProps } from "../ApiOptions"
 
 import SettingsView from "../SettingsView"
@@ -32,6 +33,22 @@ vi.mock("../ApiOptions", () => ({
 			<button
 				data-testid="set-other-field"
 				onClick={() => setApiConfigurationField("openAiBaseUrl", "https://example.test")}
+			/>
+			<span data-testid="received-responses">{String(apiConfiguration?.openAiUseResponsesApi)}</span>
+			<button
+				data-testid="set-responses-true"
+				onClick={() => setApiConfigurationField("openAiUseResponsesApi", true)}
+			/>
+			<button
+				data-testid="set-responses-false"
+				onClick={() => setApiConfigurationField("openAiUseResponsesApi", false)}
+			/>
+
+			<span data-testid="received-ttl">{String(apiConfiguration?.promptCacheTtl)}</span>
+			<button data-testid="set-ttl-1h" onClick={() => setApiConfigurationField("promptCacheTtl", "1h")} />
+			<button
+				data-testid="set-ttl-default"
+				onClick={() => setApiConfigurationField("promptCacheTtl", undefined)}
 			/>
 		</div>
 	),
@@ -500,6 +517,76 @@ describe("SettingsView - Sound Settings", () => {
 		)
 	})
 
+	describe("time and date settings", () => {
+		const savedSettings = () => {
+			const save = vi
+				.mocked(vscode.postMessage)
+				.mock.calls.map((call) => call[0])
+				.filter((message) => message.type === "updateSettings")
+				.at(-1)
+			return save?.updatedSettings as Record<string, unknown>
+		}
+
+		it("saves the defaults when nothing was ever set, so an unset value cannot hide a lost one", () => {
+			const { activateTab } = renderSettingsView()
+			activateTab("language")
+
+			// Make a change elsewhere so Save is available.
+			fireEvent.click(screen.getByTestId("time-format-12h"))
+			fireEvent.click(screen.getByTestId("time-format-auto"))
+			fireEvent.click(screen.getByTestId("save-button"))
+
+			expect(savedSettings()).toMatchObject({ timeFormat: "auto", dateFormat: "auto", showRelativeTimes: true })
+		})
+
+		it("saves explicit non-default values, including showRelativeTimes: false", () => {
+			const { activateTab } = renderSettingsView()
+			activateTab("language")
+
+			fireEvent.click(screen.getByTestId("time-format-24h"))
+			fireEvent.click(screen.getByTestId("relative-times-checkbox"))
+			fireEvent.click(screen.getByTestId("save-button"))
+
+			expect(savedSettings()).toMatchObject({ timeFormat: "24h", showRelativeTimes: false })
+		})
+
+		it("shows English as the display language when none is stored", async () => {
+			const { activateTab, getSettingsContent } = renderSettingsView({
+				language: undefined,
+				settingsImportedAt: "no-stored-language",
+			})
+			activateTab("language")
+
+			// The select is mocked in this spec: it shows the value it was given in a button before its trigger.
+			await waitFor(() =>
+				expect(within(getSettingsContent()).getAllByTestId("select-trigger").length).toBeGreaterThan(0),
+			)
+			const shownValue = within(getSettingsContent()).getAllByTestId("select-trigger")[0].previousElementSibling
+			expect(shownValue?.textContent).toBe("en")
+		})
+
+		it("shows the values it was given when the tab opens, and keeps edits buffered until Save", async () => {
+			const { activateTab } = renderSettingsView({
+				timeFormat: "24h",
+				dateFormat: "ymd",
+				showRelativeTimes: false,
+				// Marks the state as imported, which is how a test seeds the buffered (cached) settings.
+				settingsImportedAt: "initial-time-settings",
+			})
+			activateTab("language")
+
+			// The state arrives by message, so wait for it to reach the screen.
+			await waitFor(() => expect(screen.getByTestId("time-format-24h")).toHaveAttribute("aria-checked", "true"))
+			expect((screen.getByTestId("relative-times-checkbox") as HTMLInputElement).checked).toBe(false)
+
+			// An edit changes the screen but is not sent until Save.
+			vi.mocked(vscode.postMessage).mockClear()
+			fireEvent.click(screen.getByTestId("time-format-12h"))
+			expect(screen.getByTestId("time-format-12h")).toHaveAttribute("aria-checked", "true")
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+		})
+	})
+
 	it("saves fallback defaults for checkpoint and terminal settings", async () => {
 		const { activateTab, getSettingsContent } = renderSettingsView({
 			enableCheckpoints: undefined,
@@ -691,6 +778,262 @@ describe("SettingsView - Allowed Commands", () => {
 		)
 	})
 
+	it("sends the lists displayed at open as the save baseline, unmoved by an in-flight list edit", () => {
+		// The save path tells "user deleted this" from "the file gained this" with the
+		// baseline. The payload therefore carries what the dialog displayed before this
+		// save. It carries neither the submitted list nor the committed value.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		// An in-flight addition lands in the edit buffer only.
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					// The global layer the dialog showed beside those lists.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "npm test"] }),
+			}),
+		)
+	})
+
+	it("sends only the workspace layer's share of the displayed lists, not the global entries", () => {
+		// The dialog shows the merged pair plus the global layer it was composed from.
+		// A global entry appears in both, so it is not workspace-layer display state.
+		// The save needs the difference, and the payload carries it per key.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git", "docker"],
+				deniedCommands: ["rm -rf"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: ["rm -rf"],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: expect.objectContaining({
+					allowedCommands: ["git", "docker"],
+					deniedCommands: ["rm -rf"],
+					// "git" is the global entry the merged list carries too.
+					workspaceAllowedCommands: ["docker"],
+					workspaceDeniedCommands: [],
+				}),
+			}),
+		)
+	})
+
+	it("carries the gate displayed as on in the save baseline", () => {
+		// The save path compares this flag against the gate at write time. With it on,
+		// baseline entries are known state, so a gate flip cannot
+		// reclassify a shown entry as a new global promotion.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		// A dirty list edit enables the save button.
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// The request id marks the save the host must answer, which is the save whose
+		// settle reads the edit tracking. The gate reaches the host through the
+		// baseline's third slot alone.
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				requestId: expect.any(String),
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.not.objectContaining({
+					workspaceCommandListsEnabled: expect.anything(),
+				}),
+			}),
+		)
+	})
+
+	it("keeps the stamped gate paired with held-back lists when the gate flips during a buffered edit", async () => {
+		// An external post flips the gate during a list edit. The lists are held back,
+		// so the baseline must keep the gate they were displayed under. Posting the
+		// flipped gate would reclassify a shown entry as a new global promotion.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		await act(async () => {
+			mockPostMessage({
+				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			})
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git"],
+					workspaceDeniedCommands: [],
+					// The gate flipped during the held-back edit, but the lists and the
+					// global layer they were displayed beside are the stamped ones.
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+			}),
+		)
+	})
+
+	it("sends the merged gate with the merged lists when no list edit is in flight", async () => {
+		// With no in-flight edit the merge adopts the posted lists and the gate, so
+		// the baseline describes the new state.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
+		})
+
+		await act(async () => {
+			mockPostMessage({
+				allowedCommands: ["git", "curl"],
+				globalAllowedCommands: [],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: true,
+			})
+			await new Promise((resolve) => setTimeout(resolve, 0))
+		})
+
+		// A non-list edit makes the save button live without claiming ownership of the lists.
+		const content = screen.getByTestId("settings-content")
+		fireEvent.click(within(content).getByTestId("always-allow-execute-toggle"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git", "curl"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: true,
+					workspaceAllowedCommands: ["git", "curl"],
+					workspaceDeniedCommands: [],
+					globalAllowedCommands: [],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.objectContaining({ allowedCommands: ["git", "curl"] }),
+			}),
+		)
+	})
+
+	it("carries the gate displayed as off in the save baseline without persisting it", () => {
+		// The dialog shows the host's gate but never writes it, so the flag reaches
+		// the save path through the baseline only, not the settings payload.
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				allowedCommands: ["git"],
+				globalAllowedCommands: ["git"],
+				globalDeniedCommands: [],
+				alwaysAllowExecute: true,
+				workspaceCommandListsEnabled: false,
+			},
+		})
+
+		const content = screen.getByTestId("settings-content")
+		const input = within(content).getByTestId("command-input")
+		fireEvent.change(input, { target: { value: "npm test" } })
+		fireEvent.click(within(content).getByTestId("add-command-button"))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				commandListBaseline: {
+					allowedCommands: ["git"],
+					deniedCommands: [],
+					workspaceCommandListsEnabled: false,
+					// With the gate off the workspace layer was not on screen, and the merged
+					// list equals the global layer, so the derived share is empty.
+					workspaceAllowedCommands: [],
+					workspaceDeniedCommands: [],
+					// The global layer itself is still posted, and it holds the entry.
+					globalAllowedCommands: ["git"],
+					globalDeniedCommands: [],
+				},
+				updatedSettings: expect.not.objectContaining({ workspaceCommandListsEnabled: expect.anything() }),
+			}),
+		)
+	})
+
 	it("removes command from the list", () => {
 		// Render once and get the activateTab helper
 		const { activateTab, getSettingsContent } = renderSettingsView()
@@ -873,6 +1216,93 @@ describe("SettingsView - Duplicate Commands", () => {
 	})
 })
 
+describe("SettingsView - Experimental Settings", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("includes the dynamic thinking effort toggle in the updateSettings payload on save", () => {
+		const { activateTab, getSettingsContent } = renderSettingsView({ experiments: experimentDefault })
+		activateTab("experimental")
+		const content = getSettingsContent()
+		const label = within(content).getByText("settings:experimental.DYNAMIC_THINKING_EFFORT.name").closest("label")!
+		const checkbox = within(label).getByRole("checkbox")
+		expect(checkbox).not.toBeChecked()
+		fireEvent.click(checkbox)
+		// The toggle only buffers the edit in cachedState. Nothing may reach the
+		// extension host before Save, or a discarded edit would persist.
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.objectContaining({ dynamicThinkingEffort: true }),
+				}),
+			}),
+		)
+	})
+
+	it("persists the unset representation of dynamicThinkingEffort as false on save", () => {
+		const experiments: Record<string, boolean> = { ...experimentDefault }
+		delete experiments.dynamicThinkingEffort
+		const { activateTab, getSettingsContent } = renderSettingsView({ experiments })
+		activateTab("experimental")
+		const content = getSettingsContent()
+		const label = within(content).getByText("settings:experimental.DYNAMIC_THINKING_EFFORT.name").closest("label")!
+		const checkbox = within(label).getByRole("checkbox")
+		expect(checkbox).not.toBeChecked()
+		fireEvent.click(checkbox)
+		fireEvent.click(checkbox)
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.objectContaining({ dynamicThinkingEffort: false }),
+				}),
+			}),
+		)
+	})
+
+	// The false case has to survive being loaded, not only being toggled: an
+	// explicit hydrated false must come back unchanged in the payload when the
+	// edit the user actually made is a different experiment.
+	it("keeps a hydrated false dynamicThinkingEffort in the payload when another experiment is edited", () => {
+		const { activateTab, getSettingsContent } = renderSettingsView({
+			experiments: { ...experimentDefault, dynamicThinkingEffort: false },
+		})
+		activateTab("experimental")
+		const content = getSettingsContent()
+		const effortLabel = within(content)
+			.getByText("settings:experimental.DYNAMIC_THINKING_EFFORT.name")
+			.closest("label")!
+		const effortCheckbox = within(effortLabel).getByRole("checkbox")
+		expect(effortCheckbox).not.toBeChecked()
+
+		const focusLabel = within(content)
+			.getByText("settings:experimental.PREVENT_FOCUS_DISRUPTION.name")
+			.closest("label")!
+		const focusCheckbox = within(focusLabel).getByRole("checkbox")
+		expect(focusCheckbox).not.toBeChecked()
+		fireEvent.click(focusCheckbox)
+		expect(focusCheckbox).toBeChecked()
+
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({
+					experiments: expect.objectContaining({
+						dynamicThinkingEffort: false,
+						preventFocusDisruption: true,
+					}),
+				}),
+			}),
+		)
+	})
+})
+
 describe("SettingsView - Blanket Auto-Deny", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -1047,5 +1477,153 @@ describe("SettingsView - openAiStrictToolSchemas save round trip", () => {
 		fireEvent.click(screen.getByTestId("save-button"))
 		expect(posted()?.apiConfiguration?.openAiBaseUrl).toBe("https://example.test")
 		expect(posted()?.apiConfiguration?.openAiStrictToolSchemas).toBeUndefined()
+	})
+})
+
+describe("SettingsView - promptCacheTtl save round trip", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	const renderWithConfig = (apiConfiguration: ProviderSettings) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection={"providers"} />, {
+			state: { currentApiConfigName: "test-config", apiConfiguration },
+		})
+	}
+
+	const posted = () =>
+		vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map((call) => call[0])
+			.find((message) => message?.type === "upsertApiConfiguration")
+
+	it("restores a saved 1h from a loaded API configuration", () => {
+		// The saved value must survive a reload rather than reverting to the display
+		// default, which is what the "control reverts visually" regression looks like.
+		renderWithConfig({ promptCacheTtl: "1h" })
+
+		expect(screen.getByTestId("received-ttl").textContent).toBe("1h")
+	})
+
+	it("shows an unset knob as unset, not as a stored 5m", () => {
+		renderWithConfig({})
+
+		expect(screen.getByTestId("received-ttl").textContent).toBe("undefined")
+	})
+
+	it("buffers the change and persists 1h only on Save", () => {
+		renderWithConfig({})
+		fireEvent.click(screen.getByTestId("set-ttl-1h"))
+
+		// Toggling buffers in cachedState; nothing is persisted before Save.
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "upsertApiConfiguration" }))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(posted()).toEqual(
+			expect.objectContaining({
+				type: "upsertApiConfiguration",
+				text: "test-config",
+				apiConfiguration: expect.objectContaining({ promptCacheTtl: "1h" }),
+			}),
+		)
+	})
+
+	it("persists a return to the default as absence, not as an explicit 5m", () => {
+		renderWithConfig({ promptCacheTtl: "1h" })
+		fireEvent.click(screen.getByTestId("set-ttl-default"))
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// Consumers apply the vendor default, so the payload must not carry "5m".
+		expect(posted()?.apiConfiguration?.promptCacheTtl).toBeUndefined()
+	})
+
+	it("preserves an explicitly stored 5m rather than collapsing it to unset", () => {
+		// "5m" and unset are different stored states even though both emit no ttl
+		// key, so the save path must not rewrite one into the other.
+		renderWithConfig({ promptCacheTtl: "5m" })
+
+		expect(screen.getByTestId("received-ttl").textContent).toBe("5m")
+
+		fireEvent.click(screen.getByTestId("set-ttl-1h"))
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(posted()?.apiConfiguration?.promptCacheTtl).toBe("1h")
+	})
+})
+
+describe("SettingsView - Inline Terminal shell save round trip", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	// The Inline Terminal shell field renders only while the Inline Terminal is enabled.
+	const renderTerminalSection = (state: Record<string, unknown> = {}) =>
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="terminal" />, {
+			state: { terminalShellIntegrationDisabled: true, ...state },
+		})
+
+	const savedSettings = () => {
+		const save = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map((call) => call[0])
+			.filter((message) => message.type === "updateSettings")
+			.at(-1)
+		return save?.updatedSettings as Record<string, unknown>
+	}
+
+	const shellInput = () =>
+		within(screen.getByTestId("settings-content")).getByTestId("terminal-execa-shell-path-input")
+
+	it("saves an empty string when the field was never set, so JSON.stringify cannot drop it", () => {
+		renderTerminalSection()
+
+		// Toggle an unrelated setting so the Save button becomes available.
+		fireEvent.click(
+			within(screen.getByTestId("settings-content")).getByTestId("terminal-collapse-command-output-checkbox"),
+		)
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		// An omitted key keeps the path already stored in the host, so the payload must carry "".
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
+	})
+
+	it("saves a typed path, then clears the saved path with an empty string", () => {
+		renderTerminalSection({ execaShellPath: "/bin/bash" })
+		expect(shellInput()).toHaveValue("/bin/bash")
+
+		fireEvent.change(shellInput(), { target: { value: "/usr/bin/zsh" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "/usr/bin/zsh")
+
+		// Clearing the field must persist "", not omit the key.
+		fireEvent.change(shellInput(), { target: { value: "" } })
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(savedSettings()).toHaveProperty("execaShellPath", "")
+	})
+})
+
+describe("SettingsView - Responses API save round trip", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it.each([true, false, undefined])("loads the saved Responses setting %s", (value) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="providers" />, {
+			state: { currentApiConfigName: "test-config", apiConfiguration: { openAiUseResponsesApi: value } },
+		})
+		expect(screen.getByTestId("received-responses")).toHaveTextContent(String(value))
+	})
+
+	it.each([true, false])("buffers Responses=%s until Save", (value) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="providers" />, {
+			state: { currentApiConfigName: "test-config", apiConfiguration: { openAiUseResponsesApi: !value } },
+		})
+		fireEvent.click(screen.getByTestId(`set-responses-${value}`))
+		expect(screen.getByTestId("received-responses")).toHaveTextContent(String(value))
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "upsertApiConfiguration" }))
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "upsertApiConfiguration",
+				apiConfiguration: expect.objectContaining({ openAiUseResponsesApi: value }),
+			}),
+		)
 	})
 })

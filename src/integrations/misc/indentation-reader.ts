@@ -70,14 +70,8 @@ const INDENT_SIZE = 4
 /** Tab width for indent measurement (Codex standard) */
 const TAB_WIDTH = 4
 
-/** Patterns that indicate a block start */
-const BLOCK_START_PATTERNS = [
-	/:\s*$/, // Python-style (def foo():)
-	/\{\s*$/, // C-style opening brace
-	/=>\s*\{?\s*$/, // Arrow functions
-	/\bthen\s*$/, // Lua/some languages
-	/\bdo\s*$/, // Ruby, Lua
-]
+/** Block start markers after trailing whitespace has been removed. */
+const BLOCK_START_PATTERN = /(?:[:{]|=>|\bthen|\bdo)$/
 
 /** Comment prefixes for header detection (Codex standard) */
 const COMMENT_PREFIXES = ["#", "//", "--", "/*", "*", "'''", '"""']
@@ -106,7 +100,9 @@ export function parseLines(content: string): LineRecord[] {
 		const indentLevel = Math.floor(indentSpaces / INDENT_SIZE)
 
 		const isBlank = trimmed.length === 0
-		const isBlockStart = !isBlank && BLOCK_START_PATTERNS.some((pattern) => pattern.test(line))
+		// Trim once to avoid whitespace backtracking. The longest marker is four
+		// characters, plus one preceding character to check the word boundary.
+		const isBlockStart = !isBlank && BLOCK_START_PATTERN.test(line.trimEnd().slice(-5))
 
 		return {
 			lineNumber: index + 1,
@@ -161,7 +157,10 @@ function trimEmptyLines(lines: LineRecord[]): void {
 /**
  * Format lines with line numbers, applying truncation to long lines.
  */
-export function formatWithLineNumbers(lines: LineRecord[], maxLineLength: number = MAX_LINE_LENGTH): string {
+export function formatWithLineNumbers(
+	lines: Pick<LineRecord, "lineNumber" | "content">[],
+	maxLineLength: number = MAX_LINE_LENGTH,
+): string {
 	if (lines.length === 0) return ""
 	const maxLineNumWidth = String(lines[lines.length - 1]?.lineNumber || 1).length
 
@@ -374,14 +373,14 @@ export function readWithSlice(
 	offset: number = 0,
 	limit: number = DEFAULT_LINE_LIMIT,
 ): IndentationReadResult {
-	const lines = parseLines(content)
+	const lines = content.split("\n")
 	const totalLines = lines.length
 
 	// Validate offset
 	if (offset < 0) offset = 0
 	if (offset >= totalLines) {
 		return {
-			content: `Error: offset ${offset} is beyond file end (${totalLines} lines)`,
+			content: `Error: offset ${offset + 1} is beyond file end (${totalLines} lines)`,
 			includedRanges: [],
 			totalLines,
 			returnedLines: 0,
@@ -391,7 +390,10 @@ export function readWithSlice(
 
 	// Slice lines
 	const endIdx = Math.min(offset + limit, totalLines)
-	const selectedLines = lines.slice(offset, endIdx)
+	const startIndex = Math.trunc(offset)
+	const selectedLines = lines
+		.slice(offset, endIdx)
+		.map((content, index) => ({ content, lineNumber: startIndex + index + 1 }))
 	const wasTruncated = endIdx < totalLines
 
 	// Format output

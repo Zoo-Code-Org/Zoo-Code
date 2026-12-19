@@ -1,5 +1,5 @@
 import React, { useState, useCallback, memo, useMemo } from "react"
-import { useTranslation } from "react-i18next"
+import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { BookOpenText, MessageCircleWarning, Copy, Check, Microscope, Info } from "lucide-react"
 
@@ -89,7 +89,7 @@ const ErrorRow = memo(
 		code,
 		errorDetails,
 	}: ErrorRowProps) => {
-		const { t } = useTranslation()
+		const { t } = useAppTranslation()
 		const [isExpanded, setIsExpanded] = useState(defaultExpanded)
 		const [showCopySuccess, setShowCopySuccess] = useState(false)
 		const [isDetailsDialogOpen, setIsDetailsDialogOpen] = useState(false)
@@ -289,11 +289,11 @@ const ErrorRow = memo(
 				{/* Error Details Dialog */}
 				{formattedErrorDetails && (
 					<Dialog open={isDetailsDialogOpen} onOpenChange={setIsDetailsDialogOpen}>
-						<DialogContent className="max-w-2xl">
+						<DialogContent className="sm:max-w-[min(42rem,calc(100%-2rem))] max-h-[calc(100vh-2rem)] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto]">
 							<DialogHeader>
 								<DialogTitle>{t("chat:errorDetails.title")}</DialogTitle>
 							</DialogHeader>
-							<div className="max-h-96 overflow-auto bg-vscode-editor-background rounded-xl border border-vscode-editorGroup-border">
+							<div className="min-h-0 overflow-auto bg-vscode-editor-background rounded-xl border border-vscode-editorGroup-border">
 								<pre className="font-mono text-sm whitespace-pre-wrap break-words bg-transparent px-3">
 									{formattedErrorDetails}
 								</pre>
@@ -306,23 +306,25 @@ const ErrorRow = memo(
 									</div>
 								)}
 							</div>
-							<DialogFooter>
+							<DialogFooter className="flex-wrap">
 								<Button variant="secondary" className="w-full" onClick={handleCopyDetails}>
 									{showDetailsCopySuccess ? (
 										<>
 											<Check className="size-3" />
-											{t("chat:errorDetails.copied")}
+											<span className="truncate min-w-0">{t("chat:errorDetails.copied")}</span>
 										</>
 									) : (
 										<>
 											<Copy className="size-3" />
-											{t("chat:errorDetails.copyToClipboard")}
+											<span className="truncate min-w-0">
+												{t("chat:errorDetails.copyToClipboard")}
+											</span>
 										</>
 									)}
 								</Button>
 								<Button variant="secondary" className="w-full" onClick={handleDownloadDiagnostics}>
 									<Microscope className="size-3" />
-									{t("chat:errorDetails.diagnostics")}
+									<span className="truncate min-w-0">{t("chat:errorDetails.diagnostics")}</span>
 								</Button>
 							</DialogFooter>
 						</DialogContent>

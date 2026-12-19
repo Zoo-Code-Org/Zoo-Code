@@ -1,9 +1,11 @@
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useEvent } from "react-use"
 import DynamicTextArea from "react-textarea-autosize"
+import { useEventCallback } from "@src/hooks/useEventCallback"
 import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square } from "lucide-react"
 
-import type { ExtensionMessage } from "@roo-code/types"
+import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
+import { generatedSegments } from "@roo/mentionSegments"
 
 import { mentionRegex, mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "@roo/context-mentions"
 import { WebviewMessage } from "@roo/WebviewMessage"
@@ -59,6 +61,13 @@ const isFileDrag = (dataTransfer: DataTransfer): boolean =>
 interface ChatTextAreaProps {
 	inputValue: string
 	setInputValue: (value: string) => void
+	/** Programmatic updates preserve the chat box authorization scope. */
+	/** Sets generated text, such as an enhanced prompt. Falls back to `setInputValue`. */
+	setInputValueGenerated?: (value: string) => void
+	/** Reads the draft's segments. Null means all user text. */
+	getInputSegments?: () => MentionSegment[] | null
+	/** Sets the value with its segments, for prompt history. */
+	setInputValueWithSegments?: (value: string, segments: MentionSegment[] | null) => void
 	sendingDisabled: boolean
 	selectApiConfigDisabled: boolean
 	placeholderText: string
@@ -85,6 +94,9 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		{
 			inputValue,
 			setInputValue,
+			setInputValueGenerated,
+			getInputSegments,
+			setInputValueWithSegments,
 			selectApiConfigDisabled,
 			placeholderText,
 			selectedImages,
@@ -155,6 +167,11 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			return () => document.removeEventListener("mousedown", handleClickOutside)
 		}, [showDropdown])
 
+		// Generated text routes through this setter so it is never marked as user text.
+		const setInputValueProgrammatic = setInputValueGenerated ?? setInputValue
+
+		const programmaticInsertRef = useRef(false)
+
 		// Handle enhanced prompt response and search results.
 		useEffect(() => {
 			const messageHandler = (event: MessageEvent) => {
@@ -173,12 +190,18 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 								// Select all text first
 								textarea.select()
-								document.execCommand("insertText", false, message.text)
+								programmaticInsertRef.current = true
+								if (!document.execCommand("insertText", false, message.text)) {
+									// No input event follows, so the flag would tag the next keystroke generated.
+									programmaticInsertRef.current = false
+									setInputValueProgrammatic(message.text)
+								}
 							} else {
-								setInputValue(message.text)
+								setInputValueProgrammatic(message.text)
 							}
 						} catch {
-							setInputValue(message.text)
+							programmaticInsertRef.current = false
+							setInputValueProgrammatic(message.text)
 						}
 					}
 
@@ -202,6 +225,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							message.text +
 							" " +
 							currentValue.slice(cursorPos)
+						// The user chose this text, so it is a normal edit.
 						setInputValue(newValue)
 
 						// Set cursor position after the inserted text
@@ -233,7 +257,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 			window.addEventListener("message", messageHandler)
 			return () => window.removeEventListener("message", messageHandler)
-		}, [setInputValue, searchRequestId, normalizedInputValue])
+		}, [setInputValue, setInputValueProgrammatic, searchRequestId, normalizedInputValue])
 
 		const [isDraggingOver, setIsDraggingOver] = useState(false)
 		const [textAreaBaseHeight, setTextAreaBaseHeight] = useState<number | undefined>(undefined)
@@ -258,6 +282,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			cwd,
 			inputValue: normalizedInputValue,
 			setInputValue,
+			getSegments: getInputSegments,
+			setInputValueWithSegments,
 		})
 
 		// Fetch git commits when Git is selected or when typing a hash.
@@ -278,9 +304,9 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				setIsEnhancingPrompt(true)
 				vscode.postMessage({ type: "enhancePrompt" as const, text: trimmedInput })
 			} else {
-				setInputValue(t("chat:enhancePromptDescription"))
+				setInputValueProgrammatic(t("chat:enhancePromptDescription"))
 			}
-		}, [normalizedInputValue, setInputValue, t])
+		}, [normalizedInputValue, setInputValueProgrammatic, t])
 
 		const allModes = useMemo(() => getAllModes(customModes), [customModes])
 
@@ -437,8 +463,14 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			[setInputValue, cursorPosition],
 		)
 
-		const handleKeyDown = useCallback(
+		const handleKeyDown = useEventCallback(
+			// Keep the DOM listener stable as the draft and menu selection change.
 			(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+				if (isEditMode && event.key === "Escape" && !event.nativeEvent?.isComposing) {
+					event.preventDefault()
+					onCancel?.()
+					return
+				}
 				if (showContextMenu) {
 					if (event.key === "Escape") {
 						setSelectedType(null)
@@ -451,6 +483,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						setSelectedMenuIndex((prevIndex) => {
 							const direction = event.key === "ArrowUp" ? -1 : 1
 							const options = getContextMenuOptions(
+								t,
 								searchQuery,
 								selectedType,
 								queryItems,
@@ -489,6 +522,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					if ((event.key === "Enter" || event.key === "Tab") && selectedMenuIndex !== -1) {
 						event.preventDefault()
 						const selectedOption = getContextMenuOptions(
+							t,
 							searchQuery,
 							selectedType,
 							queryItems,
@@ -579,27 +613,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					}
 				}
 			},
-			[
-				onSend,
-				showContextMenu,
-				searchQuery,
-				selectedMenuIndex,
-				handleMentionSelect,
-				selectedType,
-				normalizedInputValue,
-				cursorPosition,
-				setInputValue,
-				justDeletedSpaceAfterMention,
-				queryItems,
-				allModes,
-				fileSearchResults,
-				handleHistoryNavigation,
-				resetHistoryNavigation,
-				commands,
-				enterBehavior,
-			],
 		)
-
 		useLayoutEffect(() => {
 			if (intendedCursorPosition !== null && textAreaRef.current) {
 				textAreaRef.current.setSelectionRange(intendedCursorPosition, intendedCursorPosition)
@@ -613,7 +627,16 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		const handleInputChange = useCallback(
 			(e: React.ChangeEvent<HTMLTextAreaElement>) => {
 				const newValue = e.target.value
-				setInputValue(newValue)
+				const inputType = e.nativeEvent instanceof InputEvent ? e.nativeEvent.inputType : ""
+				if (setInputValueWithSegments && inputType.startsWith("history")) {
+					// Undo and redo bring back older text with unknown origin. The whole draft is generated.
+					setInputValueWithSegments(newValue, generatedSegments(newValue))
+				} else if (programmaticInsertRef.current) {
+					programmaticInsertRef.current = false
+					setInputValueProgrammatic(newValue)
+				} else {
+					setInputValue(newValue)
+				}
 
 				// Reset history navigation when user types
 				resetOnInputChange()
@@ -675,7 +698,15 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					setFileSearchResults([]) // Clear file search results.
 				}
 			},
-			[setInputValue, setSearchRequestId, setFileSearchResults, setSearchLoading, resetOnInputChange],
+			[
+				setInputValue,
+				setInputValueProgrammatic,
+				setInputValueWithSegments,
+				setSearchRequestId,
+				setFileSearchResults,
+				setSearchLoading,
+				resetOnInputChange,
+			],
 		)
 
 		useEffect(() => {
@@ -1098,15 +1129,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									updateHighlights()
 								}}
 								onFocus={() => setIsFocused(true)}
-								onKeyDown={(e) => {
-									// Handle ESC to cancel in edit mode
-									if (isEditMode && e.key === "Escape" && !e.nativeEvent?.isComposing) {
-										e.preventDefault()
-										onCancel?.()
-										return
-									}
-									handleKeyDown(e)
-								}}
+								onKeyDown={handleKeyDown}
 								onKeyUp={handleKeyUp}
 								onBlur={handleBlur}
 								onPaste={handlePaste}

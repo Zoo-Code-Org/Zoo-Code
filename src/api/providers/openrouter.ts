@@ -26,6 +26,7 @@ import { ApiStreamChunk } from "../transform/stream"
 import { convertToR1Format } from "../transform/r1-format"
 import { addCacheBreakpoints as addAnthropicCacheBreakpoints } from "../transform/caching/anthropic"
 import { addCacheBreakpoints as addGeminiCacheBreakpoints } from "../transform/caching/gemini"
+import { resolveCacheTtl } from "../transform/caching/ttl"
 import type { OpenRouterReasoningParams } from "../transform/reasoning"
 import { getModelParams } from "../transform/model-params"
 
@@ -51,7 +52,25 @@ type OpenRouterChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParams & {
 	include_reasoning?: boolean
 	// https://openrouter.ai/docs/use-cases/reasoning-tokens
 	reasoning?: OpenRouterReasoningParams
+	// https://openrouter.ai/docs/features/sticky-ratings
+	// Stable session identifier that OpenRouter uses for sticky routing and
+	// prompt-cache affinity across consecutive requests of one task.
+	session_id?: string
 }
+
+// Normalized copy of the static prompt-caching allowlist for the fallback
+// lookup (#2502). Aliases are stripped of their leading `~` and dots in
+// version numbers are replaced with hyphens, so a request id and an allowlist
+// entry match regardless of which spelling each side uses (e.g.
+// `anthropic/claude-3.5-sonnet` vs `anthropic/claude-3-5-sonnet`). Built once
+// at module load; the resolved ModelInfo remains the primary authority.
+function normalizePromptCacheId(id: string): string {
+	return id.replace(/^~/, "").replace(/\./g, "-")
+}
+
+const OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED = new Set(
+	Array.from(OPEN_ROUTER_PROMPT_CACHING_MODELS, normalizePromptCacheId),
+)
 
 // Zod schema for OpenRouter error response structure (for caught exceptions)
 const OpenRouterErrorResponseSchema = z.object({
@@ -125,12 +144,16 @@ interface CompletionUsage {
 	prompt_tokens?: number
 	prompt_tokens_details?: {
 		cached_tokens?: number
+		// OpenRouter reports cache creation separately from cache reads
+		// (https://openrouter.ai/docs/use-cases/usage-accounting).
+		cache_write_tokens?: number
 	}
 	total_tokens?: number
-	cost?: number
+	cost?: number | null
+	is_byok?: boolean
 	cost_details?: {
-		upstream_inference_cost?: number
-	}
+		upstream_inference_cost?: number | null
+	} | null
 }
 
 export class OpenRouterHandler extends BaseProvider implements SingleCompletionHandler {
@@ -138,7 +161,6 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 	private client: OpenAI
 	protected models: ModelRecord = {}
 	protected endpoints: ModelRecord = {}
-	private readonly providerName = "OpenRouter"
 	private currentReasoningDetails: any[] = []
 
 	constructor(options: ApiHandlerOptions) {
@@ -193,21 +215,34 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 	/**
 	 * Handle OpenRouter streaming error response and report to telemetry.
 	 * OpenRouter may include metadata.raw with the actual upstream provider error.
+	 * This method is the single capture point for mid-stream OpenRouter errors:
+	 * it throws the same ApiProviderError instance it captured, and
+	 * TelemetryService#captureException marks that instance, so an enclosing
+	 * catch that captures the re-thrown error is a no-op instead of a second
+	 * $exception event (issue #513, Bug 4).
+	 * The error now exposes status and the ApiProviderError name.
+	 * Retry messages can use status to show the localized error body.
 	 * @param error The error object (not wrapped - receives the error directly)
 	 */
 	private handleStreamingError(error: OpenRouterError, modelId: string, operation: string): never {
-		const rawString = error?.metadata?.raw
-		const parsedError = extractErrorFromMetadataRaw(rawString)
-		const rawErrorMessage = parsedError || error?.message || "Unknown error"
+		const rawErrorMessage = extractErrorFromMetadataRaw(error?.metadata?.raw) || error?.message || "Unknown error"
 
 		const apiError = Object.assign(
-			new ApiProviderError(rawErrorMessage, providerIdentifiers.openrouter, modelId, operation, error?.code),
+			new ApiProviderError(
+				error?.code === undefined
+					? rawErrorMessage
+					: `${providerIdentifiers.openrouter} API Error ${error.code}: ${rawErrorMessage}`,
+				providerIdentifiers.openrouter,
+				modelId,
+				operation,
+				error?.code,
+			),
 			{ status: error?.code, error },
 		)
 
 		TelemetryService.instance.captureException(apiError)
 
-		throw new Error(`OpenRouter API Error ${error?.code}: ${rawErrorMessage}`)
+		throw apiError
 	}
 
 	override async *createMessage(
@@ -247,7 +282,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		]
 
 		// DeepSeek highly recommends using user instead of system role.
-		if (modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning") {
+		const isR1 = modelId.startsWith("deepseek/deepseek-r1") || modelId === "perplexity/sonar-reasoning"
+		if (isR1) {
+			// R1 format folds the system prompt into the first user message.
 			openAiMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages])
 		}
 
@@ -303,24 +340,51 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		// https://openrouter.ai/docs/features/prompt-caching
-		// TODO: Add a `promptCacheStratey` field to `ModelInfo`.
-		if (OPEN_ROUTER_PROMPT_CACHING_MODELS.has(modelId)) {
-			if (modelId.startsWith("google")) {
+		// The static allowlist is a compatibility fallback for records cached
+		// before the fetcher started deriving `supportsPromptCache` from the
+		// model's `input_cache_read` pricing. The resolved ModelInfo is the
+		// authority, so new and renamed model ids (e.g.
+		// `anthropic/claude-opus-4.8`) are cacheable without a code change
+		// (#2502). The fallback compares the normalized id (dots and `~`
+		// aliases folded) against the normalized allowlist, so both dot and
+		// hyphen spellings of a version number match in either direction.
+		if (
+			model.info.supportsPromptCache === true ||
+			OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED.has(normalizePromptCacheId(modelId))
+		) {
+			// OpenRouter aliases can be prefixed with `~` (e.g.
+			// `~google/gemini-*-latest`), so the provider prefix must be read
+			// after stripping it, or these ids would fall through to the
+			// Anthropic breaker.
+			const bareModelId = modelId.replace(/^~/, "")
+			if (bareModelId.startsWith("google")) {
+				// Gemini markers keep their default TTL: ADR-0006 scopes the knob to
+				// Anthropic-shaped markers only, and Gemini has no 1h class.
 				addGeminiCacheBreakpoints(systemPrompt, openAiMessages)
-			} else {
-				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages)
+			} else if (!isR1) {
+				// Capability comes from the resolved ModelInfo, never from the id.
+				// R1 is excluded: the Anthropic breaker overwrites messages[0],
+				// which holds the folded system prompt plus the first user turn,
+				// and restoring it re-inserts the system prompt twice (or drops
+				// both when the first user content is a multimodal array).
+				// DeepSeek-recommended user-role folding stays untouched.
+				addAnthropicCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, model.info))
 			}
 		}
 
 		// https://openrouter.ai/docs/transforms
 		const completionParams: OpenRouterChatCompletionParams = {
 			model: modelId,
+			// OpenRouter recommends a stable `session_id` for agent workflows so
+			// sticky routing pins consecutive turns of one task to the same
+			// endpoint, letting cache affinity form after the first request
+			// instead of only after a detected cache hit (#1277).
+			...(metadata?.taskId && { session_id: metadata.taskId }),
 			...(maxTokens && maxTokens > 0 && { max_tokens: maxTokens }),
 			temperature,
 			top_p: topP,
 			messages: openAiMessages,
 			stream: true,
-			stream_options: { include_usage: true },
 			// Only include provider if openRouterSpecificProvider is not "[default]".
 			...(this.options.openRouterSpecificProvider &&
 				this.options.openRouterSpecificProvider !== OPENROUTER_DEFAULT_PROVIDER_NAME && {
@@ -368,7 +432,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				)
 
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			} else {
 				// Fallback for non-OpenRouter errors
 				const errorMessage = error instanceof Error ? error.message : String(error)
@@ -379,7 +443,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					"createMessage",
 				)
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			}
 		}
 
@@ -540,8 +604,12 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				inputTokens: lastUsage.prompt_tokens || 0,
 				outputTokens: lastUsage.completion_tokens || 0,
 				cacheReadTokens: lastUsage.prompt_tokens_details?.cached_tokens,
+				cacheWriteTokens: lastUsage.prompt_tokens_details?.cache_write_tokens,
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
-				totalCost: (lastUsage.cost_details?.upstream_inference_cost || 0) + (lastUsage.cost || 0),
+				// BYOK inference is billed separately. Other routes include it in cost.
+				totalCost:
+					(lastUsage.cost ?? 0) +
+					(lastUsage.is_byok === true ? (lastUsage.cost_details?.upstream_inference_cost ?? 0) : 0),
 			}
 		}
 	}
@@ -651,7 +719,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				)
 
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			} else {
 				// Fallback for non-OpenRouter errors
 				const errorMessage = error instanceof Error ? error.message : String(error)
@@ -662,7 +730,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 					"completePrompt",
 				)
 				TelemetryService.instance.captureException(apiError)
-				throw handleOpenAIError(error, this.providerName)
+				throw handleOpenAIError(error, providerIdentifiers.openrouter)
 			}
 		}
 

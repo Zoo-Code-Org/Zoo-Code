@@ -1,4 +1,8 @@
-import type { ModelInfo, ReasoningEffortExtended } from "../model.js"
+import { z } from "zod"
+
+import { type ModelInfo, type ReasoningEffortExtended } from "../model.js"
+import { providerIdentifiers } from "../provider-identifiers.js"
+import { baseProviderSettingsShape, createModelIdAccessor, createProviderDefinition } from "./common.js"
 
 // Opencode "Go" plan — OpenAI-compatible gateway.
 // https://opencode.ai/docs/go/ · base URL: https://opencode.ai/zen/go/v1
@@ -276,6 +280,30 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"MiMo V2 Omni is Xiaomi's multimodal reasoning model with a 256k context window. Available via the Opencode Go plan.",
 	},
+	"mimo-v2.6-flash": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: false,
+		preserveReasoning: true,
+		inputPrice: 0.14,
+		outputPrice: 0.28,
+		cacheReadsPrice: 0.0028,
+		description:
+			"MiMo V2.6 Flash is Xiaomi's fast full-modal model (text, image, audio, video) with 1M context and deep thinking. Available via the Opencode Go plan.",
+	},
+	"mimo-v2.6-pro": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: false,
+		preserveReasoning: true,
+		inputPrice: 0.435,
+		outputPrice: 0.87,
+		cacheReadsPrice: 0.003625,
+		description:
+			"MiMo V2.6 Pro is Xiaomi's stronger full-modal reasoning model with 1M context and deep thinking. Available via the Opencode Go plan.",
+	},
 
 	// --- MiniMax ---
 	"minimax-m2.5": {
@@ -466,12 +494,13 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 			"DeepSeek-V4-Flash is DeepSeek's fast, cost-efficient V4 model supporting thinking and non-thinking modes. Available via the Opencode Go plan.",
 	},
 	"deepseek-v4.1-flash": {
+		displayName: "DeepSeek V4.1 Flash 1214",
 		maxTokens: 384_000,
 		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
 		supportsMaxTokens: true,
-		supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh"],
+		supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh", "max"],
 		preserveReasoning: true,
 		reasoningEffort: "high",
 		// Go has weekday peak/off-peak pricing; use peak rates until ModelInfo can express schedules.
@@ -479,7 +508,24 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		outputPrice: 1.2,
 		cacheReadsPrice: 0.006,
 		description:
-			"DeepSeek V4.1 Flash is a fast, cost-efficient reasoning model with a 1M context window. Available via the Opencode Go plan.",
+			"DeepSeek V4.1 Flash 1214 is a fast, multimodal reasoning model with a 1M context window and stronger agentic capabilities for long-horizon tasks. Available via the Opencode Go plan.",
+	},
+	"deepseek-v4.1-flash-fast": {
+		displayName: "DeepSeek V4.1 Flash 1214 Fast",
+		maxTokens: 384_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh", "max"],
+		preserveReasoning: true,
+		reasoningEffort: "high",
+		// Go has weekday peak/off-peak pricing; use peak rates until ModelInfo can express schedules.
+		inputPrice: 0.6,
+		outputPrice: 2.4,
+		cacheReadsPrice: 0.012,
+		description:
+			"DeepSeek V4.1 Flash 1214 Fast serves the 1214 checkpoint on a high-throughput endpoint for long-horizon agent tasks. Available via the Opencode Go plan.",
 	},
 	"deepseek-v4-flash-vision-exp": {
 		maxTokens: 384_000,
@@ -822,3 +868,17 @@ export function opencodeGoResponsesSupportsTemperature(
 export function getOpencodeGoModelInfo(modelId: string): ModelInfo | undefined {
 	return opencodeGoModels[modelId]
 }
+
+export const OPENCODE_GO_MODEL_ID_FIELD = "opencodeGoModelId"
+
+export const opencodeGoProviderDefinition = createProviderDefinition({
+	apiProvider: providerIdentifiers.opencodeGo,
+	modelIdKey: OPENCODE_GO_MODEL_ID_FIELD,
+	getModelId: createModelIdAccessor(OPENCODE_GO_MODEL_ID_FIELD),
+	getDefaultModelId: () => opencodeGoDefaultModelId,
+	schema: {
+		...baseProviderSettingsShape,
+		opencodeGoApiKey: z.string().optional(),
+		[OPENCODE_GO_MODEL_ID_FIELD]: z.string().optional(),
+	},
+})

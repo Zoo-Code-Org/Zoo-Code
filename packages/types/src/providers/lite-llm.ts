@@ -1,4 +1,4 @@
-import type { ModelInfo } from "../model.js"
+import { type ModelInfo } from "../model.js"
 
 // https://docs.litellm.ai/
 export const litellmDefaultModelId = "claude-3-7-sonnet-20250219"
@@ -56,6 +56,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"glm-5.2",
 	"glm-5.3",
 	"glm-5.3-flash",
+	"glm-5.4",
 	"glm-5-turbo",
 
 	// bedrock.ts, minimax.ts, opencode-go.ts
@@ -69,6 +70,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"minimax-m2.7",
 	"minimax-m2.7-highspeed",
 	"minimax-m3",
+	"minimax-m4",
 
 	// opencode-go.ts
 	"qwen3.6-plus",
@@ -96,4 +98,13 @@ export function isLiteLLMPreserveReasoningModel(modelName: string | undefined): 
 	const modelId = normalized.split("/").pop()
 
 	return modelId !== undefined && LITELLM_PRESERVE_REASONING_MODEL_ID_SET.has(modelId)
+}
+
+/**
+ * Checks whether `modelName` (a LiteLLM alias or routed `litellm_params.model`
+ * value) names a Gemini 2.5 or later model. These models validate thought
+ * signatures on function calls.
+ */
+export function isLiteLLMThoughtSignatureModel(modelName: string | undefined): boolean {
+	return /gemini[-\s](?:2\.5|[3-9]|[1-9]\d)/i.test(modelName ?? "")
 }

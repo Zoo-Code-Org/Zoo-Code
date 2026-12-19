@@ -4,10 +4,10 @@
 		"save": "Enregistrer",
 		"done": "Terminé",
 		"cancel": "Annuler",
-		"reset": "Réinitialiser",
 		"select": "Sélectionner",
 		"add": "Ajouter un en-tête",
-		"remove": "Supprimer"
+		"remove": "Supprimer",
+		"milliseconds": "{{value}} ms"
 	},
 	"search": {
 		"placeholder": "Rechercher les paramètres...",
@@ -78,10 +78,13 @@
 			"summaryCopied": "{{copied}} sur {{total}} fichiers copiés",
 			"detailFailed": "Démarre une nouvelle tentative d'importation pour réessayer.",
 			"detailTasksImported_one": "{{count}} sur {{total}} historique de tâche importé.",
+			"detailTasksImported_many": "{{count}} sur {{total}} historiques de tâches importés.",
 			"detailTasksImported_other": "{{count}} sur {{total}} historiques de tâches importés.",
 			"detailPreparing": "Préparation de l'importation de l'historique Roo Code.",
 			"progressAriaLabel": "Progression de l'importation de l'historique Roo Code"
-		}
+		},
+		"version": "Version : {{version}}",
+		"versionWithCommit": "Version : {{version}} ({{commit}})"
 	},
 	"slashCommands": {
 		"description": "Gérez vos commandes slash pour exécuter rapidement des flux de travail et des actions personnalisées. <DocsLink>En savoir plus</DocsLink>",
@@ -173,11 +176,7 @@
 		"statusTitle": "Statut",
 		"enableLabel": "Activer l'indexation de la base de code",
 		"enableDescription": "Activer l'indexation du code pour une recherche et une compréhension du contexte améliorées",
-		"settingsTitle": "Paramètres d'indexation",
-		"disabledMessage": "L'indexation de la base de code est actuellement désactivée. Activez-la dans les paramètres globaux pour configurer les options d'indexation.",
-		"providerLabel": "Fournisseur d'embeddings",
 		"embedderProviderLabel": "Fournisseur d'embedder",
-		"selectProviderPlaceholder": "Sélectionner un fournisseur",
 		"openaiProvider": "OpenAI",
 		"ollamaProvider": "Ollama",
 		"geminiProvider": "Gemini",
@@ -206,24 +205,17 @@
 		"openAiCompatibleBaseUrlLabel": "URL de base",
 		"openAiCompatibleApiKeyLabel": "Clé API",
 		"openAiCompatibleApiKeyPlaceholder": "Entrez votre clé API",
-		"openAiCompatibleModelDimensionLabel": "Dimension d'Embedding :",
 		"modelDimensionLabel": "Dimension du modèle",
-		"openAiCompatibleModelDimensionPlaceholder": "ex., 1536",
-		"openAiCompatibleModelDimensionDescription": "La dimension d'embedding (taille de sortie) pour votre modèle. Consultez la documentation de votre fournisseur pour cette valeur. Valeurs courantes : 384, 768, 1536, 3072.",
 		"modelLabel": "Modèle",
 		"modelPlaceholder": "Entrez le nom du modèle",
 		"selectModel": "Sélectionner un modèle",
-		"selectModelPlaceholder": "Sélectionner un modèle",
-		"ollamaUrlLabel": "URL Ollama :",
 		"ollamaBaseUrlLabel": "URL de base Ollama",
 		"qdrantUrlLabel": "URL Qdrant",
-		"qdrantKeyLabel": "Clé Qdrant :",
 		"qdrantApiKeyLabel": "Clé API Qdrant",
 		"qdrantApiKeyPlaceholder": "Entrez votre clé API Qdrant (optionnel)",
 		"setupConfigLabel": "Configuration",
 		"startIndexingButton": "Démarrer",
 		"clearIndexDataButton": "Effacer l'index",
-		"unsavedSettingsMessage": "Merci d'enregistrer tes paramètres avant de démarrer le processus d'indexation.",
 		"clearDataDialog": {
 			"title": "Êtes-vous sûr ?",
 			"description": "Cette action ne peut pas être annulée. Cela supprimera définitivement les données d'index de votre base de code.",
@@ -236,7 +228,6 @@
 		"qdrantUrlPlaceholder": "http://localhost:6333",
 		"saveError": "Échec de la sauvegarde des paramètres",
 		"modelDimensions": "({{dimension}} dimensions)",
-		"saveSuccess": "Paramètres sauvegardés avec succès",
 		"saving": "Sauvegarde...",
 		"saveSettings": "Sauvegarder",
 		"indexingStatuses": {
@@ -245,7 +236,6 @@
 			"indexed": "Indexé",
 			"error": "Erreur"
 		},
-		"close": "Fermer",
 		"validation": {
 			"invalidQdrantUrl": "URL Qdrant invalide",
 			"invalidOllamaUrl": "URL Ollama invalide",
@@ -260,17 +250,14 @@
 			"mistralApiKeyRequired": "La clé API Mistral est requise",
 			"vercelAiGatewayApiKeyRequired": "La clé API Vercel AI Gateway est requise",
 			"bedrockRegionRequired": "La région AWS est requise",
-			"bedrockProfileRequired": "Le profil AWS est requis",
 			"ollamaBaseUrlRequired": "L'URL de base Ollama est requise",
 			"baseUrlRequired": "L'URL de base est requise",
-			"modelDimensionMinValue": "La dimension du modèle doit être supérieure à 0",
 			"openRouterApiKeyRequired": "Clé API OpenRouter est requise"
 		},
 		"optional": "optionnel",
 		"advancedConfigLabel": "Configuration avancée",
 		"searchMinScoreLabel": "Seuil de score de recherche",
 		"searchMinScoreDescription": "Score de similarité minimum (0.0-1.0) requis pour les résultats de recherche. Des valeurs plus faibles renvoient plus de résultats mais peuvent être moins pertinents. Des valeurs plus élevées renvoient moins de résultats mais plus pertinents.",
-		"searchMinScoreResetTooltip": "Réinitialiser à la valeur par défaut (0.4)",
 		"searchMaxResultsLabel": "Résultats de recherche maximum",
 		"searchMaxResultsDescription": "Nombre maximum de résultats de recherche à retourner lors de l'interrogation de l'index de code. Des valeurs plus élevées fournissent plus de contexte mais peuvent inclure des résultats moins pertinents.",
 		"resetToDefault": "Réinitialiser par défaut",
@@ -286,8 +273,6 @@
 		"description": "Permettre à Zoo d'effectuer automatiquement des opérations sans requérir d'approbation. Activez ces paramètres uniquement si vous faites entièrement confiance à l'IA et que vous comprenez les risques de sécurité associés.",
 		"enabled": "Auto-approbation activée",
 		"toggleAriaLabel": "Activer/désactiver l'approbation automatique",
-		"disabledAriaLabel": "Approbation automatique désactivée - sélectionnez d'abord les options",
-		"selectOptionsFirst": "Sélectionnez au moins une option ci-dessous pour activer l'approbation automatique",
 		"readOnly": {
 			"label": "Lecture",
 			"description": "Lorsque cette option est activée, Zoo affichera automatiquement le contenu des répertoires et lira les fichiers sans que vous ayez à cliquer sur le bouton Approuver.",
@@ -299,7 +284,6 @@
 		"write": {
 			"label": "Écriture",
 			"description": "Créer et modifier automatiquement des fichiers sans nécessiter d'approbation",
-			"delayLabel": "Délai après les écritures pour permettre aux diagnostics de détecter les problèmes potentiels",
 			"outsideWorkspace": {
 				"label": "Inclure les fichiers en dehors de l'espace de travail",
 				"description": "Permettre à Zoo de créer et modifier des fichiers en dehors de l'espace de travail actuel sans nécessiter d'approbation."
@@ -357,8 +341,7 @@
 			"deniedCommandsDescription": "Préfixes de commandes qui seront automatiquement refusés sans demander d'approbation. En cas de conflit avec les commandes autorisées, la correspondance de préfixe la plus longue prend la priorité. Ajoutez * pour refuser toutes les commandes.",
 			"commandPlaceholder": "Entrez le préfixe de commande (ex. 'git ')",
 			"deniedCommandPlaceholder": "Entrez le préfixe de commande à refuser (ex. 'rm -rf')",
-			"addButton": "Ajouter",
-			"autoDenied": "Les commandes avec le préfixe `{{prefix}}` ont été interdites par l'utilisateur. Ne contourne pas cette restriction en exécutant une autre commande."
+			"addButton": "Ajouter"
 		},
 		"apiRequestLimit": {
 			"title": "Requêtes maximales",
@@ -373,12 +356,10 @@
 		}
 	},
 	"providers": {
-		"providerDocumentation": "Documentation {{provider}}",
 		"configProfile": "Profil de configuration",
 		"description": "Enregistrez différentes configurations d'API pour basculer rapidement entre les fournisseurs et les paramètres.",
 		"apiProvider": "Fournisseur d'API",
 		"apiProviderDocs": "Documentation du Fournisseur",
-		"model": "Modèle",
 		"nameEmpty": "Le nom ne peut pas être vide",
 		"nameExists": "Un profil avec ce nom existe déjà",
 		"deleteProfile": "Supprimer le profil",
@@ -411,12 +392,6 @@
 		"getOpencodeGoApiKey": "Obtenir la clé API Opencode Go",
 		"kenariApiKey": "Clé API Kenari",
 		"getKenariApiKey": "Obtenir la clé API Kenari",
-		"ioIntelligence": {
-			"provider": "IO Intelligence",
-			"apiKey": "Clé API IO Intelligence",
-			"getApiKey": "Obtenir une clé API IO Intelligence",
-			"model": "Modèle"
-		},
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "Clé API NanoGPT",
@@ -469,8 +444,11 @@
 			}
 		},
 		"useCustomBaseUrl": "Utiliser une URL de base personnalisée",
+		"useCustomDeploymentName": "Utiliser un nom de déploiement personnalisé",
+		"openAiNativeDeploymentName": "Nom de déploiement",
+		"openAiNativeDeploymentNamePlaceholder": "my-deployment",
+		"openAiNativeDeploymentNameDescription": "Envoyé comme modèle dans les requêtes API à la place du modèle sélectionné. Utilisez-le lorsque votre point de terminaison adresse les modèles par nom de déploiement, comme Azure AI Foundry. Les capacités et les tarifs proviennent toujours du modèle sélectionné.",
 		"useReasoning": "Activer le raisonnement",
-		"useHostHeader": "Utiliser un en-tête Host personnalisé",
 		"customHeaders": "En-têtes personnalisés",
 		"headerName": "Nom de l'en-tête",
 		"headerValue": "Valeur de l'en-tête",
@@ -482,7 +460,6 @@
 		"requestyApiKey": "Clé API Requesty",
 		"refreshModels": {
 			"label": "Actualiser les modèles",
-			"hint": "Veuillez rouvrir les paramètres pour voir les modèles les plus récents.",
 			"loading": "Actualisation de la liste des modèles...",
 			"success": "Liste des modèles actualisée avec succès !",
 			"error": "Échec de l'actualisation de la liste des modèles. Veuillez réessayer."
@@ -495,6 +472,10 @@
 		"anthropicUseAuthToken": "Passer la clé API Anthropic comme en-tête d'autorisation au lieu de X-Api-Key",
 		"anthropic1MContextBetaLabel": "Activer la fenêtre de contexte de 1M (Bêta)",
 		"anthropic1MContextBetaDescription": "Étend la fenêtre de contexte à 1 million de tokens pour Claude Sonnet 4.x / Claude Opus 4.6",
+		"promptCacheTtlLabel": "Durée du cache de prompts",
+		"promptCacheTtl5m": "5 minutes (par défaut)",
+		"promptCacheTtl1h": "1 heure",
+		"promptCacheTtlDescription": "Combien de temps les préfixes de prompt mis en cache restent valides. La durée d'1 heure coûte plus cher par écriture en cache mais survit à des intervalles plus longs entre les requêtes. Laissez-la sur 5 minutes sauf si vous renvoyez plusieurs fois le même contexte long.",
 		"awsBedrock1MContextBetaLabel": "Activer la fenêtre de contexte de 1M (Bêta)",
 		"awsBedrock1MContextBetaDescription": "Étend la fenêtre de contexte à 1 million de tokens pour Claude Sonnet 4.x / Claude Opus 4.6",
 		"vertex1MContextBetaLabel": "Activer la fenêtre de contexte de 1M (Bêta)",
@@ -547,6 +528,8 @@
 		"openAiBaseUrl": "URL de base",
 		"openAiStrictToolSchemas": "Schémas d'outils stricts (strict: true)",
 		"openAiStrictToolSchemasDescription": "Envoie strict: true avec les schémas d'outils pour activer le respect strict du schéma. Désactivez pour utiliser l'appel d'outils non strict.",
+		"openAiUseResponsesApi": "Utiliser l’API Responses",
+		"openAiUseResponsesApiDescription": "Envoie les requêtes à /responses au lieu de /chat/completions. Requis pour certains modèles de raisonnement sur les points de terminaison compatibles OpenAI. Le raisonnement et les outils restent activés.",
 		"azureOpenAiBaseUrlPlaceholder": "https://<resource>.openai.azure.com/openai",
 		"azureOpenAiDeploymentName": "Nom du déploiement Azure",
 		"azureOpenAiDeploymentNameDescription": "Saisissez le nom du déploiement défini dans Azure AI Studio, et non le nom du modèle sous-jacent.",
@@ -557,6 +540,13 @@
 		"codestralBaseUrlDesc": "Définir une URL alternative pour le modèle Codestral.",
 		"xaiApiKey": "Clé API xAI",
 		"getXaiApiKey": "Obtenir la clé API xAI",
+		"litellmPreserveReasoning": {
+			"label": "Renvoyer le raisonnement au modèle",
+			"auto": "Automatique",
+			"on": "Activé",
+			"off": "Désactivé",
+			"description": "Renvoie au modèle le raisonnement précédent en texte brut. Automatique suit la détection du modèle ; Activé le renvoie toujours ; Désactivé ne le renvoie jamais. N'active pas la génération de raisonnement et ne masque pas le raisonnement dans le chat."
+		},
 		"litellmApiKey": "Clé API LiteLLM",
 		"litellmBaseUrl": "URL de base LiteLLM",
 		"awsCredentials": "Identifiants AWS",
@@ -567,15 +557,28 @@
 		"awsSecretKey": "Clé secrète AWS",
 		"awsSessionToken": "Jeton de session AWS",
 		"awsRegion": "Région AWS",
-		"awsCrossRegion": "Utiliser l'inférence inter-régions",
-		"awsGlobalInference": "Utiliser l'inférence globale (sélection automatique de la région AWS optimale)",
+		"awsCrossRegion": "Utiliser l'inférence inter-régions géographique",
+		"awsGlobalInference": "Utiliser l'inférence globale (routage mondial)",
+		"awsCrossRegionDescription": "AWS traite les requêtes dans les régions d'une même zone géographique, par exemple l'Europe pour eu-west-3. Si aucune option de routage n'est activée, Zoo Code n'ajoute pas de préfixe : un ID de modèle sans préfixe est traité uniquement dans la région sélectionnée. Certains modèles, dont Claude Sonnet 4.5, nécessitent l'inférence géographique ou globale.",
+		"awsGlobalInferenceDescription": "AWS peut traiter les requêtes dans n'importe quelle région AWS commerciale du monde. Cette option est prioritaire sur l'inférence géographique.",
+		"awsRequestModelId": "Envoyé à AWS :",
+		"awsRequestArnRegion": "(région {{region}}, issue de l'ARN)",
+		"awsArnRouting": "L'ARN sélectionné détermine où AWS traite les requêtes : les options de routage ne s'appliquent pas. Un profil d'application suit le routage du modèle ou du profil qu'il contient.",
+		"awsCatalogOpen": "Choisir un ARN de votre compte AWS",
+		"awsCatalogLoading": "Chargement des modèles AWS…",
+		"awsCatalogDescription": "Affiche les modèles et profils d'inférence qu'AWS liste pour votre compte dans la région sélectionnée. Nécessite des identifiants IAM ou un profil avec bedrock:ListFoundationModels et bedrock:ListInferenceProfiles. La liste ne vérifie ni l'autorisation d'utiliser un modèle ni la prise en charge des outils.",
+		"awsCatalogError": "Impossible de charger les modèles. Vérifiez les identifiants/profil IAM, l'accès réseau et les autorisations de consultation.",
+		"awsCatalogEmpty": "AWS n'a renvoyé aucun modèle utilisable pour cette région.",
+		"awsCatalogKinds": {
+			"regional": "Traité uniquement dans {{region}}",
+			"geographic": "Traité dans les régions indiquées sous chaque profil",
+			"global": "Traité dans le monde entier",
+			"application": "Profils d'inférence d'application"
+		},
 		"awsServiceTier": "Niveau de service",
 		"awsServiceTierStandard": "Standard",
-		"awsServiceTierStandardDesc": "Performances et coûts équilibrés",
 		"awsServiceTierFlex": "Flexible (50% de réduction)",
-		"awsServiceTierFlexDesc": "Coût inférieur, latence plus élevée pour les tâches non critiques",
 		"awsServiceTierPriority": "Priorité (75% de prime)",
-		"awsServiceTierPriorityDesc": "Performances optimales pour les applications critiques",
 		"awsServiceTierNote": "Les niveaux de service affectent les prix et les performances. Flexible offre une réduction de 50% avec une latence plus élevée, Priorité offre 25% de meilleures performances avec une prime de 75%.",
 		"awsBedrockVpc": {
 			"useCustomVpcEndpoint": "Utiliser un point de terminaison VPC personnalisé",
@@ -610,17 +613,13 @@
 		"googleCloudRegion": "Région Google Cloud",
 		"lmStudio": {
 			"baseUrl": "URL de base (optionnel)",
-			"modelId": "ID du modèle",
 			"speculativeDecoding": "Activer le décodage spéculatif",
 			"draftModelId": "ID du modèle brouillon",
 			"draftModelDesc": "Le modèle brouillon doit être de la même famille de modèles pour que le décodage spéculatif fonctionne correctement.",
-			"selectDraftModel": "Sélectionner le modèle brouillon",
-			"noModelsFound": "Aucun modèle brouillon trouvé. Veuillez vous assurer que LM Studio est en cours d'exécution avec le mode serveur activé.",
 			"description": "LM Studio vous permet d'exécuter des modèles localement sur votre ordinateur. Pour obtenir des instructions sur la mise en route, consultez leur <a>guide de démarrage rapide</a>. Vous devrez également démarrer la fonction <b>serveur local</b> de LM Studio pour l'utiliser avec cette extension. <span>Remarque :</span> Zoo Code utilise des prompts complexes et fonctionne mieux avec les modèles Claude. Les modèles moins performants peuvent ne pas fonctionner comme prévu."
 		},
 		"ollama": {
 			"baseUrl": "URL de base (optionnel)",
-			"modelId": "ID du modèle",
 			"apiKey": "Clé API Ollama",
 			"apiKeyHelp": "Clé API optionnelle pour les instances Ollama qui demandent une authentification, ou pour les services cloud. Zoo Code envoie la clé uniquement aux points de terminaison HTTPS ou loopback. Un point de terminaison HTTP distant ne reçoit pas la clé, car la clé circulerait en texte brut. Utilisez HTTPS pour une instance distante qui demande une clé. Laissez ce champ vide pour une installation locale.",
 			"numCtx": "Taille de la fenêtre de contexte (num_ctx)",
@@ -650,10 +649,6 @@
 			"imageSupport": {
 				"label": "Support des images",
 				"description": "Ce modèle est-il capable de traiter et de comprendre les images ?"
-			},
-			"computerUse": {
-				"label": "Utilisation de l'ordinateur",
-				"description": "Ce modèle est-il capable d'interagir avec un navigateur ?"
 			},
 			"promptCache": {
 				"label": "Mise en cache des prompts",
@@ -711,20 +706,25 @@
 			"description": "Contrôle le niveau de détail des réponses du modèle. Une faible verbosité produit des réponses concises, tandis qu'une verbosité élevée fournit des explications approfondies."
 		},
 		"setReasoningLevel": "Activer l'effort de raisonnement",
-		"claudeCode": {
-			"pathLabel": "Chemin du code Claude",
-			"description": "Chemin facultatif vers votre CLI Claude Code. La valeur par défaut est 'claude' si non défini.",
-			"placeholder": "Défaut : claude",
-			"maxTokensLabel": "Jetons de sortie max",
-			"maxTokensDescription": "Nombre maximum de jetons de sortie pour les réponses de Claude Code. La valeur par défaut est 8000."
-		},
 		"zooGateway": {
 			"account": "Compte Zoo Code",
 			"signInButton": "Se connecter à Zoo Code",
 			"signInDescription": "Connectez-vous pour utiliser Zoo Gateway avec votre compte",
 			"authenticated": "Authentifié",
 			"authenticatedAs": "Authentifié en tant que {{name}}"
-		}
+		},
+		"awsAuthMethod": "Méthode d'authentification",
+		"qwenCode": {
+			"oauthPathLabel": "Chemin des identifiants OAuth",
+			"oauthPathDescription": "Chemin vers ton fichier d'identifiants OAuth Qwen. Si tu le laisses vide, {{defaultPath}} est utilisé.",
+			"description": "Qwen Code est une API basée sur OAuth qui nécessite une authentification via le client officiel Qwen. Tu dois d'abord configurer les identifiants OAuth.",
+			"gettingStarted": "Pour commencer :",
+			"step1": "1. Installe le client officiel Qwen",
+			"step2": "2. Authentifie-toi avec ton compte",
+			"step3": "3. Les identifiants OAuth seront enregistrés automatiquement",
+			"setupInstructions": "Instructions de configuration"
+		},
+		"requestyInvalidBaseUrl": "Saisissez une URL de base HTTP ou HTTPS valide sans nom d’utilisateur ni mot de passe."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -750,25 +750,8 @@
 	},
 	"contextManagement": {
 		"description": "Contrôlez quelles informations sont incluses dans la fenêtre de contexte de l'IA, affectant l'utilisation de token et la qualité des réponses",
-		"autoCondenseContextPercent": {
-			"label": "Seuil de déclenchement de la condensation intelligente du contexte",
-			"description": "Lorsque la fenêtre de contexte atteint ce seuil, Zoo la condensera automatiquement."
-		},
-		"condensingApiConfiguration": {
-			"label": "Configuration API pour la condensation du contexte",
-			"description": "Sélectionnez quelle configuration API utiliser pour les opérations de condensation du contexte. Laissez non sélectionné pour utiliser la configuration active actuelle.",
-			"useCurrentConfig": "Par défaut"
-		},
-		"customCondensingPrompt": {
-			"label": "Prompt personnalisé de condensation du contexte",
-			"description": "Personnalisez le prompt système utilisé pour la condensation du contexte. Laissez vide pour utiliser le prompt par défaut.",
-			"placeholder": "Entrez votre prompt de condensation personnalisé ici...\n\nVous pouvez utiliser la même structure que le prompt par défaut :\n- Conversation précédente\n- Travail en cours\n- Concepts techniques clés\n- Fichiers et code pertinents\n- Résolution de problèmes\n- Tâches en attente et prochaines étapes",
-			"reset": "Réinitialiser par défaut",
-			"hint": "Vide = utiliser le prompt par défaut"
-		},
 		"autoCondenseContext": {
-			"name": "Déclencher automatiquement la condensation intelligente du contexte",
-			"description": "Lorsque cette option est activée, Zoo condensera automatiquement le contexte lorsque le seuil est atteint. Lorsqu'elle est désactivée, vous pouvez toujours déclencher manuellement la condensation du contexte."
+			"name": "Déclencher automatiquement la condensation intelligente du contexte"
 		},
 		"openTabs": {
 			"label": "Limite de contexte des onglets ouverts",
@@ -781,16 +764,6 @@
 		"rooignore": {
 			"label": "Afficher les fichiers .rooignore dans les listes et recherches",
 			"description": "Lorsque cette option est activée, les fichiers correspondant aux modèles dans .rooignore seront affichés dans les listes avec un symbole de cadenas. Lorsqu'elle est désactivée, ces fichiers seront complètement masqués des listes de fichiers et des recherches."
-		},
-		"maxReadFile": {
-			"label": "Seuil d'auto-troncature de lecture de fichier",
-			"description": "Zoo lit ce nombre de lignes lorsque le modèle omet les valeurs de début/fin. Si ce nombre est inférieur au total du fichier, Zoo génère un index des numéros de ligne des définitions de code. Cas spéciaux : -1 indique à Zoo de lire le fichier entier (sans indexation), et 0 indique de ne lire aucune ligne et de fournir uniquement les index de ligne pour un contexte minimal. Des valeurs plus basses minimisent l'utilisation initiale du contexte, permettant des lectures ultérieures de plages de lignes précises. Les requêtes avec début/fin explicites ne sont pas limitées par ce paramètre.",
-			"lines": "lignes",
-			"always_full_read": "Toujours lire le fichier entier"
-		},
-		"maxConcurrentFileReads": {
-			"label": "Limite de lectures simultanées",
-			"description": "Nombre maximum de fichiers que l'outil 'read_file' peut traiter simultanément. Des valeurs plus élevées peuvent accélérer la lecture de plusieurs petits fichiers mais augmentent l'utilisation de la mémoire."
 		},
 		"maxImageFileSize": {
 			"label": "Taille maximale des fichiers d'image",
@@ -830,7 +803,6 @@
 			"defaultProfile": "Par défaut global (tous les profils)",
 			"defaultDescription": "Lorsque le contexte atteint ce pourcentage, il sera automatiquement condensé pour tous les profils sauf s'ils ont des paramètres personnalisés",
 			"profileDescription": "Seuil personnalisé pour ce profil uniquement (remplace le défaut global)",
-			"inheritDescription": "Ce profil hérite du seuil par défaut global ({{threshold}}%)",
 			"usesGlobal": "(utilise global {{threshold}}%)"
 		},
 		"includeCurrentTime": {
@@ -856,20 +828,11 @@
 			"description": "Replie la sortie des commandes, y compris celle du terminal intégré. Dépliez-la manuellement si nécessaire. Cela ne change pas leur exécution."
 		},
 		"basic": {
-			"label": "Paramètres du terminal : Base",
-			"description": "Paramètres de base du terminal"
+			"label": "Paramètres du terminal : Base"
 		},
 		"advanced": {
 			"label": "Paramètres du terminal : Avancé",
-			"description": "Ces paramètres s'appliquent uniquement lorsque 'Utiliser le terminal en ligne' est désactivé. Ils affectent uniquement le terminal VS Code et peuvent nécessiter un redémarrage de l'IDE."
-		},
-		"outputLineLimit": {
-			"label": "Limite de sortie du terminal",
-			"description": "Conserve les premières et dernières lignes et supprime celles du milieu pour rester sous la limite. Réduire pour économiser des jetons ; augmenter pour donner à Zoo plus de détails intermédiaires. Zoo voit un espace réservé là où le contenu est ignoré.<0>En savoir plus</0>"
-		},
-		"outputCharacterLimit": {
-			"label": "Limite de caractères du terminal",
-			"description": "Remplace la limite de lignes pour éviter les problèmes de mémoire en imposant un plafond strict sur la taille de sortie. Si dépassé, conserve le début et la fin et affiche un espace réservé à Zoo là où le contenu est ignoré. <0>En savoir plus</0>"
+			"description": "Les paramètres du terminal en ligne de cette section s'appliquent uniquement lorsque 'Utiliser le terminal en ligne' est activé. Les autres paramètres de cette section s'appliquent uniquement lorsqu'il est désactivé. Ces paramètres affectent uniquement le terminal VS Code et peuvent nécessiter un redémarrage de l'IDE."
 		},
 		"outputPreviewSize": {
 			"label": "Taille de l'aperçu de sortie des commandes",
@@ -922,29 +885,16 @@
 			"description": "Par défaut, Zoo Code utilise le shell configuré dans VS Code. Sélectionnez un profil shell dans la liste pour choisir un profil shell avec chemin exposé par VS Code. Les profils source uniquement (ex. : l'entrée PowerShell intégrée) ne peuvent pas être listés ici. <0>En savoir plus</0>",
 			"configureButton": "Choisir le profil par défaut dans VS Code",
 			"noProfiles": "(aucun profil avec chemin trouvé dans terminal.integrated.profiles)"
+		},
+		"execaShellPath": {
+			"label": "Shell du terminal en ligne",
+			"description": "Chemin absolu de l'exécutable de shell dans lequel le terminal en ligne exécute les commandes, par exemple /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Laissez vide pour utiliser le shell par défaut de la plateforme, et non le shell par défaut de VS Code. Le shell par défaut de la plateforme est /bin/sh sur Linux et macOS, et cmd.exe sur Windows."
 		}
 	},
 	"advancedSettings": {
 		"title": "Paramètres avancés"
 	},
 	"advanced": {
-		"diff": {
-			"label": "Activer l'édition via des diffs",
-			"description": "Lorsque cette option est activée, Zoo pourra éditer des fichiers plus rapidement et rejettera automatiquement les écritures de fichiers complets tronqués",
-			"strategy": {
-				"label": "Stratégie de diff",
-				"options": {
-					"standard": "Standard (Bloc unique)",
-					"multiBlock": "Expérimental : Diff multi-blocs",
-					"unified": "Expérimental : Diff unifié"
-				},
-				"descriptions": {
-					"standard": "La stratégie de diff standard applique les modifications à un seul bloc de code à la fois.",
-					"unified": "La stratégie de diff unifié prend plusieurs approches pour appliquer les diffs et choisit la meilleure approche.",
-					"multiBlock": "La stratégie de diff multi-blocs permet de mettre à jour plusieurs blocs de code dans un fichier en une seule requête."
-				}
-			}
-		},
 		"todoList": {
 			"label": "Activer l'outil de liste de tâches",
 			"description": "Lorsqu'activé, Zoo peut créer et gérer des listes de tâches pour suivre la progression. Cela aide à organiser les tâches complexes en étapes gérables."
@@ -1000,21 +950,10 @@
 			"name": "Activer les commandes slash initiées par le modèle",
 			"description": "Lorsque activé, Zoo peut exécuter tes commandes slash pour lancer des workflows."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Activer les outils personnalisés",
-			"description": "Lorsqu'activé, Zoo peut charger et utiliser des outils TypeScript/JavaScript personnalisés à partir du répertoire .roo/tools de votre projet ou ~/.roo/tools pour des outils globaux. Remarque : ces outils seront automatiquement approuvés.",
-			"toolsHeader": "Outils personnalisés disponibles",
-			"noTools": "Aucun outil personnalisé chargé. Ajoutez des fichiers .ts ou .js au répertoire .roo/tools de votre projet ou ~/.roo/tools pour des outils globaux.",
-			"refreshButton": "Actualiser",
-			"refreshing": "Actualisation...",
-			"refreshSuccess": "Outils actualisés avec succès",
-			"refreshError": "Échec de l'actualisation des outils",
-			"toolParameters": "Paramètres"
+		"DYNAMIC_THINKING_EFFORT": {
+			"name": "Effort de réflexion dynamique",
+			"description": "Prépare l'outil set_thinking_effort pour une prise en charge ultérieure : ce réglage ne stocke que la préférence, le comportement par requête arrivera dans un travail ultérieur. (expérimental)"
 		}
-	},
-	"promptCaching": {
-		"label": "Désactiver la mise en cache des prompts",
-		"description": "Lorsque cette option est cochée, Zoo n'utilisera pas la mise en cache des prompts pour ce modèle."
 	},
 	"temperature": {
 		"useCustom": "Utiliser une température personnalisée",
@@ -1044,10 +983,18 @@
 		"useAzure": "Utiliser Azure",
 		"azureApiVersion": "Définir la version de l'API Azure",
 		"gemini": {
-			"freeRequests": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_one": "* Gratuit jusqu'à {{count}} requête par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_many": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
+			"freeRequests_other": "* Gratuit jusqu'à {{count}} requêtes par minute. Après cela, la facturation dépend de la taille du prompt.",
 			"pricingDetails": "Pour plus d'informations, voir les détails de tarification.",
 			"billingEstimate": "* La facturation est une estimation - le coût exact dépend de la taille du prompt."
-		}
+		},
+		"tokensValue_one": "{{count, number}} token",
+		"tokensValue_many": "{{count, number}} de tokens",
+		"tokensValue_other": "{{count, number}} tokens",
+		"pricePerMillionTokens": "{{price}} / 1M de tokens",
+		"showMore": "Plus",
+		"showLess": "Moins"
 	},
 	"modelPicker": {
 		"automaticFetch": "L'extension récupère automatiquement la liste la plus récente des modèles disponibles sur <serviceLink>{{serviceName}}</serviceLink>. Si vous ne savez pas quel modèle choisir, Zoo Code fonctionne mieux avec <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Vous pouvez également rechercher \"free\" pour les options gratuites actuellement disponibles.",
@@ -1085,7 +1032,6 @@
 			"reservedKeys": "Le corps supplémentaire ne peut pas remplacer les champs gérés par Zoo Code : {{keys}}."
 		},
 		"arn": {
-			"invalidFormat": "Format ARN invalide. Veuillez vérifier les exigences de format.",
 			"regionMismatch": "Attention : La région dans votre ARN ({{arnRegion}}) ne correspond pas à votre région sélectionnée ({{region}}). Cela peut causer des problèmes d'accès. Le fournisseur utilisera la région de l'ARN."
 		},
 		"modelAvailability": "L'ID de modèle ({{modelId}}) que vous avez fourni n'est pas disponible. Veuillez choisir un modèle différent.",
@@ -1094,7 +1040,9 @@
 		"modelNotAllowed": "Le modèle '{{model}}' n'est pas autorisé pour le fournisseur '{{provider}}' par votre organisation",
 		"profileInvalid": "Ce profil contient un fournisseur ou un modèle qui n'est pas autorisé par votre organisation",
 		"qwenCodeOauthPath": "Tu dois fournir un chemin valide pour les identifiants OAuth",
-		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway."
+		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway.",
+		"bedrockErgoArnInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} » ou utilisez un ARN dans une région des États-Unis avec « {{crossRegionOption}} ».",
+		"bedrockErgoInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} », ou choisissez une région des États-Unis avec « {{crossRegionOption}} »."
 	},
 	"placeholders": {
 		"apiKey": "Saisissez la clé API...",
@@ -1107,18 +1055,14 @@
 		"projectId": "Saisissez l'ID du projet...",
 		"customArn": "Saisissez l'ARN (ex. arn:aws:bedrock:us-east-1:123456789012:foundation-model/my-model)",
 		"baseUrl": "Saisissez l'URL de base...",
-		"modelId": {
-			"lmStudio": "ex. meta-llama-3.1-8b-instruct",
-			"lmStudioDraft": "ex. lmstudio-community/llama-3.2-1b-instruct",
-			"ollama": "ex. llama3.1"
-		},
 		"numbers": {
 			"maxTokens": "ex. 4096",
 			"contextWindow": "ex. 128000",
 			"inputPrice": "ex. 0.0001",
 			"outputPrice": "ex. 0.0002",
 			"cacheWritePrice": "ex. 0.00005"
-		}
+		},
+		"defaultValue": "Par défaut : {{value}}"
 	},
 	"defaults": {
 		"ollamaUrl": "Par défaut : http://localhost:11434",
@@ -1131,9 +1075,6 @@
 	},
 	"includeMaxOutputTokens": "Inclure les tokens de sortie maximum",
 	"includeMaxOutputTokensDescription": "Envoyer le paramètre de tokens de sortie maximum dans les requêtes API. Certains fournisseurs peuvent ne pas supporter cela.",
-	"limitMaxTokensDescription": "Limiter le nombre maximum de tokens dans la réponse",
-	"maxOutputTokensLabel": "Tokens de sortie maximum",
-	"maxTokensGenerateDescription": "Tokens maximum à générer dans la réponse",
 	"openAiCodexSpeed": {
 		"label": "Vitesse",
 		"tooltip": "Le mode rapide utilise le traitement prioritaire de Codex pour une vitesse environ 1,5 fois supérieure et consomme davantage de quota d'abonnement.",
@@ -1141,8 +1082,6 @@
 		"fast": "Rapide (vitesse 1,5 fois supérieure, utilisation accrue)"
 	},
 	"serviceTier": {
-		"label": "Niveau de service",
-		"tooltip": "Pour un traitement plus rapide des demandes d'API, essayez le niveau de service de traitement prioritaire. Pour des prix plus bas avec une latence plus élevée, essayez le niveau de traitement flexible.",
 		"standard": "Standard",
 		"flex": "Flexible",
 		"priority": "Priorité",
@@ -1152,7 +1091,9 @@
 			"input": "Entrée",
 			"output": "Sortie",
 			"cacheReads": "Lectures du cache"
-		}
+		},
+		"label": "Niveau de service",
+		"tooltip": "Pour un traitement plus rapide des requêtes API, essaie le niveau de service à traitement prioritaire. Pour des prix plus bas avec une latence plus élevée, essaie le niveau de traitement flex."
 	},
 	"ui": {
 		"collapseThinking": {
@@ -1191,8 +1132,6 @@
 		"editSkill": "Modifier la skill",
 		"deleteSkill": "Supprimer la skill",
 		"configureModes": "Disponibilité du mode",
-		"modeAny": "N'importe quel mode",
-		"modeCount": "{{count}} modes",
 		"deleteDialog": {
 			"title": "Supprimer la Skill",
 			"description": "Êtes-vous sûr de vouloir supprimer la skill \"{{name}}\" ? Cette action ne peut pas être annulée.",
@@ -1201,7 +1140,6 @@
 		},
 		"modeDialog": {
 			"title": "Configurer les modes Skill",
-			"description": "Choisissez les modes qui peuvent utiliser cette skill",
 			"intro": "Pour garder votre contexte léger, nous vous recommandons de ne mettre les skills à disposition que pour les modes qui en ont besoin.",
 			"anyMode": "N'importe quel mode (disponible partout)",
 			"save": "Enregistrer",
@@ -1211,13 +1149,9 @@
 			"title": "Créer une Nouvelle Skill",
 			"nameLabel": "Nom",
 			"namePlaceholder": "mon-nom-de-skill",
-			"descriptionLabel": "Description",
 			"descriptionPlaceholder": "Décrivez quand cette skill devrait être utilisée...",
 			"sourceLabel": "Emplacement",
 			"modeLabel": "Mode (optionnel)",
-			"modePlaceholder": "N'importe quel mode",
-			"modeHint": "Restreindre cette skill à un mode spécifique",
-			"modeAny": "N'importe quel mode",
 			"create": "Créer",
 			"cancel": "Annuler"
 		},
@@ -1233,5 +1167,41 @@
 			"descriptionTooLong": "La description doit contenir au maximum 1024 caractères"
 		},
 		"footer": "Créez vos propres skills avec le mode Skill Writer, disponible dans le <MarketplaceLink>Modes Marketplace</MarketplaceLink>."
+	},
+	"language": {
+		"description": "Langue et affichage de la date et de l'heure.",
+		"languageTitle": "Langue",
+		"displayLanguage": "Langue d'affichage",
+		"displayLanguageDescription": "Langue de l'interface de Zoo Code.",
+		"dateTimeTitle": "Date et heure",
+		"timeFormat": {
+			"label": "Format de l'heure",
+			"description": "Auto suit votre langue d'affichage.",
+			"options": {
+				"auto": "Auto",
+				"12h": "12 heures",
+				"24h": "24 heures"
+			}
+		},
+		"dateFormat": {
+			"label": "Format de la date",
+			"example": "p. ex. {{example}}",
+			"options": {
+				"auto": "Auto",
+				"mdy": "MM/JJ/AAAA",
+				"dmy": "JJ/MM/AAAA",
+				"ymd": "AAAA-MM-JJ"
+			}
+		},
+		"relativeTimes": {
+			"label": "Afficher les durées relatives (« il y a 5 min ») dans l'historique des tâches"
+		},
+		"preview": {
+			"title": "Aperçu",
+			"chat": "Message du chat",
+			"history": "Historique des tâches",
+			"relative": "il y a 5 min",
+			"hover": "(survol : {{value}})"
+		}
 	}
 }

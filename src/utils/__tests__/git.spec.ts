@@ -23,10 +23,18 @@ type ExecFunction = (
 ) => void
 
 type PromisifiedExec = (command: string, options?: { cwd?: string }) => Promise<{ stdout: string; stderr: string }>
+type PromisifiedExecFile = (
+	file: string,
+	args: string[],
+	options: { cwd: string },
+) => Promise<{ stdout: string; stderr: string }>
 
-// Mock child_process.exec
+const execMock = vitest.hoisted(() => vitest.fn<ExecFunction>())
+const execFileMock = vitest.hoisted(() => vitest.fn<PromisifiedExecFile>())
+
 vitest.mock("child_process", () => ({
-	exec: vitest.fn(),
+	exec: execMock,
+	execFile: execFileMock,
 }))
 
 // Mock fs.promises
@@ -49,11 +57,14 @@ vitest.mock("vscode", () => ({
 
 // Mock util.promisify to return our own mock function
 vitest.mock("util", () => ({
-	promisify: vitest.fn((fn: ExecFunction): PromisifiedExec => {
-		return async (command: string, options?: { cwd?: string }) => {
+	promisify: vitest.fn((fn: ExecFunction | PromisifiedExecFile) => {
+		if (fn === execFileMock) {
+			return execFileMock
+		}
+		const execAsync: PromisifiedExec = async (command, options) => {
 			// Call the original mock to maintain the mock implementation
 			return new Promise((resolve, reject) => {
-				fn(
+				execMock(
 					command,
 					options || {},
 					(error: ExecException | null, result?: { stdout: string; stderr: string }) => {
@@ -66,6 +77,7 @@ vitest.mock("util", () => ({
 				)
 			})
 		}
+		return execAsync
 	}),
 }))
 
@@ -87,13 +99,13 @@ describe("git utils", () => {
 
 	describe("checkGitInstalled", () => {
 		it("should return true when git --version succeeds", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					callback(null, { stdout: "git version 2.39.2", stderr: "" })
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await checkGitInstalled()
@@ -102,13 +114,13 @@ describe("git utils", () => {
 		})
 
 		it("should return false when git --version fails", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					callback(new Error("git not found"))
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await checkGitInstalled()
@@ -117,14 +129,14 @@ describe("git utils", () => {
 		})
 
 		it("should handle unexpected errors gracefully", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					// Simulate an unexpected error
 					callback(new Error("Unexpected system error"))
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await checkGitInstalled()
@@ -147,29 +159,34 @@ describe("git utils", () => {
 			"2024-01-05",
 		].join("\n")
 
-		it("should return commits when git is installed and repo exists", async () => {
+		it.each([
+			"test",
+			"two words",
+			'--author="two words" & $HOME',
+			'"; $(printf injected); "',
+			"`printf injected`",
+			"first line\nsecond line",
+			"--all",
+		])("should pass %s as one grep argument", async (query) => {
 			// Set up mock responses
 			const responses = new Map([
 				["git --version", { stdout: "git version 2.39.2", stderr: "" }],
 				["git rev-parse --git-dir", { stdout: ".git", stderr: "" }],
-				[
-					'git log -n 10 --format="%H%n%h%n%s%n%an%n%ad" --date=short --grep="test" --regexp-ignore-case',
-					{ stdout: mockCommitData, stderr: "" },
-				],
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				// Find matching response
 				for (const [cmd, response] of responses) {
 					if (command === cmd) {
 						callback(null, response)
-						return {} as any
+						return
 					}
 				}
 				callback(new Error(`Unexpected command: ${command}`))
 			})
+			execFileMock.mockResolvedValueOnce({ stdout: mockCommitData, stderr: "" })
 
-			const result = await searchCommits("test", cwd)
+			const result = await searchCommits(query, cwd)
 
 			// First verify the result is correct
 			expect(result).toHaveLength(2)
@@ -184,21 +201,30 @@ describe("git utils", () => {
 			// Then verify all commands were called correctly
 			expect(vitest.mocked(exec)).toHaveBeenCalledWith("git --version", {}, expect.any(Function))
 			expect(vitest.mocked(exec)).toHaveBeenCalledWith("git rev-parse --git-dir", { cwd }, expect.any(Function))
-			expect(vitest.mocked(exec)).toHaveBeenCalledWith(
-				'git log -n 10 --format="%H%n%h%n%s%n%an%n%ad" --date=short --grep="test" --regexp-ignore-case',
+			expect(execMock).toHaveBeenCalledTimes(2)
+			expect(execFileMock).toHaveBeenCalledExactlyOnceWith(
+				"git",
+				[
+					"log",
+					"-n",
+					"10",
+					"--format=%H%n%h%n%s%n%an%n%ad",
+					"--date=short",
+					`--grep=${query}`,
+					"--regexp-ignore-case",
+				],
 				{ cwd },
-				expect.any(Function),
 			)
 		})
 
 		it("should return empty array when git is not installed", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					callback(new Error("git not found"))
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await searchCommits("test", cwd)
@@ -212,17 +238,17 @@ describe("git utils", () => {
 				["git rev-parse --git-dir", null], // null indicates error should be called
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				const response = responses.get(command)
 				if (response === null) {
 					callback(new Error("not a git repository"))
-					return {} as any
+					return
 				} else if (response) {
 					callback(null, response)
-					return {} as any
+					return
 				} else {
 					callback(new Error("Unexpected command"))
-					return {} as any
+					return
 				}
 			})
 
@@ -236,28 +262,29 @@ describe("git utils", () => {
 			const responses = new Map([
 				["git --version", { stdout: "git version 2.39.2", stderr: "" }],
 				["git rev-parse --git-dir", { stdout: ".git", stderr: "" }],
-				[
-					'git log -n 10 --format="%H%n%h%n%s%n%an%n%ad" --date=short --grep="abc123" --regexp-ignore-case',
-					{ stdout: "", stderr: "" },
-				],
-				[
-					'git log -n 10 --format="%H%n%h%n%s%n%an%n%ad" --date=short --author-date-order abc123',
-					{ stdout: mockCommitData, stderr: "" },
-				],
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				for (const [cmd, response] of responses) {
 					if (command === cmd) {
 						callback(null, response)
-						return {} as any
+						return
 					}
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
+			execFileMock
+				.mockResolvedValueOnce({ stdout: "", stderr: "" })
+				.mockResolvedValueOnce({ stdout: mockCommitData, stderr: "" })
 
 			const result = await searchCommits("abc123", cwd)
+			expect(execFileMock).toHaveBeenNthCalledWith(
+				2,
+				"git",
+				["log", "-n", "10", "--format=%H%n%h%n%s%n%an%n%ad", "--date=short", "--author-date-order", "abc123"],
+				{ cwd },
+			)
 			expect(result).toHaveLength(2)
 			expect(result[0]).toEqual({
 				hash: "abc123def456",
@@ -293,15 +320,15 @@ describe("git utils", () => {
 				['git show --format="" abc123', { stdout: mockDiff, stderr: "" }],
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				for (const [cmd, response] of responses) {
 					if (command.startsWith(cmd)) {
 						callback(null, response)
-						return {} as any
+						return
 					}
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await getCommitInfo("abc123", cwd)
@@ -313,13 +340,13 @@ describe("git utils", () => {
 		})
 
 		it("should return error message when git is not installed", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					callback(new Error("git not found"))
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await getCommitInfo("abc123", cwd)
@@ -332,17 +359,17 @@ describe("git utils", () => {
 				["git rev-parse --git-dir", null], // null indicates error should be called
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				const response = responses.get(command)
 				if (response === null) {
 					callback(new Error("not a git repository"))
-					return {} as any
+					return
 				} else if (response) {
 					callback(null, response)
-					return {} as any
+					return
 				} else {
 					callback(new Error("Unexpected command"))
-					return {} as any
+					return
 				}
 			})
 
@@ -363,15 +390,15 @@ describe("git utils", () => {
 				["git diff HEAD", { stdout: mockDiff, stderr: "" }],
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				for (const [cmd, response] of responses) {
 					if (command === cmd) {
 						callback(null, response)
-						return {} as any
+						return
 					}
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await getWorkingState(cwd)
@@ -388,15 +415,15 @@ describe("git utils", () => {
 				["git status --short", { stdout: "", stderr: "" }],
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				for (const [cmd, response] of responses) {
 					if (command === cmd) {
 						callback(null, response)
-						return {} as any
+						return
 					}
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await getWorkingState(cwd)
@@ -404,13 +431,13 @@ describe("git utils", () => {
 		})
 
 		it("should return error message when git is not installed", async () => {
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				if (command === "git --version") {
 					callback(new Error("git not found"))
-					return {} as any
+					return
 				}
 				callback(new Error("Unexpected command"))
-				return {} as any
+				return
 			})
 
 			const result = await getWorkingState(cwd)
@@ -423,17 +450,17 @@ describe("git utils", () => {
 				["git rev-parse --git-dir", null], // null indicates error should be called
 			])
 
-			vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+			execMock.mockImplementation((command, _options, callback) => {
 				const response = responses.get(command)
 				if (response === null) {
 					callback(new Error("not a git repository"))
-					return {} as any
+					return
 				} else if (response) {
 					callback(null, response)
-					return {} as any
+					return
 				} else {
 					callback(new Error("Unexpected command"))
-					return {} as any
+					return
 				}
 			})
 
@@ -493,7 +520,7 @@ describe("getGitRepositoryInfo", () => {
 		const mockHead = "ref: refs/heads/main"
 
 		// Setup the readFile mock to return different values based on the path
-		gitSpy.mockImplementation((path: any, _encoding: any) => {
+		gitSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
 			if (path === configPath) {
 				return Promise.resolve(mockConfig)
 			} else if (path === headPath) {
@@ -538,7 +565,7 @@ describe("getGitRepositoryInfo", () => {
 		const mockHead = "ref: refs/heads/main"
 
 		// Setup the readFile mock to return different values based on the path
-		gitSpy.mockImplementation((path: any, _encoding: any) => {
+		gitSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
 			if (path === configPath) {
 				return Promise.resolve(mockConfig)
 			} else if (path === headPath) {
@@ -565,7 +592,7 @@ describe("getGitRepositoryInfo", () => {
 		vitest.mocked(fs.promises.access).mockResolvedValue(undefined)
 
 		// Setup the readFile mock to return different values based on the path
-		gitSpy.mockImplementation((path: any, _encoding: any) => {
+		gitSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
 			if (path === configPath) {
 				return Promise.reject(new Error("Failed to read config"))
 			} else if (path === headPath) {
@@ -592,7 +619,7 @@ describe("getGitRepositoryInfo", () => {
 		vitest.mocked(fs.promises.access).mockResolvedValue(undefined)
 
 		// Setup the readFile mock to return different values based on the path
-		gitSpy.mockImplementation((path: any, _encoding: any) => {
+		gitSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
 			if (path === configPath) {
 				return Promise.resolve(`
 [remote "origin"]
@@ -639,7 +666,7 @@ describe("getGitRepositoryInfo", () => {
 		const mockHead = "ref: refs/heads/main"
 
 		// Setup the readFile mock to return different values based on the path
-		gitSpy.mockImplementation((path: any, _encoding: any) => {
+		gitSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
 			if (path === configPath) {
 				return Promise.resolve(mockConfig)
 			} else if (path === headPath) {
@@ -817,8 +844,8 @@ describe("getWorkspaceGitInfo", () => {
 `
 
 		// Setup the readFile mock to return config content
-		readFileSpy.mockImplementation((path: any, _encoding: any) => {
-			if (path.includes("config")) {
+		readFileSpy.mockImplementation((path: fs.PathLike | fs.promises.FileHandle, _encoding: unknown) => {
+			if (typeof path === "string" && path.includes("config")) {
 				return Promise.resolve(mockConfig)
 			}
 			return Promise.reject(new Error(`Unexpected path: ${path}`))
@@ -858,15 +885,15 @@ MM src/both-modified.ts
 			["git status --porcelain=v1 --branch", { stdout: mockOutput, stderr: "" }],
 		])
 
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			for (const [cmd, response] of responses) {
 				if (command === cmd) {
 					callback(null, response)
-					return {} as any
+					return
 				}
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd, 20)
@@ -885,15 +912,15 @@ M  src/file1.ts
 			["git status --porcelain=v1 --branch", { stdout: mockOutput, stderr: "" }],
 		])
 
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			for (const [cmd, response] of responses) {
 				if (command === cmd) {
 					callback(null, response)
-					return {} as any
+					return
 				}
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd, 0)
@@ -904,13 +931,13 @@ M  src/file1.ts
 	})
 
 	it("should return null when git is not installed", async () => {
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			if (command === "git --version") {
 				callback(new Error("git not found"))
-				return {} as any
+				return
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd)
@@ -923,17 +950,17 @@ M  src/file1.ts
 			["git rev-parse --git-dir", null],
 		])
 
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			const response = responses.get(command)
 			if (response === null) {
 				callback(new Error("not a git repository"))
-				return {} as any
+				return
 			} else if (response) {
 				callback(null, response)
-				return {} as any
+				return
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd)
@@ -953,15 +980,15 @@ M  src/file1.ts
 			["git status --porcelain=v1 --branch", { stdout: mockOutput, stderr: "" }],
 		])
 
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			for (const [cmd, response] of responses) {
 				if (command === cmd) {
 					callback(null, response)
-					return {} as any
+					return
 				}
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd, 10)
@@ -979,15 +1006,15 @@ M  src/file1.ts
 			["git status --porcelain=v1 --branch", { stdout: "", stderr: "" }],
 		])
 
-		vitest.mocked(exec).mockImplementation((command: string, _options: any, callback: any) => {
+		execMock.mockImplementation((command, _options, callback) => {
 			for (const [cmd, response] of responses) {
 				if (command === cmd) {
 					callback(null, response)
-					return {} as any
+					return
 				}
 			}
 			callback(new Error("Unexpected command"))
-			return {} as any
+			return
 		})
 
 		const result = await getGitStatus(cwd)

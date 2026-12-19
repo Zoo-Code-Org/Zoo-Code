@@ -1,4 +1,4 @@
-import { toRequestyServiceUrl } from "../requesty"
+import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../requesty"
 
 describe("toRequestyServiceUrl", () => {
 	beforeEach(() => {
@@ -67,56 +67,65 @@ describe("toRequestyServiceUrl", () => {
 			expect(result).toBe("https://api.requesty.ai/")
 		})
 
-		it("should handle custom baseUrl with app service", () => {
-			const result = toRequestyServiceUrl("https://router.custom.ai/v1", "app")
-			expect(result).toBe("https://app.custom.ai/")
-		})
-
-		it("should handle URLs where router appears multiple times", () => {
-			const result = toRequestyServiceUrl("https://router.router-requesty.ai/v1", "app")
-			// This will replace the first occurrence only
-			expect(result).toBe("https://app.router-requesty.ai/")
+		it.each([
+			["https://router.custom.example/v1", "app", "https://router.custom.example/"],
+			["https://router.router-custom.example/v1", "api", "https://router.router-custom.example/"],
+			["https://router.requesty.ai:8443/v1", "api", "https://router.requesty.ai:8443/"],
+			["http://router.requesty.ai/v1", "app", "http://router.requesty.ai/"],
+		] as const)("preserves the custom origin of %s for the %s service", (baseUrl, service, expected) => {
+			expect(toRequestyServiceUrl(baseUrl, service)).toBe(expected)
 		})
 	})
 
-	describe("error handling", () => {
-		it("should fall back to default URL for invalid baseUrl", () => {
-			const result = toRequestyServiceUrl("not-a-valid-url")
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalledWith('Invalid base URL "not-a-valid-url", falling back to default')
-		})
+	it.each(
+		["http", "https"].flatMap((protocol) =>
+			[
+				"router.custom.example",
+				"custom.example",
+				"router.requesty.ai.evil.example",
+				"evil-router.requesty.ai",
+			].flatMap((host) => ["", ":8443"].map((port) => `${protocol}://${host}${port}/v1?mode=private`)),
+		),
+	)("preserves custom origin for every service: %s", (baseUrl) => {
+		for (const service of ["router", "api", "app"] as const) {
+			expect(new URL(toRequestyServiceUrl(baseUrl, service)).origin).toBe(new URL(baseUrl).origin)
+		}
+	})
 
-		it("should fall back to default URL for malformed URL", () => {
-			const result = toRequestyServiceUrl("ht!tp://[invalid")
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalled()
+	describe("invalid custom URLs", () => {
+		it.each([
+			"not-a-valid-url",
+			"https://custom.example:bad/v1",
+			"//custom.example/v1",
+			"ftp://custom.example/v1",
+			"https://user:secret@custom.example/v1",
+			"https://:secret@custom.example/v1",
+			"https://username-only@custom.example/v1",
+			"https://user:secret@custom.example:bad/v1",
+			"https://user:secret@/v1",
+		])("rejects %s for every service", (baseUrl) => {
+			for (const service of ["router", "api", "app"] as const) {
+				let result: unknown
+				try {
+					result = toRequestyServiceUrl(baseUrl, service)
+				} catch (error) {
+					result = error
+				}
+				expect(result).toBeInstanceOf(InvalidRequestyUrlError)
+				expect(result).toHaveProperty("message", "Invalid Requesty base URL setting")
+			}
+			expect(console.warn).not.toHaveBeenCalled()
 		})
-
-		it("should fall back to default app URL for invalid baseUrl with app service", () => {
-			const result = toRequestyServiceUrl("invalid-url", "app")
-			expect(result).toBe("https://app.requesty.ai/")
-			expect(console.warn).toHaveBeenCalled()
+		it("rejects an invalid persisted type", () => {
+			// Persisted data can predate the string schema.
+			expect(() => toRequestyServiceUrl(123 as unknown as string)).toThrowError(new InvalidRequestyUrlError())
 		})
-
-		it("should handle null baseUrl gracefully", () => {
-			const result = toRequestyServiceUrl(null as any)
-			expect(result).toBe("https://router.requesty.ai/v1")
-		})
-
-		it("should handle non-string baseUrl gracefully", () => {
-			const result = toRequestyServiceUrl(123 as any)
-			expect(result).toBe("https://router.requesty.ai/v1")
+		it.each([null, undefined, "", "  "])("defaults when the custom URL is absent: %s", (baseUrl) => {
+			expect(toRequestyServiceUrl(baseUrl)).toBe("https://router.requesty.ai/v1")
 		})
 	})
 
 	describe("edge cases", () => {
-		it("should handle protocol-relative URLs by falling back to default", () => {
-			const result = toRequestyServiceUrl("//custom.requesty.ai/v1")
-			// Protocol-relative URLs are not valid for URL constructor, will fall back
-			expect(result).toBe("https://router.requesty.ai/v1")
-			expect(console.warn).toHaveBeenCalled()
-		})
-
 		it("should preserve query parameters", () => {
 			const result = toRequestyServiceUrl("https://custom.requesty.ai/v1?key=value")
 			expect(result).toBe("https://custom.requesty.ai/v1?key=value")
@@ -125,11 +134,6 @@ describe("toRequestyServiceUrl", () => {
 		it("should preserve URL fragments", () => {
 			const result = toRequestyServiceUrl("https://custom.requesty.ai/v1#section")
 			expect(result).toBe("https://custom.requesty.ai/v1#section")
-		})
-
-		it("should handle URLs with authentication", () => {
-			const result = toRequestyServiceUrl("https://user:pass@custom.requesty.ai/v1")
-			expect(result).toBe("https://user:pass@custom.requesty.ai/v1")
 		})
 	})
 })

@@ -11,7 +11,6 @@ import type { ApiHandler, ModelCacheScope } from "../../index"
 
 const fetchers = vi.hoisted(() => ({
 	getDeepSeekModels: vi.fn(),
-	getIOIntelligenceModels: vi.fn(),
 	getKenariModels: vi.fn(),
 	getKimiCodeModels: vi.fn(),
 	getLiteLLMModels: vi.fn(),
@@ -45,10 +44,6 @@ vi.mock("../fetchers/modelCache", async (importOriginal) => ({
 vi.mock("../fetchers/deepseek", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../fetchers/deepseek")>()),
 	getDeepSeekModels: fetchers.getDeepSeekModels,
-}))
-vi.mock("../fetchers/io-intelligence", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../fetchers/io-intelligence")>()),
-	getIOIntelligenceModels: fetchers.getIOIntelligenceModels,
 }))
 vi.mock("../fetchers/kenari", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../fetchers/kenari")>()),
@@ -109,7 +104,6 @@ vi.mock("../fetchers/zoo-gateway", async (importOriginal) => ({
 
 import { AnthropicHandler } from "../anthropic"
 import { DeepSeekHandler } from "../deepseek"
-import { IOIntelligenceHandler } from "../io-intelligence"
 import { KenariHandler } from "../kenari"
 import { KimiCodeHandler } from "../kimi-code"
 import { LiteLLMHandler } from "../lite-llm"
@@ -124,6 +118,7 @@ import { RequestyHandler } from "../requesty"
 import { UnboundHandler } from "../unbound"
 import { VercelAiGatewayHandler } from "../vercel-ai-gateway"
 import { ZooGatewayHandler } from "../zoo-gateway"
+import { flushMacrotasks } from "../../../test-utils/timers"
 
 const BASE_URL = "https://catalog.example.com/v1"
 const API_KEY = "catalog-key"
@@ -151,15 +146,6 @@ const cases: AdapterCase[] = [
 		fetcher: "getDeepSeekModels",
 		scope: { urlScoped: true, keyScoped: false, authScoped: false },
 		expectedArgs: [BASE_URL, API_KEY],
-		forwardsSignal: true,
-		prewarms: false,
-	},
-	{
-		name: "IO Intelligence",
-		create: () => new IOIntelligenceHandler({ ioIntelligenceApiKey: API_KEY }),
-		fetcher: "getIOIntelligenceModels",
-		scope: { urlScoped: false, keyScoped: true, authScoped: false },
-		expectedArgs: [API_KEY],
 		forwardsSignal: true,
 		prewarms: false,
 	},
@@ -421,7 +407,7 @@ describe("model catalog adapters", () => {
 
 			settle(CATALOG)
 			// Let the shared load's promise chain settle (load -> .then -> .finally).
-			await new Promise((resolve) => setTimeout(resolve, 0))
+			await flushMacrotasks()
 
 			// The load completed despite the detached waiter, so the next call
 			// is a memoized no-op rather than a second fetch.

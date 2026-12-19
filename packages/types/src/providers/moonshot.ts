@@ -1,25 +1,69 @@
-import type { ModelInfo } from "../model.js"
+import { z } from "zod"
+
+import { type ModelInfo } from "../model.js"
+import { providerIdentifiers } from "../provider-identifiers.js"
+import {
+	API_MODEL_ID_FIELD,
+	apiModelIdProviderModelShape,
+	createModelIdAccessor,
+	createProviderDefinition,
+} from "./common.js"
 
 // https://platform.moonshot.ai/
+// https://platform.kimi.ai/docs/models
+// https://platform.kimi.ai/docs/pricing/chat
 export type MoonshotModelId = keyof typeof moonshotModels
 
-export const moonshotDefaultModelId: MoonshotModelId = "kimi-k2-0905-preview"
+export const moonshotDefaultModelId: MoonshotModelId = "kimi-k3.1-pro"
 
 export const moonshotModels = {
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576, // 1M tokens
+		supportsImages: true, // Native visual understanding (text, image, video)
+		supportsPromptCache: true, // Automatic TTL context caching (5m default, 1h selectable)
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 2.0, // $2.00 per million tokens (cache miss)
+		outputPrice: 10.0, // $10.00 per million tokens
+		cacheWritesPrice: 2.0, // $2.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 4.0, // $4.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (cache hit)
+		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		description: `Kimi K3.1 Pro is the first model of the K3.1 series and Kimi's most capable flagship to date: a 3T-class model with native visual understanding and a 1M-token context window, delivering substantial improvements in coding, 3D creation, and financial research and modeling. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
+	},
+	"kimi-k3.1-pro-highspeed": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576, // 1M tokens
+		supportsImages: true, // Native visual understanding (text, image, video)
+		supportsPromptCache: true, // Automatic TTL context caching (5m default, 1h selectable)
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 4.0, // $4.00 per million tokens (cache miss)
+		outputPrice: 20.0, // $20.00 per million tokens
+		cacheWritesPrice: 4.0, // $4.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 8.0, // $8.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (cache hit)
+		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		description: `Kimi K3.1 Pro Highspeed is the high-speed variant of Kimi K3.1 Pro with the same intelligence and approximately 2-3x the output speed. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
+	},
 	"kimi-k3": {
 		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
 		contextWindow: 1_048_576, // 1M tokens
 		supportsImages: true, // Native visual understanding (text, image, video)
-		supportsPromptCache: true, // Automatic context caching
+		supportsPromptCache: true, // Automatic TTL context caching (5m default, 1h selectable)
 		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
 		reasoningEffort: "max",
 		preserveReasoning: true,
 		inputPrice: 3.0, // $3.00 per million tokens (cache miss)
 		outputPrice: 15.0, // $15.00 per million tokens
-		cacheWritesPrice: 0, // $0 per million tokens (cache miss)
+		cacheWritesPrice: 3.0, // $3.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 6.0, // $6.00 per million tokens (1h cache writes)
 		cacheReadsPrice: 0.3, // $0.30 per million tokens (cache hit)
 		defaultTemperature: 1.0, // temperature is fixed at 1.0
-		description: `Kimi K3 is Kimi's most capable flagship model with 2.8 trillion parameters, native visual understanding, and a 1M-token context window, designed for long-horizon coding, knowledge work, and deep reasoning. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
+		description: `Kimi K3 is Kimi's previous-generation flagship and the world's first open-source 3T-class model (2.8 trillion parameters), with native visual understanding and a 1M-token context window, designed for long-horizon coding, knowledge work, and deep reasoning. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
 	},
 	"kimi-k2-0711-preview": {
 		maxTokens: 32_000,
@@ -120,3 +164,17 @@ export const moonshotModels = {
 } as const satisfies Record<string, ModelInfo>
 
 export const MOONSHOT_DEFAULT_TEMPERATURE = 0.6
+
+export const moonshotProviderDefinition = createProviderDefinition({
+	apiProvider: providerIdentifiers.moonshot,
+	modelIdKey: API_MODEL_ID_FIELD,
+	getModelId: createModelIdAccessor(API_MODEL_ID_FIELD),
+	getDefaultModelId: () => moonshotDefaultModelId,
+	schema: {
+		...apiModelIdProviderModelShape,
+		moonshotBaseUrl: z
+			.union([z.literal("https://api.moonshot.ai/v1"), z.literal("https://api.moonshot.cn/v1")])
+			.optional(),
+		moonshotApiKey: z.string().optional(),
+	},
+})

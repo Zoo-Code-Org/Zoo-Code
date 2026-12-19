@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 
 type StoryProps = Record<string, unknown>
 type Story = (props: StoryProps) => React.ReactNode | Promise<React.ReactNode>
@@ -12,6 +12,142 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"requesty-invalid-settings": async ({ invalid = true }) => {
+		const [{ AppProviders }, { Requesty }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Requesty"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.requesty,
+			requestyBaseUrl: invalid === true ? "https://" : undefined,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div className="w-[480px] max-w-full p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<Requesty
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						refetchRouterModels={() => undefined}
+						organizationAllowList={{ allowAll: true, providers: {} }}
+						uriScheme="vscode"
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+
+	"worktree-include-draft": async () => {
+		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/worktrees/WorktreesView"),
+		])
+		function Scene() {
+			useEffect(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeList",
+							worktrees: [],
+							isGitRepo: true,
+							isMultiRoot: false,
+							isSubfolder: false,
+							gitRootPath: "/workspace",
+						},
+					}),
+				)
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeIncludeStatus",
+							worktreeIncludeStatus: {
+								exists: false,
+								hasGitignore: true,
+								gitignoreContent: "node_modules\n.env",
+							},
+						},
+					}),
+				)
+			}, [])
+			return (
+				<div
+					data-testid="worktree-draft-story"
+					className="w-[380px] h-[520px] bg-vscode-editor-background text-vscode-foreground">
+					<WorktreesView />
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Scene />
+			</AppProviders>
+		)
+	},
+
+	"bedrock-routing": async ({ global = false, customArn = false }) => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		function Routing() {
+			const [config, setConfig] = useState<import("@roo-code/types").ProviderSettings>({
+				apiProvider: providerIdentifiers.bedrock,
+				apiModelId: customArn === true ? "custom-arn" : "anthropic.claude-sonnet-4-5-20250929-v1:0",
+				awsRegion: "eu-west-3",
+				awsUseProfile: true,
+				awsProfile: "default",
+				awsUseCrossRegionInference: true,
+				awsUseGlobalInference: global === true,
+			})
+			return (
+				<div className="w-[480px] p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={config}
+						setApiConfigurationField={(field, value) =>
+							setConfig((previous) => ({ ...previous, [field]: value }))
+						}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Routing />
+			</AppProviders>
+		)
+	},
+	"litellm-reasoning-settings": async () => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.litellm,
+			litellmBaseUrl: "http://localhost:4000",
+			litellmApiKey: "sk-litellm-example",
+			litellmModelId: "custom-alias",
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="litellm-reasoning-settings-story">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"terminal-settings": async () => {
 		const [{ AppProviders }, { TerminalSettings }] = await Promise.all([
 			import("../AppProviders"),
@@ -71,6 +207,42 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"bedrock-ergo-settings": async () => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		const initialConfig: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.bedrock,
+			apiModelId: "custom-arn",
+			awsRegion: "us-east-1",
+			awsCustomArn: "arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0",
+		}
+		function ErgoSettings() {
+			const [config, setConfig] = useState(initialConfig)
+			const [error, setError] = useState<string>()
+			return (
+				<div className="w-[480px] p-4 bg-vscode-editor-background text-vscode-foreground">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={config}
+						setApiConfigurationField={(field, value) =>
+							setConfig((previous) => ({ ...previous, [field]: value }))
+						}
+						errorMessage={error}
+						setErrorMessage={setError}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration: initialConfig }}>
+				<ErgoSettings />
+			</AppProviders>
+		)
+	},
+
 	"bedrock-custom-arn": async ({ baseModelId = "" }) => {
 		const [{ AppProviders }, { BedrockCustomArn }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
@@ -92,6 +264,7 @@ export const stories: Record<string, Story> = {
 						setApiConfigurationField={(field, value) =>
 							setConfig((previous) => ({ ...previous, [field]: value }))
 						}
+						organizationAllowList={undefined}
 					/>
 				</div>
 			)
@@ -141,6 +314,32 @@ export const stories: Record<string, Story> = {
 						onDeleteConfig={() => undefined}
 						onRenameConfig={() => undefined}
 						onUpsertConfig={() => undefined}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+	"api-provider-dropdown": async () => {
+		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/ApiOptions"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "sk-ant-example-key",
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div
+					className="w-[480px] p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="api-provider-dropdown-story">
+					<ApiOptions
+						uriScheme="vscode"
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						errorMessage={undefined}
+						setErrorMessage={() => undefined}
 					/>
 				</div>
 			</AppProviders>
@@ -205,6 +404,54 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"dynamic-tools-status": async () => {
+		const [{ AppProviders }, { DynamicToolsStatus }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/DynamicToolsStatus"),
+		])
+		const mcpToolStatus: import("@roo-code/types").McpToolStatus = {
+			attachedToolNames: [
+				"mcp--github--create_pull_request",
+				"mcp--github--list_issues",
+				"mcp--analytics_warehouse--query_monthly_active_users_by_region_and_plan",
+			],
+			totalScoped: 305,
+		}
+		return (
+			<AppProviders initialState={{ mcpToolStatus }}>
+				<div className="w-[360px] py-1 bg-vscode-editor-background">
+					<DynamicToolsStatus />
+				</div>
+			</AppProviders>
+		)
+	},
+	"error-row-details": async () => {
+		const [{ AppProviders }, { default: ErrorRow }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ErrorRow"),
+		])
+		// A deterministic, long error body so the dialog has enough content to
+		// exercise its bounded height and the scrollable details area.
+		const errorDetails = [
+			"An unexpected error occurred while processing the request.",
+			"StatusCodeError: 500 - upstream request failed after 3 retries",
+			"    at ApiClient.send (webview://src/api.ts:42:19)",
+			"    at processRequest (webview://src/task.ts:108:7)",
+			"    at async runTask (webview://src/main.ts:17:3)",
+			"The provider returned an empty stream before any content was emitted.",
+		].join("\n")
+		return (
+			<AppProviders initialState={{ version: "1.0.0" }}>
+				<div className="p-4 bg-vscode-editor-background">
+					<ErrorRow
+						type="api_failure"
+						message="The model returned an error while processing the request."
+						errorDetails={errorDetails}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"ignored-disabled-tools-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
@@ -236,36 +483,33 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
-	"io-intelligence-settings": async () => {
-		const [{ AppProviders }, { IOIntelligence }, { providerIdentifiers }] = await Promise.all([
+	"instruction-refresh-warning": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
-			import("@/components/settings/providers/IOIntelligence"),
-			import("@roo-code/types"),
+			import("@/components/chat/ChatRow"),
 		])
-		type ProviderSettings = React.ComponentProps<typeof IOIntelligence>["apiConfiguration"]
-
-		function IOIntelligenceSettingsStory() {
-			const [apiConfiguration, setApiConfiguration] = useState<ProviderSettings>({
-				apiProvider: providerIdentifiers.ioIntelligence,
-			})
-			return (
-				<div className="w-full p-4 bg-vscode-editor-background" data-testid="io-intelligence-settings-story">
-					<div className="flex flex-col gap-3">
-						<IOIntelligence
-							apiConfiguration={apiConfiguration}
-							setApiConfigurationField={(field, value) =>
-								setApiConfiguration((current) => ({ ...current, [field]: value }))
-							}
-							organizationAllowList={{ allowAll: true, providers: {} }}
-						/>
-					</div>
-				</div>
-			)
+		// Same text format Task emits, so the snapshot covers ChatRow's dispatch too.
+		const message: import("@roo-code/types").ClineMessage = {
+			type: "say",
+			say: "instruction_refresh_warning",
+			ts: 0,
+			text: "/workspace/.roorules (EACCES)\n/workspace/.roo/rules-code/style.md (EPERM)",
 		}
-
 		return (
-			<AppProviders initialState={{ apiConfiguration: { apiProvider: providerIdentifiers.ioIntelligence } }}>
-				<IOIntelligenceSettingsStory />
+			<AppProviders>
+				<div className="w-full bg-vscode-editor-background px-[15px] py-[10px] text-vscode-foreground">
+					<ChatRowContent
+						message={message}
+						isExpanded={false}
+						isLast={false}
+						isStreaming={false}
+						onToggleExpand={() => undefined}
+						onSuggestionClick={() => undefined}
+						onBatchFileResponse={() => undefined}
+						onFollowUpUnmount={() => undefined}
+						isFollowUpAnswered={false}
+					/>
+				</div>
 			</AppProviders>
 		)
 	},
@@ -301,6 +545,11 @@ export const stories: Record<string, Story> = {
 		const { OpenAICodexFixture } =
 			await import("@/components/settings/providers/__tests__/OpenAICodex.visual.fixture")
 		return <OpenAICodexFixture />
+	},
+	"openai-native-deployment-name": async () => {
+		const { OpenAIDeploymentNameFixture } =
+			await import("@/components/settings/providers/__tests__/OpenAI.visual.fixture")
+		return <OpenAIDeploymentNameFixture />
 	},
 	"openai-compatible-azure": async () => {
 		const { OpenAICompatibleAzureFixture } =
@@ -341,10 +590,12 @@ export const stories: Record<string, Story> = {
 		return <TelemetryBannerFixture />
 	},
 	"theme-aware-controls": async () => {
-		const [{ SelectDropdown }, { default: UpdateTodoListToolBlock }] = await Promise.all([
-			import("@/components/ui/select-dropdown"),
-			import("@/components/chat/UpdateTodoListToolBlock"),
-		])
+		const [{ SelectDropdown }, { default: UpdateTodoListToolBlock }, { EnglishChatTranslations }] =
+			await Promise.all([
+				import("@/components/ui/select-dropdown"),
+				import("@/components/chat/UpdateTodoListToolBlock"),
+				import("@/components/chat/__tests__/UpdateTodoListToolBlock.visual.fixture"),
+			])
 		type Todo = NonNullable<React.ComponentProps<typeof UpdateTodoListToolBlock>["todos"]>[number]
 
 		function ThemeAwareControlsStory() {
@@ -355,7 +606,9 @@ export const stories: Record<string, Story> = {
 			return (
 				<div className="flex flex-col gap-4 w-96">
 					<SelectDropdown value={value} options={[{ value: "code", label: "Code" }]} onChange={setValue} />
-					<UpdateTodoListToolBlock todos={todos} onChange={setTodos} />
+					<EnglishChatTranslations>
+						<UpdateTodoListToolBlock todos={todos} onChange={setTodos} />
+					</EnglishChatTranslations>
 				</div>
 			)
 		}
@@ -415,17 +668,95 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"chat-row-timestamps": async () => {
+		const { ChatRowTimestampsStory } = await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
+		return <ChatRowTimestampsStory />
+	},
+	"task-header-timestamp": async () => {
+		const { TaskHeaderTimestampStory } =
+			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
+		return <TaskHeaderTimestampStory />
+	},
+	"task-item-footer-absolute": async () => {
+		const { TaskItemFooterAbsoluteStory } =
+			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
+		return <TaskItemFooterAbsoluteStory />
+	},
+	"language-settings": async () => {
+		const { LanguageSettingsStory } =
+			await import("@/components/settings/__tests__/LanguageSettings.visual.fixture")
+		return <LanguageSettingsStory />
+	},
+	"anthropic-settings": async () => {
+		const [{ AppProviders }, { Anthropic }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Anthropic"),
+			import("@roo-code/types"),
+		])
+		function AnthropicSettings() {
+			const [config, setConfig] = useState<import("@roo-code/types").ProviderSettings>({
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "sk-ant-example-key",
+			})
+			return (
+				<div data-testid="anthropic-settings-story" className="w-[420px] p-4 bg-vscode-editor-background">
+					<div className="flex flex-col gap-3">
+						<Anthropic
+							apiConfiguration={config}
+							setApiConfigurationField={(field, value) =>
+								setConfig((previous) => ({ ...previous, [field]: value }))
+							}
+						/>
+					</div>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<AnthropicSettings />
+			</AppProviders>
+		)
+	},
 	"ui-settings": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")
 		return <UISettingsStory />
 	},
-	"ui-settings-long-locale": async () => {
-		const [{ UISettingsStory }, { default: i18next }] = await Promise.all([
-			import("@/components/settings/__tests__/UISettings.visual.fixture"),
-			import("@/i18n/setup"),
+	"prompts-settings": async () => {
+		const { PromptsSettingsStory } = await import("@/components/settings/__tests__/PromptsSettings.visual.fixture")
+		return <PromptsSettingsStory />
+	},
+	"experimental-settings": async () => {
+		const { ExperimentalSettingsStory } =
+			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
+		return <ExperimentalSettingsStory />
+	},
+	"mcp-dynamic-load-settings": async () => {
+		const [{ AppProviders }, { McpDynamicLoadSettings }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/mcp/McpDynamicLoadSettings"),
 		])
-		await i18next.changeLanguage("ru")
-		return <UISettingsStory />
+		function Settings() {
+			const [values, setValues] = useState({})
+			return (
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="mcp-dynamic-load-settings-story">
+					<McpDynamicLoadSettings
+						values={values}
+						setValue={(key, value) => setValues((previous) => ({ ...previous, [key]: value }))}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Settings />
+			</AppProviders>
+		)
+	},
+	"ui-settings-long-locale": async () => {
+		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")
+		return <UISettingsStory initialState={{ language: "ru" }} />
 	},
 	welcome: async () => {
 		const [{ AppProviders }, { WelcomeLanding }] = await Promise.all([

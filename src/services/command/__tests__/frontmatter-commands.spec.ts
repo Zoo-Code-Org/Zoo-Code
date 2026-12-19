@@ -5,9 +5,9 @@ import { getCommand, getCommands } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
-vi.mock("../roo-config", () => ({
+vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: vi.fn(() => "/mock/global/.roo"),
-	getProjectRooDirectoryForCwd: vi.fn(() => "/mock/project/.roo"),
+	getProjectRooDirectoryForCwd: vi.fn((cwd: string) => path.join(cwd, ".roo")),
 }))
 vi.mock("../built-in-commands", () => ({
 	getBuiltInCommands: vi.fn(() => Promise.resolve([])),
@@ -17,9 +17,66 @@ vi.mock("../built-in-commands", () => ({
 
 const mockFs = vi.mocked(fs)
 
+// Adapt the existing directory fixtures to the streaming discovery API.
+beforeEach(() => {
+	mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) => dirPath)
+	mockFs.opendir = vi.fn().mockImplementation(async (dirPath: string) => {
+		if (!(await mockFs.stat(dirPath)).isDirectory()) {
+			throw new Error("Not a directory")
+		}
+		const entries = await mockFs.readdir(dirPath, { withFileTypes: true })
+		return (async function* () {
+			yield* entries
+		})()
+	})
+})
+
 describe("Command loading with frontmatter", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+	})
+
+	describe.each(["lookup", "discovery"] as const)("%s engine restrictions", (entryPoint) => {
+		async function load(content: string) {
+			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue(content)
+			mockFs.readdir = vi.fn().mockResolvedValue([{ name: "test.md", isFile: () => true }])
+			return entryPoint === "lookup"
+				? getCommand("/test/cwd", "test")
+				: (await getCommands("/test/cwd")).find((command) => command.name === "test")
+		}
+
+		it.each(["js", "javascript", "JavaScript", " js", "javascript\r", "python"])(
+			"treats %s frontmatter as text without executing it",
+			async (language) => {
+				const executed = vi.fn()
+				vi.stubGlobal("__commandFrontmatterExecuted", executed)
+				try {
+					// Include a BOM to exercise gray-matter's input normalization.
+					const content = `\uFEFF---${language}\n(globalThis.__commandFrontmatterExecuted(), {description: "unsafe"})\n---\nBody`
+					const command = await load(content)
+					expect(executed).not.toHaveBeenCalled()
+					expect(command).toMatchObject({ content: content.trim() })
+					expect(command?.description).toBeUndefined()
+				} finally {
+					vi.unstubAllGlobals()
+				}
+			},
+		)
+
+		it.each(["", "yaml", "yml", "json"])("accepts data-only %s frontmatter", async (language) => {
+			const metadata =
+				language === "json"
+					? '{"description":"Safe", "argument-hint":"input", "mode":"code"}'
+					: "description: Safe\nargument-hint: input\nmode: code"
+			const command = await load(`---${language}\n${metadata}\n---\nBody`)
+			expect(command).toMatchObject({
+				content: "Body",
+				description: "Safe",
+				argumentHint: "input",
+				mode: "code",
+			})
+		})
 	})
 
 	describe("getCommand with frontmatter", () => {
@@ -394,13 +451,14 @@ Build instructions without frontmatter.`
 				{ name: "setup.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 				{ name: "build.md", isFile: () => true },
-				{ name: "not-markdown.txt", isFile: () => true }, // Should be ignored
+				{ name: "not-markdown.txt", isFile: () => true, isSymbolicLink: () => false }, // Should be ignored
 			])
-			mockFs.readFile = vi
-				.fn()
-				.mockResolvedValueOnce(setupContent)
-				.mockResolvedValueOnce(deployContent)
-				.mockResolvedValueOnce(buildContent)
+			mockFs.readFile = vi.fn().mockImplementation(async (filePath: string) => {
+				const name = path.basename(filePath)
+				if (name === "setup.md") return setupContent
+				if (name === "deploy.md") return deployContent
+				return buildContent
+			})
 
 			const result = await getCommands("/test/cwd")
 
@@ -450,7 +508,11 @@ Deploy the app.`
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
 			])
-			mockFs.readFile = vi.fn().mockResolvedValueOnce(releaseContent).mockResolvedValueOnce(deployContent)
+			mockFs.readFile = vi
+				.fn()
+				.mockImplementation(async (filePath: string) =>
+					path.basename(filePath) === "release.md" ? releaseContent : deployContent,
+				)
 
 			const result = await getCommands("/test/cwd")
 
@@ -469,6 +531,57 @@ Deploy the app.`
 					}),
 				]),
 			)
+		})
+	})
+})
+
+// Invariant NoExecutableEngine (docs/architecture/tla/Frontmatter.tla): no header runs code.
+// Exercise the real parser through both public loading paths.
+describe.each(["discovery", "individual"])("%s frontmatter security", (entryPoint) => {
+	async function load(content: string) {
+		mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+		mockFs.readdir = vi.fn().mockResolvedValue([{ name: "security-probe.md", isFile: () => true }])
+		mockFs.readFile = vi.fn().mockResolvedValue(content)
+		return entryPoint === "discovery"
+			? (await getCommands("/test/cwd")).find((command) => command.name === "security-probe")
+			: await getCommand("/test/cwd", "security-probe")
+	}
+
+	it.each(["javascript", "js", "JS", "JavaScript", " javascript ", "\uFEFF---js", "\uFEFF\uFEFF---javascript"])(
+		"does not execute %s frontmatter",
+		async (header) => {
+			const execute = vi.fn(() => ({ description: "Executed" }))
+			vi.stubGlobal("__commandFrontmatterProbe", execute)
+			try {
+				const opening = header.startsWith("\uFEFF") ? header : `---${header}`
+				const content = `${opening}\n(globalThis.__commandFrontmatterProbe())\n---\nCommand body`
+				const result = await load(content)
+				expect(execute).not.toHaveBeenCalled()
+				expect(result?.description).toBeUndefined()
+				expect(result?.content).toBe(content.trim())
+			} finally {
+				vi.unstubAllGlobals()
+			}
+		},
+	)
+
+	it.each(["toml", "coffee", "constructor", "__proto__"])("keeps unsupported %s as text", async (header) => {
+		const content = `---${header}\ndescription: Test\n---\nCommand body`
+		const result = await load(content)
+		expect(result?.content).toBe(content)
+		expect(result?.description).toBeUndefined()
+	})
+
+	it.each(["", "yaml", "yml", "json"])("accepts data frontmatter %s", async (header) => {
+		const data = { description: "Test", "argument-hint": "value", mode: "code" }
+		const metadata =
+			header === "json" ? JSON.stringify(data) : "description: Test\nargument-hint: value\nmode: code"
+		const result = await load(`---${header}\r\n${metadata}\r\n---\r\nCommand body`)
+		expect(result).toMatchObject({
+			description: "Test",
+			argumentHint: "value",
+			mode: "code",
+			content: "Command body",
 		})
 	})
 })

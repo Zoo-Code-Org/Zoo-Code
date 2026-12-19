@@ -11,7 +11,7 @@
  *
  * presentAssistantMessage.ts (~line 443) is supposed to short-circuit exactly
  * this case with a structured tool_result instead of executing the tool - but
- * its guard is `isKnownTool && !block.nativeArgs && !customTool`. With
+ * its guard is `isKnownTool && !block.nativeArgs`. With
  * nativeArgs still populated, the guard never fired and the truncated content
  * would be passed straight to write_to_file's execution path.
  *
@@ -21,7 +21,7 @@
  */
 
 import { isValidToolName } from "../../tools/validateToolUse"
-import type { ToolUse, WriteToFileToolUse } from "../../../shared/tools"
+import type { ToolUse } from "../../../shared/tools"
 
 describe("Truncated native tool-call args on finalize failure (issue #1221)", () => {
 	/**
@@ -47,20 +47,19 @@ describe("Truncated native tool-call args on finalize failure (issue #1221)", ()
 
 	/**
 	 * Simulates the short-circuit guard from presentAssistantMessage.ts (~line
-	 * 443): `isKnownTool && !block.nativeArgs && !customTool`. Returns true when
+	 * 443): `isKnownTool && !block.nativeArgs`. Returns true when
 	 * the tool call would be blocked (a structured tool_result emitted, no
 	 * execution), false when it would proceed to execution.
 	 */
-	function wouldBeBlocked(block: ToolUse, customTool: unknown = undefined): boolean {
-		const isKnownTool = isValidToolName(String(block.name))
-		return Boolean(isKnownTool && !block.nativeArgs && !customTool)
+	function wouldBeBlocked(block: ToolUse): boolean {
+		return isValidToolName(String(block.name)) && !block.nativeArgs
 	}
 
 	it("clears nativeArgs so a truncated write_to_file call is blocked instead of executed", () => {
 		// A write_to_file call whose `content` was cut off mid-stream - exactly
 		// the scenario in #1221. The streaming phase already populated nativeArgs
 		// from the incomplete partial-json parse before finalize failed.
-		const truncated: WriteToFileToolUse = {
+		const truncated: ToolUse<"write_to_file"> = {
 			type: "tool_use",
 			name: "write_to_file",
 			params: {},
@@ -76,7 +75,7 @@ describe("Truncated native tool-call args on finalize failure (issue #1221)", ()
 	})
 
 	it("companion: without the fix, the same truncated call would NOT have been blocked", () => {
-		const truncated: WriteToFileToolUse = {
+		const truncated: ToolUse<"write_to_file"> = {
 			type: "tool_use",
 			name: "write_to_file",
 			params: {},
@@ -100,7 +99,7 @@ describe("Truncated native tool-call args on finalize failure (issue #1221)", ()
 		// with the freshly-finalized one instead of taking this branch at all -
 		// this test just confirms a complete, valid nativeArgs is never touched
 		// by wouldBeBlocked's guard simulation.
-		const complete: WriteToFileToolUse = {
+		const complete: ToolUse<"write_to_file"> = {
 			type: "tool_use",
 			name: "write_to_file",
 			params: {},

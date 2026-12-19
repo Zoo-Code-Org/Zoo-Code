@@ -47,11 +47,11 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de la v3.92.0
+## Nouveautés de Zoo Code v3.102.0
 
-- ✨ **Choix de modèle plus rapide et meilleure prise en charge des modèles :** Change de modèle depuis la zone de saisie du chat. Utilise Claude Haiku 5.5 sur Amazon Bedrock, bénéficie de capacités Kimi K3 plus précises sur OpenRouter et profite des limites corrigées de Gemini 4 Argon sur Vercel AI Gateway.
-- 🧭 **Workflows de terminal, d'édition, de chat et à distance plus fiables :** Choisis de réduire la sortie des commandes par défaut, obtiens des erreurs d'édition plus claires, garde les lignes de raisonnement et d'API visibles et évite les problèmes de démarrage et de proxy dans les espaces de travail distants.
-- 🔌 **Marketplace MCP enrichi :** Connecte Zoo Code à AnySearch, Mailtea et Tradehand via le marketplace MCP.
+- 🤖 Nouveaux modèles : Utilise GPT-6.3 Astra sur les fournisseurs OpenAI et OpenAI - ChatGPT Plus/Pro (Codex). Ajout de MiniMax M4 avec une fenêtre de contexte de 1M. Ajout de Claude Fable 5.2 sur le fournisseur Anthropic.
+- 💻 Inline Terminal : Choisis le shell que l'Inline Terminal utilise dans Paramètres → Features → Terminal. Une valeur vide revient au shell par défaut de VS Code.
+- 🧰 Outils MCP : Zoo Code classe les outils MCP selon la tâche en cours et n'envoie que les meilleures correspondances quand un serveur expose beaucoup d'outils. Les sélections classées persistent entre les tours.
 
 ## Que peut faire Zoo Code pour VOUS ?
 
@@ -109,7 +109,7 @@ Pour un développement actif, utilisez le débogage intégré de VSCode :
 
 Appuyez sur `F5` (ou allez dans **Exécuter** → **Démarrer le débogage**) dans VSCode. Cela ouvrira une nouvelle fenêtre VSCode avec l'extension Zoo Code en cours d'exécution.
 
-- Les modifications apportées à la vue Web apparaîtront immédiatement.
+- Après la compilation de la vue Web, exécutez **Developer: Reload Webviews** pour voir les modifications.
 - Les modifications apportées à l'extension principale se rechargeront également à chaud automatiquement.
 
 ### Installation automatisée de VSIX

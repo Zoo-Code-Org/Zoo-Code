@@ -45,11 +45,11 @@ Zoo Code는 Roo Code가 만든 기반 위에서 다음 기능을 더하며 계�
 - **더 안정적인 터미널 및 편집 워크플로우** — 터미널 조기 완료, 작업 상태 경합, 컨텍스트 관리, diff 편집, 프로바이더별 도구 사용 문제를 수정.
 - **워크스페이스를 더 세밀하게 제어** — 규칙 관리, 모드별 MCP 제한, 멀티 루트 경로 제어, 모델 reasoning 옵션, 완료 시 변경 사항 검토 작업을 제공.
 
-## v3.92.0의 새로운 기능
+## Zoo Code v3.102.0의 새로운 기능
 
-- ✨ **더 빠른 모델 선택과 강화된 모델 지원:** 채팅 작성창에서 모델을 전환하세요. Amazon Bedrock에서 Claude Haiku 5.5를 사용하고, OpenRouter에서 더 정확한 Kimi K3 기능을 이용하며, Vercel AI Gateway에서 수정된 Gemini 4 Argon 한도를 적용하세요.
-- 🧭 **더 안정적인 터미널, 편집, 채팅 및 원격 워크플로:** 원할 때 명령 출력을 기본적으로 접고, 편집 실패 원인을 더 명확히 확인하며, 추론 및 API 행을 계속 표시하고, 원격 워크스페이스의 시작 및 프록시 문제를 방지하세요.
-- 🔌 **확장된 MCP 마켓플레이스:** MCP 마켓플레이스를 통해 Zoo Code를 AnySearch, Mailtea, Tradehand에 연결하세요.
+- 🤖 새 모델: OpenAI 및 OpenAI - ChatGPT Plus/Pro (Codex) 제공업체에서 GPT-6.3 Astra를 사용할 수 있습니다. 1M 컨텍스트 윈도우를 갖춘 MiniMax M4를 추가했습니다. Anthropic 제공업체에 Claude Fable 5.2를 추가했습니다.
+- 💻 Inline Terminal: 설정 → Features → Terminal에서 Inline Terminal이 사용할 셸을 선택하세요. 빈 값은 VS Code의 기본 셸로 대체됩니다.
+- 🧰 MCP 도구: Zoo Code는 현재 작업에 맞춰 MCP 도구의 우선순위를 정하고 서버가 많은 도구를 노출할 때 가장 잘 맞는 도구만 보냅니다. 순위가 지정된 선택은 턴이 바뀌어도 유지됩니다.
 
 ## Zoo Code가 당신을 위해 무엇을 할 수 있을까요?
 
@@ -107,7 +107,7 @@ Zoo Code 확장 프로그램을 실행하는 방법에는 여러 가지가 있�
 
 VSCode에서 `F5`를 누르거나 **실행** → **디버깅 시작**으로 이동하세요. 그러면 Zoo Code 확장 프로그램이 실행되는 새 VSCode 창이 열립니다.
 
-- 웹뷰 변경 사항은 즉시 나타납니다.
+- 웹뷰 빌드가 끝나면 **Developer: Reload Webviews**를 실행하여 변경 사항을 확인하세요.
 - 핵심 확장 프로그램 변경 사항도 자동으로 핫 리로드됩니다.
 
 ### 자동 VSIX 설치

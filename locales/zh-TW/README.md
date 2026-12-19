@@ -43,11 +43,11 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 - **更可靠的終端機與編輯工作流程** — 修正終端機過早完成、工作狀態競爭、上下文管理、差異更新編輯和供應商專用工具使用等問題。
 - **更完整的工作區控制** — 支援規則管理、依模式限制 MCP、多根工作區路徑控制、模型推理選項，以及完成後的變更檢閱操作。
 
-## v3.92.0 新功能
+## Zoo Code v3.102.0 新功能
 
-- ✨ **更快速的模型選擇與更強大的模型支援：** 直接從聊天輸入框切換模型。在 Amazon Bedrock 上使用 Claude Haiku 5.5；在 OpenRouter 上取得更準確的 Kimi K3 功能；在 Vercel AI Gateway 上使用修正後的 Gemini 4 Argon 限制。
-- 🧭 **更可靠的終端機、編輯、聊天與遠端工作流程：** 可依需求預設收合命令輸出、更清楚地查看編輯失敗原因、讓推理與 API 列保持可見，並避免遠端工作區中的啟動與 Proxy 問題。
-- 🔌 **擴充 MCP 市集：** 透過 MCP 市集將 Zoo Code 連線至 AnySearch、Mailtea 和 Tradehand。
+- 🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商現已支援 GPT-6.3 Astra。新增具備 1M 上下文視窗的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。
+- 💻 Inline Terminal：可在設定 → Features → Terminal 中選擇 Inline Terminal 使用的 Shell。留空則回退到 VS Code 的預設 Shell。
+- 🧰 MCP 工具：Zoo Code 會根據目前任務對 MCP 工具進行排序，當伺服器暴露大量工具時只發送最符合的工具。排序後的選擇會在多輪之間保留。
 
 ## Zoo Code 能為您做什麼？
 
@@ -105,7 +105,7 @@ pnpm install
 
 在 VSCode 中按 `F5`（或前往 **執行** → **開始偵錯**）。這將在執行 Zoo Code 擴充功能的新 VSCode 視窗中開啟。
 
-- 對 webview 的變更將立即顯示。
+- webview 建置完成後，執行 **Developer: Reload Webviews** 以查看變更。
 - 對核心擴充功能的變更也將自動熱重載。
 
 ### 自動化 VSIX 安裝

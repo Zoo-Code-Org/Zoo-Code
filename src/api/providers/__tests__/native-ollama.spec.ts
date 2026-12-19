@@ -1,6 +1,7 @@
 // pnpm exec vitest run api/providers/__tests__/native-ollama.spec.ts
 
 import { Anthropic } from "@anthropic-ai/sdk"
+import type { ChatRequest } from "ollama"
 
 import { NativeOllamaHandler } from "../native-ollama"
 import { ApiHandlerOptions } from "../../../shared/api"
@@ -13,8 +14,6 @@ import { collectStream } from "../../../test-utils/stream"
 
 // Mock the ollama package
 const mockChat = vitest.fn()
-const mockIsProxyEnabled = vi.hoisted(() => vitest.fn(() => false))
-vitest.mock("../../../utils/networkProxy", () => ({ isProxyEnabled: mockIsProxyEnabled }))
 
 // Use vi.hoisted to define mocks that can be referenced both inside and outside the hoisted vi.mock
 const mockedOllama = vi.hoisted(() => ({
@@ -53,6 +52,9 @@ vitest.mock("../fetchers/ollama", async (importOriginal) => {
 })
 
 const mockGetOllamaModels = vitest.mocked(getOllamaModels)
+
+const pngImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6V8AAAAASUVORK5CYII="
+const webpImage = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
 
 // Bound await helper: mutation runs time out at 5000ms per mutant, so a test
 // that would hang under a mutant must fail fast instead. Capture the native
@@ -210,7 +212,7 @@ describe("NativeOllamaHandler", () => {
 									source: {
 										type: "base64",
 										media_type: "image/png",
-										data: "imgdata",
+										data: pngImage,
 									},
 								},
 								{ type: "text", text: "line two" },
@@ -236,7 +238,7 @@ describe("NativeOllamaHandler", () => {
 						}),
 						expect.objectContaining({
 							role: "user",
-							images: ["imgdata"],
+							images: [Buffer.from(pngImage, "base64")],
 						}),
 					]),
 				}),
@@ -249,6 +251,25 @@ describe("NativeOllamaHandler", () => {
 			)
 			expect(toolResultMessage.images).toBeUndefined()
 		})
+
+		it.each(["user image", "tool result"] as const)(
+			"rejects malformed base64 in a %s before chat",
+			async (input) => {
+				const image: Anthropic.ImageBlockParam = {
+					type: "image",
+					source: { type: "base64", media_type: "image/png", data: "invalid!" },
+				}
+				const content: Anthropic.Messages.MessageParam["content"] =
+					input === "user image"
+						? [image]
+						: [{ type: "tool_result", tool_use_id: "tool-1", content: [image] }]
+
+				await expect(
+					collectStream(handler.createMessage("System", [{ role: "user", content }])),
+				).rejects.toThrow("Invalid base64 image data for Ollama")
+				expect(mockChat).not.toHaveBeenCalled()
+			},
+		)
 
 		it("should drop unknown block types in tool_result content (empty string contribution)", async () => {
 			mockChat.mockImplementation(async function* () {
@@ -1099,11 +1120,9 @@ describe("NativeOllamaHandler", () => {
 			expect(removeEventListenerSpy).toHaveBeenCalledWith("abort", registeredHandler)
 		})
 
-		it("should forward the abort signal to model discovery so discovery is cancellable", async () => {
+		it("keeps shared discovery active when a prompt waiter aborts", async () => {
 			const controller = new AbortController()
-			// Keep discovery pending so the linkage between the forwarded
-			// signal and the caller's signal is observable while discovery is
-			// still in flight (a settled call detaches the linkage).
+			// Keep discovery pending while this caller detaches.
 			mockGetOllamaModels.mockImplementation(
 				() => new Promise<Awaited<ReturnType<typeof getOllamaModels>>>(() => {}),
 			)
@@ -1114,16 +1133,14 @@ describe("NativeOllamaHandler", () => {
 				await Promise.resolve()
 			}
 
-			// Discovery must be cancellable: the per-request signal is forwarded
-			// to the fetcher (not just raced against). Aborting the caller's
-			// signal must abort the forwarded signal while discovery is pending.
+			// The shared fetch owns its timeout signal.
 			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
 			const forwarded = mockGetOllamaModels.mock.calls[0]?.[2]?.signal
 			expect(forwarded).toBeInstanceOf(AbortSignal)
 			expect(forwarded?.aborted).toBe(false)
 
 			controller.abort()
-			expect(forwarded?.aborted).toBe(true)
+			expect(forwarded?.aborted).toBe(false)
 
 			await expect(promise).rejects.toMatchObject({ name: "AbortError" })
 		})
@@ -1408,6 +1425,168 @@ describe("NativeOllamaHandler", () => {
 			await handler.ensureModelFetched()
 			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
 		})
+
+		it("makes the detected context window available before a request", async () => {
+			mockGetOllamaModels.mockResolvedValueOnce({
+				llama2: {
+					contextWindow: 1_000_000,
+					maxTokens: 4096,
+					supportsImages: false,
+					supportsPromptCache: true,
+				},
+			})
+
+			expect(handler.getModel().info.contextWindow).toBe(128_000)
+
+			await handler.ensureModelFetched()
+
+			expect(handler.getModel().info.contextWindow).toBe(1_000_000)
+			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+		})
+
+		it("skips subsequent fetches after models are populated", async () => {
+			await handler.ensureModelFetched()
+			mockGetOllamaModels.mockClear()
+
+			await handler.fetchModel()
+
+			expect(mockGetOllamaModels).not.toHaveBeenCalled()
+		})
+
+		it("deduplicates concurrent metadata fetches", async () => {
+			await Promise.all([handler.ensureModelFetched(), handler.ensureModelFetched()])
+
+			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+		})
+
+		it("allows a later fetch after a rejected request", async () => {
+			mockGetOllamaModels.mockRejectedValueOnce(new Error("network down"))
+
+			await expect(handler.ensureModelFetched()).rejects.toThrow("network down")
+			await handler.ensureModelFetched()
+
+			expect(mockGetOllamaModels).toHaveBeenCalledTimes(2)
+		})
+	})
+
+	describe("catalog cancellation property", () => {
+		const entries = ["fetch", "ensure", "stream", "prompt"] as const
+		const cases = entries.flatMap((first) =>
+			entries.flatMap((second) =>
+				[0, 1].flatMap((cancelled) =>
+					[false, true].map((settleFirst) => ({ first, second, cancelled, settleFirst })),
+				),
+			),
+		)
+
+		it("keeps a streaming caller alive when a concurrent prompt times out", async () => {
+			vi.useFakeTimers()
+			try {
+				let finish = () => {}
+				mockGetOllamaModels.mockImplementationOnce(
+					(_url, _key, options) =>
+						new Promise((resolve, reject) => {
+							finish = () => resolve({ llama2: { contextWindow: 1_000_000, supportsPromptCache: false } })
+							options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+								once: true,
+							})
+						}),
+				)
+				mockChat.mockResolvedValue({
+					async *[Symbol.asyncIterator]() {
+						yield { message: { content: "ok" } }
+					},
+				})
+				const prompt = handler.completePrompt("Prompt", { timeoutMs: 10 })
+				const rejected = expect(prompt).rejects.toMatchObject({ name: "AbortError" })
+				const stream = collectStream(handler.createMessage("System", []))
+				await vi.advanceTimersByTimeAsync(10)
+				await rejected
+				expect(mockGetOllamaModels.mock.calls[0]?.[2]?.signal?.aborted).toBe(false)
+				finish()
+				await expect(stream).resolves.toContainEqual({ type: "text", text: "ok" })
+				expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it.each(["empty", "error"] as const)("retries a shared %s result", async (result) => {
+			if (result === "empty") mockGetOllamaModels.mockResolvedValueOnce({})
+			else mockGetOllamaModels.mockRejectedValueOnce(new Error("network down"))
+			const first = await Promise.allSettled([handler.fetchModel(), handler.ensureModelFetched()])
+			expect(first.map(({ status }) => status)).toEqual(
+				result === "empty" ? ["fulfilled", "fulfilled"] : ["rejected", "rejected"],
+			)
+			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+			await Promise.all([handler.ensureModelFetched(), handler.fetchModel()])
+			expect(mockGetOllamaModels).toHaveBeenCalledTimes(2)
+		})
+
+		it.each(cases)(
+			"isolates cancellation: $first/$second, caller $cancelled, settled $settleFirst",
+			async ({ first, second, cancelled, settleFirst }) => {
+				// Property: cancelling one waiter must not reject a live waiter.
+				// Enumerate both caller orders, all entry points, and both settle orders.
+				const models = { llama2: { contextWindow: 1_000_000, maxTokens: 4096, supportsPromptCache: false } }
+				let finish = () => {}
+				mockGetOllamaModels.mockImplementationOnce(
+					(_url, _key, options) =>
+						new Promise((resolve, reject) => {
+							finish = () => resolve(models)
+							options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+								once: true,
+							})
+						}),
+				)
+				mockChat.mockImplementation(async (request: { stream: boolean }) =>
+					request.stream
+						? {
+								async *[Symbol.asyncIterator]() {
+									yield { message: { content: "ok" } }
+								},
+							}
+						: { message: { content: "ok" } },
+				)
+				const controllers = [new AbortController(), new AbortController()]
+				const start = (entry: (typeof entries)[number], signal: AbortSignal): Promise<unknown> => {
+					switch (entry) {
+						case "fetch":
+							return handler.fetchModel(signal)
+						case "ensure":
+							return handler.ensureModelFetched(signal)
+						case "stream":
+							return collectStream(
+								handler.createMessage("System", [], makeCreateMessageMetadata({ abortSignal: signal })),
+							)
+						case "prompt":
+							return handler.completePrompt("Prompt", { abortSignal: signal })
+					}
+				}
+				const outcomes = [start(first, controllers[0].signal), start(second, controllers[1].signal)].map(
+					(promise) =>
+						promise.then(
+							() => "done",
+							() => "cancelled",
+						),
+				)
+				if (settleFirst) {
+					finish()
+					await Promise.all(outcomes)
+				}
+				controllers[cancelled].abort()
+				if (!settleFirst) {
+					expect(await outcomes[cancelled]).toBe("cancelled")
+					expect(mockGetOllamaModels.mock.calls[0]?.[2]?.signal?.aborted).toBe(false)
+					finish()
+				}
+				expect(await outcomes[1 - cancelled]).toBe("done")
+				expect(handler.getModel().info.contextWindow).toBe(1_000_000)
+				expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+				await handler.fetchModel()
+				expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
+			},
+		)
 	})
 
 	describe("tool calling", () => {
@@ -2001,12 +2180,13 @@ describe("NativeOllamaHandler", () => {
 									source: {
 										type: "base64",
 										media_type: "image/png",
-										data: "imgdata",
+										data: pngImage,
 									},
 								},
 							],
 						},
 						{ type: "text", text: "please continue" },
+						{ type: "image", source: { type: "base64", media_type: "image/webp", data: webpImage } },
 					],
 				},
 			]
@@ -2014,19 +2194,20 @@ describe("NativeOllamaHandler", () => {
 			const stream = handler.createMessage("System", messages)
 			await collectStream(stream)
 
-			const callArgs = mockChat.mock.calls[0][0] as any
-
-			// The tool result uses the native "tool" role and is text-only.
-			const toolMessage = callArgs.messages.find((m: any) => m.role === "tool")
-			expect(toolMessage).toBeDefined()
-			expect(toolMessage.tool_name).toBe("read_file")
-			expect(toolMessage.images).toBeUndefined()
-
-			// The image is carried by the adjacent user message.
-			const userMessage = callArgs.messages.find(
-				(m: any) => m.role === "user" && Array.isArray(m.images) && m.images.includes("imgdata"),
+			expect(mockChat).toHaveBeenCalledWith(
+				expect.objectContaining({
+					messages: expect.arrayContaining([
+						expect.objectContaining({ role: "tool", tool_name: "read_file" }),
+						expect.objectContaining({
+							role: "user",
+							content: "please continue",
+							images: [Buffer.from(webpImage, "base64"), Buffer.from(pngImage, "base64")],
+						}),
+					]),
+				}),
 			)
-			expect(userMessage).toBeDefined()
+			const request: ChatRequest = mockChat.mock.calls[0][0]
+			expect(request.messages?.find((message) => message.role === "tool")?.images).toBeUndefined()
 		})
 
 		it("should not leak images from one tool result into another", async () => {
@@ -2052,7 +2233,7 @@ describe("NativeOllamaHandler", () => {
 								{ type: "text", text: "a" },
 								{
 									type: "image",
-									source: { type: "base64", media_type: "image/png", data: "img-a" },
+									source: { type: "base64", media_type: "image/png", data: pngImage },
 								},
 							],
 						},
@@ -2080,7 +2261,7 @@ describe("NativeOllamaHandler", () => {
 			// The single image is delivered once via the adjacent user message.
 			const userImageMessages = callArgs.messages.filter((m: any) => m.role === "user" && Array.isArray(m.images))
 			expect(userImageMessages).toHaveLength(1)
-			expect(userImageMessages[0].images).toEqual(["img-a"])
+			expect(userImageMessages[0].images).toEqual([Buffer.from(pngImage, "base64")])
 		})
 
 		it("should reject with AbortError when the abort signal fires during model discovery", async () => {
@@ -2394,42 +2575,6 @@ describe("NativeOllamaHandler", () => {
 					},
 				}),
 			)
-		})
-
-		it.each([
-			["completePrompt", (h: NativeOllamaHandler) => h.completePrompt("Test prompt")],
-			["createMessage", (h: NativeOllamaHandler) => collectStream(h.createMessage("sys", []))],
-		])("should not send the API key to the debug proxy over cleartext loopback (%s)", async (_name, run) => {
-			mockIsProxyEnabled.mockReturnValue(true)
-			const warnSpy = vitest.spyOn(console, "warn").mockImplementation(() => {})
-			mockChat.mockImplementation(async (req: { stream?: boolean }) =>
-				req.stream
-					? (async function* () {
-							yield { message: { content: "Response" } }
-						})()
-					: { message: { content: "Response" } },
-			)
-			try {
-				await run(makeHandler({ ollamaBaseUrl: "http://127.0.0.1:11434", ollamaApiKey: "test-api-key-123" }))
-				expect(OllamaMock.mock.calls[0][0].headers).toBeUndefined()
-			} finally {
-				mockIsProxyEnabled.mockReturnValue(false)
-				warnSpy.mockRestore()
-			}
-		})
-
-		it("should still send the API key over HTTPS when the debug proxy is active", async () => {
-			mockIsProxyEnabled.mockReturnValue(true)
-			mockChat.mockResolvedValue({ message: { content: "Response" } })
-			try {
-				await makeHandler({
-					ollamaBaseUrl: "https://ollama.example.com:11434",
-					ollamaApiKey: "test-api-key-123",
-				}).completePrompt("Test prompt")
-				expect(OllamaMock.mock.calls[0][0].headers).toEqual({ Authorization: "Bearer test-api-key-123" })
-			} finally {
-				mockIsProxyEnabled.mockReturnValue(false)
-			}
 		})
 
 		it("should default the client host to localhost when no base URL is configured", async () => {
@@ -2803,7 +2948,7 @@ describe("NativeOllamaHandler", () => {
 			// The external-abort path must be the only abort: the cleared timer must
 			// not fire a second client.abort() afterwards.
 			expect(abortCount).toBe(1)
-			await new Promise((resolve) => setTimeout(resolve, 150))
+			await new Promise((resolve) => nativeSetTimeout(resolve, 150))
 			expect(abortCount).toBe(1)
 			resolveFetch?.()
 		})
@@ -2939,9 +3084,9 @@ describe("NativeOllamaHandler", () => {
 			await withDeadline(settledDiscovery, 500)
 			expect(mockChat).not.toHaveBeenCalled()
 			expect(mockGetOllamaModels).toHaveBeenCalledTimes(1)
-			// The external signal must reach the discovery fetch itself, so an
-			// aborted request is cancelled at the network level, not just raced.
-			expect(mockGetOllamaModels.mock.calls[0]?.[2]?.signal).toBe(controller.signal)
+			// Cancelling this stream must not cancel the shared discovery.
+			expect(mockGetOllamaModels.mock.calls[0]?.[2]?.signal).not.toBe(controller.signal)
+			expect(mockGetOllamaModels.mock.calls[0]?.[2]?.signal?.aborted).toBe(false)
 			expect(clientAborted).toBe(true)
 
 			// Settle the held discovery fetch so no promise is left dangling.

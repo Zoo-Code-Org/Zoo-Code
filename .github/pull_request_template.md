@@ -31,15 +31,28 @@ Write the steps that test your changes. This helps reviewers check your work.
 - Add the test environment details if they matter.
 -->
 
+### Recorded Stream (new provider only)
+
+<!--
+For a new provider PR, paste or link one recorded streaming response here.
+The record must show the finish chunk. If the handler reads cost or usage
+from chunks, the record must also show the usage chunk. Some
+OpenAI-compatible proxies use a different chunk layout than the OpenAI API.
+This record helps reviewers check the real chunk layout.
+-->
+
 ### Pre-Submission Checklist
 
 <!-- Complete this checklist before you mark your PR as ready for review. -->
 
 - [ ] **Issue Linked**: This PR is linked to an approved GitHub Issue (see "Related GitHub Issue" above).
+- [ ] **Listing Discussion** (new provider or MCP server only): I opened a GitHub Discussion for this listing and linked it in the PR description.
+- [ ] **Recorded Stream** (new provider only): I added one recorded streaming response. It shows the finish chunk. If the handler reads cost or usage from chunks, it also shows the usage chunk.
 - [ ] **Scope**: My changes are focused on the linked issue (one major feature/fix per PR).
 - [ ] **Self-Review**: I reviewed my own code with care.
 - [ ] **Writing Style**: The PR title and description use Simplified Technical English (ASD-STE100): short sentences, plain words, active voice, one idea per sentence, no contractions.
 - [ ] **Testing**: New and/or updated tests have been added to cover my changes (if applicable).
+- [ ] **Test Helpers** (test changes only): Shared test helpers (`src/test-utils/`, `@/utils/test-utils`) are used only for mechanical duplication; test intent and scenario-specific mocks remain visible.
 - [ ] **Visual Snapshot** (UI changes only): If a user would notice this change at a glance (layout, theme tokens, brand elements, empty/error states), I added or updated a `*.visual.tsx` snapshot in `webview-ui/`. See `webview-ui/AGENTS.md` → "When a UI change needs a snapshot".
 - [ ] **Documentation Impact**: I checked if my changes need documentation updates (see "Documentation Updates" section below).
 - [ ] **Contribution Guidelines**: I read and agree to the [Contributor Guidelines](/CONTRIBUTING.md).

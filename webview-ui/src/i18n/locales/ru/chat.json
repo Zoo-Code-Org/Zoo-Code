@@ -1,17 +1,14 @@
 {
-	"greeting": "Добро пожаловать в Zoo Code!",
 	"task": {
 		"title": "Задача",
 		"expand": "Развернуть задачу",
 		"collapse": "Свернуть задачу",
 		"seeMore": "Показать больше",
-		"seeLess": "Показать меньше",
 		"tokens": "Токенов",
 		"cache": "Кэш",
 		"apiCost": "Стоимость API",
 		"size": "Размер",
 		"contextWindow": "Длина контекста",
-		"closeAndStart": "Закрыть задачу и начать новую",
 		"export": "Экспортировать историю задач",
 		"delete": "Удалить задачу (Shift + клик для пропуска подтверждения)",
 		"condenseContext": "Интеллектуально сжать контекст",
@@ -19,7 +16,6 @@
 		"openUiHistory": "Открыть историю UI",
 		"backToParentTask": "Родительская задача",
 		"waitingOnSubtask": "Ожидание подзадачи",
-		"goToSubtask": "Перейти к подзадаче",
 		"steerRemotely": "Steer this task remotely",
 		"steerRemotelyHint": "Sends this task's conversation, file contents, and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply, and continue the task from the dashboard.",
 		"steerRemotelyNeedsGateway": "Switch this profile to Zoo Gateway before you can steer the task remotely.",
@@ -32,7 +28,11 @@
 	"unpin": "Открепить",
 	"pin": "Закрепить",
 	"fileChangesInConversation": {
-		"header": "{{count}} файл(ов) изменено в этом разговоре"
+		"header_one": "{{count}} файл изменен в этом разговоре",
+		"header_few": "{{count}} файла изменено в этом разговоре",
+		"header_many": "{{count}} файлов изменено в этом разговоре",
+		"header_other": "{{count}} файла изменено в этом разговоре",
+		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}"
 	},
 	"retry": {
 		"title": "Повторить",
@@ -96,19 +96,16 @@
 		"tooltip": "Завершить текущую задачу"
 	},
 	"stop": {
-		"title": "Остановить",
-		"tooltip": "Остановить текущую задачу"
+		"title": "Остановить"
 	},
 	"cancel": {
-		"title": "Отмена",
-		"tooltip": "Отменить текущую операцию"
+		"title": "Отмена"
 	},
 	"enqueueMessage": "Добавить сообщение в очередь (будет отправлено после завершения текущей задачи)",
 	"scrollToBottom": "Прокрутить чат вниз",
 	"scrollToLatestCheckpoint": "Прокрутить к предыдущему чекпоинту",
 	"about": "Zoo Code — это целая команда разработчиков ИИ в вашем редакторе.",
 	"docs": "Ознакомьтесь с нашей <DocsLink>документацией</DocsLink>, чтобы узнать больше.",
-	"onboarding": "Ваш список задач в этом рабочем пространстве пуст.",
 	"rooTips": {
 		"customizableModes": {
 			"title": "Настраиваемые режимы",
@@ -143,7 +140,6 @@
 		"noResults": "Ничего не найдено"
 	},
 	"addImages": "Добавить изображения к сообщению",
-	"sendMessage": "Отправить сообщение",
 	"pressToSend": "Нажми {{keyCombination}} для отправки",
 	"stopTts": "Остановить синтез речи",
 	"typeMessage": "Введите сообщение...",
@@ -153,7 +149,6 @@
 	"dragFilesImages": "удерживайте shift для перетаскивания файлов/изображений",
 	"errorReadingFile": "Ошибка чтения файла",
 	"noValidImages": "Не удалось обработать ни одно изображение",
-	"separator": "Разделитель",
 	"edit": "Редактировать...",
 	"forNextMode": "для следующего режима",
 	"forPreviousMode": "для предыдущего режима",
@@ -181,7 +176,6 @@
 	},
 	"checkpoint": {
 		"regular": "Точка сохранения",
-		"initializingWarning": "Точка сохранения еще инициализируется... Если это занимает слишком много времени, вы можете отключить точки сохранения в <settingsLink>настройках</settingsLink> и перезапустить задачу.",
 		"menu": {
 			"viewDiff": "Просмотреть различия",
 			"more": "Больше опций",
@@ -208,10 +202,8 @@
 		"wantsToEdit": "Zoo хочет отредактировать этот файл",
 		"wantsToEditOutsideWorkspace": "Zoo хочет отредактировать этот файл вне рабочей области",
 		"wantsToEditProtected": "Zoo хочет отредактировать защищённый файл конфигурации",
-		"wantsToCreate": "Zoo хочет создать новый файл",
 		"wantsToSearchReplace": "Zoo хочет выполнить поиск и замену в этом файле",
 		"didSearchReplace": "Zoo выполнил поиск и замену в этом файле",
-		"wantsToInsert": "Zoo хочет вставить содержимое в этот файл",
 		"wantsToInsertWithLineNumber": "Zoo хочет вставить содержимое в этот файл на строку {{lineNumber}}",
 		"wantsToInsertAtEnd": "Zoo хочет добавить содержимое в конец этого файла",
 		"wantsToReadAndXMore": "Zoo хочет прочитать этот файл и еще {{count}}",
@@ -234,14 +226,11 @@
 		"wantsToViewTopLevelOutsideWorkspace": "Zoo хочет просмотреть файлы верхнего уровня в этой директории (вне рабочего пространства)",
 		"didViewTopLevelOutsideWorkspace": "Zoo просмотрел файлы верхнего уровня в этой директории (вне рабочего пространства)",
 		"wantsToViewRecursiveOutsideWorkspace": "Zoo хочет рекурсивно просмотреть все файлы в этой директории (вне рабочего пространства)",
-		"didViewRecursiveOutsideWorkspace": "Zoo рекурсивно просмотрел все файлы в этой директории (вне рабочего пространства)",
-		"wantsToViewMultipleDirectories": "Zoo хочет просмотреть несколько директорий"
+		"didViewRecursiveOutsideWorkspace": "Zoo рекурсивно просмотрел все файлы в этой директории (вне рабочего пространства)"
 	},
-	"commandOutput": "Вывод команды",
 	"commandExecution": {
 		"running": "Выполняется",
 		"abort": "Прервать",
-		"pid": "PID: {{pid}}",
 		"exitStatus": "Завершено со статусом {{exitCode}}",
 		"malformedCommand": "Некорректная команда: синтаксическая ошибка shell",
 		"manageCommands": "Управление разрешениями команд",
@@ -251,14 +240,9 @@
 		"removeFromAllowed": "Удалить из списка разрешенных",
 		"addToDenied": "Добавить в список запрещенных",
 		"removeFromDenied": "Удалить из списка запрещенных",
-		"abortCommand": "Прервать выполнение команды",
-		"expandOutput": "Развернуть вывод",
-		"collapseOutput": "Свернуть вывод",
-		"expandManagement": "Развернуть раздел управления командами",
-		"collapseManagement": "Свернуть раздел управления командами"
+		"pid": "(PID: {{pid}})",
+		"clickToEditPattern": "Нажмите, чтобы изменить шаблон"
 	},
-	"response": "Ответ",
-	"arguments": "Аргументы",
 	"text": {
 		"rooSaid": "Zoo сказал"
 	},
@@ -278,10 +262,8 @@
 	"subtasks": {
 		"wantsToCreate": "Zoo хочет создать новую подзадачу в режиме {{mode}}",
 		"wantsToFinish": "Zoo хочет завершить эту подзадачу",
-		"newTaskContent": "Инструкции по подзадаче",
 		"completionContent": "Подзадача завершена",
 		"resultContent": "Результаты подзадачи",
-		"defaultResult": "Пожалуйста, переходите к следующей задаче.",
 		"completionInstructions": "Подзадача завершена! Вы можете просмотреть результаты и предложить исправления или следующие шаги. Если всё в порядке, подтвердите для возврата результата в родительскую задачу.",
 		"goToSubtask": "Просмотреть задачу"
 	},
@@ -309,9 +291,6 @@
 		"diagnostics": "Получить подробную информацию об ошибке",
 		"proxyProvider": "Похоже, ты используешь провайдера на основе прокси. Убедись, что ты проверил его логи и что он не переписывает запросы Zoo."
 	},
-	"powershell": {
-		"issues": "Похоже, у вас проблемы с Windows PowerShell, пожалуйста, ознакомьтесь с этим"
-	},
 	"autoApprove": {
 		"tooltipManage": "Управление настройками автоматического одобрения",
 		"tooltipStatus": "Авто-одобрение включено для: {{toggles}}",
@@ -320,35 +299,35 @@
 		"all": "Все",
 		"none": "Ни одного",
 		"description": "Выполняйте эти действия, не спрашивая разрешения. Включайте это только для действий, которым вы полностью доверяете.",
-		"selectOptionsFirst": "Выберите хотя бы один вариант ниже, чтобы включить авто-утверждение",
-		"toggleAriaLabel": "Переключить авто-утверждение",
-		"disabledAriaLabel": "Авто-утверждение отключено - сначала выберите опции",
 		"triggerLabelOff": "Авто-утверждение выкл",
 		"triggerLabelOffShort": "Выкл",
 		"triggerLabel_zero": "0 авто-утвержденных",
-		"triggerLabel_one": "1 авто-утвержден",
+		"triggerLabel_one": "{{count}} авто-утвержденное",
+		"triggerLabel_few": "{{count}} авто-утвержденных",
+		"triggerLabel_many": "{{count}} авто-утвержденных",
 		"triggerLabel_other": "{{count}} авто-утвержденных",
-		"triggerLabelAll": "BRRR"
+		"triggerLabelAll": "BRRR",
+		"enabled": "Включено",
+		"toggleAriaLabel": "Переключить авто-одобрение"
 	},
 	"announcement": {
 		"title": "Выпущен Zoo Code {{version}}",
 		"support": "Поддержите Zoo Code, поставив нам звезду на <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Что нового в Zoo Code v3.92.0",
-			"highlight1": "✨ Более быстрый выбор и улучшенная поддержка моделей: Переключай модели прямо в поле ввода чата. Используй Claude Haiku 5.5 в Amazon Bedrock, получай более точные возможности Kimi K3 в OpenRouter и применяй исправленные ограничения Gemini 4 Argon в Vercel AI Gateway.",
-			"highlight2": "🧭 Более надёжные рабочие процессы в терминале, редакторе, чате и удалённых средах: При желании сворачивай вывод команд по умолчанию, получай более понятные сообщения об ошибках редактирования, сохраняй строки рассуждений и API видимыми и избегай проблем с запуском и прокси в удалённых рабочих пространствах.",
-			"highlight3": "🔌 Расширенный маркетплейс MCP: Подключай Zoo Code к AnySearch, Mailtea и Tradehand через маркетплейс MCP."
-		},
-		"cloudAgents": {
-			"heading": "Новое в облаке:",
-			"specialized": "Представляем <bold>Explainer</bold>, <bold>Planner</bold> и <bold>Coder</bold> - трёх специализированных облачных агентов для улучшения ваших рабочих процессов.",
-			"description": "Агенты работают вместе в облаке и могут быть запущены из веб-интерфейса или через Slack.",
-			"tryButton": "Попробовать облачных агентов"
+			"heading": "Что нового в Zoo Code v3.102.0",
+			"highlight0": "🤖 Новые модели: Используй GPT-6.3 Astra у провайдеров OpenAI и OpenAI - ChatGPT Plus/Pro (Codex). Добавлена модель MiniMax M4 с окном контекста 1M. Добавлена модель Claude Fable 5.2 у провайдера Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Выбирай оболочку для Inline Terminal в Настройки → Features → Terminal. Пустое значение откатывается к оболочке по умолчанию, которую сообщает VS Code.",
+			"highlight2": "🧰 Инструменты MCP: Zoo Code упорядочивает инструменты MCP под текущую задачу и отправляет только лучшие совпадения, когда сервер предоставляет много инструментов. Упорядоченные выборы сохраняются между ходами."
 		}
 	},
 	"reasoning": {
 		"thinking": "Обдумывание",
 		"seconds": "{{count}}с"
+	},
+	"instructionRefresh": {
+		"warningHeader": "Не удалось повторно загрузить некоторые инструкции",
+		"description": "Продолжаем с инструкциями, которые удалось загрузить. Источники, которых коснулась проблема:"
 	},
 	"contextManagement": {
 		"tokens": "токены",
@@ -360,8 +339,10 @@
 		"truncation": {
 			"title": "Контекст усечён",
 			"inProgress": "Усечение контекста...",
-			"messagesRemoved": "{{count}} сообщение удалено",
-			"messagesRemoved_other": "{{count}} сообщений удалено",
+			"messagesRemoved_one": "{{count}} сообщение удалено",
+			"messagesRemoved_few": "{{count}} сообщения удалено",
+			"messagesRemoved_many": "{{count}} сообщений удалено",
+			"messagesRemoved_other": "{{count}} сообщения удалено",
 			"description": "Более старые сообщения были удалены из разговора, чтобы остаться в пределах контекстного окна. Это быстрый, но менее сохраняющий контекст подход по сравнению со сжатием."
 		}
 	},
@@ -394,7 +375,10 @@
 	"ask": {
 		"autoApprovedRequestLimitReached": {
 			"title": "Достигнут лимит автоматически одобренных запросов",
-			"description": "Zoo достиг автоматически одобренного лимита в {{count}} API-запрос(ов). Хотите сбросить счетчик и продолжить задачу?",
+			"description_one": "Zoo достиг автоматически одобренного лимита в {{count}} API-запрос. Хотите сбросить счетчик и продолжить задачу?",
+			"description_few": "Zoo достиг автоматически одобренного лимита в {{count}} API-запроса. Хотите сбросить счетчик и продолжить задачу?",
+			"description_many": "Zoo достиг автоматически одобренного лимита в {{count}} API-запросов. Хотите сбросить счетчик и продолжить задачу?",
+			"description_other": "Zoo достиг автоматически одобренного лимита в {{count}} API-запроса. Хотите сбросить счетчик и продолжить задачу?",
 			"button": "Сбросить и продолжить"
 		},
 		"autoApprovedCostLimitReached": {
@@ -406,9 +390,12 @@
 	"codebaseSearch": {
 		"wantsToSearch": "Zoo хочет выполнить поиск в кодовой базе по <code>{{query}}</code>",
 		"wantsToSearchWithPath": "Zoo хочет выполнить поиск в кодовой базе по <code>{{query}}</code> в <code>{{path}}</code>",
-		"didSearch_one": "Найден 1 результат",
-		"didSearch_other": "Найдено {{count}} результатов",
-		"resultTooltip": "Оценка схожести: {{score}} (нажмите, чтобы открыть файл)"
+		"didSearch_one": "Найден {{count}} результат",
+		"didSearch_few": "Найдено {{count}} результата",
+		"didSearch_many": "Найдено {{count}} результатов",
+		"didSearch_other": "Найдено {{count}} результата",
+		"resultTooltip": "Оценка схожести: {{score}} (нажмите, чтобы открыть файл)",
+		"displayError": "Ошибка отображения результатов поиска."
 	},
 	"read-batch": {
 		"approve": {
@@ -453,34 +440,24 @@
 	"editMessage": {
 		"placeholder": "Редактировать сообщение..."
 	},
-	"command": {
-		"triggerDescription": "Запустить команду {{name}}"
-	},
 	"slashCommands": {
-		"tooltip": "Управление слэш-командами",
-		"title": "Слэш-команды",
-		"description": "Используйте встроенные слэш-команды или создавайте пользовательские для быстрого доступа к часто используемым промптам и рабочим процессам. <DocsLink>Документация</DocsLink>",
-		"manageCommands": "Управление слэш-командами в настройках",
-		"builtInCommands": "Встроенные команды",
-		"globalCommands": "Глобальные команды",
-		"workspaceCommands": "Команды рабочего пространства",
-		"globalCommand": "Глобальная команда",
-		"editCommand": "Редактировать команду",
-		"deleteCommand": "Удалить команду",
-		"newGlobalCommandPlaceholder": "Новая глобальная команда...",
-		"newWorkspaceCommandPlaceholder": "Новая команда рабочего пространства...",
-		"deleteDialog": {
-			"title": "Удалить команду",
-			"description": "Вы уверены, что хотите удалить команду \"{{name}}\"? Это действие нельзя отменить.",
-			"cancel": "Отмена",
-			"confirm": "Удалить"
-		}
+		"manageCommands": "Управление слэш-командами в настройках"
 	},
 	"contextMenu": {
 		"noResults": "Нет результатов",
 		"problems": "Проблемы",
 		"terminal": "Терминал",
-		"url": "Вставьте URL для получения содержимого"
+		"url": "Вставьте URL для получения содержимого",
+		"gitCommits": "Коммиты Git",
+		"gitCommitsDescription": "Поиск по истории репозитория",
+		"workingChanges": "Рабочие изменения",
+		"workingChangesDescription": "Текущие незакоммиченные изменения",
+		"commit": "Коммит {{hash}}",
+		"commitHashDescription": "Хеш коммита Git",
+		"addFile": "Добавить файл",
+		"addFolder": "Добавить папку",
+		"commands": "Команды",
+		"modes": "Режимы"
 	},
 	"queuedMessages": {
 		"title": "Сообщения в очереди",
@@ -494,17 +471,30 @@
 		"partial": "{{completed}} из {{total}} задач выполнено",
 		"complete": "{{total}} задач выполнено",
 		"updated": "Список задач обновлен",
-		"completed": "Завершено",
-		"started": "Начато"
+		"listUpdated": "Список задач обновлён",
+		"userEdit": "Правка пользователя",
+		"userEdits": "Правки пользователя",
+		"edit": "Изменить",
+		"done": "Готово",
+		"itemPlaceholder": "Введите задачу",
+		"newItemPlaceholder": "Введите задачу и нажмите Enter, чтобы добавить",
+		"remove": "Удалить",
+		"add": "Добавить",
+		"cancel": "Отмена",
+		"addTodo": "+ Добавить задачу",
+		"status": {
+			"notStarted": "Не начата",
+			"inProgress": "В работе",
+			"completed": "Выполнена"
+		},
+		"deleteDialog": {
+			"title": "Удалить задачу",
+			"description": "Точно удалить эту задачу?",
+			"confirm": "Удалить"
+		}
 	},
-	"tooManyTools": {
-		"title": "Включено слишком много инструментов",
-		"toolsPart_one": "{{count}} инструмент",
-		"toolsPart_other": "{{count}} инструментов",
-		"serversPart_one": "{{count}} сервер MCP",
-		"serversPart_other": "{{count}} серверов MCP",
-		"messageTemplate": "У тебя включено {{tools}} через {{servers}}. Такое большое количество может сбить модель с толку и привести к ошибкам. Постарайся держать это ниже {{threshold}}.",
-		"openMcpSettings": "Открыть настройки MCP"
+	"dynamicToolsStatus": {
+		"summary": "Инструменты MCP, подключённые в этом ходе: {{attached}} из {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Отключённый инструмент проигнорирован",
@@ -517,5 +507,27 @@
 		"title": "Провайдер больше не поддерживается",
 		"message": "Этот провайдер больше недоступен. Выберите поддерживаемого провайдера, чтобы продолжить.",
 		"openSettings": "Открыть настройки"
+	},
+	"zooCodeAuth": {
+		"signIn": "Войти в Zoo Code",
+		"goToDashboard": "Открыть панель управления",
+		"signOut": "Выйти",
+		"avatarAlt": "Аватар",
+		"accountTitle": "Zoo Code: {{account}}",
+		"connected": "Подключено"
+	},
+	"arguments": "Аргументы:",
+	"copyAsMarkdown": "Копировать как Markdown",
+	"openInPreview": "Открыть в предпросмотре",
+	"codeAccordion": {
+		"userEdits": "Правки пользователя",
+		"consoleLogs": "Журналы консоли",
+		"openFileAriaLabel": "Открыть файл: {{path}}"
+	},
+	"diffView": {
+		"hiddenLines_one": "{{count}} скрытая строка",
+		"hiddenLines_few": "{{count}} скрытые строки",
+		"hiddenLines_many": "{{count}} скрытых строк",
+		"hiddenLines_other": "{{count}} скрытой строки"
 	}
 }

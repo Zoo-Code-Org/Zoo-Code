@@ -1,4 +1,13 @@
-import type { ModelInfo } from "../model.js"
+import { z } from "zod"
+
+import { type ModelInfo } from "../model.js"
+import { providerIdentifiers } from "../provider-identifiers.js"
+import {
+	API_MODEL_ID_FIELD,
+	apiModelIdProviderModelShape,
+	createModelIdAccessor,
+	createProviderDefinition,
+} from "./common.js"
 
 // https://platform.deepseek.com/docs/api
 // preserveReasoning enables interleaved thinking mode for tool calls:
@@ -10,6 +19,7 @@ export const deepSeekDefaultModelId: DeepSeekModelId = "deepseek-flash"
 
 export const deepSeekModels = {
 	"deepseek-flash": {
+		displayName: "DeepSeek V4.1 Flash 1214",
 		maxTokens: 384_000,
 		contextWindow: 1_000_000,
 		supportsImages: true,
@@ -22,7 +32,7 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `DeepSeek-V4.1-Flash is DeepSeek's fast multimodal model with image understanding. It supports thinking and non-thinking modes, JSON output, tool calls, chat prefix completion (beta), and FIM completion (beta) in non-thinking mode.`,
+		description: `DeepSeek-V4.1-Flash-1214 is DeepSeek's fast multimodal model with image understanding and stronger agentic capabilities, including parallel tool calls and long-horizon tasks. It supports thinking and non-thinking modes, JSON output, tool calls, chat prefix completion (beta), and FIM completion (beta) in non-thinking mode.`,
 	},
 	"deepseek-v4-flash": {
 		maxTokens: 384_000,
@@ -37,7 +47,7 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `Legacy model name routed to the latest DeepSeek Flash model, which supports image input. Use deepseek-flash for new configurations.`,
+		description: `Legacy model name retired in the DeepSeek-V4.1-Flash-1214 release. Requests are served by DeepSeek-V4.1-Flash-1214 and billed at the Flash price. Use deepseek-flash for new configurations.`,
 	},
 	"deepseek-v4-pro": {
 		displayName: "DeepSeek V4 Pro 0813",
@@ -69,9 +79,21 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `Legacy model name routed to the latest DeepSeek Flash model, which supports image input. Use deepseek-flash for new configurations.`,
+		description: `Legacy model name retired in the DeepSeek-V4.1-Flash-1214 release. Requests are served by DeepSeek-V4.1-Flash-1214 and billed at the Flash price. Use deepseek-flash for new configurations.`,
 	},
 } as const satisfies Record<string, ModelInfo>
 
 // https://api-docs.deepseek.com/quick_start/parameter_settings
 export const DEEP_SEEK_DEFAULT_TEMPERATURE = 0.0
+
+export const deepSeekProviderDefinition = createProviderDefinition({
+	apiProvider: providerIdentifiers.deepseek,
+	modelIdKey: API_MODEL_ID_FIELD,
+	getModelId: createModelIdAccessor(API_MODEL_ID_FIELD),
+	getDefaultModelId: () => deepSeekDefaultModelId,
+	schema: {
+		...apiModelIdProviderModelShape,
+		deepSeekBaseUrl: z.string().optional(),
+		deepSeekApiKey: z.string().optional(),
+	},
+})

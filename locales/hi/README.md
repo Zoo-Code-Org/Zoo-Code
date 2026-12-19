@@ -46,11 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## v3.92.0 में नया क्या है
+## Zoo Code v3.102.0 में नया क्या है
 
-- ✨ **तेज़ model चयन और बेहतर model support:** Chat composer से model बदलें। Amazon Bedrock पर Claude Haiku 5.5 इस्तेमाल करें, OpenRouter पर Kimi K3 की ज़्यादा सटीक capabilities पाएं और Vercel AI Gateway पर Gemini 4 Argon की सुधारी गई limits इस्तेमाल करें।
-- 🧭 **ज़्यादा भरोसेमंद terminal, editing, chat और remote workflows:** अपनी पसंद के अनुसार command output को default रूप से collapse करें, editing failures को ज़्यादा स्पष्ट रूप में देखें, reasoning और API rows को visible रखें और remote workspaces में startup तथा proxy issues से बचें।
-- 🔌 **विस्तारित MCP marketplace:** MCP marketplace के ज़रिए Zoo Code को AnySearch, Mailtea और Tradehand से connect करें।
+- 🤖 नए मॉडल: OpenAI और OpenAI - ChatGPT Plus/Pro (Codex) प्रदाताओं पर GPT-6.3 Astra का उपयोग करें। 1M कॉन्टेक्स्ट विंडो के साथ MiniMax M4 जोड़ा गया है। Anthropic प्रदाता पर Claude Fable 5.2 जोड़ा गया है।
+- 💻 Inline Terminal: सेटिंग्स → Features → Terminal में Inline Terminal के लिए शेल चुनें। खाली मान VS Code की डिफ़ॉल्ट शेल पर वापस आ जाता है।
+- 🧰 MCP टूल: Zoo Code मौजूदा टास्क के अनुसार MCP टूल को रैंक करता है और जब कोई सर्वर बहुत सारे टूल देता है तो केवल सबसे बेहतर मैच भेजता है। रैंक की गई सेलेक्शन हर टर्न में बनी रहती है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 
@@ -108,7 +108,7 @@ pnpm install
 
 वीएसकोड में `F5` दबाएं (या **रन** → **डीबगिंग प्रारंभ करें** पर जाएं)। यह Zoo Code एक्सटेंशन के साथ एक नई वीएसकोड विंडो खोलेगा।
 
-- वेबव्यू में किए गए परिवर्तन तुरंत दिखाई देंगे।
+- वेबव्यू बिल्ड पूरा होने के बाद, परिवर्तन देखने के लिए **Developer: Reload Webviews** चलाएँ।
 - कोर एक्सटेंशन में किए गए परिवर्तन भी स्वचालित रूप से हॉट रीलोड हो जाएंगे।
 
 ### स्वचालित VSIX स्थापना
