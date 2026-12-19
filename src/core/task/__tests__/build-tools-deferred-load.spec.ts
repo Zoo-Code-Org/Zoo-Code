@@ -71,6 +71,8 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 
 		attached.add("render_widget")
 		attached.add("schedule")
+		attached.add("fetch_url")
+		attached.add("web_search")
 
 		const afterAttach = await buildNativeToolsArrayWithRestrictions({
 			task,
@@ -84,6 +86,8 @@ describe("buildNativeToolsArrayWithRestrictions deferred built-in tools", () => 
 		const afterNames = toolNames(afterAttach.tools)
 		expect(afterNames).toContain("render_widget")
 		expect(afterNames).toContain("schedule")
+		expect(afterNames).toContain("fetch_url")
+		expect(afterNames).toContain("web_search")
 		expect(afterNames).toContain("load_tools")
 	})
 

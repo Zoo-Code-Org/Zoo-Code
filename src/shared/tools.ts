@@ -417,6 +417,16 @@ export const DEFERRED_BUILTIN_TOOL_CATALOG: readonly DeferredBuiltinToolEntry[] 
 		keywords: ["widget", "render", "html", "svg", "chart", "diagram", "visual", "ui", "table"],
 	},
 	{
+		name: "fetch_url",
+		summary: "Fetch a public URL and return readable text or JSON.",
+		keywords: ["fetch", "url", "http", "https", "webpage", "page", "read online"],
+	},
+	{
+		name: "web_search",
+		summary: "Search the web for current public information.",
+		keywords: ["web", "search", "internet", "online", "lookup", "news"],
+	},
+	{
 		name: "schedule",
 		summary: "Create, list, or cancel one-shot timers or recurring cron schedules.",
 		keywords: ["schedule", "cron", "timer", "delay", "recurring", "automation"],
