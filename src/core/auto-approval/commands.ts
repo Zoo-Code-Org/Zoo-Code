@@ -244,6 +244,8 @@ export interface CommandDecisionDetail {
 	matchedPattern?: string
 	/** Human-readable shell syntax error, for `malformed_command` decisions. */
 	parseError?: string
+	/** The parser found an opaque expansion that needs user approval. */
+	requiresExplicitApproval?: boolean
 }
 
 /**
@@ -307,7 +309,11 @@ export function getCommandDecisionDetailed(
 
 	// Require explicit approval for dangerous patterns or incomplete extraction
 	if (requiresExplicitApproval || containsDangerousSubstitution(command)) {
-		return { decision: "ask_user", offendingCommand: requiresExplicitApproval ? command : undefined }
+		return {
+			decision: "ask_user",
+			offendingCommand: requiresExplicitApproval ? command : undefined,
+			requiresExplicitApproval,
+		}
 	}
 
 	// If all sub-commands are approved, approve the whole command

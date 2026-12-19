@@ -74,6 +74,14 @@ describe("blanket auto-deny for unapproved commands", () => {
 			})
 		})
 
+		it("names an opaque quoted expansion under blanket denial", async () => {
+			const text = 'echo "$()"'
+			expect(await commandCase(text, { allowedCommands: ["echo"], alwaysDenyUnapprovedCommands: true })).toEqual({
+				decision: "deny",
+				autoDeny: { kind: "dangerous_substitution", command: text },
+			})
+		})
+
 		it("asks for malformed commands with blanket off (normally blocked earlier by the tool)", async () => {
 			expect(await commandCase("sh -c 'echo a")).toEqual({ decision: "ask" })
 		})

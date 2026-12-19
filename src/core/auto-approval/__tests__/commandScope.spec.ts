@@ -1390,7 +1390,15 @@ it("checkAutoApproval command: routes opaque expansions through the layered poli
 	expect(await checkAutoApproval({ state, ask: "command", text })).toEqual({ decision: "ask" })
 	expect(
 		await checkAutoApproval({ state: { ...state, alwaysDenyUnapprovedCommands: true }, ask: "command", text }),
-	).toEqual({ decision: "deny", autoDeny: { kind: "not_allowlisted", command: text } })
+	).toEqual({ decision: "deny", autoDeny: { kind: "dangerous_substitution", command: text } })
+
+	expect(
+		await checkAutoApproval({
+			state: { ...layeredState(["echo"], ["echo"]), alwaysDenyUnapprovedCommands: true },
+			ask: "command",
+			text,
+		}),
+	).toEqual({ decision: "deny", autoDeny: { kind: "denylist", command: text, pattern: "echo" } })
 })
 
 it("checkAutoApproval command: denies a malformed command under blanket and prompts without it", async () => {
