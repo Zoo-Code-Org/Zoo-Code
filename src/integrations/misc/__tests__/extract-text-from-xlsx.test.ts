@@ -222,6 +222,7 @@ describe("formatWorkbook", () => {
 			const worksheet = workbook.addWorksheet("Large")
 			worksheet.getCell("A50000").value = "last included row"
 			worksheet.getCell("A50001").value = "excluded row content"
+			worksheet.getCell("A50002").value = "also excluded"
 			workbook.addWorksheet("Next").getCell("A1").value = "next sheet content"
 
 			expect(formatWorkbook(workbook)).toBe(
@@ -258,6 +259,18 @@ describe("formatWorkbook", () => {
 	})
 
 	describe("workbook formatting limits", () => {
+		it("counts sparse column spans toward the workbook cell budget", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse")
+			for (let row = 1; row <= 16; row++) {
+				sheet.getCell(`XFD${row}`).value = "end"
+			}
+
+			const result = formatWorkbook(workbook)
+			expect(result.match(/end/g)).toHaveLength(15)
+			expect(result).toContain("[... workbook text truncated ...]")
+		})
+
 		it("counts cells across sheets even in rows that emit no text", () => {
 			const workbook = new ExcelJS.Workbook()
 			const blankRow = Array<string>(500).fill("")
