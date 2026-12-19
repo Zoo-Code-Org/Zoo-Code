@@ -92,10 +92,7 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		})
 		if (!response.ok) return null
 		const authServerMeta = (await response.json()) as Record<string, unknown>
-		if (
-			typeof authServerMeta.issuer !== "string" ||
-			authServerMeta.issuer.replace(/\/$/, "") !== authServers[0].replace(/\/$/, "")
-		) {
+		if (typeof authServerMeta.issuer !== "string" || authServerMeta.issuer !== authServers[0]) {
 			console.warn("[MCP OAuth] Discovery issuer does not match the requested issuer")
 			return null
 		}

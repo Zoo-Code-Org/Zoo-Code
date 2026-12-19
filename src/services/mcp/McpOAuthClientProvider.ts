@@ -570,6 +570,9 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		if (!url) {
 			throw new Error("No pending authorization URL — redirectToAuthorization() was not called")
 		}
+		if (!this._authServerMeta) {
+			throw new Error("OAuth authorization server metadata is unavailable")
+		}
 		// The server controls the metadata, so open only a web address.
 		if (url.protocol !== "https:" && url.protocol !== "http:") {
 			throw new Error(`The authorization URL uses an unsupported scheme: ${url.protocol}`)

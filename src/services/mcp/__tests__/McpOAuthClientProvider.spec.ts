@@ -1458,6 +1458,17 @@ describe("McpOAuthClientProvider", () => {
 	})
 
 	describe("openBrowser", () => {
+		it("does not open the browser when discovery metadata is unavailable", async () => {
+			setupCallbackServerMock()
+			mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/"))
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await provider.redirectToAuthorization(new URL("https://auth.example.com/authorize?client_id=test"))
+
+			await expect(provider.openBrowser()).rejects.toThrow("metadata is unavailable")
+			expect(vscode.env.openExternal).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
 		it("should open the pending authorization URL in the browser", async () => {
 			setupCallbackServerMock()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())

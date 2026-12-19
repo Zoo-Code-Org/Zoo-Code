@@ -37,10 +37,12 @@ describe("fetchOAuthAuthServerMetadata", () => {
 
 	// Invariant: McpOAuthRefreshToken.BoundEndpoint. Discovery cannot claim another issuer.
 	it.each([
+		["https://auth.example.com/realm", "https://auth.example.com/realm", true],
 		["https://auth.example.com", "https://other.example.com", false],
-		["https://auth.example.com/realm/", "https://auth.example.com/realm", true],
-		["https://auth.example.com/realm", "https://auth.example.com/realm/", true],
+		["https://auth.example.com/realm/", "https://auth.example.com/realm", false],
+		["https://auth.example.com/realm", "https://auth.example.com/realm/", false],
 		["https://auth.example.com/realm//", "https://auth.example.com/realm", false],
+		["https://auth.example.com/realm", "https://auth.example.com/realm//", false],
 		["https://auth.example.com/realm", undefined, false],
 		["https://auth.example.com/realm", "https://auth.example.com/other", false],
 	])("binds discovery %s to issuer %s", async (advertised, issuer, accepted) => {
