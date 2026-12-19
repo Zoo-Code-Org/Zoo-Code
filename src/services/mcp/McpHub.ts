@@ -900,7 +900,8 @@ export class McpHub {
 				}
 
 				transport = new StreamableHTTPClientTransport(new URL(configInjected.url), {
-					authProvider,
+					// The SDK must not discover or register a client after our discovery failed.
+					authProvider: authProvider.hasMetadata ? authProvider : undefined,
 					requestInit: { headers: configInjected.headers },
 				})
 
@@ -1032,6 +1033,9 @@ export class McpHub {
 						await streamableHttpAuthProvider.close()
 						await this.reconnectOAuthConnection(connection, config)
 						return
+					}
+					if (!streamableHttpAuthProvider.hasMetadata) {
+						throw new Error("OAuth authorization server metadata is unavailable")
 					}
 
 					// Mark this connection as "connecting" and detach the toast +
@@ -1238,6 +1242,10 @@ export class McpHub {
 		const oauthClientId = expanded.type === "streamable-http" ? expanded.oauth?.clientId : undefined
 		// The caller ends a flow that returns without an outcome as "failed".
 		if (!serverUrl || !this.secretStorage) return
+		if (!authProvider.hasMetadata) {
+			await this._failOAuthFlow(connection, flow, new Error("OAuth authorization server metadata is unavailable"))
+			return
+		}
 		let tokenChangedDuringRead = false
 		const unsubscribe = flow.addCleanup(
 			this.secretStorage.onDidChange(

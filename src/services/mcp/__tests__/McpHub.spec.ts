@@ -421,6 +421,7 @@ describe("McpHub", () => {
 			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
 			const Client = clientModule.Client as ReturnType<typeof vi.fn>
 			const mockAuthProvider = {
+				hasMetadata: true,
 				registerClientIfNeeded: vi.fn(),
 				close: vi.fn().mockResolvedValue(undefined),
 			}
@@ -513,6 +514,7 @@ describe("McpHub", () => {
 			const clientModule = await import("@modelcontextprotocol/sdk/client/index.js")
 			const Client = clientModule.Client as ReturnType<typeof vi.fn>
 			const mockAuthProvider = {
+				hasMetadata: !expectedSkip,
 				registerClientIfNeeded: vi.fn().mockResolvedValue(undefined),
 				close: vi.fn().mockResolvedValue(undefined),
 			}
@@ -580,6 +582,7 @@ describe("McpHub", () => {
 					}),
 			)
 			const mockAuthProvider = {
+				hasMetadata: true,
 				registerClientIfNeeded: vi.fn(),
 				close: vi.fn().mockResolvedValue(undefined),
 			} as unknown as McpOAuthClientProvider
@@ -2948,6 +2951,7 @@ describe("McpHub", () => {
 			vsc = await import("vscode")
 
 			mockAuthProvider = {
+				hasMetadata: true,
 				openBrowser: vi.fn().mockResolvedValue(undefined),
 				waitForAuthCode: vi.fn().mockResolvedValue("auth-code-123"),
 				exchangeCodeForTokens: vi.fn().mockResolvedValue(undefined),
@@ -3733,7 +3737,21 @@ describe("McpHub", () => {
 			}
 		})
 
-		it.each([true, false])("bounds rejected-token retries after discovery (metadata=%s)", async (hasMetadata) => {
+		it("does not give the SDK an OAuth provider when discovery failed", async () => {
+			await setupRejectingServer(0, false)
+			const hub = await createHubWithSavedToken()
+			try {
+				const sdk = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				expect(vi.mocked(sdk.StreamableHTTPClientTransport).mock.calls[0][1]).toMatchObject({
+					authProvider: undefined,
+				})
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		it("bounds rejected-token retries after discovery", async () => {
+			const hasMetadata = true
 			const { connectCount } = await setupRejectingServer(Number.POSITIVE_INFINITY, hasMetadata)
 			const hub = await createHubWithSavedToken()
 			try {
@@ -3748,6 +3766,19 @@ describe("McpHub", () => {
 				// Let any remaining detached work settle; the count must stay bounded.
 				await new Promise((resolve) => setTimeout(resolve, 20))
 				expect(connectCount()).toBe(1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		it("fails a 401 without validated metadata before starting an OAuth flow", async () => {
+			const { connectCount } = await setupRejectingServer(Number.POSITIVE_INFINITY, false)
+			const hub = await createHubWithSavedToken()
+			try {
+				const connection = hub.connections.find((candidate) => candidate.server.name === serverName)
+				expect(connection?.server.status).toBe("disconnected")
+				expect(connection?.server.error).toContain("metadata is unavailable")
+				expect(connectCount()).toBe(1)
 			} finally {
 				await hub.dispose()
 			}

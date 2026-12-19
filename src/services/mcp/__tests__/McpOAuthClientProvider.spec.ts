@@ -1444,6 +1444,23 @@ describe("McpOAuthClientProvider", () => {
 	})
 
 	describe("redirectToAuthorization", () => {
+		it.each([
+			{ endpoint: undefined, error: "endpoint is unavailable" },
+			{ endpoint: "https://other.example.com/authorize", error: "origin does not match" },
+		])("rejects an unbound authorization endpoint: $error", async ({ endpoint, error }) => {
+			mockFetch.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({ issuer: "https://auth.example.com", authorization_endpoint: endpoint }),
+			})
+			setupCallbackServerMock()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await expect(
+				provider.redirectToAuthorization(new URL("https://auth.example.com/authorize?client_id=test")),
+			).rejects.toThrow(error)
+			expect(vscode.env.openExternal).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
 		it("should store the authorization URL without opening the browser", async () => {
 			setupCallbackServerMock()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
@@ -1462,7 +1479,7 @@ describe("McpOAuthClientProvider", () => {
 			setupCallbackServerMock()
 			mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/"))
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
-			await provider.redirectToAuthorization(new URL("https://auth.example.com/authorize?client_id=test"))
+			provider["_pendingAuthorizationUrl"] = new URL("https://auth.example.com/authorize?client_id=test")
 
 			await expect(provider.openBrowser()).rejects.toThrow("metadata is unavailable")
 			expect(vscode.env.openExternal).not.toHaveBeenCalled()
