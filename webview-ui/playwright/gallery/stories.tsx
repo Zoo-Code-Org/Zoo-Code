@@ -425,6 +425,33 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"error-row-details": async () => {
+		const [{ AppProviders }, { default: ErrorRow }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ErrorRow"),
+		])
+		// A deterministic, long error body so the dialog has enough content to
+		// exercise its bounded height and the scrollable details area.
+		const errorDetails = [
+			"An unexpected error occurred while processing the request.",
+			"StatusCodeError: 500 - upstream request failed after 3 retries",
+			"    at ApiClient.send (webview://src/api.ts:42:19)",
+			"    at processRequest (webview://src/task.ts:108:7)",
+			"    at async runTask (webview://src/main.ts:17:3)",
+			"The provider returned an empty stream before any content was emitted.",
+		].join("\n")
+		return (
+			<AppProviders initialState={{ version: "1.0.0" }}>
+				<div className="p-4 bg-vscode-editor-background">
+					<ErrorRow
+						type="api_failure"
+						message="The model returned an error while processing the request."
+						errorDetails={errorDetails}
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
 	"ignored-disabled-tools-warning": async () => {
 		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
 			import("../AppProviders"),
