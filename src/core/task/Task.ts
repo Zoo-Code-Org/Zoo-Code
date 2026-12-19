@@ -1741,7 +1741,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return readTaskMessages({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })
 	}
 
+	activeToolTs?: number
+
+	clearToolActivity(): void {
+		if (this.activeToolTs === undefined) return
+		this.activeToolTs = undefined
+		void this.postTaskActivity()
+	}
+
 	private async addToClineMessages(message: ClineMessage) {
+		// Partial asks are finalized in place. Keep the same row through approval and execution.
+		if (message.ask === "tool" || message.ask === "command" || message.ask === "use_mcp_server") {
+			this.activeToolTs = message.ts
+		}
 		message.messageId ??= crypto.randomUUID()
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
@@ -2561,19 +2573,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
+		// A silent command can leave the approval prompt as the last message until it finishes.
 		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+			const lastAsk = findLast(this.clineMessages, (msg) => msg.type === "ask")
+			if (lastAsk && !lastAsk.isAnswered && (lastAsk.ask === "tool" || lastAsk.ask === "command")) {
+				lastAsk.isAnswered = true
+				void this.updateClineMessage(lastAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
 				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered tool-ask state:", error)
+					console.error("Failed to save approval state:", error)
 				})
 			}
 		}
@@ -4002,7 +4011,36 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return content
 	}
 
+	// The webview needs to distinguish an active loop from a finished API stream.
+	private activeTaskLoops = 0
+
+	get isTaskLoopActive(): boolean {
+		return this.activeTaskLoops > 0 && !this.abort && !this.abandoned
+	}
+
+	private async postTaskActivity(): Promise<void> {
+		try {
+			await this.providerRef.deref()?.postStateToWebviewThrottled()
+		} catch (error) {
+			console.error("[Task#postTaskActivity] Failed to post task activity:", error)
+		}
+	}
+
 	private async initiateTaskLoop(
+		userContent: Anthropic.Messages.ContentBlockParam[] | Promise<Anthropic.Messages.ContentBlockParam[]>,
+	): Promise<void> {
+		this.activeTaskLoops++
+		void this.postTaskActivity()
+		try {
+			await this.runTaskLoop(userContent)
+		} finally {
+			this.activeToolTs = undefined
+			this.activeTaskLoops--
+			void this.postTaskActivity()
+		}
+	}
+
+	private async runTaskLoop(
 		userContent: Anthropic.Messages.ContentBlockParam[] | Promise<Anthropic.Messages.ContentBlockParam[]>,
 	): Promise<void> {
 		// Kicks off the checkpoints initialization process in the background.
@@ -4274,6 +4312,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 
 				// Reset streaming state for each new API request
+				this.clearToolActivity()
 				this.currentStreamingContentIndex = 0
 				this.currentStreamingDidCheckpoint = false
 				this.assistantMessageContent = []

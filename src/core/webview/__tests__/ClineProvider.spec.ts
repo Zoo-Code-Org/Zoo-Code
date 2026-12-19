@@ -4879,9 +4879,15 @@ describe("ClineProvider", () => {
 		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
 	})
 
-	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
+	test("getStateToPostToWebview reads task activity and MCP tool status after its last await", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		const task = Object.assign(new Task(defaultTaskOptions), {
+			instanceId: "current",
+			mcpToolStatus: { value: null as unknown },
+		})
+		let loopActive = true
+		Object.defineProperty(task, "isTaskLoopActive", { get: () => loopActive })
+		task.activeToolTs = 42
 		await provider.addClineToStack(task)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
@@ -4900,9 +4906,16 @@ describe("ClineProvider", () => {
 		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
 		expect(settled).toBe(false)
 		task.mcpToolStatus.value = status
+		loopActive = false
+		task.activeToolTs = undefined
 		releaseAuth(false)
 
-		expect((await posted).mcpToolStatus).toEqual(status)
+		expect(await posted).toMatchObject({
+			currentTaskInstanceId: "current",
+			mcpToolStatus: status,
+			taskLoopActive: false,
+			activeToolTs: null,
+		})
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
@@ -5765,9 +5778,12 @@ describe("ClineProvider", () => {
 		expect((await provider.getState()).showRooIgnoredFiles).toBe(false)
 	})
 
-	test("handles updatePrompt message correctly", async () => {
+	test.each([false, true])("updatePrompt posts sequenced state with hasOpenedModeSelector=%s", async (opened) => {
+		if (opened) {
+			await provider.setValue("hasOpenedModeSelector", true)
+		}
 		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+		const messageHandler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
 
 		// Mock existing prompts
 		const existingPrompts = {
@@ -5801,6 +5817,8 @@ describe("ClineProvider", () => {
 			expect.objectContaining({
 				type: "state",
 				state: expect.objectContaining({
+					clineMessagesSeq: expect.any(Number),
+					hasOpenedModeSelector: opened,
 					customModePrompts: {
 						...existingPrompts,
 						code: "new code prompt",

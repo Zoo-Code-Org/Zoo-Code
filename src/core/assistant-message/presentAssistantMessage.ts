@@ -114,6 +114,9 @@ export async function presentAssistantMessage(cline: Task, policySnapshot: Reque
 		do {
 			await presentAssistantMessageBlock(cline, policySnapshot)
 		} while (!cline.abort && cline.pendingWork)
+	} catch (error) {
+		if (cline.activeToolTs !== undefined) cline.clearToolActivity()
+		throw error
 	} finally {
 		// Tool handlers and provider-state reads can reject. Never strand the
 		// task behind a dispatch lock after the presenter has unwound.
@@ -1132,6 +1135,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 	// set to message length and it sets userMessageContentReady to true itself
 	// (instead of preemptively doing it in iterator).
 	if (!block.partial || cline.didRejectTool || cline.didAlreadyUseTool) {
+		// Clear this row before a second tool in the same response starts.
+		if (cline.activeToolTs !== undefined) cline.clearToolActivity()
+
 		// Block is finished streaming and executing.
 		if (cline.currentStreamingContentIndex === cline.assistantMessageContent.length - 1) {
 			// It's okay that we increment if !didCompleteReadingStream, it'll

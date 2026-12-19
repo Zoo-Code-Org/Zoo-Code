@@ -2277,9 +2277,13 @@ export const webviewMessageHandler = async (
 
 			break
 		}
-		case "cancelTask":
-			await provider.cancelTask()
+		case "cancelTask": {
+			const task = provider.getCurrentTask()
+			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
+				await provider.cancelTask()
+			}
 			break
+		}
 		case "cancelAutoApproval":
 			// Cancel any pending auto-approval timeout for the current task
 			provider.getCurrentTask()?.cancelAutoApprovalTimeout()
@@ -2540,13 +2544,8 @@ export const webviewMessageHandler = async (
 				const existingPrompts = getGlobalState("customModePrompts") ?? {}
 				const updatedPrompts = { ...existingPrompts, [message.promptMode]: message.customPrompt }
 				await updateGlobalState("customModePrompts", updatedPrompts)
-				const currentState = await provider.getStateToPostToWebview()
-				const stateWithPrompts = {
-					...currentState,
-					customModePrompts: updatedPrompts,
-					hasOpenedModeSelector: currentState.hasOpenedModeSelector ?? false,
-				}
-				await provider.postMessageToWebview({ type: "state", state: stateWithPrompts })
+				// Include clineMessagesSeq so a delayed prompt refresh cannot restore stale task activity.
+				await provider.postStateToWebview()
 
 				if (TelemetryService.hasInstance()) {
 					// Determine which setting was changed by comparing objects

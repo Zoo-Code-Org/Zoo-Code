@@ -370,6 +370,26 @@ describe("ExtensionStateContext", () => {
 		)
 	})
 
+	it("keeps task activity with the latest message snapshot", () => {
+		const initial = {
+			...createInitialExtensionState(),
+			currentTaskId: "a",
+			currentTaskInstanceId: "first",
+			taskLoopActive: true,
+			activeToolTs: 42,
+			clineMessagesSeq: 5,
+		}
+		const other = { currentTaskId: "b", currentTaskInstanceId: "second", taskLoopActive: false, activeToolTs: null }
+		expect(mergeExtensionState(initial, other).taskLoopActive).toBe(true)
+		const snapshot = { ...other, clineMessages: [] }
+		expect(mergeExtensionState(initial, { ...snapshot, clineMessagesSeq: 4 })).toMatchObject({
+			currentTaskInstanceId: "first",
+			taskLoopActive: true,
+			activeToolTs: 42,
+		})
+		expect(mergeExtensionState(initial, { ...snapshot, clineMessagesSeq: 6 })).toMatchObject(other)
+	})
+
 	// Webview rules of docs/architecture/tla/McpToolStatus.tla.
 	it("applies the MCP tool status only for the task that it shows, and clears it on null", () => {
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
