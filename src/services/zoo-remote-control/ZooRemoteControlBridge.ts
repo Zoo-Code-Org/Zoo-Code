@@ -690,10 +690,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							task.hasPendingAsk() && typeof task.lastMessageTs === "number"
 								? task.lastMessageTs
 								: undefined,
-						pendingAskType: () =>
-							task.hasPendingAsk()
-								? task.clineMessages.find((message) => message.ts === task.lastMessageTs)?.ask
-								: undefined,
+						hasRunningCommand: () => task.terminalProcesses.size > 0,
 						approveAsk: (payload) => task.approveAsk(payload),
 						denyAsk: (payload) => task.denyAsk(payload),
 						handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),

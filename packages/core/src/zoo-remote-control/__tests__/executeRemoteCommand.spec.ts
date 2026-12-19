@@ -8,7 +8,7 @@ function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteC
 		taskId: "t1",
 		hasPendingAsk: () => false,
 		pendingAskTs: () => undefined,
-		pendingAskType: () => undefined,
+		hasRunningCommand: () => false,
 		approveAsk: vi.fn(),
 		denyAsk: vi.fn(),
 		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
@@ -34,20 +34,16 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 }
 
 describe("executeRemoteCommand", () => {
-	it("answers a running command with the chosen terminal operation", async () => {
+	it("aborts a running command", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-		const task = liveTask({
-			hasPendingAsk: () => true,
-			pendingAskTs: () => 42,
-			pendingAskType: () => "command_output",
-		})
+		const task = liveTask({ hasRunningCommand: () => true })
 
 		await executeRemoteCommand({
 			command: {
 				commandId: "k1",
 				type: "terminal_operation",
 				taskId: "t1",
-				payload: { askTs: 42, terminalOperation: "abort" },
+				payload: { terminalOperation: "abort" },
 			},
 			epoch: 1,
 			client: { ackCommand },
@@ -60,14 +56,14 @@ describe("executeRemoteCommand", () => {
 
 	it("refuses a terminal operation when no command is running", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, pendingAskType: () => "tool" })
+		const task = liveTask({ hasRunningCommand: () => false })
 
 		await executeRemoteCommand({
 			command: {
 				commandId: "k2",
 				type: "terminal_operation",
 				taskId: "t1",
-				payload: { askTs: 42, terminalOperation: "continue" },
+				payload: { terminalOperation: "abort" },
 			},
 			epoch: 1,
 			client: { ackCommand },

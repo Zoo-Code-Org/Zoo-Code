@@ -7,7 +7,7 @@ export type ZooRemoteCommandHostTask = {
 	/** Timestamp of the ask currently blocking the task, when one is pending. */
 	pendingAskTs: () => number | undefined
 	/** Ask type of the ask currently blocking the task, when one is pending. */
-	pendingAskType: () => string | undefined
+	hasRunningCommand: () => boolean
 	approveAsk: (payload?: { text?: string; images?: string[] }) => void
 	denyAsk: (payload?: { text?: string; images?: string[] }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
@@ -202,12 +202,8 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
 					}
-					const askError = approvalAskError(bound.task, command)
-					if (askError) {
-						await failCommand(client, host, epoch, command.commandId, askError)
-						return
-					}
-					if (bound.task.pendingAskType() !== "command_output") {
+					// A running command is not an ask in the extension: its row carries the Abort button.
+					if (!bound.task.hasRunningCommand()) {
 						await failCommand(client, host, epoch, command.commandId, "no_running_command")
 						return
 					}
