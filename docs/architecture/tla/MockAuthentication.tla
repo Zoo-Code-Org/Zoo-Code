@@ -33,7 +33,7 @@
 \* Thread: https://github.com/Zoo-Code-Org/Zoo-Code/pull/2474#discussion_r4608008145
 \* Fix: the integration test checks that an authenticated reset returns 200.
 \* Gate: without types dist, plain tsc fails. The updated command builds it and all six tests pass.
-\* Run tests: pnpm --dir apps/vscode-e2e test:mock-auth.
+\* Run tests: pnpm --dir apps/vscode-e2e test:node.
 \* A model check covers this model. It does not prove the code correct.
 
 EXTENDS FiniteSets

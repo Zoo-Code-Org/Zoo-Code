@@ -101,6 +101,7 @@ async function main() {
 	const extensionTestsPath = path.resolve(__dirname, "./suite/index")
 
 	let testWorkspace: string | undefined
+	let testUserData: string | undefined
 	let scenarioWorkspace: Awaited<ReturnType<typeof createScenarioWorkspace>> | undefined
 	let runFailed = false
 
@@ -109,6 +110,7 @@ async function main() {
 		// all of their paths under the dedicated scenario root below.
 		if (!isRestartPersistenceTest) {
 			testWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "roo-test-workspace-"))
+			testUserData = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-test-user-data-"))
 		}
 
 		if (useMock) {
@@ -228,7 +230,7 @@ async function main() {
 			await runTests({
 				extensionDevelopmentPath,
 				extensionTestsPath,
-				launchArgs: [testWorkspace],
+				launchArgs: [testWorkspace, `--user-data-dir=${testUserData}`],
 				extensionTestsEnv,
 				version: vscodeVersion,
 			})
@@ -238,6 +240,7 @@ async function main() {
 		console.error("Failed to run tests", error)
 		process.exitCode = 1
 	} finally {
+		if (testUserData) await fs.rm(testUserData, { recursive: true, force: true })
 		if (testWorkspace) {
 			await fs.rm(testWorkspace, { recursive: true, force: true })
 		}

@@ -1,3 +1,4 @@
+import * as assert from "assert"
 import { providerIdentifiers } from "@roo-code/types"
 import * as path from "path"
 import Mocha from "mocha"
@@ -30,17 +31,28 @@ export async function run() {
 	const aimockUrl = process.env.AIMOCK_URL
 	const isRecord = process.env.AIMOCK_RECORD === "true"
 
-	await api.setConfiguration({
-		apiProvider: providerIdentifiers.openrouter,
-		// The fetch wrapper supplies mock authentication; the parent owns recording keys.
-		// In replay mode, "mock-key" is sufficient — aimock never contacts the real API.
-		openRouterApiKey: aimockUrl && !isRecord ? "mock-key" : process.env.OPENROUTER_API_KEY!,
-		openRouterModelId: "openai/gpt-4.1",
-		...(aimockUrl && { openRouterBaseUrl: `${aimockUrl}/v1` }),
-		// Title requests embed the task prompt, so they match prompt-substring fixtures and
-		// consume their sequenceIndex slots ahead of the task's own requests.
-		taskTitleGenerationEnabled: false,
-	})
+	if (process.env.E2E_PHASE === "verify") {
+		const restored = api.getConfiguration()
+		assert.strictEqual(restored.apiProvider, providerIdentifiers.openrouter, "Provider should survive restart")
+		assert.strictEqual(restored.openRouterModelId, "openai/gpt-4.1", "Model should survive restart")
+		if (aimockUrl)
+			assert.strictEqual(restored.openRouterBaseUrl, `${aimockUrl}/v1`, "Endpoint should survive restart")
+	} else {
+		const configuration = {
+			apiProvider: providerIdentifiers.openrouter,
+			// The fetch wrapper supplies mock authentication; the parent owns recording keys.
+			// In replay mode, "mock-key" is sufficient — aimock never contacts the real API.
+			openRouterApiKey: aimockUrl && !isRecord ? "mock-key" : process.env.OPENROUTER_API_KEY!,
+			openRouterModelId: "openai/gpt-4.1",
+			...(aimockUrl && { openRouterBaseUrl: `${aimockUrl}/v1` }),
+			// Title requests embed the task prompt, so they match prompt-substring fixtures and
+			// consume their sequenceIndex slots ahead of the task's own requests.
+			taskTitleGenerationEnabled: false,
+		}
+		await api.setConfiguration(configuration)
+		// Finish profile metadata and selection before tests read or restore them.
+		await api.upsertProfile("default", configuration, true)
+	}
 
 	await vscode.commands.executeCommand("zoo-code.SidebarProvider.focus")
 	await waitFor(() => api.isReady())

@@ -5512,11 +5512,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})()
 	}
 
-	private getCurrentProfileId(state: any): string {
-		return (
-			state?.listApiConfigMeta?.find((profile: any) => profile.name === state?.currentApiConfigName)?.id ??
-			"default"
-		)
+	private getCurrentProfileId(state?: Pick<ExtensionState, "listApiConfigMeta" | "currentApiConfigName">): string {
+		const name = this.taskApiConfigName ?? state?.currentApiConfigName
+		return state?.listApiConfigMeta?.find((profile) => profile.name === name)?.id ?? "default"
 	}
 
 	/**
