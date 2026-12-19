@@ -4,8 +4,8 @@ import { mistralModels } from "../providers/mistral.js"
 const modelEntries: [string, ModelInfo][] = Object.entries(mistralModels)
 
 describe("mistral registry cache pricing", () => {
-	it("covers all nine catalog entries", () => {
-		expect(modelEntries).toHaveLength(9)
+	it("covers all ten catalog entries", () => {
+		expect(modelEntries).toHaveLength(10)
 	})
 
 	it.each(modelEntries)("%s bills cache reads at 10%% of its input price", (id, info) => {
