@@ -125,14 +125,14 @@ describe("opencode-go registry", () => {
 				supportsImages: true,
 				supportsPromptCache: true,
 				supportsMaxTokens: true,
-				supportsReasoningBudget: true,
-				supportsReasoningBinary: true,
-				preserveReasoning: true,
 				inputPrice: 1.5,
 				outputPrice: 4.5,
 				cacheReadsPrice: 0.075,
 				cacheWritesPrice: 1.875,
 			})
+			expect(info?.supportsReasoningBinary).toBeUndefined()
+			expect(info?.supportsReasoningBudget).toBeUndefined()
+			expect(info?.preserveReasoning).toBeUndefined()
 			// The gateway routes Qwen4 Max through the Anthropic Messages wire format.
 			expect(isOpencodeGoAnthropicFormatModel("qwen4-max")).toBe(true)
 		})

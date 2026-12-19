@@ -458,15 +458,12 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 	"qwen4-max": {
 		// Capabilities and pricing mirror the live Go /models payload for
 		// `qwen4-max` (released 2026-11-16): 1M context, 262k max output,
-		// image/video input, reasoning toggle, and TTL cache writes.
+		// image/video input, and TTL cache writes.
 		maxTokens: 262_144,
 		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
 		supportsMaxTokens: true,
-		supportsReasoningBudget: true,
-		supportsReasoningBinary: true,
-		preserveReasoning: true,
 		inputPrice: 1.5,
 		outputPrice: 4.5,
 		cacheReadsPrice: 0.075,
