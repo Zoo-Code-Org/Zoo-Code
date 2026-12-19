@@ -299,6 +299,59 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("does not share a task whose remote start finishes after the session ended", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		let finishStart: (taskId: string) => void = () => {}
+		api.startNewTask.mockImplementation(
+			() =>
+				new Promise<string>((resolve) => {
+					finishStart = resolve
+				}),
+		)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-start", type: "start_task", payload: { text: "go" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(api.startNewTask).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		finishStart("task-2")
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(bridge.isSessionActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-2")).toBe(false)
+		bridge.dispose()
+	})
+
+	it("uploads no events once the user is no longer eligible", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		client.postEvents.mockClear()
+
+		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.openrouter })
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.postEvents).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
 	it("executes a remote message command and acks success", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")

@@ -560,7 +560,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async publishSnapshot(): Promise<void> {
-		if (!this.active || !this.canCallServer()) return
+		// A provider switch can be queued behind activation; upload nothing once the user is no longer eligible.
+		if (!this.active || !this.canCallServer() || !this.evaluateEligible()) return
 
 		const task = this.provider.getCurrentTask()
 		if (!task?.taskId || !this.acceptsTaskContent(task.taskId) || !Array.isArray(task.clineMessages)) return
@@ -614,6 +615,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const chunks = chunkRemoteEvents(this.pendingEvents.splice(0, this.pendingEvents.length), EVENT_BATCH_MAX_CHARS)
 		for (let index = 0; index < chunks.length; index += 1) {
 			const batch = chunks[index]
+			if (!this.evaluateEligible()) return
 			const result = await this.client.postEvents(this.instanceId, batch)
 			if (!this.isLifecycleCurrent(epoch)) return
 
@@ -725,6 +727,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				resumeTask: (taskId) => this.api.resumeTask(taskId),
 				startNewTask: async (payload) => {
 					const taskId = await this.api.startNewTask(payload)
+					// The session may have ended while the task started; a late start must not share it again.
+					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
 					// The user started this task from the dashboard, so it belongs to the session.
 					this.consentTask(taskId)
 					await this.publishCurrentTask()
