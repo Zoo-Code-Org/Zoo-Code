@@ -1233,6 +1233,154 @@ describe("ProviderSettingsManager", () => {
 		})
 	})
 
+	describe("GetProfile", () => {
+		const storedProfiles = (): ProviderProfiles => ({
+			currentApiConfigName: "saved",
+			apiConfigs: {
+				saved: {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "saved-key",
+					id: "saved-id",
+				},
+			},
+			modeApiConfigs: { code: "saved-id" },
+			migrations: {
+				rateLimitSecondsMigrated: true,
+				openAiHeadersMigrated: true,
+				consecutiveMistakeLimitMigrated: true,
+				toolRepetitionLimitsMigrated: true,
+				todoListEnabledMigrated: true,
+				claudeCodeLegacySettingsMigrated: true,
+				routerProviderMigrated: true,
+			},
+		})
+
+		it("does not let a parked profile read block a later save", async () => {
+			let storedContent = JSON.stringify(storedProfiles())
+			const parkedGates: Array<() => void> = []
+			let parkNextGet = false
+			let markGetParked: (() => void) | undefined
+			const getParked = new Promise<void>((resolve) => {
+				markGetParked = resolve
+			})
+			mockSecrets.get.mockImplementation(async () => {
+				if (parkNextGet) {
+					parkNextGet = false
+					await new Promise<void>((resolve) => {
+						parkedGates.push(resolve)
+						markGetParked?.()
+					})
+				}
+				return storedContent
+			})
+			mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+				storedContent = value
+			})
+			const manager = new ProviderSettingsManager(mockContext)
+			await manager.initialize()
+
+			parkNextGet = true
+			const readPromise = manager.getProfile({ name: "saved" })
+			let savePromise: Promise<string> | undefined
+			try {
+				await getParked
+				savePromise = manager.saveConfig("added", {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "added-key",
+					id: "added-id",
+				})
+				await vi.waitFor(() => expect(mockSecrets.store).toHaveBeenCalledTimes(1), { timeout: 1000 })
+				await expect(savePromise).resolves.toBe("added-id")
+			} finally {
+				for (const release of parkedGates.splice(0)) {
+					release()
+				}
+				await readPromise.catch(() => {})
+				await savePromise?.catch(() => {})
+			}
+
+			expect(JSON.parse(storedContent).apiConfigs.added).toMatchObject({
+				id: "added-id",
+				apiKey: "added-key",
+			})
+			await expect(readPromise).resolves.toMatchObject({ name: "saved", id: "saved-id" })
+		})
+
+		it("waits for an earlier save before reading the profile", async () => {
+			let storedContent = JSON.stringify(storedProfiles())
+			const storeGates: Array<() => void> = []
+			let markStoreStarted: (() => void) | undefined
+			const storeStarted = new Promise<void>((resolve) => {
+				markStoreStarted = resolve
+			})
+			mockSecrets.get.mockImplementation(async () => storedContent)
+			mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+				await new Promise<void>((resolve) => {
+					storeGates.push(resolve)
+					markStoreStarted?.()
+				})
+				storedContent = value
+			})
+			const manager = new ProviderSettingsManager(mockContext)
+			await manager.initialize()
+
+			const savePromise = manager.saveConfig("delayed", {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "delayed-key",
+				id: "delayed-id",
+			})
+			let readPromise: Promise<ProviderSettings & { name: string }> | undefined
+			try {
+				await storeStarted
+				const getCallsAfterSaveLoad = mockSecrets.get.mock.calls.length
+				readPromise = manager.getProfile({ name: "delayed" })
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(mockSecrets.get).toHaveBeenCalledTimes(getCallsAfterSaveLoad)
+
+				for (const release of storeGates.splice(0)) {
+					release()
+				}
+				await expect(savePromise).resolves.toBe("delayed-id")
+				await expect(readPromise).resolves.toMatchObject({
+					name: "delayed",
+					id: "delayed-id",
+					apiKey: "delayed-key",
+				})
+			} finally {
+				for (const release of storeGates.splice(0)) {
+					release()
+				}
+				await savePromise.catch(() => {})
+				await readPromise?.catch(() => {})
+			}
+		})
+
+		it("keeps name and ID lookups and their errors", async () => {
+			mockSecrets.get.mockResolvedValue(JSON.stringify(storedProfiles()))
+			const manager = new ProviderSettingsManager(mockContext)
+			await manager.initialize()
+
+			await expect(manager.getProfile({ name: "saved" })).resolves.toEqual({
+				name: "saved",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "saved-key",
+				id: "saved-id",
+			})
+			await expect(manager.getProfile({ id: "saved-id" })).resolves.toEqual({
+				name: "saved",
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "saved-key",
+				id: "saved-id",
+			})
+			await expect(manager.getProfile({ name: "missing" })).rejects.toThrow(
+				"Failed to get profile: Config with name 'missing' not found",
+			)
+			await expect(manager.getProfile({ id: "missing-id" })).rejects.toThrow(
+				"Failed to get profile: Config with ID 'missing-id' not found",
+			)
+		})
+	})
+
 	describe("Export", () => {
 		it("releases every temporary API handler it builds to read model info", async () => {
 			builtHandlers.length = 0
