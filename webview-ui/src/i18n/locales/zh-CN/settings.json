@@ -721,7 +721,8 @@
 			"step2": "2. 使用你的账号进行身份验证",
 			"step3": "3. OAuth 凭据将自动保存",
 			"setupInstructions": "设置说明"
-		}
+		},
+		"requestyInvalidBaseUrl": "请输入不含用户名或密码的有效 HTTP 或 HTTPS 基础 URL。"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -946,18 +947,6 @@
 		"RUN_SLASH_COMMAND": {
 			"name": "启用模型发起的斜杠命令",
 			"description": "启用后 Zoo 可运行斜杠命令执行工作流程。"
-		},
-		"CUSTOM_TOOLS": {
-			"name": "启用自定义工具",
-			"description": "启用后 Zoo 可从项目中的 .roo/tools 目录或全局工具目录 ~/.roo/tools 加载并使用自定义 TypeScript/JavaScript 工具。注意：这些工具将自动获批。",
-			"toolsHeader": "可用自定义工具",
-			"noTools": "未加载自定义工具。请向项目的 .roo/tools 目录或全局工具目录 ~/.roo/tools 添加 .ts 或 .js 文件。",
-			"refreshButton": "刷新",
-			"refreshing": "正在刷新...",
-			"refreshSuccess": "工具刷新成功",
-			"refreshError": "工具刷新失败",
-			"toolParameters": "参数",
-			"required": "必填"
 		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "动态思考强度",

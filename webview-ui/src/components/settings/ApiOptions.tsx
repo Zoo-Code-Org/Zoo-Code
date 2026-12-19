@@ -348,8 +348,8 @@ const ApiOptions = ({
 				// newly selected provider).
 				//
 				// Note: We only validate providers with static model lists.
-				const staticModels = MODELS_BY_PROVIDER[provider]
-				if (!staticModels) {
+				const hasStaticModels = !!MODELS_BY_PROVIDER[provider]
+				if (!hasStaticModels) {
 					return
 				}
 
@@ -358,6 +358,7 @@ const ApiOptions = ({
 					return
 				}
 
+				const staticModels = getStaticModelsForProvider(provider, undefined, apiConfiguration)
 				const filteredModels = filterModels(staticModels, provider, organizationAllowList)
 				const isValidModel = !!filteredModels && Object.prototype.hasOwnProperty.call(filteredModels, modelId)
 				if (!isValidModel) {

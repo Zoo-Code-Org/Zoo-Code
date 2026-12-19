@@ -8,6 +8,7 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as os from "os"
+import * as fs from "fs/promises"
 
 import type {
 	WorktreeResult,
@@ -19,6 +20,8 @@ import type {
 import { worktreeService, worktreeIncludeService, type CopyProgressCallback } from "@roo-code/core"
 
 import type { ClineProvider } from "../ClineProvider"
+import { openWorktreeIncludeDraft } from "./includeDraft"
+import { t } from "../../../i18n"
 
 /**
  * Generate a random alphanumeric suffix for branch/folder names.
@@ -235,9 +238,11 @@ export async function handleGetWorktreeDefaults(_provider: ClineProvider): Promi
 	}
 }
 
-export async function handleGetWorktreeIncludeStatus(provider: ClineProvider): Promise<WorktreeIncludeStatus> {
+export async function handleGetWorktreeIncludeStatus(
+	provider: Pick<ClineProvider, "cwd">,
+): Promise<WorktreeIncludeStatus> {
 	const cwd = provider.cwd
-	return worktreeIncludeService.getStatus(cwd)
+	return worktreeIncludeService.getStatus(cwd, { includeGitignoreContent: false })
 }
 
 export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, branch: string): Promise<boolean> {
@@ -245,31 +250,22 @@ export async function handleCheckBranchWorktreeInclude(provider: ClineProvider, 
 	return worktreeIncludeService.branchHasWorktreeInclude(cwd, branch)
 }
 
-export async function handleCreateWorktreeInclude(provider: ClineProvider, content: string): Promise<WorktreeResult> {
+export async function handleCreateWorktreeInclude(
+	provider: Pick<ClineProvider, "cwd" | "log">,
+): Promise<WorktreeResult> {
 	const cwd = provider.cwd
-
 	try {
-		await worktreeIncludeService.createWorktreeInclude(cwd, content)
-
-		// Open the file in the editor for easy editing
-		try {
-			const filePath = path.join(cwd, ".worktreeinclude")
-			const document = await vscode.workspace.openTextDocument(filePath)
-			await vscode.window.showTextDocument(document)
-		} catch {
-			// Opening the file in editor is a convenience feature - don't fail the operation
-		}
-
-		return {
-			success: true,
-			message: ".worktreeinclude file created",
-		}
+		const content = await fs.readFile(path.join(cwd, ".gitignore"), "utf-8")
+		await openWorktreeIncludeDraft(content)
+		const message = t("worktrees:includeDraftOpened", { path: path.join(cwd, ".worktreeinclude") })
+		void vscode.window.showInformationMessage(message)
+		return { success: true, message }
 	} catch (error) {
 		const errorMessage = error instanceof Error ? error.message : String(error)
-		return {
-			success: false,
-			message: `Failed to create .worktreeinclude: ${errorMessage}`,
-		}
+		const message = t("worktrees:includeDraftFailed", { error: errorMessage })
+		provider.log(message)
+		void vscode.window.showErrorMessage(message)
+		return { success: false, message }
 	}
 }
 
