@@ -1,6 +1,8 @@
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
+import * as fs from "fs/promises"
+import * as path from "path"
 import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import type { HistoryItem } from "@roo-code/types"
@@ -11,6 +13,7 @@ import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
 import { ProfileValidator } from "../../../shared/ProfileValidator"
 import { ClineProvider } from "../ClineProvider"
+import { getStorageBasePath } from "../../../utils/storage"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 import { ShadowCheckpointService } from "../../../services/checkpoints/ShadowCheckpointService"
 
@@ -20,16 +23,19 @@ vi.mock("p-wait-for", () => ({
 	default: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	mkdir: vi.fn().mockResolvedValue(undefined),
-	writeFile: vi.fn().mockResolvedValue(undefined),
-	readFile: vi.fn().mockResolvedValue(""),
-	readdir: vi.fn().mockResolvedValue([]),
-	unlink: vi.fn().mockResolvedValue(undefined),
-	rmdir: vi.fn().mockResolvedValue(undefined),
-	access: vi.fn().mockResolvedValue(undefined),
-	rm: vi.fn().mockResolvedValue(undefined),
-}))
+vi.mock("fs/promises", () => {
+	const fs = {
+		mkdir: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
+		readFile: vi.fn().mockResolvedValue(""),
+		readdir: vi.fn().mockResolvedValue([]),
+		unlink: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
+		access: vi.fn().mockResolvedValue(undefined),
+		rm: vi.fn().mockResolvedValue(undefined),
+	}
+	return { ...fs, default: fs }
+})
 
 vi.mock("axios", () => ({
 	default: {
@@ -421,6 +427,53 @@ describe("ClineProvider Task History Synchronization", () => {
 		await provider.dispose()
 
 		expect(mockContext.globalState.update).not.toHaveBeenCalledWith("taskHistory", expect.anything())
+	})
+
+	describe("deleteTaskWithId", () => {
+		it.each([true, false])("deletes only verified tasks with cascade set to %s", async (cascade) => {
+			const entries = [
+				{ id: "parent", childIds: ["child", "missing", "unrelated", "..", "child"] },
+				{ id: "child", parentTaskId: "parent", childIds: ["grandchild", "parent"] },
+				{ id: "grandchild", parentTaskId: "child" },
+				{ id: "unrelated" },
+			]
+
+			for (const entry of entries) {
+				await provider.updateTaskHistory(createHistoryItem({ task: entry.id, ...entry }), { broadcast: false })
+			}
+
+			const customRoot = path.resolve("custom-storage")
+			const removeHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+			const removeCheckpoint = vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const removeDirectory = vi.mocked(fs.rm).mockClear()
+
+			await vi.mocked(getStorageBasePath).withImplementation(
+				async () => customRoot,
+				() => provider.deleteTaskWithId("parent", cascade),
+			)
+
+			const expected = cascade ? ["parent", "child", "grandchild"] : ["parent"]
+			expect(removeHistory).toHaveBeenCalledExactlyOnceWith(expected)
+			expect(removeCheckpoint.mock.calls.map(([entry]) => entry.taskId)).toEqual(expected)
+			expect(removeDirectory.mock.calls).toEqual(
+				expected.map((id) => [path.join(customRoot, "tasks", id), { recursive: true, force: true }]),
+			)
+			expect(provider.taskHistoryStore.get("unrelated")).toBeDefined()
+		})
+
+		it("rejects an unsafe root before any deletion", async () => {
+			const removeHistory = vi.spyOn(provider.taskHistoryStore, "delete")
+			const removeBatch = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+			const removeCheckpoint = vi.spyOn(ShadowCheckpointService, "deleteTask")
+			const removeDirectory = vi.mocked(fs.rm).mockClear()
+
+			await expect(provider.deleteTaskWithId("..")).rejects.toThrow("Invalid task ID")
+
+			expect(removeHistory).not.toHaveBeenCalled()
+			expect(removeBatch).not.toHaveBeenCalled()
+			expect(removeCheckpoint).not.toHaveBeenCalled()
+			expect(removeDirectory).not.toHaveBeenCalled()
+		})
 	})
 
 	describe("updateTaskHistory", () => {
