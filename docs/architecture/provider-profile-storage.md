@@ -7,6 +7,7 @@ Parent: #3070. PR #2990 stays paused.
 The active record contains version 1, a revision identifier, and complete profile values with the selected name.
 Indexing and image settings keep their global ownership. Named profiles remain a separate encrypted store.
 The active record is the authority for requests. Legacy per-field settings are recovery sources only.
+Ordinary saves and cloud sync cannot create a name over schema-hidden recovery data. Explicit import replacement and deletion remain separate operations.
 
 Replacement eligibility is one shared rule at the active write boundary.
 A loaded record or a fresh empty installation can accept an empty profile.
@@ -23,12 +24,14 @@ A mutation takes the local mutex and the host file lock. It checks the revision 
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
 A failed acknowledgement leaves the reservation. Other writers must reload or use explicit recovery.
 Reset commits an empty snapshot before recovery cleanup.
+If the active record is absent, initialization permits an empty seed only when all raw saved profiles are empty or contain only an ID. Configured, corrupt, or unreadable saved data keeps the shared write gate closed until complete profile selection. Same-name public API writes hold the mutation lock through the named save.
 
 The protocol assumes cooperative locks and the supported local filesystem replacement protocol.
 It does not provide one transaction across profile, mode, and active stores.
 It does not prove live SSH or WSL behavior or power-loss durability.
 The combined release gate must check activation, rollback, import, recovery, and reset.
 The #3071 and #3072 public-entry-point changes remain external prerequisites.
+PR #3090 is a review layer and has no cross-window arbitration. It must not merge or ship alone. Release requires bootstrap in #3091, domains in #3094, revision fencing in #3095, reset verification in #3096, and the combined gate in #3070.
 Unbound or mismatched legacy MiMo keys remain recovery data until an exact match or explicit reset.
 
 ## Simplification basis
@@ -51,6 +54,15 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: 14 finite-domain production cases pass. TLC passes in 18 states.
-The early-publication fault fails in 5 states. This bounded result checks the model only.
+Snapshot: TLC passes in 336 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 7, 40, 11 and 12 states. Schema-invalid and invalid-lease faults fail in 13 and 5 states. The recovery model passes in 42 states. The namespace model passes in 688 states. All fault configs fail. These bounded results check the models only.
+The CI repair passes the full core coverage lane (6,277 tests) and services coverage lane (6,805 tests). The schema-invalid write and restore tests also pass at their PR layer. Individual PR-prefix regressions pass.
+The root core coverage lane passes 6,089 tests. The final stack passes 1,095 focused tests. Owned-process tests cover single and repeated interrupts, plus runner exit. They pass with persistent signal handlers and fail with one-shot handlers. Forced runner termination remains an OS limit. See the [Node signal contract](https://nodejs.org/api/process.html#signal-events).
 Stack-wide validation and review are in progress. Do not release these drafts.
+
+If revision metadata is lost before a new window starts, the window cannot identify an old encrypted namespace.
+Reset publishes a new empty record. Unreachable encrypted records can remain in SecretStorage.
+This reset contract guarantees unconfigured live and restarted readers. It does not promise physical erasure of unknown orphan records.
+
+Startup can overlap a pending revision reservation. A mismatched or cached secret record loads no active provider. Ordinary saves are blocked. If a later revision or secret read differs from the startup read, explicit selections also require a window reload. If both reads stay the same, an explicit complete selection can replace the record as recovery. This is a deliberate availability limit: a shared read lock cannot force the VS Code secret cache to refresh. The revision guard must not accept a torn read or silently repair it.
+
+Revision reads distinguish invalid content from failed I/O. Reset can repair invalid content. Failed I/O stops reset before it can replace an unknown domain. Named saves, rename, delete, profile selection and active or inactive upserts check metadata before supporting writes. Settings import and token updates use separate paths.
