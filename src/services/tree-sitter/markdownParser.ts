@@ -6,6 +6,23 @@
 
 import { QueryCapture } from "web-tree-sitter"
 
+// ATX headers use one to six hashes, whitespace, and text. Start the text at
+// the first non-whitespace character to avoid rescanning it at each split.
+// The single-character branch preserves whitespace-only text that matches ".".
+const atxHeaderRegex = /^(#{1,6})\s+?(\S.*|.)$/
+
+// Setext underlines use at least three equals signs or dashes and allow trailing whitespace.
+const setextH1Regex = /^={3,}\s*$/
+const setextH2Regex = /^-{3,}\s*$/
+
+function isValidSetextText(line: string): boolean {
+	// Exempt the final character. Before it, keep at least one non-tab character
+	// after the optional leading whitespace.
+	const body = line.slice(0, -1)
+	const text = body.trimStart()
+	return body !== "" && (text ? !/[#<>![\]`\t]/.test(text) : !body.endsWith("\t"))
+}
+
 /**
  * Interface to mimic tree-sitter node structure
  */
@@ -42,14 +59,6 @@ export function parseMarkdown(content: string): QueryCapture[] {
 
 	const lines = content.split("\n")
 	const captures: MockCapture[] = []
-
-	// Regular expressions for different header types
-	const atxHeaderRegex = /^(#{1,6})\s+(.+)$/
-	// Setext headers must have at least 3 = or - characters
-	const setextH1Regex = /^={3,}\s*$/
-	const setextH2Regex = /^-{3,}\s*$/
-	// Valid setext header text line should be plain text (not empty, not indented, not a special element)
-	const validSetextTextRegex = /^\s*[^#<>![\]`\t]+[^\n]$/
 
 	// Find all headers in the document
 	for (let i = 0; i < lines.length; i++) {
@@ -88,7 +97,7 @@ export function parseMarkdown(content: string): QueryCapture[] {
 		// Check for setext headers (underlined headers)
 		if (i > 0) {
 			// Check for H1 (======)
-			if (setextH1Regex.test(line) && validSetextTextRegex.test(lines[i - 1])) {
+			if (setextH1Regex.test(line) && isValidSetextText(lines[i - 1])) {
 				const text = lines[i - 1].trim()
 
 				// Create a mock node for this header
@@ -116,7 +125,7 @@ export function parseMarkdown(content: string): QueryCapture[] {
 			}
 
 			// Check for H2 (------)
-			if (setextH2Regex.test(line) && validSetextTextRegex.test(lines[i - 1])) {
+			if (setextH2Regex.test(line) && isValidSetextText(lines[i - 1])) {
 				const text = lines[i - 1].trim()
 
 				// Create a mock node for this header
