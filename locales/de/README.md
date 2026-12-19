@@ -109,7 +109,7 @@ Für die aktive Entwicklung verwende das integrierte Debugging von VSCode:
 
 Drücke `F5` (oder gehe zu **Ausführen** → **Debuggen starten**) in VSCode. Dies öffnet ein neues VSCode-Fenster mit der laufenden Zoo Code-Erweiterung.
 
-- Änderungen an der Webview werden sofort angezeigt.
+- Führe nach dem Webview-Build **Developer: Reload Webviews** aus, um die Änderungen zu sehen.
 - Änderungen an der Kern-Erweiterung werden ebenfalls automatisch per Hot-Reload neu geladen.
 
 ### Automatisierte VSIX-Installation

@@ -721,7 +721,8 @@
 			"step2": "2. アカウントで認証",
 			"step3": "3. OAuth 認証情報は自動的に保存されます",
 			"setupInstructions": "セットアップ手順"
-		}
+		},
+		"requestyInvalidBaseUrl": "ユーザー名やパスワードを含まない有効な HTTP または HTTPS のベース URL を入力してください。"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -946,18 +947,6 @@
 		"RUN_SLASH_COMMAND": {
 			"name": "モデル開始スラッシュコマンドを有効にする",
 			"description": "有効にすると、Zooがワークフローを実行するためにあなたのスラッシュコマンドを実行できます。"
-		},
-		"CUSTOM_TOOLS": {
-			"name": "カスタムツールを有効化",
-			"description": "有効にすると、Zooはプロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsからカスタムTypeScript/JavaScriptツールを読み込んで使用できます。注意：これらのツールは自動的に承認されます。",
-			"toolsHeader": "利用可能なカスタムツール",
-			"noTools": "カスタムツールが読み込まれていません。プロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsに.tsまたは.jsファイルを追加してください。",
-			"refreshButton": "更新",
-			"refreshing": "更新中...",
-			"refreshSuccess": "ツールが正常に更新されました",
-			"refreshError": "ツールの更新に失敗しました",
-			"toolParameters": "パラメーター",
-			"required": "必須"
 		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "ダイナミック思考強度",
