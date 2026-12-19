@@ -7,6 +7,70 @@
 import { QueryCapture } from "web-tree-sitter"
 
 /**
+ * Supported markdown header syntax:
+ * - ATX: 1-6 "#" at the start of a line, one or more whitespace characters,
+ *   then the header text (trimmed in the capture).
+ * - Setext H1: a line of 3 or more "=" (trailing whitespace allowed) after a
+ *   valid text line.
+ * - Setext H2: a line of 3 or more "-" (trailing whitespace allowed) after a
+ *   valid text line.
+ * - A valid setext text line is a line of at least two characters where
+ *   optional leading whitespace is followed by characters that are not in the
+ *   excluded set, except that the final character may be anything. The
+ *   excluded set is "#" "<" ">" "!" "[" "]" "`" and tab.
+ *
+ * Recognition runs once per line with no backtracking so processing work grows
+ * linearly with input size (#3127).
+ */
+
+/** Regular expression for ATX headers (# Header) */
+const atxHeaderRegex = /^(#{1,6})\s+(.+)$/
+/** Setext H1 underlines must have at least 3 = characters */
+const setextH1Regex = /^={3,}\s*$/
+/** Setext H2 underlines must have at least 3 - characters */
+const setextH2Regex = /^-{3,}\s*$/
+
+/** Characters that disqualify a line from being setext header text */
+const SETEXT_TEXT_EXCLUDED_CHARS = new Set(["#", "<", ">", "!", "[", "]", "`", "\t"])
+
+/** Whitespace that the optional leading run of a setext text line may contain */
+const SETEXT_TEXT_WHITESPACE = /\s/
+
+/**
+ * Check whether a line can be the text line of a setext header
+ * (`Title` above a line of `===` or `---`).
+ *
+ * The line qualifies when its length is at least two and there is a split
+ * point where the leading whitespace run ends and the remaining characters up
+ * to (but not including) the final character avoid the excluded set. Checking
+ * from the end of the longest whitespace run finds that split in one pass; the
+ * equivalent backtracking regex slowed down quadratically on failing lines
+ * with long whitespace runs (#3127).
+ */
+function isValidSetextText(line: string): boolean {
+	const length = line.length
+	if (length < 2) {
+		return false
+	}
+
+	// Largest split the leading whitespace run can cover.
+	let start = 0
+	while (start < length && SETEXT_TEXT_WHITESPACE.test(line[start])) {
+		start++
+	}
+
+	// The text run must reach the final character, so it starts at most two
+	// characters before the end.
+	const textStart = Math.min(start, length - 2)
+	for (let i = textStart; i < length - 1; i++) {
+		if (SETEXT_TEXT_EXCLUDED_CHARS.has(line[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+/**
  * Interface to mimic tree-sitter node structure
  */
 interface MockNode {
@@ -42,14 +106,6 @@ export function parseMarkdown(content: string): QueryCapture[] {
 
 	const lines = content.split("\n")
 	const captures: MockCapture[] = []
-
-	// Regular expressions for different header types
-	const atxHeaderRegex = /^(#{1,6})\s+(.+)$/
-	// Setext headers must have at least 3 = or - characters
-	const setextH1Regex = /^={3,}\s*$/
-	const setextH2Regex = /^-{3,}\s*$/
-	// Valid setext header text line should be plain text (not empty, not indented, not a special element)
-	const validSetextTextRegex = /^\s*[^#<>![\]`\t]+[^\n]$/
 
 	// Find all headers in the document
 	for (let i = 0; i < lines.length; i++) {
@@ -88,7 +144,7 @@ export function parseMarkdown(content: string): QueryCapture[] {
 		// Check for setext headers (underlined headers)
 		if (i > 0) {
 			// Check for H1 (======)
-			if (setextH1Regex.test(line) && validSetextTextRegex.test(lines[i - 1])) {
+			if (setextH1Regex.test(line) && isValidSetextText(lines[i - 1])) {
 				const text = lines[i - 1].trim()
 
 				// Create a mock node for this header
@@ -116,7 +172,7 @@ export function parseMarkdown(content: string): QueryCapture[] {
 			}
 
 			// Check for H2 (------)
-			if (setextH2Regex.test(line) && validSetextTextRegex.test(lines[i - 1])) {
+			if (setextH2Regex.test(line) && isValidSetextText(lines[i - 1])) {
 				const text = lines[i - 1].trim()
 
 				// Create a mock node for this header

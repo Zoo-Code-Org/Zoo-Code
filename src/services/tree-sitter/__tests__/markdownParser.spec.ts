@@ -497,6 +497,154 @@ Some content here.
 			)
 		}
 	})
+
+	// Supported header syntax pins (#3127). Each line is placed above a setext
+	// H2 underline unless the case brings its own underline.
+	describe("supported header syntax", () => {
+		it.each([1, 2, 3, 4, 5, 6])("recognizes ATX header level %i", (level) => {
+			const hashes = "#".repeat(level)
+			const captures = parseMarkdown(`${hashes} Title\nContent line\n`)
+
+			const nameCaptures = captures.filter((c) => c.name === `name.definition.header.h${level}`)
+			expect(nameCaptures).toHaveLength(1)
+			expect(nameCaptures[0].node.text).toBe("Title")
+		})
+
+		it("recognizes an ATX header separated by a tab", () => {
+			const captures = parseMarkdown("#\tTabbed header")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].node.text).toBe("Tabbed header")
+		})
+
+		it("recognizes a setext H1 underline with trailing whitespace", () => {
+			const captures = parseMarkdown("Title\n=====   ")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].name).toBe("name.definition.header.h1")
+			expect(captures[0].node.text).toBe("Title")
+		})
+
+		it("recognizes a setext H2 underline", () => {
+			const captures = parseMarkdown("Title\n---")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].name).toBe("name.definition.header.h2")
+			expect(captures[0].node.text).toBe("Title")
+		})
+
+		it("recognizes a text line with trailing whitespace above a setext underline", () => {
+			const captures = parseMarkdown("Title   \n---")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].node.text).toBe("Title")
+		})
+
+		it("accepts a whitespace-only text line of two or more characters", () => {
+			const captures = parseMarkdown("  \n---")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].node.text).toBe("")
+		})
+
+		it("exempts the final character of a setext text line from exclusions", () => {
+			const captures = parseMarkdown("x#\n---")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].node.text).toBe("x#")
+		})
+
+		it("accepts an underline as the text line of another underline", () => {
+			const captures = parseMarkdown("===\n===")
+			expect(captures).toHaveLength(2)
+			expect(captures[0].node.text).toBe("===")
+		})
+	})
+
+	describe("rejected lines", () => {
+		it.each([
+			["ATX without a space after the hashes", "#Header"],
+			["ATX beyond six hashes", "####### Title"],
+			["indented ATX header", "   # Title"],
+			["ATX hashes without text", "####"],
+			["setext underline shorter than three characters", "Title\n=="],
+			["setext dash underline shorter than three characters", "Title\n--"],
+			["empty setext text line", "\n---"],
+			["single-character setext text line", " \n---"],
+			["tab-only setext text line", "\t\t\n---"],
+			["excluded character inside the setext text run", " #a\n---"],
+			["indented excluded character before trailing text", `${" ".repeat(10)}#x\n---`],
+			["excluded character before the final two characters", "ab#x\n---"],
+		])("does not recognize a header for: %s", (_label, content) => {
+			expect(parseMarkdown(content)).toEqual([])
+		})
+	})
+
+	// The setext text-line check must keep accepting exactly the documented
+	// syntax, so the linear scan is compared against the original regex contract
+	// over an exhaustive corpus of short lines (#3127).
+	describe("setext text-line acceptance contract", () => {
+		const referenceSetextTextRegex = /^\s*[^#<>![\]`\t]+[^\n]$/
+
+		it("matches the regex contract on every short line above an H2 underline", () => {
+			const alphabet = ["", " ", "\t", "#", "x", "-", "=", "\r"]
+			const lines = [""]
+			for (let depth = 1; depth <= 4; depth++) {
+				const extended: string[] = []
+				for (const prefix of lines) {
+					for (const character of alphabet) {
+						extended.push(prefix + character)
+					}
+				}
+				lines.push(...extended)
+			}
+
+			const mismatches: string[] = []
+			for (const line of lines) {
+				// A setext capture carries the whole trimmed line as its text, while
+				// an ATX capture for the same line drops the leading hashes, so the
+				// text match isolates the setext path.
+				const recognizedAsSetext = parseMarkdown(`${line}\n---`).some(
+					(capture) => capture.name === "name.definition.header.h2" && capture.node.text === line.trim(),
+				)
+				if (recognizedAsSetext !== referenceSetextTextRegex.test(line)) {
+					mismatches.push(line)
+				}
+			}
+			expect(mismatches).toEqual([])
+		})
+	})
+
+	// Recognition work must stay bounded on degenerate input (#3127). The bound
+	// follows the repository's processing-limit convention; the pre-fix regex
+	// took multiple seconds on these inputs.
+	describe("processing limits", () => {
+		it("stays bounded on a single long failing setext text line", () => {
+			const content = `${" ".repeat(100_000)}#x\n---`
+
+			const startedAt = performance.now()
+			const captures = parseMarkdown(content)
+
+			expect(captures).toEqual([])
+			expect(performance.now() - startedAt).toBeLessThan(2_000)
+		})
+
+		it("stays bounded on a large document of repeated degenerate lines", () => {
+			const degeneratePair = `${" ".repeat(10_000)}#x\n---\n`
+			const content = degeneratePair.repeat(100)
+
+			const startedAt = performance.now()
+			const captures = parseMarkdown(content)
+
+			expect(captures).toEqual([])
+			expect(performance.now() - startedAt).toBeLessThan(2_000)
+		})
+
+		it("stays bounded on a large document full of headers", () => {
+			const section = "# Section\nContent line\nMore content\nEven more content\n"
+			const content = section.repeat(20_000)
+
+			const startedAt = performance.now()
+			const captures = parseMarkdown(content)
+
+			expect(captures.filter((capture) => capture.name === "name.definition.header.h1")).toHaveLength(20_000)
+			expect(performance.now() - startedAt).toBeLessThan(2_000)
+		})
+	})
 })
 
 // Helper function to mimic the processCaptures function from index.ts
