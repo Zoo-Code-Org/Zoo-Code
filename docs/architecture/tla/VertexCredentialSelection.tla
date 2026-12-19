@@ -49,6 +49,9 @@ TypeOK ==
 RejectedInlineUsesFile ==
     (selected # "none" /\ keyFile /\ inline \in {"bad-key", "unsupported"}) => selected = "file"
 
+ValidInlinePrecedesFile ==
+    (selected # "none" /\ keyFile /\ inline = "valid") => selected = "inline"
+
 RejectedInlineReported ==
     (selected # "none" /\ inline \in {"bad-key", "unsupported"}) => reported
 
