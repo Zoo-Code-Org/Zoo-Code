@@ -785,9 +785,8 @@ describe("Cline", () => {
 					)
 					TelemetryService.instance.captureException(apiError)
 					return {
-						// eslint-disable-next-line require-yield -- fault-injection stream: the provider contract under test throws on the first chunk
-						async *[Symbol.asyncIterator]() {
-							throw apiError
+						[Symbol.asyncIterator]() {
+							return this
 						},
 						async next() {
 							throw apiError
@@ -4610,9 +4609,8 @@ describe("Cline", () => {
 				// Create a stream that fails on first chunk
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError
@@ -4701,9 +4699,8 @@ describe("Cline", () => {
 
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError
@@ -4789,9 +4786,8 @@ describe("Cline", () => {
 				// Create a stream that fails on first chunk
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError
@@ -4976,6 +4972,53 @@ describe("Cline", () => {
 				expect(handleModeSwitchSpy).not.toHaveBeenCalled()
 			})
 
+			it("discards mention expansion cancelled while the request is waiting for content", async () => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				let release = () => {}
+				const gate = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const parser = vi.mocked(parseMentions)
+				const previousParser = parser.getMockImplementation()
+				parser.mockReset().mockImplementationOnce(async () => {
+					await gate
+					return { text: "discard this", contentBlocks: [], mode: "code" }
+				})
+				const save = vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+				const pending = task.userInputContent("@/file.txt", [{ text: "@/file.txt", source: "user" }])
+				let settled = false
+				void pending.then(
+					() => {
+						settled = true
+					},
+					() => {
+						settled = true
+					},
+				)
+				const loop = task.recursivelyMakeClineRequests(pending, false)
+				try {
+					await vi.waitFor(() => {
+						expect(parseMentions).toHaveBeenCalledOnce()
+						expect(task.clineMessages.some((message) => message.say === "api_req_started")).toBe(true)
+					})
+					expect(save).not.toHaveBeenCalled()
+					expect(settled).toBe(false)
+					await task.abortTask(true)
+					release()
+					await expect(pending).resolves.toEqual([])
+					await expect(loop).resolves.toBe(true)
+					expect(save).not.toHaveBeenCalled()
+				} finally {
+					release()
+					if (previousParser) parser.mockImplementation(previousParser)
+				}
+			})
+
 			it.each([
 				{
 					label: "aborted",
@@ -4994,18 +5037,15 @@ describe("Cline", () => {
 					task: "test task",
 					startTask: false,
 				})
-				vi.mocked(parseMentions).mockResolvedValueOnce({
-					text: "run /commit",
-					contentBlocks: [],
-					mode: "code",
-				})
+				vi.mocked(parseMentions).mockClear()
 				const handleModeSwitchSpy = vi.spyOn(mockProvider, "handleModeSwitch").mockResolvedValue(undefined)
 				await cancel(task)
 
 				const content = await task.userInputContent("run /commit", [{ text: "run /commit", source: "user" }])
 
 				expect(handleModeSwitchSpy).not.toHaveBeenCalled()
-				expect(content).toEqual([{ type: "text", text: "<user_message>\nrun /commit\n</user_message>" }])
+				expect(content).toEqual([])
+				expect(parseMentions).not.toHaveBeenCalled()
 			})
 		})
 

@@ -34,6 +34,7 @@ describe("expandUserMentions authorization", () => {
 			50,
 			undefined,
 			"code",
+			undefined,
 		)
 		expect(result).toEqual({
 			content: [
@@ -102,6 +103,7 @@ describe("expandUserMentions authorization", () => {
 			flags.maxDiagnosticMessages,
 			undefined,
 			flags.currentMode,
+			undefined,
 		)
 	})
 

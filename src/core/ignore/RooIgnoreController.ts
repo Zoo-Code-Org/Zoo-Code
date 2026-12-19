@@ -4,7 +4,7 @@ import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
-import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
+import { WorkspaceIgnoreRules, type FileAccess } from "./WorkspaceIgnoreRules"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -117,6 +117,13 @@ export class RooIgnoreController {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
 		}
+	}
+
+	async validateMentionAccess(filePath: string): Promise<FileAccess> {
+		return (
+			this.workspaceRules?.validateMentionAccess(filePath) ??
+			(this.validateAccess(filePath) ? "allowed" : "ignored")
+		)
 	}
 
 	/**

@@ -7,6 +7,9 @@ import { getErrorCode } from "../../utils/errorCode"
 import { t } from "../../i18n"
 import { tryResolveWorkspaceTarget } from "../../utils/pathUtils"
 
+export type FileAccess = "allowed" | "ignored" | "unavailable"
+
+const MENTION_RULE_WAIT_MS = 1500
 const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
 const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
 const ROOT_WARNING_INTERVAL_MS = 60_000
@@ -161,11 +164,39 @@ export class WorkspaceIgnoreRules {
 	 * @returns true if file is accessible, false if ignored
 	 */
 	validateAccess(filePath: string): boolean {
-		if (this.disposed) return false
+		return this.checkAccess(filePath) === "allowed"
+	}
+
+	async validateMentionAccess(filePath: string): Promise<FileAccess> {
+		const deadline = Date.now() + MENTION_RULE_WAIT_MS
+		for (;;) {
+			const reads: RuleRead[] = []
+			const access = this.checkAccess(filePath, reads)
+			const read = reads[0]
+			const remaining = deadline - Date.now()
+			if (!read?.done || remaining <= 0) return access
+			const { signal } = read.abort
+			let wake!: () => void
+			const interrupted = new Promise<void>((resolve) => {
+				wake = resolve
+			})
+			const timer = setTimeout(wake, remaining)
+			signal.addEventListener("abort", wake, { once: true })
+			try {
+				await Promise.race([read.done, interrupted])
+			} finally {
+				clearTimeout(timer)
+				signal.removeEventListener("abort", wake)
+			}
+		}
+	}
+
+	private checkAccess(filePath: string, reads?: RuleRead[]): FileAccess {
+		if (this.disposed) return "unavailable"
 
 		const lexical = path.resolve(this.cwd, filePath)
 		const target = tryResolveWorkspaceTarget(lexical)
-		if (target === undefined) return false
+		if (target === undefined) return "unavailable"
 
 		for (const [root, state] of this.roots) {
 			const canonical = tryResolveWorkspaceTarget(root)
@@ -175,7 +206,10 @@ export class WorkspaceIgnoreRules {
 			if (!lexicalMatch && !canonicalMatch) continue
 
 			this.refreshRules(root, state, canonical)
-			if (canonical === undefined || canonical !== state.canonicalRoot || state.rules === undefined) return false
+			if (canonical === undefined || canonical !== state.canonicalRoot || state.rules === undefined) {
+				if (state.load) reads?.push(state.load)
+				return "unavailable"
+			}
 			if (state.rules === null) continue
 
 			const lexicalRelative = lexicalMatch ? path.relative(root, lexical) : ""
@@ -185,10 +219,10 @@ export class WorkspaceIgnoreRules {
 					(relative) => relative && state.rules?.ignores(relative.toPosix()),
 				)
 			) {
-				return false
+				return "ignored"
 			}
 		}
-		return true
+		return "allowed"
 	}
 
 	/**
