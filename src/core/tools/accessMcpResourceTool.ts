@@ -6,6 +6,7 @@ import { formatResponse } from "../prompts/responses"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { ensureMcpServerAllowed } from "./mcpServerRestriction"
+import { boundMcpResultText } from "./mcpResultBound"
 
 interface AccessMcpResourceParams {
 	server_name: string
@@ -91,7 +92,9 @@ export class AccessMcpResourceTool extends BaseTool<"access_mcp_resource"> {
 			})
 
 			await task.say("mcp_server_response", resourceResultPretty, images)
-			pushToolResult(formatResponse.toolResult(resourceResultPretty, images))
+			// The model-facing result is bounded. The webview keeps the full text.
+			const modelFacing = boundMcpResultText(resourceResultPretty)
+			pushToolResult(formatResponse.toolResult(modelFacing.text, images))
 		} catch (error) {
 			await handleError("accessing MCP resource", error instanceof Error ? error : new Error(String(error)))
 		}
