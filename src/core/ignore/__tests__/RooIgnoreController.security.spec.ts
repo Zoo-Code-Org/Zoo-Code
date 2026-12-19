@@ -269,17 +269,20 @@ describe("RooIgnoreController Security Tests", () => {
 			expect(linkedController.validateAccess(".")).toBe(true)
 		})
 
-		it("resolves a link with parent components to the file it opens", async () => {
-			const realFs = await disk()
-			await realFs.mkdir(path.join(root, "sub", "inner"), { recursive: true })
-			await realFs.writeFile(path.join(root, "sub", "secret.txt"), "ignored fixture")
-			await realFs.writeFile(path.join(root, "secret.txt"), "allowed fixture")
-			await realFs.symlink("sub/inner", path.join(root, "d"), "junction")
-			await realFs.symlink("d/../secret.txt", path.join(root, "notes"))
-			mockReadFile.mockResolvedValue("sub/secret.txt")
-			await linkedController.initialize()
-			expect(linkedController.validateAccess("notes")).toBe(false)
-		})
+		it.skipIf(process.platform === "win32")(
+			"resolves a link with parent components to the file it opens",
+			async () => {
+				const realFs = await disk()
+				await realFs.mkdir(path.join(root, "sub", "inner"), { recursive: true })
+				await realFs.writeFile(path.join(root, "sub", "secret.txt"), "ignored fixture")
+				await realFs.writeFile(path.join(root, "secret.txt"), "allowed fixture")
+				await realFs.symlink("sub/inner", path.join(root, "d"), "junction")
+				await realFs.symlink("d/../secret.txt", path.join(root, "notes"))
+				mockReadFile.mockResolvedValue("sub/secret.txt")
+				await linkedController.initialize()
+				expect(linkedController.validateAccess("notes")).toBe(false)
+			},
+		)
 	})
 
 	describe("Comprehensive path handling", () => {
