@@ -108,7 +108,7 @@ Untuk pengembangan aktif, gunakan debugging bawaan VSCode:
 
 Tekan `F5` (atau buka **Run** → **Start Debugging**) di VSCode. Ini akan membuka jendela VSCode baru dengan ekstensi Zoo Code berjalan.
 
-- Perubahan pada webview akan segera muncul.
+- Setelah build webview selesai, jalankan **Developer: Reload Webviews** untuk melihat perubahan.
 - Perubahan pada ekstensi inti juga akan di-hot reload secara otomatis.
 
 ### Instalasi VSIX Otomatis

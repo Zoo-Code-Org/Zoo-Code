@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "ड्राफ़्ट खुल गया। पैटर्न की समीक्षा करें, फिर {{path}} को इस रूप में सहेजें का उपयोग करके सहेजें।",
+	"includeDraftFailed": "वर्कट्री समावेशन ड्राफ़्ट नहीं खुल सका: {{error}}"
 }
