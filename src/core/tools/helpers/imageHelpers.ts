@@ -72,8 +72,11 @@ export interface ImageProcessingResult {
 /**
  * Reads an image file and returns both the data URL and buffer
  */
-export async function readImageAsDataUrlWithBuffer(filePath: string): Promise<{ dataUrl: string; buffer: Buffer }> {
-	const fileBuffer = await fs.readFile(filePath)
+export async function readImageAsDataUrlWithBuffer(
+	filePath: string,
+	file?: Pick<fs.FileHandle, "readFile">,
+): Promise<{ dataUrl: string; buffer: Buffer }> {
+	const fileBuffer = file ? await file.readFile() : await fs.readFile(filePath)
 	const base64 = fileBuffer.toString("base64")
 	const ext = path.extname(filePath).toLowerCase()
 
@@ -99,6 +102,7 @@ export async function validateImageForProcessing(
 	maxImageFileSize: number,
 	maxTotalImageSize: number,
 	currentTotalMemoryUsed: number,
+	fileSize?: number,
 ): Promise<ImageValidationResult> {
 	// Check if model supports images
 	if (!supportsImages) {
@@ -109,12 +113,12 @@ export async function validateImageForProcessing(
 		}
 	}
 
-	const imageStats = await fs.stat(fullPath)
-	const imageSizeInMB = imageStats.size / (1024 * 1024)
+	const size = fileSize ?? (await fs.stat(fullPath)).size
+	const imageSizeInMB = size / (1024 * 1024)
 
 	// Check individual file size limit
-	if (imageStats.size > maxImageFileSize * 1024 * 1024) {
-		const imageSizeFormatted = prettyBytes(imageStats.size)
+	if (size > maxImageFileSize * 1024 * 1024) {
+		const imageSizeFormatted = prettyBytes(size)
 		return {
 			isValid: false,
 			reason: "size_limit",
@@ -129,7 +133,7 @@ export async function validateImageForProcessing(
 	// Check total memory limit
 	if (currentTotalMemoryUsed + imageSizeInMB > maxTotalImageSize) {
 		const currentMemoryFormatted = prettyBytes(currentTotalMemoryUsed * 1024 * 1024)
-		const fileMemoryFormatted = prettyBytes(imageStats.size)
+		const fileMemoryFormatted = prettyBytes(size)
 		return {
 			isValid: false,
 			reason: "memory_limit",
@@ -147,9 +151,9 @@ export async function validateImageForProcessing(
 /**
  * Processes an image file and returns the result
  */
-export async function processImageFile(fullPath: string): Promise<ImageProcessingResult> {
-	const imageStats = await fs.stat(fullPath)
-	const { dataUrl, buffer } = await readImageAsDataUrlWithBuffer(fullPath)
+export async function processImageFile(fullPath: string, file?: fs.FileHandle): Promise<ImageProcessingResult> {
+	const imageStats = await (file ? file.stat() : fs.stat(fullPath))
+	const { dataUrl, buffer } = await readImageAsDataUrlWithBuffer(fullPath, file)
 	const imageSizeInKB = Math.round(imageStats.size / 1024)
 	const imageSizeInMB = imageStats.size / (1024 * 1024)
 	const noticeText = t("tools:readFile.imageWithSize", { size: imageSizeInKB })

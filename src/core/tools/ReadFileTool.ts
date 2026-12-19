@@ -10,8 +10,7 @@
  */
 import { markToolRejected } from "../task/toolExecutionContext"
 import path from "path"
-import * as fs from "fs/promises"
-import { isBinaryFile } from "isbinaryfile"
+import type { FileHandle } from "fs/promises"
 
 import type { ReadFileParams, ReadFileMode, ReadFileToolParams, FileEntry, LineRange } from "@roo-code/types"
 import { isLegacyReadFileParams, type ClineSayTool } from "@roo-code/types"
@@ -21,8 +20,8 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
-import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
-import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
+import { isBinaryReadTarget, openReadFileTarget, resolveReadFileTarget } from "./helpers/readFileTarget"
+import { extractTextFromBuffer, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
 import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
 import type { ToolUse, PushToolResult } from "../../shared/tools"
@@ -54,7 +53,10 @@ interface InternalFileEntry {
 	max_lines?: number
 }
 
+type ReadFileTarget = Awaited<ReturnType<typeof resolveReadFileTarget>>
+
 interface FileResult {
+	target?: ReadFileTarget
 	path: string
 	status: "approved" | "denied" | "blocked" | "error" | "pending"
 	content?: string
@@ -179,13 +181,12 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				if (fileResult.status !== "approved") continue
 
 				const relPath = fileResult.path
-				const fullPath = path.resolve(task.cwd, relPath)
+				const target = fileResult.target!
 				const entry = fileResult.entry!
 
+				let file: FileHandle | undefined
 				try {
-					// Check if path is a directory
-					const stats = await fs.stat(fullPath)
-					if (stats.isDirectory()) {
+					if (target.stats.isDirectory()) {
 						const errorMsg = `Cannot read '${relPath}' because it is a directory. Use list_files tool instead.`
 						updateFileResult(relPath, {
 							status: "error",
@@ -197,13 +198,15 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					}
 
 					// Check for binary file
-					const isBinary = await isBinaryFile(fullPath)
+					file = await openReadFileTarget(target)
+					const isBinary = await isBinaryReadTarget(file)
 
 					if (isBinary) {
 						await this.handleBinaryFile(
 							task,
 							relPath,
-							fullPath,
+							file,
+							Number(target.stats.size),
 							supportsImages,
 							maxImageFileSize,
 							maxTotalImageSize,
@@ -216,7 +219,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read text file content with lossy UTF-8 conversion
 					// Reading as Buffer first allows graceful handling of non-UTF8 bytes
 					// (they become U+FFFD replacement characters instead of throwing)
-					const buffer = await fs.readFile(fullPath)
+					const buffer = await file.readFile()
 					const fileContent = buffer.toString("utf-8")
 					const result = this.processTextFile(fileContent, entry)
 
@@ -233,6 +236,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 						nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
 					})
 					await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+				} finally {
+					await file?.close()
 				}
 			}
 
@@ -337,7 +342,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	private async handleBinaryFile(
 		task: Task,
 		relPath: string,
-		fullPath: string,
+		file: FileHandle,
+		fileSize: number,
 		supportsImages: boolean,
 		maxImageFileSize: number,
 		maxTotalImageSize: number,
@@ -351,11 +357,12 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		if (isSupportedImageFormat(fileExtension)) {
 			try {
 				const validationResult = await validateImageForProcessing(
-					fullPath,
+					relPath,
 					supportsImages,
 					maxImageFileSize,
 					maxTotalImageSize,
 					imageMemoryTracker.getTotalMemoryUsed(),
+					fileSize,
 				)
 
 				if (!validationResult.isValid) {
@@ -366,7 +373,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					return
 				}
 
-				const imageResult = await processImageFile(fullPath)
+				const imageResult = await processImageFile(relPath, file)
 				imageMemoryTracker.addMemoryUsage(imageResult.sizeInMB)
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
 
@@ -390,7 +397,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		// Handle other supported binary formats (PDF, DOCX, etc.)
 		if (supportedBinaryFormats && supportedBinaryFormats.includes(fileExtension)) {
 			try {
-				const content = await extractTextFromFile(fullPath)
+				const content = await extractTextFromBuffer(await file.readFile(), relPath)
 				const numberedContent = addLineNumbers(content)
 				const lineCount = content.split("\n").length
 
@@ -432,14 +439,28 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		filesToApprove: FileResult[],
 		updateFileResult: (path: string, updates: Partial<FileResult>) => void,
 	): Promise<void> {
-		if (filesToApprove.length === 0) return
+		const resolvedFiles: { fileResult: FileResult; target: ReadFileTarget["approval"] }[] = []
+		for (const fileResult of filesToApprove) {
+			const target = await resolveReadFileTarget(task.cwd, fileResult.path)
+			if (!(await this.validateResolvedTarget(task, fileResult.path, target))) {
+				const error = formatResponse.rooIgnoreError(fileResult.path)
+				updateFileResult(fileResult.path, {
+					status: "blocked",
+					error,
+					nativeContent: `File: ${fileResult.path}\nError: ${error}`,
+				})
+				continue
+			}
+			updateFileResult(fileResult.path, { target })
+			resolvedFiles.push({ fileResult, target: target.approval })
+		}
+		if (resolvedFiles.length === 0) return
 
-		if (filesToApprove.length > 1) {
+		if (resolvedFiles.length > 1) {
 			// Batch approval
-			const fileTargets = filesToApprove.map((fileResult) => resolveApprovalFileTarget(task.cwd, fileResult.path))
-			const batchFiles = filesToApprove.map((fileResult, index) => {
-				const { absolutePath, isOutsideWorkspace } = fileTargets[index]
-				const readablePath = getReadablePath(task.cwd, fileResult.path)
+			const fileTargets = resolvedFiles.map(({ target }) => target)
+			const batchFiles = resolvedFiles.map(({ fileResult, target: { absolutePath, isOutsideWorkspace } }) => {
+				const readablePath = getReadablePath(task.cwd, absolutePath)
 
 				const lineSnippet = this.getLineSnippet(fileResult.entry!)
 				const key = `${readablePath}${lineSnippet ? ` (${lineSnippet})` : ""}`
@@ -454,13 +475,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 			if (response === "yesButtonClicked") {
 				if (text) await task.say("user_feedback", text, images)
-				filesToApprove.forEach((fr) => {
+				resolvedFiles.forEach(({ fileResult: fr }) => {
 					updateFileResult(fr.path, { status: "approved", feedbackText: text, feedbackImages: images })
 				})
 			} else if (response === "noButtonClicked") {
 				if (text) await task.say("user_feedback", text, images)
 				markToolRejected(task, toolCallId)
-				filesToApprove.forEach((fr) => {
+				resolvedFiles.forEach(({ fileResult: fr }) => {
 					updateFileResult(fr.path, {
 						status: "denied",
 						nativeContent: `File: ${fr.path}\nStatus: Denied by user`,
@@ -475,7 +496,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					let hasAnyDenial = false
 
 					batchFiles.forEach((batchFile, index) => {
-						const fileResult = filesToApprove[index]
+						const { fileResult } = resolvedFiles[index]
 						const approved = individualPermissions[batchFile.key] === true
 
 						if (approved) {
@@ -492,7 +513,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					if (hasAnyDenial) markToolRejected(task, toolCallId)
 				} catch {
 					markToolRejected(task, toolCallId)
-					filesToApprove.forEach((fr) => {
+					resolvedFiles.forEach(({ fileResult: fr }) => {
 						updateFileResult(fr.path, {
 							status: "denied",
 							nativeContent: `File: ${fr.path}\nStatus: Denied by user`,
@@ -502,16 +523,15 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			}
 		} else {
 			// Single file approval
-			const fileResult = filesToApprove[0]
+			const { fileResult, target: fileTarget } = resolvedFiles[0]
 			const relPath = fileResult.path
-			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
 			const lineSnippet = this.getLineSnippet(fileResult.entry!)
 
 			const startLine = this.getStartLine(fileResult.entry!)
 
 			const completeMessage = JSON.stringify({
 				tool: "readFile",
-				path: getReadablePath(task.cwd, relPath),
+				path: getReadablePath(task.cwd, fileTarget.absolutePath),
 				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
 				content: fileTarget.absolutePath,
 				reason: lineSnippet,
@@ -536,6 +556,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				updateFileResult(relPath, { status: "approved", feedbackText: text, feedbackImages: images })
 			}
 		}
+	}
+
+	private async validateResolvedTarget(task: Task, requestedPath: string, target: ReadFileTarget): Promise<boolean> {
+		const { absolutePath } = target.approval
+		if (absolutePath === path.resolve(task.cwd, requestedPath)) return true
+		if (task.rooIgnoreController?.validateAccess(absolutePath)) return true
+		await task.say("rooignore_error", requestedPath)
+		return false
 	}
 
 	/**
@@ -688,8 +716,6 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		for (const entry of fileEntries) {
 			const relPath = entry.path
-			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
-			const fullPath = fileTarget.absolutePath
 
 			// RooIgnore validation
 			const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
@@ -702,6 +728,27 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				continue
 			}
 
+			const reportReadError = async (error: unknown) => {
+				const errorMsg = error instanceof Error ? error.message : String(error)
+				results.push(`File: ${relPath}\nError: ${errorMsg}`)
+				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+				task.didToolFailInCurrentTurn = true
+			}
+
+			let target: ReadFileTarget
+			try {
+				target = await resolveReadFileTarget(task.cwd, relPath)
+			} catch (error) {
+				await reportReadError(error)
+				continue
+			}
+			if (!(await this.validateResolvedTarget(task, relPath, target))) {
+				results.push(`File: ${relPath}\nError: ${formatResponse.rooIgnoreError(relPath)}`)
+				task.didToolFailInCurrentTurn = true
+				continue
+			}
+			const fileTarget = target.approval
+
 			// Request approval for single file
 			let lineSnippet = ""
 			if (entry.lineRanges && entry.lineRanges.length > 0) {
@@ -711,7 +758,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 			const completeMessage = JSON.stringify({
 				tool: "readFile",
-				path: getReadablePath(task.cwd, relPath),
+				path: getReadablePath(task.cwd, fileTarget.absolutePath),
 				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
 				content: fileTarget.absolutePath,
 				reason: lineSnippet || undefined,
@@ -729,11 +776,9 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			}
 
 			if (text) await task.say("user_feedback", text, images)
-
+			let file: FileHandle | undefined
 			try {
-				// Check if the path is a directory
-				const stats = await fs.stat(fullPath)
-				if (stats.isDirectory()) {
+				if (target.stats.isDirectory()) {
 					const errorMsg = `Cannot read '${relPath}' because it is a directory.`
 					results.push(`File: ${relPath}\nError: ${errorMsg}`)
 					await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
@@ -742,7 +787,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					continue
 				}
 
-				const isBinary = await isBinaryFile(fullPath).catch(() => false)
+				file = await openReadFileTarget(target)
+				const isBinary = await isBinaryReadTarget(file).catch(() => false)
 
 				if (isBinary) {
 					// Handle binary files (images)
@@ -754,17 +800,18 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 							maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
 						} = state ?? {}
 						const validation = await validateImageForProcessing(
-							fullPath,
+							relPath,
 							supportsImages,
 							maxImageFileSize,
 							maxTotalImageSize,
 							0, // Legacy path doesn't track cumulative memory
+							Number(target.stats.size),
 						)
 						if (!validation.isValid) {
 							results.push(`File: ${relPath}\nNotice: ${validation.notice ?? "Image validation failed"}`)
 							continue
 						}
-						const imageResult = await processImageFile(fullPath)
+						const imageResult = await processImageFile(relPath, file)
 						if (imageResult) {
 							results.push(`File: ${relPath}\n[Image file - content processed for vision model]`)
 						}
@@ -775,7 +822,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				}
 
 				// Read text file
-				const rawContent = await fs.readFile(fullPath, "utf8")
+				const rawContent = (await file.readFile()).toString("utf8")
 
 				// Handle line ranges if specified
 				let content: string
@@ -807,11 +854,9 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
 			} catch (error) {
-				const errorMsg = error instanceof Error ? error.message : String(error)
-				results.push(`File: ${relPath}\nError: ${errorMsg}`)
-				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
-				// Mirror the native path: a failed read marks the tool turn as failed.
-				task.didToolFailInCurrentTurn = true
+				await reportReadError(error)
+			} finally {
+				await file?.close()
 			}
 		}
 
