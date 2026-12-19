@@ -7,6 +7,12 @@ import { Payload, VectorStoreSearchResult } from "../interfaces"
 import { DEFAULT_MAX_SEARCH_RESULTS, DEFAULT_SEARCH_MIN_SCORE, QDRANT_CODE_BLOCK_NAMESPACE } from "../constants"
 import { t } from "../../../i18n"
 
+type QdrantErrorDetails = {
+	status?: unknown
+	response?: { status?: unknown }
+	message?: unknown
+}
+
 /**
  * Qdrant implementation of the vector store interface
  */
@@ -536,6 +542,7 @@ export class QdrantVectorStore implements IVectorStore {
 				// Include first few file paths for debugging (avoid logging too many)
 				samplePaths: filePaths.slice(0, 3),
 			})
+			throw error
 		}
 	}
 
@@ -571,13 +578,29 @@ export class QdrantVectorStore implements IVectorStore {
 		}
 	}
 
+	private isCollectionNotFoundError(error: unknown): boolean {
+		const details = Object(error) as QdrantErrorDetails
+		const status = details.status ?? details.response?.status
+		if (status === 404 || status === "404") {
+			return true
+		}
+		return typeof details.message === "string" && /^not found\b/i.test(details.message.trim())
+	}
+
 	/**
 	 * Checks if the collection exists
 	 * @returns Promise resolving to boolean indicating if the collection exists
 	 */
 	async collectionExists(): Promise<boolean> {
-		const collectionInfo = await this.getCollectionInfo()
-		return collectionInfo !== null
+		try {
+			await this.client.getCollection(this.collectionName)
+			return true
+		} catch (error) {
+			if (this.isCollectionNotFoundError(error)) {
+				return false
+			}
+			throw error
+		}
 	}
 
 	/**
