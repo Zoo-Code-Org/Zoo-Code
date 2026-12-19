@@ -138,6 +138,30 @@ it.each([false, true])("accepts a new name only with a provider: %s", async (has
 	}
 })
 
+it.each([false, true])("rejects a stale API target switch before companion globals, existing=%s", async (exists) => {
+	const { api, proxy, manager, context } = await setup(
+		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" },
+		"work",
+	)
+	const target = { apiProvider: providerIdentifiers.ollama, ollamaBaseUrl: "http://localhost:11434" }
+	if (exists) await manager.saveConfig("target", target)
+	const other = new ContextProxy(context)
+	await other.initialize()
+	await other.setValue("openAiApiKey", "rotated-key")
+	const before = await context.secrets.get("zoo_active_provider")
+	const save = vi.spyOn(manager, "saveConfig")
+	vi.mocked(context.globalState.update).mockClear()
+	vi.mocked(context.secrets.store).mockClear()
+	await expect(
+		api.setConfiguration({ currentApiConfigName: "target", timeFormat: "24h", ...(exists ? {} : target) }),
+	).rejects.toThrow("another window")
+	expect(context.globalState.update).not.toHaveBeenCalled()
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	expect(save).not.toHaveBeenCalled()
+	expect(await context.secrets.get("zoo_active_provider")).toBe(before)
+	expect(proxy.getGlobalState("timeFormat")).toBeUndefined()
+})
+
 it("preserves a schema-hidden target during recovery", async () => {
 	const { api, proxy, context } = await setup(
 		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "work-key" },
@@ -241,7 +265,7 @@ it.each(["invalid", "unreadable"] as const)(
 		vi.mocked(context.secrets.store).mockClear()
 		vi.mocked(context.globalState.update).mockClear()
 		await expect(api.setConfiguration({ currentApiConfigName: "empty", timeFormat: "24h" })).rejects.toThrow(
-			"could not be loaded",
+			kind === "unreadable" ? "another window" : "could not be loaded",
 		)
 		expect(context.secrets.store).not.toHaveBeenCalled()
 		expect(context.globalState.update).not.toHaveBeenCalled()

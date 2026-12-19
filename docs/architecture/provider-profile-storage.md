@@ -34,6 +34,33 @@ The #3071 and #3072 public-entry-point changes remain external prerequisites.
 PR #3090 is a review layer and has no cross-window arbitration. It must not merge or ship alone. Release requires bootstrap in #3091, domains in #3094, revision fencing in #3095, reset verification in #3096, and the combined gate in #3070.
 Unbound or mismatched legacy MiMo keys remain recovery data until an exact match or explicit reset.
 
+## Operation boundary
+
+Callers declare an operation. ContextProxy checks its permission while holding the mutation fence.
+The callback retains its existing one-use lifetime and waits for storage acknowledgement.
+
+| Intent | Available or fresh record                       | Unavailable record                                                  |
+| ------ | ----------------------------------------------- | ------------------------------------------------------------------- |
+| edit   | Permit                                          | Reject                                                              |
+| select | Permit                                          | Require a bound profile and no changes to its saved recovery values |
+| save   | Permit                                          | Require a bound profile under a raw-absent name                     |
+| create | Require a bound profile under a raw-absent name | Require the same                                                    |
+
+Save permits an existing profile update. Create always requires a new raw name. Reset remains a separate operation.
+Explicit selection uses selectProviderProfile. Ordinary activation and automatic restoration do not gain recovery permission.
+Import asks the owner to select its profile and keeps the existing warning when the candidate is ineligible.
+Named profiles and globals remain separate import phases.
+
+### User-visible behavior
+
+Normal saves and profile selection use the same controls. No new confirmation or automatic retry is added.
+API requests with a target profile now check freshness before companion global settings are written.
+A stale request reports the existing reload error and leaves those companion settings unchanged.
+Freshness errors can precede candidate errors when storage cannot be verified. Reload remains the required action.
+Import can still save profiles without activating them. The warning count and console details remain.
+Reset keeps its acknowledged empty record before cleanup. Automatic restoration must not revive that record.
+Task restoration and authentication compatibility remain caller contracts outside this refactor.
+
 ## Simplification basis
 
 Keep one complete encrypted record instead of a per-field active mirror.
@@ -46,6 +73,8 @@ Sources:
 - https://code.visualstudio.com/api/advanced-topics/remote-extensions#persisting-extension-data-or-state
 - https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 - https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- https://refactoring.com/catalog/removeFlagArgument.html
+- https://martinfowler.com/bliki/TellDontAsk.html
 
 The OWASP source supports central checks at each protected operation. Here the rule controls recovery, not user access.
 

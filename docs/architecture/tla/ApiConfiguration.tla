@@ -1,6 +1,14 @@
 ------------------------- MODULE ApiConfiguration -------------------------
 EXTENDS TLC
 (***************************************************************************
+Intent boundary: stale API target switches must reject before companion global writes.
+Source: API.setConfiguration mutation callback. Sink: ContextProxy.setValues before active commit.
+Expected: the late-freshness fault exposes global writes before rejection. Freshness is a revision-protocol oracle.
+Two real API cases fail before the refactor. This is a known architecture gap, not a model discovery.
+This property requires the combined revision layer; the standalone root has no cross-window arbitration.
+Cost: target-switch/create inputs gain a freshness Boolean and one rejection action; two public API regressions replay it.
+Current base passes in 128 states; late-freshness fault fails at 59 states. Both API cases fail before the refactor.
+Other fault configs fail at 60, 114, 80, 104, 114, 101, 94 and 66 states. Earlier counts below are historical.
 Review ratchet: imported globals must not send provider fields through the partial-write gate.
 Source: applySettingsImport globalSettingsToPersist. Sink: ContextProxy.setValues before activation.
 Expected: a valid acknowledged import completes even when a global key also belongs to the provider schema.
@@ -41,8 +49,8 @@ The prior ActiveProviderStorage named-save action cannot represent target select
 CI ratchet: a schema-hidden raw name is not a new recovery profile. An unavailable active record accepts a saved target without changing its recovery values. TLC: base 62 states; cross-key, global-save, hidden-name, missing-legacy, preflight and repair faults fail at 29, 51, 35, 51, 50 and 43 states. The model does not prove the implementation or a cross-store transaction.
 ***************************************************************************)
 CONSTANT Fault
-VARIABLES kind, targetKey, targetBound, globalField, rawName, available, live, saved, phase
-vars == <<kind, targetKey, targetBound, globalField, rawName, available, live, saved, phase>>
+VARIABLES kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
+vars == <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
 Work == [name |-> "work", destination |-> "w", key |-> "old-work"]
 Target == [name |-> "target", destination |-> "t", key |-> targetKey]
 InitialSaved == [work |-> [Work EXCEPT !.key = "new-work"], target |-> Target]
@@ -52,10 +60,12 @@ Init == /\ kind \in {"global", "same", "switch", "create", "repair", "missingLeg
         /\ (targetBound \/ targetKey = "")
         /\ globalField \in IF kind = "import" THEN BOOLEAN ELSE {FALSE}
         /\ available \in IF kind \in {"repair", "switch", "import"} THEN BOOLEAN ELSE {TRUE}
+        /\ fresh \in IF kind \in {"switch", "create"} THEN BOOLEAN ELSE {TRUE}
+        /\ companionGlobals = FALSE
         /\ live = Work /\ saved = InitialSaved /\ phase = IF kind = "missingLegacy" THEN "waiting" ELSE "ready"
 Hydrate == /\ phase = "waiting" /\ phase' = "ready"
-           /\ UNCHANGED <<kind, targetKey, targetBound, globalField, rawName, available, live, saved>>
-Apply == /\ kind # "import" /\ (phase = "ready" \/ (phase = "waiting" /\ Fault = "preflight"))
+           /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved>>
+Apply == /\ fresh /\ kind # "import" /\ (phase = "ready" \/ (phase = "waiting" /\ Fault = "preflight"))
          /\ (kind # "missingLegacy" \/ Fault \in {"missingLegacy", "preflight"})
          /\ (kind # "create" \/ rawName = "absent" \/ Fault = "hiddenName")
          /\ (kind # "switch" \/ available \/ targetBound \/ Fault = "unboundRecovery")
@@ -64,17 +74,20 @@ Apply == /\ kind # "import" /\ (phase = "ready" \/ (phase = "waiting" /\ Fault =
                     ELSE IF kind = "switch" THEN
                        IF Fault = "crossKey" THEN [Target EXCEPT !.key = live.key] ELSE Target
                     ELSE IF kind = "missingLegacy" THEN [Work EXCEPT !.key = ""] ELSE live
-         /\ UNCHANGED <<kind, targetKey, targetBound, globalField, rawName, available, saved>>
+         /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, saved>>
 Save == /\ phase = "applied" /\ phase' = "done"
         /\ saved' = IF kind # "global" \/ Fault = "globalSave"
                     THEN [saved EXCEPT ![live.name] = live] ELSE saved
-        /\ UNCHANGED <<kind, targetKey, targetBound, globalField, rawName, available, live>>
-Reject == /\ kind # "import" /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<kind, targetKey, targetBound, globalField, rawName, available, live, saved>>
+        /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live>>
+Reject == /\ kind # "import" /\ phase = "ready" /\ phase' = "failed" /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved>>
 Import == /\ kind = "import" /\ phase = "ready"
           /\ phase' = IF Fault = "importProviderPatch" /\ globalField /\ ~available THEN "failed" ELSE "done"
           /\ live' = IF phase' = "done" /\ (available \/ targetBound) THEN Target ELSE live
-          /\ UNCHANGED <<kind, targetKey, targetBound, globalField, rawName, available, saved>>
-Next == Import \/ Hydrate \/ Apply \/ Save \/ Reject
+          /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, saved>>
+RejectStale == /\ kind \in {"switch", "create"} /\ ~fresh /\ phase = "ready"
+               /\ phase' = "failed" /\ companionGlobals' = (Fault = "lateFreshness")
+               /\ UNCHANGED <<kind, targetKey, targetBound, globalField, fresh, rawName, available, live, saved>>
+Next == RejectStale \/ Import \/ Hydrate \/ Apply \/ Save \/ Reject
 TargetSource == kind # "switch" \/ phase \in {"ready", "failed"} \/ live = Target
 GlobalDoesNotSave == kind # "global" \/ saved = InitialSaved
 HiddenNameStays == rawName = "absent" \/ (saved = InitialSaved /\ live = Work)
@@ -83,5 +96,6 @@ MissingLegacyStays == kind # "missingLegacy" \/ (saved = InitialSaved /\ live = 
 UnboundRecoveryStays == kind # "switch" \/ available \/ targetBound \/ (saved = InitialSaved /\ live = Work)
 ImportCompletes == kind # "import" \/ phase # "failed"
 UnavailableImportStays == kind # "import" \/ available \/ targetBound \/ live = Work
+NoStaleCompanionGlobals == fresh \/ ~companionGlobals
 Spec == Init /\ [][Next]_vars
 =============================================================================

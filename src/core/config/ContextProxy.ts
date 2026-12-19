@@ -8,6 +8,7 @@ import {
 } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
+import deepEqual from "fast-deep-equal"
 
 import {
 	PROVIDER_SETTINGS_KEYS,
@@ -38,6 +39,7 @@ import {
 	isActiveProviderKey,
 	loadActiveProviderSettings,
 	canInitializeEmptyProviderSettings,
+	isNewProviderProfileName,
 	pickActiveProviderValues,
 	parseActiveProviderValues,
 	assertProviderProfileBound,
@@ -101,6 +103,12 @@ export class ProviderSettingsUnavailableError extends Error {
 	}
 }
 
+/** Recovery permission comes from an operation, not from a caller-supplied bypass flag. */
+export type ProviderSettingsMutationIntent =
+	| { kind: "edit" }
+	| { kind: "select"; name: string; profile: ProviderSettings; changes?: ProviderSettings }
+	| { kind: "save" | "create"; name: string; profile: ProviderSettings }
+
 /** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
 const SECRET_READBACK_TIMEOUT_MS = 5_000
 
@@ -140,7 +148,7 @@ export class ContextProxy {
 	}
 
 	/** Recovery needs an explicit provider. A loaded or fresh record can also accept an empty profile. */
-	public canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
+	private canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
 		return this.canPatchProviderSettings || !!values.apiProvider
 	}
 
@@ -818,19 +826,12 @@ export class ContextProxy {
 	 */
 	public withProviderSettingsMutation<T>(
 		operation: (commit: (values: ProviderSettings, name?: string) => Promise<void>) => Promise<T>,
-		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
+		intent: ProviderSettingsMutationIntent = { kind: "edit" },
 	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
 			withProviderSettingsLock(this.originalContext, async () => {
 				await this.assertProviderSettingsFresh()
-				const allowUnloaded =
-					!this.canPatchProviderSettings &&
-					(typeof options.allowUnloaded === "function"
-						? await options.allowUnloaded()
-						: options.allowUnloaded)
-				if (!this.canPatchProviderSettings && !allowUnloaded) {
-					throw new ProviderSettingsUnavailableError()
-				}
+				await this.assertProviderMutationAllowed(intent)
 				let open = true
 				let pending: Promise<void> | undefined
 				try {
@@ -851,6 +852,45 @@ export class ContextProxy {
 				}
 			}),
 		)
+	}
+
+	private async assertProviderMutationAllowed(intent: ProviderSettingsMutationIntent): Promise<void> {
+		if (intent.kind === "create") {
+			if (
+				!intent.profile.apiProvider ||
+				!(await isNewProviderProfileName(this.originalContext.secrets, intent.name))
+			) {
+				throw new Error(`Provider profile '${intent.name}' could not be loaded`)
+			}
+			return
+		}
+		if (this.canPatchProviderSettings) return
+		if (intent.kind === "select") {
+			if (
+				Object.entries(intent.changes ?? {}).some(
+					([key, value]) =>
+						key !== "currentApiConfigName" &&
+						!deepEqual(value, intent.profile[key as keyof ProviderSettings]),
+				)
+			) {
+				throw new Error(`Provider profile '${intent.name}' could not be loaded without changing recovery data`)
+			}
+			if (intent.profile.apiProvider) return
+		}
+		if (
+			intent.kind === "save" &&
+			intent.profile.apiProvider &&
+			(await isNewProviderProfileName(this.originalContext.secrets, intent.name))
+		)
+			return
+		throw new ProviderSettingsUnavailableError()
+	}
+
+	/** Import keeps saved copies even when its selected profile cannot repair unavailable active data. */
+	public async selectImportedProviderSettings(profile: ProviderSettings, name: string): Promise<boolean> {
+		if (!this.canReplaceProviderSettings(profile)) return false
+		await this.withProviderSettingsMutation((commit) => commit(profile, name), { kind: "select", name, profile })
+		return true
 	}
 
 	private async assertProviderSettingsFresh() {

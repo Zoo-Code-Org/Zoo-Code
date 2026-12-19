@@ -1,9 +1,4 @@
-import deepEqual from "fast-deep-equal"
-import {
-	isActiveProviderKey,
-	pickActiveProviderValues,
-	isNewProviderProfileName,
-} from "../core/config/activeProviderSettings"
+import { isActiveProviderKey, pickActiveProviderValues } from "../core/config/activeProviderSettings"
 import { EventEmitter } from "events"
 import fs from "fs/promises"
 import * as path from "path"
@@ -41,7 +36,6 @@ import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
-import { ProviderSettingsUnavailableError } from "../core/config/ContextProxy"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
 import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace"
@@ -675,33 +669,24 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const targetName = values.currentApiConfigName
 		if (targetName !== undefined && targetName !== (proxy.getGlobalState("currentApiConfigName") || "default")) {
 			const exists = await manager.hasConfig(targetName)
-			if (
-				!exists &&
-				(profilePatch.apiProvider === undefined ||
-					!(await isNewProviderProfileName(this.sidebarProvider.context.secrets, targetName)))
-			) {
-				throw new Error(`Provider profile '${targetName}' could not be loaded`)
-			}
 			const target: ProviderSettings = exists ? await manager.getProfile({ name: targetName }) : {}
-			if (
-				!proxy.isProviderSettingsAvailable &&
-				exists &&
-				Object.entries(profilePatch).some(
-					([key, value]) =>
-						key !== "currentApiConfigName" && !deepEqual(value, target[key as keyof ProviderSettings]),
-				)
-			) {
-				throw new Error(`Provider profile '${targetName}' could not be loaded without changing recovery data`)
-			}
 			const seed =
 				profilePatch.apiProvider !== undefined && profilePatch.apiProvider !== target.apiProvider ? {} : target
 			const replacement = { ...pickActiveProviderValues(seed), ...profilePatch }
-			if (!proxy.canReplaceProviderSettings(replacement)) throw new ProviderSettingsUnavailableError()
-			const globals = Object.fromEntries(Object.entries(values).filter(([key]) => !isActiveProviderKey(key)))
-			await proxy.setValues(globals)
-			await proxy.setProviderSettings(replacement, targetName)
-			if (changesProfile)
-				await manager.saveConfig(targetName, pickActiveProviderValues(proxy.getProviderSettings()))
+			await proxy.withProviderSettingsMutation(
+				async (commit) => {
+					const globals = Object.fromEntries(
+						Object.entries(values).filter(([key]) => !isActiveProviderKey(key)),
+					)
+					await proxy.setValues(globals)
+					await commit(replacement, targetName)
+					if (changesProfile)
+						await manager.saveConfig(targetName, pickActiveProviderValues(proxy.getProviderSettings()))
+				},
+				exists
+					? { kind: "select", name: targetName, profile: target, changes: profilePatch }
+					: { kind: "create", name: targetName, profile: replacement },
+			)
 		} else if (changesProfile) {
 			await proxy.withProviderSettingsMutation(async (commit) => {
 				const currentName = proxy.getGlobalState("currentApiConfigName") || "default"
@@ -813,7 +798,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 
-		await this.sidebarProvider.activateProviderProfile({ name }, { allowUnloaded: true })
+		await this.sidebarProvider.selectProviderProfile({ name })
 		return this.getActiveProfile()
 	}
 }

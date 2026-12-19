@@ -145,8 +145,7 @@ describe("imported command lists survive a later save", () => {
 				state[key] = value
 				stateCopy[key] = value as string[] | undefined
 			}),
-			setProviderSettings: vi.fn().mockResolvedValue(undefined),
-			canReplaceProviderSettings: vi.fn().mockReturnValue(true),
+			selectImportedProviderSettings: vi.fn().mockResolvedValue(true),
 			getValue: vi.fn((key: string) => state[key]),
 		} as unknown as ContextProxy
 
