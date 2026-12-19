@@ -194,3 +194,18 @@ describe("getTaskDirectoryPath", () => {
 		},
 	)
 })
+
+describe("task storage ID validation", () => {
+	it.each(["task ", ".. ", "a\u001fb", "a*b", "CON", "COM1", "LPT1", "NUL.txt", "C:task"])(
+		"rejects the portable filename hazard %j",
+		async (id) => {
+			const { isValidTaskStorageId } = await import("../taskStoragePath")
+			expect(isValidTaskStorageId(id)).toBe(false)
+		},
+	)
+
+	it.each(["console", "com10", "custom-task.1", "1750000000000"])("accepts %j", async (id) => {
+		const { isValidTaskStorageId } = await import("../taskStoragePath")
+		expect(isValidTaskStorageId(id)).toBe(true)
+	})
+})
