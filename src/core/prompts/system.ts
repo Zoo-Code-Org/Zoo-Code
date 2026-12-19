@@ -97,6 +97,7 @@ async function generatePrompt(
 
 	// Tools catalog is not included in the system prompt.
 	const toolsCatalog = ""
+	const workspaceRoots = vscode.workspace.workspaceFolders?.map(({ uri }) => uri.fsPath)
 
 	const basePrompt = `${roleDefinition}
 
@@ -110,7 +111,7 @@ ${getCapabilitiesSection(policy)}
 
 ${modesSection}
 ${skillsSection ? `\n${skillsSection}` : ""}
-${getRulesSection(cwd, settings, policy)}
+${getRulesSection(cwd, settings, policy, workspaceRoots)}
 
 ${getSystemInfoSection(cwd, policy)}
 

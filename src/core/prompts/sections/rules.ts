@@ -1,6 +1,7 @@
 import type { SystemPromptSettings } from "../types"
 
 import { getShell } from "../../../utils/shell"
+import { arePathsEqual } from "../../../utils/path"
 
 import type { EffectiveToolPolicy } from "../tools/effective-tool-policy"
 
@@ -78,6 +79,7 @@ export function getRulesSection(
 	cwd: string,
 	settings: SystemPromptSettings | undefined,
 	policy: EffectiveToolPolicy,
+	workspaceRoots: string[] = [],
 ): string {
 	const chainOp = getCommandChainOperator()
 	const chainNote = getCommandChainNote()
@@ -95,11 +97,14 @@ export function getRulesSection(
 
 	rules.push(`The project base directory is: ${cwd.toPosix()}`)
 
-	rules.push(
-		hasExecuteCommand
-			? `All file paths must be relative to this directory. However, commands may change directories in terminals, so respect working directory specified by the response to execute_command.`
-			: "All file paths must be relative to this directory.",
-	)
+	const hasOtherRoots = workspaceRoots.some((root) => !arePathsEqual(root, cwd))
+	const filePathRule = hasOtherRoots
+		? `Workspace roots: ${workspaceRoots.map((root) => root.toPosix()).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
+		: "All file paths must be relative to this directory."
+	const commandDirectoryNote = hasExecuteCommand
+		? " However, commands may change directories in terminals, so respect working directory specified by the response to execute_command."
+		: ""
+	rules.push(filePathRule + commandDirectoryNote)
 
 	rules.push(
 		`You are stuck operating from '${cwd.toPosix()}', so be sure to pass in the correct 'path' parameter when using tools that require a path.`,

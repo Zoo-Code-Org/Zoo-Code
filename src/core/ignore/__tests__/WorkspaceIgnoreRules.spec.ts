@@ -1,0 +1,206 @@
+import fs from "fs/promises"
+import fsSync from "fs"
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import * as vscode from "vscode"
+import { RooIgnoreController } from "../RooIgnoreController"
+
+const host = vi.hoisted(() => {
+	const rootChanged = vi.fn()
+	const disposables = vi.fn()
+	const onCreate = new Map<string, () => void>()
+	return { roots: [] as string[], rootChanged, disposables, onCreate }
+})
+
+vi.mock("vscode", () => ({
+	RelativePattern: class {
+		constructor(
+			readonly base: string,
+			readonly pattern: string,
+		) {}
+	},
+	workspace: {
+		get workspaceFolders() {
+			return host.roots.map((fsPath) => ({ uri: { fsPath } }))
+		},
+		onDidChangeWorkspaceFolders: host.rootChanged.mockReturnValue({ dispose: host.disposables }),
+		createFileSystemWatcher: vi.fn(({ base }: { base: string }) => ({
+			onDidChange: () => ({ dispose: host.disposables }),
+			onDidDelete: () => ({ dispose: host.disposables }),
+			onDidCreate: (listener: () => void) => {
+				host.onCreate.set(base, listener)
+				return { dispose: host.disposables }
+			},
+			dispose: host.disposables,
+		})),
+	},
+	window: { showWarningMessage: vi.fn() },
+}))
+
+describe("task workspace ignore policy", () => {
+	let temp: string
+	let first: string
+	let second: string
+
+	beforeEach(async () => {
+		vi.clearAllMocks()
+		host.onCreate.clear()
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		temp = await mkdtemp(path.join(tmpdir(), "zoo-task-roots-"))
+		first = path.join(temp, "first")
+		second = path.join(temp, "second")
+		await Promise.all([mkdir(first), mkdir(second)])
+		host.roots = [first, second]
+	})
+
+	afterEach(async () => {
+		vi.restoreAllMocks()
+		await rm(temp, { recursive: true, force: true })
+	})
+
+	it("applies separate rules to direct file paths while leaving directory consumers scoped", async () => {
+		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
+		const task = new RooIgnoreController(first, "workspace")
+		const directory = new RooIgnoreController(first)
+		const privateFile = path.join(second, "private.txt")
+		try {
+			expect(task.validateAccess(privateFile)).toBe(false)
+			await Promise.all([task.initialize(), directory.initialize()])
+			expect(task.validateAccess(privateFile)).toBe(false)
+			expect(task.validateAccess("private.txt")).toBe(true)
+			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true)
+			expect(directory.validateAccess(privateFile)).toBe(true)
+			expect(vscode.workspace.onDidChangeWorkspaceFolders).toHaveBeenCalledOnce()
+		} finally {
+			task.dispose()
+			directory.dispose()
+		}
+		expect(task.validateAccess(privateFile)).toBe(false)
+	})
+
+	it("uses both enclosing and nested rules for files in a nested workspace folder", async () => {
+		const nested = path.join(first, "child")
+		await mkdir(nested)
+		await Promise.all([
+			writeFile(path.join(first, ".rooignore"), "child/parent-only.txt\n"),
+			writeFile(path.join(nested, ".rooignore"), "child-only.txt\n"),
+		])
+		await writeFile(path.join(second, ".rooignore"), "third-only.txt\n")
+		host.roots = [first, nested, second]
+		const task = new RooIgnoreController(nested, "workspace")
+		try {
+			await task.initialize()
+			expect(task.validateAccess("parent-only.txt")).toBe(false)
+			expect(task.validateAccess("child-only.txt")).toBe(false)
+			expect(task.validateAccess("public.txt")).toBe(true)
+			expect(task.validateAccess(path.join(second, "third-only.txt"))).toBe(false)
+			expect(task.validateAccess(path.join(second, "child-only.txt"))).toBe(true)
+			expect(task.validateAccess(path.join(first, "third-only.txt"))).toBe(true)
+			expect(task.getInstructions()).toContain("each applicable workspace root")
+			expect(task.validateCommand("cat child-only.txt")).toBe("child-only.txt")
+			expect(task.validateCommand("cat public.txt")).toBeUndefined()
+		} finally {
+			task.dispose()
+		}
+	})
+
+	it("blocks a new root until its rules load and disposes removed roots", async () => {
+		host.roots = [first]
+		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
+		const task = new RooIgnoreController(first, "workspace")
+		try {
+			await task.initialize()
+			const [workspaceChanged] = host.rootChanged.mock.calls[0] as [() => void]
+			host.roots = [first, second]
+			workspaceChanged()
+			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(false)
+			await vi.waitFor(() => expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true))
+			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
+			host.roots = [first]
+			workspaceChanged()
+			expect(host.disposables).toHaveBeenCalledTimes(4)
+			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(true)
+			expect(task.getInstructions()).toBeUndefined()
+		} finally {
+			task.dispose()
+		}
+	})
+
+	it("isolates an unreadable root and denies its named files", async () => {
+		const readFile = fs.readFile
+		const inaccessible = Object.assign(new Error("denied"), { code: "EACCES" })
+		vi.spyOn(fs, "readFile").mockImplementation((file, options) => {
+			if (file === path.join(second, ".rooignore")) return Promise.reject(inaccessible)
+			return readFile(file, options)
+		})
+
+		const task = new RooIgnoreController(first, "workspace")
+		try {
+			await task.initialize()
+			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
+			expect(task.validateAccess("public.txt")).toBe(true)
+			expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+
+			const realpath = fsSync.realpathSync
+			vi.spyOn(fsSync, "realpathSync").mockImplementation((file, options) => {
+				if (file === second) throw inaccessible
+				return realpath(file, options)
+			})
+			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
+			expect(task.validateAccess("public.txt")).toBe(true)
+		} finally {
+			task.dispose()
+		}
+		expect(task.validateAccess("public.txt")).toBe(false)
+	})
+
+	it("keeps last good rules when a reload fails and denies known aliases while a root is unresolvable", async () => {
+		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
+		await writeFile(path.join(second, "private.txt"), "private")
+		await writeFile(path.join(second, "public.txt"), "public")
+		const alias = path.join(first, "alias")
+		await symlink(second, alias, process.platform === "win32" ? "junction" : "dir")
+		const task = new RooIgnoreController(first, "workspace")
+		try {
+			await task.initialize()
+			expect(task.validateAccess(path.join(alias, "private.txt"))).toBe(false)
+			expect(task.validateAccess(path.join(alias, "public.txt"))).toBe(true)
+
+			const error = Object.assign(new Error("denied"), { code: "EACCES" })
+			vi.spyOn(fs, "readFile").mockRejectedValueOnce(error)
+			host.onCreate.get(second)?.()
+			await vi.waitFor(() => expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce())
+			expect(task.validateAccess(path.join(alias, "private.txt"))).toBe(false)
+			expect(task.validateAccess(path.join(alias, "public.txt"))).toBe(true)
+
+			const realpath = fsSync.realpathSync
+			vi.spyOn(fsSync, "realpathSync").mockImplementation((file, options) => {
+				if (file === second) throw error
+				return realpath(file, options)
+			})
+			expect(task.validateAccess(path.join(alias, "public.txt"))).toBe(false)
+			expect(task.validateAccess("unrelated.txt")).toBe(true)
+		} finally {
+			task.dispose()
+		}
+	})
+
+	it("honors a newly created ignore file after a previous read found no rules", async () => {
+		const task = new RooIgnoreController(first, "workspace")
+		try {
+			await task.initialize()
+			const target = path.join(second, "private.txt")
+			expect(task.validateAccess(target)).toBe(true)
+			await writeFile(path.join(second, ".rooignore"), "private.txt\n")
+			const reload = host.onCreate.get(second)
+			expect(reload).toBeTypeOf("function")
+			reload?.()
+			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(false)
+			await vi.waitFor(() => expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true))
+			expect(task.validateAccess(target)).toBe(false)
+		} finally {
+			task.dispose()
+		}
+	})
+})

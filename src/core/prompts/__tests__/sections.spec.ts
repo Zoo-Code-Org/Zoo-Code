@@ -261,6 +261,25 @@ describe("getRulesSection", () => {
 		newTaskRequireTodos: false,
 	}
 
+	it.each([false, true])("names every workspace root with command access set to %s", (commandsAvailable) => {
+		const policy = policyFor(commandsAvailable ? ["read", "edit", "command"] : ["read", "edit"])
+		const result = getRulesSection(cwd, settings, policy, [cwd, "/other/project"])
+		expect(result).toContain("/other/project")
+		expect(result).toContain("absolute path")
+		expect(result.includes("respect working directory specified by the response to execute_command")).toBe(
+			commandsAvailable,
+		)
+		expect(result).not.toContain("All file paths must be relative to this directory")
+	})
+
+	it("identifies the open workspace even when the task base is outside it", () => {
+		const result = getRulesSection(cwd, settings, policyFor(["read"]), ["/other/project"])
+		expect(result).toContain("Workspace roots: /other/project")
+		expect(result).toContain("absolute path within another listed root")
+		const sameRoot = getRulesSection(cwd, settings, policyFor(["read"]), [cwd + "/"])
+		expect(sameRoot).toContain("All file paths must be relative to this directory")
+	})
+
 	it("includes standard rules", () => {
 		const result = getRulesSection(cwd, settings, policyFor(["read", "edit", "command"]))
 

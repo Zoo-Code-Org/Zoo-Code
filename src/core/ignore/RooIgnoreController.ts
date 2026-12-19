@@ -4,6 +4,7 @@ import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
+import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -17,13 +18,15 @@ export class RooIgnoreController {
 	private ignoreInstance: Ignore
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
+	private readonly workspaceRules?: WorkspaceIgnoreRules
 
-	constructor(cwd: string) {
+	constructor(cwd: string, scope: "directory" | "workspace" = "directory") {
 		this.cwd = cwd
 		this.ignoreInstance = ignore()
 		this.rooIgnoreContent = undefined
 		// Set up file watcher for .rooignore
-		this.setupFileWatcher()
+		if (scope === "workspace") this.workspaceRules = new WorkspaceIgnoreRules(cwd)
+		else this.setupFileWatcher()
 	}
 
 	/**
@@ -31,7 +34,7 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		await (this.workspaceRules?.initialize() ?? this.loadRooIgnore())
 	}
 
 	/**
@@ -87,6 +90,7 @@ export class RooIgnoreController {
 	 * @returns true if file is accessible, false if ignored
 	 */
 	validateAccess(filePath: string): boolean {
+		if (this.workspaceRules) return this.workspaceRules.validateAccess(filePath)
 		// Always allow access if .rooignore does not exist
 		if (!this.rooIgnoreContent) {
 			return true
@@ -122,7 +126,7 @@ export class RooIgnoreController {
 	 */
 	validateCommand(command: string): string | undefined {
 		// Always allow if no .rooignore exists
-		if (!this.rooIgnoreContent) {
+		if (!(this.workspaceRules?.hasRules() ?? this.rooIgnoreContent)) {
 			return undefined
 		}
 
@@ -195,6 +199,7 @@ export class RooIgnoreController {
 	 * Clean up resources when the controller is no longer needed
 	 */
 	dispose(): void {
+		this.workspaceRules?.dispose()
 		this.disposables.forEach((d) => d.dispose())
 		this.disposables = []
 	}
@@ -204,6 +209,11 @@ export class RooIgnoreController {
 	 * @returns Formatted instructions or undefined if .rooignore doesn't exist
 	 */
 	getInstructions(): string | undefined {
+		if (this.workspaceRules) {
+			return this.workspaceRules.hasRules()
+				? `# .rooignore\n\nZoo checks file access against the rules for each applicable workspace root. In list_files, ${LOCK_TEXT_SYMBOL} marks a blocked path. Skip blocked paths.`
+				: undefined
+		}
 		if (!this.rooIgnoreContent) {
 			return undefined
 		}

@@ -1,6 +1,12 @@
 // npx vitest run core/auto-approval/__tests__/allowedWriteFiles.spec.ts
 
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import * as vscode from "vscode"
 import { checkAutoApproval } from ".."
+import { RooProtectedController } from "../../protect/RooProtectedController"
+import { resolveApprovalFileTarget } from "../../tools/helpers/approvalFileTarget"
 import { CWD, baseState, type State } from "./fixtures"
 
 const askToWrite = async ({
@@ -29,6 +35,67 @@ const askToWrite = async ({
 	})
 
 describe("allowedWriteFiles auto-approval", () => {
+	it("approves ordinary writes in a secondary root while retaining protected and external confirmations", async () => {
+		const temp = await mkdtemp(path.join(tmpdir(), "zoo-workspace-approval-"))
+		const cwd = path.join(temp, "main")
+		const secondary = path.join(temp, "secondary")
+		const outside = path.join(temp, "secondary-other")
+		const protectedDirectory = path.join(secondary, ".vscode")
+		const original = vscode.workspace.workspaceFolders
+		try {
+			await Promise.all([mkdir(cwd), mkdir(protectedDirectory, { recursive: true }), mkdir(outside)])
+			await symlink(protectedDirectory, path.join(cwd, "config-alias"), "junction")
+			await symlink(outside, path.join(cwd, "outside-alias"), "junction")
+			await symlink(path.join(protectedDirectory, "missing"), path.join(cwd, "dangling"), "junction")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [cwd, secondary].map((fsPath) => ({ uri: { fsPath } })),
+			})
+			const policy = new RooProtectedController(cwd)
+			const decide = (target: string) => {
+				const { absolutePath, isOutsideWorkspace } = resolveApprovalFileTarget(cwd, target)
+				return askToWrite({
+					cwd,
+					path: absolutePath,
+					isOutsideWorkspace,
+					isProtected: policy.isWriteProtected(absolutePath),
+					state: { alwaysAllowWrite: true },
+				})
+			}
+			expect(await decide(path.join(secondary, "notes.md"))).toEqual({ decision: "approve" })
+			expect(await decide(path.join(protectedDirectory, "settings.json"))).toEqual({ decision: "ask" })
+			expect(await decide(path.join(cwd, "config-alias", "settings.json"))).toEqual({ decision: "ask" })
+			expect(await decide(path.join(cwd, "dangling", "settings.json"))).toEqual({ decision: "ask" })
+			expect(await decide(path.join(cwd, "new-dir", "notes.md"))).toEqual({ decision: "approve" })
+			expect(await decide(path.join(outside, "notes.md"))).toEqual({ decision: "ask" })
+
+			const alias = path.join("outside-alias", "notes.md")
+			const target = path.join(await realpath(outside), "notes.md")
+			const aliasTarget = resolveApprovalFileTarget(cwd, alias)
+			const { isOutsideWorkspace } = aliasTarget
+			expect(isOutsideWorkspace).toBe(true)
+			expect(
+				await askToWrite({ cwd, path: alias, isOutsideWorkspace, state: { allowedWriteFiles: ["**/*.md"] } }),
+			).toEqual({ decision: "ask" })
+			expect(
+				await askToWrite({ cwd, path: alias, isOutsideWorkspace, state: { allowedWriteFiles: [target] } }),
+			).toEqual({ decision: "approve" })
+			const decideRead = (allowedReadFiles: string[]) =>
+				checkAutoApproval({
+					cwd,
+					ask: "tool",
+					text: JSON.stringify({ tool: "readFile", path: alias, isOutsideWorkspace }),
+					fileTargets: [aliasTarget],
+					state: { ...baseState, allowedReadFiles },
+				})
+			expect(await decideRead(["**/*.md"])).toEqual({ decision: "ask" })
+			expect(await decideRead([target])).toEqual({ decision: "approve" })
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
+			await rm(temp, { recursive: true, force: true })
+		}
+	})
+
 	it("asks when the file is not listed", async () => {
 		expect(await askToWrite({ path: "src/index.ts", state: { allowedWriteFiles: ["notes.md"] } })).toEqual({
 			decision: "ask",

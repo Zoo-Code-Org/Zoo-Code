@@ -11,6 +11,8 @@
 		"requesty_deep_link_detail": "這將替換目前啟用的提供者。後續請求可能會將您的對話和工作區內容傳送到：\n{{url}}\n\n僅當您主動要求了這些憑證並且信任此目標時才繼續。"
 	},
 	"errors": {
+		"rooignore_unavailable": "Zoo Code 無法讀取「{{root}}」中的 .rooignore。規則載入成功前，將封鎖檔案存取。",
+		"rooignore_stale": "Zoo Code 無法重新載入「{{root}}」中的 .rooignore。上次成功載入的規則仍然適用。",
 		"invalid_data_uri": "資料 URI 格式無效",
 		"error_copying_image": "複製圖片時發生錯誤：{{errorMessage}}",
 		"error_saving_image": "儲存圖片時發生錯誤：{{errorMessage}}",

@@ -11,6 +11,8 @@
 		"requesty_deep_link_detail": "This will replace the active provider. Subsequent requests can send your conversation and workspace content to:\n{{url}}\n\nContinue only if you requested these credentials and trust this destination."
 	},
 	"errors": {
+		"rooignore_unavailable": "Zoo Code could not read .rooignore in \"{{root}}\". File access stays blocked until the rules can be loaded.",
+		"rooignore_stale": "Zoo Code could not reload .rooignore in \"{{root}}\". The last successfully loaded rules still apply.",
 		"invalid_requesty_url": "Invalid Requesty base URL setting",
 		"invalid_data_uri": "Invalid data URI format",
 		"error_copying_image": "Error copying image: {{errorMessage}}",

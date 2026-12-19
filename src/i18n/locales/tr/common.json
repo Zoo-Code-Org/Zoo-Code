@@ -11,6 +11,8 @@
 		"requesty_deep_link_detail": "Bu işlem etkin sağlayıcıyı değiştirir. Sonraki istekler sohbet ve çalışma alanı içeriğinizi şuraya gönderebilir:\n{{url}}\n\nYalnızca bu kimlik bilgilerini siz istediyseniz ve bu hedefe güveniyorsanız devam edin."
 	},
 	"errors": {
+		"rooignore_unavailable": "Zoo Code, “{{root}}” içindeki .rooignore dosyasını okuyamadı. Kurallar yüklenene kadar dosya erişimi engellenir.",
+		"rooignore_stale": "Zoo Code, “{{root}}” içindeki .rooignore dosyasını yeniden yükleyemedi. En son başarıyla yüklenen kurallar geçerliliğini korur.",
 		"invalid_data_uri": "Geçersiz veri URI formatı",
 		"error_copying_image": "Resim kopyalanırken hata oluştu: {{errorMessage}}",
 		"error_saving_image": "Resim kaydedilirken hata oluştu: {{errorMessage}}",

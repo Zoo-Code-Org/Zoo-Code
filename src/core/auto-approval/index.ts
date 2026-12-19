@@ -11,6 +11,7 @@ import {
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
+import { isLexicallyInWorkspace, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
 
 import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
@@ -129,10 +130,19 @@ function validFileTargets(
 function areAllFilesMatched(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
+	cwd: string | undefined,
 	matchFun: (filePath: string) => boolean,
 ): boolean {
+	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
+		if (!isOutsideWorkspace || (!cwd && !path.isAbsolute(filePath))) return matchFun(filePath)
+		const absolute = path.resolve(cwd ?? "", filePath)
+		if (!isLexicallyInWorkspace(absolute)) return matchFun(filePath)
+		// A workspace-relative pattern must not authorize an external link target.
+		const target = tryResolveWorkspaceTarget(absolute)
+		return target !== undefined && matchFun(target)
+	}
 	if (targets) {
-		return targets.every((target) => matchFun(target.absolutePath))
+		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
 	}
 
 	const { paths, hasUnnamedFiles } = namedFiles(tool)
@@ -147,7 +157,7 @@ function areAllFilesMatched(
 		return false
 	}
 
-	return paths.every((filePath) => matchFun(filePath))
+	return paths.every((filePath) => matches(filePath, tool.isOutsideWorkspace))
 }
 
 async function resolveCanonicalWorkspaceRoot(cwd: string | undefined): Promise<string | undefined> {
@@ -199,6 +209,7 @@ async function isReadAllowedByPatterns(
 	return areAllFilesMatched(
 		tool,
 		targets,
+		cwd,
 		(filePath) =>
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
@@ -217,7 +228,8 @@ function isWriteAllowedByPatterns(
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedWriteFiles">,
 ): boolean {
-	return areAllFilesMatched(tool, targets, (filePath) =>
+	if (!state.allowedWriteFiles?.length) return false
+	return areAllFilesMatched(tool, targets, cwd, (filePath) =>
 		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
 	)
 }
