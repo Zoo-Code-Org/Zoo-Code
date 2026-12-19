@@ -37,6 +37,21 @@ type ReasoningContentBlock = { type: "reasoning"; text: string }
 type ThinkingContentBlock = { type: "thinking"; thinking: string }
 type AssistantContentBlock = Anthropic.ContentBlock | ReasoningContentBlock | ThinkingContentBlock
 
+function decodeOllamaImage(data: string): Buffer {
+	// The Node Ollama SDK also treats image strings as local filenames.
+	// Decode at this boundary so image data can never reach its filesystem branch.
+	let bytes: string
+	try {
+		bytes = atob(data)
+	} catch {
+		throw new Error("Invalid base64 image data for Ollama")
+	}
+	if (!bytes.length) {
+		throw new Error("Empty image data for Ollama")
+	}
+	return Buffer.from(bytes, "latin1")
+}
+
 function convertToOllamaMessages(anthropicMessages: Anthropic.Messages.MessageParam[]): Message[] {
 	const ollamaMessages: Message[] = []
 	// Track tool use IDs to tool names so tool results can be sent with
@@ -71,7 +86,7 @@ function convertToOllamaMessages(anthropicMessages: Anthropic.Messages.MessagePa
 				// adjacent user message, because Ollama's "tool" role only supports text
 				// content (content + tool_name); attaching images there can invalidate the
 				// request.
-				const toolResultImages: string[] = []
+				const toolResultImages: Buffer[] = []
 				toolMessages.forEach((toolMessage) => {
 					// The Anthropic SDK allows tool results to be a string or an array of text and image blocks, enabling rich and structured content. In contrast, the Ollama SDK only supports tool results as a single string, so we map the Anthropic tool result parts into one concatenated string to maintain compatibility.
 					let content: string
@@ -82,15 +97,14 @@ function convertToOllamaMessages(anthropicMessages: Anthropic.Messages.MessagePa
 						// Collect this result's images in a local accumulator so they
 						// cannot leak into sibling tool results, then fold them into
 						// the shared accumulator for the adjacent user message.
-						const resultImages: string[] = []
+						const resultImages: Buffer[] = []
 						content =
 							toolMessage.content
 								?.map((part) => {
 									if (part.type === "image") {
 										// Handle base64 images only (Anthropic SDK uses base64)
-										// Ollama expects raw base64 strings, not data URLs
 										if ("source" in part && part.source.type === "base64") {
-											resultImages.push(part.source.data)
+											resultImages.push(decodeOllamaImage(part.source.data))
 										}
 										return "(see following user message for image)"
 									}
@@ -122,11 +136,10 @@ function convertToOllamaMessages(anthropicMessages: Anthropic.Messages.MessagePa
 						.map((part) => part.text)
 						.join("\n")
 
-					const imageData: string[] = []
+					const imageData: Buffer[] = []
 					nonToolMessages.forEach((part) => {
 						if (part.type === "image" && "source" in part && part.source.type === "base64") {
-							// Ollama expects raw base64 strings, not data URLs
-							imageData.push(part.source.data)
+							imageData.push(decodeOllamaImage(part.source.data))
 						}
 					})
 					// Attach images extracted from tool results to the adjacent user
