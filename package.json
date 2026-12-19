@@ -67,10 +67,10 @@
 		"knip": "5.88.1",
 		"lint-staged": "16.4.0",
 		"ovsx": "0.10.12",
-		"prettier": "3.9.10",
+		"prettier": "3.10.3",
 		"proper-lockfile": "catalog:",
 		"rimraf": "6.0.1",
-		"tsx": "4.23.15",
+		"tsx": "4.23.16",
 		"turbo": "catalog:",
 		"typescript": "5.9.3",
 		"yaml": "2.9.1"
