@@ -8,7 +8,6 @@ import {
 	bedrockModels,
 	getBedrockModelInfoWithPrices,
 	resolveBedrockErgoRoute,
-	deepSeekModels,
 	moonshotModels,
 	minimaxModels,
 	mimoModels,
@@ -33,6 +32,7 @@ import {
 	lMStudioDefaultModelInfo,
 	opencodeGoDefaultModelInfo,
 	kenariDefaultModelInfo,
+	commandCodeDefaultModelInfo,
 	nanoGptDefaultModelInfo,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_DEFAULT_CONTEXT,
@@ -46,6 +46,8 @@ import {
 	githubCopilotLanguageModel,
 	vscodeLlmBaselineModelInfo,
 } from "@roo-code/types"
+
+import { getStaticModelsForProvider } from "@/components/settings/utils/providerModelConfig"
 
 import { useRouterModels } from "./useRouterModels"
 import { useOpenRouterModelProviders } from "./useOpenRouterModelProviders"
@@ -135,8 +137,10 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 	// selection is resolved.
 	const hasValidRouterData =
 		needRouterModels && dynamicProvider
-			? dynamicProvider === providerIdentifiers.friendli
-				? true // static friendliModels cover the window before /v1/models data arrives
+			? dynamicProvider === providerIdentifiers.friendli ||
+				dynamicProvider === providerIdentifiers.deepseek ||
+				dynamicProvider === providerIdentifiers.commandCode
+				? true // Use known metadata or the saved model ID while the catalog loads.
 				: dynamicProvider === providerIdentifiers.litellm
 					? !routerModels.isLoading
 					: routerModels.data &&
@@ -371,13 +375,9 @@ function getSelectedModel({
 			return { id, info }
 		}
 		case providerIdentifiers.deepseek: {
-			const availableModels = routerModels[providerIdentifiers.deepseek]
-				? { ...deepSeekModels, ...routerModels[providerIdentifiers.deepseek] }
-				: deepSeekModels
-			const id = getValidatedModelId(apiConfiguration.apiModelId, availableModels, defaultModelId)
-			const routerInfo = routerModels[providerIdentifiers.deepseek]?.[id]
-			const staticInfo = deepSeekModels[id as keyof typeof deepSeekModels]
-			return { id, info: routerInfo ?? staticInfo }
+			const models = getStaticModelsForProvider(provider, undefined, apiConfiguration, routerModels)
+			const id = apiConfiguration.apiModelId || defaultModelId
+			return { id, info: Object.hasOwn(models, id) ? models[id] : undefined }
 		}
 		case providerIdentifiers.moonshot: {
 			const availableModels = routerModels[providerIdentifiers.moonshot]
@@ -565,6 +565,17 @@ function getSelectedModel({
 			// Fall back to the provider's default ModelInfo so capability-driven UI
 			// keeps working when the /models list is empty or unavailable.
 			const info = routerModels[providerIdentifiers.opencodeGo]?.[id] ?? opencodeGoDefaultModelInfo
+			return { id, info }
+		}
+		case providerIdentifiers.commandCode: {
+			const id = apiConfiguration.commandCodeModelId || defaultModelId
+			const models = routerModels[providerIdentifiers.commandCode]
+			const info =
+				models && Object.hasOwn(models, id)
+					? models[id]
+					: id === defaultModelId
+						? commandCodeDefaultModelInfo
+						: undefined
 			return { id, info }
 		}
 		case providerIdentifiers.kenari: {

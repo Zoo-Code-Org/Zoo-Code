@@ -10,6 +10,7 @@ import { getModelParams } from "../transform/model-params"
 import { calculateApiCostOpenAI } from "../../shared/cost"
 import { handleProviderError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 import { OpenAiHandler } from "./openai"
 import { NOT_PROVIDED } from "./constants"
@@ -146,7 +147,7 @@ export class MimoHandler extends OpenAiHandler {
 			const inputTokens = lastUsage?.prompt_tokens || 0
 			const outputTokens = lastUsage?.completion_tokens || 0
 			const cacheWriteTokens = (lastUsage?.prompt_tokens_details as any)?.cache_write_tokens || 0
-			const cacheReadTokens = lastUsage?.prompt_tokens_details?.cached_tokens || 0
+			const cacheReadTokens = extractCacheReadTokens(lastUsage) ?? 0
 
 			const { totalCost } = calculateApiCostOpenAI(
 				modelInfo,

@@ -618,5 +618,47 @@ describe("AskFollowupQuestionTool", () => {
 				})
 			}
 		})
+
+		it("passes multi_select and multi-step questions through to task.ask", async () => {
+			const params = {
+				question: "Step 1?",
+				follow_up: [{ text: "A" }, { text: "B" }],
+				multi_select: true,
+				questions: [
+					{ question: "Step 1?", multi_select: false, follow_up: [{ text: "A" }, { text: "B" }] },
+					{ question: "Step 2?", multi_select: true, follow_up: [{ text: "X" }, { text: "Y" }] },
+				],
+			}
+
+			await tool.execute(params, mockTask, mockCallbacks)
+
+			const expectedJson = JSON.stringify({
+				question: "Step 1?",
+				suggest: [
+					{ answer: "A", mode: undefined },
+					{ answer: "B", mode: undefined },
+				],
+				multiSelect: true,
+				questions: [
+					{
+						question: "Step 1?",
+						suggest: [
+							{ answer: "A", mode: undefined },
+							{ answer: "B", mode: undefined },
+						],
+					},
+					{
+						question: "Step 2?",
+						suggest: [
+							{ answer: "X", mode: undefined },
+							{ answer: "Y", mode: undefined },
+						],
+						multiSelect: true,
+					},
+				],
+			})
+
+			expect(mockTask.ask).toHaveBeenCalledWith("followup", expectedJson, false)
+		})
 	})
 })

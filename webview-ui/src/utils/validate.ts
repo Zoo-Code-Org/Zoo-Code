@@ -200,6 +200,11 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
+		case providerIdentifiers.commandCode:
+			if (!apiConfiguration.commandCodeApiKey) {
+				return t("settings:validation.apiKey")
+			}
+			break
 		case providerIdentifiers.kenari:
 			if (!apiConfiguration.kenariApiKey) {
 				return t("settings:validation.apiKey")

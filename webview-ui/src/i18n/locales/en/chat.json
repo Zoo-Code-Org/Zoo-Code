@@ -20,9 +20,15 @@
 	"unpin": "Unpin",
 	"pin": "Pin",
 	"fileChangesInConversation": {
-		"header_one": "{{count}} file changed in this conversation",
-		"header_other": "{{count}} files changed in this conversation",
-		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}"
+		"header_one": "{{count}} file changed",
+		"header_other": "{{count}} files changed",
+		"review": "Review",
+		"acceptAll": "Accept all",
+		"rejectAll": "Reject all",
+		"acceptFile": "Accept changes in this file",
+		"rejectFile": "Reject changes in this file",
+		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}",
+		"deleteFile": "Delete this file from disk"
 	},
 	"retry": {
 		"title": "Retry",
@@ -135,7 +141,15 @@
 	},
 	"selectMode": "Select mode for interaction",
 	"selectApiConfig": "Select API configuration",
+	"selectProfile": "Select profile",
 	"selectModel": "Select model",
+	"projectSelector": {
+		"openFolder": "Open folder",
+		"noProject": "No project",
+		"currentProject": "Project: {{name}}",
+		"selectProject": "Select project",
+		"searchPlaceholder": "Search projects..."
+	},
 	"lockApiConfigAcrossModes": "Lock API configuration across all modes in this workspace",
 	"unlockApiConfigAcrossModes": "API configuration is locked across all modes in this workspace (click to unlock)",
 	"enhancePrompt": "Enhance prompt with additional context",
@@ -145,22 +159,119 @@
 		"settings": "Mode Settings",
 		"description": "Specialized personas that tailor Zoo's behavior.",
 		"searchPlaceholder": "Search modes...",
-		"noResults": "No results found"
+		"noResults": "No results found",
+		"modes": {
+			"architect": {
+				"name": "Architect",
+				"description": "Plan and design before implementation"
+			},
+			"code": {
+				"name": "Code",
+				"description": "Write, modify, and refactor code"
+			},
+			"ask": {
+				"name": "Ask",
+				"description": "Get answers and explanations"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "Diagnose and fix software issues"
+			},
+			"orchestrator": {
+				"name": "Orchestrator",
+				"description": "Coordinate tasks across multiple modes"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Automatically adapt to the task"
+			}
+		}
 	},
 	"modelSelector": {
 		"title": "Models",
+		"pinnedProfiles": "Pinned profiles",
+		"manageProfiles": "Profiles",
+		"pinnedModels": "Pinned models",
+		"allModels": "All models",
+		"usage": "Usage",
+		"resetSoon": "Resets soon",
+		"resetInDaysHours": "Resets in {{days}}d {{hours}}h",
+		"resetInHoursMinutes": "Resets in {{hours}}h {{minutes}}m",
+		"resetInMinutes": "Resets in {{minutes}}m",
 		"settings": "Model Settings",
 		"description": "Choose the model used for this API configuration.",
 		"searchPlaceholder": "Search models...",
 		"unsupportedTooltip": "This provider's model is configured in Settings",
-		"loading": "Loading models..."
+		"loading": "Loading models...",
+		"contextShort": "context",
+		"outputShort": "output",
+		"reasoningSupported": "reasoning",
+		"reasoningNotSupported": "Reasoning not supported",
+		"imagesSupported": "Images (vision)",
+		"imagesNotSupported": "Images not supported",
+		"cacheSupported": "Prompt cache",
+		"cacheNotSupported": "No prompt cache",
+		"toolsSupported": "Tool calling",
+		"toolsNotSupported": "Tools not supported",
+		"effortTitle": "Reasoning effort",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
+		"effortShort": {
+			"off": "Off",
+			"minimal": "Min",
+			"low": "Low",
+			"medium": "Med",
+			"high": "High",
+			"xhigh": "xHigh",
+			"max": "Max"
+		},
+		"effortLevels": {
+			"none": "None",
+			"minimal": "Minimal",
+			"low": "Low",
+			"medium": "Medium",
+			"high": "High",
+			"xhigh": "Extra high",
+			"max": "Max"
+		}
 	},
 	"enhancePromptDescription": "The 'Enhance Prompt' button helps improve your prompt by providing additional context, clarification, or rephrasing. Try typing a prompt in here and clicking the button again to see how it works.",
 	"addImages": "Add images to message",
+	"addPhotos": "Add photos",
+	"mentionFile": "Mention a file",
+	"composerActions": "Composer actions",
+	"composerMenu": {
+		"files": "Files",
+		"folder": "Folder",
+		"mentions": "Mentions",
+		"actions": "Actions",
+		"browser": "Browser",
+		"browserOn": "On",
+		"browserOff": "Off",
+		"sandbox": "Sandbox",
+		"sandboxOn": "On",
+		"sandboxOff": "Off"
+	},
+	"browser": {
+		"wantsTo": "Zoo wants to run a browser action ({{action}})",
+		"did": "Zoo ran a browser action ({{action}})",
+		"actions": {
+			"launch": "open page",
+			"click": "click",
+			"type": "type text",
+			"fill": "fill field",
+			"press_key": "press key",
+			"wait": "wait",
+			"hover": "hover",
+			"scroll_down": "scroll down",
+			"scroll_up": "scroll up",
+			"close": "close browser"
+		}
+	},
 	"pressToSend": "Press {{keyCombination}} to send",
 	"stopTts": "Stop text-to-speech",
 	"typeMessage": "Type a message...",
-	"typeTask": "Type your task here...",
+	"typeTask": "Build anything",
 	"addContext": "@ to add context, / for commands",
 	"dragFiles": "hold shift to drag in files",
 	"dragFilesImages": "hold shift to drag in files/images",
@@ -247,7 +358,8 @@
 		"wantsToGenerateImageProtected": "Zoo wants to generate an image in a protected location",
 		"didGenerateImage": "Zoo generated an image",
 		"wantsToInsertWithLineNumber": "Zoo wants to insert content into this file at line {{lineNumber}}",
-		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file"
+		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file",
+		"outsideWorkspaceBadge": "Outside project"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo wants to view the top level files in this directory",
@@ -308,6 +420,46 @@
 		"completionInstructions": "You can review the results and suggest any corrections or next steps. If everything looks good, confirm to return the result to the parent task.",
 		"goToSubtask": "View task"
 	},
+	"subagents": {
+		"wantsToRun": "Zoo wants to run {{count}} subagent(s)",
+		"running": "Subagents ({{completed}}/{{total}})",
+		"completed": "Subagents ({{completed}}/{{total}} done)",
+		"readOnly": "read-only",
+		"writeWorktree": "worktree",
+		"writeShared": "write",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} file(s)",
+		"worktreeBranch": "Branch",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Merge",
+		"discardWorktree": "Discard",
+		"worktreeMerged": "Worktree merged into main workspace",
+		"worktreeDiscarded": "Worktree changes discarded"
+	},
+	"plan": {
+		"wantsToPresent": "Proposed Plan",
+		"presented": "Plan",
+		"approve": "Approve & Implement",
+		"revise": "Revise Plan"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo wants to fetch URL",
+		"fetchedUrl": "Fetched URL",
+		"wantsToSearchWeb": "Zoo wants to search web",
+		"searchedWeb": "Searched web",
+		"wantsToCheckDiagnostics": "Zoo wants to inspect diagnostics",
+		"checkedDiagnostics": "Checked diagnostics",
+		"workspaceScope": "workspace",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Message subagent",
+		"mergeWorktree": "Merge subagent worktree",
+		"discardWorktree": "Discard subagent worktree",
+		"memoryAction": "Memory ({{action}})",
+		"readBackground": "Read background command output",
+		"stopBackground": "Stop background command",
+		"widgetTitle": "Interactive Widget",
+		"widgetLoading": "Building interactive widget..."
+	},
 	"questions": {
 		"hasQuestion": "Zoo has a question"
 	},
@@ -340,13 +492,24 @@
 		"none": "None",
 		"description": "Run these actions without asking for permission. Only enable for actions you fully trust.",
 		"triggerLabelOff": "Auto-approve off",
+		"askForApproval": "Ask for approval",
 		"triggerLabelOffShort": "Off",
 		"triggerLabel_zero": "0 auto-approve",
 		"triggerLabel_one": "{{count}} auto-approved",
 		"triggerLabel_other": "{{count}} auto-approved",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Enabled",
-		"toggleAriaLabel": "Toggle auto-approval"
+		"toggleAriaLabel": "Toggle auto-approval",
+		"executeScopeDcg": "Commands: DCG guard",
+		"executeScopeAll": "Commands: all (*)",
+		"executeScopeList": "Commands: allowlist ({{count}})",
+		"allowAllCommands": "All (*)",
+		"outsideScopeAsk": "Outside project: ask",
+		"outsideScopeNoProject": "No project: asks outside",
+		"outsideScopeRisky": "Outside project: risky",
+		"outsideWorkspaceAllow": "Allow",
+		"outsideWorkspaceAllowed": "Allowed",
+		"outsideWorkspaceTooltip": "Caution: lets enabled auto-approve permissions run on files, commands, and browser outside your project without asking."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Released",
@@ -365,7 +528,29 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Copy to input (same as shift + click)",
-		"timerPrefix": "Auto-approve enabled. Selecting in {{seconds}}s…"
+		"timerPrefix": "Auto-approve enabled. Selecting in {{seconds}}s…",
+		"recommended": "Recommended",
+		"otherPlaceholder": "Type your own answer…",
+		"otherRowPlaceholder": "Other (write your answer)",
+		"multiSelect": "Multi-select",
+		"continue": "Continue",
+		"skip": "Skip",
+		"submit": "Submit",
+		"submitSelected": "Submit ({{count}})",
+		"prevQuestion": "Previous question",
+		"nextQuestion": "Next question",
+		"collapse": "Collapse",
+		"expand": "Expand"
+	},
+	"markdown": {
+		"widgetTitle": "Interactive widget",
+		"alerts": {
+			"note": "Note",
+			"tip": "Tip",
+			"important": "Important",
+			"warning": "Warning",
+			"caution": "Caution"
+		}
 	},
 	"costs": {
 		"totalWithSubtasks": "Total Cost (including subtasks): ${{cost}}",
@@ -418,7 +603,10 @@
 	},
 	"queuedMessages": {
 		"title": "Queued Messages",
-		"clickToEdit": "Click to edit message"
+		"clickToEdit": "Click to edit message",
+		"sendNow": "Send now",
+		"edit": "Edit",
+		"delete": "Delete"
 	},
 	"contextMenu": {
 		"noResults": "No results",
@@ -437,8 +625,6 @@
 		"modes": "Modes"
 	},
 	"todo": {
-		"partial": "{{completed}} of {{total}} to-dos done",
-		"complete": "{{total}} to-dos done",
 		"updated": "Updated the to-do list",
 		"listUpdated": "Todo List Updated",
 		"userEdit": "User Edit",
@@ -478,11 +664,11 @@
 		"openSettings": "Open Settings"
 	},
 	"zooCodeAuth": {
-		"signIn": "Sign in to Zoo Code",
+		"signIn": "Sign in to Zoo Cloud",
 		"goToDashboard": "Go to Dashboard",
 		"signOut": "Sign out",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Connected"
 	},
 	"arguments": "Arguments:",
@@ -496,5 +682,26 @@
 	"diffView": {
 		"hiddenLines_one": "{{count}} hidden line",
 		"hiddenLines_other": "{{count}} hidden lines"
+	},
+	"stepGroup": {
+		"workedFor": "Worked for {{duration}}",
+		"working": "Working",
+		"running": "Running {{action}}",
+		"steps_one": "{{count}} step",
+		"steps_other": "{{count}} steps",
+		"actions": {
+			"readingFiles": "file reads",
+			"editingFiles": "file edits",
+			"searchingCode": "code search",
+			"runningCommand": "command",
+			"browsing": "browser",
+			"thinking": "reasoning",
+			"updatingPlan": "step update",
+			"working": "task"
+		}
+	},
+	"liveChecklist": {
+		"title": "Task progress",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

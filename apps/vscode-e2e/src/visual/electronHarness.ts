@@ -108,7 +108,7 @@ export async function startScene(
 		if (scenario.startMock) {
 			mock = new LLMock({ port: 0 })
 			mock.addFixture({
-				match: { userMessage: CHAT_PROMPT },
+				match: { userMessage: CHAT_PROMPT, model: "openai/gpt-4.1" },
 				response: {
 					toolCalls: [
 						{

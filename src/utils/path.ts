@@ -94,7 +94,12 @@ export function getReadablePath(cwd: string, relPath?: string): string {
 		// User opened vscode without a workspace, so cwd is the Desktop. Show the full absolute path to keep the user aware of where files are being created
 		return absolutePath.toPosix()
 	}
-	if (arePathsEqual(path.normalize(absolutePath), path.normalize(cwd))) {
+	const normalizedCwd = cwd ? path.normalize(cwd) : ""
+	if (!normalizedCwd || normalizedCwd === path.parse(normalizedCwd).root) {
+		return absolutePath.toPosix()
+	}
+
+	if (arePathsEqual(path.normalize(absolutePath), normalizedCwd)) {
 		return path.basename(absolutePath).toPosix()
 	} else {
 		// show the relative path to the cwd

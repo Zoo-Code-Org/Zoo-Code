@@ -5,7 +5,11 @@ import { fileURLToPath } from "url"
 import process from "node:process"
 import * as console from "node:console"
 
+import { createRequire } from "module"
 import { copyPaths, copyWasms, copyLocales, setupLocaleWatcher } from "@roo-code/build"
+
+const require = createRequire(import.meta.url)
+const playwrightCoreDir = path.dirname(require.resolve("playwright-core/package.json"))
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -78,6 +82,7 @@ async function main() {
 							["node_modules/vscode-material-icons/generated", "assets/vscode-material-icons"],
 							["../webview-ui/audio", "webview-ui/audio"],
 							["assets/marketplace", "dist/assets/marketplace"],
+							[path.relative(srcDir, playwrightCoreDir), "dist/node_modules/playwright-core"],
 						],
 						srcDir,
 						buildDir,
@@ -123,7 +128,9 @@ async function main() {
 		plugins,
 		entryPoints: ["extension.ts"],
 		outfile: "dist/extension.js",
-		external: ["vscode", "esbuild", "@vscode/ripgrep"],
+		// playwright-core is loaded dynamically at runtime (BrowserSession), so keep it
+		// external; copyPaths above packages it into dist/node_modules for --no-dependencies VSIXes.
+		external: ["vscode", "esbuild", "@vscode/ripgrep", "playwright-core"],
 	}
 
 	/**

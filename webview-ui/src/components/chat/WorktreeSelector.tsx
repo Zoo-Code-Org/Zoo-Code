@@ -11,13 +11,20 @@ import { vscode } from "@/utils/vscode"
 
 import { CreateWorktreeModal } from "../worktrees/CreateWorktreeModal"
 import { IconButton } from "./IconButton"
-import { enabledChatControlClassName } from "./chatControlStyles"
+import {
+	chatMenuBoundsClassName,
+	chatMenuSurfaceClassName,
+	chatTriggerTooltipClassName,
+	enabledChatControlClassName,
+} from "./chatControlStyles"
 
 interface WorktreeSelectorProps {
 	disabled?: boolean
+	/** Render as a compact footer pill (shows current branch even with a single worktree). */
+	compact?: boolean
 }
 
-export const WorktreeSelector = ({ disabled = false }: WorktreeSelectorProps) => {
+export const WorktreeSelector = ({ disabled = false, compact = false }: WorktreeSelectorProps) => {
 	const { t } = useAppTranslation()
 	const [open, setOpen] = useState(false)
 	const [worktrees, setWorktrees] = useState<Worktree[]>([])
@@ -77,8 +84,8 @@ export const WorktreeSelector = ({ disabled = false }: WorktreeSelectorProps) =>
 		setOpen(false)
 	}, [])
 
-	// Don't render if not a git repo or only one worktree
-	if (!isGitRepo || worktrees.length <= 1) {
+	// In compact footer mode show whenever we're in a git repo; otherwise only when multiple worktrees exist.
+	if (!isGitRepo || (!compact && worktrees.length <= 1)) {
 		return null
 	}
 
@@ -86,29 +93,39 @@ export const WorktreeSelector = ({ disabled = false }: WorktreeSelectorProps) =>
 
 	return (
 		<Popover open={open} onOpenChange={setOpen} data-testid="worktree-selector-root">
-			<StandardTooltip content={title}>
+			<StandardTooltip open={open ? false : undefined} content={title} className={chatTriggerTooltipClassName}>
 				<PopoverTrigger
 					disabled={disabled}
 					data-testid="worktree-selector-trigger"
 					className={cn(
-						"inline-flex gap-1 mx-2 mb-1 items-center relative whitespace-nowrap px-3 py-2",
-						"bg-transparent rounded-full text-vscode-foreground text-left text-sm",
-						"transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder focus-visible:ring-inset",
+						compact
+							? "inline-flex min-w-0 max-w-44 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-xs text-vscode-descriptionForeground hover:bg-vscode-toolbar-hoverBackground hover:text-vscode-foreground transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder"
+							: "inline-flex gap-1 mx-2 mb-1 items-center relative whitespace-nowrap px-3 py-2 bg-transparent rounded-full text-vscode-foreground text-left text-sm transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder focus-visible:ring-inset",
 						disabled
 							? "opacity-50 cursor-not-allowed"
-							: cn("opacity-90 cursor-pointer", enabledChatControlClassName),
+							: compact
+								? "cursor-pointer"
+								: cn("opacity-90 cursor-pointer", enabledChatControlClassName),
 					)}>
-					<span className="font-semibold mr-2">{t("worktrees:selector.worktree")}:</span>
-					<GitBranch className="w-3 h-3" />
-					<span className="truncate">{currentWorktree?.branch || t("worktrees:noBranch")}</span>
-					<ChevronDown className="size-3" />
+					{!compact && <span className="font-semibold mr-2">{t("worktrees:selector.worktree")}:</span>}
+					<GitBranch className={cn("shrink-0", compact ? "size-3.5 opacity-85" : "w-3 h-3")} />
+					<span className="min-w-0 truncate">{currentWorktree?.branch || t("worktrees:noBranch")}</span>
+					<ChevronDown className={cn("shrink-0", compact ? "size-3 opacity-70" : "size-3")} />
 				</PopoverTrigger>
 			</StandardTooltip>
 			<PopoverContent
 				align="start"
-				sideOffset={4}
+				side={compact ? "top" : undefined}
+				sideOffset={compact ? 6 : 4}
+				collisionPadding={8}
 				container={portalContainer}
-				className="p-0 overflow-hidden min-w-80 max-w-9/10">
+				onOpenAutoFocus={(e) => e.preventDefault()}
+				onCloseAutoFocus={(e) => e.preventDefault()}
+				className={cn(
+					chatMenuBoundsClassName,
+					chatMenuSurfaceClassName,
+					"w-[min(20rem,calc(100vw-16px))] p-0 overflow-hidden",
+				)}>
 				<div className="flex flex-col w-full">
 					{/* Bottom bar with settings cog and title */}
 					<div className="px-3 pb-4">

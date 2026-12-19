@@ -42,7 +42,8 @@
 		"language": "Idioma",
 		"about": "Sobre",
 		"skills": "Skills",
-		"rules": "Regras"
+		"rules": "Regras",
+		"browser": "Navegador"
 	},
 	"about": {
 		"bugReport": {
@@ -278,7 +279,8 @@
 			"description": "Quando ativado, o Zoo visualizará automaticamente o conteúdo do diretório e lerá arquivos sem que você precise clicar no botão Aprovar.",
 			"outsideWorkspace": {
 				"label": "Incluir arquivos fora do espaço de trabalho",
-				"description": "Permitir que o Zoo leia arquivos fora do espaço de trabalho atual sem exigir aprovação."
+				"description": "Permitir que o Zoo leia arquivos fora do espaço de trabalho atual sem exigir aprovação.",
+				"warning": "Cuidado: concede acesso de leitura a arquivos fora do workspace sem confirmação."
 			}
 		},
 		"write": {
@@ -286,7 +288,8 @@
 			"description": "Criar e editar arquivos automaticamente sem exigir aprovação",
 			"outsideWorkspace": {
 				"label": "Incluir arquivos fora do espaço de trabalho",
-				"description": "Permitir que o Zoo crie e edite arquivos fora do espaço de trabalho atual sem exigir aprovação."
+				"description": "Permitir que o Zoo crie e edite arquivos fora do espaço de trabalho atual sem exigir aprovação.",
+				"warning": "Perigo: permite que o Zoo crie ou edite arquivos fora do workspace sem perguntar."
 			},
 			"protected": {
 				"label": "Incluir arquivos protegidos",
@@ -341,7 +344,12 @@
 			"deniedCommandsDescription": "Prefixos de comandos que serão automaticamente negados sem pedir aprovação. Em caso de conflitos com comandos permitidos, a correspondência de prefixo mais longa tem precedência. Adicione * para negar todos os comandos.",
 			"commandPlaceholder": "Digite o prefixo do comando (ex. 'git ')",
 			"deniedCommandPlaceholder": "Digite o prefixo do comando para negar (ex. 'rm -rf')",
-			"addButton": "Adicionar"
+			"addButton": "Adicionar",
+			"outsideWorkspace": {
+				"label": "Incluir comandos fora do workspace",
+				"description": "Permitir que o Zoo aprove comandos de terminal automaticamente quando nenhum projeto estiver aberto ou fora do workspace.",
+				"warning": "Perigo: permite executar comandos de terminal fora da raiz do projeto sem confirmação."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Máximo de Solicitações",
@@ -353,6 +361,14 @@
 		},
 		"maxLimits": {
 			"description": "Fazer solicitações automaticamente até estes limites antes de pedir aprovação para continuar."
+		},
+		"browser": {
+			"label": "Navegador",
+			"outsideWorkspace": {
+				"label": "Incluir ações de navegador fora do workspace",
+				"description": "Permitir que o Zoo aprove ações de navegador e web automaticamente mesmo sem pasta de projeto aberta.",
+				"warning": "Cuidado: permite acesso automatizado a navegador e web sem limite de projeto ativo."
+			}
 		}
 	},
 	"providers": {
@@ -690,6 +706,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Esforço de raciocínio do modelo",
+			"auto": "Auto",
 			"none": "Nenhum",
 			"minimal": "Mínimo (mais rápido)",
 			"high": "Alto",
@@ -724,6 +741,8 @@
 			"step3": "3. As credenciais OAuth serão salvas automaticamente",
 			"setupInstructions": "Instruções de configuração"
 		},
+		"commandCodeApiKey": "Chave de API do Command Code",
+		"getCommandCodeApiKey": "Obter chave de API do Command Code",
 		"requestyInvalidBaseUrl": "Insira uma URL base HTTP ou HTTPS válida sem nome de usuário ou senha."
 	},
 	"checkpoints": {
@@ -889,6 +908,24 @@
 		"execaShellPath": {
 			"label": "Shell do Terminal Inline",
 			"description": "Caminho absoluto do executável de shell no qual o Terminal Inline executa comandos, por exemplo /bin/bash ou C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixe em branco para usar o shell padrão da plataforma, e não o shell padrão do VS Code. O shell padrão da plataforma é /bin/sh no Linux e no macOS, e cmd.exe no Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Caminhos graváveis extras na sandbox",
+			"description": "Caminhos absolutos onde o comando isolado pode gravar fora do workspace, um por linha. No Linux são montados como leitura/gravação via bwrap; no macOS são adicionados aos subcaminhos graváveis.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Hosts permitidos na sandbox",
+			"description": "Se definido, comandos de rede que mencionarem hosts fora desta lista pedirão confirmação. Um host por linha; curingas como *.github.com são suportados.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -953,6 +990,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforço de pensamento dinâmico",
 			"description": "Prepara a ferramenta set_thinking_effort para suporte posterior: esta configuração apenas salva a preferência, o comportamento por solicitação chegará em trabalho futuro. (experimental)"
+		},
+		"autoMemory": {
+			"name": "Memória automática do projeto",
+			"description": "Persiste fatos não sensíveis do workspace, comandos de build e convenções entre sessões no armazenamento do VS Code."
+		},
+		"webSearch": {
+			"name": "Provedor de pesquisa na web",
+			"apiKeyPlaceholder": "Insira a chave de API do Tavily ou Brave Search",
+			"duckduckgo": "DuckDuckGo (Sem chave de API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Perfil de API de subagentes",
+			"inherit": "Herdar perfil da tarefa ativa",
+			"description": "Perfil de configuração de provedor separado opcional (ex.: um modelo mais rápido/barato) para subagentes em segundo plano."
+		},
+		"lifecycleHooks": {
+			"name": "Hooks de ciclo de vida (JSON)",
+			"description": "Hooks de shell opcionais (afterFileEdit, beforeCommand, afterTaskComplete). Os comandos ainda devem passar pelas verificações de lista de permissões e DCG."
 		}
 	},
 	"temperature": {
@@ -1202,6 +1259,30 @@
 			"history": "Histórico de tarefas",
 			"relative": "há 5 min",
 			"hover": "(ao passar o mouse: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Habilitar ferramenta de automação de navegador (Playwright)",
+			"description": "Permite que o agente abra páginas, clique em elementos, digite texto, capture telas e leia logs do console."
+		},
+		"headless": {
+			"label": "Modo headless",
+			"description": "Executa o navegador sem mostrar uma janela visível. Desative para assistir às ações do navegador em tempo real."
+		},
+		"useSystemChrome": {
+			"label": "Preferir Google Chrome / Chromium do sistema",
+			"description": "Tenta iniciar um binário Chrome/Chromium instalado antes de usar o Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Tamanho da viewport",
+			"description": "Dimensões da viewport do navegador usadas para capturas de tela e coordenadas de clique.",
+			"options": {
+				"largeDesktop": "Desktop Grande (1280x800)",
+				"wideDesktop": "Desktop Largo (1440x900)",
+				"smallDesktop": "Desktop Pequeno (1024x768)",
+				"compact": "Compacto (900x600)"
+			}
 		}
 	}
 }

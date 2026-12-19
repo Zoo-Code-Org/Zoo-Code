@@ -59,6 +59,13 @@ describe("PromptsView", () => {
 		expect(selectTrigger).toHaveTextContent("Code")
 	})
 
+	it("renders built-in mode icons in the settings mode selector", () => {
+		renderPromptsView({ mode: "code" })
+		const selectTrigger = screen.getByTestId("mode-select-trigger")
+		expect(selectTrigger.querySelector("svg")).not.toBeNull()
+		expect(selectTrigger.textContent).not.toMatch(/\p{Extended_Pictographic}/u)
+	})
+
 	it("opens the mode selection popover when the trigger is clicked", async () => {
 		renderPromptsView()
 		const selectTrigger = screen.getByTestId("mode-select-trigger")

@@ -22,6 +22,8 @@ import { convertAnthropicMessageToGemini } from "../transform/gemini-format"
 import { t } from "i18next"
 import type { ApiStream, GroundingSource } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
+import { getGeminiReasoning } from "../transform/reasoning"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
 
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { BaseProvider } from "./base-provider"
@@ -279,7 +281,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { id: model, info, reasoning: thinkingConfig, maxTokens } = this.getModel()
+		const { id: model, info, reasoning: baseThinkingConfig, maxTokens } = this.getModel()
 		// Reset per-request metadata that we persist into apiConversationHistory.
 		this.lastThoughtSignature = undefined
 		this.lastResponseId = undefined
@@ -289,6 +291,18 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		// standard models (like gemini-3-pro-preview), ignore any stale modelMaxTokens and
 		// default to the model's computed maxTokens from getModelMaxOutputTokens.
 		const isHybridReasoningModel = info.supportsReasoningBudget || info.requiredReasoningBudget
+		const thinkingConfig =
+			!isHybridReasoningModel &&
+			metadata?.reasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false
+				? (getGeminiReasoning({
+						model: info,
+						reasoningBudget: undefined,
+						reasoningEffort: metadata.reasoningEffort,
+						settings: applyAdaptiveReasoningMetadata(this.options, metadata),
+					}) ?? baseThinkingConfig)
+				: baseThinkingConfig
 		const maxOutputTokens = isHybridReasoningModel
 			? (this.options.modelMaxTokens ?? maxTokens ?? undefined)
 			: (maxTokens ?? undefined)

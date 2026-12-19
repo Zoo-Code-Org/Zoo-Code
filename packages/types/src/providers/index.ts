@@ -28,6 +28,7 @@ export * from "./vscode-llm.js"
 export * from "./xai.js"
 export * from "./vercel-ai-gateway.js"
 export * from "./opencode-go.js"
+export * from "./command-code.js"
 export * from "./kenari.js"
 export * from "./nanogpt.js"
 export * from "./kimi-code.js"
@@ -60,6 +61,7 @@ import { openAiProviderDefinition } from "./openai.js"
 import { openAiCodexProviderDefinition } from "./openai-codex.js"
 import { openAiNativeProviderDefinition } from "./openai-native.js"
 import { opencodeGoProviderDefinition } from "./opencode-go.js"
+import { commandCodeProviderDefinition } from "./command-code.js"
 import { openRouterProviderDefinition } from "./openrouter.js"
 import { poeProviderDefinition } from "./poe.js"
 import { qwenCodeProviderDefinition } from "./qwen-code.js"
@@ -107,6 +109,7 @@ export const providerDefinitionList = [
 	qwenCodeProviderDefinition,
 	vercelAiGatewayProviderDefinition,
 	opencodeGoProviderDefinition,
+	commandCodeProviderDefinition,
 	kenariProviderDefinition,
 	nanoGptProviderDefinition,
 	zooGatewayProviderDefinition,

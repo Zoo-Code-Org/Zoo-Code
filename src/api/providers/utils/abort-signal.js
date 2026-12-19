@@ -1,0 +1,271 @@
+/**
+ * Whether a timeout value is usable as an SDK `timeout` option: a finite
+ * number greater than zero.
+ *
+ * The value `0` means "no explicit timeout" (the SDKs turn `timeout: 0` into an
+ * immediate abort), and negative, `NaN`, `Infinity` and fractional values make
+ * the SDK's own validation throw — so none of them may be forwarded.
+ */
+export function hasUsableTimeout(timeoutMs) {
+    return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
+}
+/** Maximum delay a Node timer (and therefore an SDK timeout option) accepts. */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+/**
+ * Convert a validated timeout to the value forwarded to an SDK or Node timer:
+ * round fractions up (uint32 validation rejects them) and cap at the maximum
+ * delay (Node clamps larger values to 1 ms otherwise).
+ */
+export function toSdkTimeoutMs(timeoutMs) {
+    return Math.min(Math.max(1, Math.ceil(timeoutMs)), MAX_TIMEOUT_MS);
+}
+/**
+ * Merge an optional external abort signal with an optional timeout.
+ *
+ * Timeout values <= 0 and non-finite values are treated as disabled; finite
+ * delays are rounded up and capped at 2^31-1 ms (Node clamps larger delays
+ * to 1 ms and rejects non-integer ones). The timeout is created via the
+ * native AbortSignal.timeout() API, which self-manages its timer — callers do
+ * not need to (and cannot) clear it manually.
+ */
+export function mergeAbortSignalAndTimeout(externalSignal, timeoutMs) {
+    // Node's AbortSignal.timeout() throws ERR_OUT_OF_RANGE for non-integer
+    // delays (Infinity) and clamps delays above 2^31-1 ms to 1 ms, which would
+    // abort almost immediately; treat non-finite values as "no timeout",
+    // round fractional delays up to whole milliseconds (uint32 validation
+    // throws for 1500.5), and cap the rest.
+    const hasTimeout = hasUsableTimeout(timeoutMs);
+    if (!hasTimeout) {
+        return externalSignal;
+    }
+    const timeoutSignal = AbortSignal.timeout(toSdkTimeoutMs(timeoutMs));
+    if (!externalSignal) {
+        return timeoutSignal;
+    }
+    return mergeAbortSignals(externalSignal, timeoutSignal);
+}
+/**
+ * Merge two abort signals using the standard AbortSignal.any() API.
+ *
+ * Returns the primary signal directly when no secondary signal is provided to
+ * avoid creating unnecessary controllers/listeners for the common single-signal
+ * path.
+ */
+export function mergeAbortSignals(primarySignal, secondarySignal) {
+    if (!secondarySignal) {
+        return primarySignal;
+    }
+    return AbortSignal.any([primarySignal, secondarySignal]);
+}
+/**
+ * Bridge an optional caller-owned (external) abort signal to a per-request
+ * signal, with an explicit detach handle.
+ *
+ * The returned `signal` aborts together with the external signal (immediately
+ * if it is already aborted). Callers must invoke `dispose()` once the request
+ * ends - on completion, failure, and early generator exit alike: the listener
+ * is registered on the caller's long-lived signal, and an anonymous listener
+ * left attached would outlive the request and retain the per-request
+ * controller for every completed request.
+ *
+ * With no external signal, returns `{ signal: undefined, dispose: noop }` so
+ * the client-level timeout remains the only cancellation mechanism.
+ */
+export function bridgeExternalAbortSignal(externalSignal) {
+    if (!externalSignal) {
+        return { signal: undefined, dispose: () => { } };
+    }
+    const controller = new AbortController();
+    if (externalSignal.aborted) {
+        controller.abort();
+        return { signal: controller.signal, dispose: () => { } };
+    }
+    // Retain the callback so the listener can be detached once this request
+    // ends: an anonymous listener on a long-lived external signal would
+    // outlive the request and retain the per-request controller.
+    const onExternalAbort = () => controller.abort();
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    return {
+        signal: controller.signal,
+        dispose: () => externalSignal.removeEventListener("abort", onExternalAbort),
+    };
+}
+/**
+ * Throw an AbortError if the given signal is already aborted.
+ *
+ * Use as a fast-fail guard at the top of request-building code paths so
+ * callers receive a consistent `name === "AbortError"` when the operation
+ * was cancelled before it started, without building or issuing the request.
+ */
+export function throwIfAborted(signal) {
+    if (!signal?.aborted) {
+        return;
+    }
+    const abortError = new Error("This operation was aborted");
+    abortError.name = "AbortError";
+    throw abortError;
+}
+/**
+ * Whether a failure indicates an aborted request: the caller's signal fired,
+ * an `Error` carries a native abort error name (`AbortError`,
+ * `APIUserAbortError`), or an `Error` carries the OpenAI SDK abort error
+ * message (exactly "Request was aborted.").
+ *
+ * The name and message checks require an `Error` instance on purpose: a
+ * plain object that merely looks like an abort must propagate unchanged so
+ * callers can inspect the real failure shape. The message check is an exact
+ * match on purpose: a substring match would misclassify unrelated errors
+ * that merely mention aborting.
+ */
+export function isRequestAborted(error, signal) {
+    const hasAbortName = error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError");
+    const hasSdkAbortMessage = error instanceof Error && error.message === "Request was aborted.";
+    return Boolean(signal?.aborted) || hasAbortName || hasSdkAbortMessage;
+}
+/**
+ * Fresh error satisfying the Task.ts abort contract: `name ===
+ * "AbortError"` and a message ending in "aborted" (no trailing period). The
+ * OpenAI SDK's own abort error does not satisfy this contract (name "Error",
+ * message "Request was aborted."), so raw SDK abort errors must be
+ * normalized instead of rethrown.
+ */
+export function createAbortError(providerName) {
+    const abortError = new Error(`The ${providerName} request was aborted`);
+    abortError.name = "AbortError";
+    return abortError;
+}
+/**
+ * Await `pending` but settle early with `abortError` when `signal` aborts.
+ *
+ * The underlying promise keeps running (its settlement is ignored) —
+ * cancellation is cooperative at this boundary. The abort listener is detached
+ * explicitly by whichever side settles first — `pending` (success or failure) or
+ * the abort itself — so repeated waits on one long-lived signal do not
+ * accumulate listeners.
+ *
+ * An already-aborted signal rejects without attaching a listener: it would
+ * never fire, so the wait would hang.
+ */
+function raceAbort(pending, signal, abortError) {
+    if (signal.aborted) {
+        // This branch never consumes `pending`; attach a handler anyway so a
+        // rejecting `pending` cannot surface as an unhandled rejection.
+        void pending.catch(() => { });
+        return Promise.reject(abortError());
+    }
+    return new Promise((resolve, reject) => {
+        // Remove the listener exactly once, from whichever side settles first: a
+        // second removeEventListener would be a no-op at best and a confusing
+        // call count for the leak guards at worst.
+        let detached = false;
+        const detach = () => {
+            if (detached) {
+                return;
+            }
+            detached = true;
+            signal.removeEventListener("abort", onAbort);
+        };
+        const onAbort = () => {
+            detach();
+            reject(abortError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        void pending.then((value) => {
+            detach();
+            resolve(value);
+        }, (error) => {
+            detach();
+            reject(error);
+        });
+    });
+}
+/**
+ * Await `pending` but reject with the provider's abort error when `signal`
+ * aborts first. For async phases that have no native signal support (model
+ * discovery) yet must still settle promptly on cancellation.
+ *
+ * Use {@link detachOnAbort} instead when the awaited work is shared with other
+ * callers and the caller's own abort reason must propagate unchanged.
+ */
+export function rejectOnAbort(pending, signal, providerName) {
+    return raceAbort(pending, signal, () => createAbortError(providerName));
+}
+/**
+ * Await `pending` but detach this waiter when `signal` aborts, rejecting with
+ * `signal.reason`. The shared work keeps running for other callers.
+ *
+ * Unlike {@link rejectOnAbort}, the caller's own reason is preserved instead of
+ * being normalized to `createAbortError(providerName)`.
+ */
+export function detachOnAbort(pending, signal) {
+    return raceAbort(pending, signal, () => signal.reason);
+}
+/**
+ * Resolve a provider's model metadata inside a cancellation scope.
+ *
+ * A pre-aborted signal rejects immediately with the standardized AbortError
+ * before any lookup starts; a signal that fires while the lookup is pending
+ * settles via {@link rejectOnAbort} instead of waiting for the catalog to
+ * resolve. Abort failures from the lookup itself are normalized to the
+ * provider AbortError; any other resolution failure propagates unchanged.
+ *
+ * Accepts a provider-specific resolution step so the entry guard, race, and
+ * normalization can share one implementation. Direct contract tests cover
+ * this helper; providers do not currently call it.
+ *
+ * @internal Shared cancellation helper retained with direct contract tests for provider adoption.
+ */
+export async function resolveModelWithAbort(fetchModel, abortSignal, providerName) {
+    if (abortSignal?.aborted) {
+        throw createAbortError(providerName);
+    }
+    try {
+        if (abortSignal) {
+            return await rejectOnAbort(fetchModel(), abortSignal, providerName);
+        }
+        return await fetchModel();
+    }
+    catch (error) {
+        if (isRequestAborted(error, abortSignal)) {
+            throw createAbortError(providerName);
+        }
+        throw error;
+    }
+}
+/**
+ * Await pending work, but reject with a request abort error the moment the
+ * signal aborts. The underlying promise keeps running to completion — only
+ * the wait is cut — so shared work (a deduped token refresh, for example) is
+ * never cancelled by one request's signal.
+ *
+ * An undefined signal skips the race entirely; an already-aborted signal rejects
+ * immediately (see rejectOnAbort, which owns both paths).
+ */
+export function settleOnAbort(pending, signal, providerName) {
+    // The race itself lives in rejectOnAbort: this wrapper only adds the
+    // undefined-signal passthrough the provider call sites need, so the already-
+    // aborted fast path, the listener detach, and the abort normalization are not
+    // maintained twice.
+    return signal ? rejectOnAbort(pending, signal, providerName) : pending;
+}
+/**
+ * A per-request timeout is not a caller cancellation: report it as the distinct TimeoutError so
+ * callers can tell a stalled request from a user stop. A caller stop keeps using
+ * {@link createAbortError}; this error is only for a deadline the request itself hit.
+ */
+export function createTimeoutError(providerName) {
+    const timeoutError = new Error(`The ${providerName} completion request timed out`);
+    timeoutError.name = "TimeoutError";
+    return timeoutError;
+}
+/**
+ * Whether an abort-shaped failure came from the merged signal's own timeout rather than from the
+ * caller's stop signal.
+ */
+export function isTimeoutAbort(requestSignal) {
+    // Classify by the merged signal's retained abort reason: if its own timeout fired first, the
+    // reason stays the TimeoutError even when the caller aborts later, so the failure must still be
+    // reported as a deadline. A caller-first abort retains the caller's reason instead.
+    return Boolean(requestSignal?.aborted && requestSignal.reason?.name === "TimeoutError");
+}
+//# sourceMappingURL=abort-signal.js.map

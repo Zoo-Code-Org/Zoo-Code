@@ -671,15 +671,12 @@ describe("getCapabilitiesSection / getRulesSection fragment gating", () => {
 			expect(result).toContain(
 				"You have access to tools that let you execute CLI commands on the user's computer, list files, semantically search the codebase, regex search, read files, write and edit files.",
 			)
-			expect(result).toContain("\n- These tools help you accomplish tasks.\n")
 			expect(result).toContain("you can use the list_files tool")
 			expect(result).toContain("You can use the execute_command tool to run commands on the user's computer")
-			expect(result).toContain(
-				"You have access to MCP servers that may provide additional tools and/or resources",
-			)
+			expect(result).toContain("MCP servers may provide additional tools or resources available to this mode.")
 			expect(result).not.toContain("Stryker was here")
 			// The trailing newline is trimmed; the result must end with the last bullet.
-			expect(result.endsWith("accomplish tasks more effectively.")).toBe(true)
+			expect(result.endsWith("additional tools or resources available to this mode.")).toBe(true)
 		})
 
 		it("falls back to the limited-tools sentence and omits every fragment when no capability tools are advertised", () => {
@@ -743,37 +740,29 @@ describe("getCapabilitiesSection / getRulesSection fragment gating", () => {
 			expect(result).toContain("====\n\nRULES\n\n- ")
 			expect(result).toContain("The project base directory is: /test/path")
 			expect(result).toContain(
-				"All file paths must be relative to this directory. However, commands may change directories in terminals, so respect working directory specified by the response to execute_command.",
+				"All file paths must be relative to this directory; commands may change directories in terminals, so respect the working directory returned by execute_command.",
 			)
-			expect(result).toContain("You are stuck operating from '/test/path'")
-			expect(result).toContain("Do not use the ~ character or $HOME to refer to the home directory.")
+			expect(result).toContain("Do not use the ~ character or $HOME for the home directory.")
 			expect(result).toContain(
-				"Before using the execute_command tool, you must first think about the SYSTEM INFORMATION context",
+				"Before using the execute_command tool, consider SYSTEM INFORMATION and the target directory",
 			)
-			expect(result).toContain("Some modes have restrictions on which files they can edit")
-			expect(result).toContain("Be sure to consider the type of project")
-			expect(result).toContain("When making changes to code, always consider the context")
-			expect(result).toContain("Do not ask for more information than necessary")
+			expect(result).toContain("Some modes restrict editable files")
 			expect(result).toContain(
-				"You are only allowed to ask the user questions using the ask_followup_question tool",
+				"you are only allowed to ask the user questions using the ask_followup_question tool",
 			)
-			expect(result).toContain("you should use the list_files tool to list the files in the Desktop")
 			expect(result).not.toContain("Provide your best-effort result")
-			expect(result).toContain("When executing commands, if you don't see the expected output")
+			expect(result).toContain("When executing commands, inspect exit status and output before proceeding")
 			expect(result).toContain(
 				"use the ask_followup_question tool to request the user to copy and paste it back to you",
 			)
 			expect(result).not.toContain("note what you expected and proceed with the task")
 			expect(result).toContain("The user may provide a file's contents directly")
-			expect(result).toContain(
-				"Your goal is to try to accomplish the user's task, NOT engage in a back and forth conversation.",
-			)
-			expect(result).toContain("NEVER end attempt_completion result with a question")
-			expect(result).toContain("STRICTLY FORBIDDEN from starting your messages")
-			expect(result).toContain("When presented with images, utilize your vision capabilities")
-			expect(result).toContain("you will automatically receive environment_details")
+			expect(result).toContain("Your goal is to accomplish the task directly, not hold a conversation")
+			expect(result).toContain("Never end attempt_completion with a question")
+			expect(result).toContain("Avoid filler openers such as")
+			expect(result).toContain("When images are provided, examine them for relevant details")
+			expect(result).toContain("environment_details is auto-generated context")
 			expect(result).toContain('"Actively Running Terminals"')
-			expect(result).toContain("It is critical you wait for the user's response after each tool use")
 			expect(result).not.toContain("MCP operations should be used one at a time")
 			expect(result).not.toContain("VENDOR CONFIDENTIALITY")
 			// join separator: rules are bulleted one per line, not concatenated
@@ -785,7 +774,7 @@ describe("getCapabilitiesSection / getRulesSection fragment gating", () => {
 			const result = getRulesSection(cwd, settings, sectionPolicy(["ask_followup_question"]))
 
 			expect(result).toContain(
-				"You are only allowed to ask the user questions using the ask_followup_question tool",
+				"you are only allowed to ask the user questions using the ask_followup_question tool",
 			)
 			expect(result).not.toContain("the list_files tool")
 			expect(result).not.toContain("Stryker was here!")

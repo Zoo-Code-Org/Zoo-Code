@@ -42,7 +42,8 @@
 		"language": "语言",
 		"about": "关于 Zoo Code",
 		"skills": "Skills",
-		"rules": "规则"
+		"rules": "规则",
+		"browser": "浏览器"
 	},
 	"about": {
 		"bugReport": {
@@ -276,7 +277,8 @@
 			"description": "启用后，Zoo 将自动浏览目录和读取文件内容，无需人工确认。",
 			"outsideWorkspace": {
 				"label": "包含工作区外的文件",
-				"description": "允许 Zoo 读取当前工作区外的文件，无需批准。"
+				"description": "允许 Zoo 读取当前工作区外的文件，无需批准。",
+				"warning": "注意: 无需确认即可读取工作区外磁盘上的任意文件（包括敏感配置文件）。"
 			}
 		},
 		"write": {
@@ -284,7 +286,8 @@
 			"description": "自动创建和编辑文件，无需二次确认",
 			"outsideWorkspace": {
 				"label": "包含工作区外的文件",
-				"description": "允许 Zoo 创建和编辑当前工作区外的文件，无需批准。"
+				"description": "允许 Zoo 创建和编辑当前工作区外的文件，无需批准。",
+				"warning": "危险: 允许 Zoo 在无需询问的情况下创建或修改工作区外的任意文件。"
 			},
 			"protected": {
 				"label": "包含受保护的文件",
@@ -339,7 +342,12 @@
 			"deniedCommandsDescription": "将自动拒绝的命令前缀，无需用户批准。与允许命令冲突时，最长前缀匹配优先。添加 * 拒绝所有命令。",
 			"commandPlaceholder": "输入命令前缀（例如 'git '）",
 			"deniedCommandPlaceholder": "输入要拒绝的命令前缀（例如 'rm -rf'）",
-			"addButton": "添加"
+			"addButton": "添加",
+			"outsideWorkspace": {
+				"label": "包含工作区外的命令",
+				"description": "当未打开项目或在工作区外目录运行时，允许 Zoo 自动批准终端命令。",
+				"warning": "危险: 允许在项目根目录外无需确认执行终端命令。"
+			}
 		},
 		"apiRequestLimit": {
 			"title": "最大请求数",
@@ -351,6 +359,14 @@
 		},
 		"maxLimits": {
 			"description": "在请求批准继续之前，自动发出请求，最多不超过这些限制。"
+		},
+		"browser": {
+			"label": "浏览器",
+			"outsideWorkspace": {
+				"label": "包含工作区外的浏览器操作",
+				"description": "即使未打开项目文件夹，也允许 Zoo 自动批准浏览器和网页操作。",
+				"warning": "注意: 允许在没有活动项目边界的情况下执行自动化浏览器和网页请求。"
+			}
 		}
 	},
 	"providers": {
@@ -688,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "模型推理强度",
+			"auto": "自动",
 			"none": "无",
 			"minimal": "最小 (最快)",
 			"high": "高",
@@ -722,6 +739,8 @@
 			"step3": "3. OAuth 凭据将自动保存",
 			"setupInstructions": "设置说明"
 		},
+		"commandCodeApiKey": "Command Code API 密钥",
+		"getCommandCodeApiKey": "获取 Command Code API 密钥",
 		"requestyInvalidBaseUrl": "请输入不含用户名或密码的有效 HTTP 或 HTTPS 基础 URL。"
 	},
 	"checkpoints": {
@@ -887,6 +906,24 @@
 		"execaShellPath": {
 			"label": "内联终端 shell",
 			"description": "内联终端运行命令所用的 shell 可执行文件的绝对路径，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空则使用平台的默认 shell，而不是 VS Code 的默认 shell。平台的默认 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "沙箱中额外的可写路径",
+			"description": "沙箱命令可在工作区之外写入的绝对路径，每行一个。Linux 上通过 bwrap 以读写方式绑定；macOS 上添加到可写子路径中。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "沙箱中允许的主机",
+			"description": "设置后，提到不在此列表中的主机的网络命令将要求确认。每行一个主机；支持 *.github.com 之类的通配符。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -951,6 +988,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "动态思考强度",
 			"description": "为后续支持准备 set_thinking_effort 工具：此设置仅保存偏好，按请求的工具行为将在后续工作中提供。（实验性功能）"
+		},
+		"autoMemory": {
+			"name": "项目自动记忆",
+			"description": "在 VS Code 存储中跨会话保留非敏感的工作区信息、构建命令和项目约定。"
+		},
+		"webSearch": {
+			"name": "网页搜索提供商",
+			"apiKeyPlaceholder": "输入 Tavily 或 Brave Search API 密钥",
+			"duckduckgo": "DuckDuckGo（无需 API 密钥）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "子智能体 API 配置文件",
+			"inherit": "继承当前任务的配置文件",
+			"description": "可选的独立提供商配置文件（例如更快/更便宜的模型），用于后台子智能体。"
+		},
+		"lifecycleHooks": {
+			"name": "生命周期钩子（JSON）",
+			"description": "可选的 Shell 钩子（afterFileEdit、beforeCommand、afterTaskComplete）。命令仍必须通过允许列表和 DCG 检查。"
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "任务历史",
 			"relative": "5 分钟前",
 			"hover": "（悬停：{{value}}）"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "启用浏览器自动化工具（Playwright）",
+			"description": "允许智能体打开网页、点击元素、输入文本、截取屏幕截图并读取控制台日志。"
+		},
+		"headless": {
+			"label": "无头模式",
+			"description": "在后台运行浏览器而不显示可见窗口。关闭此项可实时观看浏览器操作。"
+		},
+		"useSystemChrome": {
+			"label": "优先使用系统安装的 Google Chrome / Chromium",
+			"description": "在回退到 Playwright 内置 Chromium 之前，先尝试启动已安装的 Chrome/Chromium。"
+		},
+		"viewport": {
+			"label": "视口大小",
+			"description": "用于截图和点击坐标的浏览器视口尺寸。",
+			"options": {
+				"largeDesktop": "大桌面 (1280x800)",
+				"wideDesktop": "宽屏桌面 (1440x900)",
+				"smallDesktop": "小桌面 (1024x768)",
+				"compact": "紧凑 (900x600)"
+			}
 		}
 	}
 }

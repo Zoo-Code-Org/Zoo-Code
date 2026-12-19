@@ -1,0 +1,82 @@
+import { formatResponse } from "../prompts/responses";
+import { BaseTool } from "./BaseTool";
+import { ensureMcpServerAllowed } from "./mcpServerRestriction";
+export class AccessMcpResourceTool extends BaseTool {
+    name = "access_mcp_resource";
+    async execute(params, task, callbacks) {
+        const { askApproval, handleError, pushToolResult } = callbacks;
+        const { server_name, uri } = params;
+        try {
+            if (!server_name) {
+                task.consecutiveMistakeCount++;
+                task.recordToolError("access_mcp_resource");
+                pushToolResult(await task.sayAndCreateMissingParamError("access_mcp_resource", "server_name"));
+                return;
+            }
+            if (!uri) {
+                task.consecutiveMistakeCount++;
+                task.recordToolError("access_mcp_resource");
+                pushToolResult(await task.sayAndCreateMissingParamError("access_mcp_resource", "uri"));
+                return;
+            }
+            // Execution-time defense: reject access to a server not permitted by the mode's
+            // allowedMcpServers allowlist, even if the model referenced it from history.
+            const serverAllowed = await ensureMcpServerAllowed(task, "access_mcp_resource", server_name, pushToolResult, formatResponse.toolError);
+            if (!serverAllowed) {
+                return;
+            }
+            task.consecutiveMistakeCount = 0;
+            const completeMessage = JSON.stringify({
+                type: "access_mcp_resource",
+                serverName: server_name,
+                uri,
+            });
+            const didApprove = await askApproval("use_mcp_server", completeMessage);
+            if (!didApprove) {
+                pushToolResult(formatResponse.toolDenied());
+                return;
+            }
+            // Now execute the tool
+            await task.say("mcp_server_request_started");
+            const resourceResult = await task.providerRef.deref()?.getMcpHub()?.readResource(server_name, uri);
+            const resourceResultPretty = resourceResult?.contents
+                .map((item) => {
+                if (item.text) {
+                    return item.text;
+                }
+                return "";
+            })
+                .filter(Boolean)
+                .join("\n\n") || "(Empty response)";
+            // Handle images (image must contain mimetype and blob)
+            const images = [];
+            resourceResult?.contents.forEach((item) => {
+                if (item.mimeType?.startsWith("image") && item.blob) {
+                    if (item.blob.startsWith("data:")) {
+                        images.push(item.blob);
+                    }
+                    else {
+                        images.push(`data:${item.mimeType};base64,` + item.blob);
+                    }
+                }
+            });
+            await task.say("mcp_server_response", resourceResultPretty, images);
+            pushToolResult(formatResponse.toolResult(resourceResultPretty, images));
+        }
+        catch (error) {
+            await handleError("accessing MCP resource", error instanceof Error ? error : new Error(String(error)));
+        }
+    }
+    async handlePartial(task, block) {
+        const server_name = block.params.server_name ?? "";
+        const uri = block.params.uri ?? "";
+        const partialMessage = JSON.stringify({
+            type: "access_mcp_resource",
+            serverName: server_name,
+            uri: uri,
+        });
+        await task.ask("use_mcp_server", partialMessage, block.partial).catch(() => { });
+    }
+}
+export const accessMcpResourceTool = new AccessMcpResourceTool();
+//# sourceMappingURL=accessMcpResourceTool.js.map

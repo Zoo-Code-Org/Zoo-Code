@@ -1,10 +1,15 @@
 import axios from "axios"
 import { z } from "zod"
 
-import type { ModelInfo } from "@roo-code/types"
-import { kenariDefaultModelInfo, KENARI_BASE_URL } from "@roo-code/types"
+import { kenariDefaultModelInfo, KENARI_BASE_URL, providerIdentifiers, type ModelInfo } from "@roo-code/types"
 
 import { throwIfAborted } from "../utils/abort-signal"
+import {
+	enrichModelInfoFromModelsDev,
+	fetchModelsDevCatalog,
+	resolveModelsDevMatch,
+	type ModelsDevMatch,
+} from "./modelsDev"
 
 // The Kenari `/models` endpoint follows the OpenAI `/models` shape and is
 // public (no key required). The `id` is the only guaranteed field; metadata is
@@ -45,13 +50,22 @@ const kenariModelsResponseSchema = z.object({
  * @param model - Validated model entry from the `/models` response.
  * @returns Normalised model metadata suitable for the model picker.
  */
-export const parseKenariModel = (model: KenariModel): ModelInfo => ({
-	maxTokens: model.max_output_tokens ?? model.max_tokens ?? kenariDefaultModelInfo.maxTokens,
-	contextWindow: model.context_window ?? model.context_length ?? kenariDefaultModelInfo.contextWindow,
-	supportsImages: model.modalities?.input?.includes("image") ?? false,
-	supportsPromptCache: false,
-	description: model.description ?? model.name,
-})
+export const parseKenariModel = (model: KenariModel, modelsDevMatch?: ModelsDevMatch): ModelInfo => {
+	const baseInfo: ModelInfo = {
+		maxTokens: model.max_output_tokens ?? model.max_tokens ?? kenariDefaultModelInfo.maxTokens,
+		contextWindow: model.context_window ?? model.context_length ?? kenariDefaultModelInfo.contextWindow,
+		supportsImages: model.modalities?.input?.includes("image") ?? false,
+		supportsPromptCache: false,
+		description: model.description ?? model.name,
+	}
+
+	return enrichModelInfoFromModelsDev(model.id, baseInfo, modelsDevMatch, {
+		hasExplicitImages: model.modalities?.input !== undefined,
+		fillMaxTokens: model.max_output_tokens === undefined && model.max_tokens === undefined,
+		allowPricing: false,
+		allowCanonicalPromptCache: false,
+	})
+}
 
 /**
  * Fetches the list of available models from the Kenari `/models` endpoint.
@@ -73,10 +87,13 @@ export async function getKenariModels(
 	const models: Record<string, ModelInfo> = {}
 
 	try {
-		const response = await axios.get(`${KENARI_BASE_URL}/models`, {
-			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-			signal: opts?.signal,
-		})
+		const [response, catalog] = await Promise.all([
+			axios.get(`${KENARI_BASE_URL}/models`, {
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				signal: opts?.signal,
+			}),
+			fetchModelsDevCatalog(opts?.signal),
+		])
 
 		const result = kenariModelsResponseSchema.safeParse(response.data)
 		const rawData = result.success ? result.data.data : response.data?.data
@@ -94,7 +111,8 @@ export async function getKenariModels(
 				console.warn(`Skipping invalid Kenari model entry: ${JSON.stringify(rawModel)}`)
 				continue
 			}
-			models[parsed.data.id] = parseKenariModel(parsed.data)
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.kenari, parsed.data.id)
+			models[parsed.data.id] = parseKenariModel(parsed.data, match)
 		}
 	} catch (error) {
 		// Surface cancellation as a rejection: logging and returning here would

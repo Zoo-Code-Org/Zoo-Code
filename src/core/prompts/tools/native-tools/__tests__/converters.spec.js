@@ -1,0 +1,180 @@
+import { describe, it, expect } from "vitest";
+import { convertOpenAIToolToAnthropic, convertOpenAIToolsToAnthropic, convertOpenAIToolChoiceToAnthropic, } from "../converters";
+describe("converters", () => {
+    describe("convertOpenAIToolToAnthropic", () => {
+        it("should convert a simple OpenAI tool to Anthropic format", () => {
+            const openAITool = {
+                type: "function",
+                function: {
+                    name: "get_weather",
+                    description: "Get the current weather in a location",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            location: {
+                                type: "string",
+                                description: "The city and state",
+                            },
+                        },
+                        required: ["location"],
+                    },
+                },
+            };
+            const result = convertOpenAIToolToAnthropic(openAITool);
+            expect(result).toEqual({
+                name: "get_weather",
+                description: "Get the current weather in a location",
+                input_schema: {
+                    type: "object",
+                    properties: {
+                        location: {
+                            type: "string",
+                            description: "The city and state",
+                        },
+                    },
+                    required: ["location"],
+                },
+            });
+        });
+        it("should handle tools with empty description", () => {
+            const openAITool = {
+                type: "function",
+                function: {
+                    name: "test_tool",
+                    parameters: {
+                        type: "object",
+                        properties: {},
+                    },
+                },
+            };
+            const result = convertOpenAIToolToAnthropic(openAITool);
+            expect(result.name).toBe("test_tool");
+            expect(result.description).toBe("");
+            expect(result.input_schema).toEqual({
+                type: "object",
+                properties: {},
+            });
+        });
+        it("should throw error for non-function tool types", () => {
+            const customTool = {
+                type: "custom",
+            };
+            expect(() => convertOpenAIToolToAnthropic(customTool)).toThrow("Unsupported tool type: custom");
+        });
+        it("should preserve complex parameter schemas", () => {
+            const openAITool = {
+                type: "function",
+                function: {
+                    name: "process_data",
+                    description: "Process data with filters",
+                    parameters: {
+                        type: "object",
+                        properties: {
+                            items: {
+                                type: "array",
+                                items: {
+                                    type: "object",
+                                    properties: {
+                                        name: { type: "string" },
+                                        tags: {
+                                            type: ["array", "null"],
+                                            items: { type: "string" },
+                                        },
+                                    },
+                                    required: ["name"],
+                                },
+                            },
+                        },
+                        required: ["items"],
+                        additionalProperties: false,
+                    },
+                },
+            };
+            const result = convertOpenAIToolToAnthropic(openAITool);
+            expect(result.input_schema).toEqual(openAITool.function.parameters);
+        });
+    });
+    describe("convertOpenAIToolsToAnthropic", () => {
+        it("should convert multiple tools", () => {
+            const openAITools = [
+                {
+                    type: "function",
+                    function: {
+                        name: "tool1",
+                        description: "First tool",
+                        parameters: { type: "object", properties: {} },
+                    },
+                },
+                {
+                    type: "function",
+                    function: {
+                        name: "tool2",
+                        description: "Second tool",
+                        parameters: { type: "object", properties: {} },
+                    },
+                },
+            ];
+            const results = convertOpenAIToolsToAnthropic(openAITools);
+            expect(results).toHaveLength(2);
+            expect(results[0].name).toBe("tool1");
+            expect(results[1].name).toBe("tool2");
+        });
+        it("should handle empty array", () => {
+            const results = convertOpenAIToolsToAnthropic([]);
+            expect(results).toEqual([]);
+        });
+    });
+    describe("convertOpenAIToolChoiceToAnthropic", () => {
+        it("should return auto with enabled parallel tool use by default when toolChoice is undefined", () => {
+            const result = convertOpenAIToolChoiceToAnthropic(undefined);
+            expect(result).toEqual({ type: "auto", disable_parallel_tool_use: false });
+        });
+        it("should return auto with disabled parallel tool use when parallelToolCalls is false", () => {
+            const result = convertOpenAIToolChoiceToAnthropic(undefined, false);
+            expect(result).toEqual({ type: "auto", disable_parallel_tool_use: true });
+        });
+        it("should return none for 'none' tool choice", () => {
+            const result = convertOpenAIToolChoiceToAnthropic("none");
+            expect(result).toEqual({ type: "none" });
+        });
+        it("should return auto for 'auto' tool choice", () => {
+            const result = convertOpenAIToolChoiceToAnthropic("auto");
+            expect(result).toEqual({ type: "auto", disable_parallel_tool_use: false });
+        });
+        it("should return any for 'required' tool choice", () => {
+            const result = convertOpenAIToolChoiceToAnthropic("required");
+            expect(result).toEqual({ type: "any", disable_parallel_tool_use: false });
+        });
+        it("should return auto for unknown string tool choice", () => {
+            const result = convertOpenAIToolChoiceToAnthropic("unknown");
+            expect(result).toEqual({ type: "auto", disable_parallel_tool_use: false });
+        });
+        it("should convert function object form to tool type", () => {
+            const result = convertOpenAIToolChoiceToAnthropic({
+                type: "function",
+                function: { name: "get_weather" },
+            });
+            expect(result).toEqual({
+                type: "tool",
+                name: "get_weather",
+                disable_parallel_tool_use: false,
+            });
+        });
+        it("should handle function object form with parallel tool calls disabled", () => {
+            const result = convertOpenAIToolChoiceToAnthropic({
+                type: "function",
+                function: { name: "read_file" },
+            }, false);
+            expect(result).toEqual({
+                type: "tool",
+                name: "read_file",
+                disable_parallel_tool_use: true,
+            });
+        });
+        it("should return auto for object without function property", () => {
+            const result = convertOpenAIToolChoiceToAnthropic({ type: "something" });
+            expect(result).toEqual({ type: "auto", disable_parallel_tool_use: false });
+        });
+    });
+});
+//# sourceMappingURL=converters.spec.js.map

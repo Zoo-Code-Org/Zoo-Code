@@ -353,4 +353,19 @@ describe("AutoApproveSettings - Save/Discard contract", () => {
 		expect(setCachedStateField).not.toHaveBeenCalled()
 		expectNoImmediateUpdateSettings()
 	})
+
+	it("renders outside-workspace checkboxes with warnings for execute and browser when enabled", () => {
+		const { setCachedStateField } = renderSettings({
+			alwaysAllowExecute: true,
+			alwaysAllowExecuteOutsideWorkspace: false,
+			alwaysAllowBrowser: true,
+			alwaysAllowBrowserOutsideWorkspace: false,
+		})
+
+		fireEvent.click(screen.getByTestId("always-allow-execute-outside-workspace-checkbox"))
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowExecuteOutsideWorkspace", true)
+
+		fireEvent.click(screen.getByTestId("always-allow-browser-outside-workspace-checkbox"))
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowBrowserOutsideWorkspace", true)
+	})
 })

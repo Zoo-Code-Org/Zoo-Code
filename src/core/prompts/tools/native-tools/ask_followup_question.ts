@@ -2,25 +2,35 @@ import type OpenAI from "openai"
 
 export const MAX_FOLLOW_UP_SUGGESTIONS = 4
 
-const ASK_FOLLOWUP_QUESTION_DESCRIPTION = `Ask the user a question to gather additional information needed to complete the task. Use when you need clarification or more details to proceed effectively.
+const ASK_FOLLOWUP_QUESTION_DESCRIPTION = `Ask the user one question or a multi-step wizard (via \`questions\`) when missing details block progress. Provide 2-4 actionable suggestions in \`follow_up\` without placeholders.`
 
-Parameters:
-- question: (required) A clear, specific question addressing the information needed
-- follow_up: (required) A list of 2-4 suggested answers. Suggestions must be complete, actionable answers without placeholders. Optionally include mode to switch modes (code/architect/etc.)
+const QUESTION_PARAMETER_DESCRIPTION = `Clear, specific question capturing the missing information`
 
-Example: Asking for file path
-{ "question": "What is the path to the frontend-config.json file?", "follow_up": [{ "text": "./src/frontend-config.json", "mode": null }, { "text": "./config/frontend-config.json", "mode": null }, { "text": "./frontend-config.json", "mode": null }] }
-
-Example: Asking with mode switch
-{ "question": "Would you like me to implement this feature?", "follow_up": [{ "text": "Yes, implement it now", "mode": "code" }, { "text": "No, just plan it out", "mode": "architect" }] }`
-
-const QUESTION_PARAMETER_DESCRIPTION = `Clear, specific question that captures the missing information you need`
-
-const FOLLOW_UP_PARAMETER_DESCRIPTION = `Required list of 2-4 suggested responses; each suggestion must be a complete, actionable answer and may include a mode switch`
+const FOLLOW_UP_PARAMETER_DESCRIPTION = `2-4 actionable suggested responses; may include a mode switch`
 
 const FOLLOW_UP_TEXT_DESCRIPTION = `Suggested answer the user can pick`
 
-const FOLLOW_UP_MODE_DESCRIPTION = `Optional mode slug to switch to if this suggestion is chosen (e.g., code, architect)`
+const FOLLOW_UP_MODE_DESCRIPTION = `Optional mode slug if chosen (e.g. code, architect)`
+
+const MULTI_SELECT_DESCRIPTION = `True to allow multiple selections; false or null for single choice`
+
+const QUESTIONS_PARAMETER_DESCRIPTION = `Optional array of 2+ wizard steps; null for a single question`
+
+const suggestionItemSchema = {
+	type: "object" as const,
+	properties: {
+		text: {
+			type: "string" as const,
+			description: FOLLOW_UP_TEXT_DESCRIPTION,
+		},
+		mode: {
+			type: ["string", "null"] as ["string", "null"],
+			description: FOLLOW_UP_MODE_DESCRIPTION,
+		},
+	},
+	required: ["text", "mode"],
+	additionalProperties: false,
+}
 
 export default {
 	type: "function",
@@ -38,25 +48,40 @@ export default {
 				follow_up: {
 					type: "array",
 					description: FOLLOW_UP_PARAMETER_DESCRIPTION,
+					items: suggestionItemSchema,
+					minItems: 1,
+				},
+				multi_select: {
+					type: ["boolean", "null"],
+					description: MULTI_SELECT_DESCRIPTION,
+				},
+				questions: {
+					type: ["array", "null"],
+					description: QUESTIONS_PARAMETER_DESCRIPTION,
 					items: {
 						type: "object",
 						properties: {
-							text: {
+							question: {
 								type: "string",
-								description: FOLLOW_UP_TEXT_DESCRIPTION,
+								description: QUESTION_PARAMETER_DESCRIPTION,
 							},
-							mode: {
-								type: ["string", "null"],
-								description: FOLLOW_UP_MODE_DESCRIPTION,
+							multi_select: {
+								type: ["boolean", "null"],
+								description: MULTI_SELECT_DESCRIPTION,
+							},
+							follow_up: {
+								type: "array",
+								description: FOLLOW_UP_PARAMETER_DESCRIPTION,
+								items: suggestionItemSchema,
+								minItems: 1,
 							},
 						},
-						required: ["text", "mode"],
+						required: ["question", "multi_select", "follow_up"],
 						additionalProperties: false,
 					},
-					minItems: 1,
 				},
 			},
-			required: ["question", "follow_up"],
+			required: ["question", "follow_up", "multi_select", "questions"],
 			additionalProperties: false,
 		},
 	},

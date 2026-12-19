@@ -1,24 +1,26 @@
 /**
  * useScrollLifecycle
  *
- * Simplified chat scroll lifecycle with a short, time-boxed hydration window.
+ * Kilo Code-style chat scroll lifecycle built for native overflow scrolling + Virtua `Virtualizer`.
  *
- * - Task switch enters `HYDRATING_PINNED_TO_BOTTOM`
- * - We issue one immediate `scrollToIndex("LAST")` and one post-render retry
- * - During hydration, transient Virtuoso `atBottomStateChange(false)` signals
- *   are ignored so follow mode does not flicker off
- * - User escape intent (wheel / keyboard / pointer-upward drag / row expansion)
- *   moves to `USER_BROWSING_HISTORY` and prevents forced re-pinning
+ * - Task switch enters `HYDRATING_PINNED_TO_BOTTOM` and pins to the bottom without smooth animation
+ * - User escape intent (wheel-up / keyboard-nav-up / scrollbar drag / text selection / row expansion)
+ *   moves to `USER_BROWSING_HISTORY` and never fights user input
+ * - Auto-follow only resumes when the user explicitly clicks scroll-to-bottom or genuinely scrolls
+ *   downward to the very bottom outside the short interaction grace window
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useEvent } from "react-use"
-import type { VirtuosoHandle } from "react-virtuoso"
 
 import { leadingEdgeDebounce } from "@src/utils/leadingEdgeDebounce"
 
 const HYDRATION_WINDOW_MS = 600
 const HYDRATION_RETRY_WINDOW_MS = 160
+const USER_SCROLL_GRACE_MS = 300
+const BOTTOM_THRESHOLD_PX = 10
+const RESUME_AT_BOTTOM_THRESHOLD_PX = 4
+const PROGRAMMATIC_SCROLL_WINDOW_MS = 80
 
 // ---------------------------------------------------------------------------
 // Types
@@ -27,6 +29,10 @@ const HYDRATION_RETRY_WINDOW_MS = 160
 export type ScrollPhase = "HYDRATING_PINNED_TO_BOTTOM" | "ANCHORED_FOLLOWING" | "USER_BROWSING_HISTORY"
 
 export type ScrollFollowDisengageSource = "wheel-up" | "row-expansion" | "keyboard-nav-up" | "pointer-scroll-up"
+
+export interface ScrollListHandle {
+	scrollToIndex: (index: number, opts?: { align?: "start" | "center" | "end" | "nearest"; smooth?: boolean }) => void
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -43,13 +49,23 @@ const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
 	return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT"
 }
 
+const isScrollableElement = (el: HTMLElement | null): el is HTMLElement => {
+	return !!el && el.scrollHeight > el.clientHeight + 1
+}
+
+const getDistanceFromBottom = (el: HTMLElement): number => {
+	return Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop)
+}
+
 // ---------------------------------------------------------------------------
 // Hook interface
 // ---------------------------------------------------------------------------
 
 export interface UseScrollLifecycleOptions {
-	virtuosoRef: React.RefObject<VirtuosoHandle | null>
+	virtualizerRef: React.RefObject<ScrollListHandle | null>
 	scrollContainerRef: React.RefObject<HTMLDivElement | null>
+	scrollViewportRef: React.RefObject<HTMLDivElement | null>
+	itemCount: number
 	taskTs: number | undefined
 	isStreaming: boolean
 	isHidden: boolean
@@ -57,13 +73,12 @@ export interface UseScrollLifecycleOptions {
 }
 
 export interface UseScrollLifecycleReturn {
-	scrollPhase: ScrollPhase
 	showScrollToBottom: boolean
 	handleRowHeightChange: (isTaller: boolean) => void
+	handleContentResize: () => void
+	handleViewportScroll: () => void
 	handleScrollToBottomClick: () => void
 	enterUserBrowsingHistory: (source: ScrollFollowDisengageSource) => void
-	followOutputCallback: () => "auto" | false
-	atBottomStateChangeCallback: (isAtBottom: boolean) => void
 	scrollToBottomAuto: () => void
 	isAtBottomRef: React.MutableRefObject<boolean>
 	scrollPhaseRef: React.MutableRefObject<ScrollPhase>
@@ -74,8 +89,10 @@ export interface UseScrollLifecycleReturn {
 // ---------------------------------------------------------------------------
 
 export function useScrollLifecycle({
-	virtuosoRef,
+	virtualizerRef,
 	scrollContainerRef,
+	scrollViewportRef,
+	itemCount,
 	taskTs,
 	isStreaming,
 	isHidden,
@@ -84,55 +101,60 @@ export function useScrollLifecycle({
 	// --- Mounted guard ---
 	const isMountedRef = useRef(true)
 
-	// --- Phase state ---
-	const [scrollPhase, setScrollPhase] = useState<ScrollPhase>("USER_BROWSING_HISTORY")
+	// --- Phase & counts ---
 	const scrollPhaseRef = useRef<ScrollPhase>("USER_BROWSING_HISTORY")
+	const itemCountRef = useRef(itemCount)
+	itemCountRef.current = itemCount
 
-	// --- Visibility state ---
+	// --- Visibility state (only UI state that needs re-render) ---
 	const [showScrollToBottom, setShowScrollToBottom] = useState(false)
 
-	// --- Bottom detection ---
+	// --- Bottom & scroll tracking ---
 	const isAtBottomRef = useRef(false)
+	const lastScrollTopRef = useRef<number | null>(null)
+	const lastProgrammaticScrollAtRef = useRef(0)
 
 	// --- Hydration window ---
 	const isHydratingRef = useRef(false)
 	const hydrationTimeoutRef = useRef<number | null>(null)
 	const hydrationRetryUsedRef = useRef(false)
 
-	// --- Pointer scroll tracking ---
+	// --- Pointer & wheel tracking ---
+	const pointerStartedInChatRef = useRef(false)
 	const pointerScrollActiveRef = useRef(false)
 	const pointerScrollElementRef = useRef<HTMLElement | null>(null)
 	const pointerScrollLastTopRef = useRef<number | null>(null)
+	const lastUserScrollUpAtRef = useRef(0)
 
 	// --- Re-anchor frame ---
 	const reanchorAnimationFrameRef = useRef<number | null>(null)
 
 	// -----------------------------------------------------------------------
-	// Phase transitions
+	// Overflow-anchor & phase transitions
 	// -----------------------------------------------------------------------
 
-	const transitionScrollPhase = useCallback((nextPhase: ScrollPhase) => {
-		if (scrollPhaseRef.current === nextPhase) {
+	const syncOverflowAnchor = useCallback(() => {
+		const el = scrollViewportRef.current
+		if (!el) {
 			return
 		}
-		scrollPhaseRef.current = nextPhase
-		setScrollPhase(nextPhase)
-	}, [])
+		el.style.overflowAnchor = "none"
+	}, [scrollViewportRef])
 
 	const enterAnchoredFollowing = useCallback(() => {
-		transitionScrollPhase("ANCHORED_FOLLOWING")
+		scrollPhaseRef.current = "ANCHORED_FOLLOWING"
+		syncOverflowAnchor()
 		setShowScrollToBottom(false)
-	}, [transitionScrollPhase])
+	}, [syncOverflowAnchor])
 
 	const enterUserBrowsingHistory = useCallback(
 		(_source: ScrollFollowDisengageSource) => {
-			transitionScrollPhase("USER_BROWSING_HISTORY")
-			// Always show the scroll-to-bottom CTA when the user explicitly
-			// disengages. If they happen to still be at the physical bottom,
-			// the next Virtuoso atBottomStateChange(true) will hide it.
+			lastUserScrollUpAtRef.current = performance.now()
+			scrollPhaseRef.current = "USER_BROWSING_HISTORY"
+			syncOverflowAnchor()
 			setShowScrollToBottom(true)
 		},
-		[transitionScrollPhase],
+		[syncOverflowAnchor],
 	)
 
 	const cancelReanchorFrame = useCallback(() => {
@@ -143,25 +165,38 @@ export function useScrollLifecycle({
 	}, [])
 
 	// -----------------------------------------------------------------------
-	// Scroll commands
+	// Scroll commands (instant, never smooth animation that fights the wheel)
 	// -----------------------------------------------------------------------
 
-	const scrollToBottomSmooth = useMemo(
-		() =>
-			leadingEdgeDebounce(
-				() => virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "smooth" }),
-				10,
-			),
-		[virtuosoRef],
-	)
+	const pinViewportToBottom = useCallback(() => {
+		const el = scrollViewportRef.current
+		if (!el) {
+			return false
+		}
+		if (!isScrollableElement(el)) {
+			isAtBottomRef.current = true
+			return false
+		}
+		lastProgrammaticScrollAtRef.current = performance.now()
+		el.scrollTop = el.scrollHeight
+		lastScrollTopRef.current = el.scrollTop
+		isAtBottomRef.current = true
+		return true
+	}, [scrollViewportRef])
 
 	const scrollToBottomAuto = useCallback(() => {
-		virtuosoRef.current?.scrollToIndex({
-			index: "LAST",
-			align: "end",
-			behavior: "auto",
-		})
-	}, [virtuosoRef])
+		pinViewportToBottom()
+		const targetIndex = itemCountRef.current - 1
+		if (targetIndex >= 0) {
+			lastProgrammaticScrollAtRef.current = performance.now()
+			virtualizerRef.current?.scrollToIndex(targetIndex, { align: "end" })
+		}
+	}, [pinViewportToBottom, virtualizerRef])
+
+	const scrollToBottomDebounced = useMemo(
+		() => leadingEdgeDebounce(() => scrollToBottomAuto(), 10),
+		[scrollToBottomAuto],
+	)
 
 	const clearHydrationWindow = useCallback(() => {
 		isHydratingRef.current = false
@@ -178,7 +213,12 @@ export function useScrollLifecycle({
 		}
 
 		if (scrollPhaseRef.current === "HYDRATING_PINNED_TO_BOTTOM") {
-			if (isAtBottomRef.current) {
+			const el = scrollViewportRef.current
+			const viewportAtBottom = el
+				? !isScrollableElement(el) || getDistanceFromBottom(el) <= BOTTOM_THRESHOLD_PX
+				: isAtBottomRef.current
+
+			if (viewportAtBottom) {
 				enterAnchoredFollowing()
 			} else {
 				if (!hydrationRetryUsedRef.current) {
@@ -190,14 +230,12 @@ export function useScrollLifecycle({
 					return
 				}
 
-				// Retry budget exhausted. Keep anchored follow rather than
-				// downgrading to browsing mode due to non-user transient drift.
 				enterAnchoredFollowing()
 			}
 		}
 
 		clearHydrationWindow()
-	}, [clearHydrationWindow, enterAnchoredFollowing, scrollToBottomAuto])
+	}, [clearHydrationWindow, enterAnchoredFollowing, scrollToBottomAuto, scrollViewportRef])
 
 	const startHydrationWindow = useCallback(() => {
 		isHydratingRef.current = true
@@ -216,34 +254,32 @@ export function useScrollLifecycle({
 	// Lifecycle effects
 	// -----------------------------------------------------------------------
 
-	// Mounted guard + global cleanup
 	useEffect(() => {
 		isMountedRef.current = true
 		return () => {
 			isMountedRef.current = false
 			clearHydrationWindow()
 			cancelReanchorFrame()
-			scrollToBottomSmooth.clear()
+			scrollToBottomDebounced.clear()
 		}
-	}, [cancelReanchorFrame, clearHydrationWindow, scrollToBottomSmooth])
-
-	// Keep phase ref in sync with state
-	useEffect(() => {
-		scrollPhaseRef.current = scrollPhase
-	}, [scrollPhase])
+	}, [cancelReanchorFrame, clearHydrationWindow, scrollToBottomDebounced])
 
 	// Task switch: reset and begin a short hydration window
 	useEffect(() => {
 		isAtBottomRef.current = false
+		lastScrollTopRef.current = null
+		lastUserScrollUpAtRef.current = 0
 		clearHydrationWindow()
 		cancelReanchorFrame()
 
 		if (taskTs) {
-			transitionScrollPhase("HYDRATING_PINNED_TO_BOTTOM")
+			scrollPhaseRef.current = "HYDRATING_PINNED_TO_BOTTOM"
+			syncOverflowAnchor()
 			setShowScrollToBottom(false)
 			startHydrationWindow()
 		} else {
-			transitionScrollPhase("USER_BROWSING_HISTORY")
+			scrollPhaseRef.current = "USER_BROWSING_HISTORY"
+			syncOverflowAnchor()
 			setShowScrollToBottom(false)
 		}
 
@@ -251,17 +287,33 @@ export function useScrollLifecycle({
 			clearHydrationWindow()
 			cancelReanchorFrame()
 		}
-	}, [cancelReanchorFrame, clearHydrationWindow, startHydrationWindow, taskTs, transitionScrollPhase])
+	}, [cancelReanchorFrame, clearHydrationWindow, startHydrationWindow, syncOverflowAnchor, taskTs])
+
+	// Follow newly appended items when anchored or hydrating
+	useEffect(() => {
+		if (!taskTs || itemCount <= 0) {
+			return
+		}
+		if (scrollPhaseRef.current === "USER_BROWSING_HISTORY" || pointerScrollActiveRef.current) {
+			return
+		}
+		if (performance.now() - lastUserScrollUpAtRef.current < USER_SCROLL_GRACE_MS) {
+			return
+		}
+
+		scrollToBottomAuto()
+	}, [itemCount, scrollToBottomAuto, taskTs])
 
 	// -----------------------------------------------------------------------
-	// Row height change handler
+	// Content & row height changes
 	// -----------------------------------------------------------------------
 
 	const handleRowHeightChange = useCallback(
 		(isTaller: boolean) => {
 			if (
 				scrollPhaseRef.current === "USER_BROWSING_HISTORY" ||
-				scrollPhaseRef.current === "HYDRATING_PINNED_TO_BOTTOM"
+				scrollPhaseRef.current === "HYDRATING_PINNED_TO_BOTTOM" ||
+				pointerScrollActiveRef.current
 			) {
 				return
 			}
@@ -269,20 +321,119 @@ export function useScrollLifecycle({
 			const shouldForcePinForAnchoredStreaming = scrollPhaseRef.current === "ANCHORED_FOLLOWING" && isStreaming
 			if (isAtBottomRef.current || shouldForcePinForAnchoredStreaming) {
 				if (isTaller) {
-					scrollToBottomSmooth()
+					scrollToBottomDebounced()
 				} else {
 					scrollToBottomAuto()
 				}
 			}
 		},
-		[isStreaming, scrollToBottomSmooth, scrollToBottomAuto],
+		[isStreaming, scrollToBottomAuto, scrollToBottomDebounced],
 	)
+
+	const handleContentResize = useCallback(() => {
+		if (scrollPhaseRef.current === "USER_BROWSING_HISTORY" || pointerScrollActiveRef.current) {
+			return
+		}
+
+		if (scrollPhaseRef.current === "HYDRATING_PINNED_TO_BOTTOM") {
+			pinViewportToBottom()
+			return
+		}
+
+		if (isAtBottomRef.current || isStreaming) {
+			pinViewportToBottom()
+		}
+	}, [isStreaming, pinViewportToBottom])
+
+	// -----------------------------------------------------------------------
+	// Native scroll listener (direction-aware, sticky browsing mode)
+	// -----------------------------------------------------------------------
+
+	const handleViewportScroll = useCallback(() => {
+		const el = scrollViewportRef.current
+		if (!el) {
+			return
+		}
+
+		const currentTop = el.scrollTop
+		const previousTop = lastScrollTopRef.current
+		const isScrollingUp = previousTop !== null && currentTop < previousTop - 1
+		const isScrollingDown = previousTop !== null && currentTop > previousTop + 0.5
+		lastScrollTopRef.current = currentTop
+
+		if (!isScrollableElement(el)) {
+			isAtBottomRef.current = true
+			if (scrollPhaseRef.current === "USER_BROWSING_HISTORY") {
+				enterAnchoredFollowing()
+			}
+			return
+		}
+
+		const distanceFromBottom = getDistanceFromBottom(el)
+		const isAtBottomNow = distanceFromBottom <= BOTTOM_THRESHOLD_PX
+		isAtBottomRef.current = isAtBottomNow
+
+		const currentPhase = scrollPhaseRef.current
+		const now = performance.now()
+		const isProgrammaticWindow = now - lastProgrammaticScrollAtRef.current < PROGRAMMATIC_SCROLL_WINDOW_MS
+
+		if (
+			currentPhase === "ANCHORED_FOLLOWING" &&
+			isScrollingUp &&
+			!isAtBottomNow &&
+			!isProgrammaticWindow &&
+			!isHydratingRef.current
+		) {
+			enterUserBrowsingHistory("pointer-scroll-up")
+			return
+		}
+
+		if (currentPhase === "HYDRATING_PINNED_TO_BOTTOM") {
+			setShowScrollToBottom(false)
+			return
+		}
+
+		if (currentPhase === "USER_BROWSING_HISTORY") {
+			const inRecentGrace = now - lastUserScrollUpAtRef.current < USER_SCROLL_GRACE_MS
+			if (
+				isScrollingDown &&
+				distanceFromBottom <= RESUME_AT_BOTTOM_THRESHOLD_PX &&
+				!inRecentGrace &&
+				!isProgrammaticWindow
+			) {
+				enterAnchoredFollowing()
+			} else {
+				setShowScrollToBottom(true)
+			}
+			return
+		}
+
+		if (!isAtBottomNow && pointerScrollActiveRef.current) {
+			enterUserBrowsingHistory("pointer-scroll-up")
+			return
+		}
+
+		if (
+			!isAtBottomNow &&
+			isStreaming &&
+			!isProgrammaticWindow &&
+			now - lastUserScrollUpAtRef.current >= USER_SCROLL_GRACE_MS
+		) {
+			pinViewportToBottom()
+			setShowScrollToBottom(false)
+			return
+		}
+
+		setShowScrollToBottom(false)
+	}, [enterAnchoredFollowing, enterUserBrowsingHistory, isStreaming, pinViewportToBottom, scrollViewportRef])
 
 	// -----------------------------------------------------------------------
 	// Scroll-to-bottom click handler
 	// -----------------------------------------------------------------------
 
 	const handleScrollToBottomClick = useCallback(() => {
+		lastUserScrollUpAtRef.current = 0
+		isAtBottomRef.current = true
 		enterAnchoredFollowing()
 		scrollToBottomAuto()
 		cancelReanchorFrame()
@@ -293,55 +444,6 @@ export function useScrollLifecycle({
 			}
 		})
 	}, [cancelReanchorFrame, enterAnchoredFollowing, scrollToBottomAuto])
-
-	// -----------------------------------------------------------------------
-	// Virtuoso callback: followOutput
-	// -----------------------------------------------------------------------
-
-	const followOutputCallback = useCallback((): "auto" | false => {
-		return scrollPhase === "USER_BROWSING_HISTORY" ? false : "auto"
-	}, [scrollPhase])
-
-	// -----------------------------------------------------------------------
-	// Virtuoso callback: atBottomStateChange
-	// -----------------------------------------------------------------------
-
-	const atBottomStateChangeCallback = useCallback(
-		(isAtBottom: boolean) => {
-			isAtBottomRef.current = isAtBottom
-
-			const currentPhase = scrollPhaseRef.current
-
-			if (!isAtBottom && isHydratingRef.current && currentPhase !== "USER_BROWSING_HISTORY") {
-				setShowScrollToBottom(false)
-				return
-			}
-
-			if (isAtBottom) {
-				if (currentPhase === "USER_BROWSING_HISTORY" && isHydratingRef.current) {
-					setShowScrollToBottom(true)
-					return
-				}
-
-				enterAnchoredFollowing()
-				return
-			}
-
-			if (currentPhase === "ANCHORED_FOLLOWING" && !isAtBottom && pointerScrollActiveRef.current) {
-				enterUserBrowsingHistory("pointer-scroll-up")
-				return
-			}
-
-			if (currentPhase === "ANCHORED_FOLLOWING" && isStreaming) {
-				scrollToBottomAuto()
-				setShowScrollToBottom(false)
-				return
-			}
-
-			setShowScrollToBottom(currentPhase === "USER_BROWSING_HISTORY")
-		},
-		[enterAnchoredFollowing, enterUserBrowsingHistory, isStreaming, scrollToBottomAuto],
-	)
 
 	// -----------------------------------------------------------------------
 	// User intent: wheel
@@ -359,26 +461,32 @@ export function useScrollLifecycle({
 	useEvent("wheel", handleWheel, window, { passive: true })
 
 	// -----------------------------------------------------------------------
-	// User intent: pointer drag
+	// User intent: pointer drag & text selection
 	// -----------------------------------------------------------------------
+
+	const hasActiveChatSelection = useCallback((): boolean => {
+		const container = scrollContainerRef.current
+		const selection = typeof document.getSelection === "function" ? document.getSelection() : null
+		if (!container || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+			return false
+		}
+		const range = selection.getRangeAt(0)
+		return container.contains(range.startContainer) || container.contains(range.endContainer)
+	}, [scrollContainerRef])
 
 	const handlePointerDown = useCallback(
 		(event: Event) => {
 			const pointerEvent = event as PointerEvent
 			const pointerTarget = pointerEvent.target
-			if (!(pointerTarget instanceof HTMLElement)) {
+			if (!(pointerTarget instanceof HTMLElement) || !scrollContainerRef.current?.contains(pointerTarget)) {
+				pointerStartedInChatRef.current = false
 				pointerScrollActiveRef.current = false
 				pointerScrollElementRef.current = null
 				pointerScrollLastTopRef.current = null
 				return
 			}
 
-			if (!scrollContainerRef.current?.contains(pointerTarget)) {
-				pointerScrollActiveRef.current = false
-				pointerScrollElementRef.current = null
-				pointerScrollLastTopRef.current = null
-				return
-			}
+			pointerStartedInChatRef.current = true
 
 			const scroller =
 				(pointerTarget.closest(".scrollable") as HTMLElement | null) ??
@@ -392,10 +500,16 @@ export function useScrollLifecycle({
 	)
 
 	const handlePointerEnd = useCallback(() => {
+		const startedInChat = pointerStartedInChatRef.current
+		pointerStartedInChatRef.current = false
 		pointerScrollActiveRef.current = false
 		pointerScrollElementRef.current = null
 		pointerScrollLastTopRef.current = null
-	}, [])
+
+		if (startedInChat && hasActiveChatSelection()) {
+			enterUserBrowsingHistory("pointer-scroll-up")
+		}
+	}, [enterUserBrowsingHistory, hasActiveChatSelection])
 
 	const handlePointerActiveScroll = useCallback(
 		(event: Event) => {
@@ -448,7 +562,12 @@ export function useScrollLifecycle({
 				return
 			}
 
-			if (keyEvent.key !== "PageUp" && keyEvent.key !== "Home" && keyEvent.key !== "ArrowUp") {
+			const isScrollUpKey =
+				keyEvent.key === "PageUp" ||
+				keyEvent.key === "Home" ||
+				keyEvent.key === "ArrowUp" ||
+				(keyEvent.key === " " && keyEvent.shiftKey)
+			if (!isScrollUpKey) {
 				return
 			}
 
@@ -475,13 +594,12 @@ export function useScrollLifecycle({
 	// -----------------------------------------------------------------------
 
 	return {
-		scrollPhase,
 		showScrollToBottom,
 		handleRowHeightChange,
+		handleContentResize,
+		handleViewportScroll,
 		handleScrollToBottomClick,
 		enterUserBrowsingHistory,
-		followOutputCallback,
-		atBottomStateChangeCallback,
 		scrollToBottomAuto,
 		isAtBottomRef,
 		scrollPhaseRef,

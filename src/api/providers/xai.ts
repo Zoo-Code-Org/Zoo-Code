@@ -11,6 +11,8 @@ import { ApiStream } from "../transform/stream"
 import { convertToResponsesApiInput } from "../transform/responses-api-input"
 import { processResponsesApiStream, createUsageNormalizer } from "../transform/responses-api-stream"
 import { getModelParams } from "../transform/model-params"
+import { getOpenAiReasoning } from "../transform/reasoning"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
@@ -229,8 +231,20 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 		// Pass reasoning effort for models that support it (e.g., grok-4.5, grok-3-mini).
 		// The xAI Responses API uses `reasoning: { effort }` format (not `reasoning_effort`
 		// which is the Chat Completions format), so we convert from the OpenAI params shape.
-		if (model.reasoning) {
-			requestBody.reasoning = { effort: model.reasoning.reasoning_effort }
+		const adaptiveReasoning =
+			metadata?.reasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false
+				? getOpenAiReasoning({
+						model: model.info,
+						reasoningBudget: undefined,
+						reasoningEffort: metadata.reasoningEffort,
+						settings: applyAdaptiveReasoningMetadata(this.options, metadata),
+					})
+				: undefined
+		const resolvedReasoning = adaptiveReasoning ?? model.reasoning
+		if (resolvedReasoning) {
+			requestBody.reasoning = { effort: resolvedReasoning.reasoning_effort }
 		}
 
 		// Bridge the external abort signal only after every throw-prone part of the request

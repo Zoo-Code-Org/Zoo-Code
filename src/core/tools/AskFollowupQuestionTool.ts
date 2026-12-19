@@ -2,7 +2,7 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { MAX_FOLLOW_UP_SUGGESTIONS } from "../prompts/tools/native-tools/ask_followup_question"
 import type { ToolUse } from "../../shared/tools"
-import { getSuggestionMode } from "@roo-code/types"
+import { getSuggestionMode, type FollowUpStep, type SuggestionItem } from "@roo-code/types"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 
@@ -11,19 +11,34 @@ interface Suggestion {
 	mode?: unknown
 }
 
+interface RawFollowupStep {
+	question?: string
+	multi_select?: boolean | null
+	follow_up?: Suggestion[]
+}
+
 interface AskFollowupQuestionParams {
 	question: string
 	// follow_up is typed as an array, but at runtime the value may arrive as a
 	// non-array (object/string/number) due to incremental JSON parsing, so the
 	// runtime validation in execute() guards against that explicitly.
 	follow_up: Suggestion[]
+	multi_select?: boolean | null
+	questions?: RawFollowupStep[] | null
+}
+
+function mapSuggestions(followUp: Suggestion[]): SuggestionItem[] {
+	return followUp.slice(0, MAX_FOLLOW_UP_SUGGESTIONS).map((s) => ({
+		answer: s.text,
+		mode: getSuggestionMode(s.mode),
+	}))
 }
 
 export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 	readonly name = "ask_followup_question" as const
 
 	async execute(params: AskFollowupQuestionParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
-		const { question, follow_up } = params
+		const { question, follow_up, multi_select, questions } = params
 		const { handleError, pushToolResult } = callbacks
 
 		const recordMissingParamError = async (paramName: string): Promise<void> => {
@@ -42,13 +57,29 @@ export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 		}
 
 		try {
-			if (!question) {
+			const validQuestions: FollowUpStep[] = Array.isArray(questions)
+				? questions
+						.filter(
+							(step): step is RawFollowupStep & { question: string; follow_up: Suggestion[] } =>
+								Boolean(step) &&
+								typeof step.question === "string" &&
+								step.question.trim().length > 0 &&
+								Array.isArray(step.follow_up),
+						)
+						.map((step) => ({
+							question: step.question,
+							suggest: mapSuggestions(step.follow_up),
+							...(step.multi_select === true ? { multiSelect: true } : {}),
+						}))
+				: []
+
+			if (!question && validQuestions.length === 0) {
 				await recordMissingParamError("question")
 				return
 			}
 
-			// Truly missing follow_up (null/undefined) -> report as a missing parameter.
-			if (follow_up === undefined || follow_up === null) {
+			// Truly missing follow_up (null/undefined) -> report as a missing parameter unless steps cover it.
+			if ((follow_up === undefined || follow_up === null) && validQuestions.length === 0) {
 				await recordMissingParamError("follow_up")
 				return
 			}
@@ -56,7 +87,7 @@ export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 			// Present-but-wrong-type follow_up (object/string/number) -> report a clear
 			// type/shape error rather than the misleading "Missing value" message, so the
 			// model can correct it instead of looping with the same payload.
-			if (!Array.isArray(follow_up)) {
+			if (follow_up !== undefined && follow_up !== null && !Array.isArray(follow_up)) {
 				await recordValidationError(
 					"The 'follow_up' parameter must be an array of suggestion objects, each shaped like { text: string, mode?: string }. " +
 						"Retry with 'follow_up' as a JSON array.",
@@ -64,12 +95,19 @@ export class AskFollowupQuestionTool extends BaseTool<"ask_followup_question"> {
 				return
 			}
 
+			const effectiveQuestion = question || validQuestions[0]?.question || ""
+			const effectiveSuggest = Array.isArray(follow_up)
+				? mapSuggestions(follow_up)
+				: (validQuestions[0]?.suggest ?? [])
+			const effectiveMultiSelect =
+				multi_select === true || (validQuestions.length === 1 && validQuestions[0]?.multiSelect === true)
+
 			// Transform follow_up suggestions to the format expected by task.ask
 			const follow_up_json = {
-				question,
-				suggest: follow_up
-					.slice(0, MAX_FOLLOW_UP_SUGGESTIONS)
-					.map((s) => ({ answer: s.text, mode: getSuggestionMode(s.mode) })),
+				question: effectiveQuestion,
+				suggest: effectiveSuggest,
+				...(effectiveMultiSelect ? { multiSelect: true } : {}),
+				...(validQuestions.length > 1 ? { questions: validQuestions } : {}),
 			}
 
 			task.consecutiveMistakeCount = 0

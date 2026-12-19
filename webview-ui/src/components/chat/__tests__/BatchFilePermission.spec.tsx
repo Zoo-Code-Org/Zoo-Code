@@ -96,14 +96,12 @@ describe("BatchFilePermission", () => {
 			</TranslationProvider>,
 		)
 
-		// The onClick is on the ToolUseBlockHeader which contains the file path text
-		// Find the header that contains our file path and click it
-		const filePathElement = screen.getByText(/Button\.tsx.*export const Button/)
-		// The ToolUseBlockHeader is the parent div with the flex class
-		const headerElement = filePathElement.closest(".flex.items-center.select-none")
+		// The onClick is on the row containing the file name and snippet
+		const filePathElement = screen.getByText("Button.tsx")
+		const rowElement = filePathElement.closest(".group.flex.items-center")
 
-		if (headerElement) {
-			fireEvent.click(headerElement)
+		if (rowElement) {
+			fireEvent.click(rowElement)
 		}
 
 		expect(mockVscodePostMessage).toHaveBeenCalledWith({
@@ -132,9 +130,9 @@ describe("BatchFilePermission", () => {
 			</TranslationProvider>,
 		)
 
-		// Should render dot before the path
-		expect(screen.getByText(".")).toBeInTheDocument()
-		expect(screen.getByText(/\/src\/index\.ts/)).toBeInTheDocument()
+		// Should split filename and relative directory cleanly
+		expect(screen.getByText("index.ts")).toBeInTheDocument()
+		expect(screen.getByText(/src · import React from 'react'/)).toBeInTheDocument()
 	})
 
 	it("re-renders when timestamp changes", () => {
@@ -174,5 +172,19 @@ describe("BatchFilePermission", () => {
 			return element?.classList?.contains("codicon-link-external") ?? false
 		})
 		expect(externalLinkIcons).toHaveLength(mockFiles.length)
+	})
+
+	it("marks outside-workspace files with warning badge only when isOutsideWorkspace is true", () => {
+		render(
+			<TranslationProvider>
+				<BatchFilePermission
+					files={mockFiles}
+					onPermissionResponse={mockOnPermissionResponse}
+					ts={Date.now()}
+				/>
+			</TranslationProvider>,
+		)
+
+		expect(screen.getAllByText("chat:fileOperations.outsideWorkspaceBadge")).toHaveLength(1)
 	})
 })

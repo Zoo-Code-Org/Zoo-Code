@@ -35,8 +35,8 @@ vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
 }))
 
-vi.mock("react-virtuoso", () => ({
-	Virtuoso: () => null,
+vi.mock("virtua", () => ({
+	Virtualizer: () => null,
 }))
 
 vi.mock("../../common/VersionIndicator", () => ({

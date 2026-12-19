@@ -11,6 +11,7 @@ import type { ModelCacheScope } from "../index"
 import { OpenAiHandler } from "./openai"
 import { NOT_PROVIDED } from "./constants"
 import { getMoonshotModels } from "./fetchers/moonshot"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 export class MoonshotHandler extends OpenAiHandler {
 	constructor(options: ApiHandlerOptions) {
@@ -54,6 +55,10 @@ export class MoonshotHandler extends OpenAiHandler {
 		}
 	}
 
+	protected override hasExplicitReasoningSelection(): boolean {
+		return this.options.reasoningEffort !== undefined
+	}
+
 	override getModel() {
 		const id = this.options.openAiModelId ?? moonshotDefaultModelId
 		const info = MoonshotHandler.resolveModelInfo(id)
@@ -77,7 +82,7 @@ export class MoonshotHandler extends OpenAiHandler {
 			inputTokens: usage?.prompt_tokens || 0,
 			outputTokens: usage?.completion_tokens || 0,
 			cacheWriteTokens: 0,
-			cacheReadTokens: usage?.prompt_tokens_details?.cached_tokens ?? usage?.cached_tokens,
+			cacheReadTokens: extractCacheReadTokens(usage),
 		}
 	}
 

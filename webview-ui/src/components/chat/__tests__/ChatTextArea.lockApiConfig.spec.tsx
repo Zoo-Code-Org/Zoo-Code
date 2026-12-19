@@ -1,5 +1,4 @@
 import { providerIdentifiers } from "@roo-code/types"
-import { defaultModeSlug } from "@roo/modes"
 
 import { render, fireEvent, screen } from "@src/utils/test-utils"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
@@ -37,9 +36,7 @@ describe("ChatTextArea - lockApiConfigAcrossModes toggle", () => {
 		selectedImages: [] as string[],
 		setSelectedImages: vi.fn(),
 		onHeightChange: vi.fn(),
-		mode: defaultModeSlug,
 		setMode: vi.fn(),
-		modeShortcutText: "(⌘. for next mode)",
 	}
 
 	const defaultState = {

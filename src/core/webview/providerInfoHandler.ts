@@ -4,6 +4,7 @@ import type { ProviderInfoKind, ProviderInfoParams, ProviderInfoResultMap, Webvi
 
 import type { ClineProvider } from "./ClineProvider"
 import { getOpenRouterModelEndpoints } from "../../api/providers/fetchers/openrouter"
+import { getRecordedProviderUsage } from "../../api/providers/utils/rate-limit-tracker"
 import { toRequestyServiceUrl } from "../../shared/utils/requesty"
 
 const FETCH_TIMEOUT_MS = 10_000
@@ -124,10 +125,141 @@ async function getRequestyKeyInfo({ apiKey, baseUrl }: ProviderInfoParams) {
 	return result.data
 }
 
+async function getProviderUsage({ provider, apiKey, baseUrl }: ProviderInfoParams) {
+	if (!provider) return null
+	const normalized = provider.trim().toLowerCase()
+
+	if (normalized === "openrouter") {
+		const info = await getOpenRouterKeyInfo({ apiKey, baseUrl })
+		if (!info) return null
+		const limits = []
+		if (info.limit !== null) {
+			const remaining = Math.max(0, info.limit - info.usage)
+			const remainingPercent =
+				info.limit > 0 ? Math.max(0, Math.min(100, Math.round((remaining / info.limit) * 100))) : 0
+			limits.push({
+				id: "budget",
+				label: "Key limit",
+				remainingPercent,
+				valueText: `$${remaining.toFixed(2)} / $${info.limit.toFixed(2)}`,
+			})
+		} else {
+			limits.push({
+				id: "spend",
+				label: "Spent",
+				valueText: `$${info.usage.toFixed(2)}`,
+			})
+		}
+		if (info.rate_limit?.requests > 0) {
+			limits.push({
+				id: "rate",
+				label: "Request limit",
+				valueText: `${info.rate_limit.requests} / ${info.rate_limit.interval}`,
+			})
+		}
+		return {
+			provider: normalized,
+			title: info.label || "OpenRouter",
+			limits,
+			updatedAt: Date.now(),
+		}
+	}
+
+	if (normalized === "requesty") {
+		const info = await getRequestyKeyInfo({ apiKey, baseUrl })
+		if (!info) return null
+		const limits = []
+		const limit = Number(info.monthly_limit)
+		const spend = Number(info.monthly_spend)
+		if (Number.isFinite(limit) && limit > 0 && Number.isFinite(spend)) {
+			const remaining = Math.max(0, limit - spend)
+			const remainingPercent = Math.max(0, Math.min(100, Math.round((remaining / limit) * 100)))
+			limits.push({
+				id: "monthly",
+				label: "Monthly limit",
+				remainingPercent,
+				valueText: `$${remaining.toFixed(2)} / $${limit.toFixed(2)}`,
+			})
+		}
+		if (info.org_balance) {
+			limits.push({
+				id: "balance",
+				label: "Balance",
+				valueText: `$${info.org_balance}`,
+			})
+		}
+		return limits.length > 0
+			? {
+					provider: normalized,
+					title: info.name || "Requesty",
+					limits,
+					updatedAt: Date.now(),
+				}
+			: null
+	}
+
+	if (normalized === "openai-codex") {
+		try {
+			const { openAiCodexOAuthManager } = await import("../../integrations/openai-codex/oauth")
+			const accessToken = await openAiCodexOAuthManager.getAccessToken()
+			if (accessToken) {
+				const accountId = await openAiCodexOAuthManager.getAccountId()
+				const { fetchOpenAiCodexRateLimitInfo } = await import("../../integrations/openai-codex/rate-limits")
+				const info = await fetchOpenAiCodexRateLimitInfo(accessToken, { accountId })
+				const limits = []
+
+				const formatCodexWindowLabel = (minutes: number | undefined, fallback: string) => {
+					if (!minutes) return fallback
+					if (minutes >= 10_080) return "Weekly limit"
+					if (minutes >= 1_440) return "Daily limit"
+					if (minutes >= 60) return `${Math.round(minutes / 60)}h limit`
+					return `${Math.round(minutes)}m limit`
+				}
+
+				if (info.primary) {
+					const remainingPercent = Math.max(0, Math.min(100, Math.round(100 - info.primary.usedPercent)))
+					limits.push({
+						id: "codex-primary",
+						label: formatCodexWindowLabel(info.primary.windowMinutes, "5h limit"),
+						remainingPercent,
+						valueText: `${remainingPercent}%`,
+						resetAtMs: info.primary.resetsAt,
+					})
+				}
+
+				if (info.secondary) {
+					const remainingPercent = Math.max(0, Math.min(100, Math.round(100 - info.secondary.usedPercent)))
+					limits.push({
+						id: "codex-secondary",
+						label: formatCodexWindowLabel(info.secondary.windowMinutes, "Weekly limit"),
+						remainingPercent,
+						valueText: `${remainingPercent}%`,
+						resetAtMs: info.secondary.resetsAt,
+					})
+				}
+
+				if (limits.length > 0) {
+					return {
+						provider: normalized,
+						title: info.planType ? `Codex (${info.planType})` : "Codex",
+						limits,
+						updatedAt: info.fetchedAt,
+					}
+				}
+			}
+		} catch {
+			// Fall back to any recorded response headers below.
+		}
+	}
+
+	return getRecordedProviderUsage(normalized)
+}
+
 const fetchers: { [K in ProviderInfoKind]: (params: ProviderInfoParams) => Promise<ProviderInfoResultMap[K]> } = {
 	openRouterKeyInfo: getOpenRouterKeyInfo,
 	openRouterModelProviders: getOpenRouterModelProviders,
 	requestyKeyInfo: getRequestyKeyInfo,
+	providerUsage: getProviderUsage,
 }
 
 const isProviderInfoKind = (kind: unknown): kind is ProviderInfoKind =>
@@ -135,6 +267,7 @@ const isProviderInfoKind = (kind: unknown): kind is ProviderInfoKind =>
 
 // Non-string params fail the parse, so a bad value never reaches a fetcher.
 const providerInfoParamsSchema = z.object({
+	provider: z.string().optional(),
 	apiKey: z.string().optional(),
 	baseUrl: z.string().optional(),
 	modelId: z.string().optional(),

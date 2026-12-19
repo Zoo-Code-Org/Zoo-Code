@@ -87,6 +87,42 @@ describe("executeCommand", () => {
 		vitest.restoreAllMocks()
 	})
 
+	describe("repeated failure feedback", () => {
+		const failed = { exitCode: 1, output: "Missing input" }
+		const other = { exitCode: 1, output: "Invalid input" }
+		const passed = { exitCode: 0, output: "Error count: 0" }
+		const silent = { exitCode: 1, output: "" }
+		it.each([
+			{ label: "changed commands with the same failure", runs: [failed, failed, failed, failed], hints: [3] },
+			{ label: "successful batch", runs: [passed, passed, passed], hints: [] },
+			{ label: "new evidence", runs: [failed, failed, other, failed], hints: [] },
+			{ label: "new exit status", runs: [failed, failed, { ...failed, exitCode: 2 }], hints: [] },
+			{ label: "recovery", runs: [failed, failed, passed, failed, failed, failed], hints: [6] },
+			{ label: "unknown status", runs: [failed, failed, { ...failed, exitCode: undefined }, failed], hints: [] },
+			{ label: "no diagnostic", runs: [silent, silent, silent], hints: [] },
+		])("$label", async ({ runs, hints }) => {
+			const observed: number[] = []
+			for (const [index, { exitCode, output }] of runs.entries()) {
+				mockTerminal.runCommand.mockImplementationOnce((_command: string, callbacks: RooTerminalCallbacks) => {
+					callbacks.onShellExecutionComplete({ exitCode }, mockProcess)
+					void callbacks.onCompleted(output, mockProcess)
+					return mockProcess
+				})
+				const [rejected, result] = await executeCommandInTerminal(mockTask, {
+					executionId: `run-${index}`,
+					toolCallId: `call-${index}`,
+					command: `build --variant ${index}`,
+				})
+				expect(rejected).toBe(false)
+				if (String(result).includes("last three commands")) {
+					observed.push(index + 1)
+				}
+			}
+			expect(observed).toEqual(hints)
+			expect(mockTerminal.runCommand).toHaveBeenCalledTimes(runs.length)
+		})
+	})
+
 	describe("Working Directory Behavior", () => {
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory

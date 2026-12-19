@@ -57,7 +57,11 @@
 		"editOnly": "否，仅编辑消息",
 		"deleteOnly": "否，仅删除消息",
 		"restoreToCheckpoint": "是，恢复存档点",
-		"proceed": "继续"
+		"proceed": "继续",
+		"revertToMessage": "撤销代理操作并撤回到此消息",
+		"revertMessage": "确定撤回到此消息吗？",
+		"revertWarning": "这将撤销此消息之后的文件更改，删除后续所有代理操作和回复，并将原消息退回输入框。此操作无法撤销。",
+		"revertConfirm": "撤回"
 	},
 	"time_ago": {
 		"just_now": "刚刚",

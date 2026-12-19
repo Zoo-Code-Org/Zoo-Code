@@ -48,6 +48,7 @@ import { Package } from "../../shared/package"
 import { MultiPointStrategy } from "../transform/cache-strategy/multi-point-strategy"
 import { ModelInfo as CacheModelInfo } from "../transform/cache-strategy/types"
 import { convertToBedrockConverseMessages as sharedConverter } from "../transform/bedrock-converse-format"
+import { applyAdaptiveThinkingBudget } from "../transform/auto-reasoning"
 import { getModelParams } from "../transform/model-params"
 import { shouldUseReasoningBudget } from "../../shared/api"
 import { normalizeToolSchema } from "../../utils/json-schema"
@@ -457,18 +458,32 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 				// Claude 4.7+ (incl. 4.8 and Fable 5) uses adaptive thinking with effort levels —
 				// budget_tokens causes a 400 error.
 				// display: "summarized" surfaces thinking content in Zoo Code UI.
-				// effort "xhigh" remains the recommended level for agentic coding tasks
-				// across 4.7, 4.8, and Fable 5 (4.8 changed the API default to "high"
-				// but the models continue to honour "xhigh" for deeper reasoning).
+				// effort "xhigh" remains the default for agentic coding tasks when no adaptive
+				// Auto effort is provided in request metadata.
+				const adaptiveEffort =
+					this.options.reasoningEffort === undefined &&
+					this.options.enableReasoningEffort !== false &&
+					metadata?.reasoningEffort
+						? metadata.reasoningEffort === "none" || metadata.reasoningEffort === "minimal"
+							? "low"
+							: metadata.reasoningEffort
+						: "xhigh"
 				additionalModelRequestFields = {
 					thinking: { type: "adaptive", display: "summarized" },
-					output_config: { effort: "xhigh" },
+					output_config: { effort: adaptiveEffort },
 				}
 			} else {
+				const adaptiveBudget = applyAdaptiveThinkingBudget(
+					this.options,
+					modelConfig.info,
+					metadata,
+					modelConfig.maxTokens,
+					modelConfig.reasoningBudget,
+				)
 				additionalModelRequestFields = {
 					thinking: {
 						type: "enabled",
-						budget_tokens: metadata?.thinking?.maxThinkingTokens || modelConfig.reasoningBudget || 4096,
+						budget_tokens: metadata?.thinking?.maxThinkingTokens || adaptiveBudget || 4096,
 					},
 				}
 			}

@@ -101,6 +101,7 @@ describe("NanoGPT", () => {
 		deepseek: {},
 		moonshot: {},
 		"opencode-go": {},
+		"command-code": {},
 		kenari: {},
 		nanogpt: { "openai/test": { contextWindow: 1, maxTokens: 1, supportsPromptCache: false } },
 		"kimi-code": {},

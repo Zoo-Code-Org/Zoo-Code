@@ -137,28 +137,22 @@ describe("CodeBlock", () => {
 		expect(screen.getByText(/const x = 1/)).toBeInTheDocument()
 	})
 
-	it("starts at the top and follows later source updates when already at the bottom", async () => {
+	it("does not capture vertical scrollTop internally across source updates", async () => {
 		const highlighter = await getHighlighter("typescript")
 		let resolveHighlighter: (value: typeof highlighter) => void = () => undefined
 		vi.mocked(getHighlighter).mockImplementationOnce(() => new Promise((resolve) => (resolveHighlighter = resolve)))
 
 		const { container, rerender } = render(<CodeBlock source="const first = 1;" language="typescript" />)
 		const scroller = container.querySelector('[windowshade="true"]') as HTMLDivElement
-		Object.defineProperties(scroller, {
-			scrollHeight: { configurable: true, value: 600 },
-			clientHeight: { configurable: true, value: 100 },
-		})
 
 		await act(async () => resolveHighlighter(highlighter))
 		await waitFor(() => expect(screen.getByText(/const first = 1/)).toBeInTheDocument())
 		expect(scroller.scrollTop).toBe(0)
 
-		scroller.scrollTop = 500
-		fireEvent.scroll(scroller)
 		rerender(<CodeBlock source={"const first = 1;\nconst second = 2;"} language="typescript" />)
 
 		await waitFor(() => expect(screen.getByText(/const second = 2/)).toBeInTheDocument())
-		await waitFor(() => expect(scroller.scrollTop).toBe(600))
+		expect(scroller.scrollTop).toBe(0)
 	})
 
 	it("handles theme switching", async () => {
@@ -234,6 +228,9 @@ describe("CodeBlock", () => {
 			codeBlock.setAttribute("data-partially-visible", "true")
 		}
 
+		// Header displays language alongside the copy button so actions never overlap code
+		expect(screen.getByText("typescript")).toBeInTheDocument()
+
 		// Find the copy button by looking for the button containing the Copy icon
 		const buttons = screen.getAllByRole("button")
 		const copyButton = buttons.find((btn) => btn.querySelector("svg.lucide-copy"))
@@ -244,5 +241,17 @@ describe("CodeBlock", () => {
 				fireEvent.click(copyButton)
 			})
 		}
+	})
+
+	it("leaves code padding to the styled block so code aligns with the header", async () => {
+		const { container } = render(<CodeBlock source="echo hello" language="shell" />)
+
+		await waitFor(() => expect(container.textContent).toContain("echo hello"))
+
+		// Inline padding from the plain fallback or Shiki transformer would override
+		// StyledPre's `pre { padding: 8px 12px }` and glue the code to the left edge.
+		const pre = container.querySelector("pre")
+		expect(pre).not.toBeNull()
+		expect(pre!.style.padding).toBe("")
 	})
 })

@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from "react"
+import React, { Suspense, lazy, memo, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
 import styled from "styled-components"
 import { visit } from "unist-util-visit"
@@ -7,10 +7,13 @@ import remarkMath from "remark-math"
 import remarkGfm from "remark-gfm"
 
 import { vscode } from "@src/utils/vscode"
+import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { type AlertType, remarkGithubAlerts } from "@src/utils/markdown"
 
 import CodeBlock from "./CodeBlock"
-import MermaidBlock from "./MermaidBlock"
+import { HtmlWidgetBlock } from "./HtmlWidgetBlock"
+
+const MermaidBlock = lazy(() => import("./MermaidBlock"))
 
 // Codicon glyphs used as the leading icon for each GitHub-style alert type.
 const ALERT_ICONS: Record<AlertType, string> = {
@@ -46,10 +49,11 @@ const StyledMarkdown = styled.div`
 	code:not(pre > code) {
 		font-family: var(--vscode-editor-font-family, monospace);
 		font-size: 0.85em;
-		filter: saturation(110%) brightness(95%);
 		color: var(--vscode-textPreformat-foreground) !important;
-		background-color: var(--vscode-textPreformat-background) !important;
-		padding: 1px 2px;
+		background-color: color-mix(in srgb, var(--vscode-foreground) 7%, transparent) !important;
+		border: 1px solid color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+		border-radius: 5px;
+		padding: 1px 5px;
 		white-space: pre-line;
 		word-break: break-word;
 		overflow-wrap: anywhere;
@@ -224,11 +228,16 @@ const StyledMarkdown = styled.div`
 	/* GitHub-style Markdown alerts (#258). The accent color per type is set via
 	   the --alert-accent custom property on the element itself. */
 	.markdown-alert {
-		margin: 1em 0;
-		padding: 0.5em 1em;
-		border-left: 0.25em solid var(--alert-accent, var(--vscode-textBlockQuote-border));
-		border-radius: 3px;
-		background-color: var(--vscode-textBlockQuote-background);
+		margin: 0.65em 0;
+		padding: 0.55em 0.9em;
+		border: 1px solid color-mix(in srgb, var(--alert-accent, var(--vscode-textBlockQuote-border)) 22%, transparent);
+		border-left: 3px solid var(--alert-accent, var(--vscode-textBlockQuote-border));
+		border-radius: 8px;
+		background-color: color-mix(
+			in srgb,
+			var(--alert-accent, var(--vscode-textBlockQuote-border)) 7%,
+			var(--vscode-editor-background)
+		);
 	}
 
 	.markdown-alert > :first-child {
@@ -274,6 +283,8 @@ const StyledMarkdown = styled.div`
 `
 
 const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
+	const { t } = useAppTranslation()
+
 	const components = useMemo(
 		() => ({
 			table: ({ children, ...props }: any) => {
@@ -297,8 +308,10 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					// Handle absolute vs project-relative paths
 					let filePath = href.replace("file://", "")
 
-					// Extract line number if present
-					const match = filePath.match(/(.*):(\d+)(-\d+)?$/)
+					// Extract line number if present (supports both path:123 and path#L123-L145)
+					const hashMatch = filePath.match(/^(.*)#L(\d+)(?:-L?\d+)?$/i)
+					const colonMatch = !hashMatch ? filePath.match(/^(.*):(\d+)(?:-\d+)?$/) : null
+					const match = hashMatch ?? colonMatch
 					let values = undefined
 					if (match) {
 						filePath = match[1]
@@ -345,9 +358,16 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 				if (className.includes("language-mermaid")) {
 					return (
 						<div style={{ margin: "1em 0" }}>
-							<MermaidBlock code={codeString} />
+							<Suspense fallback={null}>
+								<MermaidBlock code={codeString} />
+							</Suspense>
 						</div>
 					)
+				}
+
+				// Handle inline interactive HTML widgets
+				if (className.includes("language-widget") || className.includes("language-html-widget")) {
+					return <HtmlWidgetBlock code={codeString} />
 				}
 
 				// Extract language from className
@@ -384,14 +404,14 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					<blockquote className={className} data-alert-type={typedAlertType}>
 						<div className="markdown-alert-title">
 							<span className={`codicon ${ALERT_ICONS[typedAlertType]}`} aria-hidden="true" />
-							<span>{ALERT_LABELS[typedAlertType]}</span>
+							<span>{t(`chat:markdown.alerts.${typedAlertType}`, ALERT_LABELS[typedAlertType])}</span>
 						</div>
 						{children}
 					</blockquote>
 				)
 			},
 		}),
-		[],
+		[t],
 	)
 
 	return (

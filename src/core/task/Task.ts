@@ -59,6 +59,7 @@ import {
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
 	DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_K,
+	DEFAULT_BROWSER_SETTINGS,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -67,6 +68,7 @@ import { ApiHandler, ApiHandlerCreateMessageMetadata, buildApiHandler } from "..
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
+import { resolveAdaptiveReasoningEffort } from "../../api/transform/auto-reasoning"
 import { OutputTokenLimitError } from "../../api/providers/utils/output-token-limit-error"
 
 // shared
@@ -77,13 +79,22 @@ import { t } from "../../i18n"
 import { getApiMetrics, hasTokenUsageChanged, hasToolUsageChanged } from "../../shared/getApiMetrics"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
-import { DiffStrategy, type AutoApprovalContext, type ToolUse } from "../../shared/tools"
+import {
+	DEFERRED_BUILTIN_TOOL_CATALOG,
+	DEFERRED_BUILTIN_TOOLS,
+	DiffStrategy,
+	type AutoApprovalContext,
+	type ToolUse,
+} from "../../shared/tools"
+import { resolveEffectiveToolPolicy, resolveToolAlias } from "../prompts/tools/effective-tool-policy"
+import type { BuiltinToolMatch } from "../tools/LoadToolsTool"
 import { getModelMaxOutputTokens } from "../../shared/api"
 
 // services
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
 import { RepoPerTaskCheckpointService } from "../../services/checkpoints"
+import { BrowserSession } from "../../services/browser/BrowserSession"
 
 // integrations
 import { DiffViewProvider } from "../../integrations/editor/DiffViewProvider"
@@ -103,6 +114,8 @@ import { SYSTEM_PROMPT } from "../prompts/system"
 import type { InstructionFailureCollector } from "../prompts/sections/custom-instructions"
 import { partitionDisabledToolsForProtocol } from "../prompts/tools/effective-tool-policy"
 import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
+import { hasSubagentSessionsForTask } from "../subagents/SubagentManager"
+import { BackgroundCommandManager } from "../../services/command/BackgroundCommandManager"
 import { McpToolSelection, type McpSelectionLimits, type McpToolMatch } from "./mcpToolSelection"
 import { McpToolStatusTracker } from "./mcpToolStatus"
 import type { ToolDoc } from "../../services/tools/types"
@@ -119,6 +132,7 @@ import { DispatchState, type PendingWork } from "./dispatchState"
 import { type RequestPolicySnapshot } from "../prompts/tools/effective-tool-policy"
 import { NativeToolCallParser } from "../assistant-message/NativeToolCallParser"
 import { type ContextManagementResult, manageContext, willManageContext } from "../context-management"
+import { pruneOldToolResults } from "../context-management/pruneToolResults"
 import { ClineProvider } from "../webview/ClineProvider"
 import { MultiSearchReplaceDiffStrategy } from "../diff/strategies/multi-search-replace"
 import {
@@ -319,6 +333,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this.mcpToolSelection.names
 	}
 
+	readonly attachedBuiltinToolNames = new Set<string>()
+
 	// The observed on-disk version of each file this task has read. Declared here so the
 	// read tools can record it; a write guard later compares a token against this registry.
 	readonly observationRegistry = new ObservationRegistry()
@@ -418,7 +434,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private taskApiConfigReady: Promise<void>
 
 	providerRef: WeakRef<ClineProvider>
-	private readonly globalStoragePath: string
+	public readonly globalStoragePath: string
 	// Monotonic cancellation counter. `requestAbort()` and `requestDispose()` advance
 	// this fence, and the guarded-write path compares the value it captured when the
 	// write was queued with the value at publish time, so a queued write cannot publish
@@ -486,6 +502,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	diffViewProvider: DiffViewProvider
 	diffStrategy?: DiffStrategy
 	didEditFile: boolean = false
+	private browserSession?: BrowserSession
+
+	public getBrowserSession(): BrowserSession {
+		this.browserSession ??= new BrowserSession()
+		return this.browserSession
+	}
 
 	// LLM Messages & Chat Messages
 	apiConversationHistory: ApiMessage[] = []
@@ -496,6 +518,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
+	private pendingAskForAutoApproval?: {
+		ts: number
+		type: ClineAsk
+		text?: string
+		isProtected?: boolean
+		autoApprovalContext?: AutoApprovalContext
+	}
 	/**
 	 * Structured detail of the automatic denial that resolved the current ask,
 	 * set when `checkAutoApproval` denies via policy (denylist, blanket
@@ -504,6 +533,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * user feedback and triggers a `user_feedback` say row.
 	 */
 	private pendingAutoDenyDetail?: AutoDenyDetail
+	/** Absolute paths of tool edits whose approval was resolved by auto-approval. */
+	private autoApprovedToolPaths = new Set<string>()
+	/** Timestamp of an ask approved later by live auto-approval re-evaluation. */
+	private autoApprovedPendingAskTs?: number
 	/**
 	 * Set while the current turn has blanket-denied a command ask. The queued
 	 * messages such a denial deliberately leaves in place were typed in response
@@ -734,6 +767,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// Initial status for the task's history item (set at creation time to avoid race conditions)
 	private readonly initialStatus?: "active" | "delegated" | "completed" | "interrupted"
 	private pendingAction?: PendingTaskAction
+
+	// Active background subagent abort controllers (cascaded on abort or dispose)
+	private readonly activeSubagentAbortControllers = new Set<AbortController>()
 
 	// MessageManager for high-level message operations (lazy initialized)
 	private _messageManager?: MessageManager
@@ -1868,6 +1904,48 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.emit(RooCodeEventName.Message, { action: "updated", message })
 	}
 
+	public async updateSubagentWorktreeResolution(
+		subagentId: string,
+		resolution: "merged" | "discarded",
+	): Promise<void> {
+		let updated = false
+		for (let i = this.clineMessages.length - 1; i >= 0; i--) {
+			const msg = this.clineMessages[i]
+			if ((msg.say !== "tool" && msg.ask !== "tool") || !msg.text) {
+				continue
+			}
+			try {
+				const parsed = JSON.parse(msg.text) as {
+					tool?: string
+					subagents?: Array<{
+						id?: string
+						worktreeResolution?: string
+						worktreePath?: string
+						branch?: string
+					}>
+				}
+				if (parsed.tool !== "runSubagents" || !Array.isArray(parsed.subagents)) {
+					continue
+				}
+				const target = parsed.subagents.find((s) => s.id === subagentId)
+				if (!target) {
+					continue
+				}
+				target.worktreeResolution = resolution
+				target.worktreePath = undefined
+				target.branch = undefined
+				msg.text = JSON.stringify(parsed)
+				await this.updateClineMessage(msg)
+				updated = true
+			} catch {
+				// ignore malformed message text
+			}
+		}
+		if (updated) {
+			await this.saveClineMessages()
+		}
+	}
+
 	/**
 	 * Persist the message array, then refresh the derived metadata / task-history entries.
 	 *
@@ -2285,6 +2363,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
+		if (!partial && isBlocking && (approval.decision === "ask" || approval.decision === "timeout")) {
+			this.pendingAskForAutoApproval = {
+				ts: askTs,
+				type,
+				text,
+				isProtected,
+				autoApprovalContext,
+			}
+		}
+
 		if (isStatusMutable) {
 			armAskStatusTimers()
 		} else if (queuedMessage && queuedAskResolution) {
@@ -2488,6 +2576,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new AskIgnoredError("superseded")
 			}
 
+			if (type === "tool") {
+				const wasAutoApproved = autoApprovalDecision === "approve" || this.autoApprovedPendingAskTs === askTs
+				if (this.autoApprovedPendingAskTs === askTs) {
+					this.autoApprovedPendingAskTs = undefined
+				}
+				this.setAutoApprovedToolPath(text, wasAutoApproved)
+			}
+
 			const result = {
 				response: this.askResponse!,
 				text: this.askResponseText,
@@ -2519,6 +2615,92 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// sub-tick window where an already-due timer fires before this
 			// sweep runs.
 			timeouts.forEach((timeout) => clearTimeout(timeout))
+			if (this.pendingAskForAutoApproval?.ts === askTs) {
+				this.pendingAskForAutoApproval = undefined
+				this.cancelAutoApprovalTimeout()
+			}
+		}
+	}
+
+	/** Re-evaluates a currently blocked ask when auto-approval settings change mid-session. */
+	public async reevaluatePendingAutoApproval(): Promise<void> {
+		const pending = this.pendingAskForAutoApproval
+		if (!pending || this.abort || this.askResponse !== undefined || this.lastMessageTs !== pending.ts) {
+			return
+		}
+
+		const provider = this.providerRef.deref()
+		const state = provider ? await provider.getState() : undefined
+		if (
+			this.abort ||
+			this.askResponse !== undefined ||
+			this.lastMessageTs !== pending.ts ||
+			this.pendingAskForAutoApproval?.ts !== pending.ts
+		) {
+			return
+		}
+
+		const approval = await checkAutoApproval({
+			state,
+			cwd: pending.autoApprovalContext?.commandCwd ?? this.cwd,
+			ask: pending.type,
+			text: pending.text,
+			isProtected: pending.isProtected,
+			dcgDecision: pending.autoApprovalContext?.dcgDecision,
+			fileTargets: pending.autoApprovalContext?.fileTargets,
+		})
+
+		if (
+			this.abort ||
+			this.askResponse !== undefined ||
+			this.lastMessageTs !== pending.ts ||
+			this.pendingAskForAutoApproval?.ts !== pending.ts
+		) {
+			return
+		}
+
+		if (approval.decision === "approve") {
+			if (pending.type === "tool") {
+				this.autoApprovedPendingAskTs = pending.ts
+				this.setAutoApprovedToolPath(pending.text, true)
+			}
+			const msg = this.findMessageByTimestamp(pending.ts)
+			if (msg) {
+				msg.isAnswered = true
+				msg.autoApprovalDecision = "approve"
+				void this.updateClineMessage(msg).catch((error) => {
+					console.error("[Task#reevaluatePendingAutoApproval] updateClineMessage failed:", error)
+				})
+			}
+			this.approveAsk()
+		} else if (approval.decision === "deny") {
+			this.pendingAutoDenyDetail = approval.autoDeny
+			if (
+				pending.type === "command" &&
+				approval.autoDeny &&
+				BLANKET_DENY_AUTO_DENY_KINDS.has(approval.autoDeny.kind)
+			) {
+				this.blanketDeniedCommandThisTurn = true
+			}
+			const msg = this.findMessageByTimestamp(pending.ts)
+			if (msg) {
+				msg.isAnswered = true
+				msg.autoApprovalDecision = "deny"
+				void this.updateClineMessage(msg).catch((error) => {
+					console.error("[Task#reevaluatePendingAutoApproval] updateClineMessage failed:", error)
+				})
+			}
+			this.denyAsk()
+		} else if (approval.decision === "timeout") {
+			if (!this.autoApprovalTimeoutRef) {
+				this.autoApprovalTimeoutRef = setTimeout(() => {
+					const { askResponse, text, images } = approval.fn()
+					this.handleWebviewAskResponse(askResponse, text, images)
+					this.autoApprovalTimeoutRef = undefined
+				}, approval.timeout)
+			}
+		} else if (this.autoApprovalTimeoutRef) {
+			this.cancelAutoApprovalTimeout()
 		}
 	}
 
@@ -2540,7 +2722,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.
 		// Suppress the checkpoint_saved chat row for this particular checkpoint to keep the timeline clean.
 		if (askResponse === "messageResponse") {
-			void this.checkpointSave(false, true)
+			void this.checkpointSave(true, true)
+			if (text?.trim()) {
+				const cueText = text
+				void this.providerRef
+					.deref()
+					?.getState()
+					.then((memState) => {
+						if (memState?.autoMemoryEnabled !== false && this.globalStoragePath && this.cwd) {
+							void import("../../services/memory/ProjectMemoryService").then(({ ProjectMemoryService }) =>
+								ProjectMemoryService.maybeCaptureUserCue({
+									globalStoragePath: this.globalStoragePath,
+									workspaceCwd: this.cwd,
+									text: cueText,
+								}),
+							)
+						}
+					})
+					.catch(() => {})
+			}
 		}
 
 		// Mark the last follow-up question as answered
@@ -2590,6 +2790,40 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	private setAutoApprovedToolPath(text: string | undefined, approved: boolean): void {
+		if (!text) {
+			return
+		}
+		try {
+			const tool = JSON.parse(text) as { path?: unknown }
+			if (typeof tool.path === "string" && tool.path.trim()) {
+				const key = path.resolve(this.cwd, tool.path)
+				if (approved) {
+					this.autoApprovedToolPaths.add(key)
+				} else {
+					this.autoApprovedToolPaths.delete(key)
+				}
+			}
+		} catch {
+			// Non-JSON tool payloads have no file path to track.
+		}
+	}
+
+	/** Clears the auto-approval mark when a file edit ends without being saved. */
+	public discardAutoApprovedToolPath(absolutePath: string): void {
+		this.autoApprovedToolPaths.delete(path.resolve(absolutePath))
+	}
+
+	/** Returns true when the given file's latest tool edit was auto-approved, and clears the mark. */
+	public consumeAutoApprovedToolPath(absolutePath: string): boolean {
+		const key = path.resolve(absolutePath)
+		const approved = this.autoApprovedToolPaths.has(key)
+		if (approved) {
+			this.autoApprovedToolPaths.delete(key)
+		}
+		return approved
+	}
+
 	public approveAsk({ text, images }: { text?: string; images?: string[] } = {}) {
 		this.handleWebviewAskResponse("yesButtonClicked", text, images)
 	}
@@ -2600,6 +2834,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public supersedePendingAsk(): void {
 		this.lastMessageTs = Date.now()
+	}
+
+	/** Whether this task is currently paused waiting on a non-terminal interactive ask. */
+	public hasPendingInteractiveAsk(): boolean {
+		const lastMsg = this.clineMessages.at(-1)
+		return (
+			!this.isStreaming &&
+			lastMsg?.type === "ask" &&
+			lastMsg.ask !== "command_output" &&
+			!lastMsg.isAnswered &&
+			this.askResponse === undefined
+		)
 	}
 
 	/**
@@ -2795,6 +3041,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
 				modelInfo: requestModelInfo,
+				browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+				...this.getRuntimeToolFlags(),
 				includeAllToolsWithRestrictions: false,
 			})
 			allTools = toolsResult.tools
@@ -3141,6 +3389,116 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
+	public syncAttachedBuiltinToolsFromHistory(): void {
+		for (const message of this.apiConversationHistory) {
+			if (!Array.isArray(message.content)) {
+				continue
+			}
+			for (const block of message.content) {
+				if (!block || typeof block !== "object") {
+					continue
+				}
+				if (message.role === "assistant" && block.type === "tool_use") {
+					const canonical = resolveToolAlias(block.name)
+					if (DEFERRED_BUILTIN_TOOLS.has(canonical)) {
+						this.attachedBuiltinToolNames.add(canonical)
+					} else if (block.name === "load_tools" && block.input && typeof block.input === "object") {
+						const input = block.input as { names?: unknown }
+						if (Array.isArray(input.names)) {
+							for (const item of input.names) {
+								if (typeof item === "string") {
+									const target = resolveToolAlias(item.trim())
+									if (DEFERRED_BUILTIN_TOOLS.has(target)) {
+										this.attachedBuiltinToolNames.add(target)
+									}
+								}
+							}
+						}
+					}
+				} else if (
+					message.role === "user" &&
+					block.type === "tool_result" &&
+					typeof block.content === "string" &&
+					block.content.startsWith("Built-in tools attached")
+				) {
+					for (const match of block.content.matchAll(/^- ([a-z_]+)(?: \(already attached\))?:/gm)) {
+						if (DEFERRED_BUILTIN_TOOLS.has(match[1])) {
+							this.attachedBuiltinToolNames.add(match[1])
+						}
+					}
+				}
+			}
+		}
+	}
+
+	public async loadBuiltinTools(params: { names?: string[]; query?: string }): Promise<BuiltinToolMatch[]> {
+		const provider = this.providerRef.deref()
+		const state = await provider?.getState()
+		const mode = await this.getTaskMode()
+		const modelInfo = this.api.getModel().info
+		const codeIndexManager = provider
+			? (
+					await import("../../services/code-index/code-index-manager-registry")
+				).CodeIndexManagerRegistry.getOrCreate(provider.context, this.cwd)
+			: undefined
+
+		const policy = resolveEffectiveToolPolicy({
+			mode,
+			customModes: state?.customModes,
+			mcpHub: provider?.getMcpHub(),
+			disabledTools: state?.disabledTools,
+			modelInfo,
+			experiments: state?.experiments,
+			todoListEnabled: state?.apiConfiguration?.todoListEnabled ?? true,
+			browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			...this.getRuntimeToolFlags(),
+			codeIndexManager,
+		})
+
+		const allowedEntries = DEFERRED_BUILTIN_TOOL_CATALOG.filter((entry) => policy.tools.has(entry.name))
+		const matches: BuiltinToolMatch[] = []
+		const seen = new Set<string>()
+
+		const attachEntry = (entry: (typeof DEFERRED_BUILTIN_TOOL_CATALOG)[number]) => {
+			if (seen.has(entry.name)) {
+				return
+			}
+			seen.add(entry.name)
+			const added = !this.attachedBuiltinToolNames.has(entry.name)
+			this.attachedBuiltinToolNames.add(entry.name)
+			matches.push({ name: entry.name, description: entry.summary, added })
+		}
+
+		for (const rawName of params.names ?? []) {
+			const canonical = resolveToolAlias(rawName)
+			const exact = allowedEntries.find((entry) => entry.name === canonical)
+			if (exact) {
+				attachEntry(exact)
+			}
+		}
+
+		const queryTokens = (params.query ?? "")
+			.toLowerCase()
+			.split(/[^a-z0-9_]+/)
+			.filter((token) => token.length >= 2)
+		if (queryTokens.length > 0) {
+			const scored = allowedEntries
+				.map((entry) => {
+					const haystack = `${entry.name} ${entry.summary} ${entry.keywords.join(" ")}`.toLowerCase()
+					const score = queryTokens.reduce((acc, token) => acc + (haystack.includes(token) ? 1 : 0), 0)
+					return { entry, score }
+				})
+				.filter(({ score }) => score > 0)
+				.sort((a, b) => b.score - a.score)
+
+			for (const { entry } of scored) {
+				attachEntry(entry)
+			}
+		}
+
+		return matches
+	}
+
 	/** Spec: McpLoadScope LoadNotCancelled. Take the generation before the first await. */
 	public async loadMcpTools(query: string): Promise<McpToolMatch[] | undefined> {
 		const generation = this.cancellationGeneration
@@ -3378,6 +3736,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			let modifiedOldUserContent: Anthropic.Messages.ContentBlockParam[] // either the last message if its user message, or the user message before the last (assistant) message
 			let modifiedApiConversationHistory: ApiMessage[] // need to remove the last user message to replace with new modified user message
+			let rebuildInitialUserMessage = false
 			if (existingApiConversationHistory.length > 0) {
 				const lastMessage = existingApiConversationHistory[existingApiConversationHistory.length - 1]
 
@@ -3469,12 +3828,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					throw new Error("Unexpected: Last message is not a user or assistant message")
 				}
 			} else {
-				throw new Error("Unexpected: No existing API conversation history")
+				// The first request can fail before its user turn is persisted
+				// (for example, a provider error), leaving an empty history. Resume
+				// must recover by rebuilding the original task prompt instead of
+				// rejecting and stranding the task.
+				modifiedApiConversationHistory = []
+				modifiedOldUserContent = []
+				rebuildInitialUserMessage = true
 			}
 
 			// Only user segments expand.
 			const preparationGeneration = this.cancellationGeneration
-			const expanded = responseText ? this.userInputContent(responseText, segments) : Promise.resolve([])
+			const expanded = (async () => {
+				const initialContent =
+					rebuildInitialUserMessage && this.metadata.task
+						? await this.userInputContent(this.metadata.task)
+						: []
+				const content = responseText ? await this.userInputContent(responseText, segments) : []
+				return [...initialContent, ...content]
+			})()
 			const newUserContent = expanded.then(async (content) => {
 				// A cancelled preparation must not replace history from a newer run.
 				if (this.abort || this.abandoned || this.cancellationGeneration !== preparationGeneration) {
@@ -3662,6 +4034,31 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// the resumed run's, and only if it advances monotonically.
 		this.cancellationGeneration++
 		this.driveRunEvent({ tag: "abortRequested", abandoned: isAbandoned })
+		this.abortActiveSubagents()
+	}
+
+	public registerSubagentAbortController(controller: AbortController): void {
+		if (this.abort || this.abandoned) {
+			controller.abort(new Error("Parent task already aborted"))
+			return
+		}
+		this.activeSubagentAbortControllers.add(controller)
+	}
+
+	public unregisterSubagentAbortController(controller: AbortController): void {
+		this.activeSubagentAbortControllers.delete(controller)
+	}
+
+	private abortActiveSubagents(): void {
+		for (const controller of this.activeSubagentAbortControllers) {
+			if (!controller.signal.aborted) {
+				controller.abort(new Error("Parent task stopped"))
+			}
+		}
+		this.activeSubagentAbortControllers.clear()
+		void import("../../services/command/BackgroundCommandManager")
+			.then(({ BackgroundCommandManager }) => BackgroundCommandManager.getInstance().stopAllForTask(this.taskId))
+			.catch(() => {})
 	}
 
 	requestAbandon(): void {
@@ -3800,6 +4197,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.requestDispose()
 
 		// Cancel any in-progress HTTP request
+		this.abortActiveSubagents()
+		void import("../subagents/SubagentManager")
+			.then(({ clearSubagentSessionsForTask }) => clearSubagentSessionsForTask(this.taskId))
+			.catch(() => {})
 		try {
 			this.cancelCurrentRequest()
 		} catch (error) {
@@ -3832,9 +4233,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// task from pinning every file it ever read.
 		this.observationRegistry.close()
 
-		// Release any terminals associated with this task.
+		// Abort any active terminal processes and release terminals associated with this task.
 		try {
-			// Release any terminals associated with this task.
+			for (const process of this.terminalProcesses.values()) {
+				process.abort()
+			}
+			this.terminalProcesses.clear()
 			TerminalRegistry.releaseTerminalsForTask(this.taskId)
 		} catch (error) {
 			console.error("Error releasing terminals:", error)
@@ -3864,6 +4268,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.fileContextTracker.dispose()
 		} catch (error) {
 			console.error("Error disposing file context tracker:", error)
+		}
+
+		if (this.browserSession) {
+			const session = this.browserSession
+			this.browserSession = undefined
+			void session.closeBrowser().catch((error) => {
+				console.error("Error closing browser session:", error)
+			})
 		}
 
 		try {
@@ -5432,6 +5844,50 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * guidance and the request's tool arrays resolve from one model-metadata
 	 * snapshot.
 	 */
+	private getRuntimeToolFlags() {
+		return {
+			hasActiveSubagents: hasSubagentSessionsForTask(this.taskId),
+			hasBackgroundCommands: BackgroundCommandManager.getInstance().hasProcessesForTask(this.taskId),
+			hasTruncatedCommandOutput: this.hasTruncatedCommandOutput(),
+		}
+	}
+
+	/** Set when execute_command persists a truncated output artifact in this task. */
+	private commandOutputPersisted = false
+
+	public markCommandOutputPersisted(): void {
+		this.commandOutputPersisted = true
+	}
+
+	private hasTruncatedCommandOutput(): boolean {
+		if (this.commandOutputPersisted) {
+			return true
+		}
+		for (const message of this.apiConversationHistory) {
+			if (message.role !== "user" || !Array.isArray(message.content)) continue
+			for (const block of message.content) {
+				if (!block || typeof block !== "object" || block.type !== "tool_result") continue
+				const raw = "content" in block ? block.content : undefined
+				const text =
+					typeof raw === "string"
+						? raw
+						: Array.isArray(raw)
+							? raw
+									.map((part) =>
+										part && typeof part === "object" && "text" in part
+											? String(part.text ?? "")
+											: "",
+									)
+									.join("\n")
+							: ""
+				if (text.includes("persisted. Artifact ID:") || text.includes("Full output saved to artifact")) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
 	private async getSystemPrompt(
 		requestState: Awaited<ReturnType<ClineProvider["getState"]>> | undefined,
 		requestModelInfo?: ModelInfo,
@@ -5479,7 +5935,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// the runtime path; prefer the caller's per-request snapshot when threaded.
 			const modelInfo = requestModelInfo ?? (await this.safeEnsureModelFetched())
 
-			return SYSTEM_PROMPT(
+			const memorySection =
+				requestState?.autoMemoryEnabled !== false && this.globalStoragePath && this.cwd
+					? await (async () => {
+							try {
+								const { ProjectMemoryService } =
+									await import("../../services/memory/ProjectMemoryService")
+								return await ProjectMemoryService.formatPromptSection(this.globalStoragePath, this.cwd)
+							} catch {
+								return undefined
+							}
+						})()
+					: undefined
+
+			const systemPrompt = await SYSTEM_PROMPT(
 				provider.context,
 				this.cwd,
 				false,
@@ -5494,6 +5963,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				rooIgnoreInstructions,
 				{
 					todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
+					browserToolEnabled: requestState?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+					...this.getRuntimeToolFlags(),
 					useAgentRules:
 						vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ?? true,
 					enableSubfolderRules: enableSubfolderRules ?? false,
@@ -5509,6 +5980,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				modelInfo,
 				failures,
 			)
+
+			return memorySection ? `${systemPrompt}\n\n${memorySection}` : systemPrompt
 		})()
 	}
 
@@ -5685,6 +6158,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					apiConfiguration,
 					disabledTools: state?.disabledTools,
 					modelInfo,
+					browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+					...this.getRuntimeToolFlags(),
 					includeAllToolsWithRestrictions: false,
 				})
 				allTools = toolsResult.tools
@@ -5957,6 +6432,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							apiConfiguration,
 							disabledTools: state?.disabledTools,
 							modelInfo: requestModelInfo,
+							browserToolEnabled:
+								state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+							...this.getRuntimeToolFlags(),
 							includeAllToolsWithRestrictions: false,
 						})
 						contextMgmtTools = toolsResult.tools
@@ -6114,6 +6592,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				apiConfiguration,
 				disabledTools: state?.disabledTools,
 				modelInfo,
+				browserToolEnabled: state?.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+				...this.getRuntimeToolFlags(),
 				includeAllToolsWithRestrictions: supportsAllowedFunctionNames,
 			})
 			allTools = toolsResult.tools
@@ -6126,7 +6606,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			)
 		}
 
-		const shouldIncludeTools = allTools.length > 0
+		const shouldIncludeTools = allTools.length > 0 && modelInfo?.supportsToolCalling !== false
+		const adaptiveReasoningEffort = resolveAdaptiveReasoningEffort({
+			apiConfiguration,
+			modelInfo,
+			mode,
+			messages: cleanConversationHistory as unknown as Anthropic.Messages.MessageParam[],
+		})
 
 		// Create an AbortController to allow cancelling the request mid-stream
 		this.currentRequestAbortController = new AbortController()
@@ -6137,6 +6623,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			taskId: this.taskId,
 			suppressPreviousResponseId: this.skipPrevResponseIdOnce,
 			abortSignal,
+			...(adaptiveReasoningEffort ? { reasoningEffort: adaptiveReasoningEffort } : {}),
 			// Include tools whenever they are present.
 			...(shouldIncludeTools
 				? {
@@ -6367,8 +6854,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		const cleanConversationHistory: (Anthropic.Messages.MessageParam | ReasoningItemForRequest)[] = []
+		const prunedMessages = pruneOldToolResults(messages)
 
-		for (const msg of messages) {
+		for (const msg of prunedMessages) {
 			// Standalone reasoning: send encrypted, skip plain text
 			if (msg.type === "reasoning") {
 				if (msg.encrypted_content) {

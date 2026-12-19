@@ -6,6 +6,7 @@ import { BaseProvider } from "../base-provider"
 import type { ApiStream } from "../../transform/stream"
 import { expectNoLoneSurrogates } from "../../../test-utils/surrogates"
 import { flushMacrotasks } from "../../../test-utils/timers"
+import { getNativeTools } from "../../../core/prompts/tools/native-tools"
 
 // Create a concrete implementation for testing
 class TestProvider extends BaseProvider {
@@ -911,6 +912,70 @@ describe("BaseProvider", () => {
 			await other.testEnsureCatalogLoaded(returningVoid)
 			await other.testEnsureCatalogLoaded(returningVoid)
 			expect(returningVoid).toHaveBeenCalledTimes(1)
+		})
+	})
+
+	describe("nullable enum handling for OpenAI strict tool schemas", () => {
+		it("strips null from enum when converting nullable string types to non-nullable", () => {
+			const schema = {
+				type: "object",
+				properties: {
+					severity: {
+						type: ["string", "null"],
+						enum: ["error", "warning", null],
+					},
+					tasks: {
+						type: "array",
+						items: {
+							type: "object",
+							properties: {
+								access: {
+									type: ["string", "null"],
+									enum: ["read_only", "write", null],
+								},
+							},
+						},
+					},
+				},
+			}
+
+			const result = provider.testConvertToolSchemaForOpenAI(schema)
+
+			expect(result.properties.severity).toEqual({
+				type: "string",
+				enum: ["error", "warning"],
+			})
+			expect(result.properties.tasks.items.properties.access).toEqual({
+				type: "string",
+				enum: ["read_only", "write"],
+			})
+		})
+
+		it("produces no null enum values alongside non-null types across all built-in native tools", () => {
+			const converted = provider.testConvertToolsForOpenAI(
+				getNativeTools({ mcpLoad: true, supportsImages: true }),
+			)
+			expect(converted?.length).toBeGreaterThan(0)
+
+			const checkNoNullEnums = (node: unknown, path: string) => {
+				if (!node || typeof node !== "object") return
+				const record = node as Record<string, unknown>
+				if (Array.isArray(record.enum) && record.type && record.type !== "null") {
+					expect(record.enum, `Null left in enum at ${path}`).not.toContain(null)
+				}
+				if (record.properties && typeof record.properties === "object") {
+					for (const [k, v] of Object.entries(record.properties as Record<string, unknown>)) {
+						checkNoNullEnums(v, `${path}.properties.${k}`)
+					}
+				}
+				if (record.items) {
+					checkNoNullEnums(record.items, `${path}.items`)
+				}
+			}
+
+			for (const tool of converted ?? []) {
+				checkNoNullEnums(tool.function.parameters, tool.function.name)
+			}
 		})
 	})
 })

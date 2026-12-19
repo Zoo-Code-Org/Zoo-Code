@@ -1,0 +1,313 @@
+/**
+ * Indentation-based semantic code block extraction.
+ *
+ * Inspired by Codex's indentation mode, this module extracts meaningful code blocks
+ * based on indentation hierarchy rather than arbitrary line ranges.
+ *
+ * The algorithm uses bidirectional expansion from an anchor line:
+ * 1. Parse the file to determine indentation level of each line
+ * 2. Compute effective indents (blank lines inherit previous non-blank line's indent)
+ * 3. Expand up and down from anchor simultaneously
+ * 4. Apply sibling exclusion counters to limit scope
+ * 5. Trim empty lines from edges
+ * 6. Apply line limit
+ */
+import { DEFAULT_LINE_LIMIT, DEFAULT_MAX_LEVELS, MAX_LINE_LENGTH, } from "../../core/prompts/tools/native-tools/read_file";
+// ─── Constants ────────────────────────────────────────────────────────────────
+/** Indentation unit size (spaces) */
+const INDENT_SIZE = 4;
+/** Tab width for indent measurement (Codex standard) */
+const TAB_WIDTH = 4;
+/** Block start markers after trailing whitespace has been removed. */
+const BLOCK_START_PATTERN = /(?:[:{]|=>|\bthen|\bdo)$/;
+/** Comment prefixes for header detection (Codex standard) */
+const COMMENT_PREFIXES = ["#", "//", "--", "/*", "*", "'''", '"""'];
+// ─── Core Functions ───────────────────────────────────────────────────────────
+/**
+ * Parse a file's lines into LineRecord objects with indentation information.
+ */
+export function parseLines(content) {
+    const lines = content.split("\n");
+    return lines.map((line, index) => {
+        const trimmed = line.trimStart();
+        const leadingWhitespace = line.length - trimmed.length;
+        // Calculate indent in spaces (tabs = TAB_WIDTH spaces each)
+        let indentSpaces = 0;
+        for (let i = 0; i < leadingWhitespace; i++) {
+            if (line[i] === "\t") {
+                indentSpaces += TAB_WIDTH;
+            }
+            else {
+                indentSpaces += 1;
+            }
+        }
+        // Convert to indent level (number of INDENT_SIZE units)
+        const indentLevel = Math.floor(indentSpaces / INDENT_SIZE);
+        const isBlank = trimmed.length === 0;
+        // Trim once to avoid whitespace backtracking. The longest marker is four
+        // characters, plus one preceding character to check the word boundary.
+        const isBlockStart = !isBlank && BLOCK_START_PATTERN.test(line.trimEnd().slice(-5));
+        return {
+            lineNumber: index + 1,
+            content: line,
+            indentLevel,
+            isBlank,
+            isBlockStart,
+        };
+    });
+}
+/**
+ * Compute effective indents where blank lines inherit the previous non-blank line's indent.
+ * This matches the Codex algorithm behavior.
+ */
+export function computeEffectiveIndents(lines) {
+    const effective = [];
+    let previousIndent = 0;
+    for (const line of lines) {
+        if (line.isBlank) {
+            effective.push(previousIndent);
+        }
+        else {
+            previousIndent = line.indentLevel;
+            effective.push(previousIndent);
+        }
+    }
+    return effective;
+}
+/**
+ * Check if a line is a comment (for include_header behavior).
+ */
+function isComment(line) {
+    const trimmed = line.content.trim();
+    return COMMENT_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+/**
+ * Trim empty lines from the front and back of a line array.
+ */
+function trimEmptyLines(lines) {
+    // Trim from front
+    while (lines.length > 0 && lines[0].isBlank) {
+        lines.shift();
+    }
+    // Trim from back
+    while (lines.length > 0 && lines[lines.length - 1].isBlank) {
+        lines.pop();
+    }
+}
+/**
+ * Format lines with line numbers, applying truncation to long lines.
+ */
+export function formatWithLineNumbers(lines, maxLineLength = MAX_LINE_LENGTH) {
+    if (lines.length === 0)
+        return "";
+    const maxLineNumWidth = String(lines[lines.length - 1]?.lineNumber || 1).length;
+    return lines
+        .map((line) => {
+        const lineNum = String(line.lineNumber).padStart(maxLineNumWidth, " ");
+        let content = line.content;
+        // Truncate long lines
+        if (content.length > maxLineLength) {
+            let end = maxLineLength - 3;
+            // Never split a UTF-16 surrogate pair before encoding the model result.
+            const last = content.charCodeAt(end - 1);
+            if (last >= 0xd800 && last <= 0xdbff)
+                end--;
+            content = content.substring(0, end) + "...";
+        }
+        return `${lineNum} | ${content}`;
+    })
+        .join("\n");
+}
+/**
+ * Convert a contiguous array of LineRecords into merged ranges for output.
+ */
+function computeIncludedRanges(lines) {
+    if (lines.length === 0)
+        return [];
+    const ranges = [];
+    let rangeStart = lines[0].lineNumber;
+    let rangeEnd = lines[0].lineNumber;
+    for (let i = 1; i < lines.length; i++) {
+        const lineNum = lines[i].lineNumber;
+        if (lineNum === rangeEnd + 1) {
+            // Contiguous
+            rangeEnd = lineNum;
+        }
+        else {
+            // Gap - save current range and start new one
+            ranges.push([rangeStart, rangeEnd]);
+            rangeStart = lineNum;
+            rangeEnd = lineNum;
+        }
+    }
+    // Don't forget the last range
+    ranges.push([rangeStart, rangeEnd]);
+    return ranges;
+}
+// ─── Main Export ──────────────────────────────────────────────────────────────
+/**
+ * Read a file using indentation-based semantic extraction (Codex algorithm).
+ *
+ * Uses bidirectional expansion from the anchor line with sibling exclusion counters.
+ *
+ * @param content - The file content to process
+ * @param options - Extraction options
+ * @returns The extracted content with metadata
+ */
+export function readWithIndentation(content, options) {
+    const { anchorLine, maxLevels = DEFAULT_MAX_LEVELS, includeSiblings = false, includeHeader = true, limit = DEFAULT_LINE_LIMIT, maxLines, } = options;
+    const lines = parseLines(content);
+    const totalLines = lines.length;
+    // Validate anchor line
+    if (anchorLine < 1 || anchorLine > totalLines) {
+        return {
+            content: `Error: anchor_line ${anchorLine} is out of range (1-${totalLines})`,
+            includedRanges: [],
+            totalLines,
+            returnedLines: 0,
+            wasTruncated: false,
+        };
+    }
+    const anchorIdx = anchorLine - 1; // Convert to 0-based
+    const effectiveIndents = computeEffectiveIndents(lines);
+    const anchorIndent = effectiveIndents[anchorIdx];
+    // Calculate minimum indent threshold
+    // maxLevels = 0 means unlimited (minIndent = 0)
+    // maxLevels > 0 means limit to that many levels above anchor
+    let minIndent;
+    if (maxLevels === 0) {
+        minIndent = 0;
+    }
+    else {
+        // Each "level" is INDENT_SIZE spaces worth of indentation
+        // We subtract maxLevels from the anchor's indent level
+        minIndent = Math.max(0, anchorIndent - maxLevels);
+    }
+    // Calculate final limit (use maxLines as hard cap if provided)
+    const guardLimit = maxLines ?? limit;
+    const finalLimit = Math.min(limit, guardLimit, totalLines);
+    // Edge case: if limit is 1, just return the anchor line
+    if (finalLimit === 1) {
+        const singleLine = [lines[anchorIdx]];
+        return {
+            content: formatWithLineNumbers(singleLine),
+            includedRanges: [[anchorLine, anchorLine]],
+            totalLines,
+            returnedLines: 1,
+            wasTruncated: totalLines > 1,
+        };
+    }
+    // Bidirectional expansion from anchor (Codex algorithm)
+    const result = [lines[anchorIdx]];
+    let i = anchorIdx - 1; // Up cursor
+    let j = anchorIdx + 1; // Down cursor
+    let iMinCount = 0; // Count of min-indent lines seen going up
+    let jMinCount = 0; // Count of min-indent lines seen going down
+    while (result.length < finalLimit) {
+        let progressed = false;
+        // Expand upward
+        if (i >= 0 && effectiveIndents[i] >= minIndent) {
+            result.unshift(lines[i]);
+            progressed = true;
+            // Handle sibling exclusion at min indent
+            if (effectiveIndents[i] === minIndent && !includeSiblings) {
+                const allowHeader = includeHeader && isComment(lines[i]);
+                const canTake = allowHeader || iMinCount === 0;
+                if (canTake) {
+                    iMinCount++;
+                }
+                else {
+                    // Reject this line - remove it and stop expanding up
+                    result.shift();
+                    progressed = false;
+                    i = -1; // Stop expanding up
+                }
+            }
+            if (i >= 0)
+                i--;
+        }
+        else if (i >= 0) {
+            i = -1; // Stop expanding up (hit lower indent)
+        }
+        if (result.length >= finalLimit)
+            break;
+        // Expand downward
+        if (j < lines.length && effectiveIndents[j] >= minIndent) {
+            result.push(lines[j]);
+            progressed = true;
+            // Handle sibling exclusion at min indent
+            if (effectiveIndents[j] === minIndent && !includeSiblings) {
+                if (jMinCount > 0) {
+                    // Already saw one min-indent block going down, reject this
+                    result.pop();
+                    progressed = false;
+                    j = lines.length; // Stop expanding down
+                }
+                jMinCount++;
+            }
+            if (j < lines.length)
+                j++;
+        }
+        else if (j < lines.length) {
+            j = lines.length; // Stop expanding down (hit lower indent)
+        }
+        if (!progressed)
+            break;
+    }
+    // Trim leading/trailing empty lines
+    trimEmptyLines(result);
+    // Check if we were truncated
+    const wasTruncated = result.length >= finalLimit || i >= 0 || j < lines.length;
+    // Format output
+    const formattedContent = formatWithLineNumbers(result);
+    // Compute included ranges
+    const includedRanges = computeIncludedRanges(result);
+    return {
+        content: formattedContent,
+        includedRanges,
+        totalLines,
+        returnedLines: result.length,
+        wasTruncated: wasTruncated && result.length < totalLines,
+    };
+}
+/**
+ * Simple slice mode reading - read lines with offset/limit.
+ *
+ * @param content - The file content to process
+ * @param offset - 0-based line offset to start from (default: 0)
+ * @param limit - Maximum lines to return (default: 2000)
+ * @returns The extracted content with metadata
+ */
+export function readWithSlice(content, offset = 0, limit = DEFAULT_LINE_LIMIT) {
+    const lines = content.split("\n");
+    const totalLines = lines.length;
+    // Validate offset
+    if (offset < 0)
+        offset = 0;
+    if (offset >= totalLines) {
+        return {
+            content: `Error: offset ${offset + 1} is beyond file end (${totalLines} lines)`,
+            includedRanges: [],
+            totalLines,
+            returnedLines: 0,
+            wasTruncated: false,
+        };
+    }
+    // Slice lines
+    const endIdx = Math.min(offset + limit, totalLines);
+    const startIndex = Math.trunc(offset);
+    const selectedLines = lines
+        .slice(offset, endIdx)
+        .map((content, index) => ({ content, lineNumber: startIndex + index + 1 }));
+    const wasTruncated = endIdx < totalLines;
+    // Format output
+    const formattedContent = formatWithLineNumbers(selectedLines);
+    return {
+        content: formattedContent,
+        includedRanges: [[offset + 1, endIdx]], // 1-based
+        totalLines,
+        returnedLines: selectedLines.length,
+        wasTruncated,
+    };
+}
+//# sourceMappingURL=indentation-reader.js.map

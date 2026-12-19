@@ -57,7 +57,11 @@
 		"editOnly": "No, només editar el missatge",
 		"deleteOnly": "No, només eliminar el missatge",
 		"restoreToCheckpoint": "Sí, restaurar el punt de control",
-		"proceed": "Continuar"
+		"proceed": "Continuar",
+		"revertToMessage": "Desfés les accions de l’agent i torna a aquest missatge",
+		"revertMessage": "Vols revertir fins aquest missatge?",
+		"revertWarning": "Això desfarà els canvis de fitxers posteriors, suprimirà les accions i respostes de l’agent i tornarà el missatge a l’entrada. No es pot desfer.",
+		"revertConfirm": "Reverteix"
 	},
 	"time_ago": {
 		"just_now": "ara mateix",

@@ -8,7 +8,7 @@ import { useGroupedTasks } from "./useGroupedTasks"
 import TaskGroupItem from "./TaskGroupItem"
 
 const HistoryPreview = () => {
-	const { tasks, searchQuery } = useTaskSearch()
+	const { tasks, searchQuery } = useTaskSearch({ defaultShowAllWorkspaces: true })
 	const { groups, toggleExpand } = useGroupedTasks(tasks, searchQuery)
 	const { t } = useAppTranslation()
 
@@ -16,8 +16,8 @@ const HistoryPreview = () => {
 		vscode.postMessage({ type: "switchTab", tab: "history" })
 	}
 
-	// Show up to 4 groups (parent + subtasks count as 1 block)
-	const displayGroups = groups.slice(0, 4)
+	// Show up to 3 most recently used task groups (parent + subtasks count as 1 block)
+	const displayGroups = groups.slice(0, 3)
 
 	return (
 		<div className="flex flex-col gap-1">

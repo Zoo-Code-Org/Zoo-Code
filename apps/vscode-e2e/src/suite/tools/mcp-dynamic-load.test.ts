@@ -112,7 +112,7 @@ suite("Dynamic MCP tool loading", function () {
 			JSON.stringify({
 				mcpServers: {
 					[CATALOG_SERVER_NAME]: {
-						command: process.env.npm_node_execpath ?? "node",
+						command: "node",
 						args: [path.join(__dirname, "fixtures", "catalog-mcp-server.js")],
 						env: { MCP_TEST_READY_FILE: readyFile },
 						alwaysAllow: catalogTools.map(({ name }) => name),

@@ -319,4 +319,53 @@ describe("fileChangesFromMessages", () => {
 			expect(entry.hasOriginalContent).toBe(false)
 		})
 	})
+
+	describe("turn scoping", () => {
+		const editMessage = (path: string): ClineMessage =>
+			msg({
+				type: "ask",
+				ask: "tool",
+				isAnswered: true,
+				text: JSON.stringify({ tool: "appliedDiff", path, diff: "d" }),
+			})
+
+		const turn = (say: "task" | "user_feedback", text: string): ClineMessage => ({
+			type: "say",
+			say,
+			ts: Date.now(),
+			partial: false,
+			text,
+		})
+
+		it("shows only the latest agent turn's edits by default", () => {
+			const messages = [
+				turn("task", "First"),
+				editMessage("old.ts"),
+				turn("user_feedback", "Next"),
+				editMessage("new.ts"),
+			]
+
+			const paths = fileChangesFromMessages(messages).map((entry) => entry.path)
+			expect(paths).toEqual(["new.ts"])
+		})
+
+		it("treats an answered followup as a turn boundary", () => {
+			const messages = [
+				turn("task", "First"),
+				editMessage("old.ts"),
+				msg({ type: "ask", ask: "followup", isAnswered: true, text: "?" }),
+				editMessage("new.ts"),
+			]
+
+			const paths = fileChangesFromMessages(messages).map((entry) => entry.path)
+			expect(paths).toEqual(["new.ts"])
+		})
+
+		it("keeps edits that follow the last turn start when the turn is still running", () => {
+			const messages = [turn("task", "Go"), editMessage("a.ts"), editMessage("b.ts")]
+
+			const paths = fileChangesFromMessages(messages).map((entry) => entry.path)
+			expect(paths).toEqual(["a.ts", "b.ts"])
+		})
+	})
 })

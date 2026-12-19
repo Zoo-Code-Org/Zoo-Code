@@ -57,7 +57,11 @@
 		"editOnly": "No, modifica solo il messaggio",
 		"deleteOnly": "No, elimina solo il messaggio",
 		"restoreToCheckpoint": "Sì, ripristina il checkpoint",
-		"proceed": "Procedi"
+		"proceed": "Procedi",
+		"revertToMessage": "Annulla le azioni dell’agente e torna a questo messaggio",
+		"revertMessage": "Ripristinare a questo messaggio?",
+		"revertWarning": "Verranno annullate le modifiche ai file successive a questo messaggio, rimosse le azioni e risposte dell’agente e ripristinato il testo nella casella di input. Questa azione non può essere annullata.",
+		"revertConfirm": "Ripristina"
 	},
 	"time_ago": {
 		"just_now": "proprio ora",

@@ -1,0 +1,221 @@
+import { friendliDefaultModelId, friendliModels, openAiModelInfoSaneDefaults, providerIdentifiers, } from "@roo-code/types";
+import { shouldUseReasoningEffort, getModelMaxOutputTokens } from "../../shared/api";
+import { convertToOpenAiMessages } from "../transform/openai-format";
+import { getModelParams } from "../transform/model-params";
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning";
+import { BaseOpenAiCompatibleProvider } from "./base-openai-compatible-provider";
+import { handleOpenAIError } from "./utils/error-handler";
+import { bridgeExternalAbortSignal, createAbortError, createTimeoutError, hasUsableTimeout, isRequestAborted, isTimeoutAbort, mergeAbortSignalAndTimeout, toSdkTimeoutMs, } from "./utils/abort-signal";
+import { NOT_PROVIDED } from "./constants";
+import { getModels } from "./fetchers/modelCache";
+import { getFriendliModels } from "./fetchers/friendli";
+/**
+ * Handler for the Friendli Model APIs (OpenAI-compatible).
+ * Routes chat completions to `https://api.friendli.ai/serverless/v1`.
+ *
+ * Overrides `createStream` and `completePrompt` to inject Friendli-specific
+ * reasoning parameters that the base class doesn't know about.
+ */
+export class FriendliHandler extends BaseOpenAiCompatibleProvider {
+    models = Object.create(null);
+    constructor(options) {
+        super({
+            ...options,
+            providerName: "Friendli",
+            baseURL: "https://api.friendli.ai/serverless/v1",
+            apiKey: options.friendliApiKey || NOT_PROVIDED,
+            defaultProviderModelId: friendliDefaultModelId,
+            providerModels: friendliModels,
+            defaultTemperature: 0.6,
+        });
+    }
+    /** Loads the fetched catalog so task preparation reads its context window before any request. */
+    async ensureModelFetched(signal) {
+        await this.ensureCatalogLoaded(async () => {
+            this.models = await getModels({ provider: providerIdentifiers.friendli }, this);
+            // getModels() does not cache an empty response, so keep it retryable.
+            return Object.keys(this.models).length > 0;
+        }, signal);
+    }
+    /**
+     * Waits for the catalog before a request. A failed load keeps the static `friendliModels`
+     * fallback; a cancelled or timed-out wait rejects so no request starts.
+     */
+    async waitForCatalog(abortSignal, timeoutMs) {
+        const signal = mergeAbortSignalAndTimeout(abortSignal, timeoutMs);
+        try {
+            await this.ensureModelFetched(signal);
+        }
+        catch {
+            // Classified below: only a cut-short wait is fatal.
+        }
+        if (isTimeoutAbort(signal))
+            throw createTimeoutError(this.providerName);
+        if (signal?.aborted)
+            throw createAbortError(this.providerName);
+    }
+    async *createMessage(systemPrompt, messages, metadata) {
+        await this.waitForCatalog(metadata?.abortSignal);
+        // The SDK never removes its listener from the signal it receives, so hand it a
+        // per-request signal and detach that from the caller's long-lived one when the stream ends.
+        const { signal, dispose } = bridgeExternalAbortSignal(metadata?.abortSignal);
+        try {
+            yield* super.createMessage(systemPrompt, messages, metadata && { ...metadata, abortSignal: signal });
+        }
+        catch (error) {
+            // The SDK's abort error is not the AbortError contract callers check for.
+            if (isRequestAborted(error, signal))
+                throw createAbortError(this.providerName);
+            throw error;
+        }
+        finally {
+            dispose();
+        }
+    }
+    async fetchModels(_options, signal) {
+        return getFriendliModels({ signal });
+    }
+    getModel() {
+        const id = (this.options.apiModelId || this.defaultProviderModelId);
+        // Own-property reads: the cached catalog may come back as a plain object, so an ID
+        // such as "toString" must not resolve to an inherited member.
+        const info = (Object.hasOwn(this.models, id) ? this.models[id] : undefined) ??
+            (Object.hasOwn(this.providerModels, id) ? this.providerModels[id] : undefined) ??
+            openAiModelInfoSaneDefaults;
+        const params = getModelParams({
+            format: "openai",
+            modelId: id,
+            model: info,
+            settings: this.options,
+            defaultTemperature: 0.6,
+        });
+        return { id, info, ...params };
+    }
+    /**
+     * Build Friendli-specific reasoning params to merge into the OpenAI request.
+     *
+     * Rules:
+     * - Controllable reasoning models (GLM-5.x): always send `chat_template_kwargs`.
+     *   User enabled → { enable_thinking: true } + reasoning_effort + parse_reasoning.
+     *   User disabled (none/disable) → { enable_thinking: false } to prevent the
+     *   model's Jinja template from defaulting thinking ON.
+     * - Non-reasoning models (DeepSeek-V3.2, MiniMax-M2.5): no extra params
+     *   (reasoning_effort silently ignored).
+     * - Toggle-only models (`supportsReasoningBinary`, e.g. GLM-5.1, Gemma): send
+     *   `enable_thinking` from the on/off setting and never a reasoning_effort.
+     */
+    buildFriendliReasoningParams(metadata) {
+        const settings = applyAdaptiveReasoningMetadata(this.options, metadata);
+        const { info: modelInfo, reasoningEffort: baseEffort } = this.getModel();
+        const reasoningEffort = settings.reasoningEffort ?? baseEffort;
+        const extra = {};
+        if (modelInfo.supportsReasoningBinary && !modelInfo.supportsReasoningEffort) {
+            if (!settings.enableReasoningEffort) {
+                // The chat template defaults thinking on, so "off" must be explicit.
+                extra.chat_template_kwargs = { enable_thinking: false };
+                return extra;
+            }
+            extra.parse_reasoning = true;
+            extra.include_reasoning = true;
+            extra.chat_template_kwargs = { enable_thinking: true };
+            return extra;
+        }
+        const isControllableReasoning = Array.isArray(modelInfo.supportsReasoningEffort);
+        const useReasoningEffort = modelInfo.supportsReasoningEffort
+            ? shouldUseReasoningEffort({ model: modelInfo, settings })
+            : false;
+        // User disabled reasoning on a controllable model — explicitly turn thinking off.
+        // The model's Jinja chat template defaults enable_thinking to true, so omitting
+        // the param would leave reasoning active (burning tokens against user intent).
+        if (isControllableReasoning && !useReasoningEffort) {
+            extra.chat_template_kwargs = { enable_thinking: false };
+            return extra;
+        }
+        // Non-reasoning model — nothing to send
+        if (!useReasoningEffort) {
+            return extra;
+        }
+        // Reasoning is enabled
+        extra.parse_reasoning = true;
+        extra.include_reasoning = true;
+        extra.chat_template_kwargs = { enable_thinking: true };
+        if (reasoningEffort) {
+            extra.reasoning_effort = reasoningEffort;
+        }
+        return extra;
+    }
+    /**
+     * Override createStream to inject Friendli-specific reasoning params.
+     * The base class createMessage() calls createStream and handles all stream
+     * processing (TagMatcher, extractReasoningFromDelta, tool calls, usage).
+     */
+    createStream(systemPrompt, messages, metadata, requestOptions) {
+        const friendliExtra = this.buildFriendliReasoningParams(metadata);
+        const { id: model, info } = this.getModel();
+        // Centralized cap: clamp to 20% of the context window
+        const max_tokens = getModelMaxOutputTokens({
+            modelId: model,
+            model: info,
+            settings: this.options,
+            format: "openai",
+        }) ?? undefined;
+        const temperature = this.options.modelTemperature ?? info.defaultTemperature ?? this.defaultTemperature;
+        const params = {
+            model,
+            max_tokens,
+            temperature,
+            messages: [{ role: "system", content: systemPrompt }, ...convertToOpenAiMessages(messages)],
+            stream: true,
+            stream_options: { include_usage: true },
+            tools: this.convertToolsForOpenAI(metadata?.tools),
+            tool_choice: metadata?.tool_choice,
+            parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+            ...friendliExtra,
+        };
+        const signal = metadata?.abortSignal;
+        try {
+            return this.client.chat.completions.create(params, requestOptions ?? (signal ? { signal } : undefined));
+        }
+        catch (error) {
+            throw handleOpenAIError(error, this.providerName);
+        }
+    }
+    async completePrompt(prompt, options) {
+        // The catalog wait and the completion share one deadline, started before the wait.
+        const timeoutMs = options?.timeoutMs;
+        const deadline = hasUsableTimeout(timeoutMs) ? Date.now() + timeoutMs : undefined;
+        await this.waitForCatalog(options?.abortSignal, timeoutMs);
+        const remainingMs = deadline === undefined ? undefined : deadline - Date.now();
+        if (remainingMs !== undefined && remainingMs <= 0)
+            throw createTimeoutError(this.providerName);
+        const { id: modelId } = this.getModel();
+        const friendliExtra = this.buildFriendliReasoningParams();
+        const params = {
+            model: modelId,
+            messages: [{ role: "user", content: prompt }],
+            ...friendliExtra,
+        };
+        // Per-request signal: the SDK never removes its listener (see createMessage).
+        const { signal, dispose } = bridgeExternalAbortSignal(options?.abortSignal);
+        try {
+            // The OpenAI SDK rejects a present-but-undefined or unusable `timeout`, so
+            // only forward a real value, rounded and capped like mergeAbortSignalAndTimeout.
+            const requestOptions = {};
+            if (signal !== undefined) {
+                requestOptions.signal = signal;
+            }
+            if (remainingMs !== undefined) {
+                requestOptions.timeout = toSdkTimeoutMs(remainingMs);
+            }
+            const response = (await this.client.chat.completions.create(params, Object.keys(requestOptions).length > 0 ? requestOptions : undefined));
+            return response.choices?.[0]?.message.content || "";
+        }
+        catch (error) {
+            throw handleOpenAIError(error, this.providerName);
+        }
+        finally {
+            dispose();
+        }
+    }
+}
+//# sourceMappingURL=friendli.js.map

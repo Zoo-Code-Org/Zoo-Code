@@ -1,5 +1,5 @@
 import { providerIdentifiers } from "@roo-code/types"
-import React, { createContext, useCallback, useEffect, useRef, useState } from "react"
+import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
 	type ProviderSettings,
@@ -17,17 +17,24 @@ import {
 	type MarketplaceInstalledMetadata,
 	type SkillMetadata,
 	type RuleMetadata,
+	type PendingFileChangeSummary,
 	type Command,
 	type McpServer,
+	type BrowserViewportSize,
 	RouterModels,
 	RouterModelsMessageType,
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WRITE_DELAY_MS,
+	DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
+	DEFAULT_MAX_WORKSPACE_FILES,
+	DEFAULT_BROWSER_SETTINGS,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
 } from "@roo-code/types"
 
 import { findLastIndex } from "@roo/array"
+import { ChatRowStaticContext, type ChatRowStaticContextType } from "./ChatRowStaticContext"
 
 import { checkExistKey } from "@roo/checkExistApiConfig"
 import { Mode, defaultModeSlug, defaultPrompts } from "@roo/modes"
@@ -79,9 +86,18 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setAlwaysAllowWrite: (value: boolean) => void
 	setAlwaysAllowWriteOutsideWorkspace: (value: boolean) => void
 	setAlwaysAllowExecute: (value: boolean) => void
+	setAlwaysAllowExecuteOutsideWorkspace: (value: boolean) => void
 	setAlwaysAllowMcp: (value: boolean) => void
 	setAlwaysAllowModeSwitch: (value: boolean) => void
 	setAlwaysAllowSubtasks: (value: boolean) => void
+	setAlwaysAllowBrowser: (value: boolean) => void
+	setAlwaysAllowBrowserOutsideWorkspace: (value: boolean) => void
+	setBrowserToolEnabled: (value: boolean) => void
+	terminalSandboxEnabled?: boolean
+	setTerminalSandboxEnabled: (value: boolean) => void
+	setBrowserHeadless: (value: boolean) => void
+	setBrowserUseSystemChrome: (value: boolean) => void
+	setBrowserViewportSize: (value: BrowserViewportSize) => void
 	setShowRooIgnoredFiles: (value: boolean) => void
 	setEnableSubfolderRules: (value: boolean) => void
 	setShowAnnouncement: (value: boolean) => void
@@ -137,6 +153,8 @@ export interface ExtensionStateContextType extends ExtensionState {
 	pinnedApiConfigs?: Record<string, boolean>
 	setPinnedApiConfigs: (value: Record<string, boolean>) => void
 	togglePinnedApiConfig: (configName: string) => void
+	pinnedModels?: Record<string, boolean>
+	togglePinnedModel: (modelKey: string) => void
 	setHistoryPreviewCollapsed: (value: boolean) => void
 	setReasoningBlockCollapsed: (value: boolean) => void
 	chatFontSize?: number
@@ -165,6 +183,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setShowWorktreesInHomeScreen: (value: boolean) => void
 	skills?: SkillMetadata[]
 	rules: RuleMetadata[]
+	pendingChanges: PendingFileChangeSummary[]
 }
 
 export const ExtensionStateContext = createContext<ExtensionStateContextType | undefined>(undefined)
@@ -276,9 +295,17 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	enhancementApiConfigId: "",
 	hasOpenedModeSelector: false, // Default to false (not opened yet)
 	autoApprovalEnabled: false,
+	alwaysAllowExecuteOutsideWorkspace: false,
+	alwaysAllowBrowser: DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+	alwaysAllowBrowserOutsideWorkspace: false,
+	browserToolEnabled: DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+	terminalSandboxEnabled: DEFAULT_TERMINAL_SANDBOX_ENABLED,
+	browserHeadless: DEFAULT_BROWSER_SETTINGS.browserHeadless,
+	browserUseSystemChrome: DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
+	browserViewportSize: DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 	customModes: [],
 	maxOpenTabsContext: 20,
-	maxWorkspaceFiles: 200,
+	maxWorkspaceFiles: DEFAULT_MAX_WORKSPACE_FILES,
 	cwd: "",
 	telemetrySetting: "unset",
 	showRooIgnoredFiles: true, // Default to showing .rooignore'd files with lock symbol (current behavior).
@@ -288,6 +315,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	maxImageFileSize: 5, // Default max image file size in MB
 	maxTotalImageSize: 20, // Default max total image size in MB
 	pinnedApiConfigs: {}, // Empty object for pinned API configs
+	pinnedModels: {}, // Empty object for pinned models per provider
 	terminalZshOhMy: false, // Default Oh My Zsh integration setting
 	terminalZshP10k: false, // Default Powerlevel10k integration setting
 	terminalZdotdir: false, // Default ZDOTDIR handling setting
@@ -304,7 +332,7 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	organizationAllowList: ORGANIZATION_ALLOW_ALL,
 	organizationSettingsVersion: -1,
 	autoCondenseContext: true,
-	autoCondenseContextPercent: 100,
+	autoCondenseContextPercent: DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 	profileThresholds: {},
 	codebaseIndexConfig: {
 		codebaseIndexEnabled: true,
@@ -320,6 +348,11 @@ export const createInitialExtensionState = (): ExtensionState => ({
 	maxDiagnosticMessages: 50,
 	openRouterImageApiKey: "",
 	openRouterImageGenerationSelectedModel: "",
+	webSearchProvider: "duckduckgo",
+	webSearchApiKey: "",
+	subagentApiConfigName: "",
+	autoMemoryEnabled: true,
+	lifecycleHooksJson: "",
 	includeCurrentTime: true,
 	includeCurrentCost: true,
 	lockApiConfigAcrossModes: false,
@@ -387,6 +420,7 @@ export const ExtensionStateContextProvider: React.FC<{
 	)
 	const [skills, setSkills] = useState<SkillMetadata[]>([])
 	const [rules, setRules] = useState<RuleMetadata[]>([])
+	const [pendingChanges, setPendingChanges] = useState<PendingFileChangeSummary[]>([])
 	const [includeTaskHistoryInEnhance, setIncludeTaskHistoryInEnhance] = useState(
 		() => initialState?.includeTaskHistoryInEnhance ?? true,
 	)
@@ -553,6 +587,10 @@ export const ExtensionStateContextProvider: React.FC<{
 					setRules(message.rules ?? [])
 					break
 				}
+				case "pendingChanges": {
+					setPendingChanges(message.pendingChanges ?? [])
+					break
+				}
 				case "mcpServers": {
 					setMcpServers(message.mcpServers ?? [])
 					break
@@ -652,141 +690,248 @@ export const ExtensionStateContextProvider: React.FC<{
 		}
 	}, [state.chatFontSize])
 
-	const contextValue: ExtensionStateContextType = {
-		...state,
-		// `chatFontSize` is persisted as nullish (null on reset); normalize null to
-		// undefined so it matches the context type and means "use VS Code default".
-		chatFontSize: state.chatFontSize ?? undefined,
-		timeFormat: state.timeFormat ?? "auto",
-		dateFormat: state.dateFormat ?? "auto",
-		showRelativeTimes: state.showRelativeTimes ?? true,
-		reasoningBlockCollapsed: state.reasoningBlockCollapsed ?? true,
-		didHydrateState,
-		showWelcome,
-		theme,
-		mcpServers,
-		currentCheckpoint,
-		filePaths,
-		openedTabs,
-		commands,
-		soundVolume: state.soundVolume,
-		ttsSpeed: state.ttsSpeed,
-		writeDelayMs: state.writeDelayMs,
-		routerModels: extensionRouterModels,
-		cloudIsAuthenticated: state.cloudIsAuthenticated ?? false,
-		cloudOrganizations: state.cloudOrganizations ?? [],
-		organizationSettingsVersion: state.organizationSettingsVersion ?? -1,
-		marketplaceItems,
-		marketplaceInstalledMetadata,
-		profileThresholds: state.profileThresholds ?? {},
-		alwaysAllowFollowupQuestions,
-		followupAutoApproveTimeoutMs,
-		taskSyncEnabled: state.taskSyncEnabled,
-		setExperimentEnabled: (id, enabled) =>
-			setState((prevState) => ({ ...prevState, experiments: { ...prevState.experiments, [id]: enabled } })),
-		setApiConfiguration,
-		setCustomInstructions: (value) => setState((prevState) => ({ ...prevState, customInstructions: value })),
-		setAlwaysAllowReadOnly: (value) => setState((prevState) => ({ ...prevState, alwaysAllowReadOnly: value })),
-		setAlwaysAllowReadOnlyOutsideWorkspace: (value) =>
-			setState((prevState) => ({ ...prevState, alwaysAllowReadOnlyOutsideWorkspace: value })),
-		setAlwaysAllowWrite: (value) => setState((prevState) => ({ ...prevState, alwaysAllowWrite: value })),
-		setAlwaysAllowWriteOutsideWorkspace: (value) =>
-			setState((prevState) => ({ ...prevState, alwaysAllowWriteOutsideWorkspace: value })),
-		setAlwaysAllowExecute: (value) => setState((prevState) => ({ ...prevState, alwaysAllowExecute: value })),
-		setAlwaysAllowMcp: (value) => setState((prevState) => ({ ...prevState, alwaysAllowMcp: value })),
-		setAlwaysAllowModeSwitch: (value) => setState((prevState) => ({ ...prevState, alwaysAllowModeSwitch: value })),
-		setAlwaysAllowSubtasks: (value) => setState((prevState) => ({ ...prevState, alwaysAllowSubtasks: value })),
-		setAlwaysAllowFollowupQuestions,
-		setFollowupAutoApproveTimeoutMs: (value) =>
-			setState((prevState) => ({ ...prevState, followupAutoApproveTimeoutMs: value })),
-		setShowAnnouncement: (value) => setState((prevState) => ({ ...prevState, shouldShowAnnouncement: value })),
-		setAllowedCommands: (value) => setState((prevState) => ({ ...prevState, allowedCommands: value })),
-		setDeniedCommands: (value) => setState((prevState) => ({ ...prevState, deniedCommands: value })),
-		setAllowedMaxRequests: (value) => setState((prevState) => ({ ...prevState, allowedMaxRequests: value })),
-		setAllowedMaxCost: (value) => setState((prevState) => ({ ...prevState, allowedMaxCost: value })),
-		setSoundEnabled: (value) => setState((prevState) => ({ ...prevState, soundEnabled: value })),
-		setSoundVolume: (value) => setState((prevState) => ({ ...prevState, soundVolume: value })),
-		setTtsEnabled: (value) => setState((prevState) => ({ ...prevState, ttsEnabled: value })),
-		setTtsSpeed: (value) => setState((prevState) => ({ ...prevState, ttsSpeed: value })),
-		setEnableCheckpoints: (value) => setState((prevState) => ({ ...prevState, enableCheckpoints: value })),
-		setCheckpointTimeout: (value) => setState((prevState) => ({ ...prevState, checkpointTimeout: value })),
-		setWriteDelayMs: (value) => setState((prevState) => ({ ...prevState, writeDelayMs: value })),
-		setTerminalOutputPreviewSize: (value) =>
-			setState((prevState) => ({ ...prevState, terminalOutputPreviewSize: value })),
-		setTerminalShellIntegrationTimeout: (value) =>
-			setState((prevState) => ({ ...prevState, terminalShellIntegrationTimeout: value })),
-		setTerminalShellIntegrationDisabled: (value) =>
-			setState((prevState) => ({ ...prevState, terminalShellIntegrationDisabled: value })),
-		setTerminalZdotdir: (value) => setState((prevState) => ({ ...prevState, terminalZdotdir: value })),
-		setMcpEnabled: (value) => setState((prevState) => ({ ...prevState, mcpEnabled: value })),
-		setTaskSyncEnabled: (value) => setState((prevState) => ({ ...prevState, taskSyncEnabled: value }) as any),
-		setCurrentApiConfigName: (value) => setState((prevState) => ({ ...prevState, currentApiConfigName: value })),
-		setListApiConfigMeta,
-		setMode: (value: Mode) => setState((prevState) => ({ ...prevState, mode: value })),
-		setCustomModePrompts: (value) => setState((prevState) => ({ ...prevState, customModePrompts: value })),
-		setCustomSupportPrompts: (value) => setState((prevState) => ({ ...prevState, customSupportPrompts: value })),
-		setEnhancementApiConfigId: (value) =>
-			setState((prevState) => ({ ...prevState, enhancementApiConfigId: value })),
-		setAutoApprovalEnabled: (value) => setState((prevState) => ({ ...prevState, autoApprovalEnabled: value })),
-		setCustomModes: (value) => setState((prevState) => ({ ...prevState, customModes: value })),
-		setMaxOpenTabsContext: (value) => setState((prevState) => ({ ...prevState, maxOpenTabsContext: value })),
-		setMaxWorkspaceFiles: (value) => setState((prevState) => ({ ...prevState, maxWorkspaceFiles: value })),
-		setTelemetrySetting: (value) => setState((prevState) => ({ ...prevState, telemetrySetting: value })),
-		setShowRooIgnoredFiles: (value) => setState((prevState) => ({ ...prevState, showRooIgnoredFiles: value })),
-		setEnableSubfolderRules: (value) => setState((prevState) => ({ ...prevState, enableSubfolderRules: value })),
-		setAwsUsePromptCache: (value) => setState((prevState) => ({ ...prevState, awsUsePromptCache: value })),
-		setMaxImageFileSize: (value) => setState((prevState) => ({ ...prevState, maxImageFileSize: value })),
-		setMaxTotalImageSize: (value) => setState((prevState) => ({ ...prevState, maxTotalImageSize: value })),
-		setPinnedApiConfigs: (value) => setState((prevState) => ({ ...prevState, pinnedApiConfigs: value })),
-		togglePinnedApiConfig: (configId) =>
-			setState((prevState) => {
-				const currentPinned = prevState.pinnedApiConfigs || {}
-				const newPinned = {
-					...currentPinned,
-					[configId]: !currentPinned[configId],
-				}
+	const setters = useMemo(
+		() => ({
+			setExperimentEnabled: (id: ExperimentId, enabled: boolean) =>
+				setState((prevState) => ({ ...prevState, experiments: { ...prevState.experiments, [id]: enabled } })),
+			setApiConfiguration,
+			setCustomInstructions: (value?: string) =>
+				setState((prevState) => ({ ...prevState, customInstructions: value })),
+			setAlwaysAllowReadOnly: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowReadOnly: value })),
+			setAlwaysAllowReadOnlyOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowReadOnlyOutsideWorkspace: value })),
+			setAlwaysAllowWrite: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowWrite: value })),
+			setAlwaysAllowWriteOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowWriteOutsideWorkspace: value })),
+			setAlwaysAllowExecute: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowExecute: value })),
+			setAlwaysAllowExecuteOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowExecuteOutsideWorkspace: value })),
+			setAlwaysAllowMcp: (value: boolean) => setState((prevState) => ({ ...prevState, alwaysAllowMcp: value })),
+			setAlwaysAllowModeSwitch: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowModeSwitch: value })),
+			setAlwaysAllowSubtasks: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowSubtasks: value })),
+			setAlwaysAllowBrowser: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowBrowser: value })),
+			setAlwaysAllowBrowserOutsideWorkspace: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, alwaysAllowBrowserOutsideWorkspace: value })),
+			setBrowserToolEnabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, browserToolEnabled: value })),
+			setTerminalSandboxEnabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, terminalSandboxEnabled: value })),
+			setBrowserHeadless: (value: boolean) => setState((prevState) => ({ ...prevState, browserHeadless: value })),
+			setBrowserUseSystemChrome: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, browserUseSystemChrome: value })),
+			setBrowserViewportSize: (value: BrowserViewportSize) =>
+				setState((prevState) => ({ ...prevState, browserViewportSize: value })),
+			setAlwaysAllowFollowupQuestions,
+			setFollowupAutoApproveTimeoutMs: (value: number) =>
+				setState((prevState) => ({ ...prevState, followupAutoApproveTimeoutMs: value })),
+			setShowAnnouncement: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, shouldShowAnnouncement: value })),
+			setAllowedCommands: (value: string[]) =>
+				setState((prevState) => ({ ...prevState, allowedCommands: value })),
+			setDeniedCommands: (value: string[]) => setState((prevState) => ({ ...prevState, deniedCommands: value })),
+			setAllowedMaxRequests: (value: number | undefined) =>
+				setState((prevState) => ({ ...prevState, allowedMaxRequests: value })),
+			setAllowedMaxCost: (value: number | undefined) =>
+				setState((prevState) => ({ ...prevState, allowedMaxCost: value })),
+			setSoundEnabled: (value: boolean) => setState((prevState) => ({ ...prevState, soundEnabled: value })),
+			setSoundVolume: (value: number) => setState((prevState) => ({ ...prevState, soundVolume: value })),
+			setTtsEnabled: (value: boolean) => setState((prevState) => ({ ...prevState, ttsEnabled: value })),
+			setTtsSpeed: (value: number) => setState((prevState) => ({ ...prevState, ttsSpeed: value })),
+			setEnableCheckpoints: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, enableCheckpoints: value })),
+			setCheckpointTimeout: (value: number) =>
+				setState((prevState) => ({ ...prevState, checkpointTimeout: value })),
+			setWriteDelayMs: (value: number) => setState((prevState) => ({ ...prevState, writeDelayMs: value })),
+			setTerminalOutputPreviewSize: (value: "small" | "medium" | "large") =>
+				setState((prevState) => ({ ...prevState, terminalOutputPreviewSize: value })),
+			setTerminalShellIntegrationTimeout: (value: number) =>
+				setState((prevState) => ({ ...prevState, terminalShellIntegrationTimeout: value })),
+			setTerminalShellIntegrationDisabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, terminalShellIntegrationDisabled: value })),
+			setTerminalZdotdir: (value: boolean) => setState((prevState) => ({ ...prevState, terminalZdotdir: value })),
+			setMcpEnabled: (value: boolean) => setState((prevState) => ({ ...prevState, mcpEnabled: value })),
+			setTaskSyncEnabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, taskSyncEnabled: value }) as any),
+			setCurrentApiConfigName: (value: string) =>
+				setState((prevState) => ({ ...prevState, currentApiConfigName: value })),
+			setListApiConfigMeta,
+			setMode: (value: Mode) => setState((prevState) => ({ ...prevState, mode: value })),
+			setCustomModePrompts: (value: CustomModePrompts) =>
+				setState((prevState) => ({ ...prevState, customModePrompts: value })),
+			setCustomSupportPrompts: (value: CustomSupportPrompts) =>
+				setState((prevState) => ({ ...prevState, customSupportPrompts: value })),
+			setEnhancementApiConfigId: (value: string) =>
+				setState((prevState) => ({ ...prevState, enhancementApiConfigId: value })),
+			setAutoApprovalEnabled: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, autoApprovalEnabled: value })),
+			setCustomModes: (value: ModeConfig[]) => setState((prevState) => ({ ...prevState, customModes: value })),
+			setMaxOpenTabsContext: (value: number) =>
+				setState((prevState) => ({ ...prevState, maxOpenTabsContext: value })),
+			setMaxWorkspaceFiles: (value: number) =>
+				setState((prevState) => ({ ...prevState, maxWorkspaceFiles: value })),
+			setTelemetrySetting: (value: TelemetrySetting) =>
+				setState((prevState) => ({ ...prevState, telemetrySetting: value })),
+			setShowRooIgnoredFiles: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, showRooIgnoredFiles: value })),
+			setEnableSubfolderRules: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, enableSubfolderRules: value })),
+			setAwsUsePromptCache: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, awsUsePromptCache: value })),
+			setMaxImageFileSize: (value: number) =>
+				setState((prevState) => ({ ...prevState, maxImageFileSize: value })),
+			setMaxTotalImageSize: (value: number) =>
+				setState((prevState) => ({ ...prevState, maxTotalImageSize: value })),
+			setPinnedApiConfigs: (value: Record<string, boolean>) =>
+				setState((prevState) => ({ ...prevState, pinnedApiConfigs: value })),
+			togglePinnedApiConfig: (configId: string) =>
+				setState((prevState) => {
+					const currentPinned = prevState.pinnedApiConfigs || {}
+					const newPinned = { ...currentPinned, [configId]: !currentPinned[configId] }
+					if (!newPinned[configId]) delete newPinned[configId]
+					return { ...prevState, pinnedApiConfigs: newPinned }
+				}),
+			togglePinnedModel: (modelKey: string) =>
+				setState((prevState) => {
+					const currentPinned = prevState.pinnedModels || {}
+					const newPinned = { ...currentPinned, [modelKey]: !currentPinned[modelKey] }
+					if (!newPinned[modelKey]) delete newPinned[modelKey]
+					return { ...prevState, pinnedModels: newPinned }
+				}),
+			setHistoryPreviewCollapsed: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, historyPreviewCollapsed: value })),
+			setReasoningBlockCollapsed: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, reasoningBlockCollapsed: value })),
+			setChatFontSize: (value: number | undefined) =>
+				setState((prevState) => ({ ...prevState, chatFontSize: value })),
+			setEnterBehavior: (value: "send" | "newline") =>
+				setState((prevState) => ({ ...prevState, enterBehavior: value })),
+			setHasOpenedModeSelector: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, hasOpenedModeSelector: value })),
+			setAutoCondenseContext: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, autoCondenseContext: value })),
+			setAutoCondenseContextPercent: (value: number) =>
+				setState((prevState) => ({ ...prevState, autoCondenseContextPercent: value })),
+			setProfileThresholds: (value: Record<string, number>) =>
+				setState((prevState) => ({ ...prevState, profileThresholds: value })),
+			setIncludeDiagnosticMessages: (value: boolean) => {
+				setState((prevState) => ({ ...prevState, includeDiagnosticMessages: value }))
+			},
+			setMaxDiagnosticMessages: (value: number) => {
+				setState((prevState) => ({ ...prevState, maxDiagnosticMessages: value }))
+			},
+			setIncludeTaskHistoryInEnhance,
+			setIncludeCurrentTime,
+			setIncludeCurrentCost,
+			setShowWorktreesInHomeScreen: (value: boolean) =>
+				setState((prevState) => ({ ...prevState, showWorktreesInHomeScreen: value })),
+		}),
+		[setApiConfiguration, setListApiConfigMeta],
+	)
 
-				// If the config is now unpinned, remove it from the object
-				if (!newPinned[configId]) {
-					delete newPinned[configId]
-				}
+	const contextValue = useMemo<ExtensionStateContextType>(
+		() => ({
+			...state,
+			// `chatFontSize` is persisted as nullish (null on reset); normalize null to
+			// undefined so it matches the context type and means "use VS Code default".
+			chatFontSize: state.chatFontSize ?? undefined,
+			timeFormat: state.timeFormat ?? "auto",
+			dateFormat: state.dateFormat ?? "auto",
+			showRelativeTimes: state.showRelativeTimes ?? true,
+			reasoningBlockCollapsed: state.reasoningBlockCollapsed ?? true,
+			didHydrateState,
+			showWelcome,
+			theme,
+			mcpServers,
+			currentCheckpoint,
+			filePaths,
+			openedTabs,
+			commands,
+			soundVolume: state.soundVolume,
+			ttsSpeed: state.ttsSpeed,
+			writeDelayMs: state.writeDelayMs,
+			routerModels: extensionRouterModels,
+			cloudIsAuthenticated: state.cloudIsAuthenticated ?? false,
+			cloudOrganizations: state.cloudOrganizations ?? [],
+			organizationSettingsVersion: state.organizationSettingsVersion ?? -1,
+			marketplaceItems,
+			marketplaceInstalledMetadata,
+			profileThresholds: state.profileThresholds ?? {},
+			alwaysAllowFollowupQuestions,
+			followupAutoApproveTimeoutMs,
+			taskSyncEnabled: state.taskSyncEnabled,
+			enterBehavior: state.enterBehavior ?? "send",
+			includeDiagnosticMessages: state.includeDiagnosticMessages,
+			maxDiagnosticMessages: state.maxDiagnosticMessages,
+			includeTaskHistoryInEnhance,
+			includeCurrentTime,
+			includeCurrentCost,
+			skills,
+			rules,
+			pendingChanges,
+			showWorktreesInHomeScreen: state.showWorktreesInHomeScreen ?? true,
+			...setters,
+		}),
+		[
+			state,
+			didHydrateState,
+			showWelcome,
+			theme,
+			mcpServers,
+			currentCheckpoint,
+			filePaths,
+			openedTabs,
+			commands,
+			extensionRouterModels,
+			marketplaceItems,
+			marketplaceInstalledMetadata,
+			alwaysAllowFollowupQuestions,
+			followupAutoApproveTimeoutMs,
+			includeTaskHistoryInEnhance,
+			includeCurrentTime,
+			includeCurrentCost,
+			skills,
+			rules,
+			pendingChanges,
+			setters,
+		],
+	)
 
-				return { ...prevState, pinnedApiConfigs: newPinned }
-			}),
-		setHistoryPreviewCollapsed: (value) =>
-			setState((prevState) => ({ ...prevState, historyPreviewCollapsed: value })),
-		setReasoningBlockCollapsed: (value) =>
-			setState((prevState) => ({ ...prevState, reasoningBlockCollapsed: value })),
-		setChatFontSize: (value) => setState((prevState) => ({ ...prevState, chatFontSize: value })),
-		enterBehavior: state.enterBehavior ?? "send",
-		setEnterBehavior: (value) => setState((prevState) => ({ ...prevState, enterBehavior: value })),
-		setHasOpenedModeSelector: (value) => setState((prevState) => ({ ...prevState, hasOpenedModeSelector: value })),
-		setAutoCondenseContext: (value) => setState((prevState) => ({ ...prevState, autoCondenseContext: value })),
-		setAutoCondenseContextPercent: (value) =>
-			setState((prevState) => ({ ...prevState, autoCondenseContextPercent: value })),
-		setProfileThresholds: (value) => setState((prevState) => ({ ...prevState, profileThresholds: value })),
-		includeDiagnosticMessages: state.includeDiagnosticMessages,
-		setIncludeDiagnosticMessages: (value) => {
-			setState((prevState) => ({ ...prevState, includeDiagnosticMessages: value }))
-		},
-		maxDiagnosticMessages: state.maxDiagnosticMessages,
-		setMaxDiagnosticMessages: (value) => {
-			setState((prevState) => ({ ...prevState, maxDiagnosticMessages: value }))
-		},
-		includeTaskHistoryInEnhance,
-		setIncludeTaskHistoryInEnhance,
-		includeCurrentTime,
-		setIncludeCurrentTime,
-		includeCurrentCost,
-		setIncludeCurrentCost,
-		skills,
-		rules,
-		showWorktreesInHomeScreen: state.showWorktreesInHomeScreen ?? true,
-		setShowWorktreesInHomeScreen: (value) =>
-			setState((prevState) => ({ ...prevState, showWorktreesInHomeScreen: value })),
-	}
+	const chatRowStaticValue = useMemo<ChatRowStaticContextType>(
+		() => ({
+			mcpServers,
+			alwaysAllowMcp: state.alwaysAllowMcp,
+			currentCheckpoint,
+			apiConfiguration: state.apiConfiguration,
+			currentTaskItem: state.currentTaskItem,
+			enableCheckpoints: state.enableCheckpoints,
+			cwd: state.cwd,
+			timeFormat: state.timeFormat ?? "auto",
+			dateFormat: state.dateFormat ?? "auto",
+		}),
+		[
+			mcpServers,
+			state.alwaysAllowMcp,
+			currentCheckpoint,
+			state.apiConfiguration,
+			state.currentTaskItem,
+			state.enableCheckpoints,
+			state.cwd,
+			state.timeFormat,
+			state.dateFormat,
+		],
+	)
 
-	return <ExtensionStateContext.Provider value={contextValue}>{children}</ExtensionStateContext.Provider>
+	return (
+		<ExtensionStateContext.Provider value={contextValue}>
+			<ChatRowStaticContext.Provider value={chatRowStaticValue}>{children}</ChatRowStaticContext.Provider>
+		</ExtensionStateContext.Provider>
+	)
 }
 
 export const useExtensionState = () => {

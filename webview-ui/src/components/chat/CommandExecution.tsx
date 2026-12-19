@@ -1,7 +1,7 @@
 import { useCallback, useState, memo, useMemo } from "react"
 import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { ChevronDown, OctagonX } from "lucide-react"
+import { ChevronDown, ChevronRight, OctagonX, Terminal } from "lucide-react"
 
 import {
 	type ExtensionMessage,
@@ -42,9 +42,18 @@ interface CommandExecutionProps {
 	icon?: JSX.Element | null
 	title?: JSX.Element | null
 	isDenied?: boolean
+	/** Render completed commands as a single expandable summary row */
+	compact?: boolean
 }
 
-export const CommandExecution = ({ executionId, text, icon, title, isDenied = false }: CommandExecutionProps) => {
+export const CommandExecution = ({
+	executionId,
+	text,
+	icon,
+	title,
+	isDenied = false,
+	compact = false,
+}: CommandExecutionProps) => {
 	const { t } = useAppTranslation()
 	const {
 		terminalShellIntegrationDisabled = false,
@@ -60,6 +69,7 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 
 	// Apply the preference on mount. Manual toggles remain in control afterwards.
 	const [isExpanded, setIsExpanded] = useState(!collapseCommandOutputByDefault && terminalShellIntegrationDisabled)
+	const [isCompactExpanded, setIsCompactExpanded] = useState(false)
 	const [streamingOutput, setStreamingOutput] = useState("")
 	// Initialize from the module-level cache so that components mounting after
 	// the "started" event was delivered still show the running indicator.
@@ -184,6 +194,31 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 
 	useEvent("message", onMessage)
 
+	const singleLineCommand = useMemo(() => command.replace(/\s+/g, " ").trim(), [command])
+	const showCompactSummary = compact && !isCompactExpanded && !isDenied && status?.status !== "started"
+
+	if (showCompactSummary) {
+		return (
+			<div
+				onClick={() => setIsCompactExpanded(true)}
+				title={command}
+				className="group flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
+				<Terminal className="size-3.5 shrink-0 opacity-70" />
+				<span className="min-w-0 flex-1 truncate font-mono text-xs">{singleLineCommand || "..."}</span>
+				{status?.status === "exited" && (
+					<span
+						className={cn(
+							"rounded-full size-1.5 shrink-0",
+							status.exitCode === 0 ? "bg-green-500/80" : "bg-red-500/80",
+						)}
+					/>
+				)}
+				{status?.status === "error" && <span className="rounded-full size-1.5 shrink-0 bg-red-500/80" />}
+				<ChevronRight className="size-3.5 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity" />
+			</div>
+		)
+	}
+
 	return (
 		<>
 			<div className="flex flex-row items-center justify-between gap-2 mb-1">
@@ -250,11 +285,16 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 								/>
 							</Button>
 						)}
+						{compact && isCompactExpanded && (
+							<Button variant="ghost" size="icon" onClick={() => setIsCompactExpanded(false)}>
+								<ChevronDown className="size-4 rotate-180" />
+							</Button>
+						)}
 					</div>
 				</div>
 			</div>
 
-			<div className="bg-vscode-editor-background border border-vscode-border rounded-xs ml-6 mt-2">
+			<div className="bg-vscode-editor-background border border-vscode-panel-border rounded-[10px] overflow-hidden ml-6 mt-2">
 				<div className="p-2">
 					<CodeBlock source={command} language="shell" />
 					<OutputContainer isExpanded={isExpanded} output={output} />

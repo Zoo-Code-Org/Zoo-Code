@@ -1,0 +1,202 @@
+// npx vitest run src/shared/__tests__/checkExistApiConfig.spec.ts
+import { providerIdentifiers, retiredProviderIdentifiers, isSecretStateKey, } from "@roo-code/types";
+import { checkExistKey } from "../checkExistApiConfig";
+describe("checkExistKey", () => {
+    it("should return false for undefined config", () => {
+        expect(checkExistKey(undefined)).toBe(false);
+    });
+    it("should return false for empty config", () => {
+        const config = {};
+        expect(checkExistKey(config)).toBe(false);
+    });
+    it("should return true when one key is defined", () => {
+        const config = {
+            apiKey: "test-key",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return true when multiple keys are defined", () => {
+        const config = {
+            apiKey: "test-key",
+            openRouterApiKey: "openrouter-key",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return true when only non-key fields are undefined", () => {
+        const config = {
+            apiKey: "test-key",
+            apiProvider: undefined,
+            anthropicBaseUrl: undefined,
+            modelMaxThinkingTokens: undefined,
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return false when all key fields are undefined", () => {
+        const config = {
+            apiKey: undefined,
+            openRouterApiKey: undefined,
+            awsRegion: undefined,
+            vertexProjectId: undefined,
+            openAiApiKey: undefined,
+            ollamaModelId: undefined,
+            lmStudioModelId: undefined,
+            geminiApiKey: undefined,
+            openAiNativeApiKey: undefined,
+            deepSeekApiKey: undefined,
+            moonshotApiKey: undefined,
+            mistralApiKey: undefined,
+            vsCodeLmModelSelector: undefined,
+            requestyApiKey: undefined,
+        };
+        expect(checkExistKey(config)).toBe(false);
+    });
+    it("should return true for fake-ai provider without API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.fakeAi,
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("recognizes keyless providers through their canonical identifiers", () => {
+        expect(checkExistKey({ apiProvider: providerIdentifiers.fakeAi })).toBe(true);
+    });
+    it("should return true for openai-codex provider without API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.openaiCodex,
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return true for qwen-code provider without API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.qwenCode,
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return false for roo provider without API key", () => {
+        const config = {
+            apiProvider: retiredProviderIdentifiers.roo,
+        };
+        expect(checkExistKey(config)).toBe(false);
+    });
+    it("should return true for kimi-code provider with OAuth auth method", () => {
+        const config = {
+            apiProvider: providerIdentifiers.kimiCode,
+            kimiCodeAuthMethod: "oauth",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("recognizes OAuth authentication through the canonical Kimi Code identifier", () => {
+        expect(checkExistKey({ apiProvider: providerIdentifiers.kimiCode, kimiCodeAuthMethod: "oauth" })).toBe(true);
+    });
+    it("should return true for kimi-code provider without auth method (defaults to OAuth)", () => {
+        const config = {
+            apiProvider: providerIdentifiers.kimiCode,
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return true for kimi-code provider with api-key auth and key present", () => {
+        const config = {
+            apiProvider: providerIdentifiers.kimiCode,
+            kimiCodeAuthMethod: "api-key",
+            kimiCodeApiKey: "test-key",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return false for kimi-code provider with api-key auth but no key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.kimiCode,
+            kimiCodeAuthMethod: "api-key",
+        };
+        expect(checkExistKey(config)).toBe(false);
+    });
+    it("should return false for zoo-gateway without session token or auth", () => {
+        const config = {
+            apiProvider: providerIdentifiers.zooGateway,
+            zooGatewayModelId: "alibaba/qwen-3.6-max-preview",
+        };
+        expect(checkExistKey(config)).toBe(false);
+        expect(checkExistKey(config, false)).toBe(false);
+    });
+    it("recognizes session authentication through the canonical Zoo Gateway identifier", () => {
+        expect(checkExistKey({ apiProvider: providerIdentifiers.zooGateway }, true)).toBe(true);
+    });
+    it("should return true for zoo-gateway when profile has zooSessionToken", () => {
+        const config = {
+            apiProvider: providerIdentifiers.zooGateway,
+            zooSessionToken: "zoo_ext_test_token",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return true for zoo-gateway when Zoo Code session auth is active", () => {
+        const config = {
+            apiProvider: providerIdentifiers.zooGateway,
+            zooGatewayModelId: "alibaba/qwen-3.6-max-preview",
+        };
+        expect(checkExistKey(config, true)).toBe(true);
+    });
+    it("should ignore zooCodeIsAuthenticated for non-zoo-gateway providers", () => {
+        const config = {
+            apiProvider: providerIdentifiers.openrouter,
+        };
+        expect(checkExistKey(config, true)).toBe(false);
+    });
+    it("should return true for a xiaomi mimo profile with its API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.mimo,
+            mimoApiKey: "mimo-ext-test-key",
+        };
+        expect(checkExistKey(config)).toBe(true);
+    });
+    it("should return false for a xiaomi mimo profile without its API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.mimo,
+        };
+        expect(checkExistKey(config)).toBe(false);
+    });
+    it("should return false for a xiaomi mimo profile with an undefined API key", () => {
+        const config = {
+            apiProvider: providerIdentifiers.mimo,
+            mimoApiKey: undefined,
+        };
+        expect(checkExistKey(config)).toBe(false);
+    });
+    // Property sweep over every provider whose settings UI binds a dedicated
+    // API key field: the gate must count a profile with only that key as
+    // configured, and the key must be a secret-state key. Mirrors the
+    // ProviderSecretGate.tla invariants ConfiguredKeyPassesGate and
+    // BoundKeyIsSecret (docs/architecture/tla/ProviderSecretGate.tla).
+    const keyBoundProviders = [
+        [providerIdentifiers.anthropic, "apiKey"],
+        [providerIdentifiers.openrouter, "openRouterApiKey"],
+        [providerIdentifiers.openai, "openAiApiKey"],
+        [providerIdentifiers.requesty, "requestyApiKey"],
+        [providerIdentifiers.unbound, "unboundApiKey"],
+        [providerIdentifiers.litellm, "litellmApiKey"],
+        [providerIdentifiers.gemini, "geminiApiKey"],
+        [providerIdentifiers.openaiNative, "openAiNativeApiKey"],
+        [providerIdentifiers.mistral, "mistralApiKey"],
+        [providerIdentifiers.deepseek, "deepSeekApiKey"],
+        [providerIdentifiers.moonshot, "moonshotApiKey"],
+        [providerIdentifiers.xai, "xaiApiKey"],
+        [providerIdentifiers.sambanova, "sambaNovaApiKey"],
+        [providerIdentifiers.zai, "zaiApiKey"],
+        [providerIdentifiers.fireworks, "fireworksApiKey"],
+        [providerIdentifiers.friendli, "friendliApiKey"],
+        [providerIdentifiers.vercelAiGateway, "vercelAiGatewayApiKey"],
+        [providerIdentifiers.opencodeGo, "opencodeGoApiKey"],
+        [providerIdentifiers.commandCode, "commandCodeApiKey"],
+        [providerIdentifiers.kenari, "kenariApiKey"],
+        [providerIdentifiers.nanogpt, "nanoGptApiKey"],
+        [providerIdentifiers.baseten, "basetenApiKey"],
+        [providerIdentifiers.minimax, "minimaxApiKey"],
+        [providerIdentifiers.kimiCode, "kimiCodeApiKey"],
+        [providerIdentifiers.mimo, "mimoApiKey"],
+    ];
+    it.each(keyBoundProviders)("counts a %s profile with only its bound key %s as configured", (identifier, fieldName) => {
+        const config = { apiProvider: identifier };
+        // The table names the bound field, so the key is assigned without a cast.
+        Object.assign(config, { [fieldName]: "test-key" });
+        expect(checkExistKey(config)).toBe(true);
+        expect(isSecretStateKey(fieldName)).toBe(true);
+    });
+});
+//# sourceMappingURL=checkExistApiConfig.spec.js.map

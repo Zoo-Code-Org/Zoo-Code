@@ -1,4 +1,5 @@
 import { markToolRejected } from "../task/toolExecutionContext"
+import { createHash } from "node:crypto"
 import fs from "fs/promises"
 import { constants as fsConstants } from "fs"
 import * as path from "path"
@@ -6,7 +7,12 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
+import {
+	CommandExecutionStatus,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
+	PersistedCommandOutput,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { buildAutoDenyReason, checkAutoApproval } from "../auto-approval"
@@ -29,6 +35,11 @@ import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
 import { Package } from "../../shared/package"
+import {
+	formatSandboxFailureHint,
+	prepareSandboxedCommand,
+	type SandboxBackend,
+} from "../../services/command/TerminalSandbox"
 import { t } from "../../i18n"
 import { getTaskDirectoryPath } from "../../utils/storage"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
@@ -215,25 +226,35 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			// stays.
 			const providerState = await provider?.getState()
 			const blanketAutoDeny = isBlanketDenyEngaged(providerState)
+			const sandboxPreview = prepareSandboxedCommand(canonicalCommand, {
+				enabled: providerState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+				allowNetwork: providerState?.terminalSandboxAllowNetwork ?? true,
+				writablePaths: providerState?.terminalSandboxWritablePaths,
+				allowedHosts: providerState?.terminalSandboxAllowedHosts,
+				cwd: workingDirectory,
+			})
 
-			// Outside blanket mode a DCG block is presented as the protected
+			// Outside blanket mode a DCG block or sensitive sandbox guard match is presented as the protected
 			// prompt. This flag governs prompt presentation only: protection is a
 			// property of the policy that produced the prompt, so the execute-time
 			// re-check re-derives it from the fresh state rather than reusing this
 			// value (below).
-			const isProtectedAsk = dcgDecision !== undefined && dcgDecision.decision === "deny" && !blanketAutoDeny
+			const isProtectedAsk =
+				((dcgDecision !== undefined && dcgDecision.decision === "deny") ||
+					sandboxPreview.requiresConfirmation) &&
+				!blanketAutoDeny
 
 			// DCG-approved commands are auto-approved by checkAutoApproval (from the
-			// passed verdict). A DCG block is either auto-denied with the guard's
-			// reason delivered to the model (blanket mode), or presented as Zoo's
-			// normal command prompt, with isProtected forcing the user to explicitly
-			// choose whether to execute it.
+			// passed verdict). A DCG block or sandbox confirmation guard is either
+			// auto-denied with the guard's reason delivered to the model (blanket mode),
+			// or presented as Zoo's normal command prompt, with isProtected forcing the
+			// user to explicitly choose whether to execute it.
 			let didApprove: boolean
-			if (dcgDecision === undefined) {
+			if (dcgDecision === undefined && !isProtectedAsk) {
 				didApprove = await askApproval("command", canonicalCommand, undefined, false, {
 					commandCwd: workingDirectory,
 				})
-			} else if (dcgDecision.decision === "allow") {
+			} else if (dcgDecision?.decision === "allow" && !isProtectedAsk) {
 				didApprove = await askApproval("command", canonicalCommand, undefined, false, {
 					dcgDecision,
 					commandCwd: workingDirectory,
@@ -352,9 +373,19 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			// Convert agent-specified timeout from seconds to milliseconds
 			const agentTimeout = resolveAgentTimeoutMs(timeoutSeconds)
 
+			const freshSandbox = prepareSandboxedCommand(canonicalCommand, {
+				enabled: freshState?.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+				allowNetwork: freshState?.terminalSandboxAllowNetwork ?? true,
+				writablePaths: freshState?.terminalSandboxWritablePaths,
+				allowedHosts: freshState?.terminalSandboxAllowedHosts,
+				cwd: workingDirectory,
+			})
+
 			const options: ExecuteCommandOptions = {
 				executionId,
 				command: canonicalCommand,
+				commandToRun: freshSandbox.wrappedCommand,
+				sandboxBackend: freshSandbox.backend,
 				customCwd,
 				workingDirectory,
 				terminalShellIntegrationDisabled,
@@ -420,6 +451,9 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 export type ExecuteCommandOptions = {
 	executionId: string
 	command: string
+	/** Optional sandbox-wrapped command to actually spawn while keeping `command` readable in UI/logs. */
+	commandToRun?: string
+	sandboxBackend?: SandboxBackend | "disabled"
 	customCwd?: string
 	/**
 	 * The directory that the approval was judged against, resolved once by the
@@ -434,11 +468,16 @@ export type ExecuteCommandOptions = {
 	toolCallId: string
 }
 
+// Store only the fingerprint of a short diagnostic, never command text or output.
+const commandFailureStreaks = new WeakMap<Task, { fingerprint?: string; count: number }>()
+
 export async function executeCommandInTerminal(
 	task: Task,
 	{
 		executionId,
 		command,
+		commandToRun,
+		sandboxBackend = "disabled",
 		customCwd,
 		workingDirectory,
 		terminalShellIntegrationDisabled = true,
@@ -447,6 +486,10 @@ export async function executeCommandInTerminal(
 		toolCallId,
 	}: ExecuteCommandOptions,
 ): Promise<[boolean, ToolResponse]> {
+	const previous = commandFailureStreaks.get(task)
+	const current = { fingerprint: undefined as string | undefined, count: 0 }
+	// An unknown outcome (timeout, disconnect, etc.) also breaks the streak.
+	commandFailureStreaks.set(task, current)
 	// Convert milliseconds back to seconds for display purposes.
 	const commandExecutionTimeoutSeconds = commandExecutionTimeout / 1000
 	let workingDir: string
@@ -468,6 +511,7 @@ export async function executeCommandInTerminal(
 	let runInBackground = false
 	let completed = false
 	let result: string = ""
+	let shortDiagnostic: string | undefined
 	let persistedResult: PersistedCommandOutput | undefined
 	let exitDetails: ExitCodeDetails | undefined
 	let shellIntegrationError: ShellIntegrationError | undefined
@@ -598,6 +642,7 @@ export async function executeCommandInTerminal(
 			}
 
 			// Continue using compressed output for UI display
+			shortDiagnostic = output && output.length <= 8192 ? output.trim() : undefined
 			result = Terminal.compressTerminalOutput(output ?? "")
 			latestCompressedOutput = result
 			completed = true
@@ -645,7 +690,7 @@ export async function executeCommandInTerminal(
 		workingDir = terminal.getCurrentWorkingDirectory()
 	}
 
-	const process = terminal.runCommand(command, callbacks)
+	const process = terminal.runCommand(commandToRun ?? command, callbacks)
 	task.terminalProcesses.set(toolCallId, process)
 
 	// Dual-timeout logic:
@@ -729,9 +774,30 @@ export async function executeCommandInTerminal(
 
 	if (completed || exitDetails) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
+		let retryHint = ""
+		if (
+			completed &&
+			!runInBackground &&
+			!persistedResult?.truncated &&
+			shortDiagnostic &&
+			!exitDetails?.signalName &&
+			exitDetails?.exitCode !== undefined &&
+			exitDetails.exitCode !== 0 &&
+			commandFailureStreaks.get(task) === current
+		) {
+			current.fingerprint = createHash("sha256")
+				.update(JSON.stringify([workingDir, exitDetails.exitCode, shortDiagnostic]))
+				.digest("hex")
+			current.count = previous?.fingerprint === current.fingerprint ? previous.count + 1 : 1
+			if (current.count === 3) {
+				retryHint =
+					"\nThe last three commands returned the same exit code and output. Before another retry, use a small check to test a different cause."
+			}
+		}
 
 		// Use persisted output format when output was truncated and spilled to disk
 		if (persistedResult?.truncated) {
+			task.markCommandOutputPersisted?.()
 			return [false, formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir)]
 		}
 
@@ -743,10 +809,12 @@ export async function executeCommandInTerminal(
 		}
 
 		const exitStatus = formatExitStatus(exitDetails)
+		const sandboxHint =
+			exitDetails?.exitCode && exitDetails.exitCode !== 0 ? formatSandboxFailureHint(result, sandboxBackend) : ""
 
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}${sandboxHint}${retryHint}`,
 		]
 	} else {
 		return [

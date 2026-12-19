@@ -57,7 +57,11 @@
 		"editOnly": "Nein, nur Nachricht bearbeiten",
 		"deleteOnly": "Nein, nur Nachricht löschen",
 		"restoreToCheckpoint": "Ja, Checkpoint wiederherstellen",
-		"proceed": "Fortfahren"
+		"proceed": "Fortfahren",
+		"revertToMessage": "Agentenaktionen rückgängig machen und zu dieser Nachricht zurückkehren",
+		"revertMessage": "Zu dieser Nachricht zurückkehren?",
+		"revertWarning": "Dadurch werden Dateiänderungen, Aktionen und Antworten des Agenten nach dieser Nachricht rückgängig gemacht bzw. entfernt und dein Text wieder ins Eingabefeld gesetzt. Dies kann nicht rückgängig gemacht werden.",
+		"revertConfirm": "Zurücksetzen"
 	},
 	"time_ago": {
 		"just_now": "gerade eben",

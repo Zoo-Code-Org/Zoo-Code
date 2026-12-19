@@ -74,6 +74,10 @@ export function filterNativeToolsForMode(
 	codeIndexManager?: CodeIndexManager,
 	settings?: {
 		todoListEnabled?: boolean
+		browserToolEnabled?: boolean
+		hasActiveSubagents?: boolean
+		hasBackgroundCommands?: boolean
+		hasTruncatedCommandOutput?: boolean
 		disabledTools?: string[]
 		modelInfo?: Pick<ModelInfo, "includedTools" | "excludedTools">
 	},
@@ -97,6 +101,10 @@ export function filterNativeToolsForMode(
 		modelInfo,
 		experiments,
 		todoListEnabled: settings?.todoListEnabled,
+		browserToolEnabled: settings?.browserToolEnabled,
+		hasActiveSubagents: settings?.hasActiveSubagents,
+		hasBackgroundCommands: settings?.hasBackgroundCommands,
+		hasTruncatedCommandOutput: settings?.hasTruncatedCommandOutput,
 		codeIndexManager,
 		allowedMcpServers,
 	})

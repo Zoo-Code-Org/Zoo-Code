@@ -1,0 +1,403 @@
+import { CodeIndexConfigManager } from "./config-manager";
+import { CodeIndexServiceFactory } from "./service-factory";
+import { CodeIndexSearchService } from "./search-service";
+import { CodeIndexOrchestrator } from "./orchestrator";
+import { CacheManager } from "./cache-manager";
+import { SembleProvider } from "./semble";
+import { RooIgnoreController } from "../../core/ignore/RooIgnoreController";
+import fs from "fs/promises";
+import ignore from "ignore";
+import path from "path";
+import { TelemetryService } from "@roo-code/telemetry";
+import { TelemetryEventName } from "@roo-code/types";
+export class CodeIndexManager {
+    // Specialized class instances
+    _configManager;
+    _stateManager;
+    _serviceFactory;
+    _orchestrator;
+    _searchService;
+    _cacheManager;
+    _sembleProvider;
+    // Flag to prevent race conditions during error recovery
+    _isRecoveringFromError = false;
+    workspacePath;
+    _folderUri;
+    context;
+    /** @internal — construct only via {@link CodeIndexManagerRegistry} */
+    constructor(workspacePath, folderUri, context, stateManager) {
+        this.workspacePath = workspacePath;
+        this._folderUri = folderUri;
+        this.context = context;
+        this._stateManager = stateManager;
+    }
+    // --- Public API ---
+    /**
+     * Returns the workspaceState key for per-folder indexing enablement,
+     * keyed by the real workspace folder URI so local/remote schemes cannot collide.
+     */
+    _workspaceEnabledKey() {
+        return "codeIndexWorkspaceEnabled:" + this._folderUri.toString(true);
+    }
+    get isWorkspaceEnabled() {
+        const explicit = this.context.workspaceState.get(this._workspaceEnabledKey(), undefined);
+        if (explicit !== undefined)
+            return explicit;
+        return this.autoEnableDefault;
+    }
+    async setWorkspaceEnabled(enabled) {
+        await this.context.workspaceState.update(this._workspaceEnabledKey(), enabled);
+    }
+    get autoEnableDefault() {
+        return this.context.globalState.get("codeIndexAutoEnableDefault", true);
+    }
+    async setAutoEnableDefault(enabled) {
+        await this.context.globalState.update("codeIndexAutoEnableDefault", enabled);
+    }
+    get onProgressUpdate() {
+        return this._stateManager.onProgressUpdate;
+    }
+    assertInitialized() {
+        if (this._sembleProvider) {
+            // When semble is active, we don't need orchestrator/searchService
+            return;
+        }
+        if (!this._configManager || !this._orchestrator || !this._searchService || !this._cacheManager) {
+            throw new Error("CodeIndexManager not initialized. Call initialize() first.");
+        }
+    }
+    get state() {
+        if (!this.isFeatureEnabled) {
+            return "Standby";
+        }
+        if (this._sembleProvider) {
+            return this._sembleProvider.state;
+        }
+        this.assertInitialized();
+        return this._orchestrator.state;
+    }
+    get isFeatureEnabled() {
+        return this._configManager?.isFeatureEnabled ?? false;
+    }
+    get isFeatureConfigured() {
+        return this._configManager?.isFeatureConfigured ?? false;
+    }
+    /** Whether configuration loading has succeeded, independently of service or indexing readiness. */
+    get isConfigurationLoaded() {
+        return this._configManager?.isConfigurationLoaded ?? false;
+    }
+    get isInitialized() {
+        try {
+            this.assertInitialized();
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    /**
+     * Initializes the manager with configuration and dependent services.
+     * Must be called before using any other methods.
+     * @returns Object indicating if a restart is needed
+     */
+    async initialize(contextProxy) {
+        // 1. ConfigManager Initialization and Configuration Loading
+        if (!this._configManager) {
+            this._configManager = new CodeIndexConfigManager(contextProxy);
+        }
+        // Load configuration once to get current state and restart requirements
+        const { requiresRestart } = await this._configManager.loadConfiguration();
+        // 2. Check if feature is enabled
+        if (!this.isFeatureEnabled) {
+            if (this._orchestrator) {
+                this._orchestrator.stopWatcher();
+            }
+            if (this._sembleProvider) {
+                this._sembleProvider.stopIndexing();
+            }
+            return { requiresRestart };
+        }
+        // 3. Check if workspace is available
+        const workspacePath = this.workspacePath;
+        if (!workspacePath) {
+            this._stateManager.setSystemState("Standby", "No workspace folder open");
+            return { requiresRestart };
+        }
+        // 4. Check workspace-level enablement (before creating expensive services)
+        if (!this.isWorkspaceEnabled) {
+            this._stateManager.setSystemState("Standby", "Indexing not enabled for this workspace");
+            return { requiresRestart };
+        }
+        // 5. CacheManager Initialization
+        if (!this._cacheManager) {
+            this._cacheManager = new CacheManager(this.context, this.workspacePath);
+            await this._cacheManager.initialize();
+        }
+        // 6. Determine if Core Services Need Recreation
+        const needsServiceRecreation = (!this._serviceFactory && !this._sembleProvider) || requiresRestart;
+        if (needsServiceRecreation) {
+            await this._recreateServices();
+        }
+        // 7. Handle Indexing Start/Restart
+        if (this._sembleProvider) {
+            // For semble, start indexing if needed
+            const shouldStartIndexing = requiresRestart || needsServiceRecreation;
+            if (shouldStartIndexing) {
+                await this._sembleProvider.startIndexing();
+            }
+        }
+        else {
+            const shouldStartOrRestartIndexing = requiresRestart ||
+                (needsServiceRecreation && (!this._orchestrator || this._orchestrator.state !== "Indexing"));
+            if (shouldStartOrRestartIndexing) {
+                this.startIndexingInBackground();
+            }
+        }
+        return { requiresRestart };
+    }
+    startIndexingInBackground() {
+        void this._orchestrator?.startIndexing().catch((error) => {
+            console.error("[CodeIndexManager] Background indexing failed:", error);
+        });
+    }
+    /**
+     * Initiates the indexing process (initial scan and starts watcher).
+     * Automatically recovers from error state if needed before starting.
+     *
+     * @important This method should NEVER be awaited as it starts a long-running background process.
+     * The indexing will continue asynchronously and progress will be reported through events.
+     */
+    async startIndexing() {
+        if (!this.isFeatureEnabled || !this.isWorkspaceEnabled) {
+            return;
+        }
+        // Delegate to semble provider if active
+        if (this._sembleProvider) {
+            await this._sembleProvider.startIndexing();
+            return;
+        }
+        // Check if we're in error state and recover if needed
+        const currentStatus = this.getCurrentStatus();
+        if (currentStatus.systemStatus === "Error") {
+            await this.recoverFromError();
+            // After recovery, we need to reinitialize since recoverFromError clears all services
+            // This will be handled by the caller (webviewMessageHandler) checking isInitialized
+            return;
+        }
+        this.assertInitialized();
+        await this._orchestrator.startIndexing();
+    }
+    /**
+     * Stops any in-progress indexing operation and the file watcher.
+     */
+    stopIndexing() {
+        if (this._sembleProvider) {
+            this._sembleProvider.stopIndexing();
+            return;
+        }
+        if (this._orchestrator) {
+            this._orchestrator.stopIndexing();
+        }
+    }
+    /**
+     * Stops the file watcher and potentially cleans up resources.
+     */
+    stopWatcher() {
+        if (!this.isFeatureEnabled) {
+            return;
+        }
+        if (this._orchestrator) {
+            this._orchestrator.stopWatcher();
+        }
+    }
+    /**
+     * Recovers from error state by clearing the error and resetting internal state.
+     * This allows the manager to be re-initialized after a recoverable error.
+     *
+     * This method clears all service instances (configManager, serviceFactory, orchestrator, searchService)
+     * to force a complete re-initialization on the next operation. This ensures a clean slate
+     * after recovering from errors such as network failures or configuration issues.
+     *
+     * @remarks
+     * - Safe to call even when not in error state (idempotent)
+     * - Does not restart indexing automatically - call initialize() after recovery
+     * - Service instances will be recreated on next initialize() call
+     * - Prevents race conditions from multiple concurrent recovery attempts
+     */
+    async recoverFromError() {
+        // Prevent race conditions from multiple rapid recovery attempts
+        if (this._isRecoveringFromError) {
+            return;
+        }
+        this._isRecoveringFromError = true;
+        try {
+            // Dispose the watcher before recovery clears its owner.
+            this._orchestrator?.stopWatcher();
+            // Clear error state
+            this._stateManager.setSystemState("Standby", "");
+        }
+        catch (error) {
+            // Log error but continue with recovery - clearing service instances is more important
+            console.error("Failed to clear error state during recovery:", error);
+        }
+        finally {
+            // Force re-initialization by clearing service instances
+            // This ensures a clean slate even if state update failed
+            this._configManager = undefined;
+            this._serviceFactory = undefined;
+            this._orchestrator = undefined;
+            this._searchService = undefined;
+            this._sembleProvider = undefined;
+            // Reset the flag after recovery is complete
+            this._isRecoveringFromError = false;
+        }
+    }
+    /**
+     * Cleans up the manager instance.
+     */
+    dispose() {
+        this.stopIndexing();
+        if (this._sembleProvider) {
+            this._sembleProvider.dispose();
+            this._sembleProvider = undefined;
+        }
+        this._stateManager.dispose();
+    }
+    /**
+     * Clears all index data by stopping the watcher, clearing the Qdrant collection,
+     * and deleting the cache file.
+     */
+    async clearIndexData() {
+        if (!this.isFeatureEnabled) {
+            return;
+        }
+        if (this._sembleProvider) {
+            await this._sembleProvider.clearIndexData();
+            return;
+        }
+        this.assertInitialized();
+        await this._orchestrator.clearIndexData();
+        await this._cacheManager.clearCacheFile();
+    }
+    // --- Private Helpers ---
+    getCurrentStatus() {
+        const status = this._stateManager.getCurrentStatus();
+        return {
+            ...status,
+            workspacePath: this.workspacePath,
+            workspaceEnabled: this.isWorkspaceEnabled,
+            autoEnableDefault: this.autoEnableDefault,
+        };
+    }
+    async searchIndex(query, directoryPrefix) {
+        if (!this.isFeatureEnabled) {
+            return [];
+        }
+        if (this._sembleProvider) {
+            return this._sembleProvider.searchIndex(query, directoryPrefix);
+        }
+        this.assertInitialized();
+        return this._searchService.searchIndex(query, directoryPrefix);
+    }
+    /**
+     * Private helper method to recreate services with current configuration.
+     * Used by both initialize() and handleSettingsChange().
+     */
+    async _recreateServices() {
+        // Stop watcher if it exists
+        if (this._orchestrator) {
+            this.stopWatcher();
+        }
+        // Dispose existing semble provider if switching away
+        if (this._sembleProvider) {
+            this._sembleProvider.dispose();
+            this._sembleProvider = undefined;
+        }
+        // Clear existing services to ensure clean state
+        this._orchestrator = undefined;
+        this._searchService = undefined;
+        // Branch: if provider is "semble", create SembleProvider instead of external services
+        if (this._configManager.currentEmbedderProvider === "semble") {
+            this._sembleProvider = new SembleProvider(this.workspacePath, this.context, this._stateManager);
+            await this._sembleProvider.initialize();
+            return;
+        }
+        // (Re)Initialize service factory for external providers
+        this._serviceFactory = new CodeIndexServiceFactory(this._configManager, this.workspacePath, this._cacheManager);
+        const ignoreInstance = ignore();
+        const workspacePath = this.workspacePath;
+        if (!workspacePath) {
+            this._stateManager.setSystemState("Standby", "");
+            return;
+        }
+        // Create .gitignore instance
+        const ignorePath = path.join(workspacePath, ".gitignore");
+        try {
+            const content = await fs.readFile(ignorePath, "utf8");
+            ignoreInstance.add(content);
+            ignoreInstance.add(".gitignore");
+        }
+        catch (error) {
+            // Should never happen: reading file failed even though it exists
+            console.error("Unexpected error loading .gitignore:", error);
+            TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
+                error: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined,
+                location: "_recreateServices",
+            });
+        }
+        // Create RooIgnoreController instance
+        const rooIgnoreController = new RooIgnoreController(workspacePath);
+        await rooIgnoreController.initialize();
+        // (Re)Create shared service instances
+        const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(this.context, this._cacheManager, ignoreInstance, rooIgnoreController);
+        // (Re)Initialize orchestrator
+        this._orchestrator = new CodeIndexOrchestrator(this._configManager, this._stateManager, this.workspacePath, this._cacheManager, vectorStore, scanner, fileWatcher);
+        // (Re)Initialize search service
+        this._searchService = new CodeIndexSearchService(this._configManager, this._stateManager, embedder, vectorStore);
+        // Clear any error state after successful recreation
+        this._stateManager.setSystemState("Standby", "");
+    }
+    /**
+     * Handle code index settings changes.
+     * This method should be called when code index settings are updated
+     * to ensure the CodeIndexConfigManager picks up the new configuration.
+     * If the configuration changes require a restart, the service will be restarted.
+     */
+    async handleSettingsChange() {
+        if (this._configManager) {
+            const { requiresRestart } = await this._configManager.loadConfiguration();
+            const isFeatureEnabled = this.isFeatureEnabled;
+            const isFeatureConfigured = this.isFeatureConfigured;
+            // If feature is disabled, stop the service (including any active scan)
+            if (!isFeatureEnabled) {
+                this.stopIndexing();
+                this._stateManager.setSystemState("Standby", "Code indexing is disabled");
+                return;
+            }
+            if (requiresRestart && isFeatureEnabled && isFeatureConfigured) {
+                try {
+                    // Ensure cacheManager is initialized before recreating services
+                    if (!this._cacheManager) {
+                        this._cacheManager = new CacheManager(this.context, this.workspacePath);
+                        await this._cacheManager.initialize();
+                    }
+                    // Recreate services with new configuration
+                    await this._recreateServices();
+                }
+                catch (error) {
+                    // Error state already set in _recreateServices
+                    console.error("Failed to recreate services:", error);
+                    TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
+                        error: error instanceof Error ? error.message : String(error),
+                        stack: error instanceof Error ? error.stack : undefined,
+                        location: "handleSettingsChange",
+                    });
+                    // Re-throw the error so the caller knows validation failed
+                    throw error;
+                }
+            }
+        }
+    }
+}
+//# sourceMappingURL=manager.js.map

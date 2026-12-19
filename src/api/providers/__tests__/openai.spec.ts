@@ -3446,4 +3446,49 @@ describe("OpenAiHandler lone surrogate sanitization (#461)", () => {
 		expect(request.stream).toBeUndefined()
 		expectNoLoneSurrogates(request)
 	})
+
+	it("forwards metadata.reasoningEffort only when custom model reasoningEffort is unset", async () => {
+		const adaptiveHandler = new OpenAiHandler(
+			makeApiHandlerOptions({
+				openAiApiKey: "test-api-key",
+				openAiModelId: "gpt-4",
+				openAiBaseUrl: "https://api.openai.com/v1",
+				openAiCustomModelInfo: {
+					...openAiModelInfoSaneDefaults,
+					supportsReasoningEffort: ["low", "medium", "high"],
+					reasoningEffort: undefined,
+				},
+			}),
+		)
+
+		await collectStream(
+			adaptiveHandler.createMessage("system", [{ role: "user", content: "hi" }], {
+				taskId: "task-1",
+				reasoningEffort: "low",
+			}),
+		)
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low")
+
+		mockCreate.mockClear()
+		const explicitHandler = new OpenAiHandler(
+			makeApiHandlerOptions({
+				openAiApiKey: "test-api-key",
+				openAiModelId: "gpt-4",
+				openAiBaseUrl: "https://api.openai.com/v1",
+				openAiCustomModelInfo: {
+					...openAiModelInfoSaneDefaults,
+					supportsReasoningEffort: ["low", "medium", "high"],
+					reasoningEffort: "high",
+				},
+			}),
+		)
+
+		await collectStream(
+			explicitHandler.createMessage("system", [{ role: "user", content: "hi" }], {
+				taskId: "task-2",
+				reasoningEffort: "low",
+			}),
+		)
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("high")
+	})
 })

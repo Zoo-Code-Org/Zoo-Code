@@ -3341,5 +3341,44 @@ describe("AwsBedrockHandler", () => {
 				clearTimeout(timeoutHandle)
 			})
 		})
+
+		it("adapts Bedrock output_config.effort and budget_tokens when metadata.reasoningEffort is set", async () => {
+			mockConverseStreamCommand.mockClear()
+			const adaptiveHandler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-opus-4-7",
+				awsAccessKey: "test-access-key",
+				awsSecretKey: "test-secret-key",
+				awsRegion: "us-east-1",
+				enableReasoningEffort: true,
+			})
+			await adaptiveHandler
+				.createMessage("System prompt", messages, makeCreateMessageMetadata({ reasoningEffort: "low" }))
+				.next()
+			expect(mockConverseStreamCommand.mock.calls[0][0].additionalModelRequestFields).toEqual(
+				expect.objectContaining({
+					output_config: { effort: "low" },
+				}),
+			)
+
+			mockConverseStreamCommand.mockClear()
+			const budgetHandler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-3-7-sonnet-20250219-v1:0",
+				awsAccessKey: "test-access-key",
+				awsSecretKey: "test-secret-key",
+				awsRegion: "us-east-1",
+				enableReasoningEffort: true,
+			})
+			await budgetHandler
+				.createMessage("System prompt", messages, makeCreateMessageMetadata({ reasoningEffort: "low" }))
+				.next()
+			expect(mockConverseStreamCommand.mock.calls[0][0].additionalModelRequestFields).toEqual(
+				expect.objectContaining({
+					thinking: {
+						type: "enabled",
+						budget_tokens: 2048,
+					},
+				}),
+			)
+		})
 	})
 })

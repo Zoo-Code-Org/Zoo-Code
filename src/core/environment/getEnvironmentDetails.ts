@@ -1,4 +1,5 @@
 import path from "path"
+import { DEFAULT_MAX_WORKSPACE_FILES } from "@roo-code/types"
 import os from "os"
 
 import * as vscode from "vscode"
@@ -23,7 +24,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 
 	const clineProvider = cline.providerRef.deref()
 	const state = await clineProvider?.getState()
-	const { maxWorkspaceFiles = 200 } = state ?? {}
+	const { maxWorkspaceFiles = DEFAULT_MAX_WORKSPACE_FILES } = state ?? {}
 
 	// It could be useful for cline to know if the user went from one or no
 	// file to another between messages, so we always include this context.
@@ -82,7 +83,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		// Wait for terminals to cool down.
 		await pWaitFor(() => busyTerminals.every((t) => !TerminalRegistry.isProcessHot(t.id)), {
 			interval: 100,
-			timeout: 5_000,
+			timeout: 2_000,
 		}).catch(() => {})
 	}
 
@@ -182,7 +183,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		const timeZoneOffsetHours = Math.floor(Math.abs(timeZoneOffset))
 		const timeZoneOffsetMinutes = Math.abs(Math.round((Math.abs(timeZoneOffset) - timeZoneOffsetHours) * 60))
 		const timeZoneOffsetStr = `${timeZoneOffset >= 0 ? "+" : "-"}${timeZoneOffsetHours}:${timeZoneOffsetMinutes.toString().padStart(2, "0")}`
-		details += `\n\n# Current Time\nCurrent time in ISO 8601 UTC format: ${now.toISOString()}\nUser time zone: ${timeZone}, UTC${timeZoneOffsetStr}`
+		const currentUtcMinute = `${now.toISOString().slice(0, 16)}Z`
+		details += `\n\n# Current Time\nCurrent time in ISO 8601 UTC format: ${currentUtcMinute}\nUser time zone: ${timeZone}, UTC${timeZoneOffsetStr}`
 	}
 
 	// Add git status information (if enabled with maxGitStatusFiles > 0).
@@ -228,7 +230,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			// permission popup.
 			details += "(Desktop files not shown automatically. Use list_files to explore if needed.)"
 		} else {
-			const maxFiles = maxWorkspaceFiles ?? 200
+			const maxFiles = maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES
 
 			// Early return for limit of 0
 			if (maxFiles === 0) {
@@ -236,17 +238,24 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			} else {
 				try {
 					const [files, didHitLimit] = await listFiles(cline.cwd, true, maxFiles)
-					const { showRooIgnoredFiles = false } = state ?? {}
 
-					const result = formatResponse.formatFilesList(
-						cline.cwd,
-						files,
-						didHitLimit,
-						cline.rooIgnoreController,
-						showRooIgnoredFiles,
-					)
+					if (didHitLimit) {
+						// A truncated recursive listing stops inside one subtree and wastes
+						// tokens without showing the layout; let the model call list_files.
+						details += `(Workspace has more than ${maxFiles} files; use list_files on specific subdirectories to explore.)`
+					} else {
+						const { showRooIgnoredFiles = false } = state ?? {}
 
-					details += result
+						const result = formatResponse.formatFilesList(
+							cline.cwd,
+							files,
+							didHitLimit,
+							cline.rooIgnoreController,
+							showRooIgnoredFiles,
+						)
+
+						details += result
+					}
 				} catch (error) {
 					details += `(File listing unavailable: ${error instanceof Error ? error.message : String(error)})`
 				}

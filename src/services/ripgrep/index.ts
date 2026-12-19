@@ -74,6 +74,9 @@ interface SearchLineResult {
 // Constants
 const MAX_RESULTS = 300
 const MAX_LINE_LENGTH = 500
+/** Hard cap on match lines emitted by formatResults; MAX_RESULTS caps files,
+ * so without this many matches in few files could flood the context. */
+const MAX_SEARCH_OUTPUT_LINES = 500
 
 /**
  * Truncates a line if it exceeds the maximum length
@@ -258,7 +261,7 @@ export async function regexSearchFiles(
 	return formatResults(filteredResults, cwd)
 }
 
-function formatResults(fileResults: SearchFileResult[], cwd: string): string {
+export function formatResults(fileResults: SearchFileResult[], cwd: string): string {
 	const groupedResults: { [key: string]: SearchResult[] } = {}
 
 	const totalResults = fileResults.reduce((sum, file) => sum + file.searchResults.length, 0)
@@ -279,22 +282,35 @@ function formatResults(fileResults: SearchFileResult[], cwd: string): string {
 		}
 	})
 
+	let emittedLines = 0
+	let truncatedByLines = false
+
 	for (const [filePath, fileResults] of Object.entries(groupedResults)) {
+		if (truncatedByLines) break
 		output += `# ${filePath.toPosix()}\n`
 
-		fileResults.forEach((result) => {
+		for (const result of fileResults) {
+			if (truncatedByLines) break
 			// Only show results with at least one line
 			if (result.lines.length > 0) {
-				// Show all lines in the result
 				result.lines.forEach((line) => {
+					if (emittedLines >= MAX_SEARCH_OUTPUT_LINES) {
+						truncatedByLines = true
+						return
+					}
 					const lineNumber = String(line.line).padStart(3, " ")
 					output += `${lineNumber} | ${line.text.trimEnd()}\n`
+					emittedLines++
 				})
-				output += "----\n"
+				if (!truncatedByLines) output += "----\n"
 			}
-		})
+		}
 
 		output += "\n"
+	}
+
+	if (truncatedByLines) {
+		output += `...(output truncated at ${MAX_SEARCH_OUTPUT_LINES} lines; narrow the search)\n`
 	}
 
 	return output.trim()

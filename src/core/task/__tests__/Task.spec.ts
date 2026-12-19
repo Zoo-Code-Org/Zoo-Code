@@ -58,6 +58,11 @@ import { manageContext } from "../../context-management"
 import * as buildTools from "../build-tools"
 
 type TaskTestAccess = {
+	getRuntimeToolFlags: () => {
+		hasActiveSubagents: boolean
+		hasBackgroundCommands: boolean
+		hasTruncatedCommandOutput: boolean
+	}
 	getSystemPrompt: (
 		requestState: ProviderState | undefined,
 		requestModelInfo?: ModelInfo,
@@ -4413,6 +4418,41 @@ describe("Cline", () => {
 			// The returned tool error names the missing parameter.
 			expect(withPath).toContain("path")
 			expect(withoutPath).toContain("command")
+		})
+	})
+
+	describe("getRuntimeToolFlags", () => {
+		it("reports truncated command output from persisted artifacts in history or the live flag", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const access = getTaskTestAccess(task)
+
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(false)
+
+			task.apiConversationHistory = [
+				{
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "call_1",
+							content: "Output (12 KB) persisted. Artifact ID: cmd-123.txt",
+						} as never,
+					],
+					ts: 1,
+				},
+			]
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(true)
+
+			task.apiConversationHistory = []
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(false)
+
+			task.markCommandOutputPersisted()
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(true)
 		})
 	})
 

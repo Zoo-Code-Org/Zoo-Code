@@ -22,7 +22,13 @@
 	"fileChangesInConversation": {
 		"header_one": "{{count}} bestand gewijzigd in dit gesprek",
 		"header_other": "{{count}} bestanden gewijzigd in dit gesprek",
-		"lineStatsAriaLabel": "Regels toegevoegd: {{added}}, regels verwijderd: {{removed}}"
+		"lineStatsAriaLabel": "Regels toegevoegd: {{added}}, regels verwijderd: {{removed}}",
+		"review": "Controleren",
+		"acceptAll": "Alles accepteren",
+		"rejectAll": "Alles weigeren",
+		"acceptFile": "Wijzigingen in dit bestand accepteren",
+		"rejectFile": "Wijzigingen in dit bestand weigeren",
+		"deleteFile": "Dit bestand van de schijf verwijderen"
 	},
 	"retry": {
 		"title": "Opnieuw proberen",
@@ -115,7 +121,47 @@
 		"description": "Kies het model dat voor deze API-configuratie wordt gebruikt.",
 		"searchPlaceholder": "Modellen zoeken...",
 		"unsupportedTooltip": "Het model van deze provider wordt in de Instellingen geconfigureerd",
-		"loading": "Modellen laden..."
+		"loading": "Modellen laden...",
+		"pinnedProfiles": "Vastgezette profielen",
+		"manageProfiles": "Profielen",
+		"pinnedModels": "Vastgezette modellen",
+		"allModels": "Alle modellen",
+		"usage": "Gebruik",
+		"resetSoon": "Wordt binnenkort hersteld",
+		"resetInDaysHours": "Hersteld over {{days}}d {{hours}}u",
+		"resetInHoursMinutes": "Hersteld over {{hours}}u {{minutes}}m",
+		"resetInMinutes": "Hersteld over {{minutes}}m",
+		"contextShort": "context",
+		"outputShort": "uitvoer",
+		"reasoningSupported": "redeneren",
+		"reasoningNotSupported": "Redeneren niet ondersteund",
+		"imagesSupported": "Afbeeldingen (visie)",
+		"imagesNotSupported": "Afbeeldingen niet ondersteund",
+		"cacheSupported": "Prompt-cache",
+		"cacheNotSupported": "Geen prompt-cache",
+		"toolsSupported": "Toolaanroepen",
+		"toolsNotSupported": "Tools niet ondersteund",
+		"effortTitle": "Redeneerinspanning",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
+		"effortShort": {
+			"off": "Uit",
+			"minimal": "Min",
+			"low": "Laag",
+			"medium": "Gem.",
+			"high": "Hoog",
+			"xhigh": "xHoog",
+			"max": "Max"
+		},
+		"effortLevels": {
+			"none": "Geen",
+			"minimal": "Minimaal",
+			"low": "Laag",
+			"medium": "Gemiddeld",
+			"high": "Hoog",
+			"xhigh": "Extra hoog",
+			"max": "Maximaal"
+		}
 	},
 	"lockApiConfigAcrossModes": "API-configuratie vergrendelen voor alle modi in deze werkruimte",
 	"unlockApiConfigAcrossModes": "API-configuratie is vergrendeld voor alle modi in deze werkruimte (klik om te ontgrendelen)",
@@ -127,7 +173,33 @@
 		"settings": "Modus Instellingen",
 		"description": "Gespecialiseerde persona's die het gedrag van Zoo aanpassen.",
 		"searchPlaceholder": "Zoek modi...",
-		"noResults": "Geen resultaten gevonden"
+		"noResults": "Geen resultaten gevonden",
+		"modes": {
+			"architect": {
+				"name": "Architect",
+				"description": "Plan en ontwerp vóór implementatie"
+			},
+			"code": {
+				"name": "Code",
+				"description": "Schrijf, wijzig en refactor code"
+			},
+			"ask": {
+				"name": "Vraag",
+				"description": "Krijg antwoorden en uitleg"
+			},
+			"debug": {
+				"name": "Debuggen",
+				"description": "Diagnosticeer en los softwareproblemen op"
+			},
+			"orchestrator": {
+				"name": "Orchestrator",
+				"description": "Coördineer taken over meerdere modi"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Past zich automatisch aan de taak aan"
+			}
+		}
 	},
 	"addImages": "Afbeeldingen toevoegen aan bericht",
 	"pressToSend": "Druk op {{keyCombination}} om te verzenden",
@@ -202,7 +274,8 @@
 		"wantsToGenerateImage": "Zoo wil een afbeelding genereren",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo wil een afbeelding genereren buiten de werkruimte",
 		"wantsToGenerateImageProtected": "Zoo wil een afbeelding genereren op een beschermde locatie",
-		"didGenerateImage": "Zoo heeft een afbeelding gegenereerd"
+		"didGenerateImage": "Zoo heeft een afbeelding gegenereerd",
+		"outsideWorkspaceBadge": "Buiten project"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo wil de bovenliggende bestanden in deze map bekijken",
@@ -295,7 +368,18 @@
 		"triggerLabel_other": "{{count}} automatisch goedgekeurd",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Ingeschakeld",
-		"toggleAriaLabel": "Automatisch goedkeuren in- of uitschakelen"
+		"toggleAriaLabel": "Automatisch goedkeuren in- of uitschakelen",
+		"askForApproval": "Om goedkeuring vragen",
+		"executeScopeDcg": "Opdrachten: DCG-beveiliging",
+		"executeScopeAll": "Opdrachten: alle (*)",
+		"executeScopeList": "Opdrachten: toestemmingslijst ({{count}})",
+		"allowAllCommands": "Alle (*)",
+		"outsideScopeAsk": "Buiten project: vragen",
+		"outsideScopeNoProject": "Geen project: vraagt buiten",
+		"outsideScopeRisky": "Buiten project: risicovol",
+		"outsideWorkspaceAllow": "Toestaan",
+		"outsideWorkspaceAllowed": "Aan",
+		"outsideWorkspaceTooltip": "Let op: laat actieve auto-approve-regels bestanden, commando’s en browser buiten het project zonder bevestiging gebruiken."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} uitgebracht",
@@ -337,7 +421,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Kopiëren naar invoer (zelfde als shift + klik)",
-		"timerPrefix": "Automatisch goedkeuren ingeschakeld. Selecteren in {{seconds}}s…"
+		"timerPrefix": "Automatisch goedkeuren ingeschakeld. Selecteren in {{seconds}}s…",
+		"recommended": "Aanbevolen",
+		"otherPlaceholder": "Typ je eigen antwoord…",
+		"otherRowPlaceholder": "Anders (schrijf je antwoord)",
+		"multiSelect": "Meerdere selecteren",
+		"continue": "Doorgaan",
+		"skip": "Overslaan",
+		"submit": "Verzenden",
+		"submitSelected": "Verzenden ({{count}})",
+		"prevQuestion": "Vorige vraag",
+		"nextQuestion": "Volgende vraag",
+		"collapse": "Invouwen",
+		"expand": "Uitvouwen"
 	},
 	"costs": {
 		"totalWithSubtasks": "Totale kosten (inclusief subtaken): ${{cost}}",
@@ -442,15 +538,16 @@
 	},
 	"queuedMessages": {
 		"title": "Berichten in wachtrij",
-		"clickToEdit": "Klik om bericht te bewerken"
+		"clickToEdit": "Klik om bericht te bewerken",
+		"sendNow": "Nu verzenden",
+		"edit": "Bewerken",
+		"delete": "Verwijderen"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo wil een slash commando uitvoeren",
 		"didRun": "Zoo heeft een slash commando uitgevoerd"
 	},
 	"todo": {
-		"partial": "{{completed}} van {{total}} to-do's voltooid",
-		"complete": "{{total}} to-do's voltooid",
 		"updated": "De to-do-lijst is bijgewerkt",
 		"listUpdated": "Takenlijst bijgewerkt",
 		"userEdit": "Gebruikersbewerking",
@@ -490,11 +587,11 @@
 		"openSettings": "Instellingen openen"
 	},
 	"zooCodeAuth": {
-		"signIn": "Inloggen bij Zoo Code",
+		"signIn": "Inloggen bij Zoo Cloud",
 		"goToDashboard": "Naar dashboard",
 		"signOut": "Uitloggen",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Verbonden"
 	},
 	"arguments": "Argumenten:",
@@ -508,5 +605,115 @@
 	"diffView": {
 		"hiddenLines_one": "{{count}} verborgen regel",
 		"hiddenLines_other": "{{count}} verborgen regels"
+	},
+	"selectProfile": "Profiel selecteren",
+	"projectSelector": {
+		"openFolder": "Map openen",
+		"noProject": "Geen project",
+		"currentProject": "Project: {{name}}",
+		"selectProject": "Project selecteren",
+		"searchPlaceholder": "Projecten zoeken..."
+	},
+	"addPhotos": "Foto's toevoegen",
+	"mentionFile": "Bestand vermelden",
+	"composerActions": "Acties voor opsteller",
+	"composerMenu": {
+		"files": "Bestanden",
+		"folder": "Map",
+		"mentions": "Vermeldingen",
+		"actions": "Acties",
+		"browser": "Browser",
+		"browserOn": "Aan",
+		"browserOff": "Uit",
+		"sandbox": "Sandbox",
+		"sandboxOn": "Aan",
+		"sandboxOff": "Uit"
+	},
+	"browser": {
+		"wantsTo": "Zoo wil een browseractie uitvoeren ({{action}})",
+		"did": "Zoo heeft een browseractie uitgevoerd ({{action}})",
+		"actions": {
+			"launch": "pagina openen",
+			"click": "klik",
+			"type": "tekst typen",
+			"fill": "veld invullen",
+			"press_key": "toets indrukken",
+			"wait": "wachten",
+			"hover": "zweven",
+			"scroll_down": "omlaag scrollen",
+			"scroll_up": "omhoog scrollen",
+			"close": "browser sluiten"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo wil {{count}} subagent(s) uitvoeren",
+		"running": "Subagents ({{completed}}/{{total}})",
+		"completed": "Subagents ({{completed}}/{{total}} klaar)",
+		"readOnly": "alleen-lezen",
+		"writeWorktree": "worktree",
+		"writeShared": "schrijven",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} bestand(en)",
+		"worktreeBranch": "Branch",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Samenvoegen",
+		"discardWorktree": "Verwerpen",
+		"worktreeMerged": "Worktree samengevoegd met hoofdwerkruimte",
+		"worktreeDiscarded": "Worktree-wijzigingen verworpen"
+	},
+	"plan": {
+		"wantsToPresent": "Voorgesteld plan",
+		"presented": "Plan",
+		"approve": "Goedkeuren en implementeren",
+		"revise": "Plan herzien"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo wil URL ophalen",
+		"fetchedUrl": "URL opgehaald",
+		"wantsToSearchWeb": "Zoo wil zoeken op het web",
+		"searchedWeb": "Gezocht op het web",
+		"wantsToCheckDiagnostics": "Zoo wil diagnostiek inspecteren",
+		"checkedDiagnostics": "Diagnostiek gecontroleerd",
+		"workspaceScope": "werkruimte",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Bericht sturen naar subagent",
+		"mergeWorktree": "Subagent-worktree samenvoegen",
+		"discardWorktree": "Subagent-worktree verwerpen",
+		"memoryAction": "Geheugen ({{action}})",
+		"readBackground": "Uitvoer van achtergrondopdracht lezen",
+		"stopBackground": "Achtergrondopdracht stoppen",
+		"widgetTitle": "Interactieve widget",
+		"widgetLoading": "Interactieve widget maken..."
+	},
+	"markdown": {
+		"widgetTitle": "Interactieve widget",
+		"alerts": {
+			"note": "Opmerking",
+			"tip": "Tip",
+			"important": "Belangrijk",
+			"warning": "Waarschuwing",
+			"caution": "Voorzichtig"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} gewerkt",
+		"working": "Bezig",
+		"running": "Uitvoeren: {{action}}",
+		"steps_one": "{{count}} stap",
+		"steps_other": "{{count}} stappen",
+		"actions": {
+			"readingFiles": "bestanden lezen",
+			"editingFiles": "bestanden bewerken",
+			"searchingCode": "code doorzoeken",
+			"runningCommand": "opdracht",
+			"browsing": "browser",
+			"thinking": "redenering",
+			"updatingPlan": "stappen bijwerken",
+			"working": "taak"
+		}
+	},
+	"liveChecklist": {
+		"title": "Taakvoortgang",
+		"progress": "{{completed}}/{{total}}"
 	}
 }

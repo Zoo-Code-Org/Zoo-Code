@@ -1,5 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
+import { discoverSubfolderRooDirectories } from "../../../../services/roo-config"
 import { addCustomInstructions, loadRuleFiles, type InstructionFailureCollector } from "../custom-instructions"
 
 vi.mock("fs/promises", () => ({
@@ -8,7 +9,7 @@ vi.mock("fs/promises", () => ({
 vi.mock("../../../../services/roo-config", () => ({
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo"), path.join(cwd, "child", ".roo")],
-	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd, path.join(cwd, "child")],
+	discoverSubfolderRooDirectories: vi.fn(),
 }))
 
 const workspace = path.resolve("workspace")
@@ -32,6 +33,35 @@ function build(failures?: InstructionFailureCollector, mode = "code", cwd = work
 }
 
 describe("instruction refresh failure collection", () => {
+	it("shares one subfolder scan per prompt and sees new directories on the next request", async () => {
+		const child = path.join(workspace, "child")
+		const roo = path.join(child, ".roo")
+		const discover = vi.mocked(discoverSubfolderRooDirectories)
+		discover.mockResolvedValueOnce([]).mockResolvedValueOnce([roo])
+		vi.mocked(fs.lstat).mockResolvedValue(fileStats as never)
+		vi.mocked(fs.readFile).mockImplementation(async (filename) => {
+			if (filename === path.join(child, "AGENTS.md")) return "child instructions"
+			throw missing
+		})
+		const withSubfolders = () =>
+			addCustomInstructions("", "", workspace, "architect", {
+				settings: {
+					enableSubfolderRules: true,
+					useAgentRules: true,
+					todoListEnabled: true,
+					newTaskRequireTodos: false,
+				},
+			})
+		await build()
+		expect(discover).not.toHaveBeenCalled()
+		expect(await withSubfolders()).not.toContain("child instructions")
+		expect(discover).toHaveBeenCalledTimes(1)
+		expect(await withSubfolders()).toContain("child instructions")
+		expect(discover).toHaveBeenCalledTimes(2)
+		expect(fs.stat).toHaveBeenCalledWith(path.join(roo, "rules-architect"))
+		expect(fs.stat).toHaveBeenCalledWith(path.join(roo, "rules"))
+	})
+
 	it.each(["ENOENT", "ENOTDIR", "EISDIR"])("does not report absent %s sources", async (code) => {
 		vi.mocked(fs.stat).mockRejectedValue({ code })
 		vi.mocked(fs.lstat).mockRejectedValue({ code })
