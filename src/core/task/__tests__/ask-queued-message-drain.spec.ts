@@ -134,6 +134,15 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.messages.map((message) => message.text)).toEqual(["keep this feedback"])
 	})
 
+	it("does not claim queued feedback for a partial ask", async () => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("keep me")
+
+		await expect(task.ask("tool", JSON.stringify({ tool: "readFile" }), true)).rejects.toThrow("new partial")
+
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("keep me")
+	})
+
 	it.each(["finishTask", "newTask"])("queued feedback overrides auto-approval for %s", async (tool) => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowSubtasks: true }),
