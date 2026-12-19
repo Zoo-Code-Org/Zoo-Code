@@ -1,6 +1,8 @@
 import http from "node:http"
 import { once } from "node:events"
 
+import OpenAI from "openai"
+
 import { getZooGatewayModels } from "../zoo-gateway"
 
 vi.mock("../../../../services/zoo-code-auth", () => ({
@@ -8,7 +10,7 @@ vi.mock("../../../../services/zoo-code-auth", () => ({
 	resolveZooGatewaySessionToken: () => "dummy-token",
 }))
 
-it("does not forward a session token through a model-discovery redirect", async () => {
+it("does not forward a session token or prompt through a gateway redirect", async () => {
 	let redirectedRequests = 0
 	const target = http.createServer((_request, response) => {
 		redirectedRequests++
@@ -28,6 +30,19 @@ it("does not forward a session token through a model-discovery redirect", async 
 		if (!address || typeof address === "string") throw new Error("Source server has no port")
 		process.env.ZOO_GATEWAY_TEST_BASE_URL = `http://127.0.0.1:${address.port}`
 		expect(await getZooGatewayModels()).toEqual({})
+		expect(redirectedRequests).toBe(0)
+		const client = new OpenAI({
+			apiKey: "dummy-token",
+			baseURL: `${process.env.ZOO_GATEWAY_TEST_BASE_URL}/api/gateway/v1`,
+			fetchOptions: { redirect: "manual" },
+			maxRetries: 0,
+		})
+		await expect(
+			client.chat.completions.create({
+				model: "test-model",
+				messages: [{ role: "user", content: "private prompt" }],
+			}),
+		).rejects.toThrow()
 		expect(redirectedRequests).toBe(0)
 	} finally {
 		delete process.env.ZOO_GATEWAY_TEST_BASE_URL

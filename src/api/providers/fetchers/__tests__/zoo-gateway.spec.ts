@@ -103,9 +103,12 @@ describe("Zoo Gateway Fetchers", () => {
 		it("uses the configured staging endpoint when its base URL ends in a slash", async () => {
 			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.example.test/")
 			expect(getConfiguredZooGatewayBaseUrl()).toBe("https://staging.example.test/api/gateway/v1")
+			expect(getTrustedZooGatewayBaseUrl("https://staging.example.test//api/gateway/v1")).toBe(
+				"https://staging.example.test/api/gateway/v1",
+			)
 			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
 			mockedAxios.get.mockResolvedValueOnce(mockResponse)
-			await getZooGatewayModels({ zooGatewayBaseUrl: "https://staging.example.test/api/gateway/v1" })
+			await getZooGatewayModels({ zooGatewayBaseUrl: "https://staging.example.test//api/gateway/v1" })
 			expect(mockedAxios.get).toHaveBeenCalledWith(
 				"https://staging.example.test/api/gateway/v1/models",
 				expect.objectContaining({ maxRedirects: 0 }),

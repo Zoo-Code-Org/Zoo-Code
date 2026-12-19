@@ -5,7 +5,9 @@
 \* Invariant: every request has the configured gateway destination.
 \* Expect: the base policy holds; omitted URL or redirect guard fails.
 \* Review ratchet: PR #3000 initial review adds a redirect case; PR #2993
-\* review adds completion-body redirect forwarding (1 covered, 1 added).
+\* review adds completion-body redirect forwarding; candidate review adds
+\* saved legacy URL compatibility (1 covered, 2 added). Equivalent includes
+\* the exact old double-slash profile URL, which the runtime canonicalizes.
 \* Model gap: URL parsing and HTTP transport are oracles; real-code tests replay them.
 \* Cost: one bounded model and one redirect transport regression.
 \* Result: base 16 states pass; FollowRedirect 13 states and NoProfileGuard

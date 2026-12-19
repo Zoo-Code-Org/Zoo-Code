@@ -22,9 +22,10 @@ export function getTrustedZooGatewayBaseUrl(profileBaseUrl?: string): string | u
 		const profile = new URL(profileBaseUrl)
 		const trusted = new URL(baseUrl)
 		if (profile.username || profile.password || profile.search || profile.hash) return undefined
-		return profile.origin === trusted.origin && profile.pathname.replace(/\/$/, "") === trusted.pathname
-			? baseUrl
-			: undefined
+		const legacy = new URL(`${getZooCodeBaseUrl()}/api/gateway/v1`)
+		const matchesConfiguredPath =
+			profile.pathname.replace(/\/$/, "") === trusted.pathname || profile.pathname === legacy.pathname
+		return profile.origin === trusted.origin && matchesConfiguredPath ? baseUrl : undefined
 	} catch {
 		return undefined
 	}
