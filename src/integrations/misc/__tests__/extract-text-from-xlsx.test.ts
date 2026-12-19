@@ -286,6 +286,21 @@ describe("formatWorkbook", () => {
 			expect(formatWorkbook(workbook)).toBe("--- Sheet: Sparse tail ---\n[... truncated at row 100000 ...]")
 		})
 
+		it("does not probe every missing row above the row limit", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("High row")
+			sheet.getCell("A1048576").value = "excluded"
+			const findRow = sheet.findRow.bind(sheet)
+			let calls = 0
+			sheet.findRow = (rowNumber) => {
+				calls++
+				return findRow(rowNumber)
+			}
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: High row ---\n[... truncated at row 1048576 ...]")
+			expect(calls).toBeLessThanOrEqual(50000)
+		})
+
 		it("charges styled blank rows before scanning a later populated row", async () => {
 			const workbook = new ExcelJS.Workbook()
 			const sheet = workbook.addWorksheet("Styled blanks")

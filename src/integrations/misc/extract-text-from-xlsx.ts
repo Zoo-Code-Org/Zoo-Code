@@ -62,6 +62,7 @@ export async function extractTextFromXLSX(source: Buffer): Promise<string> {
 export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 	let excelText = ""
 	let remainingCells = CELL_LIMIT
+	const rowLimitReached = Symbol()
 	const workbookLimitReached = Symbol()
 	// Keep room for the truncation notice inside the text limit.
 	const textLimit = TEXT_LIMIT - WORKBOOK_TRUNCATED.length - 1
@@ -83,16 +84,9 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 
 			// findRow skips gaps without creating them. eachRow filters styled blank
 			// rows through hasValues before the cell budget can count them.
-			for (let rowNumber = 1; rowNumber <= worksheet.rowCount; rowNumber++) {
+			for (let rowNumber = 1; rowNumber <= Math.min(worksheet.rowCount, ROW_LIMIT); rowNumber++) {
 				const row = worksheet.findRow(rowNumber)
 				if (!row) {
-					continue
-				}
-				if (rowNumber > ROW_LIMIT) {
-					if (row.hasValues) {
-						append(`[... truncated at row ${rowNumber} ...]\n`)
-						break
-					}
 					continue
 				}
 
@@ -123,6 +117,22 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 						throw workbookLimitReached
 					}
 					append(rowText + "\t".repeat(trailing) + "\n")
+				}
+			}
+
+			if (worksheet.rowCount > ROW_LIMIT) {
+				try {
+					// ExcelJS filters blank rows here. Throw to stop at the first data row.
+					worksheet.eachRow((_row, rowNumber) => {
+						if (rowNumber > ROW_LIMIT) {
+							append(`[... truncated at row ${rowNumber} ...]\n`)
+							throw rowLimitReached
+						}
+					})
+				} catch (error) {
+					if (error !== rowLimitReached) {
+						throw error
+					}
 				}
 			}
 
