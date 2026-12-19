@@ -2,7 +2,6 @@ import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
-import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -36,7 +35,6 @@ import {
 	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
-import { customToolRegistry } from "@roo-code/core"
 import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -2799,25 +2797,6 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
-		case "refreshCustomTools": {
-			try {
-				const toolDirs = getRooDirectoriesForCwd(getCurrentCwd()).map((dir) => path.join(dir, "tools"))
-				await customToolRegistry.loadFromDirectories(toolDirs)
-
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: customToolRegistry.getAllSerialized(),
-				})
-			} catch (error) {
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: [],
-					error: error instanceof Error ? error.message : String(error),
-				})
-			}
-
-			break
-		}
 		case "saveApiConfiguration":
 			if (message.text && message.apiConfiguration) {
 				try {
@@ -4758,18 +4737,12 @@ export const webviewMessageHandler = async (
 
 		case "createWorktreeInclude": {
 			try {
-				const { success, message: text } = await handleCreateWorktreeInclude(
-					provider,
-					message.worktreeIncludeContent ?? "",
-				)
-
-				await provider.postMessageToWebview({ type: "worktreeResult", success, text })
+				await handleCreateWorktreeInclude(provider)
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error)
-				provider.log(`Error creating worktree include: ${errorMessage}`)
-				await provider.postMessageToWebview({ type: "worktreeResult", success: false, text: errorMessage })
+				provider.log(`Error opening worktree include draft: ${errorMessage}`)
+				void vscode.window.showErrorMessage(errorMessage)
 			}
-
 			break
 		}
 

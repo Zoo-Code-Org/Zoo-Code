@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Draft opened. Review the patterns, then use Save As to save {{path}}.",
+	"includeDraftFailed": "Could not open the worktree include draft: {{error}}"
 }

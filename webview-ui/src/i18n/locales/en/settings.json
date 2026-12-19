@@ -530,6 +530,7 @@
 		"unboundApiKey": "Unbound API Key",
 		"getUnboundApiKey": "Get Unbound API Key",
 		"requestyApiKey": "Requesty API Key",
+		"requestyInvalidBaseUrl": "Enter a valid HTTP or HTTPS base URL without a username or password.",
 		"refreshModels": {
 			"label": "Refresh Models",
 			"loading": "Refreshing models list...",
@@ -1020,18 +1021,6 @@
 		"RUN_SLASH_COMMAND": {
 			"name": "Enable model-initiated slash commands",
 			"description": "When enabled, Zoo can run your slash commands to execute workflows."
-		},
-		"CUSTOM_TOOLS": {
-			"name": "Enable custom tools",
-			"description": "When enabled, Zoo can load and use custom TypeScript/JavaScript tools from your project's .roo/tools directory or ~/.roo/tools for global tools. Note: these tools will automatically be auto-approved.",
-			"toolsHeader": "Available Custom Tools",
-			"noTools": "No custom tools loaded. Add .ts or .js files to your project's .roo/tools directory or ~/.roo/tools for global tools.",
-			"refreshButton": "Refresh",
-			"refreshing": "Refreshing...",
-			"refreshSuccess": "Tools refreshed successfully",
-			"refreshError": "Failed to refresh tools",
-			"toolParameters": "Parameters",
-			"required": "required"
 		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamic thinking effort",

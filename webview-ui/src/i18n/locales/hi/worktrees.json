@@ -7,7 +7,7 @@
 	"gitRoot": "Git root",
 	"includeFileExists": ".worktreeinclude फ़ाइल मिली — नए worktrees में फ़ाइलें कॉपी की जाएँगी",
 	"noIncludeFile": ".worktreeinclude फ़ाइल नहीं मिली",
-	"createFromGitignore": ".gitignore से बनाएँ",
+	"createFromGitignore": ".gitignore से ड्राफ़्ट खोलें",
 	"primary": "मुख्य",
 	"locked": "लॉक्ड",
 	"detachedHead": "Detached HEAD",

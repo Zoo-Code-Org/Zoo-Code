@@ -7,7 +7,7 @@
 	"gitRoot": "Git ルート",
 	"includeFileExists": ".worktreeinclude ファイルが見つかりました — ファイルは新しい worktrees にコピーされます",
 	"noIncludeFile": ".worktreeinclude ファイルが見つかりませんでした",
-	"createFromGitignore": ".gitignore から作成",
+	"createFromGitignore": ".gitignore から下書きを開く",
 	"primary": "プライマリ",
 	"locked": "ロック中",
 	"detachedHead": "Detached HEAD",
