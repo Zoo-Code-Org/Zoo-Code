@@ -13,6 +13,7 @@ import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 type RouterProviderOptions = {
 	name: RouterName
 	baseURL: string
+	fetch?: typeof fetch
 	apiKey?: string
 	modelId?: string
 	defaultModelId: string
@@ -30,7 +31,16 @@ export abstract class RouterProvider extends BaseProvider {
 	protected readonly apiKey?: string
 	protected readonly client: OpenAI
 
-	constructor({ options, name, baseURL, apiKey, modelId, defaultModelId, defaultModelInfo }: RouterProviderOptions) {
+	constructor({
+		options,
+		name,
+		baseURL,
+		fetch,
+		apiKey,
+		modelId,
+		defaultModelId,
+		defaultModelInfo,
+	}: RouterProviderOptions) {
 		super()
 
 		this.options = options
@@ -42,6 +52,7 @@ export abstract class RouterProvider extends BaseProvider {
 
 		this.client = new OpenAI({
 			baseURL,
+			fetch,
 			apiKey: apiKey ?? NOT_PROVIDED,
 			defaultHeaders: {
 				...DEFAULT_HEADERS,

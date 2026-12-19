@@ -1,23 +1,25 @@
 ---- MODULE ZooGatewayDestination ----
 \* Source: getTrustedZooGatewayBaseUrl accepts a saved profile URL.
-\* Sink: getZooGatewayModels and ZooGatewayHandler send a session token.
-\* Failure: a token reaches a different origin, path, or redirect target.
-\* Invariant: every token request has the configured gateway destination.
+\* Sink: getZooGatewayModels and ZooGatewayHandler send a token or prompt.
+\* Failure: a token or prompt reaches a different origin or redirect target.
+\* Invariant: every request has the configured gateway destination.
 \* Expect: the base policy holds; omitted URL or redirect guard fails.
-\* Review ratchet: PR #3000 initial review adds a redirect case (1 added).
+\* Review ratchet: PR #3000 initial review adds a redirect case; PR #2993
+\* review adds completion-body redirect forwarding (1 covered, 1 added).
 \* Model gap: URL parsing and HTTP transport are oracles; real-code tests replay them.
 \* Cost: one bounded model and one redirect transport regression.
-\* Result: base 8 states pass; FollowRedirect 7 states and NoProfileGuard
-\* 8 states fail. Focused fetcher/provider tests pass. The model found no new defect.
+\* Result: base 16 states pass; FollowRedirect 13 states and NoProfileGuard
+\* 15 states fail. Focused fetcher/provider tests pass. The model found no new defect.
 
 CONSTANT GuardProfile, BlockRedirect
 
-VARIABLES profile, redirect, sent, destination
-vars == <<profile, redirect, sent, destination>>
+VARIABLES profile, redirect, operation, sent, destination
+vars == <<profile, redirect, operation, sent, destination>>
 
 Init ==
     /\ profile \in {"trusted", "foreign", "equivalent"}
     /\ redirect \in {"none", "foreign"}
+    /\ operation \in {"models", "completion"}
     /\ sent = FALSE
     /\ destination = "none"
 
@@ -28,7 +30,7 @@ Discover ==
     /\ sent' = TRUE
     /\ destination' = IF redirect = "foreign" THEN "foreign" ELSE
                       IF profile = "foreign" THEN "foreign" ELSE "trusted"
-    /\ UNCHANGED <<profile, redirect>>
+    /\ UNCHANGED <<profile, redirect, operation>>
 
 Next == Discover
 Spec == Init /\ [][Next]_vars
@@ -36,6 +38,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ profile \in {"trusted", "foreign", "equivalent"}
     /\ redirect \in {"none", "foreign"}
+    /\ operation \in {"models", "completion"}
     /\ sent \in BOOLEAN
     /\ destination \in {"none", "trusted", "foreign"}
 

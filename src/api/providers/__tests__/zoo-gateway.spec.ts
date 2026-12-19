@@ -201,6 +201,7 @@ describe("ZooGatewayHandler", () => {
 			expect(handler).toBeInstanceOf(ZooGatewayHandler)
 			expect(OpenAI).toHaveBeenCalledWith({
 				baseURL: "https://staging.zoocode.dev/api/gateway/v1",
+				fetch: expect.any(Function),
 				apiKey: mockOptions.zooSessionToken,
 				defaultHeaders: expect.objectContaining({
 					"HTTP-Referer": "https://github.com/Zoo-Code-Org/Zoo-Code",
@@ -210,6 +211,29 @@ describe("ZooGatewayHandler", () => {
 				}),
 				timeout: MOCK_TIMEOUT_MS,
 			})
+		})
+
+		it("blocks completion redirects before forwarding the request body", async () => {
+			new ZooGatewayHandler(mockOptions)
+			const clientOptions = vitest.mocked(OpenAI).mock.calls.at(-1)?.[0]
+			if (!clientOptions?.fetch) throw new Error("Zoo Gateway fetch guard missing")
+			const networkFetch = vi
+				.spyOn(globalThis, "fetch")
+				.mockResolvedValueOnce(new Response(null, { status: 307 }))
+			try {
+				const response = await clientOptions.fetch("https://www.zoocode.dev/api/gateway/v1/chat/completions", {
+					method: "POST",
+					body: "private prompt",
+				})
+				expect(response.status).toBe(307)
+				expect(networkFetch).toHaveBeenCalledWith("https://www.zoocode.dev/api/gateway/v1/chat/completions", {
+					method: "POST",
+					body: "private prompt",
+					redirect: "manual",
+				})
+			} finally {
+				networkFetch.mockRestore()
+			}
 		})
 
 		it("defaults the gateway base URL from getZooCodeBaseUrl", () => {

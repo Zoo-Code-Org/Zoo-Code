@@ -183,6 +183,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			},
 			name: providerIdentifiers.zooGateway,
 			baseURL: trustedBaseURL ?? options.zooGatewayBaseUrl ?? "",
+			fetch: (input, init) => globalThis.fetch(input, { ...init, redirect: "manual" }),
 			apiKey: sessionToken,
 			modelId: options.zooGatewayModelId,
 			defaultModelId: zooGatewayDefaultModelId,
