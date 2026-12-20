@@ -84,20 +84,20 @@ export function isRemoteRetryableStatus(status: number | undefined) {
 	return status === undefined || status === 0 || status === 408 || status === 429 || status >= 500
 }
 
-/** Split events into batches that stay under the request size budget and the per-request count limit. */
+/** Split events into batches whose serialized array (brackets and commas included) stays under the size budget and the per-request count limit. */
 export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 200) {
 	const chunks: T[][] = []
 	let current: T[] = []
-	let size = 0
+	let size = 2
 	for (const event of events) {
 		const eventSize = JSON.stringify(event).length
-		if (current.length > 0 && (size + eventSize > maxChars || current.length >= maxCount)) {
+		if (current.length > 0 && (size + 1 + eventSize > maxChars || current.length >= maxCount)) {
 			chunks.push(current)
 			current = []
-			size = 0
+			size = 2
 		}
+		size += (current.length > 0 ? 1 : 0) + eventSize
 		current.push(event)
-		size += eventSize
 	}
 	if (current.length > 0) chunks.push(current)
 	return chunks
