@@ -7,7 +7,7 @@
 	"gitRoot": "Git-root",
 	"includeFileExists": ".worktreeinclude-bestand gevonden — bestanden worden naar nieuwe worktrees gekopieerd",
 	"noIncludeFile": "Geen .worktreeinclude-bestand gevonden",
-	"createFromGitignore": "Aanmaken vanuit .gitignore",
+	"createFromGitignore": "Concept openen vanuit .gitignore",
 	"primary": "Primair",
 	"locked": "Vergrendeld",
 	"detachedHead": "Detached HEAD",

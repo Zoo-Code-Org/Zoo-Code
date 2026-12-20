@@ -210,6 +210,11 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
+		case providerIdentifiers.zooPass:
+			if (!apiConfiguration.zooSessionToken && !zooCodeIsAuthenticated) {
+				return t("settings:validation.zooPassSignIn")
+			}
+			break
 		case providerIdentifiers.zooGateway:
 			if (!apiConfiguration.zooSessionToken && !zooCodeIsAuthenticated) {
 				return t("settings:validation.zooGatewaySignIn")
@@ -217,6 +222,11 @@ function validateModelsAndKeysProvided(
 			break
 		case providerIdentifiers.baseten:
 			if (!apiConfiguration.basetenApiKey) {
+				return t("settings:validation.apiKey")
+			}
+			break
+		case providerIdentifiers.mimo:
+			if (!apiConfiguration.mimoApiKey) {
 				return t("settings:validation.apiKey")
 			}
 			break
@@ -370,7 +380,10 @@ export function validateApiConfigurationExcludingModelErrors(
 	_routerModels?: RouterModels, // Keeping this for compatibility with the old function.
 	organizationAllowList?: OrganizationAllowList,
 ): string | undefined {
-	if (apiConfiguration.apiProvider !== providerIdentifiers.zooGateway) {
+	if (
+		apiConfiguration.apiProvider !== providerIdentifiers.zooPass &&
+		apiConfiguration.apiProvider !== providerIdentifiers.zooGateway
+	) {
 		const keysAndIdsPresentErrorMessage = validateModelsAndKeysProvided(apiConfiguration, t)
 
 		if (keysAndIdsPresentErrorMessage) {
