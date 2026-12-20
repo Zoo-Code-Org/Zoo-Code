@@ -7,17 +7,19 @@
 
 \* F1 A pre-aborted task runs the provider auth step before the entry fast-fail (auth failure instead of AbortError).
 \* F2 A mid-resolution abort does not settle the request; the lookup is released after the cancel and reports an answer.
+\* F3 A pre-aborted request enters the lookup and reports an answer.
 
-\* Invariants: PreAbortedFastFailsBeforeAuth (F1), LookupRacesCancel (F2).
+\* Invariants: PreAbortedFastFailsBeforeAuth (F1), LookupRacesCancel (F2), PreAbortedNeverAnswers (F3).
 \* EXPECTED: base clean; AuthBeforeFastFail reaches ensureAuthenticated for a pre-aborted task; LookupNotRaced releases the lookup
 
 \* after the cancel and reports an answer; no new failure expected.
 \* Configs: GatewaySiblingCancellation.cfg (Variant = Fixed) must pass; AuthBeforeFastFail.cfg and LookupNotRaced.cfg must fail their
 
 \* named invariant; each variant cfg lists TypeOK and its target only.
-\* Ratchet: 0 covered, 0 added, 0 gap; no review round has run on this spec file yet.
+\* Ratchet: round 2026-12-13 (#2972): added 2 (pre-aborted entry guard with PreAbortedNeverAnswers;
+\* cancel settles the waiter before catalog release). Totals: covered 0, added 2, gap 0.
 
-\* Result: base passes (44 states, depth 4); AuthBeforeFastFail violates F1 at 19 states (depth 2); LookupNotRaced violates F2 at 20 states
+\* Result: base passes (25 states, depth 4); AuthBeforeFastFail violates F1 at 17 states (depth 2); LookupNotRaced violates F2 at 17 states
 \* (depth 3); found vs expected: all held.
 
 \* Adjacency: AbortBridge (#2626) owns bridge ordering; ProviderAbortErrors (Stage 1A) owns the phase/cause report; StreamReadCancellation (main) is the Task-side read; cite, do not merge.
@@ -39,13 +41,15 @@ Init ==
   /\ cancelled = FALSE
   /\ verdict = "none"
 
-\* The caller aborts before any work settles (a mid-resolution cancel).
+\* The caller aborts before any work settles (a mid-resolution cancel). The race settles the
+\* waiter at once (rejectOnAbort); LookupNotRaced leaves the waiter pending.
 Cancel ==
   /\ ~cancelled
   /\ ~lookupReleased
   /\ verdict = "none"
   /\ cancelled' = TRUE
-  /\ UNCHANGED <<provider, preAborted, authRan, lookupReleased, verdict>>
+  /\ verdict' = IF Variant # "LookupNotRaced" THEN "AbortError" ELSE verdict
+  /\ UNCHANGED <<provider, preAborted, authRan, lookupReleased>>
 
 \* Zoo Gateway runs ensureAuthenticated(). Fixed keeps the entry fast-fail before this
 \* step; AuthBeforeFastFail drops the entry check, so auth runs for a pre-aborted task.
@@ -68,15 +72,15 @@ EntryFastFail ==
   /\ verdict' = "AbortError"
   /\ UNCHANGED <<provider, preAborted, authRan, lookupReleased, cancelled>>
 
-\* resolveModelWithAbort: the lookup races the abort. Fixed settles a cancelled lookup as
-\* the AbortError before release; LookupNotRaced awaits the lookup first.
+\* resolveModelWithAbort releases the catalog lookup. A pre-aborted task is rejected at the
+\* entry before the lookup starts (abort-signal.ts entry check), so it never enters here.
 
 LookupRace ==
   /\ ~lookupReleased
+  /\ ~preAborted
   /\ verdict = "none"
   /\ lookupReleased' = TRUE
-  /\ verdict' = IF cancelled /\ Variant = "Fixed" THEN "AbortError" ELSE verdict
-  /\ UNCHANGED <<provider, preAborted, authRan, cancelled>>
+  /\ UNCHANGED <<provider, preAborted, authRan, cancelled, verdict>>
 
 \* The SDK request runs after the lookup; a request that lost no race reports the answer.
 Request ==
@@ -104,4 +108,8 @@ PreAbortedFastFailsBeforeAuth == preAborted => ~authRan
 \* verdict; the race settles the abort before the lookup is released.
 
 LookupRacesCancel == cancelled => lookupReleased = FALSE \/ verdict = "AbortError"
+
+\* F3: a pre-aborted request never reports an answer; the entry check rejects it first
+\* (abort-signal.ts entry check).
+PreAbortedNeverAnswers == preAborted => verdict # "answer"
 ====

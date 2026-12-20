@@ -18,16 +18,18 @@
 \* F4 A stream error exit skips the bridge detach, so the caller signal keeps the listener.
 
 \* Invariants: TimeoutVerdictDistinct (F1), PreAbortedFastFails (F2), NonAbortErrorKeepsWrap (F3), BridgeDetachedOnEveryExit (F4).
+\* Caller-abort exit: the CallerAbort action; verdict classification stays with ProviderAbortErrors.
 \* EXPECTED: base clean; TimeoutAsAbortError reports AbortError at a deadline; PreAbortedRuns runs request work for a pre-aborted task;
 
 \* WrapLost reports AbortError mid-stream; DetachSkipped keeps the listener attached; no new failure expected.
 \* Configs: OpencodeGoCancellation.cfg (Variant = Fixed) must pass; TimeoutAsAbortError.cfg, PreAbortedRuns.cfg, WrapLost.cfg,
 
 \* DetachSkipped.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
-\* Ratchet: 0 covered, 0 added, 0 gap; no review round has run on this spec file yet.
+\* Ratchet: round 2026-12-13 (#2972): added 2 (fast-fail kept in every mode except
+\* PreAbortedRuns; caller-abort exit with bridge detach). Totals: covered 0, added 2, gap 0.
 
-\* Result: base passes (27 states, depth 4); TimeoutAsAbortError violates F1 at 16 states (depth 4); PreAbortedRuns violates F2 at 14 states (depth 3);
-\* WrapLost violates F3 at 17 states (depth 4); DetachSkipped violates F4 at 16 states (depth 4); found vs expected: all held.
+\* Result: base passes (30 states, depth 4); TimeoutAsAbortError violates F1 at 19 states (depth 4); PreAbortedRuns violates F2 at 14 states (depth 3);
+\* WrapLost violates F3 at 20 states (depth 4); DetachSkipped violates F4 at 19 states (depth 4); found vs expected: all held.
 
 \* Adjacency: AbortBridge (#2626) owns bridge ordering and the detach contract; ProviderAbortErrors (Stage 1A) owns the phase/cause report; cite, do not merge.
 \* Cost: about 12 agent minutes for both Stage 1B modules.
@@ -61,7 +63,7 @@ Bridge ==
 \* request work. PreAbortedRuns removes this check, so the task runs.
 
 EntryFastFail ==
-  /\ Variant = "Fixed"
+  /\ Variant # "PreAbortedRuns"
   /\ preAborted
   /\ listener = "attached"
   /\ verdict = "none"
@@ -118,7 +120,17 @@ FinishStream ==
   /\ listener' = "detached"
   /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
 
-Next == Bridge \/ EntryFastFail \/ RequestWork \/ DeadlineHit \/ StreamError \/ FinishStream
+\* The caller aborts while the request work runs; the bridge detaches on this exit. The
+\* verdict classification is delegated to ProviderAbortErrors (the abort-signal spec).
+CallerAbort ==
+  /\ requestStarted
+  /\ verdict = "none"
+  /\ exitKind = "none"
+  /\ exitKind' = "error"
+  /\ listener' = "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, verdict, phase>>
+
+Next == Bridge \/ EntryFastFail \/ RequestWork \/ DeadlineHit \/ StreamError \/ FinishStream \/ CallerAbort
 
 Spec == Init /\ [][Next]_vars
 
