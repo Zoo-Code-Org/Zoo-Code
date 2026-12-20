@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { providerIdentifiers } from "@roo-code/types"
 
-import { ZooRemoteControlClient } from "../ZooRemoteControlClient.js"
+import { MAX_RESPONSE_BYTES, ZooRemoteControlClient } from "../ZooRemoteControlClient.js"
 
 function reply(status: number, body?: unknown) {
 	return new Response(body === undefined ? null : typeof body === "string" ? body : JSON.stringify(body), { status })
@@ -268,20 +268,97 @@ describe("ZooRemoteControlClient", () => {
 		await expect(client.postEvents("inst-1", [])).resolves.toEqual({ ok: true, status: 200 })
 	})
 
-	it("sends the session token only over HTTPS, or plain HTTP to this machine", async () => {
+	it("sends the session token only over HTTPS unless plain HTTP to this machine is allowed", async () => {
 		fetchFn.mockImplementation(async () => reply(200))
 		const presence = { instanceId: "i1", apiProvider: providerIdentifiers.zooGateway, online: true }
+		const refused = [
+			"http://www.zoocode.dev",
+			"ftp://www.zoocode.dev",
+			"not a url",
+			"http://localhost:3000",
+			"http://127.0.0.1:3000",
+			"http://[::1]:3000",
+		]
 
-		for (const url of ["http://www.zoocode.dev", "ftp://www.zoocode.dev", "not a url"]) {
+		for (const url of refused) {
 			getBaseUrl.mockReturnValue(url)
 			expect(await client.postPresence(presence)).toEqual({ ok: false, status: 0 })
 		}
 		expect(fetchFn).not.toHaveBeenCalled()
 
-		for (const url of ["http://localhost:3000", "http://127.0.0.1:3000"]) {
+		const devClient = new ZooRemoteControlClient({
+			getBaseUrl,
+			getSessionToken,
+			fetchFn,
+			log,
+			allowLoopbackHttp: true,
+		})
+		const results = []
+		for (const url of [...refused, "https://www.zoocode.dev"]) {
 			getBaseUrl.mockReturnValue(url)
-			expect(await client.postPresence(presence)).toEqual({ ok: true, status: 200 })
+			results.push((await devClient.postPresence(presence)).ok)
 		}
-		expect(fetchFn).toHaveBeenCalledTimes(2)
+		expect(results).toEqual([false, false, false, true, true, true, true])
+		expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+			"http://localhost:3000/api/extension/remote/presence",
+			"http://127.0.0.1:3000/api/extension/remote/presence",
+			"http://[::1]:3000/api/extension/remote/presence",
+			"https://www.zoocode.dev/api/extension/remote/presence",
+		])
+	})
+
+	it("refuses a poll response declared larger than the size limit without reading it", async () => {
+		const cancel = vi.fn(async () => {})
+		const body = new ReadableStream<Uint8Array>({ cancel })
+		fetchFn.mockResolvedValue(
+			new Response(body, { status: 200, headers: { "content-length": String(MAX_RESPONSE_BYTES + 1) } }),
+		)
+		expect(await client.getCommands("inst-1")).toEqual({ ok: false, status: 0 })
+		expect(cancel).toHaveBeenCalled()
+		expect(log).toHaveBeenCalledWith(
+			`[ZooRemoteControl] GET /api/extension/remote/commands?instanceId=inst-1 failed: response larger than ${MAX_RESPONSE_BYTES} bytes`,
+		)
+	})
+
+	it("stops reading a poll response once it passes the size limit", async () => {
+		const chunk = new Uint8Array(64 * 1024 * 1024)
+		let sent = 0
+		const cancel = vi.fn()
+		const body = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					sent += 1
+					controller.enqueue(chunk)
+				},
+				cancel,
+			},
+			{ highWaterMark: 0 },
+		)
+		fetchFn.mockResolvedValue(new Response(body, { status: 200 }))
+		expect(await client.getCommands("inst-1")).toEqual({ ok: false, status: 0 })
+		expect(sent).toBe(Math.floor(MAX_RESPONSE_BYTES / chunk.byteLength) + 1)
+		expect(cancel).toHaveBeenCalled()
+	})
+
+	it("decodes a poll response split across chunks, multi-byte characters included", async () => {
+		const text = JSON.stringify({
+			commands: [{ commandId: "c1", type: "message", taskId: "t1", payload: { text: "héllo ✓" } }],
+		})
+		const bytes = new TextEncoder().encode(text)
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let i = 0; i < bytes.length; i += 3) controller.enqueue(bytes.slice(i, i + 3))
+				controller.close()
+			},
+		})
+		fetchFn.mockResolvedValue(new Response(body, { status: 200 }))
+		expect(await client.getCommands("inst-1")).toEqual({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "c1", type: "message", taskId: "t1", payload: { text: "héllo ✓" } }],
+				invalidCommandIds: [],
+			},
+		})
 	})
 })
