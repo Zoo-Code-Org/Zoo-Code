@@ -556,16 +556,18 @@ describe("reasoning.ts", () => {
 			expect(result).toEqual({ type: "enabled", budget_tokens: 1000 })
 		})
 
-		// Fable 5.2 enforces the thinking prefix check with a 400 error, so every
+		// Fable 5.2 and Mythos 5.2 enforce the thinking prefix check with a 400 error, so every
 		// selection maps to adaptive thinking with the documented drop_block
 		// stopgap. The reasoning toggle only controls thinking text display.
 		it.each(
-			[true, false, undefined].flatMap((enabled) =>
-				[undefined, 1024, 32768].map((budget) => ({ enabled, budget })),
+			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((modelId) =>
+				[true, false, undefined].flatMap((enabled) =>
+					[undefined, 1024, 32768].map((budget) => ({ modelId, enabled, budget })),
+				),
 			),
-		)("maps Claude Fable 5.2 enabled=$enabled budget=$budget", ({ enabled, budget }) => {
+		)("maps $modelId enabled=$enabled budget=$budget", ({ modelId, enabled, budget }) => {
 			const result = getAnthropicProviderReasoning({
-				modelId: "claude-fable-5-2",
+				modelId,
 				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
 				reasoningBudget: budget,
 				settings: { enableReasoningEffort: enabled },

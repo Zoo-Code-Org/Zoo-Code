@@ -18,6 +18,7 @@ vi.mock("../../../api", () => ({
 }))
 vi.mock("../../../services/zoo-code-auth", () => ({
 	disconnectZooCode: vi.fn().mockResolvedValue(undefined),
+	getCachedZooCodeToken: vi.fn().mockReturnValue(""),
 }))
 vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 	getLMStudioModels: vi.fn(),
@@ -1182,6 +1183,56 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		})
 	})
 
+	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+		"uses only a Pass profile fallback for Pass discovery (active: %s)",
+		async (apiProvider) => {
+			mockClineProvider.getState = vi
+				.fn()
+				.mockResolvedValue({ apiConfiguration: { apiProvider, zooSessionToken: "profile-token" } })
+			mockGetModels.mockResolvedValue({})
+			await webviewMessageHandler(mockClineProvider, {
+				type: "requestRouterModels",
+				requestId: "pass-discovery",
+				values: { provider: providerIdentifiers.zooPass },
+			})
+
+			expect(mockGetModels).toHaveBeenCalledExactlyOnceWith(
+				{
+					provider: providerIdentifiers.zooPass,
+					apiKey: apiProvider === providerIdentifiers.zooPass ? "profile-token" : undefined,
+				},
+				expect.anything(),
+			)
+			expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "routerModels", requestId: "pass-discovery" }),
+			)
+		},
+	)
+
+	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+		"uses only a Gateway profile credential and URL for Gateway discovery (active: %s)",
+		async (apiProvider) => {
+			const baseUrl = "https://gateway.example"
+			mockClineProvider.getState = vi.fn().mockResolvedValue({
+				apiConfiguration: { apiProvider, zooSessionToken: "profile-token", zooGatewayBaseUrl: baseUrl },
+			})
+			mockGetModels.mockResolvedValue({})
+			await webviewMessageHandler(mockClineProvider, {
+				type: "requestRouterModels",
+				values: { provider: providerIdentifiers.zooGateway },
+			})
+
+			expect(mockGetModels).toHaveBeenCalledExactlyOnceWith(
+				{
+					provider: providerIdentifiers.zooGateway,
+					apiKey: apiProvider === providerIdentifiers.zooGateway ? "profile-token" : undefined,
+					baseUrl: apiProvider === providerIdentifiers.zooGateway ? baseUrl : undefined,
+				},
+				expect.anything(),
+			)
+		},
+	)
+
 	it("successfully fetches models from all providers", async () => {
 		const mockModels: ModelRecord = {
 			"model-1": {
@@ -1218,6 +1269,10 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		)
 		expect(mockGetModels).toHaveBeenCalledWith({ provider: providerIdentifiers.vercelAiGateway }, expect.anything())
 		expect(mockGetModels).toHaveBeenCalledWith(
+			{ provider: providerIdentifiers.zooPass, apiKey: undefined },
+			expect.anything(),
+		)
+		expect(mockGetModels).toHaveBeenCalledWith(
 			{
 				provider: providerIdentifiers.litellm,
 				apiKey: "litellm-key",
@@ -1249,6 +1304,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: mockModels,
 				ollama: {},
@@ -1548,6 +1604,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -1581,6 +1638,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty
 			.mockResolvedValueOnce(mockModels) // unbound
 			.mockResolvedValueOnce(mockModels) // vercel-ai-gateway
+			.mockResolvedValueOnce(mockModels) // zoo-pass
 			.mockResolvedValueOnce(mockModels) // zoo-gateway
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm
 			.mockResolvedValueOnce(mockModels) // opencode-go
@@ -1614,6 +1672,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				requesty: {},
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				"zoo-pass": mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -1638,6 +1697,7 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty
 			.mockRejectedValueOnce(new Error("Unbound error")) // unbound
 			.mockRejectedValueOnce(new Error("Vercel AI Gateway error")) // vercel-ai-gateway
+			.mockRejectedValueOnce(new Error("Zoo Pass error")) // zoo-pass
 			.mockRejectedValueOnce(new Error("Zoo Gateway error")) // zoo-gateway
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm
 
@@ -1672,6 +1732,13 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			success: false,
 			error: "Vercel AI Gateway error",
 			values: { provider: providerIdentifiers.vercelAiGateway },
+		})
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "singleRouterModelFetchResponse",
+			success: false,
+			error: "Zoo Pass error",
+			values: { provider: providerIdentifiers.zooPass },
 		})
 
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
@@ -5972,82 +6039,16 @@ describe("webviewMessageHandler - downloadErrorDiagnostics", () => {
 })
 
 describe("zooCodeSignOut", () => {
-	beforeEach(() => {
-		vi.clearAllMocks()
-	})
-
-	it("disconnects Zoo Code and clears tokens from all Zoo Gateway profiles", async () => {
+	it("disconnects Zoo Code, clears profile tokens and posts state", async () => {
 		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
-		const upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
-		const saveConfig = vi.fn().mockResolvedValue(undefined)
-
-		;(mockClineProvider as any).contextProxy = {
-			...mockClineProvider.contextProxy,
-			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.zooGateway }),
-			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
-		}
-		;(mockClineProvider as any).providerSettingsManager = {
-			listConfig: vi.fn().mockResolvedValue([
-				{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
-				{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
-			]),
-			getProfile: vi
-				.fn()
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: "token-active",
-					zooGatewayModelId: "anthropic/claude-sonnet-4",
-				})
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: "token-backup",
-				}),
-			saveConfig,
-		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
-
-		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		const clearZooProfileTokens = vi.fn().mockResolvedValue(undefined)
+		await webviewMessageHandler(Object.assign(mockClineProvider, { clearZooProfileTokens }), {
+			type: "zooCodeSignOut",
+		})
 
 		expect(disconnectZooCode).toHaveBeenCalled()
-		expect(upsertProviderProfile).toHaveBeenCalledWith(
-			"Zoo Gateway",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
-		)
-		expect(saveConfig).toHaveBeenCalledWith(
-			"Backup Zoo",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-		)
+		expect(clearZooProfileTokens).toHaveBeenCalled()
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
-	})
-
-	it("still clears the in-memory handler when the active profile token is already empty on disk", async () => {
-		const upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
-
-		;(mockClineProvider as any).contextProxy = {
-			...mockClineProvider.contextProxy,
-			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.zooGateway }),
-			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
-		}
-		;(mockClineProvider as any).providerSettingsManager = {
-			listConfig: vi
-				.fn()
-				.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-			getProfile: vi.fn().mockResolvedValue({
-				apiProvider: providerIdentifiers.zooGateway,
-				zooGatewayModelId: "anthropic/claude-sonnet-4",
-			}),
-			saveConfig: vi.fn(),
-		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
-
-		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
-
-		expect(upsertProviderProfile).toHaveBeenCalledWith(
-			"Zoo Gateway",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
-		)
 	})
 })
 
