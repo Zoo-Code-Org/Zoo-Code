@@ -94,4 +94,74 @@ describe("image mention filesystem boundaries", () => {
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
 	})
+
+	it("keeps a valid Windows image when path and handle device IDs differ", async () => {
+		const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const target = path.join(cwd, "visible.png")
+		try {
+			Object.defineProperty(process, "platform", { configurable: true, value: "win32" })
+			vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+				const stats = await lstat(...args)
+				if (args[0] !== target) return stats
+				const dev = typeof stats.dev === "bigint" ? stats.dev + 1n : stats.dev + 1
+				return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { dev })
+			})
+			expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([png])
+		} finally {
+			if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
+		}
+	})
+
+	it("skips an image when a parent becomes a link before its first check", async () => {
+		const inside = path.join(cwd, "inside")
+		const outside = path.join(temp, "outside")
+		await fs.mkdir(inside)
+		await fs.mkdir(outside)
+		await fs.writeFile(path.join(inside, "fixture.png"), bytes)
+		await fs.writeFile(path.join(outside, "fixture.png"), bytes)
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			if (args[0] === inside) {
+				await fs.rename(inside, path.join(cwd, "moved"))
+				await fs.symlink(outside, inside, "junction")
+				vi.mocked(fs.lstat).mockImplementation(lstat)
+			}
+			return lstat(...args)
+		})
+		expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
+	})
+
+	it("skips an image when a parent changes after its first check", async () => {
+		const inside = path.join(cwd, "inside")
+		await fs.mkdir(inside)
+		await fs.writeFile(path.join(inside, "fixture.png"), bytes)
+		const original = path.join(cwd, "moved")
+		const open = fs.open
+		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+			const handle = await open(...args)
+			await fs.rename(inside, original)
+			await fs.symlink(original, inside, "junction")
+			return handle
+		})
+		expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
+	})
+
+	it.each([Buffer.from("replacement"), Buffer.from("second replacement with more bytes")])(
+		"reads bytes from the verified handle after the pathname changes",
+		async (replacement) => {
+			const target = path.join(cwd, "visible.png")
+			const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			let rootChecks = 0
+			vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+				const stats = await lstat(...args)
+				if (args[0] === cwd && ++rootChecks === 2) {
+					await fs.rename(target, path.join(cwd, "original.png"))
+					await fs.writeFile(target, replacement)
+				}
+				return stats
+			})
+			expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([png])
+		},
+	)
 })

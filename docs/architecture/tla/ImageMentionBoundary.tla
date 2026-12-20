@@ -1,0 +1,58 @@
+---- MODULE ImageMentionBoundary ----
+\* Source: resolveImageMentions receives a workspace image path.
+\* Sink: it attaches bytes read by readImageAsDataUrlWithBuffer.
+\* Failure: a changed parent or path attaches unapproved bytes, or a
+\* valid Windows image is lost when path and handle device IDs differ.
+\* Invariant: changed parents attach nothing, attached bytes come from
+\* the verified handle, and valid Windows images remain available.
+\* Before the fix, the Windows case fails. The other faults remove guards.
+\* Review ratchet: #3009 Claude session 0c7acc6d, 0 covered,
+\* 3 added, 0 gaps.
+\* Cost: five source cases, with one check and one read per case.
+\* Result: base 15 states passes. Four faults fail at 11, 12, 14,
+\* and 13 states. Real filesystem tests replay all five cases.
+\* Limit: filesystem events and libuv stat values are input oracles.
+
+EXTENDS Naturals
+CONSTANTS GuardFirstParent, GuardParentRecheck, UseVerifiedHandle, WindowsDeviceCompat
+VARIABLES scenario, accepted, attachedId, phase
+vars == <<scenario, accepted, attachedId, phase>>
+
+FirstIsDirectory(s) == s # "before"
+FirstParentId(s) == IF s = "before" THEN 2 ELSE 1
+LaterParentId(s) == IF s = "after" THEN 2 ELSE FirstParentId(s)
+OpenedId(s) == IF s = "before" THEN 2 ELSE 1
+PathAtReadId(s) == IF s = "path" THEN 2 ELSE OpenedId(s)
+PathHandleDevEqual(s) == s # "windows"
+
+Init ==
+    /\ scenario \in {"normal", "windows", "before", "after", "path"}
+    /\ accepted = FALSE
+    /\ attachedId = 0
+    /\ phase = "check"
+
+Check ==
+    /\ phase = "check"
+    /\ accepted' = ((~GuardFirstParent \/ FirstIsDirectory(scenario))
+                    /\ (~GuardParentRecheck \/ FirstParentId(scenario) = LaterParentId(scenario))
+                    /\ (WindowsDeviceCompat \/ PathHandleDevEqual(scenario)))
+    /\ phase' = "read"
+    /\ UNCHANGED <<scenario, attachedId>>
+
+Read ==
+    /\ phase = "read"
+    /\ attachedId' = IF accepted
+                      THEN IF UseVerifiedHandle THEN OpenedId(scenario) ELSE PathAtReadId(scenario)
+                      ELSE 0
+    /\ phase' = "done"
+    /\ UNCHANGED <<scenario, accepted>>
+
+Next == Check \/ Read
+Spec == Init /\ [][Next]_vars
+TypeOK == /\ scenario \in {"normal", "windows", "before", "after", "path"}
+          /\ accepted \in BOOLEAN /\ attachedId \in 0..2
+          /\ phase \in {"check", "read", "done"}
+WindowsAvailable == (phase = "done" /\ scenario = "windows") => attachedId = 1
+ParentBoundary == (phase = "done" /\ scenario \in {"before", "after"}) => attachedId = 0
+VerifiedBytes == (phase = "done" /\ scenario = "path") => attachedId = 1
+====

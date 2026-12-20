@@ -39,9 +39,9 @@ function isPathWithinCwd(absPath: string, cwd: string): boolean {
 	return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)
 }
 
-function sameEntry(before: BigIntStats, after: BigIntStats): boolean {
+function sameEntry(before: BigIntStats, after: BigIntStats, compareDevice = true): boolean {
 	return (
-		before.dev === after.dev &&
+		(!compareDevice || before.dev === after.dev) &&
 		before.ino === after.ino &&
 		before.ctimeNs === after.ctimeNs &&
 		before.mtimeNs === after.mtimeNs
@@ -72,8 +72,11 @@ async function openWorkspaceImage(root: string, relativeTarget: string): Promise
 	let verified = false
 	try {
 		const opened = await file.stat({ bigint: true })
-		if (!opened.isFile() || !sameEntry(expected, opened)) return
-		if (!sameEntry(opened, await fs.lstat(target, { bigint: true }))) return
+		// Some supported Windows hosts report different path and handle device IDs.
+		// Keep the device check for two path stats, including every parent recheck.
+		const comparePathHandleDevice = process.platform !== "win32"
+		if (!opened.isFile() || !sameEntry(expected, opened, comparePathHandleDevice)) return
+		if (!sameEntry(opened, await fs.lstat(target, { bigint: true }), comparePathHandleDevice)) return
 		for (const { name, stats } of parents.reverse()) {
 			if (!sameEntry(stats, await fs.lstat(name, { bigint: true }))) return
 		}
