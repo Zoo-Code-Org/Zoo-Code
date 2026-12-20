@@ -131,7 +131,7 @@ describe("image mention filesystem boundaries", () => {
 		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
 		let swapped = false
 		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
-			if (args[0] === inside) {
+			if (args[0] === cwd && !swapped) {
 				await fs.rename(inside, path.join(cwd, "moved"))
 				await fs.symlink(outside, inside, "junction")
 				swapped = true
@@ -170,8 +170,10 @@ describe("image mention filesystem boundaries", () => {
 		await fs.writeFile(path.join(inner, "fixture.png"), bytes)
 		await fs.writeFile(path.join(outside, "inner", "fixture.png"), bytes)
 		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const rootStats = await lstat(cwd, { bigint: true })
 		let swapped = false
 		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			if (args[0] === cwd) return rootStats
 			if (args[0] === inner && !swapped) {
 				await fs.rename(outer, path.join(cwd, "moved"))
 				await fs.symlink(outside, outer, "junction")

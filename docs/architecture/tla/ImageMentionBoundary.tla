@@ -11,7 +11,8 @@
 \* availability, parent boundary, verified bytes), 0 gaps. Next review:
 \* 1 covered (parent fields), 0 added, 2 gaps (count/filter and ignore
 \* policy use different source values; real-code tests cover them).
-\* Last review: 1 covered (higher parent), 0 added, 0 gaps.
+\* Third review: 1 covered (higher parent), 0 added, 0 gaps.
+\* Fourth review: 1 covered (first parent timing), 0 added, 0 gaps.
 \* Cost: five source cases, with one check and one read per case.
 \* Result: base 15 states passes. Four faults fail at 11, 12, 14,
 \* and 13 states. Real filesystem tests replay all five cases.
