@@ -459,12 +459,26 @@ describe("FileChangesPanel", () => {
 		it("refreshes the expanded rows on panel reopen and accepts the exact snapshot length limit", () => {
 			renderPanel([createEditWithOriginal({ originalContent: "old\n", diff: "+recorded" })], "task")
 			expandRow()
-			respondWithFile("disk\n" + "x".repeat(256 * 1024 - 5))
+			const firstId = requestsOfType("readFileContent")[0].requestId
+			respondWithFile("disk\n" + "x".repeat(256 * 1024 - 5), firstId)
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+disk")
 			const header = screen.getByRole("button", { name: /1 file/ })
-			fireEvent.click(header)
-			fireEvent.click(header)
+			const reopen = () => {
+				fireEvent.click(header)
+				fireEvent.click(header)
+			}
+
+			reopen()
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respondWithFile("stale reply\n", firstId)
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded")
+			respondWithFile("updated disk content\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+updated disk content")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("+disk")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("+recorded")
+
+			reopen()
+			expect(requestsOfType("readFileContent")).toHaveLength(3)
 			respondWithFile("x".repeat(256 * 1024 + 1))
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded")
 		})
