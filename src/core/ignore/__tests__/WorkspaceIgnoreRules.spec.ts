@@ -94,6 +94,7 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateCommand('grep -e ".env" "secret file.txt"', second)).toBe("secret file.txt")
 			expect(task.validateCommand('grep -f "secret file.txt" public.txt', second)).toBe("secret file.txt")
 			expect(task.validateCommand('grep -F ".env" public.txt', second)).toBeUndefined()
+			expect(task.validateCommand('grep -m 1 ".env" public.txt', second)).toBeUndefined()
 			expect(task.validateCommand('grep --regexp=".env" "secret file.txt"', second)).toBe("secret file.txt")
 			expect(task.validateCommand('Select-String -Path "secret file.txt" -Pattern value', second)).toBe(
 				"secret file.txt",

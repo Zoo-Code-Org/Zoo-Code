@@ -6,6 +6,30 @@ import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
 import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
 
+const lineCountOptions = new Set(["-n", "-c", "--lines", "--bytes"])
+const commandOptionValues: Record<string, ReadonlySet<string>> = {
+	head: lineCountOptions,
+	tail: lineCountOptions,
+	grep: new Set([
+		"-A",
+		"-B",
+		"-C",
+		"-D",
+		"-d",
+		"-m",
+		"--after-context",
+		"--before-context",
+		"--context",
+		"--devices",
+		"--directories",
+		"--max-count",
+		"--exclude",
+		"--exclude-dir",
+		"--include",
+	]),
+	awk: new Set(["-F", "-v", "--field-separator", "--assign"]),
+}
+
 function unquoteOperand(raw: string): string {
 	return raw.replace(/"([^"]*)"|'([^']*)'/g, (_quoted, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted)
 }
@@ -174,11 +198,7 @@ export class RooIgnoreController {
 					if (!operand) break
 					const file = inlineValue || unquoteOperand(operand)
 					if (file && !this.validateAccess(path.resolve(workingDirectory, file))) return file
-				} else if (
-					["head", "tail"].includes(commandName) &&
-					["-n", "-c", "--lines", "--bytes"].includes(option) &&
-					!inlineValue
-				) {
+				} else if (!inlineValue && commandOptionValues[commandName]?.has(option)) {
 					index++
 				}
 				continue
