@@ -23,8 +23,11 @@ export const zooRemoteCommandTypeSchema = z.enum([
 
 export type ZooRemoteCommandType = z.infer<typeof zooRemoteCommandTypeSchema>
 
+/** Command ids go into URL paths, so only characters that need no encoding and cannot form a dot segment. */
+export const zooRemoteCommandIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/)
+
 export const zooRemoteCommandSchema = z.object({
-	commandId: z.string().min(1).max(200),
+	commandId: zooRemoteCommandIdSchema,
 	type: zooRemoteCommandTypeSchema,
 	taskId: z.string().max(200).optional(),
 	payload: z
@@ -95,7 +98,7 @@ export const zooRemotePresenceSchema = z.object({
 export type ZooRemotePresence = z.infer<typeof zooRemotePresenceSchema>
 
 export const zooRemoteCommandAckSchema = z.object({
-	commandId: z.string().min(1),
+	commandId: zooRemoteCommandIdSchema,
 	status: z.enum(["acked", "failed"]),
 	errorCode: z.string().optional(),
 	message: z.string().optional(),

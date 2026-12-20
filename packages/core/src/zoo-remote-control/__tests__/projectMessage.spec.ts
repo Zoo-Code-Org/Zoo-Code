@@ -252,6 +252,23 @@ describe("projectClineMessageForRemote", () => {
 		expect(Object.keys(parsed).length).toBeGreaterThan(1_000)
 	})
 
+	it("keeps the leading items of a top-level array whose items are each over the budget", () => {
+		const wide = (n: number) =>
+			Object.fromEntries(Array.from({ length: 6_000 }, (_, i) => [`item${n}key${i}`, "v".repeat(20)]))
+		const items = Array.from({ length: 20 }, (_, n) => wide(n))
+		const text = projectClineMessageForRemote({
+			ts: 1,
+			type: "ask",
+			ask: "tool",
+			text: JSON.stringify(items),
+		}).text!
+		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
+		const parsed = JSON.parse(text) as Record<string, string>[]
+		expect(parsed).toHaveLength(1)
+		expect(Object.keys(parsed[0]!)[0]).toBe("item0key0")
+		expect(Object.keys(parsed[0]!).length).toBeGreaterThan(1_000)
+	})
+
 	it("returns valid JSON for tool text too deeply nested to shape", () => {
 		const deep = "[".repeat(30_000) + "0" + "]".repeat(30_000)
 		expect(projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: deep }).text).toBe(deep)
