@@ -89,6 +89,45 @@ describe("ProviderSettingsManager", () => {
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
 	})
 
+	it("does not hold the writer queue while a profile read waits for SecretStorage", async () => {
+		let release = () => {}
+		let entered = () => {}
+		const pending = new Promise<string>((resolve) => {
+			release = () =>
+				resolve(
+					JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: { id: "default-id" } } }),
+				)
+		})
+		const started = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		mockSecrets.get.mockImplementationOnce(async () => {
+			entered()
+			return pending
+		})
+		const reading = providerSettingsManager.getProfile({ name: "default" })
+		await Promise.race([started, reading])
+		const writing = providerSettingsManager.saveConfig("next", {
+			id: "next-id",
+			apiProvider: providerIdentifiers.openai,
+		})
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			await Promise.race([
+				writing,
+				new Promise((_, reject) => {
+					timer = setTimeout(() => reject(new Error("A read blocked the writer queue")), 2000)
+				}),
+			])
+			expect(await writing).toBe("next-id")
+		} finally {
+			clearTimeout(timer)
+			release()
+			await Promise.allSettled([reading, writing])
+		}
+		await expect(reading).resolves.toMatchObject({ name: "default", id: "default-id" })
+	})
+
 	describe("initialize", () => {
 		it("should not write to storage when secrets.get returns null", async () => {
 			// Mock readConfig to return null
@@ -640,6 +679,23 @@ describe("ProviderSettingsManager", () => {
 	})
 
 	describe("SaveConfig", () => {
+		it("rejects invalid fields before reading or writing profile storage", async () => {
+			await providerSettingsManager.initialize()
+			mockSecrets.get.mockClear()
+			mockSecrets.store.mockClear()
+			// The cast permits invalid JavaScript input that the TypeScript setting type cannot express.
+			const config = {
+				apiProvider: providerIdentifiers.anthropic,
+				apiKey: "key",
+				openAiApiKey: 42,
+			} as unknown as ProviderSettings
+			await expect(providerSettingsManager.saveConfig("invalid", config)).rejects.toThrow(
+				"Provider settings are invalid",
+			)
+			expect(mockSecrets.get).not.toHaveBeenCalled()
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+		})
+
 		it("should save new config", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({

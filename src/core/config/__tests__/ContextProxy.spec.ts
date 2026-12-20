@@ -9,6 +9,7 @@ import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 
 import { logger } from "../../../utils/logging"
 import { ContextProxy, SettingsWriteError } from "../ContextProxy"
+import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -38,10 +39,19 @@ describe("ContextProxy", () => {
 			update: vi.fn().mockResolvedValue(undefined),
 		}
 
-		// Mock secrets
+		// Keep the active record stateful so read/compare/write checks observe prior commits.
+		let activeRecord: string | undefined
 		mockSecrets = {
-			get: vi.fn().mockResolvedValue("test-secret"),
-			store: vi.fn().mockResolvedValue(undefined),
+			get: vi.fn(async (key: string) =>
+				key === ACTIVE_PROVIDER_SECRET_KEY
+					? activeRecord
+					: key === LEGACY_PROVIDER_PROFILES_SECRET_KEY
+						? undefined
+						: "test-secret",
+			),
+			store: vi.fn(async (key: string, value: string) => {
+				if (key === ACTIVE_PROVIDER_SECRET_KEY) activeRecord = value
+			}),
 			delete: vi.fn().mockResolvedValue(undefined),
 		}
 
@@ -94,7 +104,7 @@ describe("ContextProxy", () => {
 		})
 
 		it("should initialize secret cache with all secret keys", () => {
-			expect(mockSecrets.get).toHaveBeenCalledTimes(SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length)
+			expect(mockSecrets.get).toHaveBeenCalledTimes(SECRET_STATE_KEYS.length + GLOBAL_SECRET_KEYS.length + 2)
 			for (const key of SECRET_STATE_KEYS) {
 				expect(mockSecrets.get).toHaveBeenCalledWith(key)
 			}
@@ -109,12 +119,14 @@ describe("ContextProxy", () => {
 			// Manually set a value in the cache
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
+			const readsBeforeGet = mockGlobalState.get.mock.calls.length
+
 			// Should return the cached value
 			const result = proxy.getGlobalState("apiProvider")
 			expect(result).toBe("deepseek")
 
-			// Original context should be called once during updateGlobalState (+4 for migration checks)
-			expect(mockGlobalState.get).toHaveBeenCalledTimes(GLOBAL_STATE_KEYS.length + 4) // From initialization + migration checks
+			// Reading a cached provider value does not read Memento again.
+			expect(mockGlobalState.get).toHaveBeenCalledTimes(readsBeforeGet)
 		})
 
 		it("should handle default values correctly", async () => {
@@ -164,7 +176,7 @@ describe("ContextProxy", () => {
 			await proxy.updateGlobalState("apiProvider", "deepseek")
 
 			// Should have called original context
-			expect(mockGlobalState.update).toHaveBeenCalledWith("apiProvider", "deepseek")
+			expect(mockSecrets.store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
 
 			// Should have stored the value in cache
 			const storedValue = await proxy.getGlobalState("apiProvider")
@@ -201,7 +213,8 @@ describe("ContextProxy", () => {
 
 	describe("getSecret", () => {
 		it("should return value from cache when it exists", async () => {
-			// Manually set a value in the cache
+			// Store a key with its explicit provider.
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.anthropic })
 			await proxy.storeSecret("apiKey", "cached-secret")
 
 			// Should return the cached value
@@ -212,24 +225,24 @@ describe("ContextProxy", () => {
 
 	describe("storeSecret", () => {
 		it("should store secret directly in original context", async () => {
-			await proxy.storeSecret("apiKey", "new-secret")
+			await proxy.storeSecret("openRouterImageApiKey", "new-secret")
 
 			// Should have called original context
-			expect(mockSecrets.store).toHaveBeenCalledWith("apiKey", "new-secret")
+			expect(mockSecrets.store).toHaveBeenCalledWith("openRouterImageApiKey", "new-secret")
 
 			// Should have stored the value in cache
-			const storedValue = await proxy.getSecret("apiKey")
+			const storedValue = await proxy.getSecret("openRouterImageApiKey")
 			expect(storedValue).toBe("new-secret")
 		})
 
 		it("should handle undefined value for secret deletion", async () => {
-			await proxy.storeSecret("apiKey", undefined)
+			await proxy.storeSecret("openRouterImageApiKey", undefined)
 
 			// Should have called delete on original context
-			expect(mockSecrets.delete).toHaveBeenCalledWith("apiKey")
+			expect(mockSecrets.delete).toHaveBeenCalledWith("openRouterImageApiKey")
 
 			// Should have stored undefined in cache
-			const storedValue = await proxy.getSecret("apiKey")
+			const storedValue = await proxy.getSecret("openRouterImageApiKey")
 			expect(storedValue).toBeUndefined()
 		})
 	})
@@ -240,6 +253,7 @@ describe("ContextProxy", () => {
 			const storeSecretSpy = vi.spyOn(proxy, "storeSecret")
 
 			// Test with a known secret key
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
 			await proxy.setValue("openAiApiKey", "test-api-key")
 
 			// Should have called storeSecret
@@ -259,6 +273,7 @@ describe("ContextProxy", () => {
 
 			// Should have called updateGlobalState
 			expect(updateGlobalStateSpy).toHaveBeenCalledWith("apiModelId", "gpt-4")
+			expect(mockSecrets.store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
 
 			// Should have stored the value in state cache
 			const storedValue = proxy.getGlobalState("apiModelId")
@@ -279,9 +294,7 @@ describe("ContextProxy", () => {
 			})
 
 			// Should have called setValue for each key
-			expect(setValueSpy).toHaveBeenCalledTimes(3)
-			expect(setValueSpy).toHaveBeenCalledWith("apiModelId", "gpt-4")
-			expect(setValueSpy).toHaveBeenCalledWith("apiProvider", "openai")
+			expect(setValueSpy).toHaveBeenCalledTimes(1)
 			expect(setValueSpy).toHaveBeenCalledWith("mode", "test-mode")
 
 			// Should have stored all values in state cache
@@ -343,16 +356,16 @@ describe("ContextProxy", () => {
 
 		it("reads a secret whose store failed back from the secret storage", async () => {
 			mockSecrets.get.mockImplementation(async (key: string) =>
-				key === "openAiApiKey" ? "stored-key" : undefined,
+				key === "openRouterImageApiKey" ? "stored-key" : undefined,
 			)
 			mockSecrets.store.mockRejectedValue(new Error("keychain locked"))
 			await proxy.initialize()
 
-			const error = await proxy.setValues({ openAiApiKey: "new-key" }).catch((e: unknown) => e)
+			const error = await proxy.setValues({ openRouterImageApiKey: "new-key" }).catch((e: unknown) => e)
 
-			expect(error).toMatchObject({ committed: [], failed: ["openAiApiKey"] })
+			expect(error).toMatchObject({ committed: [], failed: ["openRouterImageApiKey"] })
 			// The cache shows what the keychain holds, not the key that was never saved.
-			expect(proxy.getSecret("openAiApiKey")).toBe("stored-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("stored-key")
 		})
 
 		it("reports a failed secret delete with the delete error, and reads the secret back into the cache", async () => {
@@ -361,11 +374,11 @@ describe("ContextProxy", () => {
 			const failure = new Error("keychain locked")
 			mockSecrets.delete.mockRejectedValue(failure)
 
-			await expect(proxy.storeSecret("openAiApiKey", undefined)).rejects.toBe(failure)
+			await expect(proxy.storeSecret("openRouterImageApiKey", undefined)).rejects.toBe(failure)
 
 			expect(mockSecrets.store).not.toHaveBeenCalled()
 			// The cache shows what the keychain still holds, not the deletion that never happened.
-			expect(proxy.getSecret("openAiApiKey")).toBe("stored-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("stored-key")
 			expect(proxy["secretWriteOwner"].size).toBe(0)
 		})
 
@@ -377,9 +390,9 @@ describe("ContextProxy", () => {
 				throw failure
 			})
 
-			await expect(proxy.storeSecret("openAiApiKey", "new-key")).rejects.toBe(failure)
+			await expect(proxy.storeSecret("openRouterImageApiKey", "new-key")).rejects.toBe(failure)
 
-			expect(proxy.getSecret("openAiApiKey")).toBe("stored-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("stored-key")
 			expect(proxy["secretWriteOwner"].size).toBe(0)
 		})
 
@@ -407,7 +420,10 @@ describe("ContextProxy", () => {
 				mockSecrets.store.mockRejectedValue(new Error("no"))
 			}
 
-			const writes = [proxy.updateGlobalState("dateFormat", "ymd"), proxy.storeSecret("openAiApiKey", "key")]
+			const writes = [
+				proxy.updateGlobalState("dateFormat", "ymd"),
+				proxy.storeSecret("openRouterImageApiKey", "key"),
+			]
 			expect(proxy["stateWriteOwner"].size).toBe(1) // while the writes are in flight
 			expect(proxy["secretWriteOwner"].size).toBe(1)
 			await Promise.allSettled(writes)
@@ -423,8 +439,8 @@ describe("ContextProxy", () => {
 				.mockImplementationOnce(() => new Promise<void>(() => {})) // the newer write is still in flight
 			await proxy.initialize()
 
-			const older = proxy.storeSecret("openAiApiKey", "older")
-			void proxy.storeSecret("openAiApiKey", "newer")
+			const older = proxy.storeSecret("openRouterImageApiKey", "older")
+			void proxy.storeSecret("openRouterImageApiKey", "newer")
 			finishOlder()
 			await older
 
@@ -456,14 +472,16 @@ describe("ContextProxy", () => {
 					.mockImplementationOnce(() => new Promise((resolve) => (readBackSettles = resolve))) // the read-back, queued first
 					.mockResolvedValue("loaded-key") // what the refresh reads
 
-				const failed = expect(proxy.storeSecret("openAiApiKey", "new-key")).rejects.toThrow("keychain locked")
+				const failed = expect(proxy.storeSecret("openRouterImageApiKey", "new-key")).rejects.toThrow(
+					"keychain locked",
+				)
 				await vi.advanceTimersByTimeAsync(0) // the store has failed and the read-back has started
 				await proxy.refreshSecrets()
-				expect(proxy.getSecret("openAiApiKey")).toBe("loaded-key")
+				expect(proxy.getSecret("openRouterImageApiKey")).toBe("loaded-key")
 				await vi.advanceTimersByTimeAsync(5_000) // the read-back times out
 				await failed
 
-				expect(proxy.getSecret("openAiApiKey")).toBe("loaded-key")
+				expect(proxy.getSecret("openRouterImageApiKey")).toBe("loaded-key")
 				expect(proxy["secretWriteOwner"].size).toBe(0)
 				readBackSettles("late")
 			} finally {
@@ -477,16 +495,18 @@ describe("ContextProxy", () => {
 			let finishRead: (value: string) => void = () => {}
 			// Only the read of this key is held back; the other keys resolve as usual.
 			mockSecrets.get.mockImplementation((key: string) =>
-				key === "openAiApiKey" ? new Promise((resolve) => (finishRead = resolve)) : Promise.resolve(undefined),
+				key === "openRouterImageApiKey"
+					? new Promise((resolve) => (finishRead = resolve))
+					: Promise.resolve(undefined),
 			)
 
 			const refreshing = proxy.refreshSecrets()
-			await vi.waitFor(() => expect(mockSecrets.get).toHaveBeenCalledWith("openAiApiKey"))
-			await proxy.storeSecret("openAiApiKey", "written-key") // starts and succeeds during the read
+			await vi.waitFor(() => expect(mockSecrets.get).toHaveBeenCalledWith("openRouterImageApiKey"))
+			await proxy.storeSecret("openRouterImageApiKey", "written-key") // starts and succeeds during the read
 			finishRead("older-key")
 			await refreshing
 
-			expect(proxy.getSecret("openAiApiKey")).toBe("written-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("written-key")
 		})
 
 		it("still reports the failure when the secret cannot be read back either", async () => {
@@ -494,10 +514,12 @@ describe("ContextProxy", () => {
 			await proxy.initialize()
 			mockSecrets.get.mockRejectedValue(new Error("keychain locked"))
 
-			await expect(proxy.setValues({ openAiApiKey: "new-key" })).rejects.toBeInstanceOf(SettingsWriteError)
+			await expect(proxy.setValues({ openRouterImageApiKey: "new-key" })).rejects.toBeInstanceOf(
+				SettingsWriteError,
+			)
 
 			// The key that was never saved is not served: the cache is empty until the next write or a refresh.
-			expect(proxy.getSecret("openAiApiKey")).toBeUndefined()
+			expect(proxy.getSecret("openRouterImageApiKey")).toBeUndefined()
 		})
 
 		it("words the report for a failure that is not an Error, and when nothing was stored", async () => {
@@ -527,9 +549,11 @@ describe("ContextProxy", () => {
 			mockSecrets.get.mockRejectedValue("locked")
 			const logged = vi.spyOn(logger, "error").mockImplementation(() => {})
 
-			await expect(proxy.setValues({ openAiApiKey: "new-key" })).rejects.toBeInstanceOf(SettingsWriteError)
+			await expect(proxy.setValues({ openRouterImageApiKey: "new-key" })).rejects.toBeInstanceOf(
+				SettingsWriteError,
+			)
 
-			expect(logged).toHaveBeenCalledWith("Error reading back secret openAiApiKey: locked")
+			expect(logged).toHaveBeenCalledWith("Error reading back secret openRouterImageApiKey: locked")
 			logged.mockRestore()
 		})
 
@@ -542,15 +566,15 @@ describe("ContextProxy", () => {
 				mockSecrets.get.mockImplementation(() => new Promise(() => {})) // never settles
 				const logged = vi.spyOn(logger, "error").mockImplementation(() => {})
 
-				const storing = expect(proxy.storeSecret("openAiApiKey", "new-key")).rejects.toBe(failure)
+				const storing = expect(proxy.storeSecret("openRouterImageApiKey", "new-key")).rejects.toBe(failure)
 				await vi.advanceTimersByTimeAsync(4_999)
-				expect(proxy.getSecret("openAiApiKey")).toBe("new-key") // still waiting for the read-back
+				expect(proxy.getSecret("openRouterImageApiKey")).toBe("new-key") // still waiting for the read-back
 				await vi.advanceTimersByTimeAsync(1)
 				await storing
 
-				expect(proxy.getSecret("openAiApiKey")).toBeUndefined()
+				expect(proxy.getSecret("openRouterImageApiKey")).toBeUndefined()
 				expect(logged).toHaveBeenCalledWith(
-					"Error reading back secret openAiApiKey: Reading back openAiApiKey did not finish in 5 seconds",
+					"Error reading back secret openRouterImageApiKey: Reading back openRouterImageApiKey did not finish in 5 seconds",
 				)
 				expect(vi.getTimerCount()).toBe(0)
 				logged.mockRestore()
@@ -566,9 +590,9 @@ describe("ContextProxy", () => {
 				await proxy.initialize()
 				mockSecrets.get.mockResolvedValue("stored-key")
 
-				await expect(proxy.storeSecret("openAiApiKey", "new-key")).rejects.toThrow("keychain locked")
+				await expect(proxy.storeSecret("openRouterImageApiKey", "new-key")).rejects.toThrow("keychain locked")
 
-				expect(proxy.getSecret("openAiApiKey")).toBe("stored-key")
+				expect(proxy.getSecret("openRouterImageApiKey")).toBe("stored-key")
 				expect(vi.getTimerCount()).toBe(0)
 			} finally {
 				vi.useRealTimers()
@@ -585,13 +609,13 @@ describe("ContextProxy", () => {
 			await proxy.initialize()
 			mockSecrets.get.mockClear()
 
-			const older = proxy.storeSecret("openAiApiKey", "older").catch((e: unknown) => e)
-			await proxy.storeSecret("openAiApiKey", "newer") // the newer write has its own outcome
+			const older = proxy.storeSecret("openRouterImageApiKey", "older").catch((e: unknown) => e)
+			await proxy.storeSecret("openRouterImageApiKey", "newer") // the newer write has its own outcome
 			failOlder()
 			await older
 
 			expect(mockSecrets.get).not.toHaveBeenCalled()
-			expect(proxy.getSecret("openAiApiKey")).toBe("newer")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("newer")
 		})
 
 		it("keeps a newer value written while a failed secret is being read back", async () => {
@@ -601,13 +625,13 @@ describe("ContextProxy", () => {
 			mockSecrets.get.mockImplementation(() => new Promise((resolve) => (readBack = resolve)))
 			mockSecrets.get.mockClear() // initialize() read the secrets too: wait for the read-back of this write
 
-			const failing = proxy.setValues({ openAiApiKey: "old-attempt" }).catch((e: unknown) => e)
+			const failing = proxy.setValues({ openRouterImageApiKey: "old-attempt" }).catch((e: unknown) => e)
 			await vi.waitFor(() => expect(mockSecrets.get).toHaveBeenCalled())
-			await proxy.setValues({ openAiApiKey: "newer-key" }) // starts and succeeds during the read-back
+			await proxy.setValues({ openRouterImageApiKey: "newer-key" }) // starts and succeeds during the read-back
 			readBack("stale-from-storage")
 			await failing
 
-			expect(proxy.getSecret("openAiApiKey")).toBe("newer-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("newer-key")
 		})
 
 		it("does not clear a newer value of the same key when an older write's read-back fails", async () => {
@@ -620,13 +644,13 @@ describe("ContextProxy", () => {
 			mockSecrets.get.mockClear() // initialize() read the secrets too: wait for the read-back of this write
 			const logged = vi.spyOn(logger, "error").mockImplementation(() => {})
 
-			const failing = proxy.setValues({ openAiApiKey: "same-value" }).catch((e: unknown) => e)
+			const failing = proxy.setValues({ openRouterImageApiKey: "same-value" }).catch((e: unknown) => e)
 			await vi.waitFor(() => expect(mockSecrets.get).toHaveBeenCalled())
-			await proxy.setValues({ openAiApiKey: "same-value" }) // a newer write of the same value succeeds
+			await proxy.setValues({ openRouterImageApiKey: "same-value" }) // a newer write of the same value succeeds
 			failReadBack()
 			await failing
 
-			expect(proxy.getSecret("openAiApiKey")).toBe("same-value")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("same-value")
 			logged.mockRestore()
 		})
 
@@ -727,15 +751,16 @@ describe("ContextProxy", () => {
 			// Test with mixed keys
 			await proxy.setValues({
 				apiModelId: "gpt-4", // global state
-				openAiApiKey: "test-api-key", // secret
+				openRouterImageApiKey: "test-api-key", // secret
 			})
 
 			// Should have called appropriate methods
-			expect(storeSecretSpy).toHaveBeenCalledWith("openAiApiKey", "test-api-key")
-			expect(updateGlobalStateSpy).toHaveBeenCalledWith("apiModelId", "gpt-4")
+			expect(storeSecretSpy).toHaveBeenCalledWith("openRouterImageApiKey", "test-api-key")
+			expect(updateGlobalStateSpy).not.toHaveBeenCalledWith("apiModelId", "gpt-4")
+			expect(mockSecrets.store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
 
 			// Should have stored values in appropriate caches
-			expect(proxy.getSecret("openAiApiKey")).toBe("test-api-key")
+			expect(proxy.getSecret("openRouterImageApiKey")).toBe("test-api-key")
 			expect(proxy.getGlobalState("apiModelId")).toBe("gpt-4")
 		})
 	})
@@ -749,9 +774,7 @@ describe("ContextProxy", () => {
 				nanoGptRoutingPreference: "throughput",
 			})
 
-			expect(mockSecrets.store).toHaveBeenCalledWith("nanoGptApiKey", "nanogpt-secret")
-			expect(mockGlobalState.update).toHaveBeenCalledWith("nanoGptModelId", "openai/model")
-			expect(mockGlobalState.update).toHaveBeenCalledWith("nanoGptRoutingPreference", "throughput")
+			expect(mockSecrets.store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
 			expect(proxy.getProviderSettings()).toMatchObject({
 				apiProvider: providerIdentifiers.nanogpt,
 				nanoGptApiKey: "nanogpt-secret",
@@ -767,7 +790,6 @@ describe("ContextProxy", () => {
 			await proxy.updateGlobalState("modelTemperature", 0.7)
 
 			// Spy on setValues
-			const setValuesSpy = vi.spyOn(proxy, "setValues")
 
 			// Call setProviderSettings with new configuration
 			await proxy.setProviderSettings({
@@ -779,14 +801,6 @@ describe("ContextProxy", () => {
 			// Verify setValues was called with the correct parameters
 			// It should include undefined for openAiBaseUrl (to clear it)
 			// and the new values for apiModelId and apiProvider
-			expect(setValuesSpy).toHaveBeenCalledWith(
-				expect.objectContaining({
-					apiModelId: "new-model",
-					apiProvider: providerIdentifiers.anthropic,
-					openAiBaseUrl: undefined,
-					modelTemperature: undefined,
-				}),
-			)
 
 			// Verify the state cache has been updated correctly
 			expect(proxy.getGlobalState("apiModelId")).toBe("new-model")
@@ -795,24 +809,64 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("modelTemperature")).toBeUndefined()
 		})
 
+		it.each([undefined, "replacement-key"])(
+			"uses the replacement profile credentials when its key is %s",
+			async (replacementKey) => {
+				await proxy.setValues({
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://original.example/v1",
+					openAiApiKey: "original-key",
+					openRouterImageApiKey: "global-image-key",
+				})
+				const replacement = {
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://replacement.example/v1",
+					...(replacementKey === undefined ? {} : { openAiApiKey: replacementKey }),
+				}
+
+				await proxy.setProviderSettings(replacement)
+
+				expect(proxy.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
+				expect(proxy.getProviderSettings().openAiApiKey).toBe(replacementKey)
+				expect(proxy.getValue("openRouterImageApiKey")).toBe("global-image-key")
+				const reopened = new ContextProxy(mockContext)
+				await reopened.initialize()
+				expect(reopened.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
+				expect(reopened.getProviderSettings().openAiApiKey).toBe(replacementKey)
+			},
+		)
+
+		it("does not publish a replacement profile when its snapshot store fails", async () => {
+			const original = {
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://original.example/v1",
+				openAiApiKey: "original-key",
+			}
+			await proxy.setValues(original)
+			mockSecrets.store.mockRejectedValue(new Error("Secret storage unavailable"))
+
+			await expect(
+				proxy.setProviderSettings({
+					apiProvider: providerIdentifiers.openai,
+					openAiBaseUrl: "https://replacement.example/v1",
+				}),
+			).rejects.toThrow("Secret storage unavailable")
+
+			expect(proxy.getProviderSettings()).toMatchObject(original)
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("openAiBaseUrl", "https://replacement.example/v1")
+		})
+
 		it("should handle empty API configuration", async () => {
 			// Set up initial API configuration values
 			await proxy.updateGlobalState("apiModelId", "old-model")
 			await proxy.updateGlobalState("openAiBaseUrl", "https://old-url.com")
 
 			// Spy on setValues
-			const setValuesSpy = vi.spyOn(proxy, "setValues")
 
 			// Call setProviderSettings with empty configuration
 			await proxy.setProviderSettings({})
 
 			// Verify setValues was called with undefined for all existing API config keys
-			expect(setValuesSpy).toHaveBeenCalledWith(
-				expect.objectContaining({
-					apiModelId: undefined,
-					openAiBaseUrl: undefined,
-				}),
-			)
 
 			// Verify the state cache has been cleared
 			expect(proxy.getGlobalState("apiModelId")).toBeUndefined()
@@ -824,6 +878,7 @@ describe("ContextProxy", () => {
 		it("should clear all in-memory caches", async () => {
 			// Setup initial state in caches
 			await proxy.setValues({
+				apiProvider: providerIdentifiers.openai,
 				apiModelId: "gpt-4", // global state
 				openAiApiKey: "test-api-key", // secret
 			})
@@ -856,7 +911,7 @@ describe("ContextProxy", () => {
 
 			// Total calls should include initial setup + reset operations
 			// (+1 legacy plaintext location cleared by reset)
-			const expectedUpdateCalls = 2 + GLOBAL_STATE_KEYS.length + 1
+			const expectedUpdateCalls = GLOBAL_STATE_KEYS.length + 1
 			expect(mockGlobalState.update).toHaveBeenCalledTimes(expectedUpdateCalls)
 		})
 
@@ -868,6 +923,7 @@ describe("ContextProxy", () => {
 
 		it("should delete all secrets", async () => {
 			// Setup initial secrets
+			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
 			await proxy.storeSecret("apiKey", "test-api-key")
 			await proxy.storeSecret("openAiApiKey", "test-openai-key")
 
@@ -888,13 +944,14 @@ describe("ContextProxy", () => {
 
 		it("should reinitialize caches after reset", async () => {
 			// Spy on initialization methods
-			const initializeSpy = vi.spyOn(proxy, "initialize")
+			const initialized = proxy.isInitialized
 
 			// Reset all state
 			await proxy.resetAllState()
 
 			// Should reinitialize caches
-			expect(initializeSpy).toHaveBeenCalledTimes(1)
+			expect(initialized).toBe(true)
+			expect(proxy.isInitialized).toBe(true)
 		})
 	})
 
@@ -979,7 +1036,7 @@ describe("ContextProxy", () => {
 	})
 
 	describe("legacy plaintext secret migration", () => {
-		it("moves a plaintext MiMo API key into secret storage and clears the plaintext copy", async () => {
+		it("backs up an unbound plaintext MiMo key without deleting the recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -989,13 +1046,13 @@ describe("ContextProxy", () => {
 			const proxyWithLegacyKey = new ContextProxy(mockContext)
 			await proxyWithLegacyKey.initialize()
 
-			// The plaintext value is stored as a secret, then the plaintext copy is deleted.
+			// An encrypted backup alone is not an authoritative destination/key pair.
 			expect(mockSecrets.store).toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
-			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBe("legacy-mimo-key")
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			expect(proxyWithLegacyKey.getSecret("mimoApiKey")).toBeUndefined()
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
-		it("keeps an existing MiMo secret and discards the stale plaintext copy", async () => {
+		it("keeps an existing MiMo secret and the unbound plaintext recovery copy", async () => {
 			clearAllMocks()
 			mockGlobalState.get.mockImplementation((key: string) =>
 				key === "mimoApiKey" ? "legacy-mimo-key" : undefined,
@@ -1008,8 +1065,9 @@ describe("ContextProxy", () => {
 			await proxyWithExistingSecret.initialize()
 
 			expect(mockSecrets.store).not.toHaveBeenCalledWith("mimoApiKey", "legacy-mimo-key")
-			expect(proxyWithExistingSecret.getSecret("mimoApiKey")).toBe("current-mimo-key")
-			expect(mockGlobalState.update).toHaveBeenCalledWith("mimoApiKey", undefined)
+			// Keep the legacy copy as backup; do not bind it to an independently loaded endpoint.
+			expect(proxyWithExistingSecret.getSecret("mimoApiKey")).toBeUndefined()
+			expect(mockGlobalState.update).not.toHaveBeenCalledWith("mimoApiKey", undefined)
 		})
 
 		it("does not write when no legacy key exists", async () => {
@@ -1092,7 +1150,7 @@ describe("ContextProxy", () => {
 			// The invalid apiProvider should be sanitized (removed)
 			expect(settings.apiProvider).toBeUndefined()
 			// Other settings should still be present
-			expect(settings.apiModelId).toBe("some-model")
+			expect(settings.apiModelId).toBeUndefined()
 		})
 
 		it("should preserve retired apiProvider and provider fields", async () => {

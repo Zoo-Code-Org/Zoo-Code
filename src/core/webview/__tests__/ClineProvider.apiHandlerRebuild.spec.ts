@@ -2,12 +2,15 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest core/webview/__tests__/ClineProvider.apiHandlerRebuild.spec.ts
 
 import * as vscode from "vscode"
+import { z } from "zod"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, RooCodeEventName, type ProviderSettings } from "@roo-code/types"
 
+import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { ContextProxy } from "../../config/ContextProxy"
+import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import type { Mode } from "../../../shared/modes"
 import { Task, TaskOptions } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
@@ -239,11 +242,23 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
 		provider["initialModeConfigIds"] = Promise.resolve({})
 
 		// Mock providerSettingsManager
 		;(provider as any).providerSettingsManager = {
+			export: vi.fn().mockResolvedValue({
+				currentApiConfigName: "test-config",
+				apiConfigs: {
+					"test-config": {
+						id: "test-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterModelId: "openai/gpt-4",
+					},
+				},
+				modeApiConfigs: {},
+			}),
 			saveConfig: vi.fn().mockResolvedValue("test-id"),
 			listConfig: vi.fn().mockResolvedValue([
 				{
@@ -253,6 +268,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 					modelId: "openai/gpt-4",
 				},
 			]),
+			deleteConfig: vi.fn(),
 			setModeConfig: vi.fn(),
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
 			activateProfile: vi.fn().mockResolvedValue({
@@ -268,6 +284,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				openRouterModelId: "openai/gpt-4",
 			}),
 		}
+
+		provider.providerSettingsManager.getStoredProfiles = provider.providerSettingsManager.export
 
 		// Get the buildApiHandler mock
 		const { buildApiHandler } = await import("../../../api")
@@ -290,6 +308,408 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 
 		await provider.resolveWebviewView(mockWebviewView)
+	})
+
+	describe("credentials for task-specific profiles", () => {
+		it.each(
+			["active-profile", "task-profile"].flatMap((name) =>
+				[undefined, "rotated-token"].map((token) => ({ name, token })),
+			),
+		)("updates $name with token=$token without switching the task", async ({ name, token }) => {
+			const activeSettings = {
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "model-a",
+				zooSessionToken: "active-token",
+			}
+			const taskSettings = {
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "model-b",
+				zooSessionToken: "task-token",
+			}
+			await provider.contextProxy.setProviderSettings(activeSettings, "active-profile")
+			const task = new Task({ ...defaultTaskOptions, apiConfiguration: taskSettings, startTask: false })
+			Object.defineProperty(task, "taskApiConfigName", { value: "task-profile" })
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			const update = vi.spyOn(task, "updateApiConfiguration")
+			vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue({
+				name,
+				id: "saved-id",
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "saved-model",
+				zooSessionToken: "saved-token",
+			})
+			await provider.updateProviderProfileCredentials(name, { zooSessionToken: token })
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("active-profile")
+			expect(task.taskApiConfigName).toBe("task-profile")
+			const fresh = new ContextProxy(mockContext)
+			await fresh.initialize()
+			expect(fresh.getProviderSettings().zooSessionToken).toBe(name === "active-profile" ? token : "active-token")
+			expect(provider.providerSettingsManager.saveConfig).toHaveBeenCalledWith(
+				name,
+				expect.objectContaining({ zooGatewayModelId: "saved-model", zooSessionToken: token }),
+			)
+			expect(update).not.toHaveBeenCalled()
+			expect(provider.contextProxy.getProviderSettings().zooGatewayModelId).toBe("model-a")
+		})
+		it.each(["task-profile", "deleted-profile"])(
+			"refreshes Zoo session credentials for %s synchronously",
+			(name) => {
+				const settings = {
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "task-model",
+					zooSessionToken: "old-token",
+				}
+				const task = new Task({ ...defaultTaskOptions, apiConfiguration: settings, startTask: false })
+				Object.defineProperty(task, "taskApiConfigName", { value: name })
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+				provider.updateZooTaskCredentials({
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://zoo.example/api/gateway/v1",
+				})
+				expect(task.apiConfiguration).toEqual({
+					...settings,
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://zoo.example/api/gateway/v1",
+				})
+				expect(task.taskApiConfigName).toBe(name)
+				provider.updateZooTaskCredentials({ zooSessionToken: undefined })
+				expect(task.apiConfiguration).toEqual({
+					...settings,
+					zooSessionToken: undefined,
+					zooGatewayBaseUrl: "https://zoo.example/api/gateway/v1",
+				})
+			},
+		)
+		it("does not change another provider's task during a Zoo session update", () => {
+			const settings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "other-key" }
+			const task = new Task({ ...defaultTaskOptions, apiConfiguration: settings, startTask: false })
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			provider.updateZooTaskCredentials({ zooSessionToken: "new-token" })
+			expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+			expect(task.apiConfiguration).toEqual(settings)
+		})
+		test("clears saved credentials even when another window made the active snapshot stale", async () => {
+			const manager = new ProviderSettingsManager(mockContext)
+			await manager.saveConfig("active-profile", {
+				id: "active-id",
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: "old-token",
+			})
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			await provider.contextProxy.setProviderSettings(
+				{ apiProvider: providerIdentifiers.zooGateway, zooSessionToken: "old-token" },
+				"active-profile",
+			)
+			const other = new ContextProxy(mockContext)
+			await other.initialize()
+			await other.setProviderSettings({ apiProvider: providerIdentifiers.openai }, "other-profile")
+			await expect(
+				provider.updateProviderProfileCredentials("active-profile", { zooSessionToken: undefined }),
+			).rejects.toThrow("another window")
+			expect((await manager.getProfile({ name: "active-profile" })).zooSessionToken).toBeUndefined()
+			const fresh = new ContextProxy(mockContext)
+			await fresh.initialize()
+			expect(fresh.getGlobalState("currentApiConfigName")).toBe("other-profile")
+			expect(fresh.getProviderSettings().apiProvider).toBe(providerIdentifiers.openai)
+		})
+
+		test("does not undo a profile switch that settles before the credential fence", async () => {
+			await provider.contextProxy.setProviderSettings(
+				{ apiProvider: providerIdentifiers.zooGateway, zooSessionToken: "old-token" },
+				"active-zoo",
+			)
+			vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue({
+				name: "active-zoo",
+				id: "active-id",
+				apiProvider: providerIdentifiers.zooGateway,
+			})
+			let release = () => {}
+			let entered = () => {}
+			const pending = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const started = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			const store = vi.mocked(mockContext.secrets.store)
+			const persist = store.getMockImplementation()
+			store.mockImplementationOnce(async (key, value) => {
+				entered()
+				await pending
+				await persist?.(key, value)
+			})
+			const switched = provider.contextProxy.setProviderSettings(
+				{ apiProvider: providerIdentifiers.openai },
+				"other-profile",
+			)
+			let credentials: Promise<void> | undefined
+			try {
+				await Promise.race([started, switched])
+				const fence = vi.spyOn(provider.contextProxy, "withProviderSettingsMutation")
+				credentials = provider.updateProviderProfileCredentials("active-zoo", {
+					zooSessionToken: "rotated-token",
+				})
+				await vi.waitFor(() => expect(fence).toHaveBeenCalledTimes(1))
+			} finally {
+				release()
+				await Promise.allSettled([switched, ...(credentials ? [credentials] : [])])
+			}
+			await switched
+			await credentials
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("other-profile")
+			expect(provider.contextProxy.getProviderSettings().apiProvider).toBe(providerIdentifiers.openai)
+		})
+
+		test("does not activate Zoo when the same saved name now uses another active provider", async () => {
+			await provider.contextProxy.setProviderSettings(
+				{ apiProvider: providerIdentifiers.openai, openAiApiKey: "active-key" },
+				"saved-zoo",
+			)
+			vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue({
+				name: "saved-zoo",
+				id: "saved-id",
+				apiProvider: providerIdentifiers.zooGateway,
+			})
+			await provider.updateProviderProfileCredentials("saved-zoo", { zooSessionToken: "rotated-token" })
+			expect(provider.contextProxy.getProviderSettings()).toMatchObject({
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "active-key",
+			})
+			expect(provider.contextProxy.getProviderSettings().zooSessionToken).toBeUndefined()
+		})
+	})
+
+	describe("profile mutation freshness fence", () => {
+		it.each(["activateProfile", "setModeConfig"] as const)(
+			"does not change the active record when %s fails",
+			async (method) => {
+				const before = provider.contextProxy.getProviderSettings()
+				const manager = provider["providerSettingsManager"]
+				vi.mocked(manager[method]).mockRejectedValueOnce(new Error("injected supporting store failure"))
+				await expect(provider.activateProviderProfile({ name: "test-config" })).rejects.toThrow(
+					"storage may have changed",
+				)
+				expect(provider.contextProxy.getProviderSettings()).toEqual(before)
+			},
+		)
+
+		const settings = { apiProvider: providerIdentifiers.openrouter, openRouterModelId: "openai/gpt-4" }
+		const operations = [
+			{
+				operation: "save",
+				run: (provider: ClineProvider) => provider.upsertProviderProfile("test-config", settings),
+			},
+			{
+				operation: "activate",
+				run: (provider: ClineProvider) => provider.activateProviderProfile({ name: "test-config" }),
+			},
+			{
+				operation: "model",
+				run: (provider: ClineProvider) =>
+					provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+						openRouterModelId: "new-model",
+					}),
+			},
+			{
+				operation: "rename",
+				run: (provider: ClineProvider) => provider.renameProviderProfile("test-config", "renamed", settings),
+			},
+			{
+				operation: "delete",
+				run: (provider: ClineProvider) => provider.deleteAndActivateProviderProfile("old-profile"),
+			},
+		]
+		test.each(operations)("rejects stale $operation before any profile or mode write", async ({ run }) => {
+			await provider.contextProxy.setProviderSettings(settings, "test-config")
+			const other = new ContextProxy(mockContext)
+			await other.initialize()
+			await other.setProviderSettings({ ...settings, openRouterApiKey: "rotated" }, "other-profile")
+			vi.mocked(mockContext.secrets.store).mockClear()
+			vi.mocked(mockContext.globalState.update).mockClear()
+			await Promise.allSettled([run(provider)])
+			const manager = provider.providerSettingsManager
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(manager.deleteConfig).not.toHaveBeenCalled()
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.setModeConfig).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+			expect(mockContext.globalState.update).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
+		})
+		test.each([true, false])(
+			"after a failed load, allows a new profile but protects an existing name: %s",
+			async (existing) => {
+				await mockContext.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, "invalid")
+				await provider.contextProxy.initialize()
+				const manager = provider.providerSettingsManager
+				await mockContext.secrets.store(
+					LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+					JSON.stringify({
+						currentApiConfigName: "test-config",
+						apiConfigs: existing
+							? { "test-config": { apiProvider: "unknown", apiKey: "recovery-key" } }
+							: {},
+					}),
+				)
+				const result = await provider.upsertProviderProfile("test-config", settings)
+				if (existing) {
+					expect(result).toBeUndefined()
+					expect(manager.saveConfig).not.toHaveBeenCalled()
+					expect(manager.setModeConfig).not.toHaveBeenCalled()
+				} else {
+					expect(result).toBe("test-id")
+					expect(manager.saveConfig).toHaveBeenCalledWith("test-config", settings)
+					expect(provider.contextProxy.getProviderSettings()).toMatchObject(settings)
+				}
+			},
+		)
+
+		test("refuses a save with credentials but no provider before changing named storage", async () => {
+			await provider.upsertProviderProfile("ambiguous-profile", { openRouterApiKey: "foreign-key" })
+			expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+			expect(provider.providerSettingsManager.setModeConfig).not.toHaveBeenCalled()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
+		})
+
+		test.each([true, false])(
+			"rejects invalid profile fields before an activating=%s save changes storage",
+			async (activate) => {
+				// The cast permits invalid JavaScript input that the TypeScript setting type cannot express.
+				const config = {
+					apiProvider: providerIdentifiers.anthropic,
+					apiKey: "key",
+					openAiApiKey: 42,
+				} as unknown as ProviderSettings
+				vi.mocked(mockContext.secrets.store).mockClear()
+				await provider.upsertProviderProfile("invalid-profile", config, activate)
+				const manager = provider.providerSettingsManager
+				expect(manager.saveConfig).not.toHaveBeenCalled()
+				expect(manager.setModeConfig).not.toHaveBeenCalled()
+				expect(mockContext.secrets.store).not.toHaveBeenCalled()
+			},
+		)
+
+		test.each(["activate", "delete", "rename"])(
+			"refuses unbound credentials before %s can change storage",
+			async (operation) => {
+				const manager = provider.providerSettingsManager
+				vi.mocked(manager.getProfile).mockResolvedValue({
+					name: "test-config",
+					id: "test-id",
+					apiKey: "foreign-key",
+				})
+				vi.mocked(manager.export).mockResolvedValue({
+					currentApiConfigName: "test-config",
+					apiConfigs: { "test-config": { id: "test-id", apiKey: "foreign-key" } },
+				})
+				const stored = vi.mocked(mockContext.secrets.store)
+				stored.mockClear()
+				const result =
+					operation === "activate"
+						? provider.activateProviderProfile({ name: "test-config" })
+						: operation === "rename"
+							? provider.renameProviderProfile("old-profile", "renamed", { apiKey: "foreign-key" })
+							: provider.deleteAndActivateProviderProfile("old-profile")
+				await expect(result).rejects.toThrow(
+					operation === "delete" ? "last profile" : "credentials without a provider",
+				)
+				expect(manager.saveConfig).not.toHaveBeenCalled()
+				expect(manager.deleteConfig).not.toHaveBeenCalled()
+				expect(manager.activateProfile).not.toHaveBeenCalled()
+				expect(manager.setModeConfig).not.toHaveBeenCalled()
+				expect(stored).not.toHaveBeenCalled()
+			},
+		)
+		test.each([undefined, ""])(
+			"allows activation of an empty profile with a cleared credential: %s",
+			async (apiKey) => {
+				vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue({
+					name: "empty",
+					id: "empty-id",
+					apiKey,
+				})
+				await expect(provider.activateProviderProfile({ name: "empty" })).resolves.toBeUndefined()
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("empty")
+				expect(provider.contextProxy.getSecret("apiKey")).toBe(apiKey)
+			},
+		)
+
+		test("refuses to delete the only profile without changing storage", async () => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.listConfig).mockResolvedValue([{ name: "only-profile", id: "only-id" }])
+			vi.mocked(manager.export).mockResolvedValue({
+				currentApiConfigName: "only-profile",
+				apiConfigs: { "only-profile": { id: "only-id" } },
+			})
+			vi.mocked(mockContext.secrets.store).mockClear()
+			await expect(provider.deleteAndActivateProviderProfile("only-profile")).rejects.toThrow(
+				"You cannot delete the last profile",
+			)
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(manager.deleteConfig).not.toHaveBeenCalled()
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.setModeConfig).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		})
+
+		test("rejects a fallback that becomes unbound before deletion without changing storage", async () => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.getProfile).mockResolvedValue({
+				name: "test-config",
+				id: "test-id",
+				apiKey: "foreign-key",
+			})
+			vi.mocked(mockContext.secrets.store).mockClear()
+			await expect(provider.deleteAndActivateProviderProfile("old-profile")).rejects.toThrow(
+				"credentials without a provider",
+			)
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(manager.deleteConfig).not.toHaveBeenCalled()
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.setModeConfig).not.toHaveBeenCalled()
+			expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		})
+
+		test("skips an unbound fallback when deleting a profile and activates the next valid profile", async () => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.listConfig).mockResolvedValue([
+				{ name: "unbound", id: "unbound-id" },
+				{ name: "valid", id: "valid-id" },
+			])
+			vi.mocked(manager.export).mockResolvedValue({
+				currentApiConfigName: "unbound",
+				apiConfigs: {
+					unbound: { id: "unbound-id", apiKey: "foreign-key" },
+					valid: { id: "valid-id", ...settings },
+				},
+			})
+			vi.mocked(manager.getProfile).mockImplementation(async (args) =>
+				"name" in args && args.name === "unbound"
+					? { name: "unbound", id: "unbound-id", apiKey: "foreign-key" }
+					: { name: "valid", id: "valid-id", ...settings },
+			)
+			await provider.deleteAndActivateProviderProfile("old-profile")
+			expect(manager.export).toHaveBeenCalledTimes(1)
+			expect(manager.getProfile).not.toHaveBeenCalledWith({ name: "unbound" })
+			expect(manager.deleteConfig).toHaveBeenCalledWith("old-profile")
+			expect(manager.activateProfile).toHaveBeenCalledWith({ name: "valid" })
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("valid")
+		})
+
+		test.each(["rename", "delete"])("allows a fresh %s to finish named and active writes", async (operation) => {
+			const manager = provider.providerSettingsManager
+			vi.mocked(manager.getProfile).mockImplementation(async (args) => ({
+				...settings,
+				id: "test-id",
+				name: "name" in args ? args.name : "test-config",
+			}))
+			if (operation === "rename") await provider.renameProviderProfile("old-profile", "renamed", settings)
+			else await provider.deleteAndActivateProviderProfile("old-profile")
+			expect(manager.deleteConfig).toHaveBeenCalledWith("old-profile")
+			expect(manager.activateProfile).toHaveBeenCalledWith({
+				name: operation === "rename" ? "renamed" : "test-config",
+			})
+			expect(provider.contextProxy.getProviderSettings()).toMatchObject(settings)
+		})
 	})
 
 	describe("upsertProviderProfile", () => {
@@ -623,7 +1043,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
 		})
 
-		test("restores the previous profile when activation fails after the new profile was saved", async () => {
+		test("reports a partial write without restoring stale named-profile data", async () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValueOnce(new Error("activation failed"))
 
@@ -632,11 +1052,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			})
 
 			const saved = vi.mocked(manager.saveConfig).mock.calls.map(([, config]) => config.openRouterModelId)
-			expect(saved).toEqual(["anthropic/claude", "openai/gpt-4"])
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_api_config")
+			expect(saved).toEqual(["anthropic/claude"])
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.update_profile_model_partial")
 		})
 
-		test("reports a partial state when the previous profile cannot be restored", async () => {
+		test("reports partial storage failure without a destructive rollback", async () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValue(new Error("activation failed"))
 
@@ -766,41 +1186,23 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			}
 		})
 
-		test("waits for every activation write before restoring the previous profile", async () => {
+		test("keeps the active record unchanged when a mode write fails and never rolls back named data", async () => {
 			const manager = provider["providerSettingsManager"]
 			const events: string[] = []
-			let releaseContext!: () => void
-			const contextWrite = new Promise<void>((resolve) => {
-				releaseContext = resolve
-			})
-			vi.mocked(manager.setModeConfig).mockImplementationOnce(async () => {
-				events.push("activation:failed")
-				throw new Error("activation failed")
-			})
-			vi.spyOn(provider.contextProxy, "setProviderSettings").mockImplementationOnce(async () => {
-				await contextWrite
-				events.push("context:written")
-			})
 			vi.mocked(manager.saveConfig).mockImplementation(async (_name, config) => {
 				events.push(`save:${config.openRouterModelId}`)
 				return "test-id"
 			})
-
-			const update = provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+			vi.mocked(manager.setModeConfig).mockImplementationOnce(async () => {
+				expect(provider.contextProxy.getProviderSettings().openRouterModelId).not.toBe("anthropic/claude")
+				events.push("mode:failed")
+				throw new Error("mode write failed")
+			})
+			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
 				openRouterModelId: "anthropic/claude",
 			})
-			await vi.waitFor(() => expect(events).toContain("activation:failed"))
-			expect(events).not.toContain("save:openai/gpt-4")
-
-			releaseContext()
-			await update
-
-			expect(events).toEqual([
-				"save:anthropic/claude",
-				"activation:failed",
-				"context:written",
-				"save:openai/gpt-4",
-			])
+			expect(events).toEqual(["save:anthropic/claude", "mode:failed"])
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.update_profile_model_partial")
 		})
 
 		test("rejects a model that the organization allow-list forbids", async () => {
@@ -825,11 +1227,55 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 	})
 
 	describe("activateProviderProfile", () => {
+		it("uses a named profile changed after the cancellable read", async () => {
+			const manager = provider.providerSettingsManager
+			const original = {
+				name: "test-config",
+				id: "test-id",
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://old.example/v1",
+				openAiApiKey: "old-key",
+			}
+			const replacement = { ...original, openAiBaseUrl: "https://new.example/v1", openAiApiKey: "new-key" }
+			const revisionLock = await import("../../config/providerSettingsLock")
+			const readRevision = revisionLock.readProviderRevision
+			let fenceEntered = false
+			vi.spyOn(revisionLock, "readProviderRevision").mockImplementation(async (context) => {
+				fenceEntered = true
+				return readRevision(context)
+			})
+			vi.mocked(manager.getProfile).mockImplementation(async () => (fenceEntered ? replacement : original))
+			await provider.activateProviderProfile({ name: "test-config" })
+			expect(provider.contextProxy.getProviderSettings()).toMatchObject({
+				openAiBaseUrl: replacement.openAiBaseUrl,
+				openAiApiKey: replacement.openAiApiKey,
+			})
+		})
+
+		it("rejects a newly unbound candidate before any profile write", async () => {
+			const manager = provider.providerSettingsManager
+			const before = provider.contextProxy.getProviderSettings()
+			vi.mocked(manager.getProfile)
+				.mockResolvedValueOnce({
+					name: "test-config",
+					id: "test-id",
+					apiProvider: providerIdentifiers.openai,
+					openAiApiKey: "old-key",
+				})
+				.mockResolvedValue({ name: "test-config", id: "test-id", openAiApiKey: "new-key" })
+			await expect(provider.activateProviderProfile({ name: "test-config" })).rejects.toThrow(
+				"credentials without a provider",
+			)
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(manager.saveConfig).not.toHaveBeenCalled()
+			expect(provider.contextProxy.getProviderSettings()).toEqual(before)
+		})
+
 		test("serializes provider profile mutations without interleaving", async () => {
 			const events: string[] = []
 			let resolveFirst!: () => void
 
-			provider["providerSettingsManager"].activateProfile = vi
+			provider["providerSettingsManager"].getProfile = vi
 				.fn()
 				.mockImplementationOnce(async () => {
 					events.push("first:start")
@@ -844,6 +1290,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 						openRouterModelId: "openai/gpt-4",
 					}
 				})
+				.mockResolvedValueOnce({
+					name: "first-profile",
+					id: "first-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4",
+				})
 				.mockImplementationOnce(async () => {
 					events.push("second:start")
 					return {
@@ -853,12 +1305,17 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 						openRouterModelId: "openai/gpt-4.1-mini",
 					}
 				})
+				.mockResolvedValue({
+					name: "second-profile",
+					id: "second-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4.1-mini",
+				})
 
 			const first = provider.activateProviderProfile({ name: "first-profile" })
 			const second = provider.activateProviderProfile({ name: "second-profile" })
 
-			await Promise.resolve()
-			expect(events).toEqual(["first:start"])
+			await vi.waitFor(() => expect(events).toEqual(["first:start"]))
 
 			resolveFirst()
 			await first
@@ -869,12 +1326,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 		test("provider profile mutation rejection does not poison later queued mutations", async () => {
 			const firstError = new Error("first profile failed")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 
-			provider["providerSettingsManager"].activateProfile = vi
+			provider["providerSettingsManager"].getProfile = vi
 				.fn()
 				.mockRejectedValueOnce(firstError)
-				.mockResolvedValueOnce({
+				.mockResolvedValue({
 					name: "second-profile",
 					id: "second-id",
 					apiProvider: providerIdentifiers.openrouter,
@@ -883,18 +1339,18 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			await expect(provider.activateProviderProfile({ name: "first-profile" })).rejects.toThrow(firstError)
 			await expect(provider.activateProviderProfile({ name: "second-profile" })).resolves.toBeUndefined()
-			expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 		})
 
 		test("timed-out mutations abort before writing state and advance the queue", async () => {
 			vi.useFakeTimers()
+			vi.mocked(mockContext.secrets.store).mockClear()
 			const logSpy = vi.spyOn(provider, "log")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 			let resolveFirst!: () => void
 			const firstActivation = new Promise<void>((resolve) => {
 				resolveFirst = resolve
 			})
-			provider["providerSettingsManager"].activateProfile = vi
+			provider["providerSettingsManager"].getProfile = vi
 				.fn()
 				.mockImplementationOnce(async () => {
 					await firstActivation
@@ -905,7 +1361,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 						openRouterModelId: "openai/gpt-4",
 					}
 				})
-				.mockResolvedValueOnce({
+				.mockResolvedValue({
 					name: "second-profile",
 					id: "second-id",
 					apiProvider: providerIdentifiers.openrouter,
@@ -921,18 +1377,29 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				// Queue advanced immediately on timeout — second enqueues now.
 				const second = provider.activateProviderProfile({ name: "second-profile" })
 				// activateProfile not yet called for second (it runs in the next microtask).
-				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(1)
+				expect(provider["providerSettingsManager"].getProfile).toHaveBeenCalledTimes(1)
 
-				// Resolve the first activation's inner promise so its in-flight mock can return.
-				// The aborted signal prevents it from writing any state.
-				resolveFirst()
+				// The second mutation completes while the first read is still parked.
 				await expect(second).resolves.toBeUndefined()
-				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
+				resolveFirst()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(provider["providerSettingsManager"].getProfile).toHaveBeenCalledTimes(3)
 				// Aborted first activation wrote nothing; only second profile is set.
-				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
-				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+				expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("openai/gpt-4.1-mini")
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
+				const writes = vi
+					.mocked(mockContext.secrets.store)
+					.mock.calls.filter(([key]) => key === ACTIVE_PROVIDER_SECRET_KEY)
+					.map(
+						([, raw]) =>
+							z.object({ values: z.object({ currentApiConfigName: z.string() }) }).parse(JSON.parse(raw))
+								.values.currentApiConfigName,
+					)
+				expect(writes).toEqual(["second-profile"])
 				expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
 			} finally {
+				resolveFirst()
+				await vi.advanceTimersByTimeAsync(0)
 				vi.useRealTimers()
 			}
 		})
@@ -942,15 +1409,23 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const profileActivation = new Promise<void>((resolve) => {
 				releaseProfileActivation = resolve
 			})
-			provider["providerSettingsManager"].activateProfile = vi.fn().mockImplementationOnce(async () => {
-				await profileActivation
-				return {
+			provider["providerSettingsManager"].getProfile = vi
+				.fn()
+				.mockImplementationOnce(async () => {
+					await profileActivation
+					return {
+						name: "first-profile",
+						id: "first-id",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterModelId: "openai/gpt-4",
+					}
+				})
+				.mockResolvedValue({
 					name: "first-profile",
 					id: "first-id",
 					apiProvider: providerIdentifiers.openrouter,
 					openRouterModelId: "openai/gpt-4",
-				}
-			})
+				})
 
 			const firstTask = new Task(defaultTaskOptions)
 			const secondTask = new Task(defaultTaskOptions)
@@ -992,7 +1467,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterModelId: "openai/gpt-4.1-mini",
 			})
-			provider["providerSettingsManager"].activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "ask-profile",
 				id: "ask-id",
 				apiProvider: providerIdentifiers.openrouter,
@@ -1015,7 +1490,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "ask-profile")
 			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
 			expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.ModeChanged, "ask")
-			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith({ name: "ask-profile" })
+			expect(provider["providerSettingsManager"].activateProfile).not.toHaveBeenCalled()
 		})
 
 		test("calls updateApiConfiguration when provider/model unchanged but settings differ (explicit profile switch)", async () => {
@@ -1037,7 +1512,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			await provider.addClineToStack(mockTask)
 
 			// Mock activateProfile to return same provider/model but different non-model setting
-			;(provider as any).providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "test-config",
 				id: "test-id",
 				apiProvider: providerIdentifiers.openrouter,
@@ -1079,7 +1554,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			await provider.addClineToStack(mockTask)
 
 			// Mock activateProfile to return different provider
-			;(provider as any).providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "anthropic-config",
 				id: "anthropic-id",
 				apiProvider: providerIdentifiers.anthropic,
@@ -1118,7 +1593,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			await provider.addClineToStack(mockTask)
 
 			// Mock activateProfile to return different model
-			;(provider as any).providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "test-config",
 				id: "test-id",
 				apiProvider: providerIdentifiers.openrouter,
@@ -1159,7 +1634,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			await provider.addClineToStack(mockTask)
 
 			// First switch: A -> B (openrouter -> anthropic)
-			;(provider as any).providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "anthropic-config",
 				id: "anthropic-id",
 				apiProvider: providerIdentifiers.anthropic,
@@ -1173,7 +1648,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			// Second switch: B -> A (anthropic -> openrouter gpt-4)
 			;(mockTask.updateApiConfiguration as any).mockClear()
-			;(provider as any).providerSettingsManager.activateProfile = vi.fn().mockResolvedValue({
+			provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 				name: "test-config",
 				id: "test-id",
 				apiProvider: providerIdentifiers.openrouter,

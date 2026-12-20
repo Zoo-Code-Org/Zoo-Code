@@ -21,6 +21,8 @@ import { Mode, modes } from "../../shared/modes"
 import { buildApiHandler } from "../../api"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
+import { parseProviderProfileConfig } from "./providerProfileValidation"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -56,7 +58,6 @@ export const providerProfilesSchema = z.object({
 export type ProviderProfiles = z.infer<typeof providerProfilesSchema>
 
 export class ProviderSettingsManager {
-	private static readonly SCOPE_PREFIX = "roo_cline_config_"
 	private readonly defaultConfigId = this.generateId()
 
 	private readonly defaultModeApiConfigs: Record<string, string> = Object.fromEntries(
@@ -421,22 +422,12 @@ export class ProviderSettingsManager {
 	 */
 	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
 		try {
+			const filteredConfig = parseProviderProfileConfig(config)
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 				// Preserve the existing ID if this is an update to an existing config.
 				const existingId = providerProfiles.apiConfigs[name]?.id
-				const id = config.id || existingId || this.generateId()
-				const normalizedConfig = downgradeLegacyRooConfig(config as Record<string, unknown>)
-					.config as ProviderSettingsWithId
-
-				// For active providers, filter out settings from other providers.
-				// For retired providers, preserve full profile fields (including legacy
-				// provider-specific keys) to avoid data loss — passthrough() keeps
-				// unknown keys that strict parse() would strip.
-				const filteredConfig =
-					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
-						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
-						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
+				const id = filteredConfig.id || existingId || this.generateId()
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
 				await this.store(providerProfiles)
 				return id
@@ -450,36 +441,34 @@ export class ProviderSettingsManager {
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
-				let name: string
-				let providerSettings: ProviderSettingsWithId
+			// Wait for prior writes, then read without holding the writer queue.
+			await this._lock
+			const providerProfiles = await this.load()
+			let name: string
+			let providerSettings: ProviderSettingsWithId
 
-				if ("name" in params) {
-					name = params.name
+			if ("name" in params) {
+				name = params.name
 
-					if (!providerProfiles.apiConfigs[name]) {
-						throw new Error(`Config with name '${name}' not found`)
-					}
-
-					providerSettings = providerProfiles.apiConfigs[name]
-				} else {
-					const id = params.id
-
-					const entry = Object.entries(providerProfiles.apiConfigs).find(
-						([_, apiConfig]) => apiConfig.id === id,
-					)
-
-					if (!entry) {
-						throw new Error(`Config with ID '${id}' not found`)
-					}
-
-					name = entry[0]
-					providerSettings = entry[1]
+				if (!providerProfiles.apiConfigs[name]) {
+					throw new Error(`Config with name '${name}' not found`)
 				}
 
-				return { name, ...providerSettings }
-			})
+				providerSettings = providerProfiles.apiConfigs[name]
+			} else {
+				const id = params.id
+
+				const entry = Object.entries(providerProfiles.apiConfigs).find(([_, apiConfig]) => apiConfig.id === id)
+
+				if (!entry) {
+					throw new Error(`Config with ID '${id}' not found`)
+				}
+
+				name = entry[0]
+				providerSettings = entry[1]
+			}
+
+			return { name, ...providerSettings }
 		} catch (error) {
 			throw new Error(`Failed to get profile: ${error instanceof Error ? error.message : error}`)
 		}
@@ -592,6 +581,11 @@ export class ProviderSettingsManager {
 		}
 	}
 
+	/** Read saved profiles for an internal merge without export filtering. */
+	public async getStoredProfiles(): Promise<ProviderProfiles> {
+		return this.lock(async () => structuredClone(await this.load()))
+	}
+
 	public async export() {
 		try {
 			return await this.lock(async () => {
@@ -675,7 +669,7 @@ export class ProviderSettingsManager {
 	}
 
 	private get secretsKey() {
-		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
+		return LEGACY_PROVIDER_PROFILES_SECRET_KEY
 	}
 
 	private async load(): Promise<ProviderProfiles> {

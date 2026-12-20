@@ -34,6 +34,7 @@ import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
 import { WorkspaceIndexingEnablementManager } from "../../../services/code-index/workspace-indexing-enablement-manager"
@@ -489,7 +490,7 @@ describe("ClineProvider", () => {
 	let mockPostMessage: any
 	let updateGlobalStateSpy: any
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks()
 
 		if (!TelemetryService.hasInstance()) {
@@ -586,6 +587,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
 		provider["initialModeConfigIds"] = Promise.resolve({})
 
@@ -5431,7 +5433,7 @@ describe("ClineProvider", () => {
 		// Should load the saved config for architect mode
 		expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 		expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "test-config" })
-		expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+		expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 	})
 
 	it("prefers this window's mode profile over one another window saved in shared storage", async () => {
@@ -5534,6 +5536,7 @@ describe("ClineProvider", () => {
 			await expect(first.providerSettingsManager.getModeConfigId("new-mode")).resolves.toBe("id2")
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
+			await first.contextProxy.initialize()
 			await first.contextProxy.setValue("currentApiConfigName", "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
@@ -5543,7 +5546,7 @@ describe("ClineProvider", () => {
 			await expect(newProvider()["getModeConfigId"]("new-mode")).resolves.toBe("id2")
 		})
 
-		it.each(["success", "profile write fails", "later settings write fails"])(
+		it.each(["success", "profile write fails", "settings write fails"])(
 			"refreshes imported local and snapshot choices only after profiles persist: %s",
 			async (outcome) => {
 				const first = newProvider()
@@ -5557,8 +5560,12 @@ describe("ClineProvider", () => {
 					}),
 				)
 				if (outcome === "profile write fails") {
-					vi.spyOn(mockContext.secrets, "store").mockRejectedValueOnce(new Error("profile write failed"))
-				} else if (outcome === "later settings write fails") {
+					const originalStore = vi.mocked(mockContext.secrets.store).getMockImplementation()
+					vi.spyOn(mockContext.secrets, "store").mockImplementation(async (key, value) => {
+						if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) throw new Error("profile write failed")
+						await originalStore?.(key, value)
+					})
+				} else if (outcome === "settings write fails") {
 					vi.spyOn(first.contextProxy, "setValues").mockRejectedValueOnce(new Error("settings write failed"))
 				}
 
@@ -5569,14 +5576,10 @@ describe("ClineProvider", () => {
 				})
 
 				expect(result.success).toBe(outcome === "success")
-				await expect(first["getModeConfigId"]("code")).resolves.toBe(
-					outcome === "profile write fails" ? "id2" : "id3",
-				)
-				await expect(first["getModeConfigId"]("architect")).resolves.toBe(
-					outcome === "profile write fails" ? "id1" : "id3",
-				)
+				await expect(first["getModeConfigId"]("code")).resolves.toBe(outcome === "success" ? "id3" : "id2")
+				await expect(first["getModeConfigId"]("architect")).resolves.toBe(outcome === "success" ? "id3" : "id1")
 				await expect(second["getModeConfigId"]("code")).resolves.toBe("id1")
-				if (outcome !== "profile write fails") {
+				if (outcome === "success") {
 					await second.setModeConfig("code", "id2")
 					await second.setModeConfig("architect", "id2")
 					await expect(first["getModeConfigId"]("code")).resolves.toBe("id3")
@@ -5679,6 +5682,7 @@ describe("ClineProvider", () => {
 			setModeConfig: vi.fn(),
 		} as any
 
+		await provider.contextProxy.initialize()
 		await provider.setValue("currentApiConfigName", "current-config")
 
 		// Switch to architect mode
@@ -5700,6 +5704,7 @@ describe("ClineProvider", () => {
 
 		;(provider as any).providerSettingsManager = {
 			activateProfile: vi.fn().mockResolvedValue(profile),
+			getProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
@@ -5727,6 +5732,7 @@ describe("ClineProvider", () => {
 
 		;(provider as any).providerSettingsManager = {
 			activateProfile: vi.fn().mockResolvedValue(profile),
+			getProfile: vi.fn().mockResolvedValue(profile),
 			listConfig: vi.fn().mockResolvedValue([profile]),
 			setModeConfig: vi.fn(),
 			getModeConfigId: vi.fn().mockResolvedValue(undefined),
@@ -5898,6 +5904,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		await provider.resolveWebviewView(mockWebviewView)
 		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
@@ -6269,7 +6276,7 @@ describe("ClineProvider", () => {
 			// Verify saved config was loaded
 			expect(provider.providerSettingsManager.getModeConfigId).not.toHaveBeenCalled()
 			expect(provider.providerSettingsManager.activateProfile).toHaveBeenCalledWith({ name: "saved-config" })
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "saved-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("saved-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6646,6 +6653,7 @@ describe("ClineProvider", () => {
 			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
 			;(provider as any).providerSettingsManager = {
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				setModeConfig: vi.fn().mockRejectedValue(new Error("Failed to update mode config")),
 				listConfig: vi
 					.fn()
@@ -6671,7 +6679,9 @@ describe("ClineProvider", () => {
 			expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 				expect.stringContaining("Error create new api configuration"),
 			)
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_api_config")
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+				expect.stringContaining("storage may have changed"),
+			)
 		})
 
 		test("handles successful upsertApiConfiguration", async () => {
@@ -6680,7 +6690,7 @@ describe("ClineProvider", () => {
 
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -6707,7 +6717,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 
 			// Verify state was posted to webview
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
@@ -6725,7 +6735,7 @@ describe("ClineProvider", () => {
 			})
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -6759,7 +6769,7 @@ describe("ClineProvider", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.anthropic },
 			])
-			expect(mockContext.globalState.update).toHaveBeenCalledWith("currentApiConfigName", "test-config")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
 		})
 
 		test("handles successful saveApiConfiguration", async () => {
@@ -6768,7 +6778,7 @@ describe("ClineProvider", () => {
 
 			;(provider as any).providerSettingsManager = {
 				setModeConfig: vi.fn(),
-				saveConfig: vi.fn().mockResolvedValue(undefined),
+				saveConfig: vi.fn().mockResolvedValue("test-id"),
 				listConfig: vi
 					.fn()
 					.mockResolvedValue([
@@ -9211,6 +9221,20 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 		})
 
 		describe("handleZooCodeCallback", () => {
+			it("refreshes the current Zoo session before a failed profile lookup", async () => {
+				const runtime = vi.spyOn(provider, "updateZooTaskCredentials")
+				let callsBeforeLookup = 0
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockImplementation(async () => {
+					callsBeforeLookup = runtime.mock.calls.length
+					throw new Error("profile lookup failed")
+				})
+				await provider.handleZooCodeCallback("new-token")
+				expect(callsBeforeLookup).toBe(1)
+				expect(runtime).toHaveBeenCalledWith({
+					zooSessionToken: "new-token",
+					zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
+				})
+			})
 			it("creates a Zoo Gateway profile when none exists", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
@@ -9242,6 +9266,23 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				)
 			})
 
+			it("continues token updates after one profile fails and reports the partial result", async () => {
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+					{ name: "first-zoo", id: "first-id", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "second-zoo", id: "second-id", apiProvider: providerIdentifiers.zooGateway },
+				])
+				const update = vi
+					.spyOn(provider, "updateProviderProfileCredentials")
+					.mockRejectedValueOnce(new Error("first profile failed"))
+					.mockResolvedValue(undefined)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				await provider.handleZooCodeCallback("new-token")
+				expect(update).toHaveBeenCalledTimes(2)
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+					expect.stringContaining("storage may have changed"),
+				)
+			})
+
 			it("updates every zoo-gateway profile and activates only the active one", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
@@ -9252,7 +9293,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
 					currentApiConfigName: "Zoo Gateway",
 				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				const upsertSpy = vi.spyOn(provider, "updateProviderProfileCredentials").mockResolvedValue(undefined)
 				const saveConfig = vi.fn().mockResolvedValue(undefined)
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
@@ -9282,9 +9323,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						zooSessionToken: "new-token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
-					true,
 				)
-				expect(saveConfig).toHaveBeenCalledWith(
+				expect(upsertSpy).toHaveBeenCalledWith(
 					"Backup Zoo",
 					expect.objectContaining({
 						zooSessionToken: "new-token",
