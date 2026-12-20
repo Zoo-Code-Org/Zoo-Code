@@ -101,6 +101,50 @@ describe("task workspace ignore policy", () => {
 		}
 	})
 
+	it("blocks checked command paths while task rules are missing and retries from command use", async () => {
+		const rulesPath = path.join(first, ".rooignore")
+		await writeFile(rulesPath, "private.txt\n")
+		const readFile = fs.readFile
+		let cannotRead = true
+		const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+		const clock = vi.spyOn(Date, "now").mockReturnValue(10_000)
+		vi.spyOn(fs, "readFile").mockImplementation((file, options) => {
+			if (file === rulesPath && cannotRead) return Promise.reject(denied)
+			return readFile(file, options)
+		})
+
+		const task = new RooIgnoreController(first, "workspace")
+		try {
+			expect(task.validateCommand("cat public.txt")).toBe("public.txt")
+			expect(task.validateCommand("echo ready")).toBeUndefined()
+			await task.initialize()
+			expect(task.validateCommand("cat public.txt")).toBe("public.txt")
+			expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+
+			cannotRead = false
+			clock.mockReturnValue(12_000)
+			expect(task.validateCommand("cat public.txt")).toBe("public.txt")
+			await vi.waitFor(() => expect(task.validateCommand("cat public.txt")).toBeUndefined())
+			expect(task.validateCommand("cat private.txt")).toBe("private.txt")
+		} finally {
+			task.dispose()
+		}
+	})
+
+	it.each([false, true])(
+		"allows a checked command when the task rule file is absent or empty (present=%s)",
+		async (present) => {
+			if (present) await writeFile(path.join(first, ".rooignore"), "")
+			const task = new RooIgnoreController(first, "workspace")
+			try {
+				await task.initialize()
+				expect(task.validateCommand("cat public.txt")).toBeUndefined()
+			} finally {
+				task.dispose()
+			}
+		},
+	)
+
 	it("uses both enclosing and nested rules for files in a nested workspace folder", async () => {
 		const nested = path.join(first, "child")
 		await mkdir(nested)

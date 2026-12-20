@@ -130,12 +130,6 @@ export class RooIgnoreController {
 	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
 	validateCommand(command: string): string | undefined {
-		// Always allow if no .rooignore exists
-		const rules = this.workspaceRules ? this.workspaceRules.getTaskCommandRules() : this.getDirectoryRules()
-		if (!rules) {
-			return undefined
-		}
-
 		// Split command into parts and get the base command
 		const parts = command.trim().split(/\s+/)
 		const baseCommand = parts[0].toLowerCase()
@@ -160,6 +154,11 @@ export class RooIgnoreController {
 		]
 
 		if (fileReadingCommands.includes(baseCommand)) {
+			const rules = this.workspaceRules
+				? this.workspaceRules.getTaskCommandRules()
+				: (this.getDirectoryRules() ?? null)
+			if (rules === null) return undefined // The rule file is absent or empty.
+
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
 				const arg = parts[i]
@@ -172,7 +171,7 @@ export class RooIgnoreController {
 					continue
 				}
 				// Validate file access
-				if (!this.validateDirectoryAccess(arg, rules)) {
+				if (rules === undefined || !this.validateDirectoryAccess(arg, rules)) {
 					return arg
 				}
 			}

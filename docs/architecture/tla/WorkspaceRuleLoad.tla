@@ -1,9 +1,11 @@
 \* Models WorkspaceIgnoreRules.readRules and validateAccess.
-\* Expect late reads to leave newer rules intact. Expect an unrelated healthy root to remain usable.
+\* Expect late reads to leave newer rules intact and healthy roots to remain usable.
+\* A checked terminal read also requires the task root's rules.
 \* Cost: two backing directories, two roots, and one load per directory.
 \* PR #2753 review 6425367295: added 2 for a redirected root and an independent healthy root.
-\* TLC passed 68 states. The stale, redirect, and independent controls each violated
-\* LatestRulesRetained, OnlyMatchingRulesCanAllow, and HealthyRootAvailable, respectively.
+\* TLC passed 93 states. The stale, redirect, independent, and command faults violated
+\* LatestRulesRetained, OnlyMatchingRulesCanAllow, HealthyRootAvailable, and TaskCommandNeedsRules.
+\* The model found no new defect. The terminal test verifies that a command triggers a retry.
 ---- MODULE WorkspaceRuleLoad ----
 EXTENDS Integers
 VARIABLES directory, requested, completed, rules, decision, checked, applied
@@ -32,6 +34,7 @@ Finish(request) ==
 
 RulesApply == rules = directory
 HealthyAvailable == TRUE
+CommandRulesApply == rules = directory
 
 ValidateAffected ==
     /\ decision' = IF RulesApply THEN "affected-allow" ELSE "affected-deny"
@@ -42,10 +45,16 @@ ValidateHealthy ==
     /\ decision' = IF HealthyAvailable THEN "healthy-allow" ELSE "healthy-deny"
     /\ UNCHANGED <<directory, requested, completed, rules, checked, applied>>
 
-Next == Redirect \/ ObserveRedirect \/ ValidateAffected \/ ValidateHealthy
+ValidateCommand ==
+    /\ decision' = (IF CommandRulesApply THEN "command-allow" ELSE "command-deny")
+    /\ checked' = directory /\ applied' = rules
+    /\ UNCHANGED <<directory, requested, completed, rules>>
+
+Next == Redirect \/ ObserveRedirect \/ ValidateAffected \/ ValidateHealthy \/ ValidateCommand
         \/ (\E request \in 1..requested : Finish(request))
 Spec == Init /\ [][Next]_vars
 LatestRulesRetained == (directory \in completed) => rules = directory
 OnlyMatchingRulesCanAllow == (decision = "affected-allow") => checked = applied
 HealthyRootAvailable == decision /= "healthy-deny"
+TaskCommandNeedsRules == decision = "command-allow" => checked = applied
 ====
