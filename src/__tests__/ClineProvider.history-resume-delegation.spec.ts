@@ -1767,7 +1767,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			totalCost: 0,
 		}
 
-		// After atomicUpdatePair resolves, get() returns the merged committed items.
+		// The store exposes the initial records until atomicUpdatePair commits.
 		const updatedChild = { ...childItem, status: "completed" }
 		const updatedParent = {
 			...parentItem,
@@ -1776,8 +1776,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 			completedByChildId: "c-webview",
 		}
 		const itemMap = new Map<string, Partial<HistoryItem>>([
-			["c-webview", updatedChild as Partial<HistoryItem>],
-			["p-webview", updatedParent as Partial<HistoryItem>],
+			["c-webview", childItem as Partial<HistoryItem>],
+			["p-webview", parentItem as Partial<HistoryItem>],
 		])
 		const taskHistoryStore = {
 			atomicUpdatePair: vi.fn(
@@ -1791,6 +1791,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 					fU(childItem as unknown as HistoryItem)
 					// Parent double provides id, status, delegation links, timestamp, task, token counts, and cost.
 					sU(parentItem as unknown as HistoryItem)
+					itemMap.set("c-webview", updatedChild as Partial<HistoryItem>)
+					itemMap.set("p-webview", updatedParent as Partial<HistoryItem>)
 					return []
 				},
 			),
@@ -1919,7 +1921,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 					return []
 				},
 			)
-			const taskHistoryStore = { atomicUpdatePair, get: vi.fn() }
+			const taskHistoryStore = { atomicUpdatePair, get: vi.fn(() => childItem) }
 
 			const provider = makeProviderStub({
 				contextProxy: { globalStorageUri: { fsPath: "/tmp" } },

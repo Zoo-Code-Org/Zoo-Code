@@ -335,12 +335,11 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novetats de Zoo Code v3.98.2",
-			"highlight0": "💫Prova Zoo Pass amb GLM-5.3-Flash il·limitat de franc fins a l'1 de desembre amb qualsevol saldo al teu compte de Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Models: Utilitza Gemini 3.8 Flash i els nous models Gemini 4 Carbon, Hydrogen i Neon. Configura els nivells de pensament xhigh a Gemini.",
-			"highlight2": "🌐 API de Responses: Activa la compatibilitat amb l'API de Responses per a proveïdors compatibles amb OpenAI. El raonament amb ús d'eines funciona en punts finals que la requereixen.",
-			"highlight3": "🔧 Correccions: Les peticions de Gemini a Vertex ja no acaben amb un torn del model. Les signatures de pensament de Gemini es mantenen intactes amb LiteLLM. Les tasques d'Ollama es condensen al límit de context configurat."
+			"heading": "Novetats de Zoo Code v3.102.0",
+			"highlight0": "🤖 Nous models: Utilitza GPT-6.3 Astra als proveïdors OpenAI i OpenAI - ChatGPT Plus/Pro (Codex). Afegeix MiniMax M4 amb una finestra de context d'1M. Afegeix Claude Fable 5.2 al proveïdor Anthropic.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "💻 Inline Terminal: Tria la shell que fa servir l'Inline Terminal a Ajustos → Features → Terminal. Un valor buit torna a la shell predeterminada del VS Code.",
+			"highlight2": "🧰 Eines MCP: Zoo Code ordena les eines MCP segons la tasca actual i només envia les millors coincidències quan un servidor exposa moltes eines. Les seleccions ordenades es mantenen entre torns."
 		}
 	},
 	"costs": {
@@ -480,16 +479,8 @@
 			"confirm": "Elimina"
 		}
 	},
-	"tooManyTools": {
-		"title": "Massa eines habilitades",
-		"toolsPart_one": "{{count}} eina",
-		"toolsPart_many": "{{count}} eines",
-		"toolsPart_other": "{{count}} eines",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_many": "{{count}} servidors MCP",
-		"serversPart_other": "{{count}} servidors MCP",
-		"messageTemplate": "Tens {{tools}} habilitades via {{servers}}. Un nombre tant alt pot confondre el model i portar a errors. Intenta mantenir-lo per sota de {{threshold}}.",
-		"openMcpSettings": "Obrir configuració de MCP"
+	"dynamicToolsStatus": {
+		"summary": "Eines MCP adjuntes en aquest torn: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Eina desactivada ignorada",
