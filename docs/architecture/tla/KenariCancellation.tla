@@ -12,7 +12,7 @@
 \* rejections are classified as the provider AbortError, not the raw SDK error.
 \* F1 A cancelled request still pulls a chunk or reports after the stop. -> NoPullAfterCancel.
 
-\* F2 The cancel does not reach the SDK signal; the request runs on. -> CallerSignalReachesSdk.
+\* F2 The cancel does not reach the SDK signal, or no inputs are bridged. -> CallerSignalReachesSdk.
 \* F3 The listener stays attached on an early consumer return. -> BridgeDetachedOnEarlyReturn.
 
 \* F4 A lookup/build split lets an exit path skip the detach. -> OneTryOneFinally.
@@ -140,7 +140,7 @@ NoPullAfterCancel == ~afterCancel
 
 \* F2: a built request with cancel inputs carries the linked signal, so the cancel reaches
 \* the SDK; without inputs the one-argument call stays valid.
-CallerSignalReachesSdk == hasInputs => (built => optionsSignal = "bridged")
+CallerSignalReachesSdk == built => optionsSignal = (IF hasInputs THEN "bridged" ELSE "none")
 
 \* F3: an early consumer return detaches the bridge.
 BridgeDetachedOnEarlyReturn == exitKind = "early" => listener = "detached"
