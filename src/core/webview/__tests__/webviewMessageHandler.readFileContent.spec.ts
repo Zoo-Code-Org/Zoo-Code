@@ -171,6 +171,23 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		})
 	})
 
+	it("correlates a filesystem error and a subsequent scoped read", async () => {
+		vi.mocked(fs.readFile).mockRejectedValueOnce(new Error("read failed"))
+		const request = { type: "readFileContent" as const, taskId: "active-task", text: "src/file.ts" }
+		await webviewMessageHandler(mockProvider, { ...request, requestId: "failure" })
+		await webviewMessageHandler(mockProvider, { ...request, requestId: "success" })
+		expect(mockProvider.postMessageToWebview).toHaveBeenNthCalledWith(1, {
+			type: "fileContent",
+			requestId: "failure",
+			fileContent: { path: request.text, content: null, error: "read failed" },
+		})
+		expect(mockProvider.postMessageToWebview).toHaveBeenNthCalledWith(2, {
+			type: "fileContent",
+			requestId: "success",
+			fileContent: { path: request.text, content: "file content here" },
+		})
+	})
+
 	it("blocks path traversal with ../", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",

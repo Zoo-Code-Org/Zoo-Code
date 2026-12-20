@@ -39,6 +39,59 @@ function isSameRevision(previous: FileChangeEntry[], current: FileChangeEntry[])
 	)
 }
 
+const ChangedFileRow = ({
+	path,
+	entries,
+	originalContent,
+	finalContent,
+	isExpanded,
+	togglePath,
+}: {
+	path: string
+	entries: FileChangeEntry[]
+	originalContent: string | undefined
+	finalContent: string | null | undefined
+	isExpanded: boolean
+	togglePath: (path: string) => void
+}) => {
+	const mergedDiff = useMemo(
+		() =>
+			isExpanded && originalContent !== undefined && finalContent != null
+				? createTwoFilesPatch(path, path, originalContent, finalContent)
+				: undefined,
+		[isExpanded, path, originalContent, finalContent],
+	)
+	const displayDiff = isExpanded ? (mergedDiff ?? entries.map((entry) => entry.diff).join("\n\n")) : ""
+	const combinedStats = entries.reduce(
+		(acc, e) => ({
+			added: acc.added + (e.diffStats?.added ?? 0),
+			removed: acc.removed + (e.diffStats?.removed ?? 0),
+		}),
+		{ added: 0, removed: 0 },
+	)
+	return (
+		<div className="rounded border border-vscode-panel-border overflow-hidden">
+			<CodeAccordion
+				path={path}
+				code={displayDiff}
+				language="diff"
+				isExpanded={isExpanded}
+				onToggleExpand={() => togglePath(path)}
+				diffStats={combinedStats.added > 0 || combinedStats.removed > 0 ? combinedStats : undefined}
+				onJumpToFile={
+					path
+						? () =>
+								vscode.postMessage({
+									type: "openFile",
+									text: path.startsWith("./") ? path : "./" + path,
+								})
+						: undefined
+				}
+			/>
+		</div>
+	)
+}
+
 const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChangesPanelProps) => {
 	const { t } = useAppTranslation()
 	const [panelExpanded, setPanelExpanded] = useState(false)
@@ -97,18 +150,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			expandedTaskIdRef.current = taskId
 			const entries = byPath.get(path)
 			if (!expandedPaths.has(path) && entries?.[0].hasOriginalContent) {
-				const pending = snapshots.get(path)
-				if (
-					!pending ||
-					pending.content !== undefined ||
-					pending.taskId !== taskId ||
-					pending.requestTurn !== requestTurn ||
-					!isSameRevision(pending.entries, entries)
-				) {
-					const requestId = crypto.randomUUID()
-					setSnapshots((prev) => new Map(prev).set(path, { requestId, taskId, requestTurn, entries }))
-					vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
-				}
+				const requestId = crypto.randomUUID()
+				setSnapshots((prev) => new Map(prev).set(path, { requestId, taskId, requestTurn, entries }))
+				vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
 			}
 			setExpandedPaths((prev) => {
 				const next = new Set(prev)
@@ -117,7 +161,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				return next
 			})
 		},
-		[byPath, expandedPaths, requestTurn, snapshots, taskId],
+		[byPath, expandedPaths, requestTurn, taskId],
 	)
 
 	// Load the historical original if the host omitted it from the message.
@@ -222,40 +266,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 							isSameRevision(snapshot.entries, entries)
 								? snapshot.content
 								: undefined
-						const hasMergedDiff = originalContent !== undefined && finalContent != null
-						const displayDiff = hasMergedDiff
-							? createTwoFilesPatch(path, path, originalContent, finalContent)
-							: entries.map((e) => e.diff).join("\n\n")
-						const combinedStats = entries.reduce(
-							(acc, e) => ({
-								added: acc.added + (e.diffStats?.added ?? 0),
-								removed: acc.removed + (e.diffStats?.removed ?? 0),
-							}),
-							{ added: 0, removed: 0 },
-						)
-						const isExpanded = expandedPaths.has(path)
 						return (
-							<div key={path} className="rounded border border-vscode-panel-border overflow-hidden">
-								<CodeAccordion
-									path={path}
-									code={displayDiff}
-									language="diff"
-									isExpanded={isExpanded}
-									onToggleExpand={() => togglePath(path)}
-									diffStats={
-										combinedStats.added > 0 || combinedStats.removed > 0 ? combinedStats : undefined
-									}
-									onJumpToFile={
-										path
-											? () =>
-													vscode.postMessage({
-														type: "openFile",
-														text: path.startsWith("./") ? path : "./" + path,
-													})
-											: undefined
-									}
-								/>
-							</div>
+							<ChangedFileRow
+								key={path}
+								path={path}
+								entries={entries}
+								originalContent={originalContent}
+								finalContent={finalContent}
+								isExpanded={panelExpanded && expandedPaths.has(path)}
+								togglePath={togglePath}
+							/>
 						)
 					})}
 				</div>
