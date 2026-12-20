@@ -152,6 +152,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				getBaseUrl: getZooCodeBaseUrl,
 				getSessionToken: getCachedZooCodeToken,
 				log: this.log,
+				// Only a build run from source may talk to a local website over plain HTTP.
+				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
 			})
 
 		if (typeof this.provider.on === "function") {

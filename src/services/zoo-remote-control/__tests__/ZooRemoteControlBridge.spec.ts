@@ -20,6 +20,7 @@ vi.mock("vscode", () => ({
 		workspaceFolders: [{ uri: { fsPath: "/tmp/project" } }],
 	},
 	ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+	ExtensionMode: { Production: 1, Development: 2, Test: 3 },
 	env: {
 		sessionId: "test-session-id",
 		appName: "Code",
@@ -32,7 +33,7 @@ vi.mock("../../zoo-code-auth", () => ({
 }))
 
 import * as vscode from "vscode"
-import { getCachedZooCodeToken } from "../../zoo-code-auth"
+import { getCachedZooCodeToken, getZooCodeBaseUrl } from "../../zoo-code-auth"
 
 describe("ZooRemoteControlBridge", () => {
 	let api: EventEmitter & {
@@ -125,6 +126,32 @@ describe("ZooRemoteControlBridge", () => {
 
 	afterEach(() => {
 		vi.useRealTimers()
+	})
+
+	it("lets only a development build send the token to a plain-HTTP local website", async () => {
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		vi.mocked(getZooCodeBaseUrl).mockReturnValue("http://localhost:3000")
+		const fetchFn = vi.fn(async () => new Response(null, { status: 200 }))
+		vi.stubGlobal("fetch", fetchFn)
+		const presence = { instanceId: "i1", apiProvider: providerIdentifiers.zooGateway, online: true }
+		const results = []
+		for (const extensionMode of [vscode.ExtensionMode.Production, vscode.ExtensionMode.Development]) {
+			const bridge = new ZooRemoteControlBridge({
+				api: api as never,
+				provider: provider as never,
+				context: { ...context, extensionMode } as never,
+			})
+			results.push(await (bridge as unknown as { client: ZooRemoteControlClient }).client.postPresence(presence))
+			bridge.dispose()
+		}
+		vi.unstubAllGlobals()
+		vi.mocked(getZooCodeBaseUrl).mockReturnValue("https://www.zoocode.dev")
+
+		expect(results).toEqual([
+			{ ok: false, status: 0 },
+			{ ok: true, status: 200 },
+		])
+		expect(fetchFn).toHaveBeenCalledTimes(1)
 	})
 
 	function createBridge() {
