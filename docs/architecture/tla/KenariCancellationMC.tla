@@ -2,4 +2,5 @@
 EXTENDS KenariCancellation
 BridgeLeakMode == "BridgeLeak"
 BufferedChunkPulledMode == "BufferedChunkPulled"
+CancelSkipsSignalMode == "CancelSkipsSignal"
 ====
