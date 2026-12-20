@@ -14,22 +14,22 @@
 \* F1 An SDK deadline reports AbortError instead of the phase-aware TimeoutError the series pins.
 \* F2 A pre-aborted task still runs request work instead of fast-failing.
 
-\* F3 A mid-stream non-abort error loses its 'Opencode Go completion error:' wrap identity.
+\* F3 A stream-open non-abort error loses its 'Opencode Go completion error:' wrap identity.
 \* F4 A stream error exit skips the bridge detach, so the caller signal keeps the listener.
 
-\* Invariants: TimeoutVerdictDistinct (F1), PreAbortedFastFails (F2), NonAbortErrorKeepsWrap (F3), BridgeDetachedOnEveryExit (F4).
+\* Invariants: TimeoutVerdictDistinct (F1), PreAbortedFastFails (F2), NonAbortErrorKeepsWrap (F3), MidStreamErrorNoWrap (F3), BridgeDetachedOnEveryExit (F4).
 \* Caller-abort exit: the CallerAbort action; verdict classification stays with ProviderAbortErrors.
 \* EXPECTED: base clean; TimeoutAsAbortError reports AbortError at a deadline; PreAbortedRuns runs request work for a pre-aborted task;
 
-\* WrapLost reports AbortError mid-stream; DetachSkipped keeps the listener attached; no new failure expected.
+\* WrapLost reports AbortError at stream open; DetachSkipped keeps the listener attached; no new failure expected.
 \* Configs: OpencodeGoCancellation.cfg (Variant = Fixed) must pass; TimeoutAsAbortError.cfg, PreAbortedRuns.cfg, WrapLost.cfg,
 
 \* DetachSkipped.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
-\* Ratchet: round 2026-12-13 (#2972): added 2 (fast-fail kept in every mode except
-\* PreAbortedRuns; caller-abort exit at any point with bridge detach). Totals: covered 0, added 2, gap 0.
+\* Ratchet: rounds 2026-12-13, 2026-12-21 (#2972): added 4 (fast-fail kept in every mode except
+\* PreAbortedRuns; caller-abort exit at any point with bridge detach; stream-open wrap kept; mid-stream no-wrap pinned as MidStreamErrorNoWrap). Totals: covered 0, added 4, gap 0.
 
-\* Result: base passes (36 states, depth 4); TimeoutAsAbortError violates F1 at 25 states (depth 4); PreAbortedRuns violates F2 at 20 states (depth 3);
-\* WrapLost violates F3 at 26 states (depth 4); DetachSkipped violates F4 at 25 states (depth 4); found vs expected: all held.
+\* Result: base passes (39 states, depth 4); TimeoutAsAbortError violates F1 at 25 states (depth 4); PreAbortedRuns violates F2 at 20 states (depth 3);
+\* WrapLost violates F3 at 27 states (depth 4); DetachSkipped violates F4 at 25 states (depth 4); found vs expected: all held.
 
 \* Adjacency: AbortBridge (#2626) owns bridge ordering and the detach contract; ProviderAbortErrors (Stage 1A) owns the phase/cause report; cite, do not merge.
 \* Cost: about 12 agent minutes for both Stage 1B modules.
@@ -38,9 +38,9 @@ EXTENDS Naturals
 
 Variant == "Fixed"
 
-VARIABLES format, preAborted, requestStarted, deadlineHit, streamError, exitKind, listener, verdict, phase
+VARIABLES format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, exitKind, listener, verdict, phase
 
-vars == <<format, preAborted, requestStarted, deadlineHit, streamError, exitKind, listener, verdict, phase>>
+vars == <<format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, exitKind, listener, verdict, phase>>
 
 Init ==
   /\ format \in {"anthropic", "chatcompletions", "responses"}
@@ -48,6 +48,7 @@ Init ==
   /\ requestStarted = FALSE
   /\ deadlineHit = FALSE
   /\ streamError = FALSE
+  /\ streamOpenError = FALSE
   /\ exitKind = "none"
   /\ listener = "none"
   /\ verdict = "none"
@@ -57,7 +58,7 @@ Init ==
 Bridge ==
   /\ listener = "none"
   /\ listener' = "attached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, exitKind, verdict, phase>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, exitKind, verdict, phase>>
 
 \* The entry fast-fail: a pre-aborted task settles as the provider AbortError before any
 \* request work. PreAbortedRuns removes this check, so the task runs.
@@ -70,7 +71,7 @@ EntryFastFail ==
   /\ verdict' = "AbortError"
   /\ exitKind' = "error"
   /\ listener' = "detached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, phase>>
 
 \* Request work: the wire request or catalog lookup starts. Fixed keeps a pre-aborted
 \* task out of this step; PreAbortedRuns drops that guard.
@@ -81,7 +82,7 @@ RequestWork ==
   /\ verdict = "none"
   /\ (Variant = "PreAbortedRuns" \/ ~preAborted)
   /\ requestStarted' = TRUE
-  /\ UNCHANGED <<format, preAborted, deadlineHit, streamError, exitKind, listener, verdict, phase>>
+  /\ UNCHANGED <<format, preAborted, deadlineHit, streamError, streamOpenError, exitKind, listener, verdict, phase>>
 
 \* The SDK deadline reaches the catch: Fixed reports the phase-aware TimeoutError from
 \* createTimeoutError; TimeoutAsAbortError reports the old AbortError; same finally detach.
@@ -95,20 +96,33 @@ DeadlineHit ==
   /\ phase' = IF Variant = "TimeoutAsAbortError" THEN "none" ELSE "completion-request"
   /\ exitKind' = "error"
   /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, streamError>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, streamError, streamOpenError>>
 
-\* A mid-stream non-abort error. Fixed keeps the wrapped 'Opencode Go completion error:'
-\* identity; WrapLost misclassifies the error as an abort, so the wrap is lost.
+\* A mid-stream non-abort error propagates unchanged (opencode-go.ts:559-560); the bridge
+\* still detaches on this exit. WrapLost does not apply here: there is no wrap to lose.
 
 StreamError ==
   /\ requestStarted
   /\ verdict = "none"
   /\ exitKind = "none"
   /\ streamError' = TRUE
+  /\ exitKind' = "error"
+  /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamOpenError, phase, verdict>>
+
+\* A stream-open error (before iteration) carries the 'Opencode Go completion error:' prefix
+\* on the Anthropic and Responses paths (opencode-go.ts:566-568, :437-439). WrapLost
+\* misclassifies the error as an abort, so the wrap is lost.
+
+StreamOpenError ==
+  /\ requestStarted
+  /\ verdict = "none"
+  /\ exitKind = "none"
+  /\ streamOpenError' = TRUE
   /\ verdict' = IF Variant = "WrapLost" THEN "AbortError" ELSE "wrapped"
   /\ exitKind' = "error"
   /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, phase>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
 
 \* The stream ends normally; the answer is reported and the bridge detaches.
 FinishStream ==
@@ -118,7 +132,7 @@ FinishStream ==
   /\ exitKind' = "normal"
   /\ verdict' = "answer"
   /\ listener' = "detached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, phase>>
 
 \* The caller aborts at any point; the bridge detaches on this exit. The
 \* verdict classification is delegated to ProviderAbortErrors (the abort-signal spec).
@@ -127,16 +141,16 @@ CallerAbort ==
   /\ exitKind = "none"
   /\ exitKind' = "error"
   /\ listener' = "detached"
-  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, verdict, phase>>
+  /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, streamOpenError, verdict, phase>>
 
-Next == Bridge \/ EntryFastFail \/ RequestWork \/ DeadlineHit \/ StreamError \/ FinishStream \/ CallerAbort
+Next == Bridge \/ EntryFastFail \/ RequestWork \/ DeadlineHit \/ StreamError \/ StreamOpenError \/ FinishStream \/ CallerAbort
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ format \in {"anthropic", "chatcompletions", "responses"}
   /\ preAborted \in BOOLEAN
-  /\ requestStarted \in BOOLEAN /\ deadlineHit \in BOOLEAN /\ streamError \in BOOLEAN
+  /\ requestStarted \in BOOLEAN /\ deadlineHit \in BOOLEAN /\ streamError \in BOOLEAN /\ streamOpenError \in BOOLEAN
   /\ exitKind \in {"none", "normal", "error"}
   /\ listener \in {"none", "attached", "detached"}
   /\ verdict \in {"none", "AbortError", "TimeoutError", "wrapped", "answer"}
@@ -150,8 +164,12 @@ TimeoutVerdictDistinct == deadlineHit => verdict = "TimeoutError" /\ phase # "no
 \* F2: a pre-aborted task never starts request work; the fast-fail settles it first.
 PreAbortedFastFails == preAborted => ~requestStarted
 
-\* F3: a mid-stream non-abort error keeps the wrapped identity.
-NonAbortErrorKeepsWrap == streamError => verdict = "wrapped"
+\* F3: a stream-open non-abort error keeps the wrapped identity; a mid-stream error
+\* propagates unchanged and carries no verdict.
+NonAbortErrorKeepsWrap == streamOpenError => verdict = "wrapped"
+
+\* F3 mid-stream half: a mid-stream error propagates unchanged, so it carries no verdict.
+MidStreamErrorNoWrap == streamError => verdict = "none"
 
 \* F4: every exit path detaches the bridge (normal end, deadline, stream error, and the
 \* pre-aborted fast-fail alike).
