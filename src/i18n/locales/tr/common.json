@@ -42,8 +42,6 @@
 		"delete_api_config": "API yapılandırması silinemedi",
 		"list_api_config": "API yapılandırma listesi alınamadı",
 		"update_server_timeout": "Sunucu zaman aşımı güncellenemedi",
-		"hmr_not_running": "Yerel geliştirme sunucusu çalışmıyor, HMR çalışmayacak. HMR'yi etkinleştirmek için uzantıyı başlatmadan önce lütfen 'npm run dev' komutunu çalıştırın.",
-		"hmr_probe_timeout": "Yerel geliştirme sunucusu 5 saniye içinde yanıt vermedi. Derlenmiş eklenti arayüzü HMR olmadan kullanılıyor.",
 		"retrieve_current_mode": "Mevcut mod durumdan alınırken hata oluştu.",
 		"custom_storage_path_unusable": "Özel depolama yolu \"{{path}}\" kullanılamıyor, varsayılan yol kullanılacak",
 		"cannot_access_path": "{{path}} yoluna erişilemiyor: {{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Roo Code geçmişi içe aktarılamadı: {{error}}"
+		"rooHistoryImport": "Roo Code geçmişi içe aktarılamadı: {{error}}",
+		"invalid_requesty_url": "Requesty temel URL ayarı geçersiz"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Kontrol noktası geri yüklenemedi ve görev durduruldu. Yeniden başlatmak ister misin?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Seçili terminal içeriği yok",
-		"auto_import_failed": "ZooCode ayarları otomatik olarak içe aktarılamadı: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "{{domain}} kaynağından içe aktarılacak Roo Code görev geçmişi bulunamadı.",
 			"alreadyImported_one": "{{count}} Roo Code görev geçmişinin tamamı zaten Zoo Code'a aktarılmış.",
@@ -138,7 +136,6 @@
 		"custom_storage_path_set": "Özel depolama yolu ayarlandı: {{path}}",
 		"default_storage_path": "Varsayılan depolama yoluna geri dönüldü",
 		"settings_imported": "Ayarlar başarıyla içe aktarıldı.",
-		"auto_import_success": "ZooCode ayarları {{filename}} dosyasından otomatik olarak içe aktarıldı",
 		"image_copied_to_clipboard": "Resim veri URI'si panoya kopyalandı",
 		"image_saved": "Resim {{path}} konumuna kaydedildi",
 		"mode_exported": "'{{mode}}' modu başarıyla dışa aktarıldı",
@@ -220,7 +217,10 @@
 			"session_expired": "Zoo Code oturumunun süresi doldu. Zoo Gateway'i kullanmaya devam etmek için lütfen tekrar giriş yapın.",
 			"out_of_credits": "Zoo Gateway: yetersiz kredi. Devam etmek için kredi ekleyin.",
 			"account_unavailable": "Zoo Gateway: hesabınız şu anda kullanılamıyor. Lütfen destek ile iletişime geçin.",
-			"budget_exceeded": "Zoo Gateway: kullanım bütçesine ulaşıldı. Sıfırlanmasını bekleyin veya kredi ekleyin."
+			"budget_exceeded": "Zoo Gateway: kullanım bütçesine ulaşıldı. Sıfırlanmasını bekleyin veya kredi ekleyin.",
+			"zoo_pass_required": "Bu hesapta Zoo Pass etkin değil. Kullanmak için Zoo Code panonuzdan abone olun.",
+			"zoo_pass_payment_failed": "Zoo Pass: son ödemeniz tamamlanmadı. Kullanmaya devam etmek için kartınızı güncelleyin.",
+			"zoo_pass_paused": "Bir ekipteyken Zoo Pass duraklatılır. Ekibinizin modelleri Zoo Gateway üzerinden kullanılabilir."
 		},
 		"info": {
 			"connected": "Zoo Code: Başarıyla bağlandı! Artık Zoo Code'u AI sağlayıcısı olarak kullanabilirsin.",
@@ -229,7 +229,8 @@
 		"buttons": {
 			"sign_in": "Giriş Yap",
 			"add_credits": "Kredi Ekle",
-			"contact_support": "Destek ile İletişim"
+			"contact_support": "Destek ile İletişim",
+			"open_zoo_pass": "Zoo Pass'i aç"
 		}
 	},
 	"codeActions": {
