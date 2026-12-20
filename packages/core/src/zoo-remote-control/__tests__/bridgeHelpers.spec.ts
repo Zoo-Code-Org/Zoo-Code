@@ -26,6 +26,7 @@ describe("bridgeHelpers", () => {
 				{ commandId: "", type: "nope" },
 				{ commandId: "start", type: "start_task", payload: { text: "go" } },
 				{ commandId: "x".repeat(201), type: "nope" },
+				{ commandId: "..", type: "message", payload: { text: "hi" } },
 				{ type: "message" },
 				{ commandId: "deny", type: "deny_ask", taskId: "t1", payload: { askTs: 7 } },
 			],
@@ -39,6 +40,8 @@ describe("bridgeHelpers", () => {
 			invalidCommandIds: ["bad"],
 		})
 		expect(partitionRemoteCommands({ commands: "nope" })).toBeUndefined()
+		expect(partitionRemoteCommands({})).toBeUndefined()
+		expect(partitionRemoteCommands({ commands: null })).toEqual({ commands: [], invalidCommandIds: [] })
 		expect(partitionRemoteCommands(null)).toBeUndefined()
 	})
 
