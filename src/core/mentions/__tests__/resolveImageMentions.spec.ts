@@ -52,6 +52,7 @@ describe("resolveImageMentions", () => {
 			"huge.png",
 			"large.png",
 			"over-limit.jpg",
+			"secret.jpg",
 		]
 		// Some hosts use a case-insensitive filesystem.
 		for (const name of fixtures) await fs.writeFile(path.join(cwd, name), "")

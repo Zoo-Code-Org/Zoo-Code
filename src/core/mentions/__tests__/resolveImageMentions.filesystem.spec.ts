@@ -94,9 +94,9 @@ describe("image mention filesystem boundaries", () => {
 		const target = path.join(cwd, "visible.png")
 		let swapped = false
 		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
-			swapped = true
 			await fs.rename(target, path.join(cwd, "original.png"))
 			await fs.writeFile(target, bytes)
+			swapped = true
 			return open(...args)
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
@@ -132,9 +132,9 @@ describe("image mention filesystem boundaries", () => {
 		let swapped = false
 		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
 			if (args[0] === inside) {
-				swapped = true
 				await fs.rename(inside, path.join(cwd, "moved"))
 				await fs.symlink(outside, inside, "junction")
+				swapped = true
 				vi.mocked(fs.lstat).mockImplementation(lstat)
 			}
 			return lstat(...args)
@@ -160,6 +160,28 @@ describe("image mention filesystem boundaries", () => {
 			expect(parentChecks).toBe(2)
 		},
 	)
+
+	it("rechecks a higher parent after a nested path changes", async () => {
+		const outer = path.join(cwd, "outer")
+		const inner = path.join(outer, "inner")
+		const outside = path.join(temp, "outside")
+		await fs.mkdir(inner, { recursive: true })
+		await fs.mkdir(path.join(outside, "inner"), { recursive: true })
+		await fs.writeFile(path.join(inner, "fixture.png"), bytes)
+		await fs.writeFile(path.join(outside, "inner", "fixture.png"), bytes)
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		let swapped = false
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			if (args[0] === inner && !swapped) {
+				await fs.rename(outer, path.join(cwd, "moved"))
+				await fs.symlink(outside, outer, "junction")
+				swapped = true
+			}
+			return lstat(...args)
+		})
+		expect((await resolveImageMentions({ cwd, text: "@/outer/inner/fixture.png" })).images).toEqual([])
+		expect(swapped).toBe(true)
+	})
 
 	it.each([Buffer.from("replacement"), Buffer.from("second replacement with more bytes")])(
 		"reads bytes from the verified handle after the pathname changes",

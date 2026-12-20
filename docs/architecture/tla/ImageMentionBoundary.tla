@@ -1,15 +1,17 @@
 ---- MODULE ImageMentionBoundary ----
-\* Source: resolveImageMentions receives a workspace image path.
+\* Source: resolveImageMentions passes a workspace path to openWorkspaceImage.
 \* Sink: it attaches bytes read by readImageAsDataUrlWithBuffer.
 \* Failure: a changed parent or path attaches unapproved bytes, or a
 \* valid Windows image is lost when path and handle device IDs differ.
 \* Invariant: changed parents attach nothing, attached bytes come from
 \* the verified handle, and valid Windows images remain available.
-\* Before the fix, the Windows case fails. The other faults remove guards.
+\* Expected: original #3009 head fails the Windows case. Each guard fault
+\* fails one invariant. Found: the base passes and all four faults fail.
 \* Review ratchet: #3009 first review, 0 covered, 3 added (Windows
 \* availability, parent boundary, verified bytes), 0 gaps. Next review:
 \* 1 covered (parent fields), 0 added, 2 gaps (count/filter and ignore
 \* policy use different source values; real-code tests cover them).
+\* Last review: 1 covered (higher parent), 0 added, 0 gaps.
 \* Cost: five source cases, with one check and one read per case.
 \* Result: base 15 states passes. Four faults fail at 11, 12, 14,
 \* and 13 states. Real filesystem tests replay all five cases.
