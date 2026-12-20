@@ -23,6 +23,7 @@ import { parseMentions } from "../../mentions"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+import { updateTodoListTool } from "../../tools/UpdateTodoListTool"
 import { attemptCompletionTool, type AttemptCompletionCallbacks } from "../../tools/AttemptCompletionTool"
 import type { ToolUse } from "../../../shared/tools"
 import { setAbortLatch } from "../../../test-utils/run-state"
@@ -1659,6 +1660,66 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it.each([false, true])(
+			"restores the checklist after the actual tool asks for approval (approved=%s)",
+			async (approved) => {
+				const seed = [{ id: "seed", content: "Keep the original", status: "pending" as const }]
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					initialTodos: seed,
+					startTask: false,
+				})
+				await task.say("text", "child request")
+				const waiting = createDeferred<void>()
+				const reply = createDeferred<void>()
+				const originalWait = mockPWaitFor.getMockImplementation()!
+				mockPWaitFor.mockImplementation(async (condition: () => boolean | Promise<boolean>) => {
+					if (await condition()) return
+					waiting.resolve()
+					await reply.promise
+					expect(await condition()).toBe(true)
+				})
+
+				const pushToolResult = vi.fn()
+				const handleError = vi.fn()
+				const execution = updateTodoListTool.execute({ todos: "[x] Shipped" }, task, {
+					askApproval: async (type, text) =>
+						(await task.ask(type, text, false)).response === "yesButtonClicked",
+					pushToolResult,
+					handleError,
+					toolCallId: "checklist-test",
+				})
+				try {
+					await waiting.promise
+					expect(pushToolResult).not.toHaveBeenCalled()
+					expect(task.todoList).toEqual(seed)
+					task.handleWebviewAskResponse(approved ? "yesButtonClicked" : "noButtonClicked")
+					reply.resolve()
+					await execution
+					expect(handleError).not.toHaveBeenCalled()
+					expect(pushToolResult).toHaveBeenCalledExactlyOnceWith(
+						expect.stringContaining(approved ? "Todo list updated successfully" : "User declined"),
+					)
+
+					const saved = mockSaveTaskMessages.mock.lastCall?.[0].messages
+					const restored = new Task({
+						provider: mockProvider,
+						apiConfiguration: mockApiConfig,
+						startTask: false,
+					})
+					await restored.overwriteClineMessages(saved, false)
+					expect(restored.todoList.map(({ content, status }) => [content, status])).toEqual(
+						approved ? [["Shipped", "completed"]] : [["Keep the original", "pending"]],
+					)
+				} finally {
+					reply.resolve()
+					await execution
+					mockPWaitFor.mockImplementation(originalWait)
+				}
+			},
+		)
+
 		it("releases queued user feedback when a checklist commit fails", async () => {
 			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
 			task.messageQueueService.addMessage("Keep this instruction")
