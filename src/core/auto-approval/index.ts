@@ -133,13 +133,14 @@ function areAllFilesMatched(
 	cwd: string | undefined,
 	matchFun: (filePath: string) => boolean,
 ): boolean {
+	const nativePath = process.platform === "win32" ? path.win32 : path.posix
 	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
 		if (!matchFun(filePath)) return false
 		if (!isOutsideWorkspace) return true
-		if (!cwd && !path.isAbsolute(filePath)) return false
+		if (!cwd && !nativePath.isAbsolute(filePath)) return false
 		// The tool accesses the supplied name. A file grant must not follow a
 		// workspace alias whose destination may change.
-		return canUseExternalFileGrant(path.resolve(cwd ?? "", filePath))
+		return canUseExternalFileGrant(nativePath.resolve(cwd ?? "", filePath))
 	}
 	if (targets) {
 		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
