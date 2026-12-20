@@ -127,6 +127,13 @@ export function projectClineMessageForRemote(message: ClineMessage): ClineMessag
 		next.reasoning = truncateString(next.reasoning, REMOTE_MESSAGE_TEXT_MAX_CHARS)
 	}
 
+	if (next.contextCondense) {
+		next.contextCondense = {
+			...next.contextCondense,
+			summary: truncateString(next.contextCondense.summary, REMOTE_MESSAGE_TEXT_MAX_CHARS),
+		}
+	}
+
 	if (Array.isArray(next.images) && next.images.length > 0) {
 		next.images = next.images
 			.filter((image) => image.length <= REMOTE_MESSAGE_IMAGE_MAX_CHARS)
@@ -138,14 +145,18 @@ export function projectClineMessageForRemote(message: ClineMessage): ClineMessag
 
 export function projectClineMessagesForSnapshot(messages: ClineMessage[]): ClineMessage[] {
 	const projected = messages.slice(-REMOTE_SNAPSHOT_MAX_MESSAGES).map(projectClineMessageForRemote)
-	// Keep the newest messages that fit the request budget.
+	// Keep the newest messages that fit the request budget. A message too large to fit on its own
+	// is left out rather than ending the scan, so it cannot empty the snapshot.
 	let size = 2
-	let start = projected.length
-	while (start > 0) {
-		const next = (start < projected.length ? 1 : 0) + JSON.stringify(projected[start - 1]).length
+	const kept: ClineMessage[] = []
+	for (let index = projected.length - 1; index >= 0; index -= 1) {
+		const message = projected[index]!
+		const messageSize = JSON.stringify(message).length
+		if (2 + messageSize > REMOTE_SNAPSHOT_MAX_CHARS) continue
+		const next = (kept.length > 0 ? 1 : 0) + messageSize
 		if (size + next > REMOTE_SNAPSHOT_MAX_CHARS) break
 		size += next
-		start -= 1
+		kept.push(message)
 	}
-	return projected.slice(start)
+	return kept.reverse()
 }

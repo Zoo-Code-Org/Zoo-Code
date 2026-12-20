@@ -66,6 +66,7 @@ describe("ZooRemoteControlClient", () => {
 			"https://www.zoocode.dev/api/extension/remote/presence",
 			expect.objectContaining({
 				method: "POST",
+				redirect: "error",
 				headers: expect.objectContaining({
 					Authorization: "Bearer zoo_ext_token",
 					"Content-Type": "application/json",
@@ -257,6 +258,14 @@ describe("ZooRemoteControlClient", () => {
 
 		expect(successCancel).toHaveBeenCalled()
 		expect(failureCancel).toHaveBeenCalled()
+	})
+
+	it("returns without waiting for an unread body to finish cancelling", async () => {
+		const stuck = reply(200, "ok")
+		vi.spyOn(stuck.body!, "cancel").mockReturnValue(new Promise(() => {}))
+		fetchFn.mockResolvedValue(stuck)
+
+		await expect(client.postEvents("inst-1", [])).resolves.toEqual({ ok: true, status: 200 })
 	})
 
 	it("sends the session token only over HTTPS, or plain HTTP to this machine", async () => {

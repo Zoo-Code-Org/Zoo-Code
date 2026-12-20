@@ -286,7 +286,7 @@ describe("projectClineMessageForRemote", () => {
 
 	it("counts the array's brackets and commas against the snapshot budget", () => {
 		const image = (fill: string) => `data:image/png;base64,${fill.repeat(299_000)}`
-		const sized = (ts: number) => {
+		const sized = (ts: number, length: number) => {
 			const message = {
 				ts,
 				type: "say" as const,
@@ -294,14 +294,52 @@ describe("projectClineMessageForRemote", () => {
 				text: "",
 				images: [image("a"), image("b")],
 			}
-			message.text = "t".repeat(REMOTE_SNAPSHOT_MAX_CHARS / 4 - JSON.stringify(message).length)
+			message.text = "t".repeat(length - JSON.stringify(message).length)
+			expect(JSON.stringify(projectClineMessageForRemote(message)).length).toBe(length)
 			return message
 		}
-		const messages = [sized(1), sized(2), sized(3), sized(4)]
-		for (const message of messages) {
-			expect(JSON.stringify(projectClineMessageForRemote(message)).length).toBe(REMOTE_SNAPSHOT_MAX_CHARS / 4)
-		}
 
-		expect(projectClineMessagesForSnapshot(messages)).toEqual(messages.slice(1))
+		// 4 messages + 3 commas + 2 brackets = exactly the budget.
+		const exact = [sized(1, 624_999), sized(2, 624_999), sized(3, 624_999), sized(4, 624_998)]
+		expect(JSON.stringify(exact).length).toBe(REMOTE_SNAPSHOT_MAX_CHARS)
+		expect(projectClineMessagesForSnapshot(exact)).toEqual(exact)
+
+		const overByOne = [sized(1, 624_999), sized(2, 624_999), sized(3, 624_999), sized(4, 624_999)]
+		expect(JSON.stringify(overByOne).length).toBe(REMOTE_SNAPSHOT_MAX_CHARS + 1)
+		expect(projectClineMessagesForSnapshot(overByOne)).toEqual(overByOne.slice(1))
+	})
+
+	it("leaves out a message too large to send on its own instead of sending an empty snapshot", () => {
+		const older = { ts: 1, type: "say" as const, say: "text" as const, text: "older" }
+		const newer = { ts: 2, type: "say" as const, say: "text" as const, text: "newer" }
+		const oversized = {
+			ts: 3,
+			type: "say" as const,
+			say: "text" as const,
+			text: "big",
+			checkpoint: { blob: "z".repeat(REMOTE_SNAPSHOT_MAX_CHARS) },
+		}
+		expect(projectClineMessagesForSnapshot([older, newer, oversized])).toEqual([older, newer])
+	})
+
+	it("truncates a context condensation summary", () => {
+		const shaped = projectClineMessageForRemote({
+			ts: 1,
+			type: "say",
+			say: "condense_context",
+			contextCondense: {
+				cost: 0.1,
+				prevContextTokens: 100,
+				newContextTokens: 10,
+				summary: "s".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS + 10),
+			},
+		})
+		expect(shaped.contextCondense).toEqual({
+			cost: 0.1,
+			prevContextTokens: 100,
+			newContextTokens: 10,
+			summary: expect.stringMatching(/^s{1000,}\n…\[truncated 10 chars\]$/),
+		})
+		expect(shaped.contextCondense!.summary.length).toBe(REMOTE_MESSAGE_TEXT_MAX_CHARS)
 	})
 })
