@@ -121,22 +121,22 @@ describe("bridgeHelpers", () => {
 
 	it("splits event batches by size and count", () => {
 		const events = Array.from({ length: 5 }, (_, i) => ({ i, text: "x".repeat(100) }))
-		const bySize = chunkRemoteEvents(events, 250)
-		expect(bySize.map((chunk) => chunk.length)).toEqual([2, 2, 1])
-		expect(bySize.flat()).toEqual(events)
-		expect(chunkRemoteEvents(events, 10_000, 2).map((chunk) => chunk.length)).toEqual([2, 2, 1])
-		// One event larger than the budget still goes out on its own.
-		expect(chunkRemoteEvents([{ text: "y".repeat(500) }], 100)).toHaveLength(1)
+		const [a, b, c, d, e] = events
+		expect(chunkRemoteEvents(events, 250)).toEqual([[a, b], [c, d], [e]])
+		expect(chunkRemoteEvents(events, 10_000, 2)).toEqual([[a, b], [c, d], [e]])
+		// One event larger than the budget still goes out whole, on its own.
+		const oversized = { text: "y".repeat(500) }
+		expect(chunkRemoteEvents([a, oversized, b], 250)).toEqual([[a], [oversized], [b]])
 	})
 
 	it("counts the array's brackets and commas in the batch size", () => {
 		const event = { type: "task_idle", taskId: "t", timestamp: 1 }
 		const size = JSON.stringify(event).length
-		expect(chunkRemoteEvents([event, event], 2 * size + 3)).toHaveLength(1)
-		expect(chunkRemoteEvents([event, event], 2 * size + 2)).toHaveLength(2)
-		for (const chunk of chunkRemoteEvents([event, event, event], 2 * size + 3)) {
-			expect(JSON.stringify(chunk).length).toBeLessThanOrEqual(2 * size + 3)
-		}
+		const other = { ...event, timestamp: 2 }
+		const third = { ...event, timestamp: 3 }
+		expect(chunkRemoteEvents([event, other], 2 * size + 3)).toEqual([[event, other]])
+		expect(chunkRemoteEvents([event, other], 2 * size + 2)).toEqual([[event], [other]])
+		expect(chunkRemoteEvents([event, other, third], 2 * size + 3)).toEqual([[event, other], [third]])
 	})
 
 	it("normalizes instance ids", () => {
