@@ -461,8 +461,8 @@ export class DiffViewProvider {
 	 * @param isNewFile Whether this is a new file or an existing file being modified
 	 * @returns Formatted message (JSON)
 	 */
-	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean): Promise<string> {
-		if (!this.relPath) {
+	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean, relPath = this.relPath): Promise<string> {
+		if (!relPath) {
 			throw new Error("No file path available in DiffViewProvider")
 		}
 
@@ -471,7 +471,7 @@ export class DiffViewProvider {
 			// Create say object for UI feedback
 			const say: ClineSayTool = {
 				tool: isNewFile ? "newFileCreated" : "editedExistingFile",
-				path: getReadablePath(cwd, this.relPath),
+				path: getReadablePath(cwd, relPath),
 				diff: this.userEdits,
 			}
 
@@ -497,7 +497,7 @@ export class DiffViewProvider {
 			user_edits?: string
 			problems?: string
 		} = {
-			path: this.relPath,
+			path: relPath,
 			operation: isNewFile ? "created" : "modified",
 			notice: notices.join(" "),
 		}

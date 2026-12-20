@@ -79,29 +79,25 @@ describe("task workspace ignore policy", () => {
 		expect(task.validateAccess(privateFile)).toBe(false)
 	})
 
-	it("checks supported command arguments in their execution folder, including absolute paths", async () => {
-		await writeFile(path.join(first, ".rooignore"), "first-only.txt\n")
-		await writeFile(path.join(second, ".rooignore"), "second-only.txt\nsecret file.txt\n.env\n")
+	it("keeps terminal checks at the task directory policy", async () => {
+		await writeFile(path.join(first, ".rooignore"), "local-private.txt\n")
+		await writeFile(path.join(second, ".rooignore"), "secondary-private.txt\n")
 		const task = new RooIgnoreController(first, "workspace")
-		const secondFile = path.join(second, "second-only.txt")
+		const directory = new RooIgnoreController(first)
 		try {
-			await task.initialize()
-			expect(task.validateCommand("cat second-only.txt", second)).toBe("second-only.txt")
-			expect(task.validateCommand("cat first-only.txt", second)).toBeUndefined()
-			expect(task.validateCommand("cat " + secondFile, first)).toBe(secondFile)
-			expect(task.validateCommand('cat "secret file.txt"', second)).toBe("secret file.txt")
-			expect(task.validateCommand('grep ".env" public.txt', second)).toBeUndefined()
-			expect(task.validateCommand('grep -e ".env" "secret file.txt"', second)).toBe("secret file.txt")
-			expect(task.validateCommand('grep -f "secret file.txt" public.txt', second)).toBe("secret file.txt")
-			expect(task.validateCommand('grep -F ".env" public.txt', second)).toBeUndefined()
-			expect(task.validateCommand('grep -m 1 ".env" public.txt', second)).toBeUndefined()
-			expect(task.validateCommand('grep --regexp=".env" "secret file.txt"', second)).toBe("secret file.txt")
-			expect(task.validateCommand('Select-String -Path "secret file.txt" -Pattern value', second)).toBe(
-				"secret file.txt",
-			)
-			expect(task.validateCommand('Get-Content -LiteralPath "secret file.txt"', second)).toBe("secret file.txt")
+			await Promise.all([task.initialize(), directory.initialize()])
+			const commands = [
+				"cat local-private.txt",
+				"cat public.txt; cat local-private.txt",
+				"cat ../second/secondary-private.txt",
+			]
+			for (const command of commands)
+				expect(task.validateCommand(command)).toBe(directory.validateCommand(command))
+			expect(task.validateCommand(commands[1])).toBe("local-private.txt")
+			expect(task.validateAccess(path.join(second, "secondary-private.txt"))).toBe(false)
 		} finally {
 			task.dispose()
+			directory.dispose()
 		}
 	})
 

@@ -5,6 +5,7 @@ import path from "path"
 
 import type { MockedFunction } from "vitest"
 
+import { DiffViewProvider } from "../../../integrations/editor/DiffViewProvider"
 import { fileExistsAtPath } from "../../../utils/fs"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
@@ -81,9 +82,7 @@ describe("ApplyPatchTool.execute", () => {
 				scrollToFirstDiff: vi.fn(),
 				revertChanges: vi.fn<() => Promise<void>>(),
 				reset: vi.fn<() => Promise<void>>(),
-				pushToolWriteResult: vi
-					.fn<Task["diffViewProvider"]["pushToolWriteResult"]>()
-					.mockResolvedValue("Moved"),
+				pushToolWriteResult: DiffViewProvider.prototype.pushToolWriteResult,
 			},
 			providerRef: { deref: () => undefined },
 			fileContextTracker: { trackFileContext: vi.fn<Task["fileContextTracker"]["trackFileContext"]>() },
@@ -173,6 +172,8 @@ describe("ApplyPatchTool.execute", () => {
 		)
 		expect(mockTask.didEditFile).toBe(true)
 		expect(mockHandleError).not.toHaveBeenCalled()
+		const result = JSON.parse(mockPushToolResult.mock.calls[0][0] as string)
+		expect(result).toMatchObject({ path: "other/new.ts", operation: "modified" })
 	})
 
 	it("deletes the file and records no local tool usage on success", async () => {

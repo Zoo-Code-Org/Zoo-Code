@@ -6,34 +6,6 @@ import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
 import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
 
-const lineCountOptions = new Set(["-n", "-c", "--lines", "--bytes"])
-const commandOptionValues: Record<string, ReadonlySet<string>> = {
-	head: lineCountOptions,
-	tail: lineCountOptions,
-	grep: new Set([
-		"-A",
-		"-B",
-		"-C",
-		"-D",
-		"-d",
-		"-m",
-		"--after-context",
-		"--before-context",
-		"--context",
-		"--devices",
-		"--directories",
-		"--max-count",
-		"--exclude",
-		"--exclude-dir",
-		"--include",
-	]),
-	awk: new Set(["-F", "-v", "--field-separator", "--assign"]),
-}
-
-function unquoteOperand(raw: string): string {
-	return raw.replace(/"([^"]*)"|'([^']*)'/g, (_quoted, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted)
-}
-
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
 /**
@@ -119,10 +91,15 @@ export class RooIgnoreController {
 	 */
 	validateAccess(filePath: string): boolean {
 		if (this.workspaceRules) return this.workspaceRules.validateAccess(filePath)
-		// Always allow access if .rooignore does not exist
-		if (!this.rooIgnoreContent) {
-			return true
-		}
+		const rules = this.getDirectoryRules()
+		return !rules || this.validateDirectoryAccess(filePath, rules)
+	}
+
+	private getDirectoryRules(): Ignore | undefined {
+		return this.rooIgnoreContent ? this.ignoreInstance : undefined
+	}
+
+	private validateDirectoryAccess(filePath: string, rules: Ignore): boolean {
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
 
@@ -140,7 +117,7 @@ export class RooIgnoreController {
 			const relativePath = path.relative(this.cwd, realPath).toPosix()
 
 			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
+			return !rules.ignores(relativePath)
 		} catch {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
@@ -150,64 +127,55 @@ export class RooIgnoreController {
 	/**
 	 * Check if a terminal command should be allowed to execute based on file access patterns
 	 * @param command - Terminal command to validate
-	 * @param workingDirectory - The directory where the command will run
-	 * @returns The first blocked path, or undefined
+	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
 	 */
-	validateCommand(command: string, workingDirectory = this.cwd): string | undefined {
-		if (!this.workspaceRules && !this.rooIgnoreContent) {
+	validateCommand(command: string): string | undefined {
+		// Always allow if no .rooignore exists
+		const rules = this.workspaceRules ? this.workspaceRules.getTaskCommandRules() : this.getDirectoryRules()
+		if (!rules) {
 			return undefined
 		}
 
-		// Check literal file arguments in the leading command.
-		const [name = "", ...args] = command.match(/(?:"[^"]*"|'[^']*'|[^\s"'|;&])+|[|;&]/g) ?? []
-		const commandName = name.toLowerCase()
-		const powerShell = ["get-content", "gc", "select-string", "sls", "type"].includes(commandName)
-		const usesPattern = ["grep", "awk", "sed", "select-string", "sls"].includes(commandName)
-		if (
-			!usesPattern &&
-			!["cat", "less", "more", "head", "tail", "get-content", "gc", "type"].includes(commandName)
-		) {
-			return undefined
-		}
+		// Split command into parts and get the base command
+		const parts = command.trim().split(/\s+/)
+		const baseCommand = parts[0].toLowerCase()
 
-		let needsPattern = usesPattern
-		let parseOptions = true
-		for (let index = 0; index < args.length; index++) {
-			const raw = args[index]
-			if (raw === "|" || raw === ";" || raw === "&") break
+		// Commands that read file contents
+		const fileReadingCommands = [
+			// Unix commands
+			"cat",
+			"less",
+			"more",
+			"head",
+			"tail",
+			"grep",
+			"awk",
+			"sed",
+			// PowerShell commands and aliases
+			"get-content",
+			"gc",
+			"type",
+			"select-string",
+			"sls",
+		]
 
-			const arg = unquoteOperand(raw)
-			if (parseOptions && raw === "--") {
-				parseOptions = false
-				continue
-			}
-			if (parseOptions && raw.startsWith("-")) {
-				const separator = arg.indexOf(powerShell ? ":" : "=")
-				const shortValue = usesPattern && !powerShell && /^-[ef]./.test(arg)
-				const endOfOption = separator !== -1 ? separator : shortValue ? 2 : arg.length
-				const optionName = arg.slice(0, endOfOption)
-				const option = powerShell ? optionName.toLowerCase() : optionName
-				const inlineValue = arg.slice(separator === -1 ? endOfOption : endOfOption + 1)
-				const patternFile = usesPattern && ["-f", "--file"].includes(option)
-				if (usesPattern && ["-e", "--regexp", "-pattern"].includes(option)) {
-					needsPattern = false
-					if (!inlineValue) index++
-				} else if (patternFile || ["-path", "-literalpath"].includes(option)) {
-					if (patternFile) needsPattern = false
-					const operand = inlineValue || args[++index]
-					if (!operand) break
-					const file = inlineValue || unquoteOperand(operand)
-					if (file && !this.validateAccess(path.resolve(workingDirectory, file))) return file
-				} else if (!inlineValue && commandOptionValues[commandName]?.has(option)) {
-					index++
+		if (fileReadingCommands.includes(baseCommand)) {
+			// Check each argument that could be a file path
+			for (let i = 1; i < parts.length; i++) {
+				const arg = parts[i]
+				// Skip command flags/options (both Unix and PowerShell style)
+				if (arg.startsWith("-") || arg.startsWith("/")) {
+					continue
 				}
-				continue
+				// Ignore PowerShell parameter names
+				if (arg.includes(":")) {
+					continue
+				}
+				// Validate file access
+				if (!this.validateDirectoryAccess(arg, rules)) {
+					return arg
+				}
 			}
-			if (needsPattern) {
-				needsPattern = false
-				continue
-			}
-			if (arg && !this.validateAccess(path.resolve(workingDirectory, arg))) return arg
 		}
 
 		return undefined

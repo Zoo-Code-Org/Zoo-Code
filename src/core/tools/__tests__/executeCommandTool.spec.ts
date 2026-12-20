@@ -1214,9 +1214,7 @@ describe("executeCommandTool", () => {
 		it("should handle rooignore validation failures", async () => {
 			// Setup
 			mockToolUse.params.command = "cat .env"
-			mockToolUse.nativeArgs = { command: "cat .env", cwd: "other" }
-			const resolvedDirectory = path.resolve(mockCline.cwd, "physical-other")
-			vi.mocked(fs.realpath).mockResolvedValueOnce(resolvedDirectory)
+			mockToolUse.nativeArgs = { command: "cat .env" }
 			// Override the validateCommand mock to return a filename
 			const validateCommandMock = vitest.fn().mockReturnValue(".env")
 			mockCline.rooIgnoreController = {
@@ -1235,7 +1233,7 @@ describe("executeCommandTool", () => {
 			})
 
 			// Verify
-			expect(validateCommandMock).toHaveBeenCalledWith("cat .env", resolvedDirectory)
+			expect(validateCommandMock).toHaveBeenCalledWith("cat .env")
 			expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", ".env")
 			expect(formatResponse.rooIgnoreError).toHaveBeenCalledWith(".env")
 			expect(mockPushToolResult).toHaveBeenCalledWith(mockRooIgnoreError)

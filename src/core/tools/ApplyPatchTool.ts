@@ -455,7 +455,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		task.didEditFile = true
 
-		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false)
+		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false, change.movePath)
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()

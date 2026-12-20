@@ -20,6 +20,7 @@ type RootRules = {
 	rules?: Ignore | null
 	retryAt?: number
 	canonicalRoot?: string
+	hasContent?: boolean
 	load?: RuleRead
 }
 
@@ -114,6 +115,7 @@ export class WorkspaceIgnoreRules {
 			}
 			if (signal.aborted) return
 			state.rules = content === undefined ? null : ignore().add(content).add(".rooignore")
+			state.hasContent = Boolean(content)
 			state.canonicalRoot = directory
 			state.retryAt = undefined
 		} catch (error) {
@@ -199,6 +201,12 @@ export class WorkspaceIgnoreRules {
 		this.disposed = true
 		this.workspaceListener.dispose()
 		for (const [root, state] of this.roots) this.removeRoot(root, state)
+	}
+
+	// Keep the terminal command scanner scoped to the task directory.
+	getTaskCommandRules(): Ignore | undefined {
+		const state = this.roots.get(this.cwd)
+		return state?.hasContent ? (state.rules ?? undefined) : undefined
 	}
 
 	hasRules(): boolean {
