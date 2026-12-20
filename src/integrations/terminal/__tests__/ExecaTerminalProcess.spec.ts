@@ -1,7 +1,15 @@
 // npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
 
 const mockPid = 12345
-const streamControl = vi.hoisted(() => ({ wait: undefined as Promise<void> | undefined, pid: 12345, kill: vi.fn() }))
+const streamControl = vi.hoisted(() => ({
+	wait: undefined as Promise<void> | undefined,
+	result: undefined as Promise<void> | undefined,
+	pid: 12345,
+	kill: vi.fn(),
+	destroyAll: vi.fn(),
+	destroyStdout: vi.fn(),
+	destroyStderr: vi.fn(),
+}))
 
 vitest.mock("execa", () => {
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
@@ -13,6 +21,10 @@ vitest.mock("execa", () => {
 					await streamControl.wait
 				})(),
 			kill: streamControl.kill,
+			then: streamControl.result?.then.bind(streamControl.result),
+			all: { destroy: streamControl.destroyAll },
+			stdout: { destroy: streamControl.destroyStdout },
+			stderr: { destroy: streamControl.destroyStderr },
 		})
 	})
 	return { execa, ExecaError: class extends Error {} }
@@ -39,8 +51,8 @@ describe("ExecaTerminalProcess", () => {
 
 	beforeEach(() => {
 		streamControl.wait = undefined
+		streamControl.result = undefined
 		streamControl.pid = mockPid
-		streamControl.kill.mockClear()
 		originalEnv = { ...process.env }
 		BaseTerminal.setExecaShellPath(undefined)
 		mockTerminal = {
@@ -318,6 +330,53 @@ describe("ExecaTerminalProcess", () => {
 				}
 			},
 		)
+
+		it("releases the terminal at the shutdown deadline even when output and the result stay open", async () => {
+			vi.useFakeTimers()
+			let finishOutput!: () => void
+			let finishResult!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finishOutput = resolve
+			})
+			streamControl.result = new Promise<void>((resolve) => {
+				finishResult = resolve
+			})
+			const completed = vi.fn()
+			terminalProcess.once("completed", completed)
+			mockTerminal.busy = true
+			const running = terminalProcess.run("long command")
+			try {
+				await vi.advanceTimersByTimeAsync(0)
+				terminalProcess.abort()
+				await vi.advanceTimersByTimeAsync(4_999)
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				expect(mockTerminal.busy).toBe(true)
+				expect(completed).not.toHaveBeenCalled()
+				await vi.advanceTimersByTimeAsync(1)
+				expect(streamControl.destroyAll).toHaveBeenCalledOnce()
+				expect(streamControl.destroyStdout).toHaveBeenCalledOnce()
+				expect(streamControl.destroyStderr).toHaveBeenCalledOnce()
+				expect(completed).toHaveBeenCalledExactlyOnceWith("test output\n")
+				expect(mockTerminal.busy).toBe(false)
+
+				finishOutput()
+				finishResult()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(completed).toHaveBeenCalledOnce()
+			} finally {
+				finishOutput()
+				finishResult()
+				await running
+				vi.useRealTimers()
+			}
+		})
+
+		it("does not look up the old shell if a completion callback aborts", async () => {
+			terminalProcess.once("shell_execution_complete", () => terminalProcess.abort())
+			await terminalProcess.run("finished command")
+			expect(getChildProcesses).not.toHaveBeenCalled()
+			expect(streamControl.kill).not.toHaveBeenCalled()
+		})
 
 		it("never sends a kill to the extension host PID", async () => {
 			streamControl.pid = process.pid
