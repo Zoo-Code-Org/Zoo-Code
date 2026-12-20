@@ -409,6 +409,51 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh snapshot")
 		})
 
+		it("does not restore a discarded disk snapshot after a chat-only rewind", () => {
+			const first = createEditWithOriginal({ originalContent: "old line\n" })
+			const { rerender } = renderPanel([first], "task")
+			expandRow()
+			respondWithFile("old snapshot\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+old snapshot")
+
+			const next: ClineMessage = { type: "say", say: "api_req_started", ts: TS + 1 }
+			const show = (messages: ClineMessage[]) =>
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel clineMessages={messages} taskId="task" />
+					</TranslationProvider>,
+				)
+			show([first, next, createFileEditMessage("src/foo.ts", "+later edit")])
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+later edit")
+			show([first])
+			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("+old snapshot")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+		})
+
+		it("keeps at most eight previews and falls back for oversized snapshots", () => {
+			const edits = Array.from({ length: 9 }, (_, index) =>
+				createEditWithOriginal({ path: "src/file-" + index, originalContent: "old\n", diff: "+recorded" }),
+			)
+			renderPanel(edits, "task")
+			fireEvent.click(screen.getByRole("button", { name: /9 file/ }))
+			for (const [index, row] of screen.getAllByTestId("accordian-toggle").entries()) {
+				fireEvent.click(row)
+				const request = requestsOfType("readFileContent").at(-1)
+				respond({
+					type: "fileContent",
+					requestId: request.requestId,
+					fileContent: { path: request.text, content: index === 8 ? "x".repeat(256 * 1024 + 1) : "disk\n" },
+				})
+			}
+			const diffs = screen.getAllByTestId("accordian-code")
+			expect(diffs[0]).toHaveTextContent("+recorded")
+			expect(diffs[1]).toHaveTextContent("+disk")
+			expect(diffs[8]).toHaveTextContent("+recorded")
+			expect(requestsOfType("readFileContent")).toHaveLength(9)
+		})
+
 		it("keeps the recorded diff when the original cannot be loaded", () => {
 			renderPanel([createEditWithOriginal({ originalContentLength: 5000 })])
 			expandRow()

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, useCallback, useRef } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { ChevronDown, ChevronRight, FileDiff } from "lucide-react"
 import { createTwoFilesPatch } from "diff"
@@ -20,6 +20,10 @@ interface FileChangesPanelProps {
 
 // `ts` is not unique, so the message's own id identifies it; `ts` only covers messages persisted without one.
 const originalKey = (entry: { messageId?: string; ts: number }) => entry.messageId ?? `ts:${entry.ts}`
+
+// Keep the optional disk snapshots small even when many rows remain open.
+const MAX_DISK_SNAPSHOTS = 8
+const MAX_SNAPSHOT_LENGTH = 256 * 1024 // UTF-16 code units per file.
 
 type FileSnapshot = {
 	requestId: string
@@ -134,6 +138,28 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		return map
 	}, [fileChanges])
 
+	// Once history or visibility invalidates a snapshot, discard it. A chat-only rewind can
+	// restore an older turn and revision without restoring that version of the file on disk.
+	useLayoutEffect(() => {
+		setSnapshots((previous) => {
+			const current = new Map(previous)
+			for (const [path, snapshot] of previous) {
+				const entries = byPath.get(path)
+				if (
+					!panelExpanded ||
+					!expandedPaths.has(path) ||
+					snapshot.taskId !== taskId ||
+					snapshot.requestTurn !== requestTurn ||
+					!entries ||
+					!isSameRevision(snapshot.entries, entries)
+				) {
+					current.delete(path)
+				}
+			}
+			return current.size === previous.size ? previous : current
+		})
+	}, [byPath, expandedPaths, panelExpanded, requestTurn, taskId])
+
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
 		return fileChanges.reduce(
@@ -151,7 +177,14 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const entries = byPath.get(path)
 			if (!expandedPaths.has(path) && entries?.[0].hasOriginalContent) {
 				const requestId = crypto.randomUUID()
-				setSnapshots((prev) => new Map(prev).set(path, { requestId, taskId, requestTurn, entries }))
+				setSnapshots((prev) => {
+					const next = new Map(prev)
+					next.delete(path)
+					next.set(path, { requestId, taskId, requestTurn, entries })
+					const oldest = next.keys().next()
+					if (next.size > MAX_DISK_SNAPSHOTS && !oldest.done) next.delete(oldest.value)
+					return next
+				})
 				vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
 			}
 			setExpandedPaths((prev) => {
@@ -198,7 +231,12 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				setSnapshots((prev) => {
 					const request = prev.get(path)
 					if (!request || request.requestId !== message.requestId || request.taskId !== taskId) return prev
-					return new Map(prev).set(path, { ...request, content })
+					if (content != null && content.length <= MAX_SNAPSHOT_LENGTH) {
+						return new Map(prev).set(path, { ...request, content })
+					}
+					const next = new Map(prev)
+					next.delete(path)
+					return next
 				})
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
