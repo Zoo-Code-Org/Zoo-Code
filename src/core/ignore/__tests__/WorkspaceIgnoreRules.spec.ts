@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import * as vscode from "vscode"
 import { RooIgnoreController } from "../RooIgnoreController"
-import { parseMentions } from "../../mentions"
 
 const host = vi.hoisted(() => {
 	const rootChanged = vi.fn()
@@ -78,6 +77,21 @@ describe("task workspace ignore policy", () => {
 			directory.dispose()
 		}
 		expect(task.validateAccess(privateFile)).toBe(false)
+	})
+
+	it("checks supported command arguments in their execution folder, including absolute paths", async () => {
+		await writeFile(path.join(first, ".rooignore"), "first-only.txt\n")
+		await writeFile(path.join(second, ".rooignore"), "second-only.txt\n")
+		const task = new RooIgnoreController(first, "workspace")
+		const secondFile = path.join(second, "second-only.txt")
+		try {
+			await task.initialize()
+			expect(task.validateCommand("cat second-only.txt", second)).toBe("second-only.txt")
+			expect(task.validateCommand("cat first-only.txt", second)).toBeUndefined()
+			expect(task.validateCommand("cat " + secondFile, first)).toBe(secondFile)
+		} finally {
+			task.dispose()
+		}
 	})
 
 	it("uses both enclosing and nested rules for files in a nested workspace folder", async () => {
@@ -204,7 +218,6 @@ describe("task workspace ignore policy", () => {
 		})
 		let firstAttempt = true
 		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
-		await writeFile(path.join(second, "public.txt"), "visible held-root mention")
 		vi.spyOn(fs, "readFile").mockImplementation(async (file, options) => {
 			if (file === path.join(second, ".rooignore")) {
 				entered()
@@ -226,50 +239,10 @@ describe("task workspace ignore policy", () => {
 			})
 			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(false)
 			expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
-			const called = vi.spyOn(task, "validateMentionAccess")
-			let settled = false
-			const mention = parseMentions("Read @/../second/public.txt", first, undefined, task).then((result) => {
-				settled = true
-				return result
-			})
-			await vi.waitFor(() => expect(called).toHaveBeenCalledWith("../second/public.txt"))
-			expect(settled).toBe(false)
 			finish()
 			await ready
-			const result = await mention
-			expect(result.contentBlocks[0]?.content).toContain("visible held-root mention")
-			expect(result.contentBlocks[0]?.content).not.toContain("ignored by .rooignore")
 			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true)
 			expect(task.validateAccess(path.join(second, "private.txt"))).toBe(false)
-		} finally {
-			finish()
-			task.dispose()
-			await ready
-		}
-	})
-
-	it("reports an unavailable policy when a mentioned root remains pending", async () => {
-		const readFile = fs.readFile
-		const blocked = vi.fn()
-		let finish = () => {}
-		const held = new Promise<void>((resolve) => {
-			finish = resolve
-		})
-		await writeFile(path.join(second, "public.txt"), "content to withhold")
-		vi.spyOn(fs, "readFile").mockImplementation(async (file, options) => {
-			if (file === path.join(second, ".rooignore")) {
-				blocked()
-				await held
-			}
-			return readFile(file, options)
-		})
-		const task = new RooIgnoreController(first, "workspace")
-		const ready = task.initialize()
-		try {
-			await vi.waitFor(() => expect(blocked).toHaveBeenCalledOnce())
-			const result = await parseMentions("Read @/../second/public.txt", first, undefined, task)
-			expect(result.contentBlocks[0]?.content).toContain("Workspace ignore rules are unavailable")
-			expect(result.contentBlocks[0]?.content).not.toMatch(/ignored by .rooignore|content to withhold/)
 		} finally {
 			finish()
 			task.dispose()

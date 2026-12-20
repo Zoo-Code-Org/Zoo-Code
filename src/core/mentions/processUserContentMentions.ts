@@ -47,7 +47,6 @@ export async function expandUserMentions({
 	maxDiagnosticMessages = 50,
 	skillsManager,
 	currentMode = "code",
-	isCancelled,
 }: {
 	segments: MentionSegment[]
 	cwd: string
@@ -58,7 +57,6 @@ export async function expandUserMentions({
 	maxDiagnosticMessages?: number
 	skillsManager?: SkillLookup
 	currentMode?: string
-	isCancelled?: () => boolean
 }): Promise<ExpandUserMentionsResult> {
 	let commandMode: string | undefined
 	let text = ""
@@ -79,7 +77,6 @@ export async function expandUserMentions({
 			maxDiagnosticMessages,
 			skillsManager,
 			currentMode,
-			isCancelled,
 		)
 		// Capture the first mode found
 		if (!commandMode && result.mode) {

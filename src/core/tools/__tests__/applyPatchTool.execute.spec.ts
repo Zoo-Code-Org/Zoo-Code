@@ -1,5 +1,7 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
+import fs from "fs/promises"
+
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -11,6 +13,7 @@ vi.mock("fs/promises", () => ({
 	default: {
 		readFile: vi.fn().mockResolvedValue("original file content\n"),
 		unlink: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn(),
 	},
 }))
 
@@ -22,7 +25,7 @@ vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
 }))
 
-describe("ApplyPatchTool.execute - delete file success path", () => {
+describe("ApplyPatchTool.execute", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 
@@ -38,6 +41,8 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		| "say"
 		| "processQueuedMessages"
 		| "didEditFile"
+		| "diffViewProvider"
+		| "providerRef"
 	>
 	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
 	let mockHandleError: MockedFunction<(...args: unknown[]) => Promise<void>>
@@ -63,6 +68,14 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 			say: vi.fn().mockResolvedValue(undefined),
 			processQueuedMessages: vi.fn(),
 			didEditFile: false,
+			diffViewProvider: {
+				open: vi.fn<() => Promise<void>>(),
+				update: vi.fn<() => Promise<void>>(),
+				scrollToFirstDiff: vi.fn(),
+				revertChanges: vi.fn<() => Promise<void>>(),
+				reset: vi.fn<() => Promise<void>>(),
+			} as Task["diffViewProvider"],
+			providerRef: { deref: () => undefined } as Task["providerRef"],
 		}
 
 		mockAskApproval = vi.fn().mockResolvedValue(true)
@@ -71,6 +84,69 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 
 		tool = new ApplyPatchTool()
 	})
+
+	const patchMove = `*** Begin Patch
+*** Update File: src/old.ts
+*** Move to: other/new.ts
+@@
+-original file content
++updated file content
+*** End Patch`
+
+	async function runPatch(patch: string) {
+		await tool.execute({ patch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-tool-call-id",
+		})
+	}
+
+	it("rejects an ignored source before reading it to prepare the patch", async () => {
+		vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockImplementation((file) => file !== "src/old.ts")
+		await runPatch(patchMove)
+
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "src/old.ts")
+		expect(fs.readFile).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
+	})
+
+	it.each(["ignored", "protected", "outside"] as const)(
+		"discards the preview for a move with an %s destination",
+		async (reason) => {
+			const steps: string[] = []
+			const preview = mockTask.diffViewProvider
+			vi.mocked(preview.update).mockImplementation(async () => {
+				steps.push("preview")
+			})
+			vi.mocked(preview.revertChanges).mockImplementation(async () => {
+				steps.push("revert")
+			})
+			vi.mocked(preview.reset).mockImplementation(async () => {
+				steps.push("reset")
+			})
+			mockAskApproval.mockImplementation(async () => {
+				steps.push("approve")
+				if (reason === "ignored") {
+					vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockReturnValue(false)
+				} else if (reason === "protected") {
+					vi.mocked(mockTask.rooProtectedController!.isWriteProtected).mockReturnValue(true)
+				} else {
+					mockedIsPathOutsideWorkspace.mockReturnValue(true)
+				}
+				return true
+			})
+
+			await runPatch(patchMove)
+
+			expect(steps).toEqual(["preview", "approve", "revert", "reset"])
+			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("other/new.ts"))
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.unlink).not.toHaveBeenCalled()
+			expect(mockTask.didEditFile).toBe(false)
+			expect(mockHandleError).not.toHaveBeenCalled()
+		},
+	)
 
 	it("deletes the file and records no local tool usage on success", async () => {
 		const patch = `*** Begin Patch

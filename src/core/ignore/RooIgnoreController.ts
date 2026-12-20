@@ -4,7 +4,7 @@ import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
-import { WorkspaceIgnoreRules, type FileAccess } from "./WorkspaceIgnoreRules"
+import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
@@ -119,21 +119,14 @@ export class RooIgnoreController {
 		}
 	}
 
-	async validateMentionAccess(filePath: string): Promise<FileAccess> {
-		return (
-			this.workspaceRules?.validateMentionAccess(filePath) ??
-			(this.validateAccess(filePath) ? "allowed" : "ignored")
-		)
-	}
-
 	/**
 	 * Check if a terminal command should be allowed to execute based on file access patterns
 	 * @param command - Terminal command to validate
-	 * @returns path of file that is being accessed if it is being accessed, undefined if command is allowed
+	 * @param workingDirectory - The directory where the command will run
+	 * @returns The first blocked path, or undefined
 	 */
-	validateCommand(command: string): string | undefined {
-		// Always allow if no .rooignore exists
-		if (!(this.workspaceRules?.hasRules() ?? this.rooIgnoreContent)) {
+	validateCommand(command: string, workingDirectory = this.cwd): string | undefined {
+		if (!this.workspaceRules && !this.rooIgnoreContent) {
 			return undefined
 		}
 
@@ -164,16 +157,11 @@ export class RooIgnoreController {
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
 				const arg = parts[i]
-				// Skip command flags/options (both Unix and PowerShell style)
-				if (arg.startsWith("-") || arg.startsWith("/")) {
+				// Skip options and PowerShell parameter names, while retaining absolute paths.
+				if (arg.startsWith("-") || (!path.isAbsolute(arg) && arg.includes(":"))) {
 					continue
 				}
-				// Ignore PowerShell parameter names
-				if (arg.includes(":")) {
-					continue
-				}
-				// Validate file access
-				if (!this.validateAccess(arg)) {
+				if (!this.validateAccess(path.resolve(workingDirectory, arg))) {
 					return arg
 				}
 			}

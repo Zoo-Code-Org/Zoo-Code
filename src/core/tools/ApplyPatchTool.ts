@@ -85,8 +85,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
-			// Process each hunk
+			// Use the edit policy before reading the source to prepare a patch.
+			let ignoredSource: string | undefined
 			const readFile = async (filePath: string): Promise<string> => {
+				if (!task.rooIgnoreController?.validateAccess(filePath)) {
+					ignoredSource = filePath
+					throw new Error("Patch source is ignored")
+				}
 				const absolutePath = path.resolve(task.cwd, filePath)
 				return await fs.readFile(absolutePath, "utf8")
 			}
@@ -95,6 +100,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			try {
 				changes = await processAllHunks(parsedPatch.hunks, readFile)
 			} catch (error) {
+				if (ignoredSource !== undefined) {
+					await task.say("rooignore_error", ignoredSource)
+					pushToolResult(formatResponse.rooIgnoreError(ignoredSource))
+					return
+				}
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Failed to process patch: ${error instanceof Error ? error.message : String(error)}`
@@ -358,14 +368,18 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
-
-		if (!didApprove) {
+		const discardPreview = async () => {
 			if (!isPreventFocusDisruptionEnabled) {
 				await task.diffViewProvider.revertChanges()
 			}
-			pushToolResult("Changes were rejected by the user.")
 			await task.diffViewProvider.reset()
+		}
+
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+
+		if (!didApprove) {
+			await discardPreview()
+			pushToolResult("Changes were rejected by the user.")
 			return
 		}
 
@@ -376,33 +390,33 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Validate destination path access permissions
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
 			if (!moveAccessAllowed) {
+				await discardPreview()
 				await task.say("rooignore_error", change.movePath)
 				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
-				await task.diffViewProvider.reset()
 				return
 			}
 
 			// Check if destination path is write-protected
 			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
 			if (isMovePathWriteProtected) {
+				await discardPreview()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
 				return
 			}
 
 			// Check if destination path is outside workspace
 			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
 			if (isMoveOutsideWorkspace) {
+				await discardPreview()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
 				return
 			}
 

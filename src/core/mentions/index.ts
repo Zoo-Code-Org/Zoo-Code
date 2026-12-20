@@ -106,7 +106,6 @@ export async function parseMentions(
 	maxDiagnosticMessages: number = 50,
 	skillsManager?: SkillLookup,
 	currentMode: string = "code",
-	isCancelled?: () => boolean,
 ): Promise<ParseMentionsResult> {
 	const mentions: Set<string> = new Set()
 	const validCommands: Map<string, Command> = new Map()
@@ -182,7 +181,6 @@ export async function parseMentions(
 	})
 
 	for (const mention of mentions) {
-		if (isCancelled?.()) break
 		if (mention.startsWith("/")) {
 			const mentionPath = mention.slice(1)
 			try {
@@ -192,9 +190,8 @@ export async function parseMentions(
 					rooIgnoreController,
 					showRooIgnoredFiles,
 					fileContextTracker,
-					isCancelled,
 				)
-				if (!isCancelled?.()) contentBlocks.push(fileResult)
+				contentBlocks.push(fileResult)
 			} catch (error) {
 				const errorMsg = error instanceof Error ? error.message : String(error)
 				contentBlocks.push({
@@ -268,27 +265,15 @@ export async function parseMentions(
 async function getFileOrFolderContentWithMetadata(
 	mentionPath: string,
 	cwd: string,
-	rooIgnoreController?: RooIgnoreController,
+	rooIgnoreController?: any,
 	showRooIgnoredFiles: boolean = false,
 	fileContextTracker?: FileContextTracker,
-	isCancelled?: () => boolean,
 ): Promise<MentionContentBlock> {
 	const unescapedPath = unescapeSpaces(mentionPath)
 	const absPath = path.resolve(cwd, unescapedPath)
 	const isFolder = mentionPath.endsWith("/")
 
 	try {
-		const access =
-			(await rooIgnoreController?.validateMentionAccess?.(unescapedPath)) ??
-			(rooIgnoreController?.validateAccess(unescapedPath) === false ? "ignored" : "allowed")
-		if (isCancelled?.()) throw new Error("Mention expansion cancelled")
-		if (access !== "allowed") {
-			return {
-				type: isFolder ? "folder" : "file",
-				path: mentionPath,
-				content: `[read_file for '${mentionPath}']\nNote: ${access === "ignored" ? "File is ignored by .rooignore." : "Workspace ignore rules are unavailable. Retry this file when its rules are loaded."}`,
-			}
-		}
 		const stats = await fs.stat(absPath)
 
 		if (stats.isFile()) {
@@ -302,12 +287,18 @@ async function getFileOrFolderContentWithMetadata(
 					content: `[read_file for '${mentionPath}']\nNote: Binary file omitted from context.`,
 				}
 			}
+			if (rooIgnoreController && !rooIgnoreController.validateAccess(unescapedPath)) {
+				return {
+					type: "file",
+					path: mentionPath,
+					content: `[read_file for '${mentionPath}']\nNote: File is ignored by .rooignore.`,
+				}
+			}
 			try {
-				if (isCancelled?.()) throw new Error("Mention expansion cancelled")
 				const result = await extractTextFromFileWithMetadata(absPath)
 
 				// Track file context
-				if (fileContextTracker && !isCancelled?.()) {
+				if (fileContextTracker) {
 					await fileContextTracker.trackFileContext(mentionPath, "file_mentioned")
 				}
 
@@ -337,7 +328,6 @@ async function getFileOrFolderContentWithMetadata(
 			const LOCK_SYMBOL = "🔒"
 
 			for (let index = 0; index < entries.length; index++) {
-				if (isCancelled?.()) break
 				const entry = entries[index]
 				const isLast = index === entries.length - 1
 				const linePrefix = isLast ? "└── " : "├── "
