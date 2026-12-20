@@ -24,9 +24,17 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	})
 }
 
-export function isLexicallyInWorkspace(filePath: string): boolean {
+/** Determine whether an outside path can use a file grant. */
+export function canUseExternalFileGrant(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
-	return workspaceRootsForContainment().some((root) => isProjectRoot(root) && isNamedPathInRoot(root, absolutePath))
+	const namedRoots = workspaceRootsForContainment().filter((root) => isNamedPathInRoot(root, absolutePath))
+	if (namedRoots.some(isProjectRoot)) return false
+	if (namedRoots.length === 0) return true
+
+	// A whole-volume folder is excluded from project containment. Check its
+	// requested path for redirection before it can use an outside file grant.
+	const target = tryResolveWorkspaceTarget(absolutePath)
+	return target !== undefined && resolveForContainment(target) === absolutePath
 }
 
 function workspaceRootsForContainment(): string[] {

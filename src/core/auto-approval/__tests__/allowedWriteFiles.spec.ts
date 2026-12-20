@@ -143,6 +143,52 @@ describe("allowedWriteFiles auto-approval", () => {
 		}
 	})
 
+	it("requires confirmation for redirected file grants when only a whole volume is open", async () => {
+		const temp = await mkdtemp(path.join(tmpdir(), "zoo-volume-link-"))
+		const cwd = await realpath(temp)
+		const original = vscode.workspace.workspaceFolders
+		try {
+			const destination = path.join(cwd, "destination")
+			await mkdir(destination)
+			await symlink(destination, path.join(cwd, "linked"), "junction")
+			await symlink(path.join(cwd, "missing"), path.join(cwd, "dangling"), "junction")
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: path.parse(cwd).root } }],
+			})
+
+			const decide = (tool: "readFile" | "newFileCreated", file: string, grant: string) => {
+				const target = resolveApprovalFileTarget(cwd, file)
+				expect(target.isOutsideWorkspace).toBe(true)
+				return checkAutoApproval({
+					cwd,
+					ask: "tool",
+					text: JSON.stringify({ tool, path: file, isOutsideWorkspace: true }),
+					fileTargets: tool === "readFile" ? [target] : undefined,
+					state: {
+						...baseState,
+						...(tool === "readFile" ? { allowedReadFiles: [grant] } : { allowedWriteFiles: [grant] }),
+					},
+				})
+			}
+			const direct = path.join("destination", "notes.md")
+			const linked = path.join("linked", "notes.md")
+			const dangling = path.join("dangling", "notes.md")
+			const absoluteGrant = path.join(cwd, direct)
+
+			for (const tool of ["readFile", "newFileCreated"] as const) {
+				expect(await decide(tool, linked, linked)).toEqual({ decision: "ask" })
+				expect(await decide(tool, linked, absoluteGrant)).toEqual({ decision: "ask" })
+				expect(await decide(tool, dangling, dangling)).toEqual({ decision: "ask" })
+				expect(await decide(tool, direct, direct)).toEqual({ decision: "approve" })
+				expect(await decide(tool, absoluteGrant, absoluteGrant)).toEqual({ decision: "approve" })
+			}
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
+			await rm(temp, { recursive: true, force: true })
+		}
+	})
+
 	it("asks when the file is not listed", async () => {
 		expect(await askToWrite({ path: "src/index.ts", state: { allowedWriteFiles: ["notes.md"] } })).toEqual({
 			decision: "ask",

@@ -1,12 +1,12 @@
 \* Models isPathOutsideWorkspace, RooProtectedController.isWriteProtected, and checkAutoApproval.
 \* Expect ordinary files in an open root to use normal approval settings.
 \* Expect protected and outside files to require separate approval.
-\* Cost: three open roots and one write. Path resolution is an input.
-\* TLC passed 33 states. Primary and protected controls violated
-\* OrdinaryWorkspaceWritesAllowed and ProtectedWritesNeedApproval, respectively.
-\* The link control violated OutsideWritesNeedApproval.
-\* PR #2753 review of edea8bc6c: added 1 for an external link target.
-\* Covered 0. Gap 2: rule I/O and prompt cancellation are tested at their own boundaries.
+\* A whole-volume file grant needs a direct destination.
+\* Cost: one file operation, with three project roots or a whole volume.
+\* Path resolution and pattern matching are inputs.
+\* TLC passed 36 states. Each of the four fault controls broke its invariant.
+\* PR #2753, discussion 4994429224: added 1 for a whole-volume alias.
+\* Covered 1 for the earlier external link. Gap 2 for rule I/O and prompt cancellation.
 \* Index writes and command execution are outside this model.
 ---- MODULE WorkspaceRootPolicy ----
 VARIABLES named, target, protected, ask
@@ -29,11 +29,24 @@ CheckWrite(requested, resolved, sensitive) ==
     /\ protected' = sensitive
     /\ ask' = (NeedsOutsideApproval(requested, resolved) \/ (sensitive /\ IsProtected(resolved)))
 
-Next == \E requested \in Targets, resolved \in Targets, sensitive \in BOOLEAN :
-    CheckWrite(requested, resolved, sensitive)
+VolumeGrantUsesDirectFile(resolved) == resolved = "volume"
+
+CheckVolumeGrant(resolved) ==
+    /\ target = "none"
+    /\ named' = "volume"
+    /\ target' = resolved
+    /\ protected' = FALSE
+    /\ ask' = ~VolumeGrantUsesDirectFile(resolved)
+
+Next ==
+    \/ \E requested \in Targets, resolved \in Targets, sensitive \in BOOLEAN :
+        CheckWrite(requested, resolved, sensitive)
+    \/ \E resolved \in {"volume", "redirected", "unresolved"} :
+        CheckVolumeGrant(resolved)
 Spec == Init /\ [][Next]_vars
 
 ProtectedWritesNeedApproval == (named \in Roots /\ target \in Roots /\ protected) => ask
 OrdinaryWorkspaceWritesAllowed == (named \in Roots /\ target \in Roots /\ ~protected) => ~ask
 OutsideWritesNeedApproval == (named = "outside" \/ target = "outside") => ask
+VolumeGrantNeedsDirectFile == named = "volume" => (ask = (target # "volume"))
 ====

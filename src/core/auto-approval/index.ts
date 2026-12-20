@@ -11,7 +11,7 @@ import {
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
-import { isLexicallyInWorkspace } from "../../utils/pathUtils"
+import { canUseExternalFileGrant } from "../../utils/pathUtils"
 
 import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
@@ -134,11 +134,12 @@ function areAllFilesMatched(
 	matchFun: (filePath: string) => boolean,
 ): boolean {
 	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
-		if (!isOutsideWorkspace) return matchFun(filePath)
+		if (!matchFun(filePath)) return false
+		if (!isOutsideWorkspace) return true
 		if (!cwd && !path.isAbsolute(filePath)) return false
-		// A direct file tool operates on the supplied name. A grant to an external
-		// destination cannot authorize a workspace alias whose target may change.
-		return !isLexicallyInWorkspace(path.resolve(cwd ?? "", filePath)) && matchFun(filePath)
+		// The tool accesses the supplied name. A file grant must not follow a
+		// workspace alias whose destination may change.
+		return canUseExternalFileGrant(path.resolve(cwd ?? "", filePath))
 	}
 	if (targets) {
 		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
@@ -202,8 +203,8 @@ async function isReadAllowedByPatterns(
 
 	// Task-local root only, and only for native targets: a display path can name
 	// a different file than the one read, so it never gains the canonical root's
-	// reach. Never resolve individual file aliases here, since those can point
-	// outside the workspace.
+	// reach. The matcher uses the requested name. Native resolution can reject
+	// a redirected path but cannot grant access by matching its destination.
 	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
 	return areAllFilesMatched(
 		tool,
