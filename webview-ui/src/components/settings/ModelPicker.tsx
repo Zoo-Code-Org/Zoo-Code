@@ -43,6 +43,7 @@ type ModelIdKey = keyof Pick<
 	| "opencodeGoModelId"
 	| "kenariModelId"
 	| "nanoGptModelId"
+	| "zooPassModelId"
 	| "zooGatewayModelId"
 	| "apiModelId"
 	| "ollamaModelId"

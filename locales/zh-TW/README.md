@@ -43,13 +43,11 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 - **更可靠的終端機與編輯工作流程** — 修正終端機過早完成、工作狀態競爭、上下文管理、差異更新編輯和供應商專用工具使用等問題。
 - **更完整的工作區控制** — 支援規則管理、依模式限制 MCP、多根工作區路徑控制、模型推理選項，以及完成後的變更檢閱操作。
 
-## Zoo Code v3.98.2 新功能
+## Zoo Code v3.102.0 新功能
 
-- 💫預覽 Zoo Pass：只要你的 Zoo Gateway 帳戶中有任意金額的餘額，即可在 12 月 1 日前免費無限使用 GLM-5.3-Flash。
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 模型：支援 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可為 Gemini 設定 xhigh 思考層級。
-- 🌐 Responses API：可為 OpenAI Compatible 供應商啟用 Responses API 支援。在需要該 API 的端點上，含工具使用的推理也能正常運作。
-- 🔧 修正：Vertex 的 Gemini 請求不再以模型輪次結尾；LiteLLM 下的 Gemini 思考簽章保持完整；Ollama 工作會在設定的上下文限制處壓縮。
+- 🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商現已支援 GPT-6.3 Astra。新增具備 1M 上下文視窗的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。
+- 💻 Inline Terminal：可在設定 → Features → Terminal 中選擇 Inline Terminal 使用的 Shell。留空則回退到 VS Code 的預設 Shell。
+- 🧰 MCP 工具：Zoo Code 會根據目前任務對 MCP 工具進行排序，當伺服器暴露大量工具時只發送最符合的工具。排序後的選擇會在多輪之間保留。
 
 ## Zoo Code 能為您做什麼？
 
@@ -107,7 +105,7 @@ pnpm install
 
 在 VSCode 中按 `F5`（或前往 **執行** → **開始偵錯**）。這將在執行 Zoo Code 擴充功能的新 VSCode 視窗中開啟。
 
-- 對 webview 的變更將立即顯示。
+- webview 建置完成後，執行 **Developer: Reload Webviews** 以查看變更。
 - 對核心擴充功能的變更也將自動熱重載。
 
 ### 自動化 VSIX 安裝

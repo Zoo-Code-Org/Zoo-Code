@@ -1,6 +1,5 @@
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.spec.ts
 
-import fs from "fs"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { TaskRegistry } from "../../task/TaskRegistry"
@@ -21,6 +20,7 @@ import {
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
+	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -32,6 +32,7 @@ import { joinSegments } from "../../../shared/mentionSegments"
 import type { MentionSegment } from "@roo-code/types"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
+import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
@@ -39,6 +40,7 @@ import { WorkspaceIndexingEnablementManager } from "../../../services/code-index
 import { Task, TaskOptions } from "../../task/Task"
 import { safeWriteJson } from "../../../utils/safeWriteJson"
 
+import { checkAutoApproval } from "../../auto-approval"
 import { ClineProvider } from "../ClineProvider"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { Terminal } from "../../../integrations/terminal/Terminal"
@@ -1271,6 +1273,42 @@ describe("ClineProvider", () => {
 		expect(setTerminalProfileSpy).toHaveBeenCalledWith("Git Bash")
 
 		setTerminalProfileSpy.mockRestore()
+	})
+
+	test("resolveWebviewView hydrates the saved execaShellPath into the process-wide Terminal state", async () => {
+		const setExecaShellPathSpy = vi.spyOn(Terminal, "setExecaShellPath").mockImplementation(() => {})
+		// Seed the persisted setting so the real getState() returns it during hydration.
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		await provider.resolveWebviewView(mockWebviewView)
+		// The hydration runs in a getState().then(...) callback, so flush microtasks.
+		await new Promise((resolve) => setImmediate(resolve))
+
+		expect(setExecaShellPathSpy).toHaveBeenCalledWith("/bin/zsh")
+
+		setExecaShellPathSpy.mockRestore()
+	})
+
+	test("getStateToPostToWebview returns the saved execaShellPath", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")
+		// An unset override has no key to project. The state must still carry the
+		// field, because JSON.stringify drops undefined keys and the webview would
+		// then keep the path it last received.
+		await provider.contextProxy.setValue("execaShellPath", undefined)
+
+		const state = await provider.getStateToPostToWebview()
+
+		expect(state.execaShellPath).toBe("")
 	})
 
 	test("resolveWebviewView sets up webview correctly", async () => {
@@ -3243,39 +3281,33 @@ describe("ClineProvider", () => {
 	})
 
 	// Provider lookups run in the extension host, so configured endpoints must never reach the CSP.
-	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
-		"%s keeps configured provider endpoints out of the CSP",
-		async (build) => {
-			const state = await provider.getState()
-			vi.spyOn(provider, "getState").mockResolvedValue({
-				...state,
-				apiConfiguration: {
-					...state.apiConfiguration,
-					openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
-					requestyBaseUrl: "https://requesty.example",
-				},
-			})
-			vi.mocked(axios.get).mockResolvedValue({ data: "" })
+	test("keeps configured provider endpoints out of the CSP", async () => {
+		const state = await provider.getState()
+		vi.spyOn(provider, "getState").mockResolvedValue({
+			...state,
+			apiConfiguration: {
+				...state.apiConfiguration,
+				openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
+				requestyBaseUrl: "https://requesty.example",
+			},
+		})
 
-			const html = await provider[build](mockWebviewView.webview)
-			const csp = html.match(
-				/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
-			)?.[1]
+		const html = await provider["getWebviewHtml"](mockWebviewView.webview)
+		const csp = html.match(
+			/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
+		)?.[1]
 
-			expect(csp).toBeDefined()
-			expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
-			if (build === "getHtmlContent") {
-				expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
-			}
-			expect(csp).not.toContain("evil.example")
-			expect(csp).not.toContain("requesty")
-			expect(csp).not.toContain("openrouter")
-			expect(csp?.match(/script-src /g)).toHaveLength(1)
-			expect(html).not.toContain("attack()")
-		},
-	)
+		expect(csp).toBeDefined()
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
+		expect(csp).not.toContain("evil.example")
+		expect(csp).not.toContain("requesty")
+		expect(csp).not.toContain("openrouter")
+		expect(csp?.match(/script-src /g)).toHaveLength(1)
+		expect(html).not.toContain("attack()")
+	})
 
-	test("resolveWebviewView sets up webview correctly in development mode even if local server is not running", async () => {
+	test("resolveWebviewView uses extension assets in development without probing a local server", async () => {
 		const developmentContext = { ...mockContext, extensionMode: vscode.ExtensionMode.Development }
 		provider = new ClineProvider(
 			developmentContext,
@@ -3284,8 +3316,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(developmentContext),
 			new WebviewFocusTracker(),
 		)
-		// The dev-server probe fails, so the HMR path falls back to the production HTML.
-		;(axios.get as any).mockRejectedValueOnce(new Error("Network error"))
+		vi.mocked(axios.get).mockClear()
 
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -3295,6 +3326,15 @@ describe("ClineProvider", () => {
 		})
 
 		expect(mockWebviewView.webview.html).toContain("<!DOCTYPE html>")
+		expect(vscode.Uri.joinPath).toHaveBeenCalledWith(
+			mockContext.extensionUri,
+			"webview-ui",
+			"build",
+			"assets",
+			"index.js",
+		)
+		expect(axios.get).not.toHaveBeenCalled()
+		expect(mockWebviewView.webview.html).not.toMatch(/127\.0\.0\.1|localhost|0\.0\.0\.0|@react-refresh/)
 
 		// Verify Content Security Policy contains the necessary PostHog domains
 		expect(mockWebviewView.webview.html).toContain(
@@ -3308,72 +3348,6 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'nonce-")
 		// Verify wasm-unsafe-eval is present for Shiki syntax highlighting
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
-	})
-
-	test.each([
-		["ECONNABORTED", "errors.hmr_probe_timeout"],
-		["ETIMEDOUT", "errors.hmr_probe_timeout"],
-		["ECONNREFUSED", "errors.hmr_not_running"],
-	])("reports dev-server probe failure %s accurately and falls back to built HTML", async (code, message) => {
-		const { AxiosError } = await vi.importActual<typeof import("axios")>("axios")
-		vi.mocked(axios.get).mockRejectedValueOnce(new AxiosError("probe failed", code))
-
-		const html = await provider["getHMRHtmlContent"](mockWebviewView.webview)
-
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(message)
-		expect(html).toContain("<!DOCTYPE html>")
-		expect(html).not.toContain("/@react-refresh")
-	})
-
-	test("resolveWebviewView builds HMR content against the local dev server when it is reachable", async () => {
-		const originalThemeFixtureProbe = process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		// getHMRHtmlContent prefers an on-disk .vite-port file when one exists, so a
-		// stale dev leftover could silently move the probe (and the HMR URLs) to
-		// another port. Establish the default-port branch for this test by hiding
-		// exactly that file from the existence check; every other path falls
-		// through to the real implementation.
-		const realExistsSync = fs.existsSync
-		const existsSyncSpy = vi
-			.spyOn(fs, "existsSync")
-			.mockImplementation((target) =>
-				path.basename(String(target)) === ".vite-port" ? false : realExistsSync(target),
-			)
-
-		try {
-			provider = new ClineProvider(
-				{ ...mockContext, extensionMode: vscode.ExtensionMode.Development },
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy({ ...mockContext, extensionMode: vscode.ExtensionMode.Development }),
-				new WebviewFocusTracker(),
-			)
-			// The default axios mock resolves, so the dev-server probe succeeds and the
-			// HMR HTML branch (instead of the production fallback) is taken.
-			vi.mocked(axios.get).mockClear()
-			await provider.resolveWebviewView(mockWebviewView)
-
-			// Pin the health-check URL itself: the mock resolves for any URL, so only
-			// this assertion keeps the probe from silently drifting back to
-			// `localhost` (the IPv6 resolution failure this branch fixes).
-			expect(axios.get).toHaveBeenCalledWith("http://127.0.0.1:5173", { timeout: 5_000 })
-
-			const html = mockWebviewView.webview.html
-			// The dev server URL must be baked into the module script tag and CSP directives.
-			expect(html).toContain("http://127.0.0.1:5173/src/index.tsx")
-			expect(html).toContain("ws://127.0.0.1:5173")
-			expect(html).toContain("http://127.0.0.1:5173/@react-refresh")
-		} finally {
-			existsSyncSpy.mockRestore()
-			// Always restore the probe flag (even when an assertion above throws),
-			// so later tests outside the fixture-probe describe block cannot observe
-			// this test's deletion.
-			if (originalThemeFixtureProbe !== undefined) {
-				process.env.ROO_CODE_THEME_FIXTURE_PROBE = originalThemeFixtureProbe
-			} else {
-				delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-			}
-		}
 	})
 
 	test("postMessageToWebview sends message to webview", async () => {
@@ -4362,6 +4336,455 @@ describe("ClineProvider", () => {
 		expect(state.alwaysDenyUnapprovedCommands).toBe(false)
 	})
 
+	describe("command list scope merging", () => {
+		// clearAllMocks does not remove mockReturnValue defaults, so reset
+		// the configuration here. Overrides must not leak to later tests.
+		afterEach(() => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockReturnValue([]),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+			Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+		})
+
+		// The configuration double makes `get` key-aware, so only the gate key
+		// reports true. The deny-side workspace layer must come from `inspect`.
+		test("getState enforces workspace-scope denied commands even when global state is empty", async () => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getState()
+
+			expect(state.deniedCommands).toEqual(["docker"])
+		})
+
+		test("getStateToPostToWebview shows the same effective command lists as getState", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("deniedCommands", ["git"])
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// No global entry shadows the workspace entry, so display shows the global
+			// layer plus that entry, which is what getState() enforces.
+			expect(state.deniedCommands).toEqual(["git", "docker"])
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getState returns the raw global command lists when the workspace layer differs", async () => {
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			const inspect = vi.fn()
+			// The user layer the copy stands for. A double that omits `globalValue` reports
+			// an absent layer, and an absent allow layer is a deletion, not this copy.
+			inspect.mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getState()
+
+			// Per-folder enforcement re-composes from the raw global layers, so they must
+			// differ from the window-composed pair. A dropped or composed field would make
+			// enforcement use the first-folder lists.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			expect(state.globalDeniedCommands).toEqual(["curl"])
+			expect(state.allowedCommands).toEqual(["git", "docker"])
+			expect(state.deniedCommands).toEqual(["curl", "pnpm"])
+		})
+
+		test("getStateToPostToWebview posts the raw global command lists, not the composed pair", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["git"] : ["curl"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The dialog stamps its save baseline from these two fields, so they must carry
+			// the global layer alone. The "not" half stops the composed pair passing as raw:
+			// a save fed the composed lists reports a workspace entry as one it displayed.
+			expect(state.globalAllowedCommands).toEqual(["git"])
+			expect(state.globalDeniedCommands).toEqual(["curl"])
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+			expect(state.globalDeniedCommands).not.toEqual(state.deniedCommands)
+		})
+
+		test("getStateToPostToWebview reads the user layer that enforcement reads, not the stored copy", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation and the user has since edited both lists,
+			// so a view composed from the copy would show entries enforcement no longer uses.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "allowedCommands" ? ["echo"] : ["rm -rf"],
+				workspaceValue: key === "allowedCommands" ? ["docker"] : ["pnpm"],
+			}))
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// The raw baseline fields are the live layer the dialog showed. The stale copy
+			// entries stay out, so the save does not count them as shown.
+			expect(state.globalAllowedCommands).toEqual(["echo"])
+			expect(state.globalDeniedCommands).toEqual(["rm -rf"])
+			// The display carries the live layer alone, composed with the workspace entries,
+			// so the stale copy entry stays out of what the user sees.
+			expect(state.allowedCommands).toEqual(["echo", "docker"])
+			expect(state.deniedCommands).toEqual(["rm -rf", "pnpm"])
+			// The raw and composed fields still differ, so a composed pair cannot pass as raw.
+			expect(state.globalAllowedCommands).not.toEqual(state.allowedCommands)
+		})
+
+		test("getStateToPostToWebview leaves a copy entry of a user-deleted allow key out of the baseline", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			// The copy was seeded at activation with a customized list, so it does not equal
+			// the shipped default. The user has since deleted the key from settings.json.
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: false })
+			const shippedDefault = ["git log", "git diff", "git show"]
+			config.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "allowedCommands"
+						? { key, globalValue: undefined, defaultValue: shippedDefault }
+						: undefined,
+				)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// A deleted allow key approves nothing, so the dialog did not show "git". The
+			// baseline says so, and a user who types "git" again adds it.
+			expect(state.globalAllowedCommands).toEqual([])
+			// The dialog shows what enforcement reads: the live layer, which is empty here.
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getStateToPostToWebview posts empty raw global lists when only the workspace layer is set", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getStateToPostToWebview()
+
+			// An empty list is an observation, not an absent one: the save path falls back to
+			// the merged baseline when the field is undefined, so an unset global layer that
+			// posted undefined would report the workspace entry as shown at display.
+			expect(state.globalAllowedCommands).toEqual([])
+			expect(state.globalDeniedCommands).toEqual([])
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(state.allowedCommands).not.toEqual(state.globalAllowedCommands)
+		})
+
+		test("getState reads the raw global command lists after its awaits, so a save during them is kept", async () => {
+			await provider.contextProxy.setValue("allowedCommands", ["git"])
+			await provider.contextProxy.setValue("deniedCommands", ["curl"])
+			// An unreadable configuration, so both live reads fall back to the state copy
+			// and the copy the save writes during the await is what they must return.
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			config.inspect = vi.fn().mockReturnValue(undefined)
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			// The release runs in `finally`: a write that throws above it would otherwise
+			// leave getState parked on its held await, with nothing left to settle it.
+			try {
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+				await provider.contextProxy.setValue("deniedCommands", ["pnpm"])
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// The lists describe the state at return time, not at call time. A read from
+			// the call-time snapshot would return the pre-save entries instead.
+			expect(state.globalAllowedCommands).toEqual(["docker"])
+			expect(state.globalDeniedCommands).toEqual(["pnpm"])
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(state.deniedCommands).toEqual(["pnpm"])
+			expect(state.globalAllowedCommands).not.toContain("git")
+			expect(state.globalDeniedCommands).not.toContain("curl")
+		})
+
+		test("getState reads the command-policy flags with the lists they qualify, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("alwaysAllowExecute", true)
+			await provider.contextProxy.setValue("autoApprovalEnabled", true)
+			await provider.contextProxy.setValue("allowedCommands", [])
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("alwaysAllowExecute", false)
+				await provider.contextProxy.setValue("allowedCommands", ["docker"])
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// Both halves of the command policy describe the save, not the call. A flag
+			// taken from the call-time snapshot would pair `true` with the saved
+			// `["docker"]` entry and approve a command the user just disabled.
+			expect(state.alwaysAllowExecute).toBe(false)
+			expect(state.allowedCommands).toContain("docker")
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "command",
+				text: "docker ps",
+				cwd: "/root/one",
+			})
+
+			expect(result.decision).toBe("ask")
+		})
+
+		test("getState reads a per-tool approval flag beside the master switch, so a save during an await is kept", async () => {
+			await provider.contextProxy.setValue("autoApprovalEnabled", false)
+			await provider.contextProxy.setValue("alwaysAllowWrite", true)
+
+			// Hold the first await of getState, so the save below lands inside it.
+			let releaseCustomModes!: () => void
+			const customModesPending = new Promise<void>((resolve) => {
+				releaseCustomModes = () => resolve()
+			})
+			vi.mocked(provider.customModesManager.getCustomModes).mockImplementationOnce(async () => {
+				await customModesPending
+				return []
+			})
+
+			const pendingState = provider.getState()
+			try {
+				await provider.contextProxy.setValue("autoApprovalEnabled", true)
+				await provider.contextProxy.setValue("alwaysAllowWrite", false)
+			} finally {
+				releaseCustomModes()
+			}
+
+			const state = await pendingState
+
+			// The master gate and the per-tool flag it governs describe the save, not
+			// the call. A per-tool flag taken from the call-time snapshot would stay
+			// `true` while the gate reads the saved `true`, approving a write the user
+			// just revoked.
+			expect(state.autoApprovalEnabled).toBe(true)
+			expect(state.alwaysAllowWrite).toBe(false)
+
+			const result = await checkAutoApproval({
+				state,
+				ask: "tool",
+				text: JSON.stringify({ tool: "editedExistingFile", path: "notes.md" }),
+			})
+
+			expect(result.decision).toBe("ask")
+		})
+
+		test("getState prefers the workspace-folder value for multi-root workspaces", async () => {
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+				get: vi.fn().mockImplementation((key: string) => key === "workspaceCommandListsEnabled"),
+				inspect: vi
+					.fn()
+					.mockImplementation((key: string) =>
+						key === "deniedCommands"
+							? { key, workspaceValue: ["docker"], workspaceFolderValue: ["pnpm docker"] }
+							: undefined,
+					),
+				update: vi.fn(),
+			} as unknown as vscode.WorkspaceConfiguration)
+
+			const state = await provider.getState()
+
+			// The folder value replaces the workspace value. It does not union. The
+			// effective get() value is ignored, so global entries cannot leak in.
+			expect(state.deniedCommands).toEqual(["pnpm docker"])
+		})
+
+		test("getState scopes its command-list lookups to the first workspace folder", async () => {
+			// Each folder gets its own configuration, chosen by the scope resource. An
+			// unscoped lookup reads the second folder, so only a lookup scoped to the
+			// first folder's uri returns its list.
+			const firstFolder = { uri: makeUri("/root/one"), name: "first", index: 0 }
+			const secondFolder = { uri: makeUri("/root/two"), name: "second", index: 1 }
+			// workspaceFolders is readonly-typed in the mock, so set it through
+			// defineProperty. The afterEach removes it again.
+			Reflect.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [firstFolder, secondFolder],
+			})
+
+			const firstFolderConfig = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: true })
+			firstFolderConfig.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "deniedCommands"
+						? { key, workspaceValue: ["workspace docker"], workspaceFolderValue: ["pnpm docker"] }
+						: undefined,
+				)
+			const secondFolderConfig = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: false })
+			secondFolderConfig.inspect = vi
+				.fn()
+				.mockImplementation((key: string) =>
+					key === "deniedCommands" ? { key, workspaceFolderValue: ["curl"] } : undefined,
+				)
+			vi.mocked(vscode.workspace.getConfiguration).mockImplementation((_section?: string, scope?: unknown) =>
+				scope === firstFolder.uri ? firstFolderConfig : secondFolderConfig,
+			)
+
+			const state = await provider.getState()
+
+			expect(state.deniedCommands).toEqual(["pnpm docker"])
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		// The gate decides a workspace-only allow entry. Enabled, the entry joins the
+		// effective lists. Disabled, enforcement ignores it.
+		function mockGateConfiguration(enabled: boolean) {
+			// The gate reader reads its value through `get`. The `inspect` override supplies the allow-side workspace layer.
+			const config = makeWorkspaceConfiguration({ workspaceCommandListsEnabled: enabled })
+			const inspect = vi.fn()
+			inspect.mockImplementation((key: string) =>
+				key === "allowedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+			)
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		}
+
+		// A profile that never set the gate reports nothing, so the provider must
+		// apply the shared default. The workspace layer is present, so the default
+		// direction (workspace entries stay inert) is visible.
+		function mockUnsetGateConfiguration() {
+			const config = makeWorkspaceConfiguration()
+			const inspect = vi.fn()
+			inspect.mockImplementation((key: string) =>
+				key === "allowedCommands" ? { key, workspaceValue: ["docker"] } : undefined,
+			)
+			config.inspect = inspect
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+		}
+
+		test("a workspace-only allow entry surfaces through getState and getStateToPostToWebview when the gate is on", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getState()
+			const postedState = await provider.getStateToPostToWebview()
+
+			expect(state.allowedCommands).toEqual(["docker"])
+			expect(postedState.allowedCommands).toEqual(["docker"])
+		})
+
+		test("a workspace-only allow entry is absent from getState and getStateToPostToWebview when the gate is off", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(false)
+
+			const state = await provider.getState()
+			const postedState = await provider.getStateToPostToWebview()
+
+			expect(state.allowedCommands).toEqual([])
+			expect(postedState.allowedCommands).toEqual([])
+		})
+
+		test("getState returns the saved workspace command-list gate value", async () => {
+			mockGateConfiguration(true)
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		test("getState defaults the workspace command-list gate to the shared constant", async () => {
+			mockGateConfiguration(false)
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+		})
+
+		test("getStateToPostToWebview returns the saved workspace command-list gate value", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(true)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(true)
+		})
+
+		test("getStateToPostToWebview defaults the workspace command-list gate to the shared constant", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockGateConfiguration(false)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+		})
+
+		test("getState defaults the workspace command-list gate when the configuration is unset", async () => {
+			mockUnsetGateConfiguration()
+
+			const state = await provider.getState()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+			// An unset gate keeps the workspace entry out of the effective list.
+			expect(state.allowedCommands).toEqual([])
+		})
+
+		test("getStateToPostToWebview defaults the workspace command-list gate when the configuration is unset", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			mockUnsetGateConfiguration()
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect(state.workspaceCommandListsEnabled).toBe(DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED)
+			expect(state.allowedCommands).toEqual([])
+		})
+	})
+
 	test("getState returns the saved allowed read files", async () => {
 		await provider.contextProxy.setValue("allowedReadFiles", ["notes.md"])
 
@@ -4442,6 +4865,44 @@ describe("ClineProvider", () => {
 
 			expect(posted.apiConfiguration.promptCacheTtl).toBe("1h")
 		})
+	})
+
+	test("getStateToPostToWebview sends the MCP tool status of the current task, or null", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toBeNull()
+
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const task = new Task(defaultTaskOptions)
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(Object.assign(task, { mcpToolStatus: { value: status } }))
+
+		expect((await provider.getStateToPostToWebview()).mcpToolStatus).toEqual(status)
+	})
+
+	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		await provider.addClineToStack(task)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const { kimiCodeOAuthManager } = await import("../../../integrations/kimi-code/oauth")
+		let releaseAuth!: (authenticated: boolean) => void
+		const auth = vi.spyOn(kimiCodeOAuthManager, "isAuthenticated").mockReturnValue(
+			new Promise((resolve) => {
+				releaseAuth = resolve
+			}),
+		)
+		let settled = false
+		const posted = provider.getStateToPostToWebview().finally(() => {
+			settled = true
+		})
+
+		await vi.waitFor(() => expect(auth).toHaveBeenCalled())
+		expect(settled).toBe(false)
+		task.mcpToolStatus.value = status
+		releaseAuth(false)
+
+		expect((await posted).mcpToolStatus).toEqual(status)
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {
@@ -4557,6 +5018,83 @@ describe("ClineProvider", () => {
 
 		expect(state.allowedWriteFiles).toEqual([])
 	})
+
+	test.each([
+		{
+			threshold: undefined,
+			initialK: undefined,
+			turns: undefined,
+			searchK: undefined,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: 0,
+			initialK: 7,
+			turns: 0,
+			searchK: 1,
+			expectedThreshold: 0,
+			expectedK: 7,
+			expectedTurns: 0,
+			expectedSearchK: 1,
+		},
+		{
+			threshold: 100,
+			initialK: 20,
+			turns: 3,
+			searchK: 25,
+			expectedThreshold: 100,
+			expectedK: 20,
+			expectedTurns: 3,
+			expectedSearchK: 25,
+		},
+		{
+			threshold: -1,
+			initialK: NaN,
+			turns: -1,
+			searchK: 0,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+		{
+			threshold: Infinity,
+			initialK: 0,
+			turns: NaN,
+			searchK: 1.5,
+			expectedThreshold: 50,
+			expectedK: 30,
+			expectedTurns: 7,
+			expectedSearchK: 10,
+		},
+	])(
+		"round-trips MCP routing settings ($threshold, $initialK, $turns, $searchK)",
+		async ({
+			threshold,
+			initialK,
+			turns,
+			searchK,
+			expectedThreshold,
+			expectedK,
+			expectedTurns,
+			expectedSearchK,
+		}) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.threshold", threshold)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.initialK", initialK)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchTurns", turns)
+			await provider.contextProxy.setValue("mcp.dynamicLoad.searchK", searchK)
+			for (const state of [await provider.getState(), await provider.getStateToPostToWebview()]) {
+				expect(state["mcp.dynamicLoad.threshold"]).toBe(expectedThreshold)
+				expect(state["mcp.dynamicLoad.initialK"]).toBe(expectedK)
+				expect(state["mcp.dynamicLoad.searchTurns"]).toBe(expectedTurns)
+				expect(state["mcp.dynamicLoad.searchK"]).toBe(expectedSearchK)
+			}
+		},
+	)
 
 	test("getStateToPostToWebview returns the saved destructive command guard setting", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
@@ -6725,7 +7263,10 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			removeInstalledMarketplaceItem: vi
 				.fn()
 				.mockResolvedValueOnce(undefined)
-				.mockRejectedValueOnce(new Error("remove failed")),
+				.mockImplementationOnce(async () => {
+					vscode.window.showErrorMessage("remove failed")
+					throw new Error("remove failed")
+				}),
 		}
 		const managerArgument = marketplaceManager as unknown as NonNullable<
 			Parameters<typeof webviewMessageHandler>[2]
@@ -6741,11 +7282,13 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
 		await webviewMessageHandler(
 			provider,
 			{ type: "removeInstalledMarketplaceItem", mpItem: item, mpInstallOptions: options },
 			managerArgument,
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1)
 		await webviewMessageHandler(provider, {
 			type: "removeInstalledMarketplaceItem",
 			mpItem: item,
@@ -6875,12 +7418,16 @@ describe("Project MCP Settings", () => {
 		const expectedRooDir = path.join("/test/workspace", ".roo")
 		const expectedMcpPath = path.join(expectedRooDir, "mcp.json")
 
-		// Check that fs.mkdir was called with the correct path
-		expect(mockedFs.mkdir).toHaveBeenCalledWith(expectedRooDir, { recursive: true })
+		// safeWriteJson owns directory creation after it checks the resolved target.
+		expect(mockedFs.mkdir).not.toHaveBeenCalled()
 		expect(pathUtils.getWorkspacePath).toHaveBeenCalled()
 
 		// Verify file was created with default content
-		expect(safeWriteJson).toHaveBeenCalledWith(expectedMcpPath, { mcpServers: {} }, { prettyPrint: true })
+		expect(safeWriteJson).toHaveBeenCalledWith(
+			expectedMcpPath,
+			{ mcpServers: {} },
+			{ prettyPrint: true, allowedRoot: "/test/workspace", merge: expect.any(Function) },
+		)
 
 		// Check that openFile was called
 		expect(openFileSpy).toHaveBeenCalledWith(expectedMcpPath)
@@ -6900,28 +7447,28 @@ describe("Project MCP Settings", () => {
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.no_workspace")
 	})
 
-	test("handles openProjectMcpSettings file creation error", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
+	test.each(["Failed to create directory", "MCP settings path is outside the workspace"])(
+		"handles openProjectMcpSettings error: %s",
+		async (error) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-		// Mock workspace folders
-		;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
-		const pathUtils = await import("../../../utils/path")
-		vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
+			// Mock workspace folders
+			;(vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: "/test/workspace" } }]
+			const pathUtils = await import("../../../utils/path")
+			vi.mocked(pathUtils.getWorkspacePath).mockReturnValue("/test/workspace")
 
-		// Mock fs functions to fail
-		const fs = await import("fs/promises")
-		const mockedFs = vi.mocked(fs)
-		mockedFs.mkdir.mockRejectedValue(new Error("Failed to create directory"))
+			vi.mocked(safeWriteJson).mockRejectedValueOnce(new Error(error))
 
-		// Trigger openProjectMcpSettings
-		await messageHandler({
-			type: "openProjectMcpSettings",
-		})
+			// Trigger openProjectMcpSettings
+			await messageHandler({
+				type: "openProjectMcpSettings",
+			})
 
-		// Verify the translated error key is surfaced in test mode
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
-	})
+			// Verify the translated error key is surfaced in test mode
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_json")
+		},
+	)
 })
 
 describe("getTelemetryProperties", () => {
@@ -7303,6 +7850,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: mockModels,
 				ollama: {},
@@ -7344,6 +7892,7 @@ describe("ClineProvider - Router Models", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty fail
 			.mockResolvedValueOnce(mockModels) // unbound success
 			.mockResolvedValueOnce(mockModels) // vercel-ai-gateway success
+			.mockResolvedValueOnce(mockModels) // zoo-pass success
 			.mockResolvedValueOnce(mockModels) // zoo-gateway success
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm fail
 			.mockResolvedValueOnce(mockModels) // opencode-go (public endpoint)
@@ -7361,6 +7910,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: {},
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				ollama: {},
 				lmstudio: {},
@@ -7467,6 +8017,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -8660,11 +9211,65 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 	describe("Zoo Code auth profile sync", () => {
 		beforeEach(async () => {
 			const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
 		})
 
+		it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+			"clears the active %s token without reactivating the profile",
+			async (apiProvider) => {
+				const entry = { name: "Renamed profile", id: "zoo-profile", apiProvider }
+				const settings = { id: entry.id, apiProvider, zooPassModelId: "zai/glm-5.3-flash" }
+				const manager = provider.providerSettingsManager
+				vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
+				const clearSavedToken = vi.spyOn(manager, "clearZooProfileToken").mockResolvedValue(undefined)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					...settings,
+					zooSessionToken: "old",
+				})
+				const setValue = vi.spyOn(provider.contextProxy, "setValue").mockResolvedValue(undefined)
+
+				await provider.clearZooProfileTokens()
+
+				expect(clearSavedToken).toHaveBeenCalledExactlyOnceWith(entry.id)
+				expect(setValue).toHaveBeenCalledExactlyOnceWith("zooSessionToken", undefined)
+			},
+		)
+
+		it.each([providerIdentifiers.zooPass, providerIdentifiers.anthropic])(
+			"continues cleanup after one profile fails and preserves the %s task configuration",
+			async (apiProvider) => {
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+					{ name: "Gateway", id: "gateway", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "Pass", id: "pass", apiProvider: providerIdentifiers.zooPass },
+					{ name: "Other", id: "other", apiProvider: providerIdentifiers.anthropic },
+				])
+				const clear = vi
+					.spyOn(provider.providerSettingsManager, "clearZooProfileToken")
+					.mockRejectedValueOnce(new Error("Storage unavailable"))
+					.mockResolvedValueOnce(undefined)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.zooGateway,
+				})
+				const task = await provider.createTask("sign-out test", undefined, undefined, { startTask: false })
+				task.apiConfiguration = { apiProvider, zooPassModelId: "pass-model" }
+				const rebuild = vi.fn<Task["updateApiConfiguration"]>()
+				task.updateApiConfiguration = rebuild
+				const setValue = vi.spyOn(provider.contextProxy, "setValue").mockResolvedValue(undefined)
+
+				await provider.clearZooProfileTokens()
+
+				expect(clear.mock.calls).toEqual([["gateway"], ["pass"]])
+				expect(setValue).not.toHaveBeenCalled()
+				if (apiProvider === providerIdentifiers.zooPass) {
+					expect(rebuild).toHaveBeenCalledExactlyOnceWith({ apiProvider, zooPassModelId: "pass-model" })
+				} else {
+					expect(rebuild).not.toHaveBeenCalled()
+				}
+			},
+		)
+
 		describe("handleZooCodeCallback", () => {
-			it("creates a Zoo Gateway profile when none exists", async () => {
+			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -8674,28 +9279,36 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
 					currentApiConfigName: "Anthropic",
 				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				const saveConfig = vi.fn().mockResolvedValue("profile-id")
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([]),
+					saveConfig,
+					listConfig: vi
+						.fn()
+						.mockResolvedValue(
+							taken ? [{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooPass }] : [],
+						),
 				}
 
-				await provider.handleZooCodeCallback("zoo_ext_token")
+				await provider.handleZooCodeCallback()
 
 				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-				expect(upsertSpy).toHaveBeenCalledWith(
+				if (taken) {
+					expect(saveConfig).not.toHaveBeenCalled()
+					return
+				}
+				expect(saveConfig).toHaveBeenCalledWith(
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooSessionToken: "zoo_ext_token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
-					false,
+					{ ifAbsent: true },
 				)
 			})
 
-			it("updates every zoo-gateway profile and activates only the active one", async () => {
+			it("updates the endpoint for every Zoo Gateway profile and activates only the active one", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -8727,12 +9340,11 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					saveConfig,
 				}
 
-				await provider.handleZooCodeCallback("new-token")
+				await provider.handleZooCodeCallback()
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
 					expect.objectContaining({
-						zooSessionToken: "new-token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 					true,
@@ -8740,7 +9352,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
 					expect.objectContaining({
-						zooSessionToken: "new-token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 				)
@@ -8753,7 +9364,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					listConfig: vi.fn().mockResolvedValue([]),
 				}
 
-				await provider.handleZooCodeCallback("zoo_ext_token")
+				await provider.handleZooCodeCallback()
 
 				expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 					expect.stringContaining("[handleZooCodeCallback] Failed to save zoo-gateway profile"),
@@ -8763,80 +9374,30 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			})
 		})
 
-		describe("ensureZooGatewayProfileSeeded", () => {
-			it("does nothing when no cached auth token exists", async () => {
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
+		it("skips profile sync when signed out", async () => {
+			const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
+			const list = vi.spyOn(provider.providerSettingsManager, "listConfig")
+			await provider.handleZooCodeCallback()
+			expect(list).not.toHaveBeenCalled()
+		})
 
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn(),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).not.toHaveBeenCalled()
+		it("publishes credentials without rewriting a current Gateway profile", async () => {
+			const entry = { name: "Gateway", id: "gateway", apiProvider: providerIdentifiers.zooGateway }
+			const manager = provider.providerSettingsManager
+			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
+			vi.spyOn(manager, "getProfile").mockResolvedValue({
+				...entry,
+				zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 			})
+			const save = vi.spyOn(manager, "saveConfig")
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 
-			it("skips seeding when every zoo-gateway profile already has the current token and base URL", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+			await provider.handleZooCodeCallback()
 
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "current-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).not.toHaveBeenCalled()
-				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-			})
-
-			it("re-seeds when any zoo-gateway profile has a stale or missing token", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("fresh-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "stale-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).toHaveBeenCalledWith("fresh-token")
-			})
-
-			it("re-seeds when any zoo-gateway profile has a stale base URL", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "current-token",
-						zooGatewayBaseUrl: "https://staging.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).toHaveBeenCalledWith("current-token")
-			})
+			expect(save).not.toHaveBeenCalled()
+			expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
 		})
 	})
 })

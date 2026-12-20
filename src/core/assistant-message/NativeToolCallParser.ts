@@ -1,7 +1,6 @@
 import { parseJSON } from "partial-json"
 
 import { type ToolName, toolNames, type FileEntry } from "@roo-code/types"
-import { customToolRegistry } from "@roo-code/core"
 
 import {
 	type ToolUse,
@@ -56,7 +55,7 @@ export class NativeToolCallParser {
 	// Note: name is string to accommodate dynamic MCP tools (mcp--serverName--toolName)
 	private static streamingToolCallsByScope = new WeakMap<
 		object,
-		Map<string, { id: string; name: string; argumentsAccumulator: string }>
+		Map<string, { id: string; name: string; argumentsAccumulator: string; nextPartialParseLength: number }>
 	>()
 
 	/**
@@ -259,6 +258,7 @@ export class NativeToolCallParser {
 			id,
 			name,
 			argumentsAccumulator: "",
+			nextPartialParseLength: 64 * 1024,
 		})
 	}
 
@@ -326,6 +326,17 @@ export class NativeToolCallParser {
 		const mcpPrefix = MCP_TOOL_PREFIX + MCP_TOOL_SEPARATOR
 		if (toolCall.name.startsWith(mcpPrefix)) {
 			return null
+		}
+
+		// Re-parsing the entire JSON value for every streamed fragment becomes
+		// quadratic for large write_to_file arguments. Keep small tool calls fully
+		// responsive, then update the preview at exponentially spaced sizes.
+		const length = toolCall.argumentsAccumulator.length
+		if (length > 32 * 1024 && length < toolCall.nextPartialParseLength) {
+			return null
+		}
+		if (length >= toolCall.nextPartialParseLength) {
+			toolCall.nextPartialParseLength = length * 2
 		}
 
 		// Parse whatever we can from the incomplete JSON!
@@ -640,6 +651,12 @@ export class NativeToolCallParser {
 				}
 				break
 
+			case "mcp_load":
+				if (partialArgs.query !== undefined) {
+					nativeArgs = { query: partialArgs.query }
+				}
+				break
+
 			case "apply_patch":
 				if (partialArgs.patch !== undefined) {
 					nativeArgs = {
@@ -765,7 +782,7 @@ export class NativeToolCallParser {
 		const resolvedName = resolveToolAlias(toolCall.name as string) as TName
 
 		// Validate tool name (after alias resolution).
-		if (!toolNames.includes(resolvedName as ToolName) && !customToolRegistry.has(resolvedName)) {
+		if (!toolNames.includes(resolvedName as ToolName)) {
 			console.error(`Invalid tool name: ${toolCall.name} (resolved: ${resolvedName})`)
 			console.error(`Valid tool names:`, toolNames)
 			return null
@@ -781,7 +798,7 @@ export class NativeToolCallParser {
 
 			for (const [key, value] of Object.entries(args)) {
 				// Validate parameter name
-				if (!toolParamNames.includes(key as ToolParamName) && !customToolRegistry.has(resolvedName)) {
+				if (!toolParamNames.includes(key as ToolParamName)) {
 					console.warn(`Unknown parameter '${key}' for tool '${resolvedName}'`)
 					console.warn(`Valid param names:`, toolParamNames)
 					continue
@@ -1002,6 +1019,12 @@ export class NativeToolCallParser {
 					}
 					break
 
+				case "mcp_load":
+					if (args.query !== undefined) {
+						nativeArgs = { query: args.query } as NativeArgsFor<TName>
+					}
+					break
+
 				case "access_mcp_resource":
 					if (args.server_name !== undefined && args.uri !== undefined) {
 						nativeArgs = {
@@ -1068,16 +1091,12 @@ export class NativeToolCallParser {
 					break
 
 				default:
-					if (customToolRegistry.has(resolvedName)) {
-						nativeArgs = args as NativeArgsFor<TName>
-					}
-
 					break
 			}
 
 			// Native-only: core tools must always have typed nativeArgs.
 			// If we couldn't construct it, the model produced an invalid tool call payload.
-			if (!nativeArgs && !customToolRegistry.has(resolvedName)) {
+			if (!nativeArgs) {
 				throw new Error(
 					`[NativeToolCallParser] Invalid arguments for tool '${resolvedName}'. ` +
 						`Native tool calls require a valid JSON payload matching the tool schema. ` +

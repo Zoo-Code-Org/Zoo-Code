@@ -10,6 +10,7 @@ import { t } from "../../i18n"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { sanitizeToolUseId } from "../../utils/tool-id"
+import { parentAwaitsChild } from "../task-persistence/taskLifecycle"
 
 interface AttemptCompletionParams {
 	result: string
@@ -123,10 +124,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							historyLookupTaskId = task.parentTaskId
 							const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
 
-							if (
-								(parentHistory?.status === "delegated" || parentHistory?.status === "active") &&
-								parentHistory?.awaitingChildId === task.taskId
-							) {
+							if (parentAwaitsChild(parentHistory, task.taskId)) {
 								const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
 								if (pendingActionId) {
 									const pendingAction: PendingTaskAction = {
@@ -163,14 +161,6 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									askFinishSubTaskApproval,
 									pushToolResult,
 								)
-								if (delegation === "delegated") {
-									task.emitFinalTokenUsageUpdate()
-									provider.emitDelegatedTaskCompleted(
-										task.taskId,
-										task.getTokenUsage(),
-										task.toolUsage,
-									)
-								}
 								if (delegation !== "continue") return
 							} else {
 								// Parent already detached, such as when the user cancelled this child.
@@ -221,6 +211,32 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 			const { response, text, images, queuedMessageId, segments } = await task.ask("completion_result", "", false)
 
 			if (response === "yesButtonClicked") {
+				// A skipped handoff (a transient gate miss or a failed reopen) used to
+				// land here: the user accepted the completion ask, the provider recorded
+				// the child "completed", and every later attempt_completion then stopped
+				// as a stale replay - the result never reached the orchestrator (#2677).
+				// While the parent still awaits this child, the yes button re-attempts
+				// the handoff instead of acknowledging the child in place.
+				if (!isStaleHistoryReplay && task.parentTaskId) {
+					const provider = task.providerRef.deref() as DelegationProvider | undefined
+
+					if (provider && (await this.parentStillAwaitingChild(task, provider))) {
+						const delegation = await this.delegateToParent(
+							task,
+							result,
+							provider,
+							undefined,
+							askFinishSubTaskApproval,
+							pushToolResult,
+						)
+
+						if (delegation !== "continue") {
+							return
+						}
+						// "continue": the reopen found the parent detached after all.
+						// Fall through to the plain acknowledgment below.
+					}
+				}
 				// A stale history replay reruns this handler on a fresh Task instance for a
 				// subtask that already completed (and already emitted TaskCompleted) the first
 				// time through -- re-acknowledging it from history must not emit it again.
@@ -294,7 +310,26 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		}
 
 		pushToolResult("")
+		task.emitFinalTokenUsageUpdate()
+		provider.emitDelegatedTaskCompleted(task.taskId, task.getTokenUsage(), task.toolUsage)
 		return "delegated"
+	}
+
+	/**
+	 * Re-reads the delegation gate before a retried handoff: the parent record
+	 * must still await this child. A read failure counts as "not awaiting", so
+	 * the caller keeps the plain acknowledgment path (#2677).
+	 */
+	private async parentStillAwaitingChild(task: Task, provider: DelegationProvider): Promise<boolean> {
+		if (!task.parentTaskId) {
+			return false
+		}
+		try {
+			const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
+			return parentAwaitsChild(parentHistory, task.taskId)
+		} catch {
+			return false
+		}
 	}
 
 	override async handlePartial(task: Task, block: ToolUse<"attempt_completion">): Promise<void> {

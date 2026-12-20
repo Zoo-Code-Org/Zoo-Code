@@ -15,6 +15,7 @@ import {
 // https://docs.z.ai/guides/llm/glm-4.6
 // https://docs.z.ai/guides/llm/glm-5.3
 // https://docs.z.ai/guides/vlm/glm-5.3-flash
+// https://docs.z.ai/guides/llm/glm-5.4
 // https://docs.z.ai/guides/llm/glm-5.1
 // https://docs.z.ai/guides/llm/glm-5-turbo
 // https://docs.z.ai/guides/overview/pricing
@@ -194,7 +195,7 @@ export const internationalZAiModels = {
 		supportsReasoningEffort: ["disable", "high", "max"],
 		reasoningEffort: "high",
 		preserveReasoning: true,
-		// TODO: Pricing is from GLM-5.1, should update later.
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
 		inputPrice: 1.4,
 		outputPrice: 4.4,
 		cacheWritesPrice: 0,
@@ -215,6 +216,30 @@ export const internationalZAiModels = {
 		outputPrice: 0.5,
 		cacheWritesPrice: 0,
 		cacheReadsPrice: 0.03,
+	},
+	"glm-5.3-flashx": {
+		...glm53FlashModelInfo,
+		// GLM-5.3-FlashX is the 200 tokens/s variant of GLM-5.3-Flash. It is on
+		// the international API line only; Z.ai does not list it on the Coding
+		// Plan or the mainland catalog yet.
+		inputPrice: 0.37,
+		outputPrice: 1.25,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.075,
+		description:
+			"GLM-5.3-FlashX is the ultra-fast variant of GLM-5.3-Flash with approximately 200 tokens/s inference, the same native multimodal input, 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max).",
+	},
+	"glm-5.4": {
+		...glm53ModelInfo,
+		// GLM-5.4 accepts image, video, text, and file input.
+		supportsImages: true,
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input (image/video/text/file), and always-on reasoning with configurable effort (Low/High/Max).",
 	},
 	"glm-5-turbo": {
 		maxTokens: 131_072,
@@ -528,6 +553,19 @@ export const mainlandZAiCodingPlanOnlyModels = {
 		cacheWritesPrice: 0,
 		cacheReadsPrice: 0.13,
 	},
+	"glm-5.4": {
+		...glm53ModelInfo,
+		// GLM-5.4 accepts image, video, text, and file input.
+		supportsImages: true,
+		// GLM-5.4 is Coding Plan-only and has no published per-token pricing;
+		// use GLM-5.3 (mainland) pricing provisionally.
+		inputPrice: 0.68,
+		outputPrice: 2.28,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.13,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input (image/video/text/file), and always-on reasoning with configurable effort (Low/High/Max).",
+	},
 	"glm-5.3-flash": {
 		...glm53FlashModelInfo,
 		inputPrice: 0.075,
@@ -563,6 +601,9 @@ export const zaiApiLineConfigs = {
 } satisfies Record<ZaiApiLine, { name: string; baseUrl: string; isChina: boolean }>
 
 export function getZAiModels(apiLine: ZaiApiLine = "international_coding"): Record<string, ModelInfo> {
+	if (apiLine === "international_coding") {
+		return Object.fromEntries(Object.entries(internationalZAiModels).filter(([id]) => id !== "glm-5.3-flashx"))
+	}
 	const isChina = zaiApiLineConfigs[apiLine].isChina
 	const regionalModels = isChina ? mainlandZAiModels : internationalZAiModels
 	return isChina && apiLine.endsWith("_coding")

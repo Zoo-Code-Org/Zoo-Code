@@ -13,9 +13,86 @@ import {
 
 export type BedrockModelId = keyof typeof bedrockModels
 
+export const BedrockModelsMessageType = {
+	requestBedrockModels: "requestBedrockModels",
+	bedrockModels: "bedrockModels",
+} as const
+
+export interface BedrockCatalogEntry {
+	arn: string
+	name: string
+	kind: "regional" | "geographic" | "global" | "application"
+	/** The regions where AWS can process the requests of a geographic or application profile, from the ARNs of its models. */
+	regions?: string[]
+}
+
 export const bedrockDefaultModelId: BedrockModelId = "anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 export const bedrockDefaultPromptRouterModelId: BedrockModelId = "anthropic.claude-3-sonnet-20240229-v1:0"
+
+// US inference prices per million tokens. The registry entry uses Global prices.
+export const BEDROCK_ERGO_US_PRICES = {
+	inputPrice: 1.1,
+	outputPrice: 3.3,
+	cacheReadsPrice: 0.033,
+	cacheWritesPrice: 1.375,
+} satisfies Partial<ModelInfo>
+
+export function getBedrockInferenceRegionPrefix(region?: string): string | undefined {
+	return AWS_INFERENCE_PROFILE_MAPPING.find(([pattern]) => region?.startsWith(pattern))?.[1]
+}
+
+export type BedrockErgoRoute = {
+	kind: "alias" | "profile" | "opaque"
+	region: string | undefined
+	requestId: string
+	profile: "global" | "us" | undefined
+	valid: boolean
+}
+
+// Save, requests, and prices use the same route. An opaque ARN does not identify its target profile.
+export function resolveBedrockErgoRoute(options: {
+	apiModelId?: string
+	awsCustomArn?: string
+	awsCustomArnBaseModelId?: string
+	awsRegion?: string
+	awsUseGlobalInference?: boolean
+	awsUseCrossRegionInference?: boolean
+}): BedrockErgoRoute | undefined {
+	const arn = options.awsCustomArn?.trim()
+	const modelId = arn ? resolveBedrockCustomArnBaseModelId(arn, options.awsCustomArnBaseModelId) : options.apiModelId
+	if (modelId !== "amazon.ergo-1.0") return undefined
+
+	const parts = arn?.split(":")
+	const region = parts?.[3] || options.awsRegion
+	if (!arn || isBedrockFoundationModelArn(arn)) {
+		const profile = options.awsUseGlobalInference
+			? "global"
+			: options.awsUseCrossRegionInference && getBedrockInferenceRegionPrefix(region) === "us."
+				? "us"
+				: undefined
+		return {
+			kind: "alias",
+			region,
+			profile,
+			valid: !!profile,
+			requestId: profile ? `${profile}.amazon.ergo-1.0` : "amazon.ergo-1.0",
+		}
+	}
+
+	const [resourceType, resourceId] = parts?.slice(5).join(":").split("/") ?? []
+	const kind = resourceType === "inference-profile" ? "profile" : "opaque"
+	const prefix = kind === "profile" ? resourceId?.split(".")[0] : undefined
+	const profile = prefix === "us" || prefix === "global" ? prefix : undefined
+	return { kind, region, profile, valid: true, requestId: arn }
+}
+
+// Regional prices are estimates only when an opaque ARN does not expose its target profile.
+export function getBedrockModelInfoWithPrices(info: ModelInfo, route?: BedrockErgoRoute): ModelInfo {
+	const useUsPrices =
+		route?.profile === "us" || (route?.kind === "opaque" && getBedrockInferenceRegionPrefix(route.region) === "us.")
+	return useUsPrices ? { ...info, ...BEDROCK_ERGO_US_PRICES } : info
+}
 
 // March, 12 2025 - updated prices to match US-West-2 list price shown at
 // https://aws.amazon.com/bedrock/pricing, including older models that are part
@@ -166,6 +243,21 @@ export const bedrockModels = {
 		minTokensPerCachePoint: 1,
 		maxCachePoints: 1,
 		cachableFields: ["system"],
+	},
+	"amazon.ergo-1.0": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		inputPrice: 1,
+		outputPrice: 3,
+		cacheReadsPrice: 0.03,
+		cacheWritesPrice: 1.25,
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+		minTokensPerCachePoint: 1024,
+		maxCachePoints: 4,
+		cachableFields: ["system", "tools"],
+		description: "Amazon Ergo 1.0",
 	},
 	"anthropic.claude-sonnet-4-20250514-v1:0": {
 		maxTokens: 8192,
@@ -704,8 +796,8 @@ export const AWS_INFERENCE_PROFILE_MAPPING: Array<[string, string]> = [
 	["ap-southeast-4", "au."],
 	// Japan regions (Tokyo and Osaka) → jp. inference profile (13 chars)
 	["ap-northeast-", "jp."],
-	// US Government Cloud → ug. inference profile (7 chars)
-	["us-gov-", "ug."],
+	// US GovCloud regions → us-gov. inference profile (7 chars)
+	["us-gov-", "us-gov."],
 	// Americas regions → us. inference profile (3 chars)
 	["us-", "us."],
 	// Europe regions → eu. inference profile (3 chars)
@@ -774,7 +866,8 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 ] as const
 
 // Amazon Bedrock models that support Global Inference profiles
-// As of Nov 2025, AWS supports Global Inference for:
+// AWS supports Global Inference for:
+// - Amazon Ergo 1.0
 // - Claude Sonnet 4
 // - Claude Sonnet 4.5
 // - Claude Sonnet 4.6
@@ -789,6 +882,7 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 // - Claude Haiku 5.5
 // - Claude Fable 5 and 5.1 (cross-region inference only — can only be used through an inference profile)
 export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
+	"amazon.ergo-1.0",
 	"anthropic.claude-sonnet-4-20250514-v1:0",
 	"anthropic.claude-sonnet-4-5-20250929-v1:0",
 	"anthropic.claude-sonnet-4-6",
@@ -834,13 +928,60 @@ export const BEDROCK_SERVICE_TIER_PRICING = {
 	PRIORITY: 1.75, // 75% premium over standard
 } as const
 
+/** Removes a geographic or global inference-profile prefix, for example `eu.` or `global.`. */
+export function stripBedrockInferencePrefix(modelId: string): string {
+	// Zoo Code used "ug." for GovCloud before AWS's "us-gov.", so a model ID with "ug." still works.
+	const prefix = ["global.", "ug.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
+		modelId.startsWith(prefix),
+	)
+	return prefix ? modelId.slice(prefix.length) : modelId
+}
+
+/** Resolve the bundled model selection without silently opting into a routing geography. */
+export function getBedrockInferenceModelId(
+	modelId: string,
+	region?: string,
+	crossRegion?: boolean,
+	global?: boolean,
+): string {
+	modelId = stripBedrockInferencePrefix(modelId)
+	if (global && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.some((id) => id === modelId)) {
+		return `global.${modelId}`
+	}
+	const prefix = crossRegion ? getBedrockInferenceRegionPrefix(region) : undefined
+	return prefix ? `${prefix}${modelId}` : modelId
+}
+
+/**
+ * The model ID or ARN that the handler sends to Bedrock. The settings preview uses the same function.
+ * Returns undefined while the custom ARN is empty or when the Amazon Ergo route is not valid.
+ */
+export function resolveBedrockRequestModelId(
+	options: Parameters<typeof resolveBedrockErgoRoute>[0],
+): string | undefined {
+	const customArn = options.awsCustomArn?.trim()
+	if (!customArn && options.apiModelId === "custom-arn") return undefined
+	const ergoRoute = resolveBedrockErgoRoute(options)
+	if (ergoRoute) return ergoRoute.valid ? ergoRoute.requestId : undefined
+	if (customArn) {
+		// A custom ARN controls routing; a foundation-model ARN sends the model it names.
+		return isBedrockFoundationModelArn(customArn) ? customArn.split(":foundation-model/")[1] : customArn
+	}
+	return getBedrockInferenceModelId(
+		options.apiModelId || bedrockDefaultModelId,
+		options.awsRegion,
+		options.awsUseCrossRegionInference,
+		options.awsUseGlobalInference,
+	)
+}
+
 const isBedrockModelId = (id: string): id is BedrockModelId => Object.prototype.hasOwnProperty.call(bedrockModels, id)
 
 /** Stored in `awsCustomArnBaseModelId` when the user explicitly chooses "Other" for a custom ARN. */
 export const BEDROCK_CUSTOM_ARN_OTHER_BASE_MODEL = "other"
 
 export const isBedrockFoundationModelArn = (arn: string | undefined): boolean =>
-	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn)
+	!!arn && /^arn:[^:]+:bedrock:[^:]+:[^:]*:foundation-model\//.test(arn.trim())
 
 /**
  * Resolves the registry model a custom ARN points to:
@@ -854,13 +995,14 @@ export const resolveBedrockCustomArnBaseModelId = (
 	customArn: string | undefined,
 	baseModelId: string | undefined,
 ): BedrockModelId | undefined => {
-	const namedModelId = customArn
+	const arn = customArn?.trim()
+	const namedModelId = arn
 		? (Object.keys(bedrockModels) as BedrockModelId[]).find(
-				(id) => customArn.endsWith(`/${id}`) || customArn.endsWith(`.${id}`),
+				(id) => arn.endsWith(`/${id}`) || arn.endsWith(`.${id}`),
 			)
 		: undefined
 
-	if (isBedrockFoundationModelArn(customArn)) {
+	if (isBedrockFoundationModelArn(arn)) {
 		return namedModelId
 	}
 
