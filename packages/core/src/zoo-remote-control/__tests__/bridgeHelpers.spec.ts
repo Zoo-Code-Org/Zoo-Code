@@ -22,11 +22,22 @@ describe("bridgeHelpers", () => {
 		const batch = partitionRemoteCommands({
 			commands: [
 				{ commandId: "bad", type: "nope" },
-				{ commandId: "good", type: "message", payload: { text: "hi" } },
+				{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
+				{ commandId: "", type: "nope" },
+				{ commandId: "start", type: "start_task", payload: { text: "go" } },
+				{ commandId: "x".repeat(201), type: "nope" },
+				{ type: "message" },
+				{ commandId: "deny", type: "deny_ask", taskId: "t1", payload: { askTs: 7 } },
 			],
 		})
-		expect(batch?.commands.map((command) => command.commandId)).toEqual(["good"])
-		expect(batch?.invalidCommandIds).toEqual(["bad"])
+		expect(batch).toEqual({
+			commands: [
+				{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
+				{ commandId: "start", type: "start_task", payload: { text: "go" } },
+				{ commandId: "deny", type: "deny_ask", taskId: "t1", payload: { askTs: 7 } },
+			],
+			invalidCommandIds: ["bad"],
+		})
 		expect(partitionRemoteCommands({ commands: "nope" })).toBeUndefined()
 		expect(partitionRemoteCommands(null)).toBeUndefined()
 	})

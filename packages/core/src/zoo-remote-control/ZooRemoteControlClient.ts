@@ -87,7 +87,12 @@ export class ZooRemoteControlClient {
 			return { ok: false, status: 401 }
 		}
 
-		const url = `${this.getBaseUrl().replace(/\/$/, "")}${path}`
+		const baseUrl = this.getBaseUrl().replace(/\/$/, "")
+		if (!isSecureBaseUrl(baseUrl)) {
+			this.log(`[ZooRemoteControl] ${method} ${path} refused: the session token is only sent over HTTPS`)
+			return { ok: false, status: 0 }
+		}
+		const url = `${baseUrl}${path}`
 
 		try {
 			const response = await this.fetchFn(url, {
@@ -102,6 +107,7 @@ export class ZooRemoteControlClient {
 			})
 
 			if (!response.ok) {
+				await releaseBody(response)
 				if (response.status !== 404) {
 					this.log(`[ZooRemoteControl] ${method} ${path} -> ${response.status}`)
 				}
@@ -109,6 +115,7 @@ export class ZooRemoteControlClient {
 			}
 
 			if (!schema) {
+				await releaseBody(response)
 				return { ok: true, status: response.status }
 			}
 
@@ -120,5 +127,24 @@ export class ZooRemoteControlClient {
 			)
 			return { ok: false, status: 0 }
 		}
+	}
+}
+
+/** Local development servers may use plain HTTP; anything else must be HTTPS. */
+function isSecureBaseUrl(baseUrl: string) {
+	try {
+		const { protocol, hostname } = new URL(baseUrl)
+		return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname))
+	} catch {
+		return false
+	}
+}
+
+/** Unread bodies keep their connection busy until they are collected. */
+async function releaseBody(response: Response) {
+	try {
+		await response.body?.cancel()
+	} catch {
+		// The response is finished with either way.
 	}
 }
