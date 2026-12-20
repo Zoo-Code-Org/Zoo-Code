@@ -68,9 +68,9 @@ function leadingItemsWithinBudget(items: unknown[], budget: number) {
 	for (const item of items) {
 		const itemSize = (kept.length > 0 ? 1 : 0) + JSON.stringify(item).length
 		if (size + itemSize > budget) {
-			// A first item too large on its own is trimmed rather than leaving an empty array.
-			if (kept.length === 0 && item && typeof item === "object") {
-				kept.push(JSON.parse(jsonWithinBudget(item, budget - 2)))
+			// A first object too large on its own keeps its leading keys rather than leaving an empty array.
+			if (kept.length === 0 && item && typeof item === "object" && !Array.isArray(item)) {
+				kept.push(leadingEntriesWithinBudget(item as Record<string, unknown>, budget - 2))
 			}
 			break
 		}
@@ -97,7 +97,8 @@ function shapeToolText(text: string): string {
 	try {
 		const parsed: unknown = JSON.parse(text)
 		if (parsed === null || typeof parsed !== "object") {
-			return truncateString(text, REMOTE_MESSAGE_TEXT_MAX_CHARS)
+			// A cut JSON string or number would no longer parse.
+			return text.length <= REMOTE_MESSAGE_JSON_MAX_CHARS ? text : '{"truncated":true}'
 		}
 
 		let stringCap = REMOTE_MESSAGE_TEXT_MAX_CHARS
