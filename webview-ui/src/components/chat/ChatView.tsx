@@ -66,6 +66,7 @@ import ChatRow from "./ChatRow"
 import WarningRow from "./WarningRow"
 import { ChatTextArea } from "./ChatTextArea"
 import TaskHeader from "./TaskHeader"
+import RunSummary from "./RunSummary"
 import ProfileViolationWarning from "./ProfileViolationWarning"
 import { CheckpointWarning } from "./CheckpointWarning"
 import { DynamicToolsStatus } from "./DynamicToolsStatus"
@@ -2285,6 +2286,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				isStreaming={isTaskRunning}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
+			/>
+
+			<RunSummary
+				messages={modifiedMessages}
+				apiMetrics={{
+					totalTokensIn: apiMetrics.totalTokensIn,
+					totalTokensOut: apiMetrics.totalTokensOut,
+					totalCost: apiMetrics.totalCost,
+					contextTokens: apiMetrics.contextTokens,
+				}}
+				isTaskRunning={isTaskRunning}
+				taskStartTs={taskTs}
+				todos={latestTodos}
 			/>
 
 			{isProfileDisabled && (

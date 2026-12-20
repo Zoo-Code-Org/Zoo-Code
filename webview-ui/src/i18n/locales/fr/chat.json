@@ -727,5 +727,22 @@
 	"liveChecklist": {
 		"title": "Progression de la tâche",
 		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Working",
+		"idle": "Ready",
+		"steps": "{{count}} steps",
+		"subagents": "{{running}}/{{total}} subagents",
+		"checks": "{{passed}} checks ok · {{failed}} not ok",
+		"context": "{{used}}k context",
+		"todos": "Plan: {{done}}/{{total}} done",
+		"categories": {
+			"read": "Read",
+			"edit": "Edit",
+			"command": "Command",
+			"search": "Search",
+			"browser": "Browser",
+			"other": "Tools"
+		}
 	}
 }

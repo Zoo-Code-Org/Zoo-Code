@@ -735,5 +735,22 @@
 	"liveChecklist": {
 		"title": "Прогресс задачи",
 		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Работаю",
+		"idle": "Готово",
+		"steps": "{{count}} шагов",
+		"subagents": "{{running}}/{{total}} субагентов",
+		"checks": "{{passed}} проверок ок · {{failed}} не ок",
+		"context": "{{used}}k контекст",
+		"todos": "План: {{done}}/{{total}}",
+		"categories": {
+			"read": "Чтение",
+			"edit": "Правка",
+			"command": "Команда",
+			"search": "Поиск",
+			"browser": "Браузер",
+			"other": "Инструменты"
+		}
 	}
 }
