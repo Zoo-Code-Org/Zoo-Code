@@ -118,6 +118,16 @@ describe("bridgeHelpers", () => {
 		expect(chunkRemoteEvents([{ text: "y".repeat(500) }], 100)).toHaveLength(1)
 	})
 
+	it("counts the array's brackets and commas in the batch size", () => {
+		const event = { type: "task_idle", taskId: "t", timestamp: 1 }
+		const size = JSON.stringify(event).length
+		expect(chunkRemoteEvents([event, event], 2 * size + 3)).toHaveLength(1)
+		expect(chunkRemoteEvents([event, event], 2 * size + 2)).toHaveLength(2)
+		for (const chunk of chunkRemoteEvents([event, event, event], 2 * size + 3)) {
+			expect(JSON.stringify(chunk).length).toBeLessThanOrEqual(2 * size + 3)
+		}
+	})
+
 	it("normalizes instance ids", () => {
 		expect(generateZooRemoteInstanceId(1, "sess-1")).toBe("sess-1")
 		expect(generateZooRemoteInstanceId(1, undefined)).toMatch(/^zoo-1-/)

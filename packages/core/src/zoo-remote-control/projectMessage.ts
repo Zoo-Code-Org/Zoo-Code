@@ -6,7 +6,7 @@ export const REMOTE_MESSAGE_IMAGE_MAX_COUNT = 2
 /** Images are data URLs: a cut one cannot render, so larger images are left out instead. */
 export const REMOTE_MESSAGE_IMAGE_MAX_CHARS = 300_000
 export const REMOTE_SNAPSHOT_MAX_MESSAGES = 80
-/** Serialized budget for one snapshot request, well under common serverless body limits. */
+/** Serialized budget for one snapshot's message array, well under common serverless body limits. */
 export const REMOTE_SNAPSHOT_MAX_CHARS = 2_500_000
 /** Cap nested arrays (e.g. batchDiffs) so snapshots stay bounded. */
 export const REMOTE_MESSAGE_ARRAY_MAX_ITEMS = 20
@@ -60,18 +60,23 @@ function jsonWithinBudget(value: unknown, budget: number): string {
 			continue
 		}
 		if (current && typeof current === "object" && !Array.isArray(current)) {
-			const entries = Object.entries(current as Record<string, unknown>)
-			if (entries.length > 0) {
-				const next: Record<string, unknown> = {}
-				for (const [key, item] of entries.slice(0, -1)) {
-					next[key] = item
-				}
-				current = next
-				continue
-			}
+			return JSON.stringify(leadingEntriesWithinBudget(current as Record<string, unknown>, budget))
 		}
 		return '{"truncated":true}'
 	}
+}
+
+/** Keep the leading keys that fit, measured in one pass so a very wide object is not copied once per key. */
+function leadingEntriesWithinBudget(record: Record<string, unknown>, budget: number) {
+	const kept: Record<string, unknown> = {}
+	let size = 2
+	for (const [key, item] of Object.entries(record)) {
+		const entrySize = (size > 2 ? 1 : 0) + JSON.stringify(key).length + 1 + JSON.stringify(item).length
+		if (size + entrySize > budget) break
+		kept[key] = item
+		size += entrySize
+	}
+	return kept
 }
 
 function shapeToolText(text: string): string {
@@ -98,8 +103,12 @@ function shapeToolText(text: string): string {
 		}
 
 		return serialized
-	} catch {
-		return truncateString(text, REMOTE_MESSAGE_TEXT_MAX_CHARS)
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			return truncateString(text, REMOTE_MESSAGE_TEXT_MAX_CHARS)
+		}
+		// Too deeply nested to shape: cutting the text would leave unbalanced JSON.
+		return text.length <= REMOTE_MESSAGE_JSON_MAX_CHARS ? text : '{"truncated":true}'
 	}
 }
 
@@ -130,10 +139,10 @@ export function projectClineMessageForRemote(message: ClineMessage): ClineMessag
 export function projectClineMessagesForSnapshot(messages: ClineMessage[]): ClineMessage[] {
 	const projected = messages.slice(-REMOTE_SNAPSHOT_MAX_MESSAGES).map(projectClineMessageForRemote)
 	// Keep the newest messages that fit the request budget.
-	let size = 0
+	let size = 2
 	let start = projected.length
 	while (start > 0) {
-		const next = JSON.stringify(projected[start - 1]).length
+		const next = (start < projected.length ? 1 : 0) + JSON.stringify(projected[start - 1]).length
 		if (size + next > REMOTE_SNAPSHOT_MAX_CHARS) break
 		size += next
 		start -= 1
