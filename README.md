@@ -48,10 +48,9 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 
 ## What is new in Zoo Code v3.104.0
 
-- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go. Add missing MiniMax, Moonshot, Z AI, and xAI models. Kimi K2 models are now deprecated.
-- 🛡️ Safer defaults: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload. Marketplace MCP parameters, Git commit search, and Linux text-to-speech are protected against injection.
-- 🔧 More reliable runs: Zoo Code preserves interleaved command and MCP output, drives OpenRouter prompt caching from model metadata, keeps Databricks endpoints compatible, releases Tree-sitter resources after parsing, and preserves literal values during configuration variable substitution.
-- 🌿 Worktrees: Open `.worktreeinclude` as a reviewable editor draft, and refuse unsafe copy destinations when Zoo Code creates a worktree.
+- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.
+- 🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.
+- 🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.
 
 <details>
   <summary>🌐 Available languages</summary>

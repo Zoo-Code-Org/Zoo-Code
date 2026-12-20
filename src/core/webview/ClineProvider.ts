@@ -432,7 +432,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
+	public readonly latestAnnouncementId = "dec-2026-v3.104.0-models-removals-security" // v3.104.0 new models, breaking removals, security and reliability fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 
