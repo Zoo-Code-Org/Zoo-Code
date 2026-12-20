@@ -6,8 +6,10 @@
 \* Invariant: changed parents attach nothing, attached bytes come from
 \* the verified handle, and valid Windows images remain available.
 \* Before the fix, the Windows case fails. The other faults remove guards.
-\* Review ratchet: #3009 review, 0 covered, 3 added (Windows
-\* availability, parent boundary, verified bytes), 0 gaps.
+\* Review ratchet: #3009 first review, 0 covered, 3 added (Windows
+\* availability, parent boundary, verified bytes), 0 gaps. Next review:
+\* 1 covered (parent fields), 0 added, 2 gaps (count/filter and ignore
+\* policy use different source values; real-code tests cover them).
 \* Cost: five source cases, with one check and one read per case.
 \* Result: base 15 states passes. Four faults fail at 11, 12, 14,
 \* and 13 states. Real filesystem tests replay all five cases.

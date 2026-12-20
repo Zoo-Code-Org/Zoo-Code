@@ -69,6 +69,7 @@ describe("image mention filesystem boundaries", () => {
 	it("checks ignore rules against the target inside a workspace reached through a link", async () => {
 		await fs.mkdir(path.join(cwd, "images"))
 		await fs.writeFile(path.join(cwd, "images", "fixture.png"), bytes)
+		await fs.writeFile(path.join(cwd, "images", "allowed.png"), bytes)
 		await fs.symlink(path.join(cwd, "images"), path.join(cwd, "alias"), "junction")
 		const linkedCwd = path.join(temp, "linked-workspace")
 		await fs.symlink(cwd, linkedCwd, "junction")
@@ -79,6 +80,10 @@ describe("image mention filesystem boundaries", () => {
 			const options = { cwd: linkedCwd, text: "@/alias/fixture.png" }
 			expect((await resolveImageMentions(options)).images).toEqual([png])
 			expect((await resolveImageMentions({ ...options, rooIgnoreController })).images).toEqual([])
+			expect(
+				(await resolveImageMentions({ cwd: linkedCwd, text: "@/alias/allowed.png", rooIgnoreController }))
+					.images,
+			).toEqual([png])
 		} finally {
 			rooIgnoreController.dispose()
 		}
@@ -87,12 +92,15 @@ describe("image mention filesystem boundaries", () => {
 	it("skips a file replaced during open", async () => {
 		const open = fs.open
 		const target = path.join(cwd, "visible.png")
+		let swapped = false
 		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+			swapped = true
 			await fs.rename(target, path.join(cwd, "original.png"))
 			await fs.writeFile(target, bytes)
 			return open(...args)
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
+		expect(swapped).toBe(true)
 	})
 
 	it("keeps a valid Windows image when path and handle device IDs differ", async () => {
@@ -121,8 +129,10 @@ describe("image mention filesystem boundaries", () => {
 		await fs.writeFile(path.join(inside, "fixture.png"), bytes)
 		await fs.writeFile(path.join(outside, "fixture.png"), bytes)
 		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		let swapped = false
 		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
 			if (args[0] === inside) {
+				swapped = true
 				await fs.rename(inside, path.join(cwd, "moved"))
 				await fs.symlink(outside, inside, "junction")
 				vi.mocked(fs.lstat).mockImplementation(lstat)
@@ -130,23 +140,26 @@ describe("image mention filesystem boundaries", () => {
 			return lstat(...args)
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
+		expect(swapped).toBe(true)
 	})
 
-	it("skips an image when a parent changes after its first check", async () => {
-		const inside = path.join(cwd, "inside")
-		await fs.mkdir(inside)
-		await fs.writeFile(path.join(inside, "fixture.png"), bytes)
-		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
-		let parentChecks = 0
-		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
-			const stats = await lstat(...args)
-			if (args[0] !== inside || ++parentChecks !== 2) return stats
-			const ino = typeof stats.ino === "bigint" ? stats.ino + 1n : stats.ino + 1
-			return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino })
-		})
-		expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
-		expect(parentChecks).toBe(2)
-	})
+	it.each(["dev", "ino", "ctimeNs", "mtimeNs"] as const)(
+		"skips an image when a parent's %s changes after its first check",
+		async (field) => {
+			const inside = path.join(cwd, "inside")
+			await fs.mkdir(inside)
+			await fs.writeFile(path.join(inside, "fixture.png"), bytes)
+			const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			let parentChecks = 0
+			vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+				const stats = await lstat(args[0], { bigint: true })
+				if (args[0] !== inside || ++parentChecks !== 2) return stats
+				return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { [field]: stats[field] + 1n })
+			})
+			expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
+			expect(parentChecks).toBe(2)
+		},
+	)
 
 	it.each([Buffer.from("replacement"), Buffer.from("second replacement with more bytes")])(
 		"reads bytes from the verified handle after the pathname changes",
