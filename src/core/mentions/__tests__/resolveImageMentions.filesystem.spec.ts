@@ -77,6 +77,23 @@ describe("image mention filesystem boundaries", () => {
 		},
 	)
 
+	it.skipIf(process.platform === "win32")("keeps a POSIX filename with a literal leading backslash", async () => {
+		const literal = path.join(cwd, "\\assets")
+		await fs.mkdir(literal)
+		await fs.writeFile(path.join(literal, "fixture.png"), bytes)
+		await fs.symlink(literal, path.join(cwd, "alias"), "junction")
+		await fs.writeFile(path.join(cwd, ".rooignore"), "ignored.png\n")
+		const rooIgnoreController = new RooIgnoreController(cwd)
+		try {
+			await rooIgnoreController.initialize()
+			expect(
+				(await resolveImageMentions({ cwd, text: "@/alias/fixture.png", rooIgnoreController })).images,
+			).toEqual([png])
+		} finally {
+			rooIgnoreController.dispose()
+		}
+	})
+
 	it("checks ignore rules against the target inside a workspace reached through a link", async () => {
 		await fs.mkdir(path.join(cwd, "images"))
 		await fs.writeFile(path.join(cwd, "images", "fixture.png"), bytes)

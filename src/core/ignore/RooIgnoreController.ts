@@ -94,7 +94,7 @@ export class RooIgnoreController {
 		if (options?.canonicalWorkspaceRelative) {
 			// The caller has already authorized this path against the canonical workspace.
 			// Match it directly so a second path lookup cannot change the ignore decision.
-			return !this.ignoreInstance.ignores(filePath.toPosix())
+			return !this.ignoreInstance.ignores(process.platform === "win32" ? filePath.toPosix() : filePath)
 		}
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
