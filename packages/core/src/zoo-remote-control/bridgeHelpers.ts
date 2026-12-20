@@ -103,7 +103,12 @@ export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 2
 	return chunks
 }
 
-import { zooRemoteCommandSchema, type ZooRemoteCommand, type ZooRemoteCommandsResponse } from "./types.js"
+import {
+	zooRemoteCommandIdSchema,
+	zooRemoteCommandSchema,
+	type ZooRemoteCommand,
+	type ZooRemoteCommandsResponse,
+} from "./types.js"
 
 /** How many commands one poll may retain. The rest stay queued for the next poll. */
 export const MAX_REMOTE_COMMAND_BATCH = 25
@@ -126,8 +131,8 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 			continue
 		}
 		const commandId = entry && typeof entry === "object" && "commandId" in entry ? entry.commandId : undefined
-		if (typeof commandId === "string" && commandId.length > 0 && commandId.length <= 200) {
-			invalidCommandIds.push(commandId)
+		if (zooRemoteCommandIdSchema.safeParse(commandId).success) {
+			invalidCommandIds.push(commandId as string)
 		}
 	}
 	return { commands, invalidCommandIds }
