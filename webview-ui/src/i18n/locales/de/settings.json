@@ -705,6 +705,9 @@
 			"description": "Steuert, wie detailliert die Antworten des Modells sind. Niedrige Ausführlichkeit erzeugt knappe Antworten, während hohe Ausführlichkeit gründliche Erklärungen liefert."
 		},
 		"setReasoningLevel": "Denkaufwand aktivieren",
+		"zooPass": {
+			"signInDescription": "Melde dich an, um Zoo Pass mit deinem Konto zu nutzen"
+		},
 		"zooGateway": {
 			"account": "Zoo Code Konto",
 			"signInButton": "Bei Zoo Code anmelden",
@@ -722,7 +725,8 @@
 			"step2": "2. Melde dich mit deinem Konto an",
 			"step3": "3. Die OAuth-Anmeldedaten werden automatisch gespeichert",
 			"setupInstructions": "Einrichtungsanleitung"
-		}
+		},
+		"requestyInvalidBaseUrl": "Geben Sie eine gültige HTTP- oder HTTPS-Basis-URL ohne Benutzername oder Passwort ein."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1036,6 +1040,7 @@
 		"modelNotAllowed": "Modell '{{model}}' ist für Anbieter '{{provider}}' von deiner Organisation nicht erlaubt",
 		"profileInvalid": "Dieses Profil enthält einen Anbieter oder ein Modell, das von deiner Organisation nicht erlaubt ist",
 		"qwenCodeOauthPath": "Du musst einen gültigen OAuth-Anmeldedaten-Pfad angeben",
+		"zooPassSignIn": "Melde dich bei Zoo Code an, um Zoo Pass zu verwenden.",
 		"zooGatewaySignIn": "Melde dich bei Zoo Code an, um Zoo Gateway zu verwenden.",
 		"bedrockErgoArnInference": "Für Amazon Ergo 1.0 musst du „{{globalOption}}“ aktivieren oder eine ARN aus einer US-Region mit „{{crossRegionOption}}“ verwenden.",
 		"bedrockErgoInference": "Wähle für Amazon Ergo 1.0 „{{globalOption}}“ oder eine US-Region mit „{{crossRegionOption}}“."

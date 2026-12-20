@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}"
+		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}",
+		"invalid_requesty_url": "De instelling voor de Requesty-basis-URL is ongeldig"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Het herstellen van het checkpoint is mislukt en de taak is gestopt. Wil je deze opnieuw starten?",
@@ -216,7 +217,10 @@
 			"session_expired": "Zoo Code-sessie verlopen. Meld je opnieuw aan om Zoo Gateway te blijven gebruiken.",
 			"out_of_credits": "Zoo Gateway: onvoldoende tegoed. Voeg tegoed toe om door te gaan.",
 			"account_unavailable": "Zoo Gateway: je account is momenteel niet beschikbaar. Neem contact op met support.",
-			"budget_exceeded": "Zoo Gateway: gebruiksbudget bereikt. Wacht op de reset of laad bij."
+			"budget_exceeded": "Zoo Gateway: gebruiksbudget bereikt. Wacht op de reset of laad bij.",
+			"zoo_pass_required": "Zoo Pass is niet actief op dit account. Abonneer je via je Zoo Code-dashboard om het te gebruiken.",
+			"zoo_pass_payment_failed": "Zoo Pass: je laatste betaling is niet gelukt. Werk je kaart bij om het te blijven gebruiken.",
+			"zoo_pass_paused": "Zoo Pass is gepauzeerd zolang je in een team zit. De modellen van je team zijn beschikbaar via Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Succesvol verbonden! Je kunt Zoo Code nu gebruiken als AI-provider.",
@@ -225,7 +229,8 @@
 		"buttons": {
 			"sign_in": "Aanmelden",
 			"add_credits": "Tegoed toevoegen",
-			"contact_support": "Contact opnemen"
+			"contact_support": "Contact opnemen",
+			"open_zoo_pass": "Zoo Pass openen"
 		}
 	},
 	"codeActions": {

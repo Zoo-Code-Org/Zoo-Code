@@ -116,7 +116,8 @@
 		"manual_url_missing_params": "Ungültige Callback-URL: erforderliche Parameter (code und state) fehlen",
 		"manual_url_auth_failed": "Manuelle URL-Authentifizierung fehlgeschlagen",
 		"manual_url_auth_error": "Authentifizierung fehlgeschlagen",
-		"rooHistoryImport": "Fehler beim Importieren des Roo Code-Verlaufs: {{error}}"
+		"rooHistoryImport": "Fehler beim Importieren des Roo Code-Verlaufs: {{error}}",
+		"invalid_requesty_url": "Ungültige Einstellung für die Requesty-Basis-URL"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Das Wiederherstellen des Checkpoints ist fehlgeschlagen und die Aufgabe wurde angehalten. Möchtest du sie neu starten?",
@@ -211,7 +212,10 @@
 			"session_expired": "Zoo Code-Sitzung abgelaufen. Bitte melde dich erneut an, um Zoo Gateway weiter zu nutzen.",
 			"out_of_credits": "Zoo Gateway: Unzureichendes Guthaben. Füge Guthaben hinzu, um fortzufahren.",
 			"account_unavailable": "Zoo Gateway: Dein Konto ist derzeit nicht verfügbar. Bitte kontaktiere den Support.",
-			"budget_exceeded": "Zoo Gateway: Nutzungsbudget erreicht. Warte auf das Zurücksetzen oder lade auf."
+			"budget_exceeded": "Zoo Gateway: Nutzungsbudget erreicht. Warte auf das Zurücksetzen oder lade auf.",
+			"zoo_pass_required": "Zoo Pass ist für dieses Konto nicht aktiv. Abonniere ihn in deinem Zoo Code-Dashboard, um ihn zu nutzen.",
+			"zoo_pass_payment_failed": "Zoo Pass: Deine letzte Zahlung ist fehlgeschlagen. Aktualisiere deine Karte, um ihn weiter zu nutzen.",
+			"zoo_pass_paused": "Zoo Pass ist pausiert, solange du in einem Team bist. Die Modelle deines Teams sind über Zoo Gateway verfügbar."
 		},
 		"info": {
 			"connected": "Zoo Code: Erfolgreich verbunden! Du kannst Zoo Code jetzt als KI-Anbieter verwenden.",
@@ -220,7 +224,8 @@
 		"buttons": {
 			"sign_in": "Anmelden",
 			"add_credits": "Guthaben hinzufügen",
-			"contact_support": "Support kontaktieren"
+			"contact_support": "Support kontaktieren",
+			"open_zoo_pass": "Zoo Pass öffnen"
 		}
 	},
 	"codeActions": {

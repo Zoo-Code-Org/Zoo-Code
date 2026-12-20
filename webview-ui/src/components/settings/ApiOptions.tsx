@@ -88,6 +88,7 @@ import {
 	Kenari,
 	NanoGPT,
 	ZooGateway,
+	ZooPass,
 	MiniMax,
 	Mimo,
 } from "./providers"
@@ -298,14 +299,6 @@ const ApiOptions = ({
 			return
 		}
 
-		// Zoo Gateway renders its own auth-state error inline (sign-in card in
-		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
-		// without re-running this effect or threading auth state through validation.
-		if (apiConfiguration.apiProvider === providerIdentifiers.zooGateway) {
-			setErrorMessage(undefined)
-			return
-		}
-
 		const apiValidationResult = validateApiConfigurationExcludingModelErrors(
 			apiConfiguration,
 			t,
@@ -437,11 +430,11 @@ const ApiOptions = ({
 			}
 		}
 
-		const zooGatewayIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooGateway)
-		if (zooGatewayIndex > 0) {
-			const [zooGatewayOption] = options.splice(zooGatewayIndex, 1)
-			options.unshift(zooGatewayOption)
-		}
+		const gatewayIndex = options.findIndex((option) => option.value === providerIdentifiers.zooGateway)
+		if (gatewayIndex > 0) options.unshift(...options.splice(gatewayIndex, 1))
+
+		const passIndex = options.findIndex((option) => option.value === providerIdentifiers.zooPass)
+		if (passIndex >= 0 && passIndex < options.length - 1) options.push(...options.splice(passIndex, 1))
 
 		return options
 	}, [organizationAllowList, apiConfiguration.apiProvider, fromWelcomeView])
@@ -730,6 +723,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooGateway && (
 						<ZooGateway
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.zooPass && (
+						<ZooPass
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

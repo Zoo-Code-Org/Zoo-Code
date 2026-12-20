@@ -120,7 +120,8 @@
 		"manual_url_auth_failed": "Autenticació manual per URL ha fallat",
 		"manual_url_auth_error": "Autenticació fallida",
 		"mode_import_failed": "Ha fallat la importació del mode: {{error}}",
-		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}"
+		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}",
+		"invalid_requesty_url": "La configuració de l'URL base de Requesty no és vàlida"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Ha fallat la restauració del punt de control i la tasca està aturada. Vols reiniciar-la?",
@@ -218,7 +219,10 @@
 			"session_expired": "Sessió de Zoo Code caducada. Torna a iniciar sessió per continuar utilitzant Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: crèdits insuficients. Afegeix crèdits per continuar.",
 			"account_unavailable": "Zoo Gateway: el teu compte no està disponible. Contacta amb el suport.",
-			"budget_exceeded": "Zoo Gateway: pressupost d'ús assolit. Espera que es restableixi o afegeix crèdits."
+			"budget_exceeded": "Zoo Gateway: pressupost d'ús assolit. Espera que es restableixi o afegeix crèdits.",
+			"zoo_pass_required": "Zoo Pass no està actiu en aquest compte. Subscriu-t'hi des del tauler de Zoo Code per utilitzar-lo.",
+			"zoo_pass_payment_failed": "Zoo Pass: el teu darrer pagament no s'ha completat. Actualitza la targeta per continuar utilitzant-lo.",
+			"zoo_pass_paused": "Zoo Pass està en pausa mentre formes part d'un equip. Els models del teu equip estan disponibles a través de Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Connectat correctament! Ara podeu utilitzar Zoo Code com a proveïdor d'IA.",
@@ -227,7 +231,8 @@
 		"buttons": {
 			"sign_in": "Inicia sessió",
 			"add_credits": "Afegeix crèdits",
-			"contact_support": "Contacta amb el suport"
+			"contact_support": "Contacta amb el suport",
+			"open_zoo_pass": "Obre Zoo Pass"
 		}
 	},
 	"codeActions": {

@@ -706,6 +706,9 @@
 			"description": "Controla el nivell de detall de les respostes del model. La verbositat baixa produeix respostes concises, mentre que la verbositat alta proporciona explicacions exhaustives."
 		},
 		"setReasoningLevel": "Activa l'esforç de raonament",
+		"zooPass": {
+			"signInDescription": "Inicia sessió per utilitzar Zoo Pass amb el teu compte"
+		},
 		"zooGateway": {
 			"account": "Compte de Zoo Code",
 			"signInButton": "Iniciar sessió a Zoo Code",
@@ -723,7 +726,8 @@
 			"step2": "2. Autentica't amb el teu compte",
 			"step3": "3. Les credencials OAuth es desaran automàticament",
 			"setupInstructions": "Instruccions de configuració"
-		}
+		},
+		"requestyInvalidBaseUrl": "Introduïu un URL base HTTP o HTTPS vàlid sense nom d'usuari ni contrasenya."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1039,6 +1043,7 @@
 		"modelNotAllowed": "El model '{{model}}' no està permès per al proveïdor '{{provider}}' per la vostra organització",
 		"profileInvalid": "Aquest perfil conté un proveïdor o model que no està permès per la vostra organització",
 		"qwenCodeOauthPath": "Has de proporcionar una ruta vàlida de credencials OAuth",
+		"zooPassSignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Pass.",
 		"zooGatewaySignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Gateway.",
 		"bedrockErgoArnInference": "Per a Amazon Ergo 1.0, activa «{{globalOption}}» o utilitza un ARN d’una regió dels EUA amb «{{crossRegionOption}}».",
 		"bedrockErgoInference": "Per a Amazon Ergo 1.0, activa «{{globalOption}}» o selecciona una regió dels EUA amb «{{crossRegionOption}}»."

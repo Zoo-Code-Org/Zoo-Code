@@ -731,6 +731,9 @@
 			"description": "控制模型回應的詳細程度。低詳細度產生簡潔的回答，而高詳細度提供詳盡的解釋。"
 		},
 		"setReasoningLevel": "啟用推理強度",
+		"zooPass": {
+			"signInDescription": "登入以使用您的帳戶存取 Zoo Pass"
+		},
 		"zooGateway": {
 			"account": "Zoo Code 帳戶",
 			"signInButton": "登入 Zoo Code",
@@ -748,7 +751,8 @@
 			"step2": "2. 使用你的帳號進行驗證",
 			"step3": "3. OAuth 憑證將自動儲存",
 			"setupInstructions": "設定說明"
-		}
+		},
+		"requestyInvalidBaseUrl": "請輸入不含使用者名稱或密碼的有效 HTTP 或 HTTPS 基底 URL。"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1060,6 +1064,7 @@
 		"modelNotAllowed": "模型 '{{model}}' 不允許用於供應商 '{{provider}}'，此設定已被組織禁止",
 		"profileInvalid": "此設定檔包含您的組織不允許的供應商或模型",
 		"qwenCodeOauthPath": "您必須提供有效的 OAuth 憑證路徑",
+		"zooPassSignIn": "請登入 Zoo Code 以使用 Zoo Pass。",
 		"zooGatewaySignIn": "請登入 Zoo Code 以使用 Zoo Gateway。",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或使用美國區域的 ARN 並啟用「{{crossRegionOption}}」。",
 		"bedrockErgoInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或選取美國區域並啟用「{{crossRegionOption}}」。"

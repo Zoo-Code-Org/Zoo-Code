@@ -121,7 +121,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "导入 Roo Code 历史记录失败：{{error}}"
+		"rooHistoryImport": "导入 Roo Code 历史记录失败：{{error}}",
+		"invalid_requesty_url": "Requesty 基础 URL 设置无效"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "存档点恢复失败，任务已停止。要重新启动任务吗？",
@@ -219,7 +220,10 @@
 			"session_expired": "Zoo Code 会话已过期。请重新登录以继续使用 Zoo Gateway。",
 			"out_of_credits": "Zoo Gateway：积分不足。请添加积分以继续。",
 			"account_unavailable": "Zoo Gateway：你的账户当前不可用。请联系支持。",
-			"budget_exceeded": "Zoo Gateway：已达到使用预算。请等待预算重置或充值。"
+			"budget_exceeded": "Zoo Gateway：已达到使用预算。请等待预算重置或充值。",
+			"zoo_pass_required": "此账户未启用 Zoo Pass。请在 Zoo Code 控制台订阅后使用。",
+			"zoo_pass_payment_failed": "Zoo Pass：你的上一笔付款未成功。请更新银行卡以继续使用。",
+			"zoo_pass_paused": "你加入团队期间 Zoo Pass 会暂停。团队的模型可通过 Zoo Gateway 使用。"
 		},
 		"info": {
 			"connected": "Zoo Code: 连接成功！你现在可以使用 Zoo Code 作为 AI 提供商。",
@@ -228,7 +232,8 @@
 		"buttons": {
 			"sign_in": "登录",
 			"add_credits": "添加积分",
-			"contact_support": "联系支持"
+			"contact_support": "联系支持",
+			"open_zoo_pass": "打开 Zoo Pass"
 		}
 	},
 	"codeActions": {

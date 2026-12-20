@@ -705,6 +705,9 @@
 			"description": "Modelin yanıtlarının ne kadar ayrıntılı olduğunu kontrol eder. Düşük ayrıntı düzeyi kısa yanıtlar üretirken, yüksek ayrıntı düzeyi kapsamlı açıklamalar sunar."
 		},
 		"setReasoningLevel": "Akıl Yürütme Çabasını Etkinleştir",
+		"zooPass": {
+			"signInDescription": "Hesabınızla Zoo Pass kullanmak için giriş yapın"
+		},
 		"zooGateway": {
 			"account": "Zoo Code Hesabı",
 			"signInButton": "Zoo Code'a giriş yap",
@@ -722,7 +725,8 @@
 			"step2": "2. Hesabınla kimlik doğrula",
 			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
 			"setupInstructions": "Kurulum talimatları"
-		}
+		},
+		"requestyInvalidBaseUrl": "Kullanıcı adı veya parola içermeyen geçerli bir HTTP ya da HTTPS temel URL girin."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1036,6 +1040,7 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
+		"zooPassSignIn": "Zoo Pass'i kullanmak için Zoo Code'a giriş yapın.",
 		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini etkinleştirin veya \"{{crossRegionOption}}\" ile bir ABD bölgesindeki ARN’yi kullanın.",
 		"bedrockErgoInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini veya \"{{crossRegionOption}}\" ile bir ABD bölgesini seçin."

@@ -705,6 +705,9 @@
 			"description": "Bepaalt hoe gedetailleerd de reacties van het model zijn. Lage uitvoerbaarheid levert beknopte antwoorden op, terwijl hoge uitvoerbaarheid uitgebreide uitleg geeft."
 		},
 		"setReasoningLevel": "Redeneervermogen inschakelen",
+		"zooPass": {
+			"signInDescription": "Log in om Zoo Pass met je account te gebruiken"
+		},
 		"zooGateway": {
 			"account": "Zoo Code Account",
 			"signInButton": "Inloggen bij Zoo Code",
@@ -722,7 +725,8 @@
 			"step2": "2. Authenticeer met je account",
 			"step3": "3. OAuth-referenties worden automatisch opgeslagen",
 			"setupInstructions": "Installatie-instructies"
-		}
+		},
+		"requestyInvalidBaseUrl": "Voer een geldige HTTP- of HTTPS-basis-URL in zonder gebruikersnaam of wachtwoord."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1036,6 +1040,7 @@
 		"modelNotAllowed": "Model '{{model}}' is niet toegestaan voor provider '{{provider}}' door je organisatie",
 		"profileInvalid": "Dit profiel bevat een provider of model dat niet is toegestaan door je organisatie",
 		"qwenCodeOauthPath": "Je moet een geldig OAuth-referentiepad opgeven",
+		"zooPassSignIn": "Log in bij Zoo Code om Zoo Pass te gebruiken.",
 		"zooGatewaySignIn": "Log in bij Zoo Code om Zoo Gateway te gebruiken.",
 		"bedrockErgoArnInference": "Schakel voor Amazon Ergo 1.0 \"{{globalOption}}\" in, of gebruik een ARN in een Amerikaanse regio met \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Selecteer voor Amazon Ergo 1.0 \"{{globalOption}}\", of een Amerikaanse regio met \"{{crossRegionOption}}\"."

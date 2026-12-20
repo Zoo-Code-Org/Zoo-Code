@@ -138,14 +138,15 @@ export const getAnthropicProviderReasoning = ({
 	reasoningBudget,
 	settings,
 }: GetModelReasoningOptions & { modelId?: string }): AnthropicProviderReasoningParams | undefined => {
-	// Fable 5.2 enforces the thinking prefix check with a 400 error: a request
-	// whose system prompt, tools, or earlier messages changed since a thinking
-	// block was produced fails. Zoo Code truncates and condenses history, so the
-	// documented drop_block stopgap lets the API drop the affected blocks
-	// (reported in input_transformations) instead of failing the request.
-	// Adaptive thinking is always on for this model, so the reasoning toggle
-	// only controls whether thinking text is displayed (display: "summarized").
-	if (modelId === "claude-fable-5-2") {
+	// Fable 5.2 and Mythos 5.2 (the same model under a gated ID) enforce the
+	// thinking prefix check with a 400 error: a request whose system prompt,
+	// tools, or earlier messages changed since a thinking block was produced
+	// fails. Zoo Code truncates and condenses history, so the documented
+	// drop_block stopgap lets the API drop the affected blocks (reported in
+	// input_transformations) instead of failing the request. Adaptive thinking
+	// is always on for these models, so the reasoning toggle only controls
+	// whether thinking text is displayed (display: "summarized").
+	if (modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
 		return {
 			type: "adaptive",
 			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),

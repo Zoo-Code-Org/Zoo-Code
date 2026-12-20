@@ -704,6 +704,9 @@
 			"description": "모델 응답의 상세도를 제어합니다. 낮은 상세도는 간결한 답변을 생성하고, 높은 상세도는 상세한 설명을 제공합니다."
 		},
 		"setReasoningLevel": "추론 노력 활성화",
+		"zooPass": {
+			"signInDescription": "계정으로 Zoo Pass를 사용하려면 로그인하세요"
+		},
 		"zooGateway": {
 			"account": "Zoo Code 계정",
 			"signInButton": "Zoo Code에 로그인",
@@ -721,7 +724,8 @@
 			"step2": "2. 계정으로 인증",
 			"step3": "3. OAuth 자격 증명이 자동으로 저장됩니다",
 			"setupInstructions": "설정 안내"
-		}
+		},
+		"requestyInvalidBaseUrl": "사용자 이름이나 비밀번호가 없는 유효한 HTTP 또는 HTTPS 기본 URL을 입력하세요."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1033,6 +1037,7 @@
 		"modelNotAllowed": "모델 '{{model}}'은 제공자 '{{provider}}'에 대해 조직에서 허용되지 않습니다",
 		"profileInvalid": "이 프로필에는 조직에서 허용되지 않는 제공자 또는 모델이 포함되어 있습니다",
 		"qwenCodeOauthPath": "유효한 OAuth 자격 증명 경로를 제공해야 합니다",
+		"zooPassSignIn": "Zoo Pass를 사용하려면 Zoo Code에 로그인하세요.",
 		"zooGatewaySignIn": "Zoo Gateway를 사용하려면 Zoo Code에 로그인하세요.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 활성화하거나 미국 리전의 ARN을 사용하고 \"{{crossRegionOption}}\"을 활성화하세요.",
 		"bedrockErgoInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 선택하거나 미국 리전에서 \"{{crossRegionOption}}\"을 선택하세요."

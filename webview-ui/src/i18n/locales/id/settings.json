@@ -704,6 +704,9 @@
 			"description": "Mengontrol seberapa detail respons model. Verbositas rendah menghasilkan jawaban singkat, sedangkan verbositas tinggi memberikan penjelasan menyeluruh."
 		},
 		"setReasoningLevel": "Aktifkan Upaya Reasoning",
+		"zooPass": {
+			"signInDescription": "Masuk untuk menggunakan Zoo Pass dengan akun Anda"
+		},
 		"zooGateway": {
 			"account": "Akun Zoo Code",
 			"signInButton": "Masuk ke Zoo Code",
@@ -721,7 +724,8 @@
 			"step2": "2. Autentikasi menggunakan akunmu",
 			"step3": "3. Kredensial OAuth akan disimpan secara otomatis",
 			"setupInstructions": "Petunjuk penyiapan"
-		}
+		},
+		"requestyInvalidBaseUrl": "Masukkan URL dasar HTTP atau HTTPS yang valid tanpa nama pengguna atau kata sandi."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -1033,6 +1037,7 @@
 		"modelNotAllowed": "Model '{{model}}' tidak diizinkan untuk provider '{{provider}}' oleh organisasi kamu",
 		"profileInvalid": "Profil ini berisi provider atau model yang tidak diizinkan oleh organisasi kamu",
 		"qwenCodeOauthPath": "Kamu harus memberikan jalur kredensial OAuth yang valid",
+		"zooPassSignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Pass.",
 		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway.",
 		"bedrockErgoArnInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\" atau gunakan ARN di Wilayah AS dengan \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\", atau pilih Wilayah AS dengan \"{{crossRegionOption}}\"."

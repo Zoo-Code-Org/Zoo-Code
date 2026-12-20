@@ -116,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Échec de l'importation de l'historique Roo Code : {{error}}"
+		"rooHistoryImport": "Échec de l'importation de l'historique Roo Code : {{error}}",
+		"invalid_requesty_url": "L’URL de base de Requesty n’est pas valide"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Le rétablissement du checkpoint a échoué et la tâche est arrêtée. Veux-tu la redémarrer ?",
@@ -218,7 +219,10 @@
 			"session_expired": "Session Zoo Code expirée. Reconnectez-vous pour continuer à utiliser Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway : crédits insuffisants. Ajoutez des crédits pour continuer.",
 			"account_unavailable": "Zoo Gateway : votre compte n'est pas disponible actuellement. Contactez le support.",
-			"budget_exceeded": "Zoo Gateway : budget d'utilisation atteint. Attendez la réinitialisation ou rechargez."
+			"budget_exceeded": "Zoo Gateway : budget d'utilisation atteint. Attendez la réinitialisation ou rechargez.",
+			"zoo_pass_required": "Zoo Pass n'est pas actif sur ce compte. Abonne-toi depuis ton tableau de bord Zoo Code pour l'utiliser.",
+			"zoo_pass_payment_failed": "Zoo Pass : ton dernier paiement n'a pas abouti. Mets à jour ta carte pour continuer à l'utiliser.",
+			"zoo_pass_paused": "Zoo Pass est en pause tant que tu fais partie d'une équipe. Les modèles de ton équipe sont disponibles via Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Connecté avec succès ! Vous pouvez maintenant utiliser Zoo Code comme fournisseur d'IA.",
@@ -227,7 +231,8 @@
 		"buttons": {
 			"sign_in": "Se connecter",
 			"add_credits": "Ajouter des crédits",
-			"contact_support": "Contacter le support"
+			"contact_support": "Contacter le support",
+			"open_zoo_pass": "Ouvrir Zoo Pass"
 		}
 	},
 	"codeActions": {
