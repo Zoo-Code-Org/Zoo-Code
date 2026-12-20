@@ -4,22 +4,26 @@ import { providerIdentifiers } from "@roo-code/types"
 
 import { ZooRemoteControlClient } from "../ZooRemoteControlClient.js"
 
+function reply(status: number, body?: unknown) {
+	return new Response(body === undefined ? null : typeof body === "string" ? body : JSON.stringify(body), { status })
+}
+
 describe("ZooRemoteControlClient", () => {
-	let fetchFn: ReturnType<typeof vi.fn>
+	let fetchFn: ReturnType<typeof vi.fn<typeof fetch>>
 	let getSessionToken: ReturnType<typeof vi.fn<() => string>>
 	let getBaseUrl: ReturnType<typeof vi.fn<() => string>>
 	let log: ReturnType<typeof vi.fn<(message: string) => void>>
 	let client: ZooRemoteControlClient
 
 	beforeEach(() => {
-		fetchFn = vi.fn()
+		fetchFn = vi.fn<typeof fetch>()
 		getSessionToken = vi.fn(() => "zoo_ext_token")
 		getBaseUrl = vi.fn(() => "https://www.zoocode.dev/")
 		log = vi.fn()
 		client = new ZooRemoteControlClient({
 			getBaseUrl,
 			getSessionToken,
-			fetchFn: fetchFn as unknown as typeof fetch,
+			fetchFn,
 			log,
 		})
 	})
@@ -37,20 +41,20 @@ describe("ZooRemoteControlClient", () => {
 
 	it("attaches a 30s abort deadline to every request", async () => {
 		const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
-		fetchFn.mockResolvedValue({ ok: true, status: 200 })
+		fetchFn.mockResolvedValue(reply(200))
 		await client.postPresence({
 			instanceId: "i1",
 			apiProvider: providerIdentifiers.zooGateway,
 			online: true,
 		})
-		const init = fetchFn.mock.calls[0]?.[1] as { signal?: AbortSignal }
+		const init = fetchFn.mock.calls[0]?.[1]
 		expect(timeoutSpy).toHaveBeenCalledWith(30_000)
-		expect(init.signal).toBe(timeoutSpy.mock.results[0]?.value)
+		expect(init?.signal).toBe(timeoutSpy.mock.results[0]?.value)
 		timeoutSpy.mockRestore()
 	})
 
 	it("posts presence with bearer auth", async () => {
-		fetchFn.mockResolvedValue({ ok: true, status: 200 })
+		fetchFn.mockResolvedValue(reply(200))
 		const presence = {
 			instanceId: "i1",
 			apiProvider: providerIdentifiers.zooGateway,
@@ -72,7 +76,7 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("posts events", async () => {
-		fetchFn.mockResolvedValue({ ok: true, status: 200 })
+		fetchFn.mockResolvedValue(reply(200))
 		const events = [{ type: "task_idle" as const, taskId: "t1", timestamp: 1 }]
 		await client.postEvents("inst-1", events)
 		expect(fetchFn).toHaveBeenCalledWith(
@@ -85,7 +89,7 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("posts snapshots", async () => {
-		fetchFn.mockResolvedValue({ ok: true, status: 200 })
+		fetchFn.mockResolvedValue(reply(200))
 		const snapshot = {
 			instanceId: "inst-1",
 			taskId: "t1",
@@ -103,17 +107,28 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("parses command list responses", async () => {
-		fetchFn.mockResolvedValue({
+		fetchFn.mockResolvedValue(
+			reply(200, {
+				commands: [
+					{ commandId: "c1", type: "message", payload: { text: "hi" } },
+					{ commandId: "c2", type: "approve_ask", taskId: "t1", payload: { askTs: 42 } },
+					{ commandId: "c3", type: "switch_model", payload: { modelId: "m" } },
+				],
+			}),
+		)
+		const result = await client.getCommands("inst-1")
+		expect(result).toEqual({
 			ok: true,
 			status: 200,
-			json: async () => ({
-				commands: [{ commandId: "c1", type: "message", payload: { text: "hi" } }],
-			}),
+			body: {
+				commands: [
+					{ commandId: "c1", type: "message", payload: { text: "hi" } },
+					{ commandId: "c2", type: "approve_ask", taskId: "t1", payload: { askTs: 42 } },
+					{ commandId: "c3", type: "switch_model", payload: { modelId: "m" } },
+				],
+				invalidCommandIds: [],
+			},
 		})
-		const result = await client.getCommands("inst-1")
-		expect(result.ok).toBe(true)
-		expect(result.body?.commands).toHaveLength(1)
-		expect(result.body?.invalidCommandIds).toEqual([])
 		expect(fetchFn).toHaveBeenCalledWith(
 			"https://www.zoocode.dev/api/extension/remote/commands?instanceId=inst-1",
 			expect.objectContaining({ method: "GET" }),
@@ -121,35 +136,33 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("keeps a valid command when another command in the batch is invalid", async () => {
-		fetchFn.mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => ({
+		fetchFn.mockResolvedValue(
+			reply(200, {
 				commands: [
 					{ commandId: "bad", type: "not_a_real_command" },
 					{ commandId: "huge", type: "message", payload: { text: "x".repeat(100_001) } },
 					{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
 				],
 			}),
-		})
+		)
 		const result = await client.getCommands("inst-1")
 		expect(result.ok).toBe(true)
-		expect(result.body?.commands.map((command) => command.commandId)).toEqual(["good"])
+		expect(result.body?.commands).toEqual([
+			{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
+		])
 		expect(result.body?.invalidCommandIds).toEqual(["bad", "huge"])
 	})
 
 	it("retains only the first 25 commands from an oversized batch", async () => {
-		fetchFn.mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => ({
+		fetchFn.mockResolvedValue(
+			reply(200, {
 				commands: Array.from({ length: 26 }, (_, index) => ({
 					commandId: `c${index}`,
 					type: "message",
 					payload: { text: "hi" },
 				})),
 			}),
-		})
+		)
 		const result = await client.getCommands("inst-1")
 		expect(result.ok).toBe(true)
 		expect(result.body?.commands).toHaveLength(25)
@@ -158,31 +171,21 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("returns status 0 when getCommands JSON body is malformed", async () => {
-		fetchFn.mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => {
-				throw new SyntaxError("Unexpected token")
-			},
-		})
+		fetchFn.mockResolvedValue(reply(200, "not json"))
 		const result = await client.getCommands("inst-1")
 		expect(result).toEqual({ ok: false, status: 0 })
-		expect(log).toHaveBeenCalledWith(expect.stringContaining("Unexpected token"))
+		expect(log).toHaveBeenCalledWith(expect.stringContaining("not valid JSON"))
 	})
 
 	it("returns status 0 when the command envelope is not a list", async () => {
-		fetchFn.mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => ({ commands: "nope" }),
-		})
+		fetchFn.mockResolvedValue(reply(200, { commands: "nope" }))
 		const result = await client.getCommands("inst-1")
 		expect(result).toEqual({ ok: false, status: 0 })
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("invalid command envelope"))
 	})
 
 	it("acks commands", async () => {
-		fetchFn.mockResolvedValue({ ok: true, status: 200 })
+		fetchFn.mockResolvedValue(reply(200))
 		await client.ackCommand({ commandId: "c1", status: "acked" })
 		expect(fetchFn).toHaveBeenCalledWith(
 			"https://www.zoocode.dev/api/extension/remote/commands/c1/ack",
@@ -194,14 +197,14 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("returns non-ok status without throwing", async () => {
-		fetchFn.mockResolvedValue({ ok: false, status: 404 })
+		fetchFn.mockResolvedValue(reply(404))
 		const result = await client.getCommands("inst-1")
 		expect(result).toEqual({ ok: false, status: 404 })
 		expect(log).not.toHaveBeenCalled()
 	})
 
 	it("logs non-404 failures", async () => {
-		fetchFn.mockResolvedValue({ ok: false, status: 500 })
+		fetchFn.mockResolvedValue(reply(500))
 		await client.postEvents("inst-1", [])
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("500"))
 	})
@@ -215,5 +218,61 @@ describe("ZooRemoteControlClient", () => {
 		})
 		expect(result).toEqual({ ok: false, status: 0 })
 		expect(log).toHaveBeenCalledWith(expect.stringContaining("network down"))
+	})
+
+	it("gives up when the deadline passes while the request is still pending", async () => {
+		const deadline = new AbortController()
+		const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
+		fetchFn.mockImplementation(
+			(_url, init) =>
+				new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError")))
+				}),
+		)
+		let settled = false
+		const pending = client.postPresence({
+			instanceId: "i1",
+			apiProvider: providerIdentifiers.zooGateway,
+			online: true,
+		})
+		void pending.then(() => (settled = true))
+		await Promise.resolve()
+		expect(settled).toBe(false)
+
+		deadline.abort()
+
+		await expect(pending).resolves.toEqual({ ok: false, status: 0 })
+		timeoutSpy.mockRestore()
+	})
+
+	it("releases response bodies it does not read", async () => {
+		const success = reply(200, "ok")
+		const failure = reply(500, "boom")
+		const successCancel = vi.spyOn(success.body!, "cancel")
+		const failureCancel = vi.spyOn(failure.body!, "cancel")
+		fetchFn.mockResolvedValueOnce(success).mockResolvedValueOnce(failure)
+
+		await client.postEvents("inst-1", [])
+		await client.postEvents("inst-1", [])
+
+		expect(successCancel).toHaveBeenCalled()
+		expect(failureCancel).toHaveBeenCalled()
+	})
+
+	it("sends the session token only over HTTPS, or plain HTTP to this machine", async () => {
+		fetchFn.mockImplementation(async () => reply(200))
+		const presence = { instanceId: "i1", apiProvider: providerIdentifiers.zooGateway, online: true }
+
+		for (const url of ["http://www.zoocode.dev", "ftp://www.zoocode.dev", "not a url"]) {
+			getBaseUrl.mockReturnValue(url)
+			expect(await client.postPresence(presence)).toEqual({ ok: false, status: 0 })
+		}
+		expect(fetchFn).not.toHaveBeenCalled()
+
+		for (const url of ["http://localhost:3000", "http://127.0.0.1:3000"]) {
+			getBaseUrl.mockReturnValue(url)
+			expect(await client.postPresence(presence)).toEqual({ ok: true, status: 200 })
+		}
+		expect(fetchFn).toHaveBeenCalledTimes(2)
 	})
 })
