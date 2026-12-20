@@ -26,10 +26,10 @@
 
 \* DetachSkipped.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
 \* Ratchet: round 2026-12-13 (#2972): added 2 (fast-fail kept in every mode except
-\* PreAbortedRuns; caller-abort exit with bridge detach). Totals: covered 0, added 2, gap 0.
+\* PreAbortedRuns; caller-abort exit at any point with bridge detach). Totals: covered 0, added 2, gap 0.
 
-\* Result: base passes (30 states, depth 4); TimeoutAsAbortError violates F1 at 19 states (depth 4); PreAbortedRuns violates F2 at 14 states (depth 3);
-\* WrapLost violates F3 at 20 states (depth 4); DetachSkipped violates F4 at 19 states (depth 4); found vs expected: all held.
+\* Result: base passes (36 states, depth 4); TimeoutAsAbortError violates F1 at 25 states (depth 4); PreAbortedRuns violates F2 at 20 states (depth 3);
+\* WrapLost violates F3 at 26 states (depth 4); DetachSkipped violates F4 at 25 states (depth 4); found vs expected: all held.
 
 \* Adjacency: AbortBridge (#2626) owns bridge ordering and the detach contract; ProviderAbortErrors (Stage 1A) owns the phase/cause report; cite, do not merge.
 \* Cost: about 12 agent minutes for both Stage 1B modules.
@@ -120,10 +120,9 @@ FinishStream ==
   /\ listener' = "detached"
   /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
 
-\* The caller aborts while the request work runs; the bridge detaches on this exit. The
+\* The caller aborts at any point; the bridge detaches on this exit. The
 \* verdict classification is delegated to ProviderAbortErrors (the abort-signal spec).
 CallerAbort ==
-  /\ requestStarted
   /\ verdict = "none"
   /\ exitKind = "none"
   /\ exitKind' = "error"
