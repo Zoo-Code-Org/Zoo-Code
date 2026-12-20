@@ -110,4 +110,23 @@ describe("moonshot registry", () => {
 			expect(MOONSHOT_DEFAULT_TEMPERATURE).toBe(0.6)
 		})
 	})
+
+	describe("kimi-k2 retirement", () => {
+		const k2ModelIds = Object.keys(moonshotModels).filter((id) => id.startsWith("kimi-k2"))
+
+		it("marks every K2-series entry as deprecated ahead of Moonshot's end-of-December 2026 retirement", () => {
+			expect(k2ModelIds.length).toBeGreaterThan(0)
+			for (const id of k2ModelIds) {
+				const info = moonshotModels[id as keyof typeof moonshotModels] as ModelInfo
+				expect(info.deprecated).toBe(true)
+			}
+		})
+
+		it("keeps K3-series entries selectable", () => {
+			for (const id of Object.keys(moonshotModels).filter((id) => id.startsWith("kimi-k3"))) {
+				const info = moonshotModels[id as keyof typeof moonshotModels] as ModelInfo
+				expect(info.deprecated).toBeFalsy()
+			}
+		})
+	})
 })
