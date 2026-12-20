@@ -94,6 +94,23 @@ describe("image mention filesystem boundaries", () => {
 		}
 	})
 
+	it.skipIf(process.platform === "win32")("keeps a POSIX filename with an interior literal backslash", async () => {
+		const literal = path.join(cwd, "a\\b")
+		await fs.mkdir(literal)
+		await fs.writeFile(path.join(literal, "fixture.png"), bytes)
+		await fs.symlink(literal, path.join(cwd, "alias"), "junction")
+		await fs.writeFile(path.join(cwd, ".rooignore"), "a/b/fixture.png\n")
+		const rooIgnoreController = new RooIgnoreController(cwd)
+		try {
+			await rooIgnoreController.initialize()
+			expect(
+				(await resolveImageMentions({ cwd, text: "@/alias/fixture.png", rooIgnoreController })).images,
+			).toEqual([png])
+		} finally {
+			rooIgnoreController.dispose()
+		}
+	})
+
 	it("checks ignore rules against the target inside a workspace reached through a link", async () => {
 		await fs.mkdir(path.join(cwd, "images"))
 		await fs.writeFile(path.join(cwd, "images", "fixture.png"), bytes)
@@ -119,6 +136,7 @@ describe("image mention filesystem boundaries", () => {
 
 	it("skips a file replaced during open", async () => {
 		const open = fs.open
+		let openedHandle: Awaited<ReturnType<typeof fs.open>> | undefined
 		const target = path.join(cwd, "visible.png")
 		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
 		const rootStats = await lstat(cwd, { bigint: true })
@@ -128,10 +146,32 @@ describe("image mention filesystem boundaries", () => {
 			await fs.rename(target, path.join(cwd, "original.png"))
 			await fs.writeFile(target, bytes)
 			swapped = true
-			return open(...args)
+			openedHandle = await open(...args)
+			return openedHandle
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
 		expect(swapped).toBe(true)
+		await expect(openedHandle?.stat()).rejects.toThrow()
+	})
+
+	it("rejects a changed second leaf sample and closes the handle", async () => {
+		const target = path.join(cwd, "visible.png")
+		const { lstat, open } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		let targetChecks = 0
+		let openedHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+			openedHandle = await open(...args)
+			return openedHandle
+		})
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			const stats = await lstat(...args)
+			if (args[0] !== target || ++targetChecks !== 2) return stats
+			const ino = typeof stats.ino === "bigint" ? stats.ino + 1n : stats.ino + 1
+			return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino })
+		})
+		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
+		expect(targetChecks).toBe(2)
+		await expect(openedHandle?.stat()).rejects.toThrow()
 	})
 
 	it("keeps a valid Windows image when path and handle device IDs differ", async () => {
@@ -150,6 +190,18 @@ describe("image mention filesystem boundaries", () => {
 		} finally {
 			if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
 		}
+	})
+
+	it.skipIf(process.platform === "win32")("rejects a non-Windows path and handle device mismatch", async () => {
+		const target = path.join(cwd, "visible.png")
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			const stats = await lstat(...args)
+			if (args[0] !== target) return stats
+			const dev = typeof stats.dev === "bigint" ? stats.dev + 1n : stats.dev + 1
+			return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { dev })
+		})
+		expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([])
 	})
 
 	it("skips an image when a parent becomes a link before its first check", async () => {
@@ -242,6 +294,12 @@ describe("image mention filesystem boundaries", () => {
 		"checks the opened image size after pathname replacement: accepts=$accepts",
 		async ({ opened, replacement, accepts }) => {
 			const target = path.join(cwd, "visible.png")
+			const open = fs.open
+			let openedHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+			vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+				openedHandle = await open(...args)
+				return openedHandle
+			})
 			await fs.writeFile(target, opened)
 			const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
 			let rootChecks = 0
@@ -256,6 +314,7 @@ describe("image mention filesystem boundaries", () => {
 			const result = await resolveImageMentions({ cwd, text: "@/visible.png", maxImageFileSize: 0.0001 })
 			expect(result.images).toEqual(accepts ? [png] : [])
 			expect(rootChecks).toBe(2)
+			await expect(openedHandle?.stat()).rejects.toThrow()
 		},
 	)
 })

@@ -110,10 +110,10 @@ export class RooIgnoreController {
 			}
 
 			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
+			const relativePath = path.relative(this.cwd, realPath)
 
 			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
+			return !this.ignoreInstance.ignores(process.platform === "win32" ? relativePath.toPosix() : relativePath)
 		} catch {
 			// Allow access to files outside cwd or on errors (backward compatibility)
 			return true
