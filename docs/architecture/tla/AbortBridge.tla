@@ -1,6 +1,6 @@
 ---- MODULE AbortBridge ----
 \* Subsystem: bridgeExternalAbortSignal in src/api/providers/utils/abort-signal.ts.
-\* Source: the caller's external signal plus one optional onAbort hook.
+\* Source: the caller's external signal. The onAbort hook is planned; see the interface note.
 
 \* Sinks: the dispose handle handed to the caller, and the per-request controller
 \* a provider keeps as its stop-button handle.
@@ -8,8 +8,8 @@
 \* Modeled: the already-aborted path, the abort-during-request path, the caller's own stop
 \* on the supplied controller first, the dispose detach, and one hook that may throw.
 
-\* Oracle: the hook body. The reason value passes through the model unchanged; no provider
-\* code is copied here.
+\* Oracle: the hook body. The model carries no reason state; reason passthrough is
+\* not modeled here and lands with the migration.
 
 \* Expected before the run: TLC finds a hook-before-abort interleaving on the already-aborted
 \* path, and a throwing hook dropping dispose there while the live path keeps it.
@@ -93,19 +93,37 @@
 \* Cost: wall clock 6.352542464 s total, the start/stop stamps around the seven java
 \* invocations; one invocation per config, seven configs.
 
-\* Review: PR 2626 round 2 (edelauna), four inline findings (covered 4, added 0, gap 0),
-\* each mapped to an invariant and one focused test in abort-signal.spec.ts.
+\* Interface: at this head bridgeExternalAbortSignal takes only the external signal; it has
+\* no onAbort hook and no supplied controller. The model covers the planned interface: the
 
-\* Findings: 4690260914 (should the bridge catch an onAbort error), 4690260919 (tests for a
-\* throwing hook on both paths).
+\* hook and the supplied controller belong to PR #2626 (open, unmerged), and the migration
+\* PRs #2628-#2633 extend this spec further.
 
-\* 4690260925 (record the request signal inside the hook), 4690260930 (controller-only branch).
+\* Invariants that apply to the current function: CallerHasDispose, NoAbortAfterDispose,
+\* NoHookWithoutExternal. The hook, controller and hook-order invariants describe the
 
-\* Round 3 (separate code review and CodeRabbit): reason passthrough is covered by a test, and
-\* the JSDoc states the reason asymmetry.
+\* planned interface only; a passing gate here does not show the current function meets them.
 
-\* The caller-aborts-first interleaving is modeled by CallerAbort, measured by
-\* ExternalAbortRunsHook, and pinned by a test that the hook still runs once.
+\* Review: PR 2626 round 2, four inline findings (4690260914, 4690260919, 4690260925,
+\* 4690260930), covered 4, added 0, gap 0; each mapped to an invariant. Round 3: reason
+
+\* passthrough and the JSDoc reason asymmetry land with the migration.
+
+\* Test evidence, kept separate from this carrier model: the abort-signal.spec.ts tests cover
+\* the current signal-only bridge (absent signal, pre-aborted, forwarding, disposal). The
+
+\* hook-behavior tests are pending; they land with PR #2626. The caller-aborts-first
+\* interleaving stays modeled by CallerAbort and measured by ExternalAbortRunsHook; its
+
+\* test lands with the migration.
+
+\* Ratchet round 2026-12-13 (#2960): 2 header findings; gap 2 (test provenance and interface
+\* claims are not model behavior; fixed by the header correction). Totals: covered 4, added 0,
+
+\* gap 2.
+
+\* Round 2026-12-22 (#2960): 3 findings, 3 covered (reason claim removed; live-path fault applied;
+\* early-hook controller state recorded). Totals: covered 7, added 0, gap 2.
 
 EXTENDS Naturals, TLC
 Variant == "Fixed"
@@ -123,6 +141,7 @@ Outcomes == {"Ok", "Throws"}
 
 \* HookEarly is the sabotaged order; HookEscapes is a hook error the code lets
 \* destroy the call instead of reporting it.
+
 HookEarly == Variant = "NotifyFirst" \/ Variant = "SwallowAbort"
 HookEscapes == hookOutcome = "Throws" /\ (Variant = "Unfixed" \/ Variant = "SwallowAbort")
 
@@ -143,6 +162,7 @@ Init ==
 
 \* The call itself. The already-aborted path aborts the controller first, then runs the hook;
 \* the live path attaches a once-listener and returns at once, before any hook can run.
+
 CallBridge ==
     /\ returned = FALSE
     /\ returnedController' = supplied
@@ -176,14 +196,15 @@ CallBridge ==
 
 \* The external signal aborts. A still-attached once-listener aborts the controller
 \* and runs the hook; after a real detach the same abort reaches nothing at all.
+
 ExternalAbort ==
     /\ scenario # "None"
     /\ ~externalAborted
     /\ externalAborted' = TRUE
     /\ IF attached
-        THEN /\ ctrlAborted' = TRUE
+        THEN /\ ctrlAborted' = (IF HookEarly /\ HookEscapes THEN ctrlAborted ELSE TRUE)
               /\ hookRan' = hookRan + (IF Variant = "DoubleRun" THEN 2 ELSE IF Variant = "SkipAfterCallerAbort" /\ ctrlAborted THEN 0 ELSE 1)
-              /\ hookSawAborted' = (IF Variant = "NotifyFirst" THEN FALSE ELSE TRUE)
+              /\ hookSawAborted' = (IF HookEarly THEN ctrlAborted ELSE TRUE)
               /\ attached' = FALSE
               /\ abortAfterDispose' = disposeCalled
               /\ attachedAtExternalAbort' = TRUE
@@ -193,6 +214,7 @@ ExternalAbort ==
 
 \* The caller stops its own request through the controller it was handed, before any external
 \* abort. The hook does not run here; a later external abort still runs it once.
+
 CallerAbort ==
     /\ returned = TRUE
     /\ ~ctrlAborted
@@ -210,6 +232,7 @@ Dispose ==
 
 \* TLC requires every variable to be decided in each step, so each action states the
 \* ones it deliberately leaves alone instead of leaving them open.
+
 CallBridgeStable ==
     CallBridge /\ UNCHANGED <<scenario, supplied, hookOutcome, externalAborted,
                         disposeCalled, abortAfterDispose>>
@@ -228,6 +251,7 @@ CallerAbortStable ==
 
 \* Nothing. Once the caller disposed and no further abort arrives, nothing is left
 \* to do, so the model lets the behavior stop instead of reporting a dead end.
+
 Nothing == UNCHANGED(vars)
 
 Next ==
@@ -239,12 +263,14 @@ Spec == Init /\ [][Next]_vars
 
 \* returnedController is still "None" exactly while the call has not happened yet,
 \* so the invariant does not claim a caller holds a handle it was never given.
+
 CallerHasDispose == IF returnedController = "None" THEN TRUE ELSE returned
 
 HookSeesAbortFirst == hookRan = 0 \/ hookSawAborted
 
 \* Precondition first (the same rule the other three invariants need): before the call exists
 \* there is no relay for an abort to travel along, and after dispose the caller expects none.
+
 AbortNotLost ==
     IF returnedController = "None" THEN TRUE
     ELSE IF disposeCalled THEN TRUE
@@ -264,6 +290,7 @@ ReturnedIsSupplied ==
 
 \* ExternalAbortRunsHook is the opposite of Failure 6: when the listener was still
 \* attached as the external signal aborted, the hook ran at least once.
+
 ExternalAbortRunsHook == ~attachedAtExternalAbort \/ hookRan >= 1
 
 ====
