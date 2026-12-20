@@ -46,11 +46,12 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.102.0
+## What is new in Zoo Code v3.104.0
 
-- 🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.
-- 💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.
-- 🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.
+- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go. Add missing MiniMax, Moonshot, Z AI, and xAI models. Kimi K2 models are now deprecated.
+- 🛡️ Safer defaults: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload. Marketplace MCP parameters, Git commit search, and Linux text-to-speech are protected against injection.
+- 🔧 More reliable runs: Zoo Code preserves interleaved command and MCP output, drives OpenRouter prompt caching from model metadata, keeps Databricks endpoints compatible, releases Tree-sitter resources after parsing, and preserves literal values during configuration variable substitution.
+- 🌿 Worktrees: Open `.worktreeinclude` as a reviewable editor draft, and refuse unsafe copy destinations when Zoo Code creates a worktree.
 
 <details>
   <summary>🌐 Available languages</summary>
