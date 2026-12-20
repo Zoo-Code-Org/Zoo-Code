@@ -93,6 +93,40 @@ describe("CommandCodeHandler", () => {
 		expect(mockFetch).not.toHaveBeenCalled()
 	})
 
+	it("preserves status and code when completePrompt wraps a gateway 400", async () => {
+		const handler = new CommandCodeHandler({
+			commandCodeApiKey: "cmd_test_key",
+			commandCodeModelId: "meta/muse-ember-1.1",
+		})
+		const apiError = new Error(
+			"400 This request exceeds the model's maximum context length. Shorten or compact the conversation and retry.",
+		) as Error & { status?: number; code?: string; error?: unknown }
+		apiError.status = 400
+		apiError.code = "context_length_exceeded"
+		apiError.error = { code: "context_length_exceeded", type: "invalid_request_error" }
+		const mockComplete = vi.fn().mockRejectedValue(apiError)
+		;(
+			handler as unknown as { client: { chat: { completions: { create: (...args: unknown[]) => unknown } } } }
+		).client = {
+			chat: {
+				completions: {
+					create: mockComplete,
+				},
+			},
+		}
+
+		let captured: unknown
+		try {
+			await handler.completePrompt("improve this")
+		} catch (err) {
+			captured = err
+		}
+
+		expect((captured as Error).message).toContain("Command Code completion error:")
+		expect((captured as { status?: number }).status).toBe(400)
+		expect((captured as { code?: string }).code).toBe("context_length_exceeded")
+	})
+
 	it("forwards the abort signal and bounded timeout to streaming agent requests", async () => {
 		const handler = new CommandCodeHandler({
 			commandCodeApiKey: "cmd_test_key",

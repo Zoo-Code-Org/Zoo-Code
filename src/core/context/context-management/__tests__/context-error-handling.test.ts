@@ -21,6 +21,37 @@ describe("checkContextWindowExceededError", () => {
 			expect(checkContextWindowExceededError(error)).toBe(true)
 		})
 
+		it("should detect Command Code gateway context error (status 400, code context_length_exceeded)", () => {
+			// Real shape from zoo-code task 01a28f21: OpenAI SDK sets HTTP status
+			// in `status`, provider code in `code` -- not code === "400".
+			const error = Object.create(APIError.prototype)
+			Object.assign(error, {
+				status: 400,
+				code: "context_length_exceeded",
+				message:
+					"400 This request exceeds the model's maximum context length. Shorten or compact the conversation and retry. (model=meta/muse-ember-1.1)",
+				error: {
+					message:
+						"This request exceeds the model's maximum context length. Shorten or compact the conversation and retry.",
+					type: "invalid_request_error",
+					param: null,
+					code: "context_length_exceeded",
+				},
+			})
+
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
+		it("should detect wrapped plain Error preserving status 400 (completePrompt path)", () => {
+			const error = new Error(
+				"Command Code completion error: 400 This request exceeds the model's maximum context length. Shorten or compact the conversation and retry.",
+			) as Error & { status?: number; code?: string }
+			error.status = 400
+			error.code = "context_length_exceeded"
+
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
 		it("should detect OpenAI LengthFinishReasonError", () => {
 			const error = {
 				name: "LengthFinishReasonError",

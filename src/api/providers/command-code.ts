@@ -281,7 +281,19 @@ export class CommandCodeHandler extends RouterProvider implements SingleCompleti
 			return response.choices[0]?.message.content || ""
 		} catch (error) {
 			if (error instanceof Error) {
-				throw new Error(`Command Code completion error: ${error.message}`)
+				const wrapped = new Error(`Command Code completion error: ${error.message}`) as Error & {
+					status?: unknown
+					code?: unknown
+					error?: unknown
+				}
+				// Preserve HTTP status / provider error code across the wrap so
+				// downstream classifiers (e.g. context-window-exceeded in Task)
+				// still see a 400 instead of a bare Error.
+				const source = error as Error & { status?: unknown; code?: unknown; error?: unknown }
+				if (source.status !== undefined) wrapped.status = source.status
+				if (source.code !== undefined) wrapped.code = source.code
+				if (source.error !== undefined) wrapped.error = source.error
+				throw wrapped
 			}
 			throw error
 		}
