@@ -3,7 +3,9 @@
 \* A checked terminal read also requires the task root's rules.
 \* Cost: two backing directories, two roots, and one load per directory.
 \* PR #2753 review 6425367295: added 2 for a redirected root and an independent healthy root.
-\* TLC passed 127 states. The five fault configurations each violated the intended invariant.
+\* TLC passed 127 states. The normal model uses native directory identity.
+\* The case fault substitutes a folded identity. Windows tests exercise distinct identities.
+\* Each of the five fault configurations violated its intended invariant.
 \* The model found no new issue. Tests cover command retries and distinct case-sensitive siblings.
 ---- MODULE WorkspaceRuleLoad ----
 EXTENDS Integers

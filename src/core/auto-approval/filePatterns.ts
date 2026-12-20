@@ -386,7 +386,6 @@ interface PatternAlternative {
  */
 export function isFileMatchedByPatterns({
 	filePath,
-	namedPathForExclusions,
 	cwd,
 	canonicalCwd,
 	patterns,
@@ -394,8 +393,6 @@ export function isFileMatchedByPatterns({
 	homeDir = os.homedir(),
 }: {
 	filePath?: string
-	/** The spelling requested through a link. Only exclusions may match this extra path. */
-	namedPathForExclusions?: string
 	cwd?: string
 	/** Verified realpath of the lexically resolved cwd, used only by read approval. */
 	canonicalCwd?: string
@@ -411,7 +408,6 @@ export function isFileMatchedByPatterns({
 	// Device/extended paths are outside the ordinary drive/UNC matcher semantics.
 	if (
 		paths.isWindowsNamespacePath(filePath) ||
-		paths.isWindowsNamespacePath(namedPathForExclusions) ||
 		paths.isWindowsNamespacePath(cwd) ||
 		paths.isWindowsNamespacePath(canonicalCwd)
 	) {
@@ -424,11 +420,7 @@ export function isFileMatchedByPatterns({
 	}
 
 	const candidates = paths.equivalentPaths(`/${candidate}`).map(toRootRelativePath)
-	const namedCandidate = namedPathForExclusions && toMatcherPath(namedPathForExclusions, paths)
-	const exclusionCandidates = namedCandidate
-		? [...candidates, ...paths.equivalentPaths(`/${namedCandidate}`).map(toRootRelativePath)]
-		: candidates
-	const driveCandidates = getDriveExclusionCandidates(paths, exclusionCandidates)
+	const driveCandidates = getDriveExclusionCandidates(paths, candidates)
 
 	try {
 		// A namespace marker must never become a UNC server glob. Reject the whole
@@ -445,8 +437,7 @@ export function isFileMatchedByPatterns({
 			const pattern = toMatcherPatternWithPaths(rawPattern, paths, homeDir)
 			if (!pattern) continue
 
-			const ruleCandidates = pattern.startsWith("!") ? exclusionCandidates : candidates
-			const alternatives = getPatternAlternatives(rawPattern, pattern, paths, ruleCandidates, driveCandidates)
+			const alternatives = getPatternAlternatives(rawPattern, pattern, paths, candidates, driveCandidates)
 
 			// Apply each rule to both spellings BEFORE advancing to the next rule.
 			// OR-ing two complete matchers would let one spelling bypass an exclusion.

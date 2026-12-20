@@ -26,7 +26,7 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 
 export function isLexicallyInWorkspace(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
-	return workspaceRootsForContainment().some((root) => isNamedPathInRoot(root, absolutePath))
+	return workspaceRootsForContainment().some((root) => isProjectRoot(root) && isNamedPathInRoot(root, absolutePath))
 }
 
 function workspaceRootsForContainment(): string[] {

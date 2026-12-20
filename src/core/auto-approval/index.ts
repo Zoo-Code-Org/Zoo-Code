@@ -11,7 +11,7 @@ import {
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
-import { isLexicallyInWorkspace, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
+import { isLexicallyInWorkspace } from "../../utils/pathUtils"
 
 import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
@@ -131,15 +131,14 @@ function areAllFilesMatched(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
-	matchFun: (filePath: string, namedPathForExclusions?: string) => boolean,
+	matchFun: (filePath: string) => boolean,
 ): boolean {
 	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
-		if (!isOutsideWorkspace || (!cwd && !path.isAbsolute(filePath))) return matchFun(filePath)
-		const absolute = path.resolve(cwd ?? "", filePath)
-		if (!isLexicallyInWorkspace(absolute)) return matchFun(filePath)
-		// A workspace-relative pattern must not authorize an external link target.
-		const target = tryResolveWorkspaceTarget(absolute)
-		return target !== undefined && matchFun(target, absolute)
+		if (!isOutsideWorkspace) return matchFun(filePath)
+		if (!cwd && !path.isAbsolute(filePath)) return false
+		// A direct file tool operates on the supplied name. A grant to an external
+		// destination cannot authorize a workspace alias whose target may change.
+		return !isLexicallyInWorkspace(path.resolve(cwd ?? "", filePath)) && matchFun(filePath)
 	}
 	if (targets) {
 		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
@@ -210,21 +209,9 @@ async function isReadAllowedByPatterns(
 		tool,
 		targets,
 		cwd,
-		(filePath, namedPathForExclusions) =>
-			isFileMatchedByPatterns({
-				filePath,
-				namedPathForExclusions,
-				cwd,
-				canonicalCwd,
-				patterns: state.allowedReadFiles,
-			}) ||
-			isFileMatchedByPatterns({
-				filePath,
-				namedPathForExclusions,
-				cwd,
-				canonicalCwd,
-				patterns: state.allowedWriteFiles,
-			}),
+		(filePath) =>
+			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
+			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
 	)
 }
 
@@ -241,8 +228,8 @@ function isWriteAllowedByPatterns(
 	state: Pick<ExtensionState, "allowedWriteFiles">,
 ): boolean {
 	if (!state.allowedWriteFiles?.length) return false
-	return areAllFilesMatched(tool, targets, cwd, (filePath, namedPathForExclusions) =>
-		isFileMatchedByPatterns({ filePath, namedPathForExclusions, cwd, patterns: state.allowedWriteFiles }),
+	return areAllFilesMatched(tool, targets, cwd, (filePath) =>
+		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
 	)
 }
 

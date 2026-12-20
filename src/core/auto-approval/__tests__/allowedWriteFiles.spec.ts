@@ -79,6 +79,9 @@ describe("allowedWriteFiles auto-approval", () => {
 			).toEqual({ decision: "ask" })
 			expect(
 				await askToWrite({ cwd, path: alias, isOutsideWorkspace, state: { allowedWriteFiles: [target] } }),
+			).toEqual({ decision: "ask" })
+			expect(
+				await askToWrite({ cwd, path: target, isOutsideWorkspace, state: { allowedWriteFiles: [target] } }),
 			).toEqual({ decision: "approve" })
 			const decideRead = (allowedReadFiles: string[]) =>
 				checkAutoApproval({
@@ -89,17 +92,7 @@ describe("allowedWriteFiles auto-approval", () => {
 					state: { ...baseState, allowedReadFiles },
 				})
 			expect(await decideRead(["**/*.md"])).toEqual({ decision: "ask" })
-			expect(await decideRead([target])).toEqual({ decision: "approve" })
-
-			const namedExclusion = "!outside-alias/notes.md"
-			const canonicalExclusion = `!${target}`
-			const decideWrite = (allowedWriteFiles: string[]) =>
-				askToWrite({ cwd, path: alias, isOutsideWorkspace, state: { allowedWriteFiles } })
-			for (const exclusion of [namedExclusion, canonicalExclusion]) {
-				expect(await decideRead([target, exclusion])).toEqual({ decision: "ask" })
-				expect(await decideWrite([target, exclusion])).toEqual({ decision: "ask" })
-			}
-			expect(await decideWrite([target, namedExclusion, target])).toEqual({ decision: "approve" })
+			expect(await decideRead([target])).toEqual({ decision: "ask" })
 		} finally {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
 			await rm(temp, { recursive: true, force: true })
@@ -135,6 +128,15 @@ describe("allowedWriteFiles auto-approval", () => {
 					}),
 				).toEqual({ decision })
 			}
+			const explicitlyGranted = path.join(await realpath(temp), "outside.txt")
+			expect(
+				await askToWrite({
+					cwd,
+					path: explicitlyGranted,
+					isOutsideWorkspace: resolveApprovalFileTarget(cwd, explicitlyGranted).isOutsideWorkspace,
+					state: { allowedWriteFiles: [explicitlyGranted] },
+				}),
+			).toEqual({ decision: "approve" })
 		} finally {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
 			await rm(temp, { recursive: true, force: true })
