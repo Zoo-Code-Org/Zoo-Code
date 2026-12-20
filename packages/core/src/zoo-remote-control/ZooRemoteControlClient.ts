@@ -103,11 +103,13 @@ export class ZooRemoteControlClient {
 					...(body !== undefined ? { "Content-Type": "application/json" } : {}),
 				},
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+				// A redirect could carry the token and body to an address that was never checked.
+				redirect: "error",
 				...(body !== undefined ? { body: JSON.stringify(body) } : {}),
 			})
 
 			if (!response.ok) {
-				await releaseBody(response)
+				releaseBody(response)
 				if (response.status !== 404) {
 					this.log(`[ZooRemoteControl] ${method} ${path} -> ${response.status}`)
 				}
@@ -115,7 +117,7 @@ export class ZooRemoteControlClient {
 			}
 
 			if (!schema) {
-				await releaseBody(response)
+				releaseBody(response)
 				return { ok: true, status: response.status }
 			}
 
@@ -140,11 +142,7 @@ function isSecureBaseUrl(baseUrl: string) {
 	}
 }
 
-/** Unread bodies keep their connection busy until they are collected. */
-async function releaseBody(response: Response) {
-	try {
-		await response.body?.cancel()
-	} catch {
-		// The response is finished with either way.
-	}
+/** Unread bodies keep their connection busy until they are collected. Not awaited: a cloned body's cancel can stay pending. */
+function releaseBody(response: Response) {
+	response.body?.cancel().catch(() => {})
 }
