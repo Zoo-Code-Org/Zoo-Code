@@ -1,3 +1,4 @@
+import { isZooPassSubscriptionError } from "../../api/providers/zoo-gateway"
 import * as path from "path"
 import * as vscode from "vscode"
 import os from "os"
@@ -6,6 +7,7 @@ import { v7 as uuidv7 } from "uuid"
 import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 import { InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
@@ -4114,6 +4116,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			pendingContent?: Promise<Anthropic.Messages.ContentBlockParam[]> // Resolved after the request row shows
 			includeFileDetails: boolean
 			retryAttempt?: number
+			userTurnSaved?: boolean
 		}
 
 		const stack: StackItem[] = [
@@ -4225,7 +4228,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				retryAttempt: currentItem.retryAttempt,
 				isEmptyUserContent,
 			})
-			if (shouldAddUserMessage) {
+			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
 				this.messageCounts.user++
 			}
@@ -4955,9 +4958,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
-						} else if (error instanceof OutputTokenLimitError) {
-							// Truncation repeats on an identical request, so never auto-retry it
-							// (even with auto-approval); let the user decide once.
+						} else if (error instanceof OutputTokenLimitError || isZooPassSubscriptionError(error)) {
+							// These errors need a user decision before repeating the request.
 							const { response } = await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {
@@ -4969,6 +4971,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								userContent: currentUserContent,
 								includeFileDetails: false,
 								retryAttempt: 0,
+								userTurnSaved: true,
 							})
 							continue
 						} else {
@@ -6282,7 +6285,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled && !(error instanceof InvalidRequestyUrlError)) {
+			if (
+				autoApprovalEnabled &&
+				!(error instanceof InvalidRequestyUrlError) &&
+				!(error instanceof ZooGatewaySessionChangedError) &&
+				!isZooPassSubscriptionError(error)
+			) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
