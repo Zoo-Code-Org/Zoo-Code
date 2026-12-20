@@ -5977,82 +5977,16 @@ describe("webviewMessageHandler - downloadErrorDiagnostics", () => {
 })
 
 describe("zooCodeSignOut", () => {
-	beforeEach(() => {
-		vi.clearAllMocks()
-	})
-
-	it("disconnects Zoo Code and clears tokens from Zoo Gateway and Zoo Pass profiles", async () => {
+	it("disconnects Zoo Code, clears profile tokens and posts state", async () => {
 		const { disconnectZooCode } = await import("../../../services/zoo-code-auth")
-		const upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
-		const saveConfig = vi.fn().mockResolvedValue(undefined)
-
-		;(mockClineProvider as any).contextProxy = {
-			...mockClineProvider.contextProxy,
-			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.zooGateway }),
-			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
-		}
-		;(mockClineProvider as any).providerSettingsManager = {
-			listConfig: vi.fn().mockResolvedValue([
-				{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
-				{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooPass },
-			]),
-			getProfile: vi
-				.fn()
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: "token-active",
-					zooGatewayModelId: "anthropic/claude-sonnet-4",
-				})
-				.mockResolvedValueOnce({
-					apiProvider: providerIdentifiers.zooPass,
-					zooSessionToken: "token-backup",
-				}),
-			saveConfig,
-		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
-
-		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
+		const clearZooProfileTokens = vi.fn().mockResolvedValue(undefined)
+		await webviewMessageHandler(Object.assign(mockClineProvider, { clearZooProfileTokens }), {
+			type: "zooCodeSignOut",
+		})
 
 		expect(disconnectZooCode).toHaveBeenCalled()
-		expect(upsertProviderProfile).toHaveBeenCalledWith(
-			"Zoo Gateway",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
-		)
-		expect(saveConfig).toHaveBeenCalledWith(
-			"Backup Zoo",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-		)
+		expect(clearZooProfileTokens).toHaveBeenCalled()
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
-	})
-
-	it("still clears the in-memory handler when the active profile token is already empty on disk", async () => {
-		const upsertProviderProfile = vi.fn().mockResolvedValue(undefined)
-
-		;(mockClineProvider as any).contextProxy = {
-			...mockClineProvider.contextProxy,
-			getProviderSettings: vi.fn().mockReturnValue({ apiProvider: providerIdentifiers.zooGateway }),
-			getValues: vi.fn().mockReturnValue({ currentApiConfigName: "Zoo Gateway" }),
-		}
-		;(mockClineProvider as any).providerSettingsManager = {
-			listConfig: vi
-				.fn()
-				.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-			getProfile: vi.fn().mockResolvedValue({
-				apiProvider: providerIdentifiers.zooGateway,
-				zooGatewayModelId: "anthropic/claude-sonnet-4",
-			}),
-			saveConfig: vi.fn(),
-		}
-		;(mockClineProvider as any).upsertProviderProfile = upsertProviderProfile
-
-		await webviewMessageHandler(mockClineProvider, { type: "zooCodeSignOut" })
-
-		expect(upsertProviderProfile).toHaveBeenCalledWith(
-			"Zoo Gateway",
-			expect.not.objectContaining({ zooSessionToken: expect.anything() }),
-			true,
-		)
 	})
 })
 

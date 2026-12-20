@@ -100,11 +100,21 @@ export async function getZooCodeToken(): Promise<string | undefined> {
 	return secretStorage.get(ZOO_CODE_TOKEN_KEY)
 }
 
-export async function setZooCodeToken(token: string): Promise<void> {
-	if (!secretStorage) return
-	await secretStorage.store(ZOO_CODE_TOKEN_KEY, token)
-	_cachedToken = token
-	_sessionCleared = false
+let tokenMutation: Promise<unknown> = Promise.resolve()
+
+function queueTokenMutation<T>(mutate: () => Promise<T>): Promise<T> {
+	const result = tokenMutation.then(mutate)
+	tokenMutation = result.catch(() => undefined)
+	return result
+}
+
+export function setZooCodeToken(token: string): Promise<void> {
+	return queueTokenMutation(async () => {
+		if (!secretStorage) return
+		await secretStorage.store(ZOO_CODE_TOKEN_KEY, token)
+		_cachedToken = token
+		_sessionCleared = false
+	})
 }
 
 export async function setZooCodeUserInfo(info: {
@@ -149,11 +159,17 @@ export async function clearZooCodeUserInfo(): Promise<void> {
 	_cachedUserImage = undefined
 }
 
-export async function clearZooCodeToken(): Promise<void> {
-	if (!secretStorage) return
-	await secretStorage.delete(ZOO_CODE_TOKEN_KEY)
-	_cachedToken = undefined
-	_sessionCleared = true
+export function clearZooCodeToken(expectedToken?: string, profileToken?: string): Promise<boolean> {
+	return queueTokenMutation(async () => {
+		if (expectedToken !== undefined && resolveZooGatewaySessionToken(profileToken) !== expectedToken) {
+			return false
+		}
+
+		await secretStorage?.delete(ZOO_CODE_TOKEN_KEY)
+		_cachedToken = undefined
+		_sessionCleared = true
+		return true
+	})
 }
 
 export function getZooCodeBaseUrl(): string {

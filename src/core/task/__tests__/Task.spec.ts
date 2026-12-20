@@ -7552,6 +7552,29 @@ describe("Cline", () => {
 				}
 			})
 
+			it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])(
+				"requires manual retry for %s even with auto-approval",
+				async (code) => {
+					const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+					const error = Object.assign(new Error("Pass requires action"), { status: 403, code })
+					const create = vi.spyOn(task.api, "createMessage").mockImplementation(() => failingStream(error))
+					const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+					const backoff = vi
+						.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+						.mockRejectedValue(new Error("Unexpected automatic retry"))
+					try {
+						await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+							"API request failed",
+						)
+						expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", error.message)
+						expect(backoff).not.toHaveBeenCalled()
+						expect(create).toHaveBeenCalledTimes(1)
+					} finally {
+						await task.dispose()
+					}
+				},
+			)
+
 			it("forwards the caller's options to the context-window retry recursion", async () => {
 				const task = await createRetryForwardingTask()
 				vi.spyOn(getTaskTestAccess(task), "handleContextWindowExceededError").mockResolvedValue(undefined)

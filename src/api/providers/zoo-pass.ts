@@ -16,6 +16,6 @@ export const ZOO_PASS_SERVICE: ZooService = {
 // serves only the models included in the subscriber's pass.
 export class ZooPassHandler extends ZooGatewayHandler {
 	constructor(options: ApiHandlerOptions) {
-		super(options, ZOO_PASS_SERVICE)
+		super({ ...options, openAiHeaders: undefined }, ZOO_PASS_SERVICE)
 	}
 }

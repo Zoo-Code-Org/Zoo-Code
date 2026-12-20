@@ -299,17 +299,6 @@ const ApiOptions = ({
 			return
 		}
 
-		// Zoo Gateway renders its own auth-state error inline (sign-in card in
-		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
-		// without re-running this effect or threading auth state through validation.
-		if (
-			apiConfiguration.apiProvider === providerIdentifiers.zooPass ||
-			apiConfiguration.apiProvider === providerIdentifiers.zooGateway
-		) {
-			setErrorMessage(undefined)
-			return
-		}
-
 		const apiValidationResult = validateApiConfigurationExcludingModelErrors(
 			apiConfiguration,
 			t,
@@ -441,17 +430,11 @@ const ApiOptions = ({
 			}
 		}
 
-		const zooGatewayIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooGateway)
-		if (zooGatewayIndex > 0) {
-			const [zooGatewayOption] = options.splice(zooGatewayIndex, 1)
-			options.unshift(zooGatewayOption)
-		}
+		const gatewayIndex = options.findIndex((option) => option.value === providerIdentifiers.zooGateway)
+		if (gatewayIndex > 0) options.unshift(...options.splice(gatewayIndex, 1))
 
-		const zooPassIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooPass)
-		if (zooPassIndex > 0) {
-			const [zooPassOption] = options.splice(zooPassIndex, 1)
-			options.unshift(zooPassOption)
-		}
+		const passIndex = options.findIndex((option) => option.value === providerIdentifiers.zooPass)
+		if (passIndex >= 0 && passIndex < options.length - 1) options.push(...options.splice(passIndex, 1))
 
 		return options
 	}, [organizationAllowList, apiConfiguration.apiProvider, fromWelcomeView])

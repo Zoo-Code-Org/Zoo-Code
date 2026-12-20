@@ -89,6 +89,62 @@ describe("ProviderSettingsManager", () => {
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
 	})
 
+	it("preserves a Pass profile that claims the Gateway seed name before the write", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Zoo Gateway",
+				apiConfigs: { "Zoo Gateway": { id: "pass-id", apiProvider: providerIdentifiers.zooPass } },
+			}),
+		)
+
+		await expect(
+			providerSettingsManager.saveConfig(
+				"Zoo Gateway",
+				{ apiProvider: providerIdentifiers.zooGateway },
+				{
+					ifAbsent: true,
+				},
+			),
+		).resolves.toBe("pass-id")
+		expect(mockSecrets.store).not.toHaveBeenCalled()
+	})
+
+	it("clears the Zoo token from the latest saved profile without changing selection or model", async () => {
+		const currentProfile = {
+			id: "pass-id",
+			apiProvider: providerIdentifiers.zooPass,
+			zooPassModelId: "new-model",
+			zooSessionToken: "old-token",
+		}
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Anthropic",
+				apiConfigs: {
+					"Renamed Pass": currentProfile,
+					Anthropic: { id: "other-id", apiProvider: providerIdentifiers.anthropic },
+				},
+			}),
+		)
+
+		await providerSettingsManager.clearZooProfileToken("missing-id")
+		await providerSettingsManager.clearZooProfileToken("other-id")
+		await providerSettingsManager.clearZooProfileToken(currentProfile.id)
+
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved).toMatchObject({
+			currentApiConfigName: "Anthropic",
+			apiConfigs: {
+				"Renamed Pass": {
+					id: currentProfile.id,
+					apiProvider: currentProfile.apiProvider,
+					zooPassModelId: "new-model",
+				},
+			},
+		})
+		expect(saved.apiConfigs["Renamed Pass"]).not.toHaveProperty("zooSessionToken")
+	})
+
 	describe("initialize", () => {
 		it("should not write to storage when secrets.get returns null", async () => {
 			// Mock readConfig to return null

@@ -34,6 +34,10 @@ export function useZooGatewayRouterModelsSync() {
 					const zooModels = partial[zooProvider]
 					if (zooModels && Object.keys(zooModels).length > 0) {
 						queryClient.setQueryData<RouterModels>(
+							[RouterModelsMessageType.routerModels, zooProvider],
+							partial,
+						)
+						queryClient.setQueryData<RouterModels>(
 							[RouterModelsMessageType.routerModels, allRouterModelsProvider],
 							(current) => (current ? { ...current, [zooProvider]: zooModels } : partial),
 						)

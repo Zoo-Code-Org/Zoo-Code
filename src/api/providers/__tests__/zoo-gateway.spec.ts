@@ -96,6 +96,7 @@ vitest.mock("../../../services/zoo-code-auth", () => ({
 	clearZooCodeToken: vitest.fn(async () => {
 		mockSessionCleared.value = true
 		mockGetCachedZooCodeToken.mockReturnValue(undefined)
+		return true
 	}),
 }))
 
@@ -902,6 +903,18 @@ describe("ZooGatewayHandler", () => {
 			expect(openExternal).toHaveBeenCalledTimes(1)
 		})
 
+		it("preserves the Zoo session when a custom authorization header gets a 401", async () => {
+			const handler = new ZooGatewayHandler({
+				...mockOptions,
+				openAiHeaders: { authorization: "Bearer custom-token" },
+			})
+			mockCreate.mockRejectedValueOnce(makeApiError(401))
+
+			await expect(drainCreateMessage(handler)).rejects.toThrow()
+			expect(clearZooCodeToken).not.toHaveBeenCalled()
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
 		it("does not open a URL on 401 when the user dismisses the prompt", async () => {
 			const handler = new ZooGatewayHandler(mockOptions)
 			mockCreate.mockImplementation(function () {
@@ -1227,7 +1240,7 @@ describe("ZooGatewayHandler", () => {
 			expect(handler.getModel().info.inputPrice).toBe(0)
 		})
 
-		it("force-refreshes before negative-caching when shared catalog is stale", async () => {
+		it("does not repeat a live catalog lookup when the model is absent", async () => {
 			const { getModels, refreshModels } = await import("../fetchers/modelCache")
 			vitest.mocked(getModels).mockResolvedValueOnce({
 				"anthropic/claude-sonnet-4": {
@@ -1239,16 +1252,6 @@ describe("ZooGatewayHandler", () => {
 					outputPrice: 15,
 				},
 			})
-			vitest.mocked(refreshModels).mockResolvedValueOnce({
-				"alibaba/qwen3.8-max": {
-					maxTokens: 65536,
-					contextWindow: 1_000_000,
-					supportsImages: true,
-					supportsPromptCache: true,
-					inputPrice: 0.222,
-					outputPrice: 0.667,
-				},
-			})
 
 			const handler = new ZooGatewayHandler({
 				...mockOptions,
@@ -1258,9 +1261,8 @@ describe("ZooGatewayHandler", () => {
 			await handler.ensureModelFetched()
 
 			expect(getModels).toHaveBeenCalled()
-			expect(refreshModels).toHaveBeenCalled()
-			expect(handler.getModel().info.inputPrice).toBe(0.222)
-			expect(handler.getModel().info.outputPrice).toBe(0.667)
+			expect(refreshModels).not.toHaveBeenCalled()
+			expect(handler.getModel().info.inputPrice).toBe(0)
 
 			vitest.mocked(getModels).mockClear()
 			vitest.mocked(refreshModels).mockClear()

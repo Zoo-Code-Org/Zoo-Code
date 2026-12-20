@@ -18,7 +18,11 @@ import { ApiErrorMessage } from "../ApiErrorMessage"
 
 type ZooGatewayProps = {
 	apiConfiguration: ProviderSettings
-	setApiConfigurationField: (field: keyof ProviderSettings, value: ProviderSettings[keyof ProviderSettings]) => void
+	setApiConfigurationField: (
+		field: keyof ProviderSettings,
+		value: ProviderSettings[keyof ProviderSettings],
+		isUserAction?: boolean,
+	) => void
 	routerModels?: RouterModels
 	organizationAllowList: OrganizationAllowList
 	modelValidationError?: string
@@ -96,7 +100,7 @@ const ZooProviderSettings = ({
 		}
 
 		if (!currentModelId || !modelIds.includes(currentModelId)) {
-			setApiConfigurationField(modelIdKey, resolvedDefaultModelId)
+			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, false)
 		}
 	}, [currentModelId, modelIdKey, modelIds, resolvedDefaultModelId, setApiConfigurationField])
 

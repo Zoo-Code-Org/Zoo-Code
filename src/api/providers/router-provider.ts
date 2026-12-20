@@ -89,8 +89,8 @@ export abstract class RouterProvider extends BaseProvider {
 				// model. Force a provider refresh before recording a miss so
 				// newly listed models are not blocked for MISSING_MODEL_RETRY_MS.
 				// Auth-scoped providers already bypass that cache in getModels;
-				// refreshModels is then a no-op extra live fetch only on true misses.
-				if (!models[id]) {
+				// a second live lookup cannot repair a stale shared-cache result.
+				if (!models[id] && !this.getModelCacheScope()?.authScoped) {
 					models = await refreshModels(fetchOptions, this)
 					this.models = models
 				}

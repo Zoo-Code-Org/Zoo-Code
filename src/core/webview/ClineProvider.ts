@@ -2573,6 +2573,33 @@ export class ClineProvider
 
 	// Zoo Code Auth
 
+	async clearZooProfileTokens(): Promise<void> {
+		await this.enqueueProviderProfileMutation(
+			async () => {
+				const isZooProvider = (provider: ProviderSettings["apiProvider"]) =>
+					provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+				const profiles = await this.providerSettingsManager.listConfig()
+
+				for (const entry of profiles) {
+					if (!isZooProvider(entry.apiProvider)) continue
+
+					try {
+						await this.providerSettingsManager.clearZooProfileToken(entry.id)
+					} catch (error) {
+						this.log(`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${error}`)
+					}
+				}
+
+				const { zooSessionToken, ...settings } = this.contextProxy.getProviderSettings()
+				if (isZooProvider(settings.apiProvider)) {
+					if (zooSessionToken) await this.contextProxy.setValue("zooSessionToken", undefined)
+					this.updateTaskApiHandlerIfNeeded(settings, { forceRebuild: true })
+				}
+			},
+			{ runToCompletion: true },
+		)
+	}
+
 	async handleZooCodeCallback(token: string) {
 		// Auth mutation (token storage, subscription check, success toast) was already
 		// performed by handleAuthCallback() in handleUri.ts before this method was called.
@@ -2606,17 +2633,18 @@ export class ClineProvider
 			const allProfiles = await this.providerSettingsManager.listConfig()
 			const zooProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
 
-			if (zooProfiles.length === 0) {
-				// No existing zoo-gateway profile — create the canonical default.
-				const newConfiguration: ProviderSettings = {
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: token,
-					zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					zooGatewayBaseUrl: derivedGatewayBaseUrl,
-				}
-				// Activate only if zoo-gateway was the active provider (shouldn't happen if
-				// no profiles exist, but defensive).
-				await this.upsertProviderProfile("Zoo Gateway", newConfiguration, isZooGatewayActive)
+			if (zooProfiles.length === 0 && !allProfiles.some((profile) => profile.name === "Zoo Gateway")) {
+				await this.providerSettingsManager.saveConfig(
+					"Zoo Gateway",
+					{
+						apiProvider: providerIdentifiers.zooGateway,
+						zooSessionToken: token,
+						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
+						zooGatewayBaseUrl: derivedGatewayBaseUrl,
+					},
+					{ ifAbsent: true },
+				)
+				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 			} else {
 				// Update every existing zoo-gateway profile with the new token and the
 				// derived base URL so that environment-specific routing stays consistent.

@@ -3522,57 +3522,10 @@ export const webviewMessageHandler = async (
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
 
-				// Check provider identity so renamed and inactive Zoo profiles also lose their session tokens.
 				try {
-					const allProfiles = await provider.providerSettingsManager.listConfig()
-					const currentSettings = provider.contextProxy.getProviderSettings()
-					const currentApiConfigName = provider.contextProxy.getValues().currentApiConfigName
-
-					for (const entry of allProfiles) {
-						if (
-							entry.apiProvider !== providerIdentifiers.zooGateway &&
-							entry.apiProvider !== providerIdentifiers.zooPass
-						) {
-							continue
-						}
-
-						// Isolate per-profile failures: a corrupted profile or a failed write
-						// for one entry must not abort cleanup of the remaining profiles,
-						// otherwise sign-out would leave later profiles with a stale token.
-						try {
-							const profile = await provider.providerSettingsManager.getProfile({ name: entry.name })
-							const { zooSessionToken: _removed, ...cleanedProfile } = profile
-
-							// If this is the currently active profile, ALWAYS push to the in-memory
-							// handler — even when the persisted profile has already been cleared —
-							// because currentSettings (and therefore the live API handler) may still
-							// carry a stale token from before sign-out. Persisted-only profiles get
-							// rewritten only when they previously had a token to avoid no-op disk writes.
-							const isThisProfileActive =
-								currentSettings.apiProvider === entry.apiProvider && currentApiConfigName === entry.name
-
-							if (isThisProfileActive) {
-								await provider.upsertProviderProfile(entry.name, cleanedProfile, true)
-								provider.log(
-									`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile and updated in-memory handler`,
-								)
-							} else if (profile.zooSessionToken) {
-								await provider.providerSettingsManager.saveConfig(entry.name, cleanedProfile)
-								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
-							}
-						} catch (profileError) {
-							// Log but continue to the next profile so one failure doesn't
-							// leave other profiles holding a stale token.
-							provider.log(
-								`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${profileError instanceof Error ? profileError.message : String(profileError)}`,
-							)
-						}
-					}
+					await provider.clearZooProfileTokens()
 				} catch (profileError) {
-					// listConfig itself failed — nothing to iterate.
-					provider.log(
-						`[zooCodeSignOut] Failed to list profiles for token cleanup: ${profileError instanceof Error ? profileError.message : String(profileError)}`,
-					)
+					provider.log(`[zooCodeSignOut] Failed to clear saved profile tokens: ${profileError}`)
 				}
 
 				await provider.postStateToWebview()

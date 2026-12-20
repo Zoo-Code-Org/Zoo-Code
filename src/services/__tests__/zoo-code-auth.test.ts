@@ -159,6 +159,19 @@ describe("zoo-code-auth", () => {
 	})
 
 	describe("clearZooCodeToken", () => {
+		it("preserves a replacement session when an earlier request returns 401", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("old-token")
+			const signIn = setZooCodeToken("new-token")
+			const lateRejection = clearZooCodeToken("old-token", "old-token")
+
+			await signIn
+			await expect(lateRejection).resolves.toBe(false)
+			expect(getCachedZooCodeToken()).toBe("new-token")
+			await expect(clearZooCodeToken("new-token")).resolves.toBe(true)
+			expect(getCachedZooCodeToken()).toBe("")
+		})
+
 		it("clears the cached token", async () => {
 			await initZooCodeAuth(mockContext)
 			await setZooCodeToken("zoo_ext_test_token")

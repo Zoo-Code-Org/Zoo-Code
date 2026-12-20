@@ -79,7 +79,4 @@ export const PROVIDERS: Array<{ value: string; label: string; proxy: boolean }> 
 	{ value: providerIdentifiers.baseten, label: "Baseten", proxy: false },
 	{ value: providerIdentifiers.unbound, label: "Unbound", proxy: false },
 	{ value: providerIdentifiers.poe, label: "Poe", proxy: false },
-].sort((a, b) => {
-	const priority = Number(b.value === providerIdentifiers.zooPass) - Number(a.value === providerIdentifiers.zooPass)
-	return priority || a.label.localeCompare(b.label)
-})
+].sort((a, b) => a.label.localeCompare(b.label))

@@ -7,7 +7,7 @@ import { createTestQueryClient } from "@/utils/test-utils"
 import { renderHook, waitFor } from "@testing-library/react"
 import type { Mock } from "vitest"
 
-import type { ModelInfo, RouterModels } from "@roo-code/types"
+import { providerIdentifiers, type ModelInfo, type RouterModels } from "@roo-code/types"
 
 import { useZooGatewayRouterModelsSync } from "../useZooGatewayRouterModelsSync"
 import { fetchRouterModels } from "../useRouterModels"
@@ -26,7 +26,8 @@ const modelInfo: ModelInfo = {
 	supportsPromptCache: false,
 }
 
-const zooModels = { "anthropic/claude-sonnet-4": modelInfo }
+const gatewayModels = { "anthropic/claude-sonnet-4": modelInfo }
+const passModels = { "zai/glm-5.3-flash": modelInfo }
 
 // Test fixtures intentionally carry a single provider key; RouterModels requires
 // every provider key, so cast through unknown for these partial literals.
@@ -47,7 +48,9 @@ const makeQueryClient = () => createTestQueryClient()
 beforeEach(() => {
 	vi.clearAllMocks()
 	mockFetchRouterModels.mockImplementation(async (provider) =>
-		asRouterModels({ [provider ?? "zoo-gateway"]: zooModels }),
+		provider === providerIdentifiers.zooPass
+			? asRouterModels({ "zoo-pass": passModels })
+			: asRouterModels({ "zoo-gateway": gatewayModels }),
 	)
 })
 
@@ -86,12 +89,20 @@ describe("useZooGatewayRouterModelsSync", () => {
 		setAuthenticated(true)
 		rerender()
 
-		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledTimes(2))
+		await waitFor(() => {
+			expect(mockFetchRouterModels.mock.calls).toEqual(expect.arrayContaining([["zoo-gateway"], ["zoo-pass"]]))
+			expect(mockFetchRouterModels).toHaveBeenCalledTimes(2)
+			expect(queryClient.getQueryData(["routerModels", "zoo-gateway"])).toEqual({
+				"zoo-gateway": gatewayModels,
+			})
+			expect(queryClient.getQueryData(["routerModels", "zoo-pass"])).toEqual({ "zoo-pass": passModels })
+		})
 	})
 
 	it("merges into the routerModels cache without clobbering other providers", async () => {
 		setAuthenticated(true)
 		const queryClient = makeQueryClient()
+		queryClient.setQueryData(["routerModels", "zoo-pass"], asRouterModels({ "zoo-pass": {} }))
 		const existingOpenrouter = { "openai/gpt-4": modelInfo }
 		queryClient.setQueryData(["routerModels", "all"], asRouterModels({ openrouter: existingOpenrouter }))
 
@@ -100,9 +111,10 @@ describe("useZooGatewayRouterModelsSync", () => {
 
 		await waitFor(() => {
 			const cached = queryClient.getQueryData<RouterModels>(["routerModels", "all"])
-			expect(cached?.["zoo-gateway"]).toEqual(zooModels)
-			expect(cached?.["zoo-pass"]).toEqual(zooModels)
+			expect(cached?.["zoo-gateway"]).toEqual(gatewayModels)
+			expect(cached?.["zoo-pass"]).toEqual(passModels)
 			expect(cached?.openrouter).toEqual(existingOpenrouter)
+			expect(queryClient.getQueryData(["routerModels", "zoo-pass"])).toEqual({ "zoo-pass": passModels })
 		})
 	})
 

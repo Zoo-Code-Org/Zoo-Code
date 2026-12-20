@@ -14,6 +14,7 @@ import {
 	type ProviderName,
 	isProviderName,
 	isRetiredProvider,
+	providerIdentifiers,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -418,13 +419,23 @@ export class ProviderSettingsManager {
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
+	 * When ifAbsent is set, return the existing profile ID without updating that profile.
 	 */
-	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
+	public async saveConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: { ifAbsent?: boolean } = {},
+	): Promise<string> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 				// Preserve the existing ID if this is an update to an existing config.
-				const existingId = providerProfiles.apiConfigs[name]?.id
+				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
+					? providerProfiles.apiConfigs[name]
+					: undefined
+				if (options.ifAbsent && existing) return existing.id || ""
+
+				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
 				const normalizedConfig = downgradeLegacyRooConfig(config as Record<string, unknown>)
 					.config as ProviderSettingsWithId
@@ -444,6 +455,24 @@ export class ProviderSettingsManager {
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
 		}
+	}
+
+	/** Remove only the session token from the current saved profile. */
+	public async clearZooProfileToken(profileId: string): Promise<void> {
+		await this.lock(async () => {
+			const profiles = await this.load()
+			const profile = Object.values(profiles.apiConfigs).find((config) => config.id === profileId)
+			if (
+				!profile?.zooSessionToken ||
+				(profile.apiProvider !== providerIdentifiers.zooGateway &&
+					profile.apiProvider !== providerIdentifiers.zooPass)
+			) {
+				return
+			}
+
+			delete profile.zooSessionToken
+			await this.store(profiles)
+		})
 	}
 
 	public async getProfile(

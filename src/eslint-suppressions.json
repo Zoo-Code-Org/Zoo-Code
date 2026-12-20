@@ -966,7 +966,7 @@
 	},
 	"core/webview/__tests__/webviewMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 28
+			"count": 22
 		}
 	},
 	"core/webview/messageEnhancer.ts": {

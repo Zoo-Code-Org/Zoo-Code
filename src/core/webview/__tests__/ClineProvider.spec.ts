@@ -9214,8 +9214,29 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
 		})
 
+		it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+			"clears the active %s token without reactivating the profile",
+			async (apiProvider) => {
+				const entry = { name: "Renamed profile", id: "zoo-profile", apiProvider }
+				const settings = { id: entry.id, apiProvider, zooPassModelId: "zai/glm-5.3-flash" }
+				const manager = provider.providerSettingsManager
+				vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
+				const clearSavedToken = vi.spyOn(manager, "clearZooProfileToken").mockResolvedValue(undefined)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					...settings,
+					zooSessionToken: "old",
+				})
+				const setValue = vi.spyOn(provider.contextProxy, "setValue").mockResolvedValue(undefined)
+
+				await provider.clearZooProfileTokens()
+
+				expect(clearSavedToken).toHaveBeenCalledExactlyOnceWith(entry.id)
+				expect(setValue).toHaveBeenCalledExactlyOnceWith("zooSessionToken", undefined)
+			},
+		)
+
 		describe("handleZooCodeCallback", () => {
-			it("creates a Zoo Gateway profile when none exists", async () => {
+			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9225,24 +9246,33 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
 					currentApiConfigName: "Anthropic",
 				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				const saveConfig = vi.fn().mockResolvedValue("profile-id")
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([]),
+					saveConfig,
+					listConfig: vi
+						.fn()
+						.mockResolvedValue(
+							taken ? [{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooPass }] : [],
+						),
 				}
 
 				await provider.handleZooCodeCallback("zoo_ext_token")
 
 				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-				expect(upsertSpy).toHaveBeenCalledWith(
+				if (taken) {
+					expect(saveConfig).not.toHaveBeenCalled()
+					return
+				}
+				expect(saveConfig).toHaveBeenCalledWith(
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
 						zooSessionToken: "zoo_ext_token",
 						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
-					false,
+					{ ifAbsent: true },
 				)
 			})
 
