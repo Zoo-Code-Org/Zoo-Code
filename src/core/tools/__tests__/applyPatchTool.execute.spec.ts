@@ -41,9 +41,13 @@ describe("ApplyPatchTool.execute", () => {
 		| "say"
 		| "processQueuedMessages"
 		| "didEditFile"
-		| "diffViewProvider"
-		| "providerRef"
-	>
+	> & {
+		diffViewProvider: Pick<
+			Task["diffViewProvider"],
+			"open" | "update" | "scrollToFirstDiff" | "revertChanges" | "reset"
+		>
+		providerRef: Pick<Task["providerRef"], "deref">
+	}
 	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
 	let mockHandleError: MockedFunction<(...args: unknown[]) => Promise<void>>
 	let mockPushToolResult: MockedFunction<(...args: unknown[]) => void>
@@ -74,8 +78,8 @@ describe("ApplyPatchTool.execute", () => {
 				scrollToFirstDiff: vi.fn(),
 				revertChanges: vi.fn<() => Promise<void>>(),
 				reset: vi.fn<() => Promise<void>>(),
-			} as Task["diffViewProvider"],
-			providerRef: { deref: () => undefined } as Task["providerRef"],
+			},
+			providerRef: { deref: () => undefined },
 		}
 
 		mockAskApproval = vi.fn().mockResolvedValue(true)
