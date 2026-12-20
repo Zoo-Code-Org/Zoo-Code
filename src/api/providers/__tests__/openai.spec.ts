@@ -425,22 +425,33 @@ describe("OpenAiHandler", () => {
 			["o3-mini", false],
 		])("honors a caller-owned deadline for %s with streaming=%s", async (openAiModelId, openAiStreamingEnabled) => {
 			const handler = new OpenAiHandler({ ...mockOptions, openAiModelId, openAiStreamingEnabled })
-			const signal = new AbortController().signal
+			const controller = new AbortController()
+			const signal = controller.signal
 			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Summarize this task." }]
 
-			await collectStream(
-				handler.createMessage("system", messages, {
-					taskId: "task",
-					timeoutMs: 86_400_000,
-					abortSignal: signal,
-				}),
-			)
+			// Drive the request to its first yield: the bridge is built and the SDK call is issued,
+			// but the generator suspends, so the bridge is still attached when we abort below.
+			const stream = handler.createMessage("system", messages, {
+				taskId: "task",
+				timeoutMs: 86_400_000,
+				abortSignal: signal,
+			})
+			await stream.next()
 
 			expect(mockCreate).toHaveBeenCalledWith(
 				expect.objectContaining({ model: openAiModelId }),
-				expect.objectContaining({ timeout: 86_400_000, signal }),
+				expect.objectContaining({ timeout: 86_400_000, signal: expect.any(AbortSignal) }),
 			)
 			expect(mockCreate.mock.calls.at(-1)?.[0]?.stream ?? false).toBe(openAiStreamingEnabled)
+
+			// The SDK received a live bridged signal, never the caller's own object
+			const forwarded = mockCreate.mock.calls.at(-1)?.[1]?.signal
+			expect(forwarded).toBeInstanceOf(AbortSignal)
+			expect(forwarded).not.toBe(signal)
+
+			// Aborting the caller still propagates to the forwarded signal
+			controller.abort()
+			expect(forwarded?.aborted).toBe(true)
 		})
 
 		const systemPrompt = "You are a helpful assistant."
@@ -710,7 +721,7 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
 		})
 
@@ -730,7 +741,7 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: mockOptions.openAiModelId }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
 		})
 
@@ -1443,7 +1454,9 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: mockOptions.openAiModelId, stream: true }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		it("should pass the metadata abort signal to the non-streaming createMessage request", async () => {
@@ -1457,7 +1470,9 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: mockOptions.openAiModelId }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		it("should pass the metadata abort signal to the o3-family streaming request", async () => {
@@ -1471,7 +1486,9 @@ describe("OpenAiHandler", () => {
 				expect.objectContaining({ model: "o3-mini", stream: true }),
 				expect.anything(),
 			)
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		it("should pass the metadata abort signal to the o3-family non-streaming request", async () => {
@@ -1486,7 +1503,9 @@ describe("OpenAiHandler", () => {
 			const first = await gen.next()
 			expect(first.value).toEqual({ type: "text", text: "Test response" })
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), expect.anything())
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		it("should keep the Azure AI Inference path while passing the abort signal", async () => {
@@ -1500,7 +1519,9 @@ describe("OpenAiHandler", () => {
 			const gen = azureHandler.createMessage("system prompt", [], metadata)
 			await gen.next()
 			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		// The Azure path test above covers createMessage and the completePrompt signal test
@@ -1520,30 +1541,49 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(capturedRequestOptions()).toMatchObject({ path: "/models/chat/completions" })
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 		it("should pass the completePrompt abort signal to the request", async () => {
 			const controller = new AbortController()
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
 			expect(result).toBe("response")
-			expect(capturedRequestOptions()?.signal).toBe(controller.signal)
+			// Request-owned signal mirrors the caller; cancellation tests prove the mirroring.
+			expect(capturedRequestOptions()?.signal).toBeInstanceOf(AbortSignal)
+			expect(capturedRequestOptions()?.signal).not.toBe(controller.signal)
 		})
 
 		it("should merge the completePrompt abort signal and timeout into a single request signal", async () => {
 			const controller = new AbortController()
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
-			await handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+			// Park the SDK call so the request-owned signal stays bridged while the caller aborts.
+			let releaseCreate = () => {}
+			const createGate = new Promise<void>((resolve) => {
+				releaseCreate = resolve
+			})
+			mockCreate.mockImplementationOnce(async () => {
+				await createGate
+				return { choices: [{ message: { content: "response" } }] }
+			})
+			const resultPromise = handler.completePrompt("test prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 5000,
+			})
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+
 			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			// One request-owned signal bridges the caller signal and the timeout; it is not the
+			// caller's own signal, and a positive timeoutMs is forwarded as the SDK timeout.
 			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal.aborted).toBe(false)
-			// The merged signal must follow the caller's controller: a regression
-			// that drops options.abortSignal (keeping only the timeout signal)
-			// would stop aborting here and fail the test.
-			controller.abort()
-			expect(requestOptions?.signal.aborted).toBe(true)
-			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 			expect(requestOptions?.timeout).toBe(5000)
+			// Aborting the caller while the request is pending aborts that single merged signal.
+			controller.abort()
+			await vi.waitFor(() => expect(requestOptions?.signal?.aborted).toBe(true))
+			releaseCreate()
+			const rejection: unknown = await resultPromise.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
 		})
 
 		it("should abort the merged request signal on the deadline while the caller signal stays live", async () => {
@@ -2253,7 +2293,7 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				path: "/models/chat/completions",
 			})
 		})
@@ -2512,7 +2552,7 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini", stream: true }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
 		})
 
@@ -2536,7 +2576,7 @@ describe("OpenAiHandler", () => {
 			)
 
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "o3-mini" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 				...(baseUrl ? { path: "/models/chat/completions" } : {}),
 			})
 		})

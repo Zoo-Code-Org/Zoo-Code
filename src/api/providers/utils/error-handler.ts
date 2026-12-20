@@ -87,7 +87,12 @@ export function handleProviderError(
 
 	if (error instanceof Error) {
 		const anyErr = error as any
-		const msg = anyErr?.error?.metadata?.raw || error.message || ""
+		// metadata.raw is provider-supplied and can be an object: only a non-empty string
+		// may feed the message checks below, so fall back to error.message instead of
+		// handing the object to them (msg.includes would throw a TypeError that escapes
+		// the handler and drops the status).
+		const raw = anyErr?.error?.metadata?.raw
+		const msg = (typeof raw === "string" && raw) || error.message || ""
 
 		// Log the original error details for debugging
 		console.error(`[${providerName}] API error:`, {

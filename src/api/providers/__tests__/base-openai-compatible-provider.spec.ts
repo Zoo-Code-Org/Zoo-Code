@@ -703,25 +703,70 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			expect(result).toBe("response")
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
 		})
 
 		it("should merge the completePrompt abort signal and timeoutMs into one request signal", async () => {
 			const controller = new AbortController()
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
-
-			await handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+			// Park the SDK call so the request-owned signal stays bridged while the caller aborts.
+			let releaseCreate = () => {}
+			const createGate = new Promise<void>((resolve) => {
+				releaseCreate = resolve
+			})
+			mockCreate.mockImplementationOnce(async () => {
+				await createGate
+				return { choices: [{ message: { content: "response" } }] }
+			})
+			const resultPromise = handler.completePrompt("test prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 5000,
+			})
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
 
 			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
 			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal.aborted).toBe(false)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
 			expect(requestOptions?.timeout).toBe(5000)
-			// A timeout-only merged signal would still pass the assertions above;
-			// aborting the caller's controller proves caller cancellation survives.
+			// Aborting the caller while the request is pending aborts the single merged signal.
 			controller.abort()
-			expect(requestOptions?.signal.aborted).toBe(true)
+			await vi.waitFor(() => expect(requestOptions?.signal?.aborted).toBe(true))
+			releaseCreate()
+			const rejection: unknown = await resultPromise.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
+		})
+
+		it("should not accumulate abort listeners on the caller signal across repeated requests", async () => {
+			// Counting double: records addEventListener/removeEventListener on the reusable caller
+			// signal so a leaked bridge listener shows up as added - removed > 0.
+			let added = 0
+			let removed = 0
+			const callerSignal = {
+				aborted: false,
+				addEventListener: () => {
+					added++
+				},
+				removeEventListener: () => {
+					removed++
+				},
+			} as unknown as AbortSignal
+
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "response" } }] })
+
+			const signals: Array<AbortSignal | undefined> = []
+			for (let i = 0; i < 3; i++) {
+				await handler.completePrompt("test prompt", { abortSignal: callerSignal })
+				signals.push(mockCreate.mock.calls[i]?.[1]?.signal)
+			}
+
+			// Every request bridges the caller signal and detaches its bridge listener when the
+			// request ends, so the caller's listener count returns to zero after each request.
+			expect(added - removed).toBe(0)
+			for (const signal of signals) {
+				expect(signal).toBeInstanceOf(AbortSignal)
+				expect(signal).not.toBe(callerSignal)
+			}
 		})
 
 		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {

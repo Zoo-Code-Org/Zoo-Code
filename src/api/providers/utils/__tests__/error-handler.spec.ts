@@ -250,6 +250,20 @@ describe("handleProviderError", () => {
 			expect(result.message).toContain("TestProvider completion error")
 		})
 
+		it("should fall back to the error message when metadata.raw is a non-string object", () => {
+			const error = Object.assign(new Error("upstream died"), {
+				status: 429,
+				error: { metadata: { raw: { detail: "rate limited" } } },
+			})
+
+			const result = handleProviderError(error, providerName)
+
+			// A non-string raw must not feed the message checks; the error's own message is
+			// used instead, and the numeric status is still preserved for retry backoff.
+			expect(result.message).toBe("TestProvider completion error: upstream died")
+			expect(getNumericHttpStatus(result)).toBe(429)
+		})
+
 		it("should handle non-Error exceptions", () => {
 			const error = { message: "Something went wrong" }
 

@@ -16,6 +16,7 @@ import { calculateApiCostOpenAI } from "../../shared/cost"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
 import {
+	bridgeExternalAbortSignal,
 	createAbortError,
 	hasUsableTimeout,
 	mergeAbortSignalAndTimeout,
@@ -355,12 +356,20 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// default, which can still expire before a larger per-request timeoutMs.
 		const requestTimeout = getRequestTimeoutMs(options?.timeoutMs)
 		const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
+		// The SDK keeps abort listeners on the signal it is handed and does not detach them
+		// after a successful response, so the reusable caller signal must not be forwarded
+		// directly: hand the SDK a request-owned signal bridged to the merged signal and
+		// detach the bridge when the request ends. Abort classification stays on the merged
+		// signal.
+		const bridge = bridgeExternalAbortSignal(requestSignal)
 		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
-			.setOption("signal", requestSignal)
+			.setOption("signal", bridge.signal)
 			.setOption("timeout", requestTimeout)
 			.build()
 
 		try {
+			// No race on purpose: the bridge aborts the SDK fetch, so a cancel settles with the
+			// SDK's own abort error, which the shipped timeout contract pins as error.cause.
 			const response = await this.client.chat.completions.create(params, requestConfig)
 
 			// A cancellation that lands while the response is in flight must not be reported as a
@@ -385,6 +394,8 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
 			throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+		} finally {
+			bridge.dispose()
 		}
 	}
 
