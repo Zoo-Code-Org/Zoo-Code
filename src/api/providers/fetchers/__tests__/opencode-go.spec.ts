@@ -278,6 +278,7 @@ describe("Opencode Go Fetchers", () => {
 				"qwen3.7-max",
 				"qwen3.8-max",
 				"qwen3.8-flash",
+				"qwen4-max",
 				"qwen3.7-plus",
 				"qwen3.6-plus",
 				"qwen3.5-plus",
