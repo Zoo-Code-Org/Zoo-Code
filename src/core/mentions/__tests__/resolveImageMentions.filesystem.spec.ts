@@ -92,6 +92,9 @@ describe("image mention filesystem boundaries", () => {
 	it("skips a file replaced during open", async () => {
 		const open = fs.open
 		const target = path.join(cwd, "visible.png")
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const rootStats = await lstat(cwd, { bigint: true })
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => (args[0] === cwd ? rootStats : lstat(...args)))
 		let swapped = false
 		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
 			await fs.rename(target, path.join(cwd, "original.png"))

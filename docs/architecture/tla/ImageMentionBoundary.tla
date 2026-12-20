@@ -13,6 +13,8 @@
 \* policy use different source values; real-code tests cover them).
 \* Third review: 1 covered (higher parent), 0 added, 0 gaps.
 \* Fourth review: 1 covered (first parent timing), 0 added, 0 gaps.
+\* Fifth review: 0 covered, 0 added, 1 gap (file replacement is outside
+\* the parent-boundary model; a real filesystem test checks it).
 \* Cost: five source cases, with one check and one read per case.
 \* Result: base 15 states passes. Four faults fail at 11, 12, 14,
 \* and 13 states. Real filesystem tests replay all five cases.
