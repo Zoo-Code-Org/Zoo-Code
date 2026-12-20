@@ -234,6 +234,30 @@ describe("projectClineMessageForRemote", () => {
 		expect(window.at(-1)?.text).toBe(`m${REMOTE_SNAPSHOT_MAX_MESSAGES + 39}`)
 	})
 
+	it("keeps a wide tool object inside the budget quickly, as valid JSON", () => {
+		const wide = Object.fromEntries(Array.from({ length: 8_000 }, (_, i) => [`key${i}`, "v".repeat(20)]))
+		const started = Date.now()
+		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: JSON.stringify(wide) }).text!
+		expect(Date.now() - started).toBeLessThan(2_000)
+		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
+		const parsed = JSON.parse(text) as Record<string, string>
+		expect(Object.keys(parsed)[0]).toBe("key0")
+		expect(Object.keys(parsed).length).toBeGreaterThan(1_000)
+	})
+
+	it("returns valid JSON for tool text too deeply nested to shape", () => {
+		const deep = "[".repeat(30_000) + "0" + "]".repeat(30_000)
+		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: deep }).text!
+		expect(() => JSON.parse(text)).not.toThrow()
+		const shallow = projectClineMessageForRemote({
+			ts: 1,
+			type: "ask",
+			ask: "command",
+			text: "x".repeat(60_000),
+		}).text!
+		expect(shallow.length).toBeLessThanOrEqual(REMOTE_MESSAGE_TEXT_MAX_CHARS)
+	})
+
 	it("keeps a snapshot inside the request size budget, newest messages first", () => {
 		const big = "b".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS)
 		const messages = Array.from({ length: REMOTE_SNAPSHOT_MAX_MESSAGES }, (_, i) => ({
@@ -244,7 +268,7 @@ describe("projectClineMessageForRemote", () => {
 			reasoning: big,
 		}))
 		const window = projectClineMessagesForSnapshot(messages)
-		expect(JSON.stringify(window).length).toBeLessThanOrEqual(REMOTE_SNAPSHOT_MAX_CHARS + window.length + 2)
+		expect(JSON.stringify(window).length).toBeLessThanOrEqual(REMOTE_SNAPSHOT_MAX_CHARS)
 		expect(window.length).toBeLessThan(messages.length)
 		expect(window.at(-1)?.ts).toBe(REMOTE_SNAPSHOT_MAX_MESSAGES - 1)
 	})
