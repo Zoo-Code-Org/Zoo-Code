@@ -78,6 +78,10 @@ export const minimaxModels = {
 			"MiniMax M3, MiniMax's frontier coding model with native multimodal (image and video) input and a 1M token context window, built for agent reasoning, tool calling, and long-context tasks. Prices reflect the permanent 50% discount; input, output, and cache read prices double for requests with over 512k input tokens. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.5": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -93,6 +97,10 @@ export const minimaxModels = {
 			"MiniMax M2.5, the latest MiniMax model with enhanced coding and agentic capabilities, building on the strengths of the M2 series. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.5-highspeed": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -108,6 +116,10 @@ export const minimaxModels = {
 			"MiniMax M2.5 highspeed: same performance as M2.5 but with faster response (approximately 100 tps vs 60 tps). See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Requires TokenPlan High-Speed subscription for use with TokenPlan keys. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.7": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -123,6 +135,10 @@ export const minimaxModels = {
 			"MiniMax M2.7, the latest MiniMax model with recursive self-improvement capabilities. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.7-highspeed": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -138,6 +154,10 @@ export const minimaxModels = {
 			"MiniMax M2.7 highspeed: same performance as M2.7 but with faster response (approximately 100 tps vs 60 tps). See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Requires TokenPlan High-Speed subscription for use with TokenPlan keys. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -153,6 +173,10 @@ export const minimaxModels = {
 			"MiniMax M2, a model born for Agents and code, featuring Top-tier Coding Capabilities, Powerful Agentic Performance, and Ultimate Cost-Effectiveness & Speed. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2-Stable": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -168,6 +192,10 @@ export const minimaxModels = {
 			"MiniMax M2 Stable (High Concurrency, Commercial Use), a model born for Agents and code, featuring Top-tier Coding Capabilities, Powerful Agentic Performance, and Ultimate Cost-Effectiveness & Speed. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.1": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,
@@ -183,6 +211,10 @@ export const minimaxModels = {
 			"MiniMax M2.1 builds on M2 with improved overall performance for agentic coding tasks and significantly faster response times. See pricing at https://platform.minimax.io/docs/guides/pricing-paygo. Note: When using TokenPlan, usage is billed per request, not per token.",
 	},
 	"MiniMax-M2.1-highspeed": {
+		// MiniMax no longer lists the M2 series on its models or pricing pages; only
+		// M4, M4-Highspeed, and M3.1-Flash plus legacy M3 remain available.
+		// https://platform.minimax.io/docs/guides/models-intro
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 204_800,
 		supportsImages: false,

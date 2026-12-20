@@ -70,4 +70,24 @@ describe("minimax registry", () => {
 			expect(minimaxModels[minimaxDefaultModelId]).toBeDefined()
 		})
 	})
+
+	describe("M2 series retirement", () => {
+		it("marks every M2-series entry as deprecated now that MiniMax only lists M4, M4-Highspeed, M3.1-Flash, and legacy M3", () => {
+			// https://platform.minimax.io/docs/guides/models-intro
+			const m2ModelIds = Object.keys(minimaxModels).filter((id) => id.startsWith("MiniMax-M2"))
+
+			expect(m2ModelIds.length).toBeGreaterThan(0)
+			for (const id of m2ModelIds) {
+				const info = minimaxModels[id as keyof typeof minimaxModels] as ModelInfo
+				expect(info.deprecated, id).toBe(true)
+			}
+		})
+
+		it("keeps M3 and M4 series entries selectable", () => {
+			for (const id of Object.keys(minimaxModels).filter((id) => !id.startsWith("MiniMax-M2"))) {
+				const info = minimaxModels[id as keyof typeof minimaxModels] as ModelInfo
+				expect(info.deprecated, id).toBeFalsy()
+			}
+		})
+	})
 })

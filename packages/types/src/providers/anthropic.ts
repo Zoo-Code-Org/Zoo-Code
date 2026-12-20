@@ -83,6 +83,9 @@ export const anthropicModels = {
 		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
 	},
 	"claude-sonnet-4-5": {
+		// Anthropic retired this model on November 30, 2026; partner platforms may still serve it.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
 		supportsImages: true,
@@ -107,6 +110,9 @@ export const anthropicModels = {
 		],
 	},
 	"claude-sonnet-4-20250514": {
+		// Anthropic retired this model on June 15, 2026; partner platforms may still serve it.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
 		supportsImages: true,
@@ -343,6 +349,9 @@ export const anthropicModels = {
 			"Claude Fable 5 is Anthropic's most capable widely released model for the most demanding reasoning and long-horizon agentic work.",
 	},
 	"claude-opus-4-5-20251101": {
+		// Anthropic deprecated this model on November 23, 2026; it retires January 22, 2027. Replaced by claude-opus-5-5.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -356,6 +365,9 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-opus-4-1-20250805": {
+		// Anthropic retired this model on August 5, 2026; partner platforms may still serve it.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -369,6 +381,9 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-opus-4-20250514": {
+		// Anthropic retired this model on June 15, 2026; partner platforms may still serve it.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -382,6 +397,9 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-3-7-sonnet-20250219:thinking": {
+		// Anthropic retired this model on February 19, 2026.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 128_000, // Unlocked by passing `beta` flag to the model. Otherwise, it's 64k.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -396,6 +414,9 @@ export const anthropicModels = {
 		requiredReasoningBudget: true,
 	},
 	"claude-3-7-sonnet-20250219": {
+		// Anthropic retired this model on February 19, 2026.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 8192, // Since we already have a `:thinking` virtual model we aren't setting `supportsReasoningBudget: true` here.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -408,6 +429,9 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.3, // $0.30 per million tokens
 	},
 	"claude-3-5-sonnet-20241022": {
+		// Anthropic retired this model on October 28, 2025.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 8192,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -420,6 +444,9 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.3, // $0.30 per million tokens
 	},
 	"claude-3-5-haiku-20241022": {
+		// Anthropic retired this model on February 19, 2026.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 8192,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -432,6 +459,9 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.1,
 	},
 	"claude-3-opus-20240229": {
+		// Anthropic retired this model on January 5, 2026.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 4096,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -444,6 +474,9 @@ export const anthropicModels = {
 		cacheReadsPrice: 1.5,
 	},
 	"claude-3-haiku-20240307": {
+		// Anthropic retired this model on April 20, 2026.
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		deprecated: true,
 		maxTokens: 4096,
 		contextWindow: 200_000,
 		supportsImages: true,

@@ -66,31 +66,80 @@ export const xaiModels = {
 		excludedTools: ["apply_diff"],
 	},
 	"grok-4.5": {
+		// Rates updated 2026-12-20 per https://docs.x.ai/developers/models/grok-4.5
 		maxTokens: 65_536,
 		contextWindow: 500_000,
 		supportsImages: true,
 		supportsPromptCache: true,
+		// Base rates apply below 200k prompt tokens. Requests at or above 200k
+		// prompt tokens bill at double these input and cache rates and 2x output.
 		inputPrice: 2.0,
 		outputPrice: 6.0,
-		cacheWritesPrice: 0.5,
-		cacheReadsPrice: 0.5,
+		cacheWritesPrice: 0.3,
+		cacheReadsPrice: 0.3,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
 		description:
-			"xAI's Grok 4.5 model with 500K context, configurable reasoning (low/medium/high), and agentic tool calling via Responses API.",
-		supportsReasoningEffort: ["low", "medium", "high"],
+			"xAI's Grok 4.5 model with 500K context, configurable reasoning (low/medium/high/xhigh), and agentic tool calling. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
 		reasoningEffort: "high",
 		includedTools: ["search_replace"],
 		excludedTools: ["apply_diff"],
 	},
 	"grok-4.20": {
+		// Rates and context updated 2026-12-20 per https://docs.x.ai/developers/models/grok-4.20
+		// and https://docs.x.ai/developers/models. `grok-4.20` aliases the
+		// `grok-4.20-0309-reasoning` model.
 		maxTokens: 65_536,
-		contextWindow: 2_000_000,
+		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
-		inputPrice: 2.0,
-		outputPrice: 6.0,
-		cacheWritesPrice: 0.5,
-		cacheReadsPrice: 0.5,
-		description: "xAI's flagship Grok 4.20 model with 2M context and reasoning support via Responses API.",
+		// Base rates apply below 200k prompt tokens. Requests at or above 200k
+		// prompt tokens bill at double these input and cache rates and 2x output.
+		inputPrice: 1.25,
+		outputPrice: 2.5,
+		cacheWritesPrice: 0.2,
+		cacheReadsPrice: 0.2,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"xAI's Grok 4.20 model with 1M context and reasoning support via Responses API. Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
+		includedTools: ["search_replace"],
+		excludedTools: ["apply_diff"],
+	},
+	"grok-4.3": {
+		// https://docs.x.ai/developers/models/grok-4.3
+		maxTokens: 65_536,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Base rates apply below 200k prompt tokens. Requests at or above 200k
+		// prompt tokens bill at double these input and cache rates and 2x output.
+		inputPrice: 1.25,
+		outputPrice: 2.5,
+		cacheWritesPrice: 0.2,
+		cacheReadsPrice: 0.2,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"xAI's Grok 4.3 model with 1M context, strong tool calling and instruction following, and configurable reasoning (none/low/medium/high/xhigh, default low). Long-context requests at or above 200k prompt tokens bill at 2x input and cache rates and 2x output.",
+		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh"],
+		reasoningEffort: "low",
 		includedTools: ["search_replace"],
 		excludedTools: ["apply_diff"],
 	},
