@@ -8,12 +8,16 @@ import type {
 } from "./types.js"
 
 const REQUEST_TIMEOUT_MS = 30_000
+// Above the largest valid command batch, image attachments included.
+export const MAX_RESPONSE_BYTES = 320 * 1024 * 1024
 
 export type ZooRemoteControlClientOptions = {
 	getBaseUrl: () => string
 	getSessionToken: () => string
 	fetchFn?: typeof fetch
 	log?: (message: string) => void
+	/** Plain HTTP to this machine, for a development build talking to a local server. */
+	allowLoopbackHttp?: boolean
 }
 
 /**
@@ -26,12 +30,14 @@ export class ZooRemoteControlClient {
 	private readonly getSessionToken: () => string
 	private readonly fetchFn: typeof fetch
 	private readonly log: (message: string) => void
+	private readonly allowLoopbackHttp: boolean
 
 	constructor(options: ZooRemoteControlClientOptions) {
 		this.getBaseUrl = options.getBaseUrl
 		this.getSessionToken = options.getSessionToken
 		this.fetchFn = options.fetchFn ?? fetch
 		this.log = options.log ?? (() => {})
+		this.allowLoopbackHttp = options.allowLoopbackHttp ?? false
 	}
 
 	async postPresence(presence: ZooRemotePresence): Promise<{ ok: boolean; status: number }> {
@@ -88,7 +94,7 @@ export class ZooRemoteControlClient {
 		}
 
 		const baseUrl = this.getBaseUrl().replace(/\/$/, "")
-		if (!isSecureBaseUrl(baseUrl)) {
+		if (!isAllowedBaseUrl(baseUrl, this.allowLoopbackHttp)) {
 			this.log(`[ZooRemoteControl] ${method} ${path} refused: the session token is only sent over HTTPS`)
 			return { ok: false, status: 0 }
 		}
@@ -121,7 +127,7 @@ export class ZooRemoteControlClient {
 				return { ok: true, status: response.status }
 			}
 
-			const json: unknown = await response.json()
+			const json: unknown = JSON.parse(await readBoundedText(response, MAX_RESPONSE_BYTES))
 			return { ok: true, status: response.status, body: schema.parse(json) }
 		} catch (error) {
 			this.log(
@@ -132,14 +138,39 @@ export class ZooRemoteControlClient {
 	}
 }
 
-/** Local development servers may use plain HTTP; anything else must be HTTPS. */
-function isSecureBaseUrl(baseUrl: string) {
+function isAllowedBaseUrl(baseUrl: string, allowLoopbackHttp: boolean) {
 	try {
 		const { protocol, hostname } = new URL(baseUrl)
-		return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname))
+		if (protocol === "https:") return true
+		return allowLoopbackHttp && protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname)
 	} catch {
 		return false
 	}
+}
+
+async function readBoundedText(response: Response, maxBytes: number) {
+	const declared = Number(response.headers.get("content-length"))
+	if (declared > maxBytes) {
+		releaseBody(response)
+		throw new Error(`response larger than ${maxBytes} bytes`)
+	}
+	if (!response.body) return ""
+
+	const reader = response.body.getReader()
+	const chunks: Uint8Array[] = []
+	let total = 0
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		total += value.byteLength
+		if (total > maxBytes) {
+			reader.cancel().catch(() => {})
+			throw new Error(`response larger than ${maxBytes} bytes`)
+		}
+		chunks.push(value)
+	}
+	const decoder = new TextDecoder()
+	return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("") + decoder.decode()
 }
 
 /** Unread bodies keep their connection busy until they are collected. Not awaited: a cloned body's cancel can stay pending. */
