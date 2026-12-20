@@ -395,11 +395,19 @@ describe("formatWorkbook", () => {
 		it("preserves trailing fields in the last accepted row before truncation", () => {
 			const workbook = new ExcelJS.Workbook()
 			const sheet = workbook.addWorksheet("Fields")
-			sheet.addRow(["value  ", ""])
-			sheet.addRow(["x".repeat(1024 * 1024)])
+			sheet.getCell("A1").value = "a"
+			sheet.getCell("D1").font = { bold: true }
+			sheet.getCell("A2").value = "b"
+			sheet.getCell("A3").value = "x".repeat(1024 * 1024)
 
 			const result = formatWorkbook(workbook)
-			expect(result).toBe("--- Sheet: Fields ---\nvalue  \t\n[... workbook text truncated ...]")
+			expect(result).toBe("--- Sheet: Fields ---\na\t\t\t\nb\n[... workbook text truncated ...]")
+		})
+
+		it("rethrows invalid cell values instead of reporting truncation", () => {
+			const workbook = new ExcelJS.Workbook()
+			workbook.addWorksheet("Invalid").getCell("A1").value = new Date(Number.NaN)
+			expect(() => formatWorkbook(workbook)).toThrow(RangeError)
 		})
 
 		it("reserves notice space at the exact output boundary", () => {
