@@ -432,26 +432,41 @@ describe("FileChangesPanel", () => {
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
 		})
 
-		it("keeps at most eight previews and falls back for oversized snapshots", () => {
+		it("preserves existing snapshots when the eight preview slots are occupied", () => {
 			const edits = Array.from({ length: 9 }, (_, index) =>
 				createEditWithOriginal({ path: "src/file-" + index, originalContent: "old\n", diff: "+recorded" }),
 			)
 			renderPanel(edits, "task")
 			fireEvent.click(screen.getByRole("button", { name: /9 file/ }))
-			for (const [index, row] of screen.getAllByTestId("accordian-toggle").entries()) {
+			const rows = screen.getAllByTestId("accordian-toggle")
+			for (const row of rows.slice(0, 8)) {
 				fireEvent.click(row)
 				const request = requestsOfType("readFileContent").at(-1)
 				respond({
 					type: "fileContent",
 					requestId: request.requestId,
-					fileContent: { path: request.text, content: index === 8 ? "x".repeat(256 * 1024 + 1) : "disk\n" },
+					fileContent: { path: request.text, content: "disk\n" },
 				})
 			}
+			fireEvent.click(rows[8])
 			const diffs = screen.getAllByTestId("accordian-code")
-			expect(diffs[0]).toHaveTextContent("+recorded")
-			expect(diffs[1]).toHaveTextContent("+disk")
+			expect(diffs[0]).toHaveTextContent("+disk")
+			expect(diffs[7]).toHaveTextContent("+disk")
 			expect(diffs[8]).toHaveTextContent("+recorded")
-			expect(requestsOfType("readFileContent")).toHaveLength(9)
+			expect(requestsOfType("readFileContent")).toHaveLength(8)
+		})
+
+		it("refreshes the expanded rows on panel reopen and accepts the exact snapshot length limit", () => {
+			renderPanel([createEditWithOriginal({ originalContent: "old\n", diff: "+recorded" })], "task")
+			expandRow()
+			respondWithFile("disk\n" + "x".repeat(256 * 1024 - 5))
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+disk")
+			const header = screen.getByRole("button", { name: /1 file/ })
+			fireEvent.click(header)
+			fireEvent.click(header)
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respondWithFile("x".repeat(256 * 1024 + 1))
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded")
 		})
 
 		it("keeps the recorded diff when the original cannot be loaded", () => {

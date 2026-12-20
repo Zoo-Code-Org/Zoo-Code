@@ -171,36 +171,44 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		)
 	}, [fileChanges])
 
-	const togglePath = useCallback(
-		(path: string) => {
-			expandedTaskIdRef.current = taskId
-			const entries = byPath.get(path)
-			if (!expandedPaths.has(path) && entries?.[0].hasOriginalContent) {
+	const requestSnapshots = useCallback(
+		(paths: Iterable<string>) => {
+			const next = new Map(snapshots)
+			for (const path of paths) {
+				if (next.size >= MAX_DISK_SNAPSHOTS) break
+				const entries = byPath.get(path)
+				if (!entries?.[0].hasOriginalContent || next.has(path)) continue
 				const requestId = crypto.randomUUID()
-				setSnapshots((prev) => {
-					const next = new Map(prev)
-					next.delete(path)
-					next.set(path, { requestId, taskId, requestTurn, entries })
-					const oldest = next.keys().next()
-					if (next.size > MAX_DISK_SNAPSHOTS && !oldest.done) next.delete(oldest.value)
-					return next
-				})
+				next.set(path, { requestId, taskId, requestTurn, entries })
 				vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
 			}
-			setExpandedPaths((prev) => {
-				const next = new Set(prev)
-				if (next.has(path)) next.delete(path)
-				else next.add(path)
-				return next
-			})
+			if (next.size !== snapshots.size) setSnapshots(next)
 		},
-		[byPath, expandedPaths, requestTurn, taskId],
+		[byPath, requestTurn, snapshots, taskId],
 	)
+
+	const togglePath = (path: string) => {
+		expandedTaskIdRef.current = taskId
+		const next = new Set(expandedPaths)
+		if (next.delete(path)) {
+			setExpandedPaths(next)
+			return
+		}
+		next.add(path)
+		setExpandedPaths(next)
+		requestSnapshots([path])
+	}
+
+	const togglePanel = (open: boolean) => {
+		setPanelExpanded(open)
+		if (open && expandedTaskIdRef.current === taskId) requestSnapshots(expandedPaths)
+	}
 
 	// Load the historical original if the host omitted it from the message.
 	useEffect(() => {
 		if (!panelExpanded || expandedTaskIdRef.current !== taskId) return
 		for (const path of expandedPaths) {
+			if (!snapshots.has(path)) continue
 			const entries = byPath.get(path)
 			if (!entries?.length) continue
 			const first = entries[0]
@@ -220,7 +228,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				})
 			}
 		}
-	}, [expandedPaths, byPath, originalContentByKey, panelExpanded, taskId])
+	}, [expandedPaths, byPath, originalContentByKey, panelExpanded, snapshots, taskId])
 
 	// Listen for fileContent and originalContent responses
 	useEffect(() => {
@@ -256,7 +264,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const fileCount = byPath.size
 
 	return (
-		<Collapsible open={panelExpanded} onOpenChange={setPanelExpanded} className={cn("px-3 shrink-0", className)}>
+		<Collapsible open={panelExpanded} onOpenChange={togglePanel} className={cn("px-3 shrink-0", className)}>
 			<CollapsibleTrigger
 				className={cn(
 					"flex items-center gap-2 w-full py-2 rounded-md text-left text-vscode-foreground",
