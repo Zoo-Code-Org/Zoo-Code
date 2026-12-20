@@ -9,9 +9,9 @@ function msg(overrides: Partial<ClineMessage>): ClineMessage {
 describe("parseRunSummary", () => {
 	it("counts tool steps by category", () => {
 		const data = parseRunSummary([
-			msg({ say: "tool", text: JSON.stringify({ tool: "readFile", path: "a.ts" }) }),
-			msg({ say: "tool", text: JSON.stringify({ tool: "appliedDiff", path: "a.ts" }) }),
-			msg({ say: "tool", text: JSON.stringify({ tool: "searchFiles", path: "src" }) }),
+			msg({ ts: 1, say: "tool", text: JSON.stringify({ tool: "readFile", path: "a.ts" }) }),
+			msg({ ts: 2, say: "tool", text: JSON.stringify({ tool: "appliedDiff", path: "a.ts" }) }),
+			msg({ ts: 3, say: "tool", text: JSON.stringify({ tool: "searchFiles", path: "src" }) }),
 		])
 		const counts = countRunSummary(data)
 		expect(counts.totalSteps).toBe(3)
@@ -43,8 +43,8 @@ describe("parseRunSummary", () => {
 
 	it("marks command checks running while partial and passed after output", () => {
 		const data = parseRunSummary([
-			msg({ type: "ask", ask: "command", partial: true, text: "npm test" }),
-			msg({ type: "ask", ask: "command", partial: false, isAnswered: true, text: "npm test\nOutput:\nall good" }),
+			msg({ ts: 1, type: "ask", ask: "command", partial: true, text: "npm test" }),
+			msg({ ts: 1, type: "ask", ask: "command", partial: false, isAnswered: true, text: "npm test\nOutput:\nall good" }),
 		])
 		expect(data.checks).toEqual([{ command: "npm", status: "passed" }])
 		expect(countRunSummary(data).passedChecks).toBe(1)

@@ -37,7 +37,7 @@ const EDIT_TOOLS = new Set([
 	"search_and_replace",
 	"generate_image",
 ])
-const COMMAND_TOOLS = new Set(["executeCommand", "startBackgroundCommand", "stopBackgroundCommand"])
+const COMMAND_TOOLS = new Set(["executeCommand", "startBackgroundCommand", "stopBackgroundCommand", "runSubagents", "run_subagents"])
 const SEARCH_TOOLS = new Set(["searchFiles", "codebaseSearch", "code_navigation", "web_search", "fetch_url"])
 
 export function classifyTool(tool: string | undefined): StepStat["category"] | null {
@@ -76,11 +76,24 @@ function safeJson(text: string | undefined): Record<string, unknown> | null {
 
 const OUTPUT_MARKER = "Output:"
 
-/** Aggregate a task's chat messages into steps, subagents and command checks. */
-export function parseRunSummary(messages: readonly ClineMessage[]): RunSummaryData {
+/** Index right after the last user turn (task or user_feedback) — only that turn is summarised. */
+function lastTurnStart(messages: readonly ClineMessage[]): number {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]
+		if (msg.type === "say" && (msg.say === "user_feedback" || msg.say === "task")) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+/** Aggregate the current turn's chat messages into steps, subagents and command checks. */
+export function parseRunSummary(allMessages: readonly ClineMessage[]): RunSummaryData {
+	const messages = allMessages.slice(lastTurnStart(allMessages))
 	const steps = new Map<string, StepStat>()
 	const subagents = new Map<string, SubagentStat>()
 	const checks = new Map<string, CheckStat>()
+	const seenToolTs = new Set<number>()
 
 	const addStep = (category: StepStat["category"], active: boolean) => {
 		const existing = steps.get(category)
@@ -96,18 +109,23 @@ export function parseRunSummary(messages: readonly ClineMessage[]): RunSummaryDa
 		const payload = safeJson(msg.text)
 
 		if (msg.type === "ask" && msg.ask === "command") {
-			// Command messages carry "<command>\nOutput:\n<output>".
+			// Command messages carry "<command>\nOutput:\n<output>" and are updated
+			// in place, so one ts is one executed command.
 			const raw = msg.text ?? ""
 			const commandLine = raw.split(OUTPUT_MARKER)[0].trim().split("\n")[0].trim()
 			const binary = commandLine.split(/\s+/)[0]
-			if (binary) {
-				addStep("command", msg.partial === true)
-				const hasOutput = raw.includes(OUTPUT_MARKER) && raw.split(OUTPUT_MARKER)[1]?.trim().length > 0
-				checks.set(binary, {
-					command: binary,
-					status: msg.partial === true ? "running" : hasOutput && msg.isAnswered ? "passed" : "failed",
-				})
+			if (!binary) {
+				continue
 			}
+			if (!seenToolTs.has(msg.ts)) {
+				seenToolTs.add(msg.ts)
+				addStep("command", msg.partial === true)
+			}
+			const hasOutput = raw.includes(OUTPUT_MARKER) && (raw.split(OUTPUT_MARKER)[1]?.trim().length ?? 0) > 0
+			checks.set(binary, {
+				command: binary,
+				status: msg.partial === true ? "running" : hasOutput && msg.isAnswered ? "passed" : "failed",
+			})
 			continue
 		}
 
@@ -115,7 +133,16 @@ export function parseRunSummary(messages: readonly ClineMessage[]): RunSummaryDa
 			const tool = payload?.tool as string | undefined
 			const category = classifyTool(tool)
 			if (category) {
-				addStep(category, msg.partial === true)
+				if (!seenToolTs.has(msg.ts)) {
+					seenToolTs.add(msg.ts)
+					addStep(category, msg.partial === true)
+				} else if (msg.partial !== true) {
+					// A finished update clears the "active" flag of that step.
+					const step = steps.get(category)
+					if (step) {
+						step.active = false
+					}
+				}
 			}
 
 			const agents = Array.isArray(payload?.subagents) ? (payload.subagents as Array<Record<string, unknown>>) : null
