@@ -217,7 +217,10 @@
 			"session_expired": "Zoo Codeのセッションの有効期限が切れました。Zoo Gatewayを引き続き使用するには、再度サインインしてください。",
 			"out_of_credits": "Zoo Gateway: クレジットが不足しています。続行するにはクレジットを追加してください。",
 			"account_unavailable": "Zoo Gateway: 現在アカウントを利用できません。サポートまでお問い合わせください。",
-			"budget_exceeded": "Zoo Gateway: 利用予算に達しました。リセットを待つかチャージしてください。"
+			"budget_exceeded": "Zoo Gateway: 利用予算に達しました。リセットを待つかチャージしてください。",
+			"zoo_pass_required": "このアカウントでは Zoo Pass が有効になっていません。利用するには Zoo Code ダッシュボードから登録してください。",
+			"zoo_pass_payment_failed": "Zoo Pass: 前回のお支払いが完了しませんでした。引き続き利用するにはカードを更新してください。",
+			"zoo_pass_paused": "チームに所属している間、Zoo Pass は一時停止されます。チームのモデルは Zoo Gateway から利用できます。"
 		},
 		"info": {
 			"connected": "Zoo Code: 接続に成功しました！Zoo Code を AI プロバイダーとして使用できます。",
@@ -226,7 +229,8 @@
 		"buttons": {
 			"sign_in": "サインイン",
 			"add_credits": "クレジットを追加",
-			"contact_support": "サポートに連絡"
+			"contact_support": "サポートに連絡",
+			"open_zoo_pass": "Zoo Pass を開く"
 		}
 	},
 	"codeActions": {

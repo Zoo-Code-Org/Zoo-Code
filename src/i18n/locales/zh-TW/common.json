@@ -217,7 +217,10 @@
 			"session_expired": "Zoo Code 工作階段已過期。請重新登入以繼續使用 Zoo Gateway。",
 			"out_of_credits": "Zoo Gateway：點數不足。請新增點數以繼續。",
 			"account_unavailable": "Zoo Gateway：您的帳戶目前無法使用。請聯絡支援。",
-			"budget_exceeded": "Zoo Gateway：已達使用預算。請等待預算重置或加值。"
+			"budget_exceeded": "Zoo Gateway：已達使用預算。請等待預算重置或加值。",
+			"zoo_pass_required": "此帳戶未啟用 Zoo Pass。請在 Zoo Code 控制台訂閱後使用。",
+			"zoo_pass_payment_failed": "Zoo Pass：你的上一筆付款未成功。請更新卡片以繼續使用。",
+			"zoo_pass_paused": "你加入團隊期間 Zoo Pass 會暫停。團隊的模型可透過 Zoo Gateway 使用。"
 		},
 		"info": {
 			"connected": "Zoo Code: 連線成功！你現在可以使用 Zoo Code 作為 AI 提供商。",
@@ -226,7 +229,8 @@
 		"buttons": {
 			"sign_in": "登入",
 			"add_credits": "新增點數",
-			"contact_support": "聯絡支援"
+			"contact_support": "聯絡支援",
+			"open_zoo_pass": "開啟 Zoo Pass"
 		}
 	},
 	"codeActions": {

@@ -228,7 +228,10 @@
 			"session_expired": "Phiên Zoo Code đã hết hạn. Vui lòng đăng nhập lại để tiếp tục sử dụng Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: không đủ tín dụng. Thêm tín dụng để tiếp tục.",
 			"account_unavailable": "Zoo Gateway: tài khoản của bạn hiện không khả dụng. Vui lòng liên hệ hỗ trợ.",
-			"budget_exceeded": "Zoo Gateway: đã đạt ngân sách sử dụng. Chờ đặt lại ngân sách hoặc nạp thêm."
+			"budget_exceeded": "Zoo Gateway: đã đạt ngân sách sử dụng. Chờ đặt lại ngân sách hoặc nạp thêm.",
+			"zoo_pass_required": "Zoo Pass chưa được kích hoạt trên tài khoản này. Hãy đăng ký từ bảng điều khiển Zoo Code để sử dụng.",
+			"zoo_pass_payment_failed": "Zoo Pass: lần thanh toán gần nhất của bạn không thành công. Hãy cập nhật thẻ để tiếp tục sử dụng.",
+			"zoo_pass_paused": "Zoo Pass bị tạm dừng khi bạn ở trong một nhóm. Các mô hình của nhóm bạn có sẵn qua Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Kết nối thành công! Bạn có thể sử dụng Zoo Code làm nhà cung cấp AI.",
@@ -237,7 +240,8 @@
 		"buttons": {
 			"sign_in": "Đăng nhập",
 			"add_credits": "Thêm tín dụng",
-			"contact_support": "Liên hệ hỗ trợ"
+			"contact_support": "Liên hệ hỗ trợ",
+			"open_zoo_pass": "Mở Zoo Pass"
 		}
 	},
 	"codeActions": {

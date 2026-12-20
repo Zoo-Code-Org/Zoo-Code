@@ -214,7 +214,10 @@
 			"session_expired": "Zoo Code session expired. Please sign in again to continue using Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: insufficient credits. Add credits to continue.",
 			"account_unavailable": "Zoo Gateway: your account is currently unavailable. Please contact support.",
-			"budget_exceeded": "Zoo Gateway: usage budget reached. Wait for the budget to reset or top up."
+			"budget_exceeded": "Zoo Gateway: usage budget reached. Wait for the budget to reset or top up.",
+			"zoo_pass_required": "Zoo Pass isn't active on this account. Subscribe from your Zoo Code dashboard to use it.",
+			"zoo_pass_payment_failed": "Zoo Pass: your last payment didn't go through. Update your card to keep using it.",
+			"zoo_pass_paused": "Zoo Pass is paused while you're on a team. Your team's models are available through Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Successfully connected! You can now use Zoo Code as your AI provider.",
@@ -223,7 +226,8 @@
 		"buttons": {
 			"sign_in": "Sign In",
 			"add_credits": "Add Credits",
-			"contact_support": "Contact Support"
+			"contact_support": "Contact Support",
+			"open_zoo_pass": "Open Zoo Pass"
 		}
 	},
 	"codeActions": {
