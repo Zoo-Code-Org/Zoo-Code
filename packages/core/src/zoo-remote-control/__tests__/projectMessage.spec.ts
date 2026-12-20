@@ -253,20 +253,45 @@ describe("projectClineMessageForRemote", () => {
 	})
 
 	it("keeps the leading items of a top-level array whose items are each over the budget", () => {
-		const wide = (n: number) =>
-			Object.fromEntries(Array.from({ length: 6_000 }, (_, i) => [`item${n}key${i}`, "v".repeat(20)]))
-		const items = Array.from({ length: 20 }, (_, n) => wide(n))
+		// Keys of 30,000 characters make each object over the budget and keep the kept prefix small.
+		const key = (n: number, i: number) => `item${n}key${i}`.padEnd(30_000, "k")
+		const items = Array.from({ length: 20 }, (_, n) =>
+			Object.fromEntries(Array.from({ length: 5 }, (_, i) => [key(n, i), `v${i}`])),
+		)
 		const text = projectClineMessageForRemote({
 			ts: 1,
 			type: "ask",
 			ask: "tool",
 			text: JSON.stringify(items),
 		}).text!
+
+		expect(JSON.parse(text)).toEqual([{ [key(0, 0)]: "v0", [key(0, 1)]: "v1", [key(0, 2)]: "v2" }])
 		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
-		const parsed = JSON.parse(text) as Record<string, string>[]
-		expect(parsed).toHaveLength(1)
-		expect(Object.keys(parsed[0]!)[0]).toBe("item0key0")
-		expect(Object.keys(parsed[0]!).length).toBeGreaterThan(1_000)
+	})
+
+	it("shapes deeply nested oversized arrays quickly", () => {
+		const leaf = { blob: "z".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS), keep: "ok" }
+		let nested: unknown = [leaf, leaf, leaf]
+		for (let depth = 0; depth < 200; depth += 1) nested = [nested]
+		const started = Date.now()
+		const text = projectClineMessageForRemote({
+			ts: 1,
+			type: "ask",
+			ask: "tool",
+			text: JSON.stringify(nested),
+		}).text!
+		expect(Date.now() - started).toBeLessThan(1_000)
+		expect(() => JSON.parse(text)).not.toThrow()
+		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
+	})
+
+	it("keeps JSON scalars whole when they fit and sends a placeholder when they do not", () => {
+		const shape = (text: string) => projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text }).text
+		const fits = JSON.stringify("s".repeat(50_000))
+		expect(shape(fits)).toBe(fits)
+		expect(shape("12345")).toBe("12345")
+		expect(shape(JSON.stringify("s".repeat(REMOTE_MESSAGE_JSON_MAX_CHARS)))).toBe('{"truncated":true}')
+		expect(shape("1".repeat(REMOTE_MESSAGE_JSON_MAX_CHARS + 1))).toBe('{"truncated":true}')
 	})
 
 	it("returns valid JSON for tool text too deeply nested to shape", () => {
