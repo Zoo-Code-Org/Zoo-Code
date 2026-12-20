@@ -4,7 +4,7 @@ import DynamicTextArea from "react-textarea-autosize"
 import { useEventCallback } from "@src/hooks/useEventCallback"
 import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square } from "lucide-react"
 
-import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
+import { providerIdentifiers, type ExtensionMessage, type MentionSegment } from "@roo-code/types"
 import { generatedSegments } from "@roo/mentionSegments"
 
 import { mentionRegex, mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "@roo/context-mentions"
@@ -1360,7 +1360,11 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							disabled={selectApiConfigDisabled}
 							title={t("chat:selectApiConfig")}
 							onChange={handleApiConfigChange}
-							triggerClassName="min-w-[28px] text-ellipsis overflow-hidden flex-shrink min-[310px]:min-w-fit min-[310px]:overflow-visible min-[310px]:flex-shrink-0"
+							triggerClassName={cn(
+								"min-w-[28px] text-ellipsis overflow-hidden flex-shrink min-[310px]:min-w-fit min-[310px]:overflow-visible min-[310px]:flex-shrink-0",
+								apiConfiguration?.apiProvider === providerIdentifiers.zooPass &&
+									"bg-zoo-volt/15 border-zoo-volt/60 hover:border-zoo-volt",
+							)}
 							listApiConfigMeta={listApiConfigMeta || []}
 							pinnedApiConfigs={pinnedApiConfigs}
 							togglePinnedApiConfig={togglePinnedApiConfig}
