@@ -521,7 +521,7 @@ export class ClineProvider
 		this._workspaceTracker = new WorkspaceTracker(this)
 
 		this.providerSettingsManager = new ProviderSettingsManager(this.context, (modeConfigIds) => {
-			// Manual and automatic imports replace this provider's previous mode choices.
+			// Imports replace this provider's previous mode choices.
 			this.localModeConfigIds.clear()
 			this.initialModeConfigIds = Promise.resolve(modeConfigIds)
 		})
@@ -1445,61 +1445,9 @@ export class ClineProvider
 		// Ensure zoo-gateway profile is seeded for users who signed in before this feature existed.
 		// Without this, users with a valid cached token but no zoo-gateway profile would need to
 		// re-authenticate to use Zoo Gateway. Fire-and-forget to avoid blocking webview init.
-		void this.ensureZooGatewayProfileSeeded().catch((err) => {
-			this.log(`[ensureZooGatewayProfileSeeded] Error: ${err instanceof Error ? err.message : String(err)}`)
+		void this.handleZooCodeCallback().catch((error) => {
+			this.log(`[handleZooCodeCallback] ${error}`)
 		})
-	}
-
-	/**
-	 * Seeds the zoo-gateway provider profile for users who have a cached auth token
-	 * but no profile (e.g., users who signed in before Zoo Gateway was added), or
-	 * who have an empty/imported profile without a token.
-	 * Called once per webview init; handleZooCodeCallback is idempotent so repeated calls are safe.
-	 */
-	private async ensureZooGatewayProfileSeeded(): Promise<void> {
-		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
-		const token = getCachedZooCodeToken()
-		if (!token) return
-		const expectedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
-
-		// Check ALL zoo-gateway profiles — only skip seeding if every profile has the current token.
-		// Using .find() would miss stale tokens in duplicate/renamed profiles since handleZooCodeCallback
-		// uses .filter() and updates all of them — the early-return guard must match.
-		const allProfiles = await this.providerSettingsManager.listConfig()
-		const zooGatewayProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
-
-		if (zooGatewayProfiles.length === 0) {
-			this.log("[ensureZooGatewayProfileSeeded] No zoo-gateway profile found, creating one")
-		} else {
-			let allUpToDate = true
-
-			for (const entry of zooGatewayProfiles) {
-				try {
-					const fullProfile = await this.providerSettingsManager.getProfile({ name: entry.name })
-					if (
-						fullProfile.zooSessionToken !== token ||
-						fullProfile.zooGatewayBaseUrl !== expectedGatewayBaseUrl
-					) {
-						allUpToDate = false
-						this.log("[ensureZooGatewayProfileSeeded] Existing zoo-gateway profile is stale, updating")
-						break
-					}
-				} catch {
-					allUpToDate = false
-					this.log("[ensureZooGatewayProfileSeeded] Failed to read existing profile, will re-seed")
-					break
-				}
-			}
-
-			if (allUpToDate) {
-				const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
-				postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))
-				return
-			}
-		}
-
-		// User has token but either no profile, some profiles without token, or stale tokens — seed all
-		await this.handleZooCodeCallback(token)
 	}
 
 	public createTaskWithHistoryItem(
@@ -1554,12 +1502,6 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean },
 	): Promise<Task> {
-		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
-		// CLI injects runtime provider settings from command flags/env at startup.
-		// Restoring provider profiles from task history can overwrite those
-		// runtime settings with stale/incomplete persisted profiles.
-		const skipProfileRestoreFromHistory = isCliRuntime
-
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1589,7 +1531,7 @@ export class ClineProvider
 			// since the task's specific provider profile will override it anyway.
 			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 
-			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes && !skipProfileRestoreFromHistory) {
+			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes) {
 				const savedConfigId = await this.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -1602,10 +1544,7 @@ export class ClineProvider
 
 					if (profile?.name) {
 						try {
-							// Check if the profile has actual API configuration (not just an id).
-							// In CLI mode, the ProviderSettingsManager may return empty default profiles
-							// that only contain 'id' and 'name' fields. Activating such a profile would
-							// overwrite the CLI's working API configuration with empty settings.
+							// An empty default profile holds only id and name. Activating it would replace the working settings.
 							const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
 							const hasActualSettings = !!fullProfile.apiProvider
 
@@ -1634,7 +1573,7 @@ export class ClineProvider
 		// If the history item has a saved API config name (provider profile), restore it.
 		// This overrides any mode-based config restoration above, because the task's
 		// specific provider profile takes precedence over mode defaults.
-		if (historyItem.apiConfigName && !skipProfileRestoreFromHistory) {
+		if (historyItem.apiConfigName) {
 			const listApiConfig = await this.providerSettingsManager.listConfig()
 			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
@@ -1666,10 +1605,6 @@ export class ClineProvider
 					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
 				)
 			}
-		} else if (historyItem.apiConfigName && skipProfileRestoreFromHistory) {
-			this.log(
-				`Skipping restore of provider profile '${historyItem.apiConfigName}' for task ${historyItem.id} in CLI runtime.`,
-			)
 		}
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
@@ -1909,117 +1844,17 @@ export class ClineProvider
 		)
 	}
 
-	private async getHMRHtmlContent(webview: vscode.Webview): Promise<string> {
-		let localPort = "5173"
-
-		try {
-			const fs = require("fs")
-			const path = require("path")
-			const portFilePath = path.resolve(__dirname, "../../.vite-port")
-
-			if (fs.existsSync(portFilePath)) {
-				localPort = fs.readFileSync(portFilePath, "utf8").trim()
-				console.log(`[ClineProvider:Vite] Using Vite server port from ${portFilePath}: ${localPort}`)
-			} else {
-				console.log(
-					`[ClineProvider:Vite] Port file not found at ${portFilePath}, using default port: ${localPort}`,
-				)
-			}
-		} catch (err) {
-			console.error("[ClineProvider:Vite] Failed to read Vite port file:", err)
-		}
-
-		const localServerUrl = `127.0.0.1:${localPort}`
-
-		// Check if local dev server is running.
-		try {
-			await axios.get(`http://${localServerUrl}`, { timeout: 5_000 })
-		} catch (error) {
-			const timedOut = axios.isAxiosError(error) && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT")
-			void vscode.window.showErrorMessage(
-				t(timedOut ? "common:errors.hmr_probe_timeout" : "common:errors.hmr_not_running"),
-			)
-			return this.getHtmlContent(webview)
-		}
-
-		const nonce = getNonce()
-
-		const stylesUri = getUri(webview, this.contextProxy.extensionUri, [
-			"webview-ui",
-			"build",
-			"assets",
-			"index.css",
-		])
-
-		const codiconsUri = getUri(webview, this.contextProxy.extensionUri, ["assets", "codicons", "codicon.css"])
-		const materialIconsUri = getUri(webview, this.contextProxy.extensionUri, [
-			"assets",
-			"vscode-material-icons",
-			"icons",
-		])
-		const imagesUri = getUri(webview, this.contextProxy.extensionUri, ["assets", "images"])
-		const audioUri = getUri(webview, this.contextProxy.extensionUri, ["webview-ui", "audio"])
-
-		const file = "src/index.tsx"
-		const scriptUri = `http://${localServerUrl}/${file}`
-
-		const reactRefresh = /*html*/ `
-			<script nonce="${nonce}" type="module">
-				import RefreshRuntime from "http://127.0.0.1:${localPort}/@react-refresh"
-				RefreshRuntime.injectIntoGlobalHook(window)
-				window.$RefreshReg$ = () => {}
-				window.$RefreshSig$ = () => (type) => type
-				window.__vite_plugin_react_preamble_installed__ = true
-			</script>
-		`
-
-		const csp = [
-			"default-src 'none'",
-			`font-src ${webview.cspSource} data:`,
-			`style-src ${webview.cspSource} 'unsafe-inline' https://* http://${localServerUrl} http://0.0.0.0:${localPort}`,
-			`img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:`,
-			`media-src ${webview.cspSource}`,
-			`script-src 'unsafe-eval' ${webview.cspSource} https://*.posthog.com http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
-			`connect-src ${webview.cspSource} https://* https://*.posthog.com ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
-		]
-
-		return /*html*/ `
-			<!DOCTYPE html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8">
-					<meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
-					<meta http-equiv="Content-Security-Policy" content="${csp.join("; ")}">
-					<link rel="stylesheet" type="text/css" href="${stylesUri}">
-					<link href="${codiconsUri}" rel="stylesheet" />
-					<script nonce="${nonce}">
-						window.IMAGES_BASE_URI = "${imagesUri}"
-						window.AUDIO_BASE_URI = "${audioUri}"
-						window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
-					</script>
-					<title>Zoo Code</title>
-				</head>
-				<body>
-					<div id="root"></div>
-					${reactRefresh}
-					<script type="module" src="${scriptUri}"></script>
-				</body>
-			</html>
-		`
-	}
-
 	/**
-	 * Defines and returns the HTML that should be rendered within the webview panel.
+	 * Builds the webview HTML for initial load and recovery using extension-owned assets.
 	 *
 	 * @remarks This is also the place where references to the React webview build files
 	 * are created and inserted into the webview HTML.
 	 *
 	 * @param webview A reference to the extension webview
-	 * @param extensionUri The URI of the directory containing the extension
 	 * @returns A template string literal containing the HTML that should be
 	 * rendered within the webview panel
 	 */
-	private async getHtmlContent(webview: vscode.Webview): Promise<string> {
+	private async getWebviewHtml(webview: vscode.Webview): Promise<string> {
 		// Get the local path to main script run in the webview,
 		// then convert it to a uri we can use in the webview.
 
@@ -2694,78 +2529,80 @@ export class ClineProvider
 
 	// Zoo Code Auth
 
-	async handleZooCodeCallback(token: string) {
-		// Auth mutation (token storage, subscription check, success toast) was already
-		// performed by handleAuthCallback() in handleUri.ts before this method was called.
-		// Save the zoo-gateway provider profile with the session token so that
-		// ZooGatewayHandler can authenticate without any manual user input.
-		//
-		// activate: true ONLY if Zoo Gateway is already the active profile — this pushes
-		// the new token to the in-memory handler so the current task picks it up immediately.
-		// Otherwise activate: false — do NOT switch providers mid-conversation. The user
-		// must explicitly select Zoo Gateway in settings if they want to use it.
+	async clearZooProfileTokens(): Promise<void> {
+		await this.enqueueProviderProfileMutation(
+			async () => {
+				const isZooProvider = (provider: ProviderSettings["apiProvider"]) =>
+					provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+				const profiles = await this.providerSettingsManager.listConfig()
+
+				for (const entry of profiles) {
+					if (!isZooProvider(entry.apiProvider)) continue
+
+					try {
+						await this.providerSettingsManager.clearZooProfileToken(entry.id)
+					} catch (error) {
+						this.log(`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${error}`)
+					}
+				}
+
+				const { zooSessionToken, ...settings } = this.contextProxy.getProviderSettings()
+				if (isZooProvider(settings.apiProvider)) {
+					if (zooSessionToken) await this.contextProxy.setValue("zooSessionToken", undefined)
+				}
+				const task = this.getCurrentTask()
+				if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
+					const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
+					task.updateApiConfiguration(taskSettings)
+				}
+			},
+			{ runToCompletion: true },
+		)
+	}
+
+	async handleZooCodeCallback() {
+		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
+		if (!getCachedZooCodeToken()) return
+
 		try {
-			const { apiConfiguration } = await this.getState()
-			const currentSettings = this.contextProxy.getProviderSettings()
-			const currentApiConfigName = this.contextProxy.getValues().currentApiConfigName
+			const gatewayName = "Zoo Gateway"
+			const baseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+			const profiles = await this.providerSettingsManager.listConfig()
+			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
 
-			// Derive the gateway base URL from ZOO_CODE_BASE_URL so that non-prod environments
-			// (staging, local dev) route completions to the correct backend instead of always
-			// hard-coding production. An already-set value in the profile is NOT preserved here —
-			// it must always align with the auth server the user just authenticated against.
-			const { getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
-			const derivedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+			if (!gatewayProfiles.length && !profiles.some((profile) => profile.name === gatewayName)) {
+				const { apiConfiguration } = await this.getState()
+				await this.providerSettingsManager.saveConfig(
+					gatewayName,
+					{
+						apiProvider: providerIdentifiers.zooGateway,
+						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
+						zooGatewayBaseUrl: baseUrl,
+					},
+					{ ifAbsent: true },
+				)
+				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+			}
 
-			// Check if Zoo Gateway is the currently active profile by apiProvider identity,
-			// not by profile name (profile names are user-renameable).
-			const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
+			for (const entry of gatewayProfiles) {
+				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
+					name: entry.name,
+				})
+				if (settings.zooGatewayBaseUrl === baseUrl && !zooSessionToken) continue
 
-			// Always scan ALL profiles and update every zoo-gateway profile with the new token.
-			// This ensures renamed profiles, duplicate profiles, and inactive profiles all stay
-			// in sync. The model lookup in requestRouterModels uses .find() which returns the
-			// first zoo-gateway profile it finds — if that profile has a stale token, requests fail.
-			const allProfiles = await this.providerSettingsManager.listConfig()
-			const zooProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
-
-			if (zooProfiles.length === 0) {
-				// No existing zoo-gateway profile — create the canonical default.
-				const newConfiguration: ProviderSettings = {
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: token,
-					zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					zooGatewayBaseUrl: derivedGatewayBaseUrl,
-				}
-				// Activate only if zoo-gateway was the active provider (shouldn't happen if
-				// no profiles exist, but defensive).
-				await this.upsertProviderProfile("Zoo Gateway", newConfiguration, isZooGatewayActive)
-			} else {
-				// Update every existing zoo-gateway profile with the new token and the
-				// derived base URL so that environment-specific routing stays consistent.
-				for (const entry of zooProfiles) {
-					const isActiveProfile = isZooGatewayActive && entry.name === currentApiConfigName
-					const existing = await this.providerSettingsManager.getProfile({ name: entry.name })
-					const updated: ProviderSettings = {
-						...existing,
-						zooSessionToken: token,
-						zooGatewayBaseUrl: derivedGatewayBaseUrl,
-					}
-					if (isActiveProfile) {
-						// Use upsertProviderProfile with activate: true so the in-memory handler
-						// picks up the new token immediately for the current task.
-						await this.upsertProviderProfile(entry.name, updated, true)
-					} else {
-						// Non-active profiles just need the token saved to disk.
-						await this.providerSettingsManager.saveConfig(entry.name, updated)
-					}
-				}
+				const updated = { ...settings, zooGatewayBaseUrl: baseUrl }
+				const active =
+					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
+					this.contextProxy.getValues().currentApiConfigName === entry.name
+				if (active) await this.upsertProviderProfile(entry.name, updated, true)
+				else await this.providerSettingsManager.saveConfig(entry.name, updated)
 			}
 		} catch (error) {
 			this.log(
-				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${
-					error instanceof Error ? error.message : String(error)
-				}`,
+				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${error instanceof Error ? error.message : String(error)}`,
 			)
 		}
+
 		await this.postStateToWebview()
 		const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
 		postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))
@@ -4477,14 +4314,6 @@ export class ClineProvider
 			.then(undefined, (error: unknown) => {
 				this.log(`[Zoo Code] Recovery notification failed: ${String(error)}`)
 			})
-	}
-
-	/** Builds the webview HTML using the same path as resolveWebviewView (HMR in development). */
-	private async getWebviewHtml(webview: vscode.Webview): Promise<string> {
-		return this.contextProxy.extensionMode === vscode.ExtensionMode.Development &&
-			process.env.ROO_CODE_THEME_FIXTURE_PROBE !== "1"
-			? await this.getHMRHtmlContent(webview)
-			: await this.getHtmlContent(webview)
 	}
 
 	public getRecentTasks(): string[] {

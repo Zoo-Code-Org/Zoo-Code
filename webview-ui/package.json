@@ -12,7 +12,7 @@
 		"test:visual:docker": "node playwright/run-docker.mjs",
 		"test:visual:docker:update": "node playwright/run-docker.mjs --update",
 		"format": "prettier --write src",
-		"dev": "vite",
+		"dev": "vite build --watch --mode development",
 		"build": "tsc -b && vite build",
 		"preview": "vite preview",
 		"clean": "rimraf ../src/webview-ui tsconfig.tsbuildinfo node_modules/.cache/tsc .turbo"

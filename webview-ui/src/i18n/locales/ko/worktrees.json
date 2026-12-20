@@ -7,7 +7,7 @@
 	"gitRoot": "Git 루트",
 	"includeFileExists": ".worktreeinclude 파일을 찾았습니다 — 파일이 새 worktrees로 복사됩니다",
 	"noIncludeFile": ".worktreeinclude 파일을 찾지 못했습니다",
-	"createFromGitignore": ".gitignore에서 만들기",
+	"createFromGitignore": ".gitignore에서 초안 열기",
 	"primary": "기본",
 	"locked": "잠김",
 	"detachedHead": "Detached HEAD",
