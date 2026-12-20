@@ -47,23 +47,37 @@ function boundJsonValue(value: unknown, stringCap: number): unknown {
 	return value
 }
 
-/** Drop trailing keys or items until the payload is valid JSON inside the budget. */
+/** Keep the leading keys or items that fit, so the payload is valid JSON inside the budget. */
 function jsonWithinBudget(value: unknown, budget: number): string {
-	let current = value
-	for (;;) {
-		const serialized = JSON.stringify(current)
-		if (serialized.length <= budget) {
-			return serialized
-		}
-		if (Array.isArray(current) && current.length > 0) {
-			current = current.slice(0, -1)
-			continue
-		}
-		if (current && typeof current === "object" && !Array.isArray(current)) {
-			return JSON.stringify(leadingEntriesWithinBudget(current as Record<string, unknown>, budget))
-		}
-		return '{"truncated":true}'
+	const serialized = JSON.stringify(value)
+	if (serialized.length <= budget) {
+		return serialized
 	}
+	if (Array.isArray(value)) {
+		return JSON.stringify(leadingItemsWithinBudget(value, budget))
+	}
+	if (value && typeof value === "object") {
+		return JSON.stringify(leadingEntriesWithinBudget(value as Record<string, unknown>, budget))
+	}
+	return '{"truncated":true}'
+}
+
+function leadingItemsWithinBudget(items: unknown[], budget: number) {
+	const kept: unknown[] = []
+	let size = 2
+	for (const item of items) {
+		const itemSize = (kept.length > 0 ? 1 : 0) + JSON.stringify(item).length
+		if (size + itemSize > budget) {
+			// A first item too large on its own is trimmed rather than leaving an empty array.
+			if (kept.length === 0 && item && typeof item === "object") {
+				kept.push(JSON.parse(jsonWithinBudget(item, budget - 2)))
+			}
+			break
+		}
+		kept.push(item)
+		size += itemSize
+	}
+	return kept
 }
 
 /** Keep the leading keys that fit, measured in one pass so a very wide object is not copied once per key. */
