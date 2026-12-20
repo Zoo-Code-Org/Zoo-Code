@@ -17,15 +17,10 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	// A workspace link can point outside every open folder.
 	const target = tryResolveWorkspaceTarget(absolutePath)
 	if (target === undefined) return true
-	const canonical = resolveForContainment(target)
 	// Check the named roots first. A junction may also lead to another open root.
 	return ![...new Set([...namedRoots, ...roots])].some((root) => {
 		const realRoot = tryResolveWorkspaceTarget(root)
-		return (
-			realRoot !== undefined &&
-			isProjectRoot(realRoot) &&
-			isPathInRoot(resolveForContainment(realRoot), canonical)
-		)
+		return realRoot !== undefined && isProjectRoot(realRoot) && isResolvedPathInRoot(realRoot, target)
 	})
 }
 
@@ -58,6 +53,11 @@ function resolveForContainment(filePath: string): string {
 
 function isPathInRoot(root: string, target: string): boolean {
 	return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+}
+
+/** Test containment after native resolution, preserving directory case. */
+export function isResolvedPathInRoot(root: string, target: string): boolean {
+	return isPathInRoot(resolveForContainment(root), resolveForContainment(target))
 }
 
 /** Resolve existing symlinks, including the ancestors of a file that has not been created yet. */

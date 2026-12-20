@@ -3,9 +3,8 @@
 \* A checked terminal read also requires the task root's rules.
 \* Cost: two backing directories, two roots, and one load per directory.
 \* PR #2753 review 6425367295: added 2 for a redirected root and an independent healthy root.
-\* TLC passed 93 states. The stale, redirect, independent, and command faults violated
-\* LatestRulesRetained, OnlyMatchingRulesCanAllow, HealthyRootAvailable, and TaskCommandNeedsRules.
-\* The model found no new defect. The terminal test verifies that a command triggers a retry.
+\* TLC passed 127 states. The five fault configurations each violated the intended invariant.
+\* The model found no new issue. Tests cover command retries and distinct case-sensitive siblings.
 ---- MODULE WorkspaceRuleLoad ----
 EXTENDS Integers
 VARIABLES directory, requested, completed, rules, decision, checked, applied
@@ -34,6 +33,7 @@ Finish(request) ==
 
 RulesApply == rules = directory
 HealthyAvailable == TRUE
+CaseSiblingApplies == FALSE
 CommandRulesApply == rules = directory
 
 ValidateAffected ==
@@ -50,11 +50,16 @@ ValidateCommand ==
     /\ checked' = directory /\ applied' = rules
     /\ UNCHANGED <<directory, requested, completed, rules>>
 
-Next == Redirect \/ ObserveRedirect \/ ValidateAffected \/ ValidateHealthy \/ ValidateCommand
+ValidateCaseSibling ==
+    /\ decision' = (IF CaseSiblingApplies THEN "case-sibling-deny" ELSE "case-sibling-allow")
+    /\ UNCHANGED <<directory, requested, completed, rules, checked, applied>>
+
+Next == ValidateCaseSibling \/ Redirect \/ ObserveRedirect \/ ValidateAffected \/ ValidateHealthy \/ ValidateCommand
         \/ (\E request \in 1..requested : Finish(request))
 Spec == Init /\ [][Next]_vars
 LatestRulesRetained == (directory \in completed) => rules = directory
 OnlyMatchingRulesCanAllow == (decision = "affected-allow") => checked = applied
 HealthyRootAvailable == decision /= "healthy-deny"
 TaskCommandNeedsRules == decision = "command-allow" => checked = applied
+DistinctCaseSiblingsIsolated == decision /= "case-sibling-deny"
 ====

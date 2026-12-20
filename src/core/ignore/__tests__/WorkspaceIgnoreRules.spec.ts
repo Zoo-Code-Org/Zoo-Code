@@ -171,6 +171,45 @@ describe("task workspace ignore policy", () => {
 		}
 	})
 
+	it.skipIf(process.platform !== "win32")("keeps distinct case-sensitive sibling rules isolated", async () => {
+		const other = path.join(temp, "FIRST")
+		const healthyFile = path.join(first, "shared.txt")
+		const otherFile = path.join(other, "shared.txt")
+		await writeFile(healthyFile, "healthy")
+		const nativeRealpath = fsSync.realpathSync.native
+		const asyncRealpath = fs.realpath
+		const readFile = fs.readFile
+		host.roots = [first, other]
+		// Simulate native spelling on a Windows tree with case-sensitive siblings.
+		vi.spyOn(fsSync.realpathSync, "native").mockImplementation((candidate, options) =>
+			candidate === other || candidate === otherFile ? candidate : nativeRealpath(candidate, options),
+		)
+		vi.spyOn(fs, "realpath").mockImplementation((candidate, options) =>
+			candidate === other ? Promise.resolve(other) : asyncRealpath(candidate, options),
+		)
+		let finishOther!: (content: string) => void
+		const otherRules = new Promise<string>((resolve) => {
+			finishOther = resolve
+		})
+		vi.spyOn(fs, "readFile").mockImplementation((candidate, options) =>
+			candidate === path.join(other, ".rooignore") ? otherRules : readFile(candidate, options),
+		)
+		const task = new RooIgnoreController(first, "workspace")
+		const loading = task.initialize()
+		try {
+			await vi.waitFor(() => expect(task.validateAccess(healthyFile)).toBe(true))
+			expect(task.validateAccess(otherFile)).toBe(false)
+			finishOther("shared.txt\n")
+			await loading
+			expect(task.validateAccess(healthyFile)).toBe(true)
+			expect(task.validateAccess(otherFile)).toBe(false)
+		} finally {
+			finishOther("")
+			await loading
+			task.dispose()
+		}
+	})
+
 	it("blocks a new root until its rules load and disposes removed roots", async () => {
 		host.roots = [first]
 		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
