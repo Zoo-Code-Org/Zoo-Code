@@ -2286,19 +2286,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				isStreaming={isTaskRunning}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
-			/>
-
-			<RunSummary
-				messages={modifiedMessages}
-				apiMetrics={{
-					totalTokensIn: apiMetrics.totalTokensIn,
-					totalTokensOut: apiMetrics.totalTokensOut,
-					totalCost: apiMetrics.totalCost,
-					contextTokens: apiMetrics.contextTokens,
-				}}
-				isTaskRunning={isTaskRunning}
-				taskStartTs={taskTs}
-				todos={latestTodos}
+				runSummary={
+					<RunSummary
+						messages={modifiedMessages}
+						apiMetrics={{
+							totalTokensIn: apiMetrics.totalTokensIn,
+							totalTokensOut: apiMetrics.totalTokensOut,
+							totalCost: apiMetrics.totalCost,
+							contextTokens: apiMetrics.contextTokens,
+						}}
+						isTaskRunning={isTaskRunning}
+						taskStartTs={taskTs}
+						todos={latestTodos}
+					/>
+				}
 			/>
 
 			{isProfileDisabled && (

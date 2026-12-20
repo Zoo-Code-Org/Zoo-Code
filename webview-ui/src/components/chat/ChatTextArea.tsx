@@ -63,6 +63,7 @@ import { MAX_IMAGES_PER_MESSAGE } from "./constants"
 import ContextMenu from "./ContextMenu"
 import { IndexingStatusBadge } from "./IndexingStatusBadge"
 import { usePromptHistory } from "./hooks/usePromptHistory"
+import RunSummary from "./RunSummary"
 
 const COMPOSER_TEXT = "px-3 pb-2 font-vscode-font-family text-base leading-vscode-editor-line-height"
 const COMPOSER_TRIGGER = "min-h-7 min-w-0 rounded-md border-0 bg-transparent px-1.5 text-xs"
@@ -242,6 +243,8 @@ interface ChatTextAreaProps {
 	isStreaming?: boolean
 	onStop?: () => void
 	onEnqueueMessage?: () => void
+	/** Run summary rendered inside the composer card, above the toolbar. */
+	runSummary?: React.ReactNode
 }
 
 export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
@@ -270,6 +273,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			isStreaming = false,
 			onStop,
 			onEnqueueMessage,
+			runSummary,
 		},
 		ref,
 	) => {
@@ -1383,6 +1387,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							/>
 						</div>
 					</div>
+
+					{runSummary}
 
 					<div
 						data-testid="composer-toolbar"
