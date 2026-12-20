@@ -1709,7 +1709,7 @@ describe("Task persistence", () => {
 						startTask: false,
 					})
 					await restored.overwriteClineMessages(saved, false)
-					expect(restored.todoList.map(({ content, status }) => [content, status])).toEqual(
+					expect(restored.todoList?.map(({ content, status }) => [content, status])).toEqual(
 						approved ? [["Shipped", "completed"]] : [["Keep the original", "pending"]],
 					)
 				} finally {
