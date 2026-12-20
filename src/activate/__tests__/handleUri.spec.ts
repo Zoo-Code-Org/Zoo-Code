@@ -216,11 +216,8 @@ describe("handleUri", () => {
 		mockGetAllInstances.mockReturnValue([failingProvider, mockVisibleProvider])
 		try {
 			await handleUri(makeUri({ path: "/auth-callback", query: "token=test-token" }))
-			expect(log).toHaveBeenCalledWith(
-				"Failed to persist Zoo Gateway token for a provider instance:",
-				"storage unavailable",
-			)
-			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("test-token")
+			expect(log).toHaveBeenCalledWith("Failed to sync Zoo Gateway profiles:", "storage unavailable")
+			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 		} finally {
 			log.mockRestore()
 		}
@@ -279,7 +276,7 @@ describe("handleUri", () => {
 			email: null,
 			image: null,
 		})
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("clears stale user info fields when re-authing with missing fields", async () => {
@@ -333,9 +330,9 @@ describe("handleUri", () => {
 
 		expect(mockHandleZooCodeAuthCallback).toHaveBeenCalledWith("zoo_ext_test_token")
 		expect(mockSetZooCodeUserInfo).toHaveBeenCalled()
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("serializes callbacks across instances to avoid concurrent profile-store writes", async () => {
@@ -387,7 +384,7 @@ describe("handleUri", () => {
 			}),
 		)
 
-		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 })
