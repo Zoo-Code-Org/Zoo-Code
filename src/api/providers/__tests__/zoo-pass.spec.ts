@@ -35,7 +35,7 @@ import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
 import { clearZooCodeToken } from "../../../services/zoo-code-auth"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
-import { classifyGatewayApiError, isZooPassSubscriptionError } from "../zoo-gateway"
+import { classifyGatewayApiError, isZooPassSubscriptionError, ZooGatewayHandler } from "../zoo-gateway"
 import { ZooPassHandler } from "../zoo-pass"
 
 describe("ZooPassHandler", () => {
@@ -135,9 +135,9 @@ describe("ZooPassHandler", () => {
 		expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith("sent-token", "profile-token")
 	})
 
-	it("discards model data from a prior session and selects an available Pass model", async () => {
+	it("reads the configured model metadata from the current session", async () => {
 		const previousModel = "vendor/previous-model"
-		const currentModel = "vendor/current-model"
+		const currentInfo = { contextWindow: 400_000, supportsPromptCache: false }
 		const info = { contextWindow: 300_000, supportsPromptCache: false }
 		const handler = new ZooPassHandler({
 			zooSessionToken: "old-token",
@@ -148,10 +148,61 @@ describe("ZooPassHandler", () => {
 				resolveSession.mockReturnValue("new-token")
 				return { [previousModel]: info }
 			})
-			.mockResolvedValueOnce({ [currentModel]: info })
+			.mockResolvedValueOnce({ [previousModel]: currentInfo })
 
-		await expect(handler.fetchModel()).resolves.toEqual({ id: currentModel, info })
+		await expect(handler.fetchModel()).resolves.toEqual({ id: previousModel, info: currentInfo })
 		expect(getZooGatewayModels).toHaveBeenCalledTimes(2)
+	})
+
+	it("keeps a rotated managed session away from an existing custom Gateway origin", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [] }))
+		const baseUrl = "https://custom.example/api/gateway/v1"
+		const handler = new ZooGatewayHandler({ zooSessionToken: "old-session", zooGatewayBaseUrl: baseUrl })
+		resolveSession.mockReturnValue("new-session")
+
+		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow("The Zoo session changed")
+		await expect(handler.completePrompt("prompt")).rejects.toThrow("The Zoo session changed")
+		await expect(
+			handler.fetchModels({
+				provider: providerIdentifiers.zooGateway,
+				baseUrl,
+				apiKey: "new-session",
+			}),
+		).rejects.toThrow("The Zoo session changed")
+		expect(getZooGatewayModels).not.toHaveBeenCalled()
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it("keeps the configured Pass model for a single completion when absent from the catalog", async () => {
+		const configured = "vendor/configured"
+		const handlerOptions = { zooSessionToken: "session-token", zooPassModelId: configured }
+		getZooGatewayModels.mockResolvedValue({
+			"vendor/available": { contextWindow: 300_000, supportsPromptCache: false },
+		})
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(Response.json({ choices: [{ message: { content: "answer" } }] }))
+		const handler = new ZooPassHandler(handlerOptions)
+
+		await expect(handler.completePrompt("prompt")).resolves.toBe("answer")
+		expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ model: configured })
+	})
+
+	it("keeps the configured Pass model for a stream when absent from the catalog", async () => {
+		const preferred = "vendor/configured"
+		const fallback = "vendor/available"
+		getZooGatewayModels.mockResolvedValue({ [fallback]: { contextWindow: 300_000, supportsPromptCache: false } })
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
+			)
+		const handler = new ZooPassHandler({ zooSessionToken: "session-token", zooPassModelId: preferred })
+		await expect(collectStream(handler.createMessage("prompt", []))).resolves.toEqual([
+			{ type: "text", text: "answer" },
+		])
+		expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ model: preferred })
 	})
 
 	it("falls back to the Zoo Pass default model", () => {

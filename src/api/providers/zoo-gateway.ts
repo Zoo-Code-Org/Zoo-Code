@@ -16,6 +16,7 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -253,9 +254,11 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			this.service === ZOO_GATEWAY_SERVICE && "baseUrl" in options && options.baseUrl
 				? options.baseUrl
 				: `${getZooCodeBaseUrl()}${this.service.apiPath}`
+		const profileToken = "apiKey" in options ? options.apiKey : undefined
+		this.assertCredentialDestination(baseUrl, resolveZooGatewaySessionToken(profileToken))
 		return getZooGatewayModels(
 			{
-				zooSessionToken: "apiKey" in options ? options.apiKey : undefined,
+				zooSessionToken: profileToken,
 				zooGatewayBaseUrl: baseUrl,
 			},
 			this.service.name,
@@ -274,12 +277,26 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		return token
 	}
 
+	private assertCredentialDestination(baseUrl: string, token: string | undefined): void {
+		if (
+			token &&
+			this.service === ZOO_GATEWAY_SERVICE &&
+			token !== this.apiKey &&
+			new URL(baseUrl).origin !== new URL(getZooCodeBaseUrl()).origin
+		) {
+			throw new ZooGatewaySessionChangedError(
+				"The Zoo session changed. Reload the Gateway profile before retrying.",
+			)
+		}
+	}
+
 	private getRequestAuth(): { requestToken: string | undefined; headers: Record<string, string> } {
 		const currentToken = this.ensureAuthenticated()
 		const hasCustomAuthorization = Object.keys(this.options.openAiHeaders ?? {}).some(
 			(name) => name.toLowerCase() === "authorization",
 		)
 		// A custom Gateway header owns its authorization and cannot clear the Zoo session.
+		if (!hasCustomAuthorization) this.assertCredentialDestination(this.client.baseURL, currentToken)
 		return hasCustomAuthorization
 			? { requestToken: undefined, headers: {} }
 			: {

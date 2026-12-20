@@ -716,6 +716,31 @@ describe("Cline", () => {
 			},
 		)
 
+		it("keeps one saved user turn after a confirmed mid-stream subscription retry", async () => {
+			const task = await createAutoApprovedTask()
+			vi.spyOn(task, "ask").mockResolvedValueOnce({ response: "yesButtonClicked" })
+			const attempt = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+				.mockImplementation(() => {
+					throw new Error("stop after checking replay")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			expect(attempt.mock.calls.slice(0, 2).map(([retry]) => retry)).toEqual([0, 0])
+			expect(
+				task.apiConversationHistory.filter(
+					(message) =>
+						message.role === "user" && JSON.stringify(message.content).includes("original user request"),
+				),
+			).toHaveLength(1)
+			expect(task.messageCounts.user).toBe(1)
+		})
+
 		it("retries from a fresh attempt count when the user confirms", async () => {
 			const task = await createAutoApprovedTask()
 			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)

@@ -7,6 +7,7 @@ import { v7 as uuidv7 } from "uuid"
 import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 import { InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
@@ -4056,6 +4057,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			pendingContent?: Promise<Anthropic.Messages.ContentBlockParam[]> // Resolved after the request row shows
 			includeFileDetails: boolean
 			retryAttempt?: number
+			userTurnSaved?: boolean
 		}
 
 		const stack: StackItem[] = [
@@ -4167,7 +4169,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				retryAttempt: currentItem.retryAttempt,
 				isEmptyUserContent,
 			})
-			if (shouldAddUserMessage) {
+			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
 				this.messageCounts.user++
 			}
@@ -4910,6 +4912,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								userContent: currentUserContent,
 								includeFileDetails: false,
 								retryAttempt: 0,
+								userTurnSaved: true,
 							})
 							continue
 						} else {
@@ -6226,6 +6229,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (
 				autoApprovalEnabled &&
 				!(error instanceof InvalidRequestyUrlError) &&
+				!(error instanceof ZooGatewaySessionChangedError) &&
 				!isZooPassSubscriptionError(error)
 			) {
 				// Apply shared exponential backoff and countdown UX

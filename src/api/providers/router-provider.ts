@@ -141,10 +141,6 @@ export abstract class RouterProvider extends BaseProvider {
 		await detachOnAbort(fetch, signal)
 	}
 
-	protected resolveCatalogModelId(id: string): string {
-		return id
-	}
-
 	override getModel(): { id: string; info: ModelInfo } {
 		const apiKey = this.getCatalogApiKey()
 		this.syncCatalogApiKey(apiKey)
@@ -154,7 +150,7 @@ export abstract class RouterProvider extends BaseProvider {
 		// supplied and may not be a model that actually exists on the user's server (e.g.
 		// OpenAI-compatible have no inherent default), so a configured-but-empty selection
 		// can still resolve to a model the server rejects.
-		const id = this.resolveCatalogModelId(this.modelId || this.defaultModelId)
+		const id = this.modelId || this.defaultModelId
 
 		// First check instance models (populated by fetchModel)
 		if (this.models[id]) {

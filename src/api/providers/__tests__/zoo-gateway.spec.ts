@@ -107,8 +107,9 @@ vitest.mock("../../transform/caching/vercel-ai-gateway", () => ({
 const mockCreate = vitest.fn()
 
 function mockOpenAIClient() {
-	vitest.mocked(OpenAI).mockImplementation(function () {
+	vitest.mocked(OpenAI).mockImplementation(function (options) {
 		return {
+			baseURL: options?.baseURL,
 			chat: {
 				completions: {
 					create: mockCreate,

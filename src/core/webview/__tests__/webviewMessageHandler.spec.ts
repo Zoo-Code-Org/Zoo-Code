@@ -1198,6 +1198,30 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 		},
 	)
 
+	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+		"uses only a Gateway profile credential and URL for Gateway discovery (active: %s)",
+		async (apiProvider) => {
+			const baseUrl = "https://gateway.example"
+			mockClineProvider.getState = vi.fn().mockResolvedValue({
+				apiConfiguration: { apiProvider, zooSessionToken: "profile-token", zooGatewayBaseUrl: baseUrl },
+			})
+			mockGetModels.mockResolvedValue({})
+			await webviewMessageHandler(mockClineProvider, {
+				type: "requestRouterModels",
+				values: { provider: providerIdentifiers.zooGateway },
+			})
+
+			expect(mockGetModels).toHaveBeenCalledExactlyOnceWith(
+				{
+					provider: providerIdentifiers.zooGateway,
+					apiKey: apiProvider === providerIdentifiers.zooGateway ? "profile-token" : undefined,
+					baseUrl: apiProvider === providerIdentifiers.zooGateway ? baseUrl : undefined,
+				},
+				expect.anything(),
+			)
+		},
+	)
+
 	it("successfully fetches models from all providers", async () => {
 		const mockModels: ModelRecord = {
 			"model-1": {
