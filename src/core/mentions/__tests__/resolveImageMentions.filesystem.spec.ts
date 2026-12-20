@@ -66,6 +66,17 @@ describe("image mention filesystem boundaries", () => {
 	)
 	it("skips a directory link outside the workspace", () => expectOutsideLinkSkipped("directory"))
 
+	it.each(["@/..assets/fixture.png", "@/alias/fixture.png"])(
+		"keeps an image under a workspace directory whose name starts with two dots: %s",
+		async (text) => {
+			const assets = path.join(cwd, "..assets")
+			await fs.mkdir(assets)
+			await fs.writeFile(path.join(assets, "fixture.png"), bytes)
+			await fs.symlink(assets, path.join(cwd, "alias"), "junction")
+			expect((await resolveImageMentions({ cwd, text })).images).toEqual([png])
+		},
+	)
+
 	it("checks ignore rules against the target inside a workspace reached through a link", async () => {
 		await fs.mkdir(path.join(cwd, "images"))
 		await fs.writeFile(path.join(cwd, "images", "fixture.png"), bytes)
@@ -203,6 +214,30 @@ describe("image mention filesystem boundaries", () => {
 				return stats
 			})
 			expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([png])
+			expect(rootChecks).toBe(2)
+		},
+	)
+
+	it.each([
+		{ opened: bytes, replacement: Buffer.alloc(256), accepts: true },
+		{ opened: Buffer.alloc(256), replacement: bytes, accepts: false },
+	])(
+		"checks the opened image size after pathname replacement: accepts=$accepts",
+		async ({ opened, replacement, accepts }) => {
+			const target = path.join(cwd, "visible.png")
+			await fs.writeFile(target, opened)
+			const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			let rootChecks = 0
+			vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+				const stats = await lstat(...args)
+				if (args[0] === cwd && ++rootChecks === 2) {
+					await fs.rename(target, path.join(cwd, "original.png"))
+					await fs.writeFile(target, replacement)
+				}
+				return stats
+			})
+			const result = await resolveImageMentions({ cwd, text: "@/visible.png", maxImageFileSize: 0.0001 })
+			expect(result.images).toEqual(accepts ? [png] : [])
 			expect(rootChecks).toBe(2)
 		},
 	)

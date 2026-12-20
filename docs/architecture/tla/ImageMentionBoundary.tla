@@ -15,13 +15,16 @@
 \* Fourth review: 1 covered (first parent timing), 0 added, 0 gaps.
 \* Fifth review: 0 covered, 0 added, 1 gap (file replacement is outside
 \* the parent-boundary model; a real filesystem test checks it).
-\* Cost: five source cases, with one check and one read per case.
-\* Result: base 15 states passes. Four faults fail at 11, 12, 14,
-\* and 13 states. Real filesystem tests replay all five cases.
+\* Codex review: 0 covered, 1 added (valid two-dot name), 1 gap
+\* (size admission uses the verified handle; a real test checks it).
+\* Cost: seven source cases, with one check and one read per case.
+\* Result: base 21 states passes. Five faults fail at 15, 16, 18,
+\* 17, and 20 states. Real filesystem tests replay these cases.
 \* Limit: filesystem events and libuv stat values are input oracles.
 
 EXTENDS Naturals
-CONSTANTS GuardFirstParent, GuardParentRecheck, UseVerifiedHandle, WindowsDeviceCompat
+CONSTANTS GuardFirstParent, GuardParentRecheck, UseVerifiedHandle,
+          WindowsDeviceCompat, CorrectDotPrefix
 VARIABLES scenario, accepted, attachedId, phase
 vars == <<scenario, accepted, attachedId, phase>>
 
@@ -33,7 +36,7 @@ PathAtReadId(s) == IF s = "path" THEN 2 ELSE OpenedId(s)
 PathHandleDevEqual(s) == s # "windows"
 
 Init ==
-    /\ scenario \in {"normal", "windows", "before", "after", "path"}
+    /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside"}
     /\ accepted = FALSE
     /\ attachedId = 0
     /\ phase = "check"
@@ -42,7 +45,9 @@ Check ==
     /\ phase = "check"
     /\ accepted' = ((~GuardFirstParent \/ FirstIsDirectory(scenario))
                     /\ (~GuardParentRecheck \/ FirstParentId(scenario) = LaterParentId(scenario))
-                    /\ (WindowsDeviceCompat \/ PathHandleDevEqual(scenario)))
+                    /\ (WindowsDeviceCompat \/ PathHandleDevEqual(scenario))
+                    /\ scenario # "outside"
+                    /\ (CorrectDotPrefix \/ scenario # "dotname"))
     /\ phase' = "read"
     /\ UNCHANGED <<scenario, attachedId>>
 
@@ -56,10 +61,12 @@ Read ==
 
 Next == Check \/ Read
 Spec == Init /\ [][Next]_vars
-TypeOK == /\ scenario \in {"normal", "windows", "before", "after", "path"}
+TypeOK == /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside"}
           /\ accepted \in BOOLEAN /\ attachedId \in 0..2
           /\ phase \in {"check", "read", "done"}
 WindowsAvailable == (phase = "done" /\ scenario = "windows") => attachedId = 1
 ParentBoundary == (phase = "done" /\ scenario \in {"before", "after"}) => attachedId = 0
 VerifiedBytes == (phase = "done" /\ scenario = "path") => attachedId = 1
+AllowedDotName == (phase = "done" /\ scenario = "dotname") => attachedId = 1
+OutsideRejected == (phase = "done" /\ scenario = "outside") => attachedId = 0
 ====

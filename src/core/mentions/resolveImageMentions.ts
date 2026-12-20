@@ -36,7 +36,7 @@ export interface ResolveImageMentionsResult {
 
 function isPathWithinCwd(absPath: string, cwd: string): boolean {
 	const rel = path.relative(cwd, absPath)
-	return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)
+	return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
 }
 
 function sameEntry(before: BigIntStats, after: BigIntStats, compareDevice = true): boolean {
