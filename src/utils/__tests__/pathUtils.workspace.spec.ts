@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "fs/promises"
 import os from "os"
 import * as vscode from "vscode"
 
-import { isPathOutsideWorkspace, resolveWorkspaceTarget } from "../pathUtils"
+import { canUseExternalFileGrant, isPathOutsideWorkspace, resolveWorkspaceTarget } from "../pathUtils"
 
 vi.mock("vscode", () => ({ workspace: { workspaceFolders: [] } }))
 
@@ -128,6 +128,50 @@ describe("workspace paths on disk", () => {
 				)
 			expect(isPathOutsideWorkspace(otherFile)).toBe(true)
 			expect(realpath.mock.calls.some(([file]) => String(file).toLowerCase() === third.toLowerCase())).toBe(true)
+		},
+	)
+
+	it.runIf(process.platform === "win32")("allows different casing for a directly named volume file", async () => {
+		const canonical = await realpath(temp)
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: path.parse(canonical).root } }],
+		})
+		const exact = path.join(canonical, "external", "notes.md")
+		await writeFile(exact, "notes")
+
+		expect(canUseExternalFileGrant(path.join(canonical, "EXTERNAL", "NOTES.md"))).toBe(true)
+		expect(canUseExternalFileGrant(path.join(canonical, "EXTERNAL", "not-yet-created", "new.md"))).toBe(true)
+
+		vi.spyOn(fs, "lstatSync").mockImplementationOnce(() => {
+			throw Object.assign(new Error("denied"), { code: "EACCES" })
+		})
+		expect(canUseExternalFileGrant(path.join(canonical, "EXTERNAL", "NOTES.md"))).toBe(false)
+	})
+
+	it.runIf(process.platform === "win32")(
+		"refuses a volume junction when native resolution differs only by case",
+		async () => {
+			const canonical = await realpath(temp)
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: path.parse(canonical).root } }],
+			})
+			const junction = path.join(canonical, "LINK")
+			await symlink(outside, junction, "junction")
+			await writeFile(path.join(outside, "notes.md"), "notes")
+
+			const requested = path.join(junction, "notes.md")
+			const nativeRealpath = fs.realpathSync.native
+			// Simulate native resolution to a case-sensitive sibling. The named
+			// junction is real, so the no-follow check uses the native filesystem.
+			vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) =>
+				String(filePath).toLowerCase() === requested.toLowerCase()
+					? path.join(canonical, "link", "notes.md")
+					: nativeRealpath(filePath, options),
+			)
+
+			expect(canUseExternalFileGrant(requested)).toBe(false)
 		},
 	)
 

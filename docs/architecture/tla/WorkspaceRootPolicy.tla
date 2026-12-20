@@ -4,8 +4,8 @@
 \* A whole-volume file grant needs a direct destination.
 \* Cost: one file operation, with three project roots or a whole volume.
 \* Path resolution and pattern matching are inputs.
-\* TLC passed 36 states. Each of the four fault controls broke its invariant.
-\* PR #2753, discussion 4994429224: added 1 for a whole-volume alias.
+\* TLC passed 38 states. Each of the five fault controls broke its invariant.
+\* PR #2753, discussions 4994429224 and 4995159004: added 2 for volume aliases and case.
 \* Covered 1 for the earlier external link. Gap 2 for rule I/O and prompt cancellation.
 \* Index writes and command execution are outside this model.
 ---- MODULE WorkspaceRootPolicy ----
@@ -29,7 +29,7 @@ CheckWrite(requested, resolved, sensitive) ==
     /\ protected' = sensitive
     /\ ask' = (NeedsOutsideApproval(requested, resolved) \/ (sensitive /\ IsProtected(resolved)))
 
-VolumeGrantUsesDirectFile(resolved) == resolved = "volume"
+VolumeGrantUsesDirectFile(resolved) == resolved \in {"volume", "caseDirect"}
 
 CheckVolumeGrant(resolved) ==
     /\ target = "none"
@@ -41,12 +41,12 @@ CheckVolumeGrant(resolved) ==
 Next ==
     \/ \E requested \in Targets, resolved \in Targets, sensitive \in BOOLEAN :
         CheckWrite(requested, resolved, sensitive)
-    \/ \E resolved \in {"volume", "redirected", "unresolved"} :
+    \/ \E resolved \in {"volume", "redirected", "unresolved", "caseDirect", "caseAlias"} :
         CheckVolumeGrant(resolved)
 Spec == Init /\ [][Next]_vars
 
 ProtectedWritesNeedApproval == (named \in Roots /\ target \in Roots /\ protected) => ask
 OrdinaryWorkspaceWritesAllowed == (named \in Roots /\ target \in Roots /\ ~protected) => ~ask
 OutsideWritesNeedApproval == (named = "outside" \/ target = "outside") => ask
-VolumeGrantNeedsDirectFile == named = "volume" => (ask = (target # "volume"))
+VolumeGrantNeedsDirectFile == named = "volume" => (ask = (target \notin {"volume", "caseDirect"}))
 ====

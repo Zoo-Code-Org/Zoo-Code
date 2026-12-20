@@ -34,7 +34,28 @@ export function canUseExternalFileGrant(filePath: string): boolean {
 	// A whole-volume folder is excluded from project containment. Check its
 	// requested path for redirection before it can use an outside file grant.
 	const target = tryResolveWorkspaceTarget(absolutePath)
-	return target !== undefined && resolveForContainment(target) === absolutePath
+	if (target === undefined) return false
+
+	const resolved = resolveForContainment(target)
+	return (
+		resolved === absolutePath ||
+		(process.platform === "win32" &&
+			resolved.toLowerCase() === absolutePath.toLowerCase() &&
+			isLinkFreePath(absolutePath))
+	)
+}
+
+function isLinkFreePath(filePath: string): boolean {
+	// A junction can redirect to a case-sensitive sibling. Check the named
+	// components without following links before accepting a case-only match.
+	try {
+		for (let current = filePath; current !== path.dirname(current); current = path.dirname(current)) {
+			if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return false
+		}
+		return true
+	} catch {
+		return false
+	}
 }
 
 function workspaceRootsForContainment(): string[] {
