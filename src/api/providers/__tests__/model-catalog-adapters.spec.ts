@@ -271,7 +271,7 @@ const cases: AdapterCase[] = [
 		create: () => new ZooGatewayHandler({ zooSessionToken: API_KEY }),
 		fetcher: "getZooGatewayModels",
 		scope: { urlScoped: true, keyScoped: true, authScoped: true },
-		expectedArgs: [{ zooSessionToken: API_KEY, zooGatewayBaseUrl: BASE_URL }],
+		expectedArgs: [{ zooSessionToken: API_KEY, zooGatewayBaseUrl: BASE_URL }, "Zoo Gateway"],
 		forwardsSignal: false,
 		prewarms: false,
 	},

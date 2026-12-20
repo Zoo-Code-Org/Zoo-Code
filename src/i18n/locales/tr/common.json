@@ -217,7 +217,10 @@
 			"session_expired": "Zoo Code oturumunun süresi doldu. Zoo Gateway'i kullanmaya devam etmek için lütfen tekrar giriş yapın.",
 			"out_of_credits": "Zoo Gateway: yetersiz kredi. Devam etmek için kredi ekleyin.",
 			"account_unavailable": "Zoo Gateway: hesabınız şu anda kullanılamıyor. Lütfen destek ile iletişime geçin.",
-			"budget_exceeded": "Zoo Gateway: kullanım bütçesine ulaşıldı. Sıfırlanmasını bekleyin veya kredi ekleyin."
+			"budget_exceeded": "Zoo Gateway: kullanım bütçesine ulaşıldı. Sıfırlanmasını bekleyin veya kredi ekleyin.",
+			"zoo_pass_required": "Bu hesapta Zoo Pass etkin değil. Kullanmak için Zoo Code panonuzdan abone olun.",
+			"zoo_pass_payment_failed": "Zoo Pass: son ödemeniz tamamlanmadı. Kullanmaya devam etmek için kartınızı güncelleyin.",
+			"zoo_pass_paused": "Bir ekipteyken Zoo Pass duraklatılır. Ekibinizin modelleri Zoo Gateway üzerinden kullanılabilir."
 		},
 		"info": {
 			"connected": "Zoo Code: Başarıyla bağlandı! Artık Zoo Code'u AI sağlayıcısı olarak kullanabilirsin.",
@@ -226,7 +229,8 @@
 		"buttons": {
 			"sign_in": "Giriş Yap",
 			"add_credits": "Kredi Ekle",
-			"contact_support": "Destek ile İletişim"
+			"contact_support": "Destek ile İletişim",
+			"open_zoo_pass": "Zoo Pass'i aç"
 		}
 	},
 	"codeActions": {
