@@ -21,78 +21,12 @@ interface FileChangesPanelProps {
 // `ts` is not unique, so the message's own id identifies it; `ts` only covers messages persisted without one.
 const originalKey = (entry: { messageId?: string; ts: number }) => entry.messageId ?? `ts:${entry.ts}`
 
-// The number of edits distinguishes legacy siblings that share a timestamp.
-const fileRevision = (entries: FileChangeEntry[]) => {
-	const last = entries.at(-1)!
-	return { key: entries.length + ":" + originalKey(last), diff: last.diff }
-}
-type FileRevision = ReturnType<typeof fileRevision>
-const isCurrentRevision = (cached: FileRevision | undefined, revision: FileRevision) =>
-	cached?.key === revision.key && cached.diff === revision.diff
-
-// Older messages can include a relative-path prefix. Use a single key for the row, cache, and reads.
-const normalizeFilePath = (path: string) => path.replace(/^(?:\.\/)+/, "")
-
-function FileChangeRow({
-	path,
-	entries,
-	originalContent,
-	finalContent,
-	isExpanded,
-	togglePath,
-}: {
-	path: string
-	entries: FileChangeEntry[]
-	originalContent?: string
-	finalContent?: string | null
-	isExpanded: boolean
-	togglePath: (path: string) => void
-}) {
-	const mergedDiff = useMemo(() => {
-		if (!isExpanded || originalContent === undefined || finalContent == null) return undefined
-		return createTwoFilesPatch(path, path, originalContent, finalContent)
-	}, [isExpanded, path, originalContent, finalContent])
-	const displayDiff = isExpanded ? (mergedDiff ?? entries.map((entry) => entry.diff).join("\n\n")) : ""
-	const combinedStats = entries.reduce(
-		(acc, entry) => ({
-			added: acc.added + (entry.diffStats?.added ?? 0),
-			removed: acc.removed + (entry.diffStats?.removed ?? 0),
-		}),
-		{ added: 0, removed: 0 },
-	)
-	return (
-		<div className="rounded border border-vscode-panel-border overflow-hidden">
-			<CodeAccordion
-				path={path}
-				code={displayDiff}
-				language="diff"
-				isExpanded={isExpanded}
-				onToggleExpand={() => togglePath(path)}
-				diffStats={combinedStats.added > 0 || combinedStats.removed > 0 ? combinedStats : undefined}
-				onJumpToFile={
-					path
-						? () =>
-								vscode.postMessage({
-									type: "openFile",
-									text: "./" + path,
-								})
-						: undefined
-				}
-			/>
-		</div>
-	)
-}
-
 const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChangesPanelProps) => {
 	const { t } = useAppTranslation()
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
-	const [finalContentByPath, setFinalContentByPath] = useState<
-		Record<string, FileRevision & { content: string | null }>
-	>({})
-	const pendingPathsRef = useRef(
-		new Map<string, FileRevision & { taskId?: string; requestId: string; invalidated?: boolean }>(),
-	)
+	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
+	const pendingPathsRef = useRef<Set<string>>(new Set())
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -103,13 +37,15 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	// the request effect must not act on rows expanded under the previous task.
 	const expandedTaskIdRef = useRef(taskId)
 
-	// Streaming replaces the messages array repeatedly. Keep the reader's expanded
-	// rows and scroll position until the task itself changes.
+	// Keep row expansion through streaming updates and reset it when switching tasks.
 	useEffect(() => {
-		pendingPathsRef.current.clear()
 		setExpandedPaths(new Set())
-		setFinalContentByPath({})
 	}, [taskId])
+
+	useEffect(() => {
+		setFinalContentByPath({})
+		pendingPathsRef.current = new Set()
+	}, [clineMessages, taskId])
 
 	// Originals are keyed by message id, which is stable across message updates, so they only reset per task
 	useEffect(() => {
@@ -122,7 +58,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const byPath = useMemo(() => {
 		const map = new Map<string, FileChangeEntry[]>()
 		for (const entry of fileChanges) {
-			const key = normalizeFilePath(entry.path)
+			const key = entry.path
 			const list = map.get(key) ?? []
 			list.push(entry)
 			map.set(key, list)
@@ -141,28 +77,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		)
 	}, [fileChanges])
 
-	const handlePanelOpenChange = (open: boolean) => {
-		if (!open) {
-			for (const request of pendingPathsRef.current.values()) {
-				if (request.taskId === taskId) request.invalidated = true
-			}
-			setFinalContentByPath({})
-		}
-		setPanelExpanded(open)
-	}
-
 	const togglePath = useCallback(
 		(path: string) => {
 			expandedTaskIdRef.current = taskId
-			if (expandedPaths.has(path)) {
-				const pending = pendingPathsRef.current.get(path)
-				if (pending) pending.invalidated = true
-				setFinalContentByPath((previous) => {
-					const next = { ...previous }
-					delete next[path]
-					return next
-				})
-			}
 			setExpandedPaths((prev) => {
 				const next = new Set(prev)
 				if (next.has(path)) next.delete(path)
@@ -170,34 +87,33 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				return next
 			})
 		},
-		[expandedPaths, taskId],
+		[taskId],
 	)
 
 	// Request the final file content (and the omitted original content) when a row is expanded and the edit has an original
 	useEffect(() => {
-		if (!panelExpanded || expandedTaskIdRef.current !== taskId) return
+		if (expandedTaskIdRef.current !== taskId) return
 		for (const path of expandedPaths) {
 			const entries = byPath.get(path)
 			if (!entries?.length) continue
 			const first = entries[0]
-			const revision = fileRevision(entries)
+			const lookupPath = path.startsWith("./") ? path.slice(2) : path
 			if (
 				first.hasOriginalContent &&
-				!isCurrentRevision(finalContentByPath[path], revision) &&
-				!pendingPathsRef.current.has(path)
+				!(lookupPath in finalContentByPath) &&
+				!pendingPathsRef.current.has(lookupPath)
 			) {
-				const requestId = crypto.randomUUID()
-				pendingPathsRef.current.set(path, { ...revision, taskId, requestId })
-				vscode.postMessage({ type: "readFileContent", text: path, taskId, requestId })
+				pendingPathsRef.current.add(lookupPath)
+				vscode.postMessage({ type: "readFileContent", text: lookupPath })
 			}
-			const originalRequestKey = `${taskId ?? ""}|${originalKey(first)}`
+			const requestKey = `${taskId ?? ""}|${originalKey(first)}`
 			if (
 				first.hasOriginalContent &&
 				first.originalContent === undefined &&
 				!(originalKey(first) in originalContentByKey) &&
-				!pendingOriginalRequestsRef.current.has(originalRequestKey)
+				!pendingOriginalRequestsRef.current.has(requestKey)
 			) {
-				pendingOriginalRequestsRef.current.add(originalRequestKey)
+				pendingOriginalRequestsRef.current.add(requestKey)
 				vscode.postMessage({
 					type: "readOriginalContent",
 					messageTs: first.ts,
@@ -206,7 +122,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				})
 			}
 		}
-	}, [expandedPaths, byPath, finalContentByPath, originalContentByKey, panelExpanded, taskId])
+	}, [expandedPaths, byPath, finalContentByPath, originalContentByKey, taskId])
 
 	// Listen for fileContent and originalContent responses
 	useEffect(() => {
@@ -214,24 +130,8 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
-				const request = pendingPathsRef.current.get(fc.path)
-				if (!request || request.requestId !== message.requestId) return
 				pendingPathsRef.current.delete(fc.path)
-				setFinalContentByPath((prev) =>
-					request.taskId === taskId && !request.invalidated
-						? { ...prev, [fc.path]: { ...request, content: fc.content ?? null } }
-						: { ...prev },
-				)
-			} else if (message.type === "fileEditCommitted" && message.fileEdit && message.fileEdit.taskId === taskId) {
-				const path = normalizeFilePath(message.fileEdit.path)
-				const pending = pendingPathsRef.current.get(path)
-				if (pending && pending.taskId === taskId) pending.invalidated = true
-				setFinalContentByPath((prev) => {
-					if (!Object.hasOwn(prev, path)) return prev
-					const next = { ...prev }
-					delete next[path]
-					return next
-				})
+				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
 				const key = originalKey(id)
@@ -250,10 +150,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const fileCount = byPath.size
 
 	return (
-		<Collapsible
-			open={panelExpanded}
-			onOpenChange={handlePanelOpenChange}
-			className={cn("px-3 shrink-0", className)}>
+		<Collapsible open={panelExpanded} onOpenChange={setPanelExpanded} className={cn("px-3 shrink-0", className)}>
 			<CollapsibleTrigger
 				className={cn(
 					"flex items-center gap-2 w-full py-2 rounded-md text-left text-vscode-foreground",
@@ -293,20 +190,43 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
-						const cached = finalContentByPath[path]
-						const finalContent = isCurrentRevision(cached, fileRevision(entries))
-							? cached?.content
-							: undefined
+						const lookupPath = path.startsWith("./") ? path.slice(2) : path
+						const finalContent = finalContentByPath[lookupPath]
+						const hasMergedDiff =
+							originalContent !== undefined && finalContent != null && finalContent !== ""
+						const displayDiff = hasMergedDiff
+							? createTwoFilesPatch(path, path, originalContent, finalContent)
+							: entries.map((e) => e.diff).join("\n\n")
+						const combinedStats = entries.reduce(
+							(acc, e) => ({
+								added: acc.added + (e.diffStats?.added ?? 0),
+								removed: acc.removed + (e.diffStats?.removed ?? 0),
+							}),
+							{ added: 0, removed: 0 },
+						)
+						const isExpanded = expandedPaths.has(path)
 						return (
-							<FileChangeRow
-								key={path}
-								path={path}
-								entries={entries}
-								originalContent={originalContent}
-								finalContent={finalContent}
-								isExpanded={panelExpanded && expandedPaths.has(path)}
-								togglePath={togglePath}
-							/>
+							<div key={path} className="rounded border border-vscode-panel-border overflow-hidden">
+								<CodeAccordion
+									path={path}
+									code={displayDiff}
+									language="diff"
+									isExpanded={isExpanded}
+									onToggleExpand={() => togglePath(path)}
+									diffStats={
+										combinedStats.added > 0 || combinedStats.removed > 0 ? combinedStats : undefined
+									}
+									onJumpToFile={
+										path
+											? () =>
+													vscode.postMessage({
+														type: "openFile",
+														text: path.startsWith("./") ? path : "./" + path,
+													})
+											: undefined
+									}
+								/>
+							</div>
 						)
 					})}
 				</div>
