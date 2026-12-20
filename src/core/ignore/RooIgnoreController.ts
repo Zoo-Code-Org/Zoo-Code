@@ -6,6 +6,10 @@ import ignore, { Ignore } from "ignore"
 import * as vscode from "vscode"
 import { WorkspaceIgnoreRules } from "./WorkspaceIgnoreRules"
 
+function unquoteOperand(raw: string): string {
+	return raw.replace(/"([^"]*)"|'([^']*)'/g, (_quoted, doubleQuoted, singleQuoted) => doubleQuoted ?? singleQuoted)
+}
+
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
 /**
@@ -130,41 +134,60 @@ export class RooIgnoreController {
 			return undefined
 		}
 
-		// Split command into parts and get the base command
-		const parts = command.trim().split(/\s+/)
-		const baseCommand = parts[0].toLowerCase()
+		// Check literal file arguments in the leading command.
+		const [name = "", ...args] = command.match(/(?:"[^"]*"|'[^']*'|[^\s"'|;&])+|[|;&]/g) ?? []
+		const commandName = name.toLowerCase()
+		const powerShell = ["get-content", "gc", "select-string", "sls", "type"].includes(commandName)
+		const usesPattern = ["grep", "awk", "sed", "select-string", "sls"].includes(commandName)
+		if (
+			!usesPattern &&
+			!["cat", "less", "more", "head", "tail", "get-content", "gc", "type"].includes(commandName)
+		) {
+			return undefined
+		}
 
-		// Commands that read file contents
-		const fileReadingCommands = [
-			// Unix commands
-			"cat",
-			"less",
-			"more",
-			"head",
-			"tail",
-			"grep",
-			"awk",
-			"sed",
-			// PowerShell commands and aliases
-			"get-content",
-			"gc",
-			"type",
-			"select-string",
-			"sls",
-		]
+		let needsPattern = usesPattern
+		let parseOptions = true
+		for (let index = 0; index < args.length; index++) {
+			const raw = args[index]
+			if (raw === "|" || raw === ";" || raw === "&") break
 
-		if (fileReadingCommands.includes(baseCommand)) {
-			// Check each argument that could be a file path
-			for (let i = 1; i < parts.length; i++) {
-				const arg = parts[i]
-				// Skip options and PowerShell parameter names, while retaining absolute paths.
-				if (arg.startsWith("-") || (!path.isAbsolute(arg) && arg.includes(":"))) {
-					continue
-				}
-				if (!this.validateAccess(path.resolve(workingDirectory, arg))) {
-					return arg
-				}
+			const arg = unquoteOperand(raw)
+			if (parseOptions && raw === "--") {
+				parseOptions = false
+				continue
 			}
+			if (parseOptions && raw.startsWith("-")) {
+				const separator = arg.indexOf(powerShell ? ":" : "=")
+				const shortValue = usesPattern && !powerShell && /^-[ef]./.test(arg)
+				const endOfOption = separator !== -1 ? separator : shortValue ? 2 : arg.length
+				const optionName = arg.slice(0, endOfOption)
+				const option = powerShell ? optionName.toLowerCase() : optionName
+				const inlineValue = arg.slice(separator === -1 ? endOfOption : endOfOption + 1)
+				const patternFile = usesPattern && ["-f", "--file"].includes(option)
+				if (usesPattern && ["-e", "--regexp", "-pattern"].includes(option)) {
+					needsPattern = false
+					if (!inlineValue) index++
+				} else if (patternFile || ["-path", "-literalpath"].includes(option)) {
+					if (patternFile) needsPattern = false
+					const operand = inlineValue || args[++index]
+					if (!operand) break
+					const file = inlineValue || unquoteOperand(operand)
+					if (file && !this.validateAccess(path.resolve(workingDirectory, file))) return file
+				} else if (
+					["head", "tail"].includes(commandName) &&
+					["-n", "-c", "--lines", "--bytes"].includes(option) &&
+					!inlineValue
+				) {
+					index++
+				}
+				continue
+			}
+			if (needsPattern) {
+				needsPattern = false
+				continue
+			}
+			if (arg && !this.validateAccess(path.resolve(workingDirectory, arg))) return arg
 		}
 
 		return undefined

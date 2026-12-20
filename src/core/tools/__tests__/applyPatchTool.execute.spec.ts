@@ -1,6 +1,7 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
 import fs from "fs/promises"
+import path from "path"
 
 import type { MockedFunction } from "vitest"
 
@@ -14,6 +15,7 @@ vi.mock("fs/promises", () => ({
 		readFile: vi.fn().mockResolvedValue("original file content\n"),
 		unlink: vi.fn().mockResolvedValue(undefined),
 		writeFile: vi.fn(),
+		mkdir: vi.fn(),
 	},
 }))
 
@@ -44,9 +46,10 @@ describe("ApplyPatchTool.execute", () => {
 	> & {
 		diffViewProvider: Pick<
 			Task["diffViewProvider"],
-			"open" | "update" | "scrollToFirstDiff" | "revertChanges" | "reset"
+			"open" | "update" | "scrollToFirstDiff" | "revertChanges" | "reset" | "pushToolWriteResult"
 		>
 		providerRef: Pick<Task["providerRef"], "deref">
+		fileContextTracker: Pick<Task["fileContextTracker"], "trackFileContext">
 	}
 	let mockAskApproval: MockedFunction<(...args: unknown[]) => Promise<boolean>>
 	let mockHandleError: MockedFunction<(...args: unknown[]) => Promise<void>>
@@ -78,8 +81,12 @@ describe("ApplyPatchTool.execute", () => {
 				scrollToFirstDiff: vi.fn(),
 				revertChanges: vi.fn<() => Promise<void>>(),
 				reset: vi.fn<() => Promise<void>>(),
+				pushToolWriteResult: vi
+					.fn<Task["diffViewProvider"]["pushToolWriteResult"]>()
+					.mockResolvedValue("Moved"),
 			},
 			providerRef: { deref: () => undefined },
+			fileContextTracker: { trackFileContext: vi.fn<Task["fileContextTracker"]["trackFileContext"]>() },
 		}
 
 		mockAskApproval = vi.fn().mockResolvedValue(true)
@@ -116,7 +123,7 @@ describe("ApplyPatchTool.execute", () => {
 	})
 
 	it.each(["ignored", "protected", "outside"] as const)(
-		"discards the preview for a move with an %s destination",
+		"leaves the source editor alone when a move has an %s destination",
 		async (reason) => {
 			const steps: string[] = []
 			const preview = mockTask.diffViewProvider
@@ -143,7 +150,8 @@ describe("ApplyPatchTool.execute", () => {
 
 			await runPatch(patchMove)
 
-			expect(steps).toEqual(["preview", "approve", "revert", "reset"])
+			expect(steps).toEqual(["approve", "reset"])
+			expect(preview.open).not.toHaveBeenCalled()
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("other/new.ts"))
 			expect(fs.writeFile).not.toHaveBeenCalled()
 			expect(fs.unlink).not.toHaveBeenCalled()
@@ -151,6 +159,21 @@ describe("ApplyPatchTool.execute", () => {
 			expect(mockHandleError).not.toHaveBeenCalled()
 		},
 	)
+
+	it("writes an approved move without editing the source preview", async () => {
+		const source = path.resolve(mockTask.cwd, "src/old.ts")
+		const target = path.resolve(mockTask.cwd, "other/new.ts")
+		await runPatch(patchMove)
+
+		expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
+		expect(fs.writeFile).toHaveBeenCalledWith(target, "updated file content\n", "utf8")
+		expect(fs.unlink).toHaveBeenCalledWith(source)
+		expect(vi.mocked(fs.writeFile).mock.invocationCallOrder[0]).toBeLessThan(
+			vi.mocked(fs.unlink).mock.invocationCallOrder[0],
+		)
+		expect(mockTask.didEditFile).toBe(true)
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
 
 	it("deletes the file and records no local tool usage on success", async () => {
 		const patch = `*** Begin Patch

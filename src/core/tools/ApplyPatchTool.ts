@@ -361,24 +361,22 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			diffStats,
 		} satisfies ClineSayTool)
 
-		// Show diff view if focus disruption prevention is disabled
-		if (!isPreventFocusDisruptionEnabled) {
+		// Moves use the chat diff. The destination can become invalid while approval is pending.
+		// An editor preview would change the source before that policy check.
+		const showEditorPreview = !change.movePath && !isPreventFocusDisruptionEnabled
+		if (showEditorPreview) {
 			await task.diffViewProvider.open(relPath)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const discardPreview = async () => {
-			if (!isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.revertChanges()
-			}
-			await task.diffViewProvider.reset()
-		}
-
 		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
 
 		if (!didApprove) {
-			await discardPreview()
+			if (showEditorPreview) {
+				await task.diffViewProvider.revertChanges()
+			}
+			await task.diffViewProvider.reset()
 			pushToolResult("Changes were rejected by the user.")
 			return
 		}
@@ -390,7 +388,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Validate destination path access permissions
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
 			if (!moveAccessAllowed) {
-				await discardPreview()
+				await task.diffViewProvider.reset()
 				await task.say("rooignore_error", change.movePath)
 				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
 				return
@@ -399,7 +397,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Check if destination path is write-protected
 			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
 			if (isMovePathWriteProtected) {
-				await discardPreview()
+				await task.diffViewProvider.reset()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
@@ -411,7 +409,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Check if destination path is outside workspace
 			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
 			if (isMoveOutsideWorkspace) {
-				await discardPreview()
+				await task.diffViewProvider.reset()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
