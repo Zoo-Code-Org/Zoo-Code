@@ -3,3 +3,5 @@ export class OrganizationAllowListViolationError extends Error {
 		super(message)
 	}
 }
+
+export class ZooGatewaySessionChangedError extends Error {}
