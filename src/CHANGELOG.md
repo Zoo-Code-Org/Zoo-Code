@@ -7,6 +7,7 @@
 - **Security fixes:** Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Requesty API keys stay on the configured origin, and worktree copies refuse unsafe destinations.
 - **Reliability fixes:** Preserve interleaved command and MCP output, drive OpenRouter prompt caching from model metadata, keep Databricks endpoints compatible, release Tree-sitter resources after parsing, and preserve literal values during configuration variable substitution.
 - **Worktree and release tooling:** Open `.worktreeinclude` as a reviewable editor draft, and add advisory release evaluations with explicit baseline promotion.
+- **Zoo Pass provider:** Sign in with Zoo Code and run the models included in your Zoo Pass through the new `zoo-pass` provider.
 
 ### New Models
 
@@ -14,6 +15,10 @@
 - Add DeepSeek V4.1 Flash 1214 metadata to the provider catalogs (PR #3062 by @app/zoomote)
 - Add missing MiniMax, Moonshot, Z AI, and xAI models to the provider catalogs (PR #3063 by @app/zoomote)
 - Add Claude Mythos 5.2 and Qwen4 Max to OpenCode Go, and deprecate the Kimi K2 series (PR #3133 by @app/zoomote)
+
+### Zoo Pass Provider
+
+- Add Zoo Pass as its own provider. Zoo Pass reuses the Zoo Gateway sign-in and request handling, sends requests to the Zoo Pass endpoint, and lists only the models included in the pass. Zoo Pass errors show an **Open Zoo Pass** button (PR #3130 by @taltas)
 
 ### Removed Features
 
