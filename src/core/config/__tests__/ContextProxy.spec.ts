@@ -765,6 +765,7 @@ describe("ContextProxy", () => {
 			await proxy.updateGlobalState("apiModelId", "old-model")
 			await proxy.updateGlobalState("openAiBaseUrl", "https://old-url.com")
 			await proxy.updateGlobalState("modelTemperature", 0.7)
+			await proxy.updateGlobalState("enableReasoningEffort", false)
 
 			// Spy on setValues
 			const setValuesSpy = vi.spyOn(proxy, "setValues")
@@ -793,6 +794,7 @@ describe("ContextProxy", () => {
 			expect(proxy.getGlobalState("apiProvider")).toBe("anthropic")
 			expect(proxy.getGlobalState("openAiBaseUrl")).toBeUndefined()
 			expect(proxy.getGlobalState("modelTemperature")).toBeUndefined()
+			expect(proxy.getGlobalState("enableReasoningEffort")).toBeUndefined()
 		})
 
 		it("should handle empty API configuration", async () => {

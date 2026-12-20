@@ -18,6 +18,7 @@ import type { ApiHandlerOptions } from "../../shared/api"
 import { ApiStream } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
 import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
+import { applyAdaptiveThinkingBudget } from "../transform/auto-reasoning"
 import { getAnthropicProviderReasoning } from "../transform/reasoning"
 import { cacheControl, resolveCacheTtl } from "../transform/caching/ttl"
 
@@ -73,10 +74,11 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			info,
 			reasoningBudget,
 		} = this.getModel()
+		const adaptiveBudget = applyAdaptiveThinkingBudget(this.options, info, metadata, maxTokens, reasoningBudget)
 		const thinking = getAnthropicProviderReasoning({
 			modelId: modelId,
 			model: info,
-			reasoningBudget,
+			reasoningBudget: adaptiveBudget,
 			settings: this.options,
 		})
 

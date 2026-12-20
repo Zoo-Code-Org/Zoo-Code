@@ -57,7 +57,11 @@
 		"editOnly": "No, solo editar el mensaje",
 		"deleteOnly": "No, solo eliminar el mensaje",
 		"restoreToCheckpoint": "Sí, restaurar el punto de control",
-		"proceed": "Continuar"
+		"proceed": "Continuar",
+		"revertToMessage": "Deshacer acciones del agente y volver a este mensaje",
+		"revertMessage": "¿Revertir a este mensaje?",
+		"revertWarning": "Esto deshará los cambios en archivos posteriores a este mensaje, eliminará las acciones y respuestas del agente y devolverá tu texto al cuadro de entrada. No se puede deshacer.",
+		"revertConfirm": "Revertir"
 	},
 	"time_ago": {
 		"just_now": "ahora mismo",

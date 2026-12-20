@@ -42,7 +42,8 @@
 		"language": "Język",
 		"about": "O Zoo Code",
 		"skills": "Skills",
-		"rules": "Reguły"
+		"rules": "Reguły",
+		"browser": "Przeglądarka"
 	},
 	"about": {
 		"bugReport": {
@@ -279,7 +280,8 @@
 			"description": "Gdy włączone, Zoo automatycznie będzie wyświetlać zawartość katalogów i czytać pliki bez konieczności klikania przycisku Zatwierdź.",
 			"outsideWorkspace": {
 				"label": "Uwzględnij pliki poza obszarem roboczym",
-				"description": "Pozwól Zoo na odczyt plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania."
+				"description": "Pozwól Zoo na odczyt plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania.",
+				"warning": "Uwaga: daje dostęp do odczytu dowolnych plików poza obszarem roboczym bez potwierdzenia."
 			}
 		},
 		"write": {
@@ -287,7 +289,8 @@
 			"description": "Automatycznie twórz i edytuj pliki bez konieczności zatwierdzania",
 			"outsideWorkspace": {
 				"label": "Uwzględnij pliki poza obszarem roboczym",
-				"description": "Pozwól Zoo na tworzenie i edycję plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania."
+				"description": "Pozwól Zoo na tworzenie i edycję plików poza bieżącym obszarem roboczym bez konieczności zatwierdzania.",
+				"warning": "Niebezpieczeństwo: pozwala Zoo tworzyć i modyfikować pliki poza obszarem roboczym bez pytania."
 			},
 			"protected": {
 				"label": "Uwzględnij pliki chronione",
@@ -342,7 +345,12 @@
 			"deniedCommandsDescription": "Prefiksy poleceń, które będą automatycznie odrzucane bez pytania o zatwierdzenie. W przypadku konfliktów z dozwolonymi poleceniami, najdłuższe dopasowanie prefiksu ma pierwszeństwo. Dodaj * aby odrzucić wszystkie polecenia.",
 			"commandPlaceholder": "Wprowadź prefiks polecenia (np. 'git ')",
 			"deniedCommandPlaceholder": "Wprowadź prefiks polecenia do odrzucenia (np. 'rm -rf')",
-			"addButton": "Dodaj"
+			"addButton": "Dodaj",
+			"outsideWorkspace": {
+				"label": "Uwzględnij polecenia poza obszarem roboczym",
+				"description": "Pozwól Zoo automatycznie zatwierdzać polecenia terminala bez otwartego projektu lub poza obszarem roboczym.",
+				"warning": "Niebezpieczeństwo: pozwala uruchamiać polecenia terminala poza projektem bez potwierdzenia."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maksymalna liczba żądań",
@@ -354,6 +362,14 @@
 		},
 		"maxLimits": {
 			"description": "Automatycznie składaj zapytania do tych limitów przed poproszeniem o zgodę na kontynuowanie."
+		},
+		"browser": {
+			"label": "Przeglądarka",
+			"outsideWorkspace": {
+				"label": "Uwzględnij działania przeglądarki poza obszarem roboczym",
+				"description": "Pozwól Zoo automatycznie zatwierdzać działania przeglądarki i sieci nawet bez otwartego folderu projektu.",
+				"warning": "Uwaga: pozwala na automatyczne żądania sieciowe i obsługę przeglądarki bez granic projektu."
+			}
 		}
 	},
 	"providers": {
@@ -691,6 +707,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Wysiłek rozumowania modelu",
+			"auto": "Auto",
 			"none": "Brak",
 			"minimal": "Minimalny (najszybszy)",
 			"high": "Wysoki",
@@ -725,6 +742,8 @@
 			"step3": "3. Poświadczenia OAuth zostaną zapisane automatycznie",
 			"setupInstructions": "Instrukcja konfiguracji"
 		},
+		"commandCodeApiKey": "Klucz API Command Code",
+		"getCommandCodeApiKey": "Uzyskaj klucz API Command Code",
 		"requestyInvalidBaseUrl": "Wprowadź prawidłowy bazowy adres URL HTTP lub HTTPS bez nazwy użytkownika i hasła."
 	},
 	"checkpoints": {
@@ -890,6 +909,24 @@
 		"execaShellPath": {
 			"label": "Powłoka terminala wbudowanego",
 			"description": "Bezwzględna ścieżka do pliku wykonywalnego powłoki, w którym terminal wbudowany uruchamia polecenia, na przykład /bin/bash lub C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Pozostaw puste, aby użyć domyślnej powłoki platformy, a nie domyślnej powłoki VS Code. Domyślną powłoką platformy jest /bin/sh w systemach Linux i macOS oraz cmd.exe w systemie Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Dodatkowe zapisywalne ścieżki w piaskownicy",
+			"description": "Bezwzględne ścieżki, w których polecenie w piaskownicy może pisać poza obszarem roboczym, jedna na linię. W systemie Linux są montowane do zapisu przez bwrap, w macOS dodawane do zapisywalnych podścieżek.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Dozwolone hosty w piaskownicy",
+			"description": "Po ustawieniu polecenia sieciowe odwołujące się do hostów spoza tej listy poproszą o potwierdzenie. Jeden host na linię; obsługiwane są wieloznaczniki, np. *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -954,6 +991,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamiczny wysiłek myślowy",
 			"description": "Przygotowuje narzędzie set_thinking_effort do późniejszego wsparcia: to ustawienie zapisuje tylko preferencję, zachowanie na żądanie pojawi się w kolejnych pracach. (eksperymentalne)"
+		},
+		"autoMemory": {
+			"name": "Automatyczna pamięć projektu",
+			"description": "Zachowuj niewrażliwe informacje o obszarze roboczym, polecenia budowania i konwencje między sesjami w pamięci VS Code."
+		},
+		"webSearch": {
+			"name": "Dostawca wyszukiwania w sieci",
+			"apiKeyPlaceholder": "Wpisz klucz API Tavily lub Brave Search",
+			"duckduckgo": "DuckDuckGo (Bez klucza API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Profil API podagentów",
+			"inherit": "Dziedzicz profil aktywnego zadania",
+			"description": "Opcjonalny oddzielny profil konfiguracji dostawcy (np. szybszy lub tańszy model) dla podagentów działających w tle."
+		},
+		"lifecycleHooks": {
+			"name": "Hooki cyklu życia (JSON)",
+			"description": "Opcjonalne hooki powłoki (afterFileEdit, beforeCommand, afterTaskComplete). Polecenia nadal muszą przechodzić weryfikację listy dozwolonych i DCG."
 		}
 	},
 	"temperature": {
@@ -1205,6 +1262,30 @@
 			"history": "Historia zadań",
 			"relative": "5 min temu",
 			"hover": "(po najechaniu: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Włącz narzędzie automatyzacji przeglądarki (Playwright)",
+			"description": "Pozwala agentowi otwierać strony, klikać elementy, wpisywać tekst, robić zrzuty ekranu i odczytywać logi konsoli."
+		},
+		"headless": {
+			"label": "Tryb headless",
+			"description": "Uruchamiaj przeglądarkę bez widocznego okna. Wyłącz, aby obserwować działania przeglądarki w czasie rzeczywistym."
+		},
+		"useSystemChrome": {
+			"label": "Preferuj systemowy Google Chrome / Chromium",
+			"description": "Spróbuj uruchomić zainstalowany plik binarny Chrome/Chromium przed przejściem na Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Rozmiar obszaru wyświetlania (viewport)",
+			"description": "Wymiary obszaru roboczego przeglądarki używane do zrzutów ekranu i współrzędnych kliknięć.",
+			"options": {
+				"largeDesktop": "Duży pulpit (1280x800)",
+				"wideDesktop": "Szeroki pulpit (1440x900)",
+				"smallDesktop": "Mały pulpit (1024x768)",
+				"compact": "Kompaktowy (900x600)"
+			}
 		}
 	}
 }

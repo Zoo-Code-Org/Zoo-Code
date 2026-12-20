@@ -48,6 +48,16 @@ vi.mock("vscode", () => ({
 	commands: {
 		executeCommand: vi.fn(),
 	},
+	Uri: {
+		parse: vi.fn((str: string) => ({
+			scheme: str.split(":")[0],
+			path: str.split(":")[1] ?? "",
+			with: ({ query }: { query: string }) => ({
+				toString: () => `${str}?${query}`,
+				query,
+			}),
+		})),
+	},
 }))
 
 vi.mock("../../../i18n", () => ({
@@ -415,6 +425,46 @@ describe("webviewMessageHandler - openFile markdown workspace containment", () =
 
 		expect(openFile).toHaveBeenCalledWith(nodePath.join(MOCK_CWD, "src/a%20b.txt"), undefined)
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+	})
+
+	it("opens a vscode.diff preview instead of failing when clicking open on a pending newFileCreated card", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		const pathUtils = await import("../../../utils/path")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
+		vi.mocked(pathUtils.arePathsEqual).mockImplementation((a, b) => a === b)
+
+		const targetPath = nodePath.join(OUTSIDE_ROOT, "random")
+		const providerWithPendingFile = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				cwd: MOCK_CWD,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 1,
+						text: JSON.stringify({
+							tool: "newFileCreated",
+							path: targetPath,
+							content: "--- /dev/null\n+++ random\n@@ -0,0 +1,2 @@\n+hello\n+world",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(providerWithPendingFile, {
+			type: "openFile",
+			text: targetPath,
+		})
+
+		expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+			"vscode.diff",
+			expect.objectContaining({ query: "" }),
+			expect.objectContaining({ query: Buffer.from("hello\nworld", "utf-8").toString("base64") }),
+			"random (Pending)",
+		)
+		expect(openFile).not.toHaveBeenCalled()
 	})
 
 	// A hostile encoding that never stabilizes inside the fixed-point bound is

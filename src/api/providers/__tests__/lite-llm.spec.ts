@@ -2617,5 +2617,27 @@ describe("LiteLLMHandler", () => {
 			const handler = new LiteLLMHandler(mockOptions)
 			expect(handler.getModelCacheScope()).toEqual({ urlScoped: true, keyScoped: true, authScoped: false })
 		})
+
+		it("applies adaptive metadata.reasoningEffort on createMessage when reasoningEffort is Auto", async () => {
+			const handler = new LiteLLMHandler({
+				litellmApiKey: "test-key",
+				litellmModelId: "gpt-6-astra",
+			})
+			mockCreate.mockReturnValueOnce({
+				withResponse: vi.fn().mockResolvedValue({
+					data: asyncStreamFrom([{ choices: [{ delta: { content: "ok" } }] }]),
+					response: { headers: new Headers() },
+				}),
+			})
+
+			await collectStream(
+				handler.createMessage("system", [{ role: "user", content: "hi" }], {
+					taskId: "t1",
+					reasoningEffort: "high",
+				}),
+			)
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("high")
+		})
 	})
 })

@@ -12,6 +12,7 @@ describe("useAutoApprovalState", () => {
 				alwaysAllowModeSwitch: false,
 				alwaysAllowSubtasks: false,
 				alwaysAllowFollowupQuestions: false,
+				alwaysAllowBrowser: false,
 			}
 
 			const { result } = renderHook(() => useAutoApprovalState(toggles, true))
@@ -28,6 +29,7 @@ describe("useAutoApprovalState", () => {
 				alwaysAllowModeSwitch: undefined,
 				alwaysAllowSubtasks: undefined,
 				alwaysAllowFollowupQuestions: undefined,
+				alwaysAllowBrowser: undefined,
 			}
 
 			const { result } = renderHook(() => useAutoApprovalState(toggles, true))
@@ -44,6 +46,7 @@ describe("useAutoApprovalState", () => {
 				alwaysAllowModeSwitch: false,
 				alwaysAllowSubtasks: false,
 				alwaysAllowFollowupQuestions: false,
+				alwaysAllowBrowser: true,
 			}
 
 			const { result } = renderHook(() => useAutoApprovalState(toggles, true))
@@ -60,6 +63,7 @@ describe("useAutoApprovalState", () => {
 				alwaysAllowModeSwitch: false,
 				alwaysAllowSubtasks: false,
 				alwaysAllowFollowupQuestions: false,
+				alwaysAllowBrowser: true,
 			}
 
 			const { result } = renderHook(() => useAutoApprovalState(toggles, true))
@@ -76,6 +80,7 @@ describe("useAutoApprovalState", () => {
 				alwaysAllowModeSwitch: true,
 				alwaysAllowSubtasks: true,
 				alwaysAllowFollowupQuestions: true,
+				alwaysAllowBrowser: true,
 			}
 
 			const { result } = renderHook(() => useAutoApprovalState(toggles, true))

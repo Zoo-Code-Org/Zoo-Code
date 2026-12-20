@@ -42,7 +42,8 @@
 		"language": "語言",
 		"about": "關於 Zoo Code",
 		"skills": "Skills",
-		"rules": "規則"
+		"rules": "規則",
+		"browser": "瀏覽器"
 	},
 	"about": {
 		"bugReport": {
@@ -302,7 +303,8 @@
 			"description": "啟用後，Zoo 將自動檢視目錄內容並讀取檔案，無需等待您的核准。",
 			"outsideWorkspace": {
 				"label": "包含工作區外的檔案",
-				"description": "允許 Zoo 讀取目前工作區外的檔案且無需核准。"
+				"description": "允許 Zoo 讀取目前工作區外的檔案且無需核准。",
+				"warning": "注意: 無需確認即可讀取工作區外磁碟上的任意檔案（包括敏感設定檔）。"
 			}
 		},
 		"write": {
@@ -310,7 +312,8 @@
 			"description": "無需核准即可自動建立與編輯檔案",
 			"outsideWorkspace": {
 				"label": "包含工作區外的檔案",
-				"description": "允許 Zoo 在目前工作區外建立與編輯檔案且無需核准。"
+				"description": "允許 Zoo 在目前工作區外建立與編輯檔案且無需核准。",
+				"warning": "危險: 允許 Zoo 在無需詢問的情況下建立或修改工作區外的任意檔案。"
 			},
 			"protected": {
 				"label": "包含受保護的檔案",
@@ -365,7 +368,12 @@
 			"deniedCommandsDescription": "將自動拒絕且不詢問核准的命令前綴。若與允許的命令衝突，將以最長前綴比對優先。新增 * 可拒絕所有命令。",
 			"commandPlaceholder": "輸入命令前綴（例如 'git '）",
 			"deniedCommandPlaceholder": "輸入要拒絕的命令前綴（例如 'rm -rf'）",
-			"addButton": "新增"
+			"addButton": "新增",
+			"outsideWorkspace": {
+				"label": "包含工作區外的命令",
+				"description": "當未開啟專案或在工作區外目錄執行時，允許 Zoo 自動核准終端機命令。",
+				"warning": "危險: 允許在專案根目錄外無需確認執行終端機命令。"
+			}
 		},
 		"apiRequestLimit": {
 			"title": "請求次數上限",
@@ -378,7 +386,15 @@
 		"maxLimits": {
 			"description": "在達到這些限制之前自動發送請求，超過後將詢問核准以繼續。"
 		},
-		"toggleAriaLabel": "切換自動核准狀態"
+		"toggleAriaLabel": "切換自動核准狀態",
+		"browser": {
+			"label": "瀏覽器",
+			"outsideWorkspace": {
+				"label": "包含工作區外的瀏覽器操作",
+				"description": "即使未開啟專案資料夾，也允許 Zoo 自動核准瀏覽器與網頁操作。",
+				"warning": "注意: 允許在沒有作用中專案邊界的情況下執行自動化瀏覽器與網頁請求。"
+			}
+		}
 	},
 	"providers": {
 		"configProfile": "設定檔",
@@ -715,6 +731,7 @@
 		},
 		"reasoningEffort": {
 			"label": "模型推理強度",
+			"auto": "自動",
 			"none": "無",
 			"minimal": "最小（最快）",
 			"low": "低",
@@ -749,6 +766,8 @@
 			"step3": "3. OAuth 憑證將自動儲存",
 			"setupInstructions": "設定說明"
 		},
+		"commandCodeApiKey": "Command Code API 金鑰",
+		"getCommandCodeApiKey": "取得 Command Code API 金鑰",
 		"requestyInvalidBaseUrl": "請輸入不含使用者名稱或密碼的有效 HTTP 或 HTTPS 基底 URL。"
 	},
 	"checkpoints": {
@@ -914,6 +933,24 @@
 		"execaShellPath": {
 			"label": "內嵌終端機 shell",
 			"description": "內嵌終端機執行命令所使用的 shell 可執行檔的絕對路徑，例如 /bin/bash 或 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。留空則使用平台的預設 shell，而不是 VS Code 的預設 shell。平台的預設 shell 在 Linux 和 macOS 上是 /bin/sh，在 Windows 上是 cmd.exe。"
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "沙箱中額外的可寫路徑",
+			"description": "沙箱命令可在工作區之外寫入的絕對路徑，每行一個。Linux 上透過 bwrap 以讀寫方式綁定；macOS 上加入可寫子路徑。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "沙箱中允許的主機",
+			"description": "設定後，提及不在此清單中的主機的網路命令將要求確認。每行一個主機；支援 *.github.com 之類的萬用字元。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -978,6 +1015,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "動態思考強度",
 			"description": "為後續支援準備 set_thinking_effort 工具：此設定僅儲存偏好，逐次請求的工具行為會在後續工作中提供。（實驗性）"
+		},
+		"autoMemory": {
+			"name": "專案自動記憶",
+			"description": "在 VS Code 儲存空間中跨工作階段保留非敏感的工作區資訊、建置命令與慣例。"
+		},
+		"webSearch": {
+			"name": "網頁搜尋供應商",
+			"apiKeyPlaceholder": "輸入 Tavily 或 Brave Search API 金鑰",
+			"duckduckgo": "DuckDuckGo（無需 API 金鑰）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "子代理 API 設定檔",
+			"inherit": "繼承目前任務的設定檔",
+			"description": "可選的獨立供應商設定檔（例如更快或更實惠的模型），用於背景子代理。"
+		},
+		"lifecycleHooks": {
+			"name": "生命週期勾點（JSON）",
+			"description": "可選的 Shell 勾點（afterFileEdit、beforeCommand、afterTaskComplete）。命令仍必須通過允許清單與 DCG 檢查。"
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "任務歷史",
 			"relative": "5 分鐘前",
 			"hover": "（懸停：{{value}}）"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "啟用瀏覽器自動化工具（Playwright）",
+			"description": "允許代理開啟頁面、點擊元素、輸入文字、擷取畫面截圖並讀取主控台記錄。"
+		},
+		"headless": {
+			"label": "無頭模式",
+			"description": "在不顯示可見視窗的情況下執行瀏覽器。停用此選項即可即時觀看瀏覽器操作。"
+		},
+		"useSystemChrome": {
+			"label": "優先使用系統的 Google Chrome / Chromium",
+			"description": "在退回使用 Playwright Chromium 之前，先嘗試啟動已安裝的 Chrome/Chromium 執行檔。"
+		},
+		"viewport": {
+			"label": "檢視區大小",
+			"description": "用於截圖與點擊座標的瀏覽器檢視區尺寸。",
+			"options": {
+				"largeDesktop": "大型桌面 (1280x800)",
+				"wideDesktop": "寬螢幕桌面 (1440x900)",
+				"smallDesktop": "小型桌面 (1024x768)",
+				"compact": "精簡 (900x600)"
+			}
 		}
 	}
 }

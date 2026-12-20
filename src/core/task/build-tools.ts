@@ -1,14 +1,16 @@
 import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
-import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
+import { DEFAULT_BROWSER_SETTINGS, resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
 
 import type { ClineProvider } from "../webview/ClineProvider"
 import type { Task } from "./Task"
 import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
+import { DEFERRED_BUILTIN_TOOLS, FORCE_DEFERRED_BUILTIN_TOOL_NAMES } from "../../shared/tools"
 import { getModeBySlug, defaultModeSlug } from "../../shared/modes"
 
 import { getNativeTools, getMcpServerTools } from "../prompts/tools/native-tools"
+import loadToolsTool from "../prompts/tools/native-tools/load_tools"
 import {
 	filterNativeToolsForMode,
 	filterMcpToolsForMode,
@@ -16,7 +18,10 @@ import {
 } from "../prompts/tools/filter-tools-for-mode"
 
 interface BuildToolsOptions {
-	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus">
+	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus"> & {
+		attachedBuiltinToolNames?: Set<string>
+		syncAttachedBuiltinToolsFromHistory?: () => void
+	}
 	/** The resolved values from ClineProvider.getState. Absent values use the defaults. */
 	mcpDynamicLoad?: McpDynamicLoadSettings
 	provider: ClineProvider
@@ -27,6 +32,10 @@ interface BuildToolsOptions {
 	apiConfiguration: ProviderSettings | undefined
 	disabledTools?: string[]
 	modelInfo?: ModelInfo
+	browserToolEnabled?: boolean
+	hasActiveSubagents?: boolean
+	hasBackgroundCommands?: boolean
+	hasTruncatedCommandOutput?: boolean
 	/**
 	 * If true, returns all tools without mode filtering, but also includes
 	 * the list of allowed tool names for use with allowedFunctionNames.
@@ -109,8 +118,15 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	const codeIndexManager = CodeIndexManagerRegistry.getOrCreate(provider.context, cwd)
 
 	// Build settings object for tool filtering.
+	const browserToolEnabled =
+		options.browserToolEnabled ?? provider.getBrowserToolEnabled?.() ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled
+
 	const filterSettings = {
 		todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
+		browserToolEnabled,
+		hasActiveSubagents: options.hasActiveSubagents,
+		hasBackgroundCommands: options.hasBackgroundCommands,
+		hasTruncatedCommandOutput: options.hasTruncatedCommandOutput,
 		disabledTools,
 		modelInfo,
 	}
@@ -145,7 +161,7 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	// Filter native tools based on mode restrictions. The allowlist is forwarded so the
 	// access_mcp_resource availability check only considers resources from allowed servers;
 	// otherwise a restricted mode could still read resources from disallowed servers.
-	const filteredNativeTools = filterNativeToolsForMode(
+	let filteredNativeTools = filterNativeToolsForMode(
 		nativeTools,
 		mode,
 		customModes,
@@ -155,6 +171,58 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		mcpHub,
 		allowedMcpServers,
 	)
+
+	let advertisedNativeTools = nativeTools
+	if (options.task?.attachedBuiltinToolNames) {
+		options.task.syncAttachedBuiltinToolsFromHistory?.()
+		const attachedBuiltins = options.task.attachedBuiltinToolNames
+		const explicitlyIncluded = new Set(
+			modelInfo?.includedTools?.map((toolName) => resolveToolAlias(toolName)) ?? [],
+		)
+		let deferredAny = false
+
+		const shouldDeferTool = (tool: OpenAI.Chat.ChatCompletionTool): boolean => {
+			const canonical = resolveToolAlias(getToolName(tool))
+			if (!DEFERRED_BUILTIN_TOOLS.has(canonical)) {
+				return false
+			}
+			if (attachedBuiltins.has(canonical)) {
+				return false
+			}
+			if (explicitlyIncluded.has(canonical) && !FORCE_DEFERRED_BUILTIN_TOOL_NAMES.has(canonical)) {
+				return false
+			}
+			return true
+		}
+
+		filteredNativeTools = filteredNativeTools.filter((tool) => {
+			if (shouldDeferTool(tool)) {
+				deferredAny = true
+				return false
+			}
+			return true
+		})
+
+		if (deferredAny) {
+			const disabledSet = new Set(disabledTools?.map((t) => resolveToolAlias(t)) ?? [])
+			const excludedSet = new Set(modelInfo?.excludedTools?.map((t) => resolveToolAlias(t)) ?? [])
+			if (!disabledSet.has("load_tools") && !excludedSet.has("load_tools")) {
+				const insertBeforeMcpLoad = (toolsList: OpenAI.Chat.ChatCompletionTool[]) => {
+					const mcpLoadIdx = toolsList.findIndex((tool) => getToolName(tool) === "mcp_load")
+					if (mcpLoadIdx >= 0) {
+						return [...toolsList.slice(0, mcpLoadIdx), loadToolsTool, ...toolsList.slice(mcpLoadIdx)]
+					}
+					return [...toolsList, loadToolsTool]
+				}
+				filteredNativeTools = insertBeforeMcpLoad(filteredNativeTools)
+				advertisedNativeTools = insertBeforeMcpLoad(nativeTools)
+			}
+		}
+
+		if (includeAllToolsWithRestrictions) {
+			advertisedNativeTools = advertisedNativeTools.filter((tool) => !shouldDeferTool(tool))
+		}
+	}
 
 	let advertisedMcpTools = mcpTools
 	if (options.task && gated) {
@@ -182,8 +250,8 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	// If includeAllToolsWithRestrictions is true, return ALL tools but provide
 	// allowed names based on mode filtering
 	if (includeAllToolsWithRestrictions) {
-		// Combine ALL tools (unfiltered native + all MCP)
-		const allTools = [...nativeTools, ...advertisedMcpTools]
+		// Combine ALL advertised native tools (including deferred tool gating) and MCP tools.
+		const allTools = [...advertisedNativeTools, ...advertisedMcpTools]
 
 		// Extract names of tools that are allowed based on mode filtering.
 		// Resolve any alias names to canonical names to ensure consistency with allTools

@@ -321,6 +321,8 @@ export async function getAllRooDirectoriesForCwd(cwd: string): Promise<string[]>
 /**
  * Gets parent directories containing .roo folders, in order from root to subfolders
  *
+ * @internal Exported for focused implementation tests.
+ *
  * @param cwd - Current working directory (project path)
  * @returns Array of parent directory paths (not .roo paths) containing AGENTS.md or .roo
  *

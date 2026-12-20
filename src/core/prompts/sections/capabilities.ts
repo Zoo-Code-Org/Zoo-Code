@@ -57,21 +57,19 @@ export function getCapabilitiesSection(policy: EffectiveToolPolicy): string {
 
 	let body = `${capabilitySentence}${editRestrictionSuffix}\n`
 
-	body += `- These tools help you accomplish tasks.\n`
-
 	// `list_files` guidance only — the file-tree *fact* is stated once in
 	// SYSTEM INFORMATION (and carries the cwd there).
 	if (tools.has("list_files")) {
-		body += `- If you need to further explore directories such as outside the current workspace directory, you can use the list_files tool. If you pass 'true' for the recursive parameter, it will list files recursively. Otherwise, it will list files at the top level, which is better suited for generic directories where you don't necessarily need the nested structure, like the Desktop.\n`
+		body += `- Use list_files to explore directories, including outside the workspace; you can use the list_files tool recursively for nested structure or top-level only for generic directories.\n`
 	}
 
 	if (tools.has("execute_command")) {
-		body += `- You can use the execute_command tool to run commands on the user's computer whenever you feel it can help accomplish the user's task. When you need to execute a CLI command, you must provide a clear explanation of what the command does. Prefer to execute complex CLI commands over creating executable scripts, since they are more flexible and easier to run. Interactive and long-running commands are allowed, since the commands are run in the user's VSCode terminal. The user may keep commands running in the background and you will be kept updated on their status along the way. Each command you execute is run in a new terminal instance.\n`
+		body += `- You can use the execute_command tool to run commands on the user's computer; provide a clear explanation of each command. Commands run in a new terminal instance and may continue in the background while you proceed.\n`
 	}
 
 	// MCP bullet — only when MCP is effectively available (group + enabled tools/resources).
 	if (policy.hasMcpGroup && (policy.hasMcpTools || policy.hasMcpResources)) {
-		body += `- You have access to MCP servers that may provide additional tools and/or resources actually available to this mode. Each server may provide different capabilities that you can use to accomplish tasks more effectively.\n`
+		body += `- MCP servers may provide additional tools or resources available to this mode.\n`
 	}
 
 	body = body.replace(/\n$/, "")

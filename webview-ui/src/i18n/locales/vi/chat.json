@@ -21,7 +21,13 @@
 	"pin": "Ghim lên đầu",
 	"fileChangesInConversation": {
 		"header_other": "{{count}} tệp đã thay đổi trong cuộc hội thoại này",
-		"lineStatsAriaLabel": "Dòng đã thêm: {{added}}, dòng đã xóa: {{removed}}"
+		"lineStatsAriaLabel": "Dòng đã thêm: {{added}}, dòng đã xóa: {{removed}}",
+		"review": "Xem lại",
+		"acceptAll": "Chấp nhận tất cả",
+		"rejectAll": "Từ chối tất cả",
+		"acceptFile": "Chấp nhận thay đổi trong tệp này",
+		"rejectFile": "Từ chối thay đổi trong tệp này",
+		"deleteFile": "Xóa tệp này khỏi đĩa"
 	},
 	"tokenProgress": {
 		"availableSpace": "Không gian khả dụng: {{amount}} tokens",
@@ -92,6 +98,11 @@
 	},
 	"enqueueMessage": "Thêm tin nhắn vào hàng đợi (sẽ gửi sau khi nhiệm vụ hiện tại hoàn tất)",
 	"scrollToBottom": "Cuộn xuống cuối cuộc trò chuyện",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "Cuộn đến checkpoint trước đó",
 	"about": "Zoo Code là một đội ngũ phát triển AI đầy đủ trong trình chỉnh sửa của bạn.",
 	"docs": "Kiểm tra <DocsLink>tài liệu</DocsLink> của chúng tôi để tìm hiểu thêm.",
@@ -114,7 +125,47 @@
 		"description": "Chọn mô hình được dùng cho cấu hình API này.",
 		"searchPlaceholder": "Tìm kiếm mô hình...",
 		"unsupportedTooltip": "Mô hình của nhà cung cấp này được cấu hình trong Cài đặt",
-		"loading": "Đang tải mô hình..."
+		"loading": "Đang tải mô hình...",
+		"pinnedProfiles": "Hồ sơ đã ghim",
+		"manageProfiles": "Hồ sơ",
+		"pinnedModels": "Mô hình đã ghim",
+		"allModels": "Tất cả mô hình",
+		"usage": "Mức sử dụng",
+		"resetSoon": "Sắp đặt lại",
+		"resetInDaysHours": "Đặt lại sau {{days}}n {{hours}}g",
+		"resetInHoursMinutes": "Đặt lại sau {{hours}}g {{minutes}}p",
+		"resetInMinutes": "Đặt lại sau {{minutes}}p",
+		"contextShort": "ngữ cảnh",
+		"outputShort": "đầu ra",
+		"reasoningSupported": "suy luận",
+		"reasoningNotSupported": "Không hỗ trợ suy luận",
+		"imagesSupported": "Hình ảnh (thị giác)",
+		"imagesNotSupported": "Không hỗ trợ hình ảnh",
+		"cacheSupported": "Bộ nhớ đệm prompt",
+		"cacheNotSupported": "Không có bộ nhớ đệm prompt",
+		"toolsSupported": "Gọi công cụ",
+		"toolsNotSupported": "Không hỗ trợ công cụ",
+		"effortTitle": "Mức độ suy luận",
+		"effortDefault": "Tự động",
+		"effortDefaultShort": "Tự động",
+		"effortShort": {
+			"off": "Tắt",
+			"minimal": "Tối thiểu",
+			"low": "Thấp",
+			"medium": "Vừa",
+			"high": "Cao",
+			"xhigh": "Rất cao",
+			"max": "Tối đa"
+		},
+		"effortLevels": {
+			"none": "Không",
+			"minimal": "Tối thiểu",
+			"low": "Thấp",
+			"medium": "Trung bình",
+			"high": "Cao",
+			"xhigh": "Cực cao",
+			"max": "Tối đa"
+		}
 	},
 	"lockApiConfigAcrossModes": "Khóa cấu hình API cho tất cả chế độ trong workspace này",
 	"unlockApiConfigAcrossModes": "Cấu hình API đã bị khóa cho tất cả chế độ trong workspace này (nhấn để mở khóa)",
@@ -134,7 +185,33 @@
 		"settings": "Cài đặt Chế độ",
 		"description": "Các nhân cách chuyên biệt điều chỉnh hành vi của Zoo.",
 		"searchPlaceholder": "Tìm kiếm chế độ...",
-		"noResults": "Không tìm thấy kết quả nào"
+		"noResults": "Không tìm thấy kết quả nào",
+		"modes": {
+			"architect": {
+				"name": "Kiến trúc sư",
+				"description": "Lập kế hoạch và thiết kế trước khi triển khai"
+			},
+			"code": {
+				"name": "Mã nguồn",
+				"description": "Viết, chỉnh sửa và tái cấu trúc mã"
+			},
+			"ask": {
+				"name": "Hỏi đáp",
+				"description": "Nhận câu trả lời và giải thích"
+			},
+			"debug": {
+				"name": "Gỡ lỗi",
+				"description": "Chẩn đoán và khắc phục sự cố phần mềm"
+			},
+			"orchestrator": {
+				"name": "Điều phối",
+				"description": "Điều phối tác vụ qua nhiều chế độ"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Tự động thích ứng với tác vụ"
+			}
+		}
 	},
 	"errorReadingFile": "Lỗi khi đọc tệp",
 	"noValidImages": "Không có hình ảnh hợp lệ nào được xử lý",
@@ -206,7 +283,8 @@
 		"wantsToGenerateImage": "Zoo muốn tạo một hình ảnh",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo muốn tạo hình ảnh bên ngoài không gian làm việc",
 		"wantsToGenerateImageProtected": "Zoo muốn tạo hình ảnh ở vị trí được bảo vệ",
-		"didGenerateImage": "Zoo đã tạo một hình ảnh"
+		"didGenerateImage": "Zoo đã tạo một hình ảnh",
+		"outsideWorkspaceBadge": "Ngoài dự án"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo muốn xem các tệp cấp cao nhất trong thư mục này",
@@ -294,7 +372,18 @@
 		"triggerLabel_other": "{{count}} được tự động phê duyệt",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Đã bật",
-		"toggleAriaLabel": "Bật/tắt tự động phê duyệt"
+		"toggleAriaLabel": "Bật/tắt tự động phê duyệt",
+		"askForApproval": "Hỏi xác nhận",
+		"executeScopeDcg": "Lệnh: bảo vệ DCG",
+		"executeScopeAll": "Lệnh: tất cả (*)",
+		"executeScopeList": "Lệnh: danh sách cho phép ({{count}})",
+		"allowAllCommands": "Tất cả (*)",
+		"outsideScopeAsk": "Ngoài dự án: hỏi",
+		"outsideScopeNoProject": "Chưa mở dự án: hỏi bên ngoài",
+		"outsideScopeRisky": "Ngoài dự án: rủi ro",
+		"outsideWorkspaceAllow": "Cho phép",
+		"outsideWorkspaceAllowed": "Bật",
+		"outsideWorkspaceTooltip": "Thận trọng: cho phép các quyền đang bật chạy trên tệp, lệnh và trình duyệt ngoài dự án mà không hỏi."
 	},
 	"reasoning": {
 		"thinking": "Đang suy nghĩ",
@@ -324,7 +413,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Sao chép vào ô nhập liệu (hoặc Shift + nhấp chuột)",
-		"timerPrefix": "Phê duyệt tự động được bật. Chọn trong {{seconds}}s…"
+		"timerPrefix": "Phê duyệt tự động được bật. Chọn trong {{seconds}}s…",
+		"recommended": "Khuyến nghị",
+		"otherPlaceholder": "Nhập câu trả lời của bạn…",
+		"otherRowPlaceholder": "Khác (nhập câu trả lời)",
+		"multiSelect": "Chọn nhiều",
+		"continue": "Tiếp tục",
+		"skip": "Bỏ qua",
+		"submit": "Gửi",
+		"submitSelected": "Gửi ({{count}})",
+		"prevQuestion": "Câu hỏi trước",
+		"nextQuestion": "Câu hỏi tiếp theo",
+		"collapse": "Thu gọn",
+		"expand": "Mở rộng"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} đã phát hành",
@@ -438,15 +539,16 @@
 	},
 	"queuedMessages": {
 		"title": "Tin nhắn trong hàng đợi",
-		"clickToEdit": "Nhấp để chỉnh sửa tin nhắn"
+		"clickToEdit": "Nhấp để chỉnh sửa tin nhắn",
+		"sendNow": "Gửi ngay",
+		"edit": "Chỉnh sửa",
+		"delete": "Xóa"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo muốn chạy lệnh slash",
 		"didRun": "Zoo đã chạy lệnh slash"
 	},
 	"todo": {
-		"partial": "{{completed}} trong tổng số {{total}} công việc đã hoàn thành",
-		"complete": "{{total}} công việc đã hoàn thành",
 		"updated": "Đã cập nhật danh sách công việc",
 		"listUpdated": "Đã cập nhật danh sách việc cần làm",
 		"userEdit": "Chỉnh sửa của người dùng",
@@ -486,11 +588,11 @@
 		"openSettings": "Mở cài đặt"
 	},
 	"zooCodeAuth": {
-		"signIn": "Đăng nhập Zoo Code",
+		"signIn": "Đăng nhập Zoo Cloud",
 		"goToDashboard": "Đi tới bảng điều khiển",
 		"signOut": "Đăng xuất",
 		"avatarAlt": "Ảnh đại diện",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Đã kết nối"
 	},
 	"arguments": "Đối số:",
@@ -503,5 +605,131 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} dòng bị ẩn"
+	},
+	"selectProfile": "Chọn hồ sơ",
+	"projectSelector": {
+		"openFolder": "Mở thư mục",
+		"noProject": "Không có dự án",
+		"currentProject": "Dự án: {{name}}",
+		"selectProject": "Chọn dự án",
+		"searchPlaceholder": "Tìm kiếm dự án..."
+	},
+	"addPhotos": "Thêm ảnh",
+	"mentionFile": "Đề cập tệp",
+	"composerActions": "Thao tác khung soạn",
+	"composerMenu": {
+		"files": "Tệp",
+		"folder": "Thư mục",
+		"mentions": "Đề cập",
+		"actions": "Thao tác",
+		"browser": "Trình duyệt",
+		"browserOn": "Bật",
+		"browserOff": "Tắt",
+		"sandbox": "Hộp cát",
+		"sandboxOn": "Bật",
+		"sandboxOff": "Tắt"
+	},
+	"browser": {
+		"wantsTo": "Zoo muốn chạy một thao tác trình duyệt ({{action}})",
+		"did": "Zoo đã chạy một thao tác trình duyệt ({{action}})",
+		"actions": {
+			"launch": "mở trang",
+			"click": "nhấp",
+			"type": "nhập văn bản",
+			"fill": "điền trường",
+			"press_key": "nhấn phím",
+			"wait": "chờ",
+			"hover": "di chuột",
+			"scroll_down": "cuộn xuống",
+			"scroll_up": "cuộn lên",
+			"close": "đóng trình duyệt"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo muốn chạy {{count}} tác nhân con",
+		"running": "Tác nhân con ({{completed}}/{{total}})",
+		"completed": "Tác nhân con ({{completed}}/{{total}} xong)",
+		"readOnly": "chỉ đọc",
+		"writeWorktree": "worktree",
+		"writeShared": "ghi",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} tệp",
+		"worktreeBranch": "Nhánh",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Hợp nhất",
+		"discardWorktree": "Hủy bỏ",
+		"worktreeMerged": "Đã hợp nhất worktree vào không gian làm việc chính",
+		"worktreeDiscarded": "Đã hủy bỏ thay đổi của worktree"
+	},
+	"plan": {
+		"wantsToPresent": "Kế hoạch đề xuất",
+		"presented": "Kế hoạch",
+		"approve": "Phê duyệt & Triển khai",
+		"revise": "Chỉnh sửa kế hoạch"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo muốn tải URL",
+		"fetchedUrl": "Đã tải URL",
+		"wantsToSearchWeb": "Zoo muốn tìm kiếm trên web",
+		"searchedWeb": "Đã tìm kiếm trên web",
+		"wantsToCheckDiagnostics": "Zoo muốn kiểm tra chẩn đoán",
+		"checkedDiagnostics": "Đã kiểm tra chẩn đoán",
+		"workspaceScope": "không gian làm việc",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Nhắn tin cho tác nhân con",
+		"mergeWorktree": "Hợp nhất worktree của tác nhân con",
+		"discardWorktree": "Hủy bỏ worktree của tác nhân con",
+		"memoryAction": "Bộ nhớ ({{action}})",
+		"readBackground": "Đọc kết quả lệnh chạy nền",
+		"stopBackground": "Dừng lệnh chạy nền",
+		"widgetTitle": "Tiện ích tương tác",
+		"widgetLoading": "Đang tạo tiện ích tương tác..."
+	},
+	"markdown": {
+		"widgetTitle": "Tiện ích tương tác",
+		"alerts": {
+			"note": "Lưu ý",
+			"tip": "Mẹo",
+			"important": "Quan trọng",
+			"warning": "Cảnh báo",
+			"caution": "Thận trọng"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "Đã thực hiện trong {{duration}}",
+		"working": "Đang xử lý",
+		"running": "Đang chạy: {{action}}",
+		"steps_other": "{{count}} bước",
+		"actions": {
+			"readingFiles": "đọc tệp",
+			"editingFiles": "sửa tệp",
+			"searchingCode": "tìm mã nguồn",
+			"runningCommand": "lệnh",
+			"browsing": "trình duyệt",
+			"thinking": "suy luận",
+			"updatingPlan": "cập nhật bước",
+			"working": "tác vụ"
+		}
+	},
+	"liveChecklist": {
+		"title": "Tiến độ tác vụ",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Working",
+		"idle": "Ready",
+		"steps": "{{count}} steps",
+		"subagents": "{{running}}/{{total}} subagents",
+		"checks": "{{passed}} checks ok · {{failed}} not ok",
+		"context": "{{used}}k context",
+		"todos": "Plan: {{done}}/{{total}} done",
+		"categories": {
+			"read": "Read",
+			"edit": "Edit",
+			"command": "Command",
+			"search": "Search",
+			"browser": "Browser",
+			"other": "Tools"
+		}
 	}
 }

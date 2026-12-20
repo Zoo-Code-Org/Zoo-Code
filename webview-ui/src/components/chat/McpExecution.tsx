@@ -233,7 +233,7 @@ export const McpExecution = ({
 				</div>
 			</div>
 
-			<div className="w-full bg-vscode-editor-background rounded-xs p-2">
+			<div className="w-full bg-vscode-editor-background rounded-[10px] overflow-hidden p-2">
 				{/* Tool information section */}
 				{useMcpServer?.type === "use_mcp_tool" && (
 					<div onClick={(e) => e.stopPropagation()}>
@@ -323,8 +323,8 @@ const ResponseContainerInternal = ({
 	return (
 		<div
 			className={cn("overflow-hidden", {
-				"max-h-96 overflow-y-auto mt-1 pt-1 border-t border-border/25": hasArguments,
-				"max-h-96 overflow-y-auto mt-1 pt-1": !hasArguments,
+				"mt-1 pt-1 border-t border-border/25": hasArguments,
+				"mt-1 pt-1": !hasArguments,
 			})}>
 			{isJson ? (
 				<CodeBlock source={response} language="json" />

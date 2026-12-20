@@ -21,7 +21,13 @@
 	"pin": "置顶",
 	"fileChangesInConversation": {
 		"header_other": "此对话中已更改 {{count}} 个文件",
-		"lineStatsAriaLabel": "新增行数：{{added}}，删除行数：{{removed}}"
+		"lineStatsAriaLabel": "新增行数：{{added}}，删除行数：{{removed}}",
+		"review": "审查",
+		"acceptAll": "全部接受",
+		"rejectAll": "全部拒绝",
+		"acceptFile": "接受此文件中的更改",
+		"rejectFile": "拒绝此文件中的更改",
+		"deleteFile": "从磁盘删除此文件"
 	},
 	"tokenProgress": {
 		"availableSpace": "可用: {{amount}}",
@@ -92,6 +98,11 @@
 	},
 	"enqueueMessage": "将消息加入队列（当前任务完成后发送）",
 	"scrollToBottom": "滚动到聊天底部",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "滚动到上一个检查点",
 	"about": "Zoo Code 是您编辑器中的整个 AI 开发团队。",
 	"docs": "查看我们的 <DocsLink>文档</DocsLink> 了解更多信息。",
@@ -114,7 +125,47 @@
 		"description": "选择此 API 配置使用的模型。",
 		"searchPlaceholder": "搜索模型...",
 		"unsupportedTooltip": "此提供商的模型需在设置中配置",
-		"loading": "正在加载模型..."
+		"loading": "正在加载模型...",
+		"pinnedProfiles": "已固定的配置文件",
+		"manageProfiles": "配置文件",
+		"pinnedModels": "已固定的模型",
+		"allModels": "所有模型",
+		"usage": "用量",
+		"resetSoon": "即将重置",
+		"resetInDaysHours": "{{days}}天 {{hours}}小时后重置",
+		"resetInHoursMinutes": "{{hours}}小时 {{minutes}}分钟后重置",
+		"resetInMinutes": "{{minutes}}分钟后重置",
+		"contextShort": "上下文",
+		"outputShort": "输出",
+		"reasoningSupported": "推理",
+		"reasoningNotSupported": "不支持推理",
+		"imagesSupported": "图像（视觉）",
+		"imagesNotSupported": "不支持图像",
+		"cacheSupported": "提示词缓存",
+		"cacheNotSupported": "不支持提示词缓存",
+		"toolsSupported": "工具调用",
+		"toolsNotSupported": "不支持工具",
+		"effortTitle": "推理强度",
+		"effortDefault": "自动",
+		"effortDefaultShort": "自动",
+		"effortShort": {
+			"off": "关",
+			"minimal": "最低",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "超高",
+			"max": "最大"
+		},
+		"effortLevels": {
+			"none": "无",
+			"minimal": "最低",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "超高",
+			"max": "最大"
+		}
 	},
 	"lockApiConfigAcrossModes": "锁定此工作区所有模式的 API 配置",
 	"unlockApiConfigAcrossModes": "此工作区所有模式的 API 配置已锁定（点击解锁）",
@@ -134,7 +185,33 @@
 		"settings": "模式设置",
 		"description": "专门定制Zoo行为的角色。",
 		"searchPlaceholder": "搜索模式...",
-		"noResults": "未找到结果"
+		"noResults": "未找到结果",
+		"modes": {
+			"architect": {
+				"name": "架构师",
+				"description": "在实现之前进行规划与设计"
+			},
+			"code": {
+				"name": "编码",
+				"description": "编写、修改和重构代码"
+			},
+			"ask": {
+				"name": "问答",
+				"description": "获取解答与说明"
+			},
+			"debug": {
+				"name": "调试",
+				"description": "诊断并修复软件问题"
+			},
+			"orchestrator": {
+				"name": "编排器",
+				"description": "跨多个模式协调任务"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "自动适应当前任务"
+			}
+		}
 	},
 	"errorReadingFile": "读取文件时出错",
 	"noValidImages": "没有处理有效图片",
@@ -206,7 +283,8 @@
 		"wantsToGenerateImage": "需要生成图片",
 		"wantsToGenerateImageOutsideWorkspace": "需要在工作区外生成图片",
 		"wantsToGenerateImageProtected": "需要在受保护位置生成图片",
-		"didGenerateImage": "已生成图片"
+		"didGenerateImage": "已生成图片",
+		"outsideWorkspaceBadge": "项目外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "需要查看目录文件列表",
@@ -294,7 +372,18 @@
 		"triggerLabel_other": "{{count}} 个自动批准",
 		"triggerLabelAll": "BRRR",
 		"enabled": "已启用",
-		"toggleAriaLabel": "切换自动批准"
+		"toggleAriaLabel": "切换自动批准",
+		"askForApproval": "询问批准",
+		"executeScopeDcg": "命令：DCG 保护",
+		"executeScopeAll": "命令：全部 (*)",
+		"executeScopeList": "命令：允许列表 ({{count}})",
+		"allowAllCommands": "全部 (*)",
+		"outsideScopeAsk": "项目外: 询问",
+		"outsideScopeNoProject": "未打开项目: 项目外会询问",
+		"outsideScopeRisky": "项目外: 有风险",
+		"outsideWorkspaceAllow": "允许",
+		"outsideWorkspaceAllowed": "已开启",
+		"outsideWorkspaceTooltip": "注意: 允许已启用的自动批准规则在项目外无需确认执行文件、命令和浏览器操作。"
 	},
 	"reasoning": {
 		"thinking": "思考中",
@@ -324,7 +413,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "复制到输入框（或按住Shift点击）",
-		"timerPrefix": "自动批准已启用。{{seconds}}秒后选择中…"
+		"timerPrefix": "自动批准已启用。{{seconds}}秒后选择中…",
+		"recommended": "推荐",
+		"otherPlaceholder": "输入你自己的回答…",
+		"otherRowPlaceholder": "其他（填写你的回答）",
+		"multiSelect": "多选",
+		"continue": "继续",
+		"skip": "跳过",
+		"submit": "提交",
+		"submitSelected": "提交 ({{count}})",
+		"prevQuestion": "上一题",
+		"nextQuestion": "下一题",
+		"collapse": "折叠",
+		"expand": "展开"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} 已发布",
@@ -438,15 +539,16 @@
 	},
 	"queuedMessages": {
 		"title": "队列消息",
-		"clickToEdit": "点击编辑消息"
+		"clickToEdit": "点击编辑消息",
+		"sendNow": "立即发送",
+		"edit": "编辑",
+		"delete": "删除"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo 想要运行斜杠命令",
 		"didRun": "Zoo 运行了斜杠命令"
 	},
 	"todo": {
-		"partial": "已完成 {{completed}} / {{total}} 个待办事项",
-		"complete": "已完成 {{total}} 个待办事项",
 		"updated": "已更新待办事项列表",
 		"listUpdated": "待办列表已更新",
 		"userEdit": "用户编辑",
@@ -486,11 +588,11 @@
 		"openSettings": "打开设置"
 	},
 	"zooCodeAuth": {
-		"signIn": "登录 Zoo Code",
+		"signIn": "登录 Zoo Cloud",
 		"goToDashboard": "前往控制台",
 		"signOut": "退出登录",
 		"avatarAlt": "头像",
-		"accountTitle": "Zoo Code：{{account}}",
+		"accountTitle": "Zoo Cloud：{{account}}",
 		"connected": "已连接"
 	},
 	"arguments": "参数：",
@@ -503,5 +605,131 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "已隐藏 {{count}} 行"
+	},
+	"selectProfile": "选择配置文件",
+	"projectSelector": {
+		"openFolder": "打开文件夹",
+		"noProject": "无项目",
+		"currentProject": "项目：{{name}}",
+		"selectProject": "选择项目",
+		"searchPlaceholder": "搜索项目..."
+	},
+	"addPhotos": "添加图片",
+	"mentionFile": "提及文件",
+	"composerActions": "输入框操作",
+	"composerMenu": {
+		"files": "文件",
+		"folder": "文件夹",
+		"mentions": "提及",
+		"actions": "操作",
+		"browser": "浏览器",
+		"browserOn": "开启",
+		"browserOff": "关闭",
+		"sandbox": "沙盒",
+		"sandboxOn": "开启",
+		"sandboxOff": "关闭"
+	},
+	"browser": {
+		"wantsTo": "Zoo 想要执行浏览器操作（{{action}}）",
+		"did": "Zoo 已执行浏览器操作（{{action}}）",
+		"actions": {
+			"launch": "打开页面",
+			"click": "点击",
+			"type": "输入文本",
+			"fill": "填充字段",
+			"press_key": "按键",
+			"wait": "等待",
+			"hover": "悬停",
+			"scroll_down": "向下滚动",
+			"scroll_up": "向上滚动",
+			"close": "关闭浏览器"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo 想要运行 {{count}} 个子智能体",
+		"running": "子智能体 ({{completed}}/{{total}})",
+		"completed": "子智能体 ({{completed}}/{{total}} 已完成)",
+		"readOnly": "只读",
+		"writeWorktree": "worktree",
+		"writeShared": "可写",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} 个文件",
+		"worktreeBranch": "分支",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "合并",
+		"discardWorktree": "丢弃",
+		"worktreeMerged": "Worktree 已合并到主工作区",
+		"worktreeDiscarded": "已丢弃 worktree 更改"
+	},
+	"plan": {
+		"wantsToPresent": "建议计划",
+		"presented": "计划",
+		"approve": "批准并实现",
+		"revise": "修改计划"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo 想要获取 URL",
+		"fetchedUrl": "已获取 URL",
+		"wantsToSearchWeb": "Zoo 想要搜索网页",
+		"searchedWeb": "已搜索网页",
+		"wantsToCheckDiagnostics": "Zoo 想要检查诊断信息",
+		"checkedDiagnostics": "已检查诊断信息",
+		"workspaceScope": "工作区",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "向子智能体发送消息",
+		"mergeWorktree": "合并子智能体 worktree",
+		"discardWorktree": "丢弃子智能体 worktree",
+		"memoryAction": "记忆 ({{action}})",
+		"readBackground": "读取后台命令输出",
+		"stopBackground": "停止后台命令",
+		"widgetTitle": "交互式组件",
+		"widgetLoading": "正在构建交互式组件..."
+	},
+	"markdown": {
+		"widgetTitle": "交互式组件",
+		"alerts": {
+			"note": "注意",
+			"tip": "提示",
+			"important": "重要",
+			"warning": "警告",
+			"caution": "危险"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "已执行 {{duration}}",
+		"working": "正在处理",
+		"running": "正在执行：{{action}}",
+		"steps_other": "{{count}} 个步骤",
+		"actions": {
+			"readingFiles": "读取文件",
+			"editingFiles": "编辑文件",
+			"searchingCode": "搜索代码",
+			"runningCommand": "命令",
+			"browsing": "浏览器",
+			"thinking": "推理",
+			"updatingPlan": "更新步骤",
+			"working": "任务"
+		}
+	},
+	"liveChecklist": {
+		"title": "任务进度",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Working",
+		"idle": "Ready",
+		"steps": "{{count}} steps",
+		"subagents": "{{running}}/{{total}} subagents",
+		"checks": "{{passed}} checks ok · {{failed}} not ok",
+		"context": "{{used}}k context",
+		"todos": "Plan: {{done}}/{{total}} done",
+		"categories": {
+			"read": "Read",
+			"edit": "Edit",
+			"command": "Command",
+			"search": "Search",
+			"browser": "Browser",
+			"other": "Tools"
+		}
 	}
 }

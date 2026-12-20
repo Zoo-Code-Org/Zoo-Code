@@ -57,7 +57,11 @@
 		"editOnly": "Tidak, edit pesan saja",
 		"deleteOnly": "Tidak, hapus pesan saja",
 		"restoreToCheckpoint": "Ya, pulihkan checkpoint",
-		"proceed": "Lanjutkan"
+		"proceed": "Lanjutkan",
+		"revertToMessage": "Batalkan tindakan agen dan kembali ke pesan ini",
+		"revertMessage": "Kembalikan ke pesan ini?",
+		"revertWarning": "Ini akan membatalkan perubahan file setelah pesan ini, menghapus semua tindakan dan balasan agen berikutnya, serta mengembalikan teks ke kotak input. Tindakan ini tidak dapat dibatalkan.",
+		"revertConfirm": "Kembalikan"
 	},
 	"time_ago": {
 		"just_now": "baru saja",

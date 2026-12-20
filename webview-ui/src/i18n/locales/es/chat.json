@@ -23,7 +23,13 @@
 		"header_one": "{{count}} archivo modificado en esta conversación",
 		"header_many": "{{count}} archivos modificados en esta conversación",
 		"header_other": "{{count}} archivos modificados en esta conversación",
-		"lineStatsAriaLabel": "Líneas añadidas: {{added}}, líneas eliminadas: {{removed}}"
+		"lineStatsAriaLabel": "Líneas añadidas: {{added}}, líneas eliminadas: {{removed}}",
+		"review": "Revisar",
+		"acceptAll": "Aceptar todo",
+		"rejectAll": "Rechazar todo",
+		"acceptFile": "Aceptar los cambios en este archivo",
+		"rejectFile": "Rechazar los cambios en este archivo",
+		"deleteFile": "Eliminar este archivo del disco"
 	},
 	"retry": {
 		"title": "Reintentar",
@@ -94,6 +100,11 @@
 	},
 	"enqueueMessage": "Agregar mensaje a la cola (se enviará después de que termine la tarea actual)",
 	"scrollToBottom": "Desplazarse al final del chat",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "Desplazarse al checkpoint anterior",
 	"about": "Zoo Code es todo un equipo de desarrollo de IA en tu editor.",
 	"docs": "Consulta nuestra <DocsLink>documentación</DocsLink> para saber más.",
@@ -116,7 +127,47 @@
 		"description": "Elige el modelo que se usará para esta configuración de API.",
 		"searchPlaceholder": "Buscar modelos...",
 		"unsupportedTooltip": "El modelo de este proveedor se configura en Ajustes",
-		"loading": "Cargando modelos..."
+		"loading": "Cargando modelos...",
+		"pinnedProfiles": "Perfiles fijados",
+		"manageProfiles": "Perfiles",
+		"pinnedModels": "Modelos fijados",
+		"allModels": "Todos los modelos",
+		"usage": "Uso",
+		"resetSoon": "Se restablece pronto",
+		"resetInDaysHours": "Se restablece en {{days}}d {{hours}}h",
+		"resetInHoursMinutes": "Se restablece en {{hours}}h {{minutes}}m",
+		"resetInMinutes": "Se restablece en {{minutes}}m",
+		"contextShort": "contexto",
+		"outputShort": "salida",
+		"reasoningSupported": "razonamiento",
+		"reasoningNotSupported": "Razonamiento no compatible",
+		"imagesSupported": "Imágenes (visión)",
+		"imagesNotSupported": "Imágenes no compatibles",
+		"cacheSupported": "Caché de prompts",
+		"cacheNotSupported": "Sin caché de prompts",
+		"toolsSupported": "Llamada a herramientas",
+		"toolsNotSupported": "Herramientas no compatibles",
+		"effortTitle": "Esfuerzo de razonamiento",
+		"effortDefault": "Auto",
+		"effortDefaultShort": "Auto",
+		"effortShort": {
+			"off": "No",
+			"minimal": "Mín",
+			"low": "Bajo",
+			"medium": "Medio",
+			"high": "Alto",
+			"xhigh": "xAlto",
+			"max": "Máx"
+		},
+		"effortLevels": {
+			"none": "Ninguno",
+			"minimal": "Mínimo",
+			"low": "Bajo",
+			"medium": "Medio",
+			"high": "Alto",
+			"xhigh": "Extra alto",
+			"max": "Máximo"
+		}
 	},
 	"lockApiConfigAcrossModes": "Bloquear la configuración de API en todos los modos de este espacio de trabajo",
 	"unlockApiConfigAcrossModes": "La configuración de API está bloqueada en todos los modos de este espacio de trabajo (clic para desbloquear)",
@@ -136,7 +187,33 @@
 		"settings": "Configuración de Modos",
 		"description": "Personalidades especializadas que adaptan el comportamiento de Zoo.",
 		"searchPlaceholder": "Buscar modos...",
-		"noResults": "No se encontraron resultados"
+		"noResults": "No se encontraron resultados",
+		"modes": {
+			"architect": {
+				"name": "Arquitecto",
+				"description": "Planifica y diseña antes de implementar"
+			},
+			"code": {
+				"name": "Código",
+				"description": "Escribe, modifica y refactoriza código"
+			},
+			"ask": {
+				"name": "Preguntar",
+				"description": "Obtén respuestas y explicaciones"
+			},
+			"debug": {
+				"name": "Depurar",
+				"description": "Diagnostica y corrige problemas de software"
+			},
+			"orchestrator": {
+				"name": "Orquestador",
+				"description": "Coordina tareas en múltiples modos"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Se adapta automáticamente a la tarea"
+			}
+		}
 	},
 	"errorReadingFile": "Error al leer el archivo",
 	"noValidImages": "No se procesaron imágenes válidas",
@@ -208,7 +285,8 @@
 		"wantsToGenerateImage": "Zoo quiere generar una imagen",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo quiere generar una imagen fuera del espacio de trabajo",
 		"wantsToGenerateImageProtected": "Zoo quiere generar una imagen en una ubicación protegida",
-		"didGenerateImage": "Zoo generó una imagen"
+		"didGenerateImage": "Zoo generó una imagen",
+		"outsideWorkspaceBadge": "Fuera del proyecto"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo quiere ver los archivos de nivel superior en este directorio",
@@ -297,7 +375,18 @@
 		"triggerLabel_other": "{{count}} aprobaciones automáticas",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Activado",
-		"toggleAriaLabel": "Alternar aprobación automática"
+		"toggleAriaLabel": "Alternar aprobación automática",
+		"askForApproval": "Pedir aprobación",
+		"executeScopeDcg": "Comandos: guardia DCG",
+		"executeScopeAll": "Comandos: todos (*)",
+		"executeScopeList": "Comandos: lista permitida ({{count}})",
+		"allowAllCommands": "Todos (*)",
+		"outsideScopeAsk": "Fuera del proyecto: preguntar",
+		"outsideScopeNoProject": "Sin proyecto: pregunta fuera",
+		"outsideScopeRisky": "Fuera del proyecto: riesgoso",
+		"outsideWorkspaceAllow": "Permitir",
+		"outsideWorkspaceAllowed": "Activo",
+		"outsideWorkspaceTooltip": "Precaución: permite que los permisos activos actúen en archivos, comandos y navegador fuera del proyecto sin preguntar."
 	},
 	"reasoning": {
 		"thinking": "Pensando",
@@ -329,7 +418,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Copiar a la entrada (o Shift + clic)",
-		"timerPrefix": "Aprobación automática habilitada. Seleccionando en {{seconds}}s…"
+		"timerPrefix": "Aprobación automática habilitada. Seleccionando en {{seconds}}s…",
+		"recommended": "Recomendado",
+		"otherPlaceholder": "Escribe tu propia respuesta…",
+		"otherRowPlaceholder": "Otro (escribe tu respuesta)",
+		"multiSelect": "Selección múltiple",
+		"continue": "Continuar",
+		"skip": "Omitir",
+		"submit": "Enviar",
+		"submitSelected": "Enviar ({{count}})",
+		"prevQuestion": "Pregunta anterior",
+		"nextQuestion": "Siguiente pregunta",
+		"collapse": "Contraer",
+		"expand": "Expandir"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} publicado",
@@ -447,15 +548,16 @@
 	},
 	"queuedMessages": {
 		"title": "Mensajes en cola",
-		"clickToEdit": "Haz clic para editar el mensaje"
+		"clickToEdit": "Haz clic para editar el mensaje",
+		"sendNow": "Enviar ahora",
+		"edit": "Editar",
+		"delete": "Eliminar"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo quiere ejecutar un comando slash",
 		"didRun": "Zoo ejecutó un comando slash"
 	},
 	"todo": {
-		"partial": "{{completed}} de {{total}} tareas pendientes realizadas",
-		"complete": "{{total}} tareas pendientes realizadas",
 		"updated": "Se actualizó la lista de tareas pendientes",
 		"listUpdated": "Lista de tareas actualizada",
 		"userEdit": "Edición del usuario",
@@ -495,11 +597,11 @@
 		"openSettings": "Abrir configuración"
 	},
 	"zooCodeAuth": {
-		"signIn": "Inicia sesión en Zoo Code",
+		"signIn": "Inicia sesión en Zoo Cloud",
 		"goToDashboard": "Ir al panel",
 		"signOut": "Cerrar sesión",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Conectado"
 	},
 	"arguments": "Argumentos:",
@@ -514,5 +616,133 @@
 		"hiddenLines_one": "{{count}} línea oculta",
 		"hiddenLines_many": "{{count}} de líneas ocultas",
 		"hiddenLines_other": "{{count}} líneas ocultas"
+	},
+	"selectProfile": "Seleccionar perfil",
+	"projectSelector": {
+		"openFolder": "Abrir carpeta",
+		"noProject": "Sin proyecto",
+		"currentProject": "Proyecto: {{name}}",
+		"selectProject": "Seleccionar proyecto",
+		"searchPlaceholder": "Buscar proyectos..."
+	},
+	"addPhotos": "Añadir fotos",
+	"mentionFile": "Mencionar un archivo",
+	"composerActions": "Acciones del compositor",
+	"composerMenu": {
+		"files": "Archivos",
+		"folder": "Carpeta",
+		"mentions": "Menciones",
+		"actions": "Acciones",
+		"browser": "Navegador",
+		"browserOn": "Activado",
+		"browserOff": "Desactivado",
+		"sandbox": "Sandbox",
+		"sandboxOn": "Activado",
+		"sandboxOff": "Desactivado"
+	},
+	"browser": {
+		"wantsTo": "Zoo quiere ejecutar una acción del navegador ({{action}})",
+		"did": "Zoo ejecutó una acción del navegador ({{action}})",
+		"actions": {
+			"launch": "abrir página",
+			"click": "clic",
+			"type": "escribir texto",
+			"fill": "rellenar campo",
+			"press_key": "pulsar tecla",
+			"wait": "esperar",
+			"hover": "pasar el cursor",
+			"scroll_down": "desplazar abajo",
+			"scroll_up": "desplazar arriba",
+			"close": "cerrar navegador"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo quiere ejecutar {{count}} subagente(s)",
+		"running": "Subagentes ({{completed}}/{{total}})",
+		"completed": "Subagentes ({{completed}}/{{total}} completados)",
+		"readOnly": "solo lectura",
+		"writeWorktree": "worktree",
+		"writeShared": "escritura",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} archivo(s)",
+		"worktreeBranch": "Rama",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Fusionar",
+		"discardWorktree": "Descartar",
+		"worktreeMerged": "Worktree fusionado en el espacio de trabajo principal",
+		"worktreeDiscarded": "Cambios del worktree descartados"
+	},
+	"plan": {
+		"wantsToPresent": "Plan propuesto",
+		"presented": "Plan",
+		"approve": "Aprobar e implementar",
+		"revise": "Revisar plan"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo quiere obtener la URL",
+		"fetchedUrl": "URL obtenida",
+		"wantsToSearchWeb": "Zoo quiere buscar en la web",
+		"searchedWeb": "Búsqueda web realizada",
+		"wantsToCheckDiagnostics": "Zoo quiere inspeccionar los diagnósticos",
+		"checkedDiagnostics": "Diagnósticos comprobados",
+		"workspaceScope": "espacio de trabajo",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Enviar mensaje al subagente",
+		"mergeWorktree": "Fusionar worktree del subagente",
+		"discardWorktree": "Descartar worktree del subagente",
+		"memoryAction": "Memoria ({{action}})",
+		"readBackground": "Leer salida del comando en segundo plano",
+		"stopBackground": "Detener comando en segundo plano",
+		"widgetTitle": "Widget interactivo",
+		"widgetLoading": "Construyendo widget interactivo..."
+	},
+	"markdown": {
+		"widgetTitle": "Widget interactivo",
+		"alerts": {
+			"note": "Nota",
+			"tip": "Consejo",
+			"important": "Importante",
+			"warning": "Advertencia",
+			"caution": "Precaución"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "Trabajó durante {{duration}}",
+		"working": "Trabajando",
+		"running": "Ejecutando {{action}}",
+		"steps_one": "{{count}} paso",
+		"steps_many": "{{count}} pasos",
+		"steps_other": "{{count}} pasos",
+		"actions": {
+			"readingFiles": "lectura de archivos",
+			"editingFiles": "edición de archivos",
+			"searchingCode": "búsqueda de código",
+			"runningCommand": "comando",
+			"browsing": "navegador",
+			"thinking": "razonamiento",
+			"updatingPlan": "actualización de pasos",
+			"working": "tarea"
+		}
+	},
+	"liveChecklist": {
+		"title": "Progreso de la tarea",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Working",
+		"idle": "Ready",
+		"steps": "{{count}} steps",
+		"subagents": "{{running}}/{{total}} subagents",
+		"checks": "{{passed}} checks ok · {{failed}} not ok",
+		"context": "{{used}}k context",
+		"todos": "Plan: {{done}}/{{total}} done",
+		"categories": {
+			"read": "Read",
+			"edit": "Edit",
+			"command": "Command",
+			"search": "Search",
+			"browser": "Browser",
+			"other": "Tools"
+		}
 	}
 }

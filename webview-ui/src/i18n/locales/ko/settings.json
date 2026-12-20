@@ -42,7 +42,8 @@
 		"language": "언어",
 		"about": "Zoo Code 정보",
 		"skills": "Skills",
-		"rules": "규칙"
+		"rules": "규칙",
+		"browser": "브라우저"
 	},
 	"about": {
 		"bugReport": {
@@ -276,7 +277,8 @@
 			"description": "활성화되면 Zoo는 승인 버튼을 클릭하지 않고도 자동으로 디렉토리 내용을 보고 파일을 읽습니다.",
 			"outsideWorkspace": {
 				"label": "워크스페이스 외부 파일 포함",
-				"description": "Zoo가 승인 없이 현재 워크스페이스 외부의 파일을 읽을 수 있도록 허용합니다."
+				"description": "Zoo가 승인 없이 현재 워크스페이스 외부의 파일을 읽을 수 있도록 허용합니다.",
+				"warning": "주의: 확인 없이 워크스페이스 외부의 모든 파일을 읽을 수 있는 권한을 부여합니다."
 			}
 		},
 		"write": {
@@ -284,7 +286,8 @@
 			"description": "승인 없이 자동으로 파일 생성 및 편집",
 			"outsideWorkspace": {
 				"label": "워크스페이스 외부 파일 포함",
-				"description": "Zoo가 승인 없이 현재 워크스페이스 외부의 파일을 생성하고 편집할 수 있도록 허용합니다."
+				"description": "Zoo가 승인 없이 현재 워크스페이스 외부의 파일을 생성하고 편집할 수 있도록 허용합니다.",
+				"warning": "위험: 확인 없이 워크스페이스 외부의 모든 파일을 생성하거나 수정할 수 있게 합니다."
 			},
 			"protected": {
 				"label": "보호된 파일 포함",
@@ -339,7 +342,12 @@
 			"deniedCommandsDescription": "승인을 요청하지 않고 자동으로 거부될 명령 접두사. 허용된 명령과 충돌하는 경우 가장 긴 접두사 일치가 우선됩니다. 모든 명령을 거부하려면 * 추가",
 			"commandPlaceholder": "명령 접두사 입력(예: 'git ')",
 			"deniedCommandPlaceholder": "거부할 명령 접두사 입력(예: 'rm -rf')",
-			"addButton": "추가"
+			"addButton": "추가",
+			"outsideWorkspace": {
+				"label": "워크스페이스 외부 명령 포함",
+				"description": "프로젝트가 열려 있지 않거나 워크스페이스 외부 디렉터리에서 터미널 명령 자동 승인을 허용합니다.",
+				"warning": "위험: 프로젝트 루트 외부에서 확인 없이 터미널 명령을 실행할 수 있습니다."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "최대 요청 수",
@@ -351,6 +359,14 @@
 		},
 		"maxLimits": {
 			"description": "이러한 한도까지 자동으로 요청을 수행한 후, 계속 진행하기 위한 승인을 요청합니다."
+		},
+		"browser": {
+			"label": "브라우저",
+			"outsideWorkspace": {
+				"label": "워크스페이스 외부 브라우저 작업 포함",
+				"description": "프로젝트 폴더가 열려 있지 않아도 브라우저 및 웹 작업 자동 승인을 허용합니다.",
+				"warning": "주의: 활성 프로젝트 경계 없이 자동 브라우저 및 웹 요청을 허용합니다."
+			}
 		}
 	},
 	"providers": {
@@ -688,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "모델 추론 노력",
+			"auto": "자동",
 			"none": "없음",
 			"minimal": "최소 (가장 빠름)",
 			"high": "높음",
@@ -722,6 +739,8 @@
 			"step3": "3. OAuth 자격 증명이 자동으로 저장됩니다",
 			"setupInstructions": "설정 안내"
 		},
+		"commandCodeApiKey": "Command Code API 키",
+		"getCommandCodeApiKey": "Command Code API 키 받기",
 		"requestyInvalidBaseUrl": "사용자 이름이나 비밀번호가 없는 유효한 HTTP 또는 HTTPS 기본 URL을 입력하세요."
 	},
 	"checkpoints": {
@@ -887,6 +906,24 @@
 		"execaShellPath": {
 			"label": "인라인 터미널 셸",
 			"description": "인라인 터미널이 명령을 실행하는 셸 실행 파일의 절대 경로입니다. 예: /bin/bash 또는 C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code의 기본 셸이 아니라 플랫폼 기본 셸을 사용하려면 비워 두십시오. 플랫폼 기본 셸은 Linux와 macOS에서는 /bin/sh이고, Windows에서는 cmd.exe입니다."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "샌드박스의 추가 쓰기 가능 경로",
+			"description": "샌드박스 명령이 작업 공간 밖에서 쓸 수 있는 절대 경로(한 줄에 하나). Linux에서는 bwrap으로 읽기/쓰기 바인드되고 macOS에서는 쓰기 가능한 하위 경로에 추가됩니다.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "샌드박스에서 허용된 호스트",
+			"description": "설정하면 이 목록에 없는 호스트를 참조하는 네트워크 명령은 확인을 요구합니다. 한 줄에 하나의 호스트, *.github.com 같은 와일드카드를 지원합니다.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -951,6 +988,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "동적 사고 노력",
 			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"
+		},
+		"autoMemory": {
+			"name": "프로젝트 자동 메모리",
+			"description": "민감하지 않은 작업 영역 정보, 빌드 명령 및 규칙을 세션 간에 VS Code 저장소에 유지합니다."
+		},
+		"webSearch": {
+			"name": "웹 검색 공급자",
+			"apiKeyPlaceholder": "Tavily 또는 Brave Search API 키 입력",
+			"duckduckgo": "DuckDuckGo (API 키 없음)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "서브에이전트 API 프로필",
+			"inherit": "활성 작업 프로필 상속",
+			"description": "백그라운드 서브에이전트를 위한 선택적 별도 공급자 구성 프로필(예: 더 빠르거나 저렴한 모델)입니다."
+		},
+		"lifecycleHooks": {
+			"name": "수명 주기 훅 (JSON)",
+			"description": "선택적 셸 훅(afterFileEdit, beforeCommand, afterTaskComplete)입니다. 명령은 계속 허용 목록 및 DCG 검사를 통과해야 합니다."
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "작업 기록",
 			"relative": "5분 전",
 			"hover": "(호버: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "브라우저 자동화 도구(Playwright) 활성화",
+			"description": "에이전트가 페이지를 열고 요소를 클릭하고 텍스트를 입력하며 스크린샷을 캡처하고 콘솔 로그를 읽을 수 있도록 합니다."
+		},
+		"headless": {
+			"label": "헤드리스 모드",
+			"description": "화면에 창을 표시하지 않고 브라우저를 실행합니다. 브라우저 동작을 실시간으로 보려면 비활성화하세요."
+		},
+		"useSystemChrome": {
+			"label": "시스템 Google Chrome / Chromium 우선 사용",
+			"description": "Playwright Chromium으로 대체하기 전에 설치된 Chrome/Chromium 바이너리 실행을 시도합니다."
+		},
+		"viewport": {
+			"label": "뷰포트 크기",
+			"description": "스크린샷 및 클릭 좌표에 사용되는 브라우저 뷰포트 크기입니다.",
+			"options": {
+				"largeDesktop": "큰 데스크톱 (1280x800)",
+				"wideDesktop": "와이드 데스크톱 (1440x900)",
+				"smallDesktop": "작은 데스크톱 (1024x768)",
+				"compact": "컴팩트 (900x600)"
+			}
 		}
 	}
 }

@@ -28,6 +28,7 @@ import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, Complete
 import { isMcpTool } from "../../utils/mcp-name"
 import { sanitizeOpenAiCallId } from "../../utils/tool-id"
 import { openAiCodexOAuthManager } from "../../integrations/openai-codex/oauth"
+import { recordProviderRateLimitHeaders, unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 import { t } from "../../i18n"
 import {
 	createAbortError,
@@ -296,7 +297,7 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		}
 
 		// Resolve reasoning effort
-		const reasoningEffort = this.getReasoningEffort(model)
+		const reasoningEffort = this.getReasoningEffort(model, metadata)
 
 		// Format conversation
 		const formattedInput = this.formatFullConversation(systemPrompt, messages)
@@ -555,11 +556,14 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 						timeout: this.timeoutMs,
 					})
 
-				const stream = (await (client as any).responses.create(requestBody, {
-					signal: abortController.signal,
-					// If the SDK supports per-request overrides, ensure headers are present.
-					headers: codexHeaders,
-				})) as AsyncIterable<any>
+				const stream = (await unwrapWithRateLimitHeaders(
+					this.providerName,
+					(client as any).responses.create(requestBody, {
+						signal: abortController.signal,
+						// If the SDK supports per-request overrides, ensure headers are present.
+						headers: codexHeaders,
+					}),
+				)) as AsyncIterable<any>
 
 				if (typeof (stream as any)?.[Symbol.asyncIterator] !== "function") {
 					throw new Error(
@@ -779,6 +783,8 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 
 				throw new Error(errorMessage)
 			}
+
+			recordProviderRateLimitHeaders(this.providerName, response.headers)
 
 			if (!response.body) {
 				throw new Error(t("common:errors.openAiCodex.noResponseBody"))
@@ -1343,9 +1349,14 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		}
 	}
 
-	private getReasoningEffort(model: OpenAiCodexModel): ReasoningEffortExtended | undefined {
+	private getReasoningEffort(
+		model: OpenAiCodexModel,
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): ReasoningEffortExtended | undefined {
 		const supported = model.info.supportsReasoningEffort
-		const configured = this.options.reasoningEffort
+		const configured =
+			this.options.reasoningEffort ??
+			(this.options.enableReasoningEffort !== false ? metadata?.reasoningEffort : undefined)
 		const fallback = model.info.reasoningEffort
 		const reasoningDisabled =
 			configured === "disable" || configured === "none" || this.options.enableReasoningEffort === false

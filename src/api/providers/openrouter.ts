@@ -28,7 +28,10 @@ import { addCacheBreakpoints as addAnthropicCacheBreakpoints } from "../transfor
 import { addCacheBreakpoints as addGeminiCacheBreakpoints } from "../transform/caching/gemini"
 import { resolveCacheTtl } from "../transform/caching/ttl"
 import type { OpenRouterReasoningParams } from "../transform/reasoning"
+import { getOpenRouterReasoning } from "../transform/reasoning"
 import { getModelParams } from "../transform/model-params"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 import { getModels } from "./fetchers/modelCache"
 import { getModelEndpoints } from "./fetchers/modelEndpointCache"
@@ -179,7 +182,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 	async fetchModels(_options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
 		const fetchOpts: [] | [{ signal: AbortSignal }] = signal ? [{ signal }] : []
-		return getOpenRouterModels(undefined, ...fetchOpts)
+		return getOpenRouterModels(this.options, ...fetchOpts)
 	}
 
 	/**
@@ -253,6 +256,20 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		const model = await this.fetchModel()
 
 		let { id: modelId, maxTokens, temperature, topP, reasoning } = model
+		if (
+			metadata?.reasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false &&
+			!model.info.supportsReasoningBudget
+		) {
+			reasoning =
+				getOpenRouterReasoning({
+					model: model.info,
+					reasoningBudget: model.reasoningBudget,
+					reasoningEffort: metadata.reasoningEffort,
+					settings: applyAdaptiveReasoningMetadata(this.options, metadata),
+				}) ?? reasoning
+		}
 
 		// Reset reasoning_details accumulator for this request
 		this.currentReasoningDetails = []
@@ -603,7 +620,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				type: "usage",
 				inputTokens: lastUsage.prompt_tokens || 0,
 				outputTokens: lastUsage.completion_tokens || 0,
-				cacheReadTokens: lastUsage.prompt_tokens_details?.cached_tokens,
+				cacheReadTokens: extractCacheReadTokens(lastUsage),
 				cacheWriteTokens: lastUsage.prompt_tokens_details?.cache_write_tokens,
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
 				// BYOK inference is billed separately. Other routes include it in cost.

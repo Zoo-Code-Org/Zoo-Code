@@ -27,6 +27,7 @@ import type {
 } from "../index"
 import { RouterProvider } from "./router-provider"
 import { getVercelAiGatewayModels } from "./fetchers/vercel-ai-gateway"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 
 // Extend OpenAI's CompletionUsage to include Vercel AI Gateway specific fields
 interface VercelAiGatewayUsage extends OpenAI.CompletionUsage {
@@ -148,7 +149,7 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 					inputTokens: usage.prompt_tokens || 0,
 					outputTokens: usage.completion_tokens || 0,
 					cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
-					cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+					cacheReadTokens: extractCacheReadTokens(usage),
 					totalCost: usage.cost ?? 0,
 				}
 			}

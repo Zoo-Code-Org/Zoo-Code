@@ -124,6 +124,27 @@ export const toolParamNames = [
 	// read_file legacy format parameter (backward compatibility)
 	"files",
 	"line_ranges",
+	"subagent_id",
+	"title",
+	"plan",
+	"process_id",
+	"max_chars",
+	"raw",
+	"max_results",
+	"severity",
+	"character",
+	"target_mode",
+	"category",
+	"max_turns",
+	"tasks",
+	"html",
+	"height",
+	"action",
+	"delay_seconds",
+	"cron_expression",
+	"max_iterations",
+	"schedule_id",
+	"names",
 ] as const
 
 export type ToolParamName = (typeof toolParamNames)[number]
@@ -148,17 +169,113 @@ export type NativeToolArgs = {
 	new_task: { mode: string; message: string; todos?: string }
 	ask_followup_question: {
 		question: string
-		follow_up: Array<{ text: string; mode?: string }>
+		follow_up: Array<{ text: string; mode?: string | null }>
+		multi_select?: boolean | null
+		questions?: Array<{
+			question: string
+			multi_select?: boolean | null
+			follow_up: Array<{ text: string; mode?: string | null }>
+		}> | null
 	}
 	codebase_search: { query: string; path?: string }
 	generate_image: GenerateImageParams
+	browser_action: {
+		action:
+			| "launch"
+			| "click"
+			| "hover"
+			| "type"
+			| "fill"
+			| "press_key"
+			| "wait"
+			| "scroll_down"
+			| "scroll_up"
+			| "close"
+		url?: string | null
+		coordinate?: string | null
+		text?: string | null
+	}
 	run_slash_command: { command: string; args?: string }
 	skill: { skill: string; args?: string }
+	run_subagents: {
+		tasks: Array<{
+			role: string
+			prompt: string
+			mode?: string | null
+			access?: "read_only" | "write" | null
+			workspace?: "worktree" | "inherit" | null
+		}>
+		max_turns?: number | null
+	}
+	message_subagent: {
+		subagent_id: string
+		message: string
+		max_turns?: number | null
+	}
+	manage_subagent_worktree: {
+		subagent_id: string
+		action: "merge" | "discard"
+	}
+	fetch_url: {
+		url: string
+		max_chars?: number | null
+		raw?: boolean | null
+	}
+	web_search: {
+		query: string
+		max_results?: number | null
+	}
+	get_diagnostics: {
+		path?: string | null
+		severity?: "error" | "warning" | "info" | "hint" | null
+	}
+	code_navigation: {
+		action: "definition" | "references" | "symbols" | "hover" | "incoming_calls" | "outgoing_calls"
+		path?: string | null
+		line?: number | null
+		character?: number | null
+		query?: string | null
+	}
+	present_plan: {
+		title: string
+		plan: string
+		target_mode?: string | null
+	}
+	render_widget: {
+		title: string
+		html: string
+		height?: number | null
+	}
+	memory_save: {
+		action: "save" | "delete" | "list"
+		category?: "project_fact" | "architecture" | "convention" | "user_preference" | "command" | null
+		content?: string | null
+	}
+	start_background_command: {
+		command: string
+		cwd?: string | null
+	}
+	read_background_output: {
+		process_id: string
+		offset?: number | null
+	}
+	stop_background_command: {
+		process_id: string
+	}
+	schedule: {
+		action: "create" | "list" | "cancel"
+		prompt?: string | null
+		delay_seconds?: number | null
+		cron_expression?: string | null
+		max_iterations?: number | null
+		schedule_id?: string | null
+	}
 	search_files: { path: string; regex: string; file_pattern?: string | null }
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
 	use_mcp_tool: { server_name: string; tool_name: string; arguments?: Record<string, unknown> }
 	mcp_load: { query: string }
+	load_tools: { names?: string[] | null; query?: string | null }
 	write_to_file: { path: string; content: string }
 	// Add more tools as they are migrated to native protocol
 }
@@ -220,20 +337,43 @@ export type ToolGroupConfig = {
 // Define available tool groups.
 export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 	read: {
-		tools: ["read_file", "search_files", "list_files", "codebase_search"],
+		tools: [
+			"read_file",
+			"search_files",
+			"list_files",
+			"codebase_search",
+			"get_diagnostics",
+			"code_navigation",
+			"fetch_url",
+			"web_search",
+		],
 	},
 	edit: {
 		tools: ["apply_diff", "write_to_file", "generate_image"],
 		customTools: ["edit", "search_replace", "edit_file", "apply_patch"],
 	},
 	command: {
-		tools: ["execute_command", "read_command_output"],
+		tools: [
+			"execute_command",
+			"read_command_output",
+			"start_background_command",
+			"read_background_output",
+			"stop_background_command",
+		],
 	},
 	mcp: {
 		tools: ["use_mcp_tool", "access_mcp_resource", "mcp_load"],
 	},
 	modes: {
-		tools: ["switch_mode", "new_task"],
+		tools: [
+			"switch_mode",
+			"new_task",
+			"run_subagents",
+			"message_subagent",
+			"manage_subagent_worktree",
+			"present_plan",
+			"schedule",
+		],
 		alwaysAvailable: true,
 	},
 }
@@ -244,10 +384,88 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"attempt_completion",
 	"switch_mode",
 	"new_task",
+	"run_subagents",
+	"message_subagent",
+	"manage_subagent_worktree",
+	"present_plan",
+	"render_widget",
+	"memory_save",
 	"update_todo_list",
 	"run_slash_command",
 	"skill",
+	"browser_action",
+	"schedule",
+	"load_tools",
 ] as const
+
+export interface DeferredBuiltinToolEntry {
+	name: ToolName
+	summary: string
+	keywords: string[]
+}
+
+/**
+ * Specialized built-in tools deferred behind `load_tools` until requested or
+ * referenced in task history (except when a model explicitly includes them
+ * via `modelInfo.includedTools`). Tools needed for common delegation paths stay
+ * eager to avoid an extra model turn.
+ */
+export const DEFERRED_BUILTIN_TOOL_CATALOG: readonly DeferredBuiltinToolEntry[] = [
+	{
+		name: "render_widget",
+		summary: "Render an interactive inline HTML/CSS/SVG chart, diagram, or UI widget in chat.",
+		keywords: ["widget", "render", "html", "svg", "chart", "diagram", "visual", "ui", "table"],
+	},
+	{
+		name: "fetch_url",
+		summary: "Fetch a public URL and return readable text or JSON.",
+		keywords: ["fetch", "url", "http", "https", "webpage", "page", "read online"],
+	},
+	{
+		name: "web_search",
+		summary: "Search the web for current public information.",
+		keywords: ["web", "search", "internet", "online", "lookup", "news"],
+	},
+	{
+		name: "schedule",
+		summary: "Create, list, or cancel one-shot timers or recurring cron schedules.",
+		keywords: ["schedule", "cron", "timer", "delay", "recurring", "automation"],
+	},
+	{
+		name: "memory_save",
+		summary: "Save, list, or delete durable project-level workspace notes across sessions.",
+		keywords: ["memory", "remember", "note", "notes", "persist", "convention"],
+	},
+	{
+		name: "skill",
+		summary: "Load specialized skill instructions on demand by skill name.",
+		keywords: ["skill", "skills", "playbook", "instructions", "workflow"],
+	},
+	{
+		name: "edit",
+		summary: "Edit an existing file by replacing an exact old_string with new_string; supports replace_all.",
+		keywords: ["edit", "replace", "modify", "old_string", "new_string", "replace_all"],
+	},
+	{
+		name: "edit_file",
+		summary: "Edit a file with exact replacements and an optional expected replacement count.",
+		keywords: ["edit_file", "replace", "expected_replacements", "modify"],
+	},
+	{
+		name: "search_replace",
+		summary: "Replace an exact search string in an existing file with new text.",
+		keywords: ["search_replace", "replace", "search", "modify"],
+	},
+] as const
+
+export const DEFERRED_BUILTIN_TOOLS = new Set<string>(DEFERRED_BUILTIN_TOOL_CATALOG.map((entry) => entry.name))
+
+/**
+ * Deferred tools that stay hidden from the initial tool list even when a model
+ * profile explicitly includes them. Duplicate edit implementations belong
+ * behind `load_tools` to keep the model's tool choice unambiguous.
+ */
+export const FORCE_DEFERRED_BUILTIN_TOOL_NAMES = new Set<string>(["edit", "edit_file", "search_replace"])
 
 /**
  * Central registry of tool aliases.

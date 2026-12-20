@@ -56,7 +56,8 @@ type SupportPromptType =
 
 const supportPromptConfigs: Record<SupportPromptType, SupportPromptConfig> = {
 	ENHANCE: {
-		template: `Generate an enhanced version of this prompt (reply with only the enhanced prompt - no conversation, explanations, lead-in, bullet points, placeholders, or surrounding quotes):
+		template: `Generate an enhanced version of this prompt (reply with only the enhanced prompt - no conversation, explanations, lead-in, bullet points, placeholders, or surrounding quotes).
+If the prompt looks like text typed with the wrong keyboard layout (for example, English keys producing Russian words), first restore the intended text and language, then improve it.
 
 \${userInput}`,
 	},

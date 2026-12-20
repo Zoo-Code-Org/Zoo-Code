@@ -150,6 +150,10 @@ export interface EffectiveToolPolicyInput {
 	modelInfo?: ModelInfo
 	experiments?: Record<string, boolean>
 	todoListEnabled?: boolean
+	browserToolEnabled?: boolean
+	hasActiveSubagents?: boolean
+	hasBackgroundCommands?: boolean
+	hasTruncatedCommandOutput?: boolean
 	codeIndexManager?: CodeIndexManager
 	/**
 	 * Optional explicit per-mode MCP server allowlist. When provided it takes
@@ -250,6 +254,10 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 		modelInfo,
 		experiments,
 		todoListEnabled,
+		browserToolEnabled,
+		hasActiveSubagents,
+		hasBackgroundCommands,
+		hasTruncatedCommandOutput,
 		codeIndexManager,
 		allowedMcpServers,
 	} = input
@@ -315,6 +323,37 @@ export function resolveEffectiveToolPolicy(input: EffectiveToolPolicyInput): Eff
 	// 6. Drop update_todo_list when the todo list is disabled.
 	if (todoListEnabled === false) {
 		allowedToolNames.delete("update_todo_list")
+	}
+
+	// 6b. Drop browser_action when browser automation is disabled.
+	if (browserToolEnabled === false) {
+		allowedToolNames.delete("browser_action")
+	}
+
+	// 6c. Omit subagent follow-up/worktree tools until a subagent session exists in this task.
+	if (hasActiveSubagents === false) {
+		allowedToolNames.delete("message_subagent")
+		allowedToolNames.delete("manage_subagent_worktree")
+	}
+
+	// 6d. Omit background output/stop tools until a background command has started in this task.
+	if (hasBackgroundCommands === false) {
+		allowedToolNames.delete("read_background_output")
+		allowedToolNames.delete("stop_background_command")
+	}
+
+	// 6d2. Omit read_command_output until a command output has been persisted (truncated)
+	// into an artifact in this task; otherwise the schema advertises a tool nobody can use.
+	if (hasTruncatedCommandOutput === false) {
+		allowedToolNames.delete("read_command_output")
+	}
+
+	// 6e. Only expose present_plan in planning/orchestration modes unless explicitly included.
+	if (modeSlug === "code" || modeSlug === "debug" || modeSlug === "ask") {
+		const explicitlyIncluded = modelInfo?.includedTools?.some((entry) => resolveToolAlias(entry) === "present_plan")
+		if (!explicitlyIncluded) {
+			allowedToolNames.delete("present_plan")
+		}
 	}
 
 	// 7. Drop generate_image unless the image-generation experiment is enabled.

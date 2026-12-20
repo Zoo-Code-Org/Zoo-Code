@@ -1,10 +1,20 @@
 import axios from "axios"
 import { z } from "zod"
 
-import type { ModelInfo } from "@roo-code/types"
-import { opencodeGoDefaultModelInfo, getOpencodeGoModelInfo } from "@roo-code/types"
+import {
+	opencodeGoDefaultModelInfo,
+	getOpencodeGoModelInfo,
+	providerIdentifiers,
+	type ModelInfo,
+} from "@roo-code/types"
 
 import { throwIfAborted } from "../utils/abort-signal"
+import {
+	enrichModelInfoFromModelsDev,
+	fetchModelsDevCatalog,
+	resolveModelsDevMatch,
+	type ModelsDevMatch,
+} from "./modelsDev"
 
 const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1"
 
@@ -53,7 +63,7 @@ const opencodeGoModelsResponseSchema = z.object({
  * @param model - Validated model entry from the `/models` response.
  * @returns Normalised model metadata suitable for the model picker.
  */
-export const parseOpencodeGoModel = (model: OpencodeGoModel): ModelInfo => {
+export const parseOpencodeGoModel = (model: OpencodeGoModel, modelsDevMatch?: ModelsDevMatch): ModelInfo => {
 	const native = getOpencodeGoModelInfo(model.id)
 
 	// Live endpoint values take precedence over the registry for volatile fields.
@@ -71,13 +81,20 @@ export const parseOpencodeGoModel = (model: OpencodeGoModel): ModelInfo => {
 		}
 	}
 
-	return {
+	const baseInfo: ModelInfo = {
 		maxTokens: liveMaxTokens ?? opencodeGoDefaultModelInfo.maxTokens,
 		contextWindow: liveContextWindow ?? opencodeGoDefaultModelInfo.contextWindow,
 		supportsImages: liveSupportsImages ?? false,
 		supportsPromptCache: false,
 		description: model.description ?? model.name,
 	}
+
+	return enrichModelInfoFromModelsDev(model.id, baseInfo, modelsDevMatch, {
+		hasExplicitImages: liveSupportsImages !== undefined,
+		fillMaxTokens: liveMaxTokens === undefined,
+		allowPricing: true,
+		allowCanonicalPromptCache: true,
+	})
 }
 
 /**
@@ -99,10 +116,13 @@ export async function getOpencodeGoModels(
 	const models: Record<string, ModelInfo> = {}
 
 	try {
-		const response = await axios.get(`${OPENCODE_GO_BASE_URL}/models`, {
-			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
-			signal: opts?.signal,
-		})
+		const [response, catalog] = await Promise.all([
+			axios.get(`${OPENCODE_GO_BASE_URL}/models`, {
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				signal: opts?.signal,
+			}),
+			fetchModelsDevCatalog(opts?.signal),
+		])
 
 		const result = opencodeGoModelsResponseSchema.safeParse(response.data)
 		const rawData = result.success ? result.data.data : response.data?.data
@@ -120,7 +140,8 @@ export async function getOpencodeGoModels(
 				console.warn(`Skipping invalid Opencode Go model entry: ${JSON.stringify(rawModel)}`)
 				continue
 			}
-			models[parsed.data.id] = parseOpencodeGoModel(parsed.data)
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.opencodeGo, parsed.data.id)
+			models[parsed.data.id] = parseOpencodeGoModel(parsed.data, match)
 		}
 	} catch (error) {
 		// Surface cancellation as a rejection: logging and returning here would

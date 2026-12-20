@@ -183,6 +183,7 @@ const _dynamicProviderExtras = {
 	[providerIdentifiers.deepseek]: {} as { apiKey?: string; baseUrl?: string },
 	[providerIdentifiers.moonshot]: {} as { apiKey?: string; baseUrl?: string },
 	[providerIdentifiers.opencodeGo]: {} as { apiKey?: string },
+	[providerIdentifiers.commandCode]: {} as { apiKey?: string },
 	[providerIdentifiers.kenari]: {} as { apiKey?: string },
 	[providerIdentifiers.nanogpt]: {} as { apiKey?: string },
 	[providerIdentifiers.kimiCode]: {} as { apiKey?: string },

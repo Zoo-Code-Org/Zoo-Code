@@ -42,7 +42,8 @@
 		"language": "Idioma",
 		"about": "Sobre Zoo Code",
 		"skills": "Skills",
-		"rules": "Regles"
+		"rules": "Regles",
+		"browser": "Navegador"
 	},
 	"about": {
 		"bugReport": {
@@ -278,7 +279,8 @@
 			"description": "Quan està activat, Zoo veurà automàticament el contingut del directori i llegirà fitxers sense que calgui fer clic al botó Aprovar.",
 			"outsideWorkspace": {
 				"label": "Incloure fitxers fora de l'espai de treball",
-				"description": "Permetre a Zoo llegir fitxers fora de l'espai de treball actual sense requerir aprovació."
+				"description": "Permetre a Zoo llegir fitxers fora de l'espai de treball actual sense requerir aprovació.",
+				"warning": "Precaució: permet llegir fitxers de qualsevol lloc de l’equip fora de l’espai de treball sense confirmació."
 			}
 		},
 		"write": {
@@ -286,7 +288,8 @@
 			"description": "Crear i editar fitxers automàticament sense requerir aprovació",
 			"outsideWorkspace": {
 				"label": "Incloure fitxers fora de l'espai de treball",
-				"description": "Permetre a Zoo crear i editar fitxers fora de l'espai de treball actual sense requerir aprovació."
+				"description": "Permetre a Zoo crear i editar fitxers fora de l'espai de treball actual sense requerir aprovació.",
+				"warning": "Perill: permet a Zoo crear, sobreescriure o suprimir fitxers fora de l’espai de treball sense preguntar."
 			},
 			"protected": {
 				"label": "Incloure fitxers protegits",
@@ -341,7 +344,12 @@
 			"deniedCommandsDescription": "Prefixos de comandes que es rebutjaran automàticament sense requerir aprovació. En cas de conflicte amb comandes permeses, la coincidència de prefix més llarga té prioritat. Afegeix * per denegar totes les comandes.",
 			"commandPlaceholder": "Introduïu prefix de comanda (ex. 'git ')",
 			"deniedCommandPlaceholder": "Introduïu prefix de comanda a denegar (ex. 'rm -rf')",
-			"addButton": "Afegir"
+			"addButton": "Afegir",
+			"outsideWorkspace": {
+				"label": "Inclou ordres fora de l’espai de treball",
+				"description": "Permet a Zoo aprovar automàticament ordres de terminal quan no hi ha cap projecte obert o fora del workspace.",
+				"warning": "Perill: permet executar ordres de terminal fora de l’arrel del projecte sense confirmació."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Màximes Sol·licituds",
@@ -353,6 +361,14 @@
 		},
 		"maxLimits": {
 			"description": "Fes sol·licituds automàticament fins a aquests límits abans de demanar aprovació per continuar."
+		},
+		"browser": {
+			"label": "Navegador",
+			"outsideWorkspace": {
+				"label": "Inclou accions del navegador fora de l’espai de treball",
+				"description": "Permet a Zoo aprovar automàticament accions web fins i tot sense carpeta de projecte oberta.",
+				"warning": "Precaució: permet peticions web i navegador automatitzats sense límits de projecte."
+			}
 		}
 	},
 	"providers": {
@@ -690,6 +706,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Esforç de raonament del model",
+			"auto": "Auto",
 			"none": "Cap",
 			"minimal": "Mínim (el més ràpid)",
 			"high": "Alt",
@@ -724,6 +741,8 @@
 			"step3": "3. Les credencials OAuth es desaran automàticament",
 			"setupInstructions": "Instruccions de configuració"
 		},
+		"commandCodeApiKey": "Clau API de Command Code",
+		"getCommandCodeApiKey": "Obtén la clau API de Command Code",
 		"requestyInvalidBaseUrl": "Introduïu un URL base HTTP o HTTPS vàlid sense nom d'usuari ni contrasenya."
 	},
 	"checkpoints": {
@@ -889,6 +908,24 @@
 		"execaShellPath": {
 			"label": "Shell del terminal en línia",
 			"description": "Camí absolut de l'executable de shell en què el terminal en línia executa les comandes, per exemple /bin/bash o C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Deixa-ho buit per utilitzar el shell predeterminat de la plataforma, no el shell predeterminat de VS Code. El shell predeterminat de la plataforma és /bin/sh a Linux i macOS, i cmd.exe a Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Rutes d'escriptura addicionals a la sandbox",
+			"description": "Rutes absolutes on la comanda aïllada pot escriure fora de l'espai de treball, una per línia. A Linux es munten amb bwrap; a macOS s'afegeixen als subcamins escribibles.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Amfitrions permesos a la sandbox",
+			"description": "Si s'estableix, les ordres de xarxa amb amfitrions fora d'aquesta llista demanaran confirmació. Un amfitrió per línia; s'admeten comodins com *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -953,6 +990,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforç de pensament dinàmic",
 			"description": "Prepara l'eina set_thinking_effort per a un suport posterior: aquest paràmetre només desa la preferència i el comportament per sol·licitud arribarà en una feina posterior. (experimental)"
+		},
+		"autoMemory": {
+			"name": "Memòria automàtica del projecte",
+			"description": "Desa fets no sensibles de l'espai de treball, ordres de compilació i convencions entre sessions dins l'emmagatzematge de VS Code."
+		},
+		"webSearch": {
+			"name": "Proveïdor de cerca web",
+			"apiKeyPlaceholder": "Introdueix la clau API de Tavily o Brave Search",
+			"duckduckgo": "DuckDuckGo (Sense clau API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Perfil API de subagents",
+			"inherit": "Hereta el perfil de la tasca activa",
+			"description": "Perfil de configuració de proveïdor separat opcional (p. ex., un model més ràpid/econòmic) per als subagents en segon pla."
+		},
+		"lifecycleHooks": {
+			"name": "Ganxos de cicle de vida (JSON)",
+			"description": "Ganxos de shell opcionals (afterFileEdit, beforeCommand, afterTaskComplete). Les ordres han de continuar passant les comprovacions de llista permesa i DCG."
 		}
 	},
 	"temperature": {
@@ -1202,6 +1259,30 @@
 			"history": "Historial de tasques",
 			"relative": "fa 5 min",
 			"hover": "(en passar el cursor: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Activa l'eina d'automatització del navegador (Playwright)",
+			"description": "Permet que l'agent obri pàgines, faci clic en elements, escrigui text, capturi captures de pantalla i llegeixi els registres de la consola."
+		},
+		"headless": {
+			"label": "Mode sense capçalera (headless)",
+			"description": "Executa el navegador sense mostrar cap finestra visible. Desactiva-ho per veure les accions del navegador en temps real."
+		},
+		"useSystemChrome": {
+			"label": "Prefereix Google Chrome / Chromium del sistema",
+			"description": "Prova d'iniciar un binari de Chrome/Chromium instal·lat abans de recórrer al Chromium de Playwright."
+		},
+		"viewport": {
+			"label": "Mida de la finestra gràfica (viewport)",
+			"description": "Dimensions del viewport del navegador utilitzades per a captures de pantalla i coordenades de clic.",
+			"options": {
+				"largeDesktop": "Escriptori gran (1280x800)",
+				"wideDesktop": "Escriptori ample (1440x900)",
+				"smallDesktop": "Escriptori petit (1024x768)",
+				"compact": "Compacte (900x600)"
+			}
 		}
 	}
 }

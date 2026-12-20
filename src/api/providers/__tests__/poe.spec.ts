@@ -1205,5 +1205,30 @@ describe("PoeHandler", () => {
 			})
 			expect(mockCaptureException).not.toHaveBeenCalled()
 		})
+
+		it("applies adaptive metadata.reasoningEffort when reasoningEffort is Auto", async () => {
+			const handler = new PoeHandler({
+				poeApiKey: "key",
+				apiModelId: "openai/o3",
+				enableReasoningEffort: true,
+			})
+			mockStreamText.mockReturnValueOnce({
+				fullStream: (async function* () {})(),
+				usage: Promise.resolve(undefined),
+			})
+
+			await handler
+				.createMessage("system", [{ role: "user" as const, content: "hi" }], {
+					taskId: "t1",
+					reasoningEffort: "low",
+				})
+				.next()
+
+			expect(mockStreamText).toHaveBeenCalledWith(
+				expect.objectContaining({
+					providerOptions: { poe: { reasoningEffort: "low", reasoningSummary: "auto" } },
+				}),
+			)
+		})
 	})
 })

@@ -2593,4 +2593,71 @@ describe("AnthropicHandler", () => {
 			expect(requestBody?.thinking?.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" })
 		})
 	})
+
+	describe("adaptive Auto thinking budget", () => {
+		it("scales thinking budget_tokens from metadata.reasoningEffort when modelMaxThinkingTokens is unset", async () => {
+			mockCreate.mockImplementationOnce(() => ({
+				async *[Symbol.asyncIterator]() {
+					yield {
+						type: "message_start",
+						message: { usage: { input_tokens: 10, output_tokens: 5 } },
+					}
+				},
+			}))
+
+			const thinkingHandler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-4-5",
+				enableReasoningEffort: true,
+			})
+
+			await collectStream(
+				thinkingHandler.createMessage(
+					"You are a helpful assistant.",
+					[{ role: "user", content: [{ type: "text", text: "Hi" }] }],
+					{ taskId: "t1", reasoningEffort: "low" },
+				),
+			)
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					thinking: { type: "enabled", budget_tokens: 2048 },
+				}),
+				expect.anything(),
+			)
+		})
+
+		it("preserves explicit modelMaxThinkingTokens when metadata.reasoningEffort is provided", async () => {
+			mockCreate.mockImplementationOnce(() => ({
+				async *[Symbol.asyncIterator]() {
+					yield {
+						type: "message_start",
+						message: { usage: { input_tokens: 10, output_tokens: 5 } },
+					}
+				},
+			}))
+
+			const thinkingHandler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-4-5",
+				enableReasoningEffort: true,
+				modelMaxThinkingTokens: 6000,
+			})
+
+			await collectStream(
+				thinkingHandler.createMessage(
+					"You are a helpful assistant.",
+					[{ role: "user", content: [{ type: "text", text: "Hi" }] }],
+					{ taskId: "t2", reasoningEffort: "low" },
+				),
+			)
+
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					thinking: { type: "enabled", budget_tokens: 6000 },
+				}),
+				expect.anything(),
+			)
+		})
+	})
 })

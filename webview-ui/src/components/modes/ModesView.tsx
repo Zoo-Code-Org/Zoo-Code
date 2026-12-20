@@ -9,6 +9,7 @@ import {
 } from "@vscode/webview-ui-toolkit/react"
 import { Trans } from "react-i18next"
 import { ChevronDown, X, Upload, Download } from "lucide-react"
+import { getModeIcon, stripLeadingModeEmoji, BUILT_IN_MODE_ICONS } from "@src/utils/modeIcons"
 
 import { ModeConfig, GroupEntry, PromptComponent, ToolGroup, modeConfigSchema } from "@roo-code/types"
 
@@ -124,6 +125,20 @@ const ModesView = () => {
 	const [localRenames, setLocalRenames] = useState<Record<string, string>>({})
 	// Display list that overlays optimistic names
 	const displayModes = (modes || []).map((m) => (localRenames[m.slug] ? { ...m, name: localRenames[m.slug] } : m))
+
+	// Match the composer mode selector: built-in modes use lucide icons and
+	// localized labels without the stored emoji prefix.
+	const modeLabel = useCallback(
+		(mode: ModeConfig) => {
+			if (mode.slug in BUILT_IN_MODE_ICONS) {
+				const key = `chat:modeSelector.modes.${mode.slug}.name`
+				const translated = t(key)
+				if (translated !== key) return translated
+			}
+			return stripLeadingModeEmoji(mode.name)
+		},
+		[t],
+	)
 
 	// Direct update functions
 	const updateAgentPrompt = useCallback(
@@ -763,10 +778,16 @@ const ModesView = () => {
 											aria-expanded={open}
 											className="justify-between grow"
 											data-testid="mode-select-trigger">
-											<div className="truncate">
-												{localRenames[visualMode] ??
-													getCurrentMode()?.name ??
-													t("prompts:modes.selectMode")}
+											<div className="flex min-w-0 items-center gap-1.5 truncate">
+												{(() => {
+													const Icon = getModeIcon(visualMode)
+													return <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+												})()}
+												<span className="truncate">
+													{localRenames[visualMode] ??
+														(getCurrentMode() ? modeLabel(getCurrentMode()!) : undefined) ??
+														t("prompts:modes.selectMode")}
+												</span>
 											</div>
 											<ChevronDown className="opacity-50" />
 										</Button>
@@ -819,6 +840,7 @@ const ModesView = () => {
 																data-testid={`mode-option-${modeConfig.slug}`}>
 																<div className="flex items-center justify-between w-full">
 																	<span
+																		className="flex items-center gap-1.5"
 																		style={{
 																			whiteSpace: "nowrap",
 																			overflow: "hidden",
@@ -826,7 +848,19 @@ const ModesView = () => {
 																			flex: 2,
 																			minWidth: 0,
 																		}}>
-																		{modeConfig.name}
+																		{(() => {
+																			const Icon = getModeIcon(modeConfig.slug)
+																			return (
+																				<Icon
+																					aria-hidden="true"
+																					className="size-3.5 shrink-0"
+																				/>
+																			)
+																		})()}
+																		<span className="truncate">
+																			{localRenames[modeConfig.slug] ??
+																				modeLabel(modeConfig)}
+																		</span>
 																	</span>
 																	<span
 																		className="text-foreground"
@@ -1446,7 +1480,7 @@ const ModesView = () => {
 
 			{isCreateModeDialogOpen && (
 				<div className="fixed inset-0 flex justify-end bg-black/50 z-[1000]">
-					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background shadow-md flex flex-col relative">
+					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background border-l border-zoo-composer-menu-border rounded-l-2xl shadow-lg flex flex-col relative overflow-hidden">
 						<div className="flex-1 p-5 overflow-y-auto min-h-0">
 							<Button
 								variant="ghost"
@@ -1673,7 +1707,7 @@ const ModesView = () => {
 
 			{isDialogOpen && (
 				<div className="fixed inset-0 flex justify-end bg-black/50 z-[1000]">
-					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background shadow-md flex flex-col relative">
+					<div className="w-[calc(100vw-100px)] h-full bg-vscode-editor-background border-l border-zoo-composer-menu-border rounded-l-2xl shadow-lg flex flex-col relative overflow-hidden">
 						<div className="flex-1 p-5 overflow-y-auto min-h-0">
 							<Button
 								variant="ghost"
@@ -1704,7 +1738,7 @@ const ModesView = () => {
 			{/* Import Mode Dialog */}
 			{showImportDialog && (
 				<div className="fixed inset-0 flex items-center justify-center bg-black/50 z-[1000]">
-					<div className="bg-vscode-editor-background border border-vscode-editor-lineHighlightBorder rounded-lg shadow-lg p-6 max-w-md w-full">
+					<div className="bg-vscode-editor-background border border-zoo-composer-menu-border rounded-2xl shadow-lg p-6 max-w-md w-full">
 						<h3 className="text-lg font-semibold mb-4">{t("prompts:modes.importMode")}</h3>
 						<p className="text-sm text-vscode-descriptionForeground mb-4">
 							{t("prompts:importMode.selectLevel")}

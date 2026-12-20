@@ -194,7 +194,8 @@ describe("ChatRow – message timestamp", () => {
 			["a completion result", { say: "completion_result", text: "all done" }],
 		]
 
-		const wrappers = (container: HTMLElement) => container.querySelectorAll(".ml-6.mt-1").length
+		const wrappers = (container: HTMLElement) =>
+			container.querySelectorAll("[data-testid='message-timestamp']").length
 
 		it.each(rows)("%s", (_name, row) => {
 			const valid = renderRow({ ts: Date.now(), type: "say", ...row } as ClineMessage)

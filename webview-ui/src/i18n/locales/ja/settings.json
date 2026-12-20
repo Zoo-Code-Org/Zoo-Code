@@ -42,7 +42,8 @@
 		"language": "言語",
 		"about": "Zoo Codeについて",
 		"skills": "Skills",
-		"rules": "ルール"
+		"rules": "ルール",
+		"browser": "ブラウザー"
 	},
 	"about": {
 		"bugReport": {
@@ -276,7 +277,8 @@
 			"description": "有効にすると、Zooは承認ボタンをクリックすることなく、自動的にディレクトリの内容を表示してファイルを読み取ります。",
 			"outsideWorkspace": {
 				"label": "ワークスペース外のファイルを含める",
-				"description": "Zooが承認なしで現在のワークスペース外のファイルを読み取ることを許可します。"
+				"description": "Zooが承認なしで現在のワークスペース外のファイルを読み取ることを許可します。",
+				"warning": "注意: ワークスペース外のあらゆるファイルへの読み取りアクセスを確認なしで許可します。"
 			}
 		},
 		"write": {
@@ -284,7 +286,8 @@
 			"description": "承認なしで自動的にファイルを作成・編集",
 			"outsideWorkspace": {
 				"label": "ワークスペース外のファイルを含める",
-				"description": "Zooが承認なしで現在のワークスペース外のファイルを作成・編集することを許可します。"
+				"description": "Zooが承認なしで現在のワークスペース外のファイルを作成・編集することを許可します。",
+				"warning": "危険: ワークスペース外のあらゆるファイルの作成・上書きを確認なしで許可します。"
 			},
 			"protected": {
 				"label": "保護されたファイルを含める",
@@ -339,7 +342,12 @@
 			"deniedCommandsDescription": "承認を求めることなく自動的に拒否されるコマンドプレフィックス。許可されたコマンドとの競合がある場合、最長プレフィックスマッチが優先されます。すべてのコマンドを拒否するには * を追加します。",
 			"commandPlaceholder": "コマンドプレフィックスを入力（例：'git '）",
 			"deniedCommandPlaceholder": "拒否するコマンドプレフィックスを入力（例：'rm -rf'）",
-			"addButton": "追加"
+			"addButton": "追加",
+			"outsideWorkspace": {
+				"label": "ワークスペース外のコマンドを含める",
+				"description": "プロジェクト未選択時やワークスペース外のディレクトリでのターミナルコマンド自動承認を許可します。",
+				"warning": "危険: プロジェクトルート外でターミナルコマンドを確認なしで実行できるようになります。"
+			}
 		},
 		"apiRequestLimit": {
 			"title": "最大リクエスト数",
@@ -351,6 +359,14 @@
 		},
 		"maxLimits": {
 			"description": "これらの上限まで自動的にリクエストを行い、その後継続の承認を求めます。"
+		},
+		"browser": {
+			"label": "ブラウザー",
+			"outsideWorkspace": {
+				"label": "ワークスペース外のブラウザー操作を含める",
+				"description": "プロジェクトフォルダーが開かれていない場合でもブラウザーやWeb操作の自動承認を許可します。",
+				"warning": "注意: プロジェクト境界なしで自動ブラウザー操作とWeb取得を許可します。"
+			}
 		}
 	},
 	"providers": {
@@ -688,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "モデル推論の労力",
+			"auto": "自動",
 			"none": "なし",
 			"minimal": "最小 (最速)",
 			"high": "高",
@@ -722,6 +739,8 @@
 			"step3": "3. OAuth 認証情報は自動的に保存されます",
 			"setupInstructions": "セットアップ手順"
 		},
+		"commandCodeApiKey": "Command Code API キー",
+		"getCommandCodeApiKey": "Command Code API キーを取得",
 		"requestyInvalidBaseUrl": "ユーザー名やパスワードを含まない有効な HTTP または HTTPS のベース URL を入力してください。"
 	},
 	"checkpoints": {
@@ -887,6 +906,24 @@
 		"execaShellPath": {
 			"label": "インラインターミナルのシェル",
 			"description": "インラインターミナルがコマンドを実行するシェルの絶対パス。例: /bin/bash または C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe。VS Code の既定のシェルではなく、プラットフォームの既定のシェルを使用するには空のままにしてください。プラットフォームの既定は、Linux と macOS では /bin/sh、Windows では cmd.exe です。"
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "サンドボックス内の追加書き込み可能パス",
+			"description": "ワークスペース外でサンドボックスのコマンドが書き込める絶対パス（1 行に 1 つ）。Linux では bwrap で読み書き可能にバインドされ、macOS では書き込み可能なサブパスに追加されます。",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "サンドボックス内で許可するホスト",
+			"description": "設定すると、このリストにないホストを参照するネットワークコマンドは確認を求められます。1 行に 1 ホスト。*.github.com のようなワイルドカードに対応します。",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -951,6 +988,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "ダイナミック思考強度",
 			"description": "set_thinking_effort ツールを将来のサポートに備えて準備します。この設定は選好を保存するだけで、リクエストごとの動作は後続の作業で提供されます。（実験的機能）"
+		},
+		"autoMemory": {
+			"name": "プロジェクト自動メモリ",
+			"description": "機密ではないワークスペースの事実、ビルドコマンド、規約をセッションをまたいで VS Code ストレージに保持します。"
+		},
+		"webSearch": {
+			"name": "Web 検索プロバイダー",
+			"apiKeyPlaceholder": "Tavily または Brave Search の API キーを入力",
+			"duckduckgo": "DuckDuckGo（API キー不要）",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "サブエージェント API プロファイル",
+			"inherit": "アクティブなタスクのプロファイルを継承",
+			"description": "バックグラウンドのサブエージェント用のオプションの別プロバイダー設定プロファイル（より高速・低コストなモデルなど）。"
+		},
+		"lifecycleHooks": {
+			"name": "ライフサイクルフック（JSON）",
+			"description": "オプションのシェルフック（afterFileEdit、beforeCommand、afterTaskComplete）。コマンドは引き続き許可リストと DCG チェックを通過する必要があります。"
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "タスク履歴",
 			"relative": "5分前",
 			"hover": "(ホバー: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "ブラウザー自動化ツール（Playwright）を有効にする",
+			"description": "エージェントがページを開き、要素をクリックし、テキストを入力し、スクリーンショットを撮り、コンソールログを読み取れるようにします。"
+		},
+		"headless": {
+			"label": "ヘッドレスモード",
+			"description": "可視ウィンドウを表示せずにブラウザーを実行します。ブラウザーの操作をリアルタイムで見るには無効にしてください。"
+		},
+		"useSystemChrome": {
+			"label": "システムの Google Chrome / Chromium を優先する",
+			"description": "Playwright の Chromium にフォールバックする前に、インストール済みの Chrome/Chromium バイナリの起動を試みます。"
+		},
+		"viewport": {
+			"label": "ビューポートサイズ",
+			"description": "スクリーンショットやクリック座標に使用するブラウザーのビューポート寸法。",
+			"options": {
+				"largeDesktop": "大型デスクトップ (1280x800)",
+				"wideDesktop": "ワイドデスクトップ (1440x900)",
+				"smallDesktop": "小型デスクトップ (1024x768)",
+				"compact": "コンパクト (900x600)"
+			}
 		}
 	}
 }

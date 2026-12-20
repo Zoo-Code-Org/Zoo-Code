@@ -27,6 +27,7 @@ import {
 	litellmDefaultModelId,
 	vercelAiGatewayDefaultModelId,
 	opencodeGoDefaultModelId,
+	commandCodeDefaultModelId,
 	kenariDefaultModelId,
 	nanoGptDefaultModelId,
 	zooGatewayDefaultModelId,
@@ -142,6 +143,7 @@ const PROVIDER_MODEL_CONFIG: Partial<Record<ProviderName, ProviderModelConfig>> 
 		default: vercelAiGatewayDefaultModelId,
 	},
 	[providerIdentifiers.opencodeGo]: { field: "opencodeGoModelId", default: opencodeGoDefaultModelId },
+	[providerIdentifiers.commandCode]: { field: "commandCodeModelId", default: commandCodeDefaultModelId },
 	[providerIdentifiers.kenari]: { field: "kenariModelId", default: kenariDefaultModelId },
 	[providerIdentifiers.nanogpt]: { field: "nanoGptModelId", default: nanoGptDefaultModelId },
 	[providerIdentifiers.zooGateway]: { field: "zooGatewayModelId", default: zooGatewayDefaultModelId },
@@ -195,6 +197,9 @@ export const getStaticModelsForProvider = (
 	}
 
 	const models = MODELS_BY_PROVIDER[provider] ?? {}
+	if (provider === providerIdentifiers.deepseek && routerModels?.deepseek) {
+		return { ...models, ...routerModels.deepseek }
+	}
 
 	// Add custom-arn option for Bedrock
 	if (provider === providerIdentifiers.bedrock) {

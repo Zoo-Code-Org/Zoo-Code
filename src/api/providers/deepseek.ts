@@ -145,7 +145,10 @@ export class DeepSeekHandler extends OpenAiHandler {
 			: isThinkingModel
 				? ({ type: "enabled" } as const)
 				: undefined
-		const deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(modelId, reasoningEffort)
+		const effectiveEffort = isThinkingModel
+			? (this.options.reasoningEffort ?? metadata?.reasoningEffort ?? reasoningEffort)
+			: reasoningEffort
+		const deepSeekReasoningEffort = normalizeDeepSeekReasoningEffort(modelId, effectiveEffort)
 
 		// Convert messages to R1 format (merges consecutive same-role messages)
 		// This is required for DeepSeek which does not support successive messages with the same role

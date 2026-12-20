@@ -8,12 +8,17 @@ import { getTaskDisplayTitle } from "./types"
 
 type SortOption = "newest" | "oldest" | "mostExpensive" | "mostTokens" | "mostRelevant"
 
-export const useTaskSearch = () => {
+export interface UseTaskSearchOptions {
+	defaultShowAllWorkspaces?: boolean
+}
+
+export const useTaskSearch = (options: UseTaskSearchOptions = {}) => {
+	const { defaultShowAllWorkspaces = false } = options
 	const { taskHistory, cwd } = useExtensionState()
 	const [searchQuery, setSearchQuery] = useState("")
 	const [sortOption, setSortOption] = useState<SortOption>("newest")
 	const [lastNonRelevantSort, setLastNonRelevantSort] = useState<SortOption | null>("newest")
-	const [showAllWorkspaces, setShowAllWorkspaces] = useState(false)
+	const [showAllWorkspaces, setShowAllWorkspaces] = useState(defaultShowAllWorkspaces)
 
 	useEffect(() => {
 		if (searchQuery && sortOption !== "mostRelevant" && !lastNonRelevantSort) {

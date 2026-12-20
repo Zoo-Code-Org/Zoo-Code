@@ -45,6 +45,7 @@ describe("ProfileValidator", () => {
 			["nanogpt", { nanoGptModelId: "model" }],
 			["kenari", { kenariModelId: "model" }],
 			["opencodeGo", { opencodeGoModelId: "model" }],
+			["commandCode", { commandCodeModelId: "model" }],
 		])("resolves %s model fields through canonical identifiers", (identifierKey, profileSettings) => {
 			const canonicalIdentifier = providerIdentifiers[identifierKey as keyof typeof providerIdentifiers]
 			const modelId = "model"

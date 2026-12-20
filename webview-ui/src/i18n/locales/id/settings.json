@@ -42,7 +42,8 @@
 		"language": "Bahasa",
 		"about": "Tentang Zoo Code",
 		"skills": "Skills",
-		"rules": "Aturan"
+		"rules": "Aturan",
+		"browser": "Peramban"
 	},
 	"about": {
 		"bugReport": {
@@ -276,7 +277,8 @@
 			"description": "Ketika diaktifkan, Zoo akan secara otomatis melihat konten direktori dan membaca file tanpa memerlukan kamu mengklik tombol Setujui.",
 			"outsideWorkspace": {
 				"label": "Sertakan file di luar workspace",
-				"description": "Izinkan Zoo membaca file di luar workspace saat ini tanpa memerlukan persetujuan."
+				"description": "Izinkan Zoo membaca file di luar workspace saat ini tanpa memerlukan persetujuan.",
+				"warning": "Hati-hati: memberi akses baca ke file mana pun di luar workspace tanpa konfirmasi."
 			}
 		},
 		"write": {
@@ -284,7 +286,8 @@
 			"description": "Secara otomatis membuat dan mengedit file tanpa memerlukan persetujuan",
 			"outsideWorkspace": {
 				"label": "Sertakan file di luar workspace",
-				"description": "Izinkan Zoo membuat dan mengedit file di luar workspace saat ini tanpa memerlukan persetujuan."
+				"description": "Izinkan Zoo membuat dan mengedit file di luar workspace saat ini tanpa memerlukan persetujuan.",
+				"warning": "Bahaya: mengizinkan Zoo membuat atau mengubah file di mana pun di luar workspace tanpa bertanya."
 			},
 			"protected": {
 				"label": "Sertakan file yang dilindungi",
@@ -339,7 +342,12 @@
 			"deniedCommandsDescription": "Prefix perintah yang akan ditolak secara otomatis tanpa memerlukan persetujuan. Dalam kasus konflik dengan perintah yang diizinkan, pencocokan prefix terpanjang diprioritaskan. Tambahkan * untuk menolak semua perintah.",
 			"commandPlaceholder": "Masukkan prefix perintah (misalnya, 'git ')",
 			"deniedCommandPlaceholder": "Masukkan prefix perintah untuk ditolak (misalnya, 'rm -rf')",
-			"addButton": "Tambah"
+			"addButton": "Tambah",
+			"outsideWorkspace": {
+				"label": "Sertakan perintah di luar workspace",
+				"description": "Izinkan Zoo menyetujui otomatis perintah terminal saat tidak ada proyek terbuka atau dijalankan di luar workspace.",
+				"warning": "Bahaya: mengizinkan perintah terminal dijalankan di luar root proyek tanpa konfirmasi."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Permintaan Maks",
@@ -351,6 +359,14 @@
 		},
 		"maxLimits": {
 			"description": "Secara otomatis membuat permintaan hingga batas ini sebelum meminta persetujuan untuk melanjutkan."
+		},
+		"browser": {
+			"label": "Browser",
+			"outsideWorkspace": {
+				"label": "Sertakan aksi browser di luar workspace",
+				"description": "Izinkan Zoo menyetujui otomatis aksi browser dan web meskipun tidak ada folder proyek terbuka.",
+				"warning": "Hati-hati: mengizinkan akses browser dan web otomatis tanpa batas proyek aktif."
+			}
 		}
 	},
 	"providers": {
@@ -688,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Upaya Reasoning Model",
+			"auto": "Otomatis",
 			"none": "Tidak Ada",
 			"minimal": "Minimal (Tercepat)",
 			"high": "Tinggi",
@@ -722,6 +739,8 @@
 			"step3": "3. Kredensial OAuth akan disimpan secara otomatis",
 			"setupInstructions": "Petunjuk penyiapan"
 		},
+		"commandCodeApiKey": "Kunci API Command Code",
+		"getCommandCodeApiKey": "Dapatkan Kunci API Command Code",
 		"requestyInvalidBaseUrl": "Masukkan URL dasar HTTP atau HTTPS yang valid tanpa nama pengguna atau kata sandi."
 	},
 	"checkpoints": {
@@ -887,6 +906,24 @@
 		"execaShellPath": {
 			"label": "Shell Terminal Inline",
 			"description": "Path absolut ke executable shell tempat Terminal Inline menjalankan perintah, misalnya /bin/bash atau C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Kosongkan untuk menggunakan shell default platform, bukan shell default VS Code. Shell default platform adalah /bin/sh di Linux dan macOS, dan cmd.exe di Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Jalur tulis tambahan di sandbox",
+			"description": "Jalur absolut tempat perintah sandbox boleh menulis di luar ruang kerja, satu per baris. Di Linux dipasang baca-tulis dengan bwrap; di macOS ditambahkan ke subjalur yang dapat ditulis.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Host yang diizinkan di sandbox",
+			"description": "Jika diatur, perintah jaringan yang menyebut host di luar daftar ini akan meminta konfirmasi. Satu host per baris; wildcard seperti *.github.com didukung.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -951,6 +988,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Usaha berpikir dinamis",
 			"description": "Menyiapkan alat set_thinking_effort untuk dukungan berikutnya: pengaturan ini hanya menyimpan preferensi, perilaku per permintaan akan datang pada pekerjaan lanjutan. (eksperimental)"
+		},
+		"autoMemory": {
+			"name": "Memori otomatis proyek",
+			"description": "Menyimpan fakta ruang kerja non-sensitif, perintah build, dan konvensi antar sesi di penyimpanan VS Code."
+		},
+		"webSearch": {
+			"name": "Penyedia pencarian web",
+			"apiKeyPlaceholder": "Masukkan kunci API Tavily atau Brave Search",
+			"duckduckgo": "DuckDuckGo (Tanpa Kunci API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Profil API subagen",
+			"inherit": "Warisi profil tugas aktif",
+			"description": "Profil konfigurasi penyedia terpisah opsional (misalnya model yang lebih cepat/hemat) untuk subagen latar belakang."
+		},
+		"lifecycleHooks": {
+			"name": "Hook siklus hidup (JSON)",
+			"description": "Hook shell opsional (afterFileEdit, beforeCommand, afterTaskComplete). Perintah tetap harus lulus pemeriksaan daftar izin & DCG."
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "Riwayat tugas",
 			"relative": "5 menit lalu",
 			"hover": "(arahkan kursor: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Aktifkan alat otomatisasi peramban (Playwright)",
+			"description": "Memungkinkan agen membuka halaman, mengeklik elemen, mengetik teks, mengambil tangkapan layar, dan membaca log konsol."
+		},
+		"headless": {
+			"label": "Mode headless",
+			"description": "Jalankan peramban tanpa menampilkan jendela yang terlihat. Nonaktifkan untuk melihat tindakan peramban secara langsung."
+		},
+		"useSystemChrome": {
+			"label": "Utamakan Google Chrome / Chromium sistem",
+			"description": "Coba jalankan biner Chrome/Chromium yang terinstal sebelum beralih ke Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Ukuran viewport",
+			"description": "Dimensi viewport peramban yang digunakan untuk tangkapan layar dan koordinat klik.",
+			"options": {
+				"largeDesktop": "Desktop Besar (1280x800)",
+				"wideDesktop": "Desktop Lebar (1440x900)",
+				"smallDesktop": "Desktop Kecil (1024x768)",
+				"compact": "Ringkas (900x600)"
+			}
 		}
 	}
 }

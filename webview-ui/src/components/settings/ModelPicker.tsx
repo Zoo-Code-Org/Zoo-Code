@@ -26,8 +26,11 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 	Button,
+	StandardTooltip,
 } from "@src/components/ui"
 import { useEscapeKey } from "@src/hooks/useEscapeKey"
+import { formatLargeNumber } from "@src/utils/format"
+import { ModelCapabilityIcons, ModelCapabilityTooltipContent } from "@src/components/common/ModelCapabilities"
 
 import { ModelInfoView } from "./ModelInfoView"
 import { ApiErrorMessage } from "./ApiErrorMessage"
@@ -41,6 +44,7 @@ type ModelIdKey = keyof Pick<
 	| "litellmModelId"
 	| "vercelAiGatewayModelId"
 	| "opencodeGoModelId"
+	| "commandCodeModelId"
 	| "kenariModelId"
 	| "nanoGptModelId"
 	| "zooGatewayModelId"
@@ -260,23 +264,49 @@ export const ModelPicker = ({
 									)}
 								</CommandEmpty>
 								<CommandGroup>
-									{modelIds.map((model) => (
-										<CommandItem
-											key={model}
-											value={model}
-											onSelect={onSelect}
-											data-testid={`model-option-${model}`}>
-											<span className="truncate" title={model}>
-												{model}
-											</span>
-											<Check
-												className={cn(
-													"size-4 p-0.5 ml-auto",
-													model === displayValue ? "opacity-100" : "opacity-0",
-												)}
-											/>
-										</CommandItem>
-									))}
+									{modelIds.map((model) => {
+										const info = models?.[model]
+										return (
+											<StandardTooltip
+												key={model}
+												side="top"
+												delay={250}
+												maxWidth={280}
+												content={
+													info ? (
+														<ModelCapabilityTooltipContent
+															modelId={model}
+															modelInfo={info}
+														/>
+													) : undefined
+												}>
+												<CommandItem
+													value={model}
+													onSelect={onSelect}
+													className="flex items-center gap-2.5 py-1.5"
+													data-testid={`model-option-${model}`}>
+													<span className="min-w-0 flex-1 truncate" title={model}>
+														{model}
+													</span>
+													<div className="ml-auto flex shrink-0 items-center gap-2">
+														{typeof info?.contextWindow === "number" &&
+															info.contextWindow > 0 && (
+																<span className="text-[11px] text-vscode-descriptionForeground opacity-70 tabular-nums">
+																	{formatLargeNumber(info.contextWindow, t)}
+																</span>
+															)}
+														<ModelCapabilityIcons modelInfo={info} />
+														<Check
+															className={cn(
+																"size-4 shrink-0 p-0.5",
+																model === displayValue ? "opacity-100" : "opacity-0",
+															)}
+														/>
+													</div>
+												</CommandItem>
+											</StandardTooltip>
+										)
+									})}
 								</CommandGroup>
 							</CommandList>
 							{searchValue && !modelIds.includes(searchValue) && (

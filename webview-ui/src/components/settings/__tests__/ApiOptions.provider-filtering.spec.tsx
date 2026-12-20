@@ -99,6 +99,7 @@ vi.mock("@src/components/ui", () => ({
 	CommandEmpty: ({ children }: any) => <div>{children}</div>,
 	CommandGroup: ({ children }: any) => <div>{children}</div>,
 	CommandItem: ({ children, ...props }: any) => <div {...props}>{children}</div>,
+	StandardTooltip: ({ children }: any) => <>{children}</>,
 }))
 
 describe("ApiOptions Provider Filtering", () => {

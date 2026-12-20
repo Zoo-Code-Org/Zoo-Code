@@ -21,6 +21,7 @@ import {
 	type GetModelsOptions,
 } from "../../shared/api"
 
+import { applyAdaptiveReasoningMetadata, applyAdaptiveThinkingBudget } from "../transform/auto-reasoning"
 import { convertToAiSdkMessages, convertToolsForAiSdk, processAiSdkStreamPart } from "../transform/ai-sdk"
 import { ApiStream } from "../transform/stream"
 
@@ -131,8 +132,9 @@ export class PoeHandler extends BaseProvider implements SingleCompletionHandler 
 			const openAiTools = this.convertToolsForOpenAI(metadata?.tools)
 			const aiSdkTools = convertToolsForAiSdk(openAiTools) as ToolSet | undefined
 
-			const useBudget = shouldUseReasoningBudget({ model: info, settings: this.options })
-			const useEffort = !useBudget && shouldUseReasoningEffort({ model: info, settings: this.options })
+			const effectiveSettings = applyAdaptiveReasoningMetadata(this.options, metadata)
+			const useBudget = shouldUseReasoningBudget({ model: info, settings: effectiveSettings })
+			const useEffort = !useBudget && shouldUseReasoningEffort({ model: info, settings: effectiveSettings })
 
 			// Only pass temperature when the user explicitly configured it.
 			let temperature: number | undefined = this.options.modelTemperature ?? undefined
@@ -142,7 +144,15 @@ export class PoeHandler extends BaseProvider implements SingleCompletionHandler 
 			} = {}
 
 			if (useBudget) {
-				const requestedBudget = this.options.modelMaxThinkingTokens ?? DEFAULT_THINKING_BUDGET
+				const baseBudget = this.options.modelMaxThinkingTokens ?? DEFAULT_THINKING_BUDGET
+				const requestedBudget =
+					applyAdaptiveThinkingBudget(
+						this.options,
+						info,
+						metadata,
+						info.maxTokens ?? undefined,
+						baseBudget,
+					) ?? baseBudget
 				// maxOutputTokens is the text-only budget; reasoningBudgetTokens is
 				// separate, so total output = maxOutputTokens + reasoningBudgetTokens.
 				maxOutputTokens = this.options.modelMaxTokens ?? Math.max(0, (info.maxTokens ?? 0) - requestedBudget)
@@ -155,7 +165,7 @@ export class PoeHandler extends BaseProvider implements SingleCompletionHandler 
 				// reads this same settings/model pair and returns true only when the selected
 				// effort is usable for this model. A second capability check here is dead code
 				// that could silently rewrite an effort the gate already accepted.
-				const effort = (this.options.reasoningEffort ??
+				const effort = (effectiveSettings.reasoningEffort ??
 					info.reasoningEffort ??
 					"medium") as ReasoningEffortExtended
 				providerOptions.poe = {

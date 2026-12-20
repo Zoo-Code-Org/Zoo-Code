@@ -43,6 +43,18 @@ export const DEFAULT_WRITE_DELAY_MS = 0
  */
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES = false
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED = false
+
+export const BROWSER_VIEWPORT_SIZES = ["1280x800", "1440x900", "1024x768", "900x600"] as const
+export type BrowserViewportSize = (typeof BROWSER_VIEWPORT_SIZES)[number]
+export const browserViewportSizeSchema = z.enum(BROWSER_VIEWPORT_SIZES)
+
+export const DEFAULT_BROWSER_SETTINGS = {
+	alwaysAllowBrowser: false,
+	browserToolEnabled: true,
+	browserHeadless: false,
+	browserUseSystemChrome: true,
+	browserViewportSize: "1280x800" as BrowserViewportSize,
+} as const
 export const DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES = false
 
 /**
@@ -57,6 +69,11 @@ export const DEFAULT_DIFF_FUZZY_THRESHOLD = 1.0
 
 // Preserve the existing terminal-dependent output display until users opt in.
 export const DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT = false
+
+export const DEFAULT_TERMINAL_SANDBOX_ENABLED = false
+export const DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK = true
+export const DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS: string[] = []
+export const DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS: string[] = []
 
 export const DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED = false
 
@@ -114,6 +131,17 @@ export const TERMINAL_PREVIEW_BYTES: Record<TerminalOutputPreviewSize, number> =
  * visibility and context window conservation for most use cases.
  */
 export const DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE: TerminalOutputPreviewSize = "medium"
+/**
+ * Default percentage of the context window at which automatic condensation runs.
+ * 40% keeps long sessions compact on large-window models while leaving room for the current task.
+ */
+export const DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT = 40
+
+/**
+ * Default maximum number of workspace files listed in environment details.
+ * Pass 0 to disable automatic file listing.
+ */
+export const DEFAULT_MAX_WORKSPACE_FILES = 100
 
 /**
  * Minimum checkpoint timeout in seconds.
@@ -138,6 +166,7 @@ export const globalSettingsSchema = z.object({
 	currentApiConfigName: z.string().optional(),
 	listApiConfigMeta: z.array(providerSettingsEntrySchema).optional(),
 	pinnedApiConfigs: z.record(z.string(), z.boolean()).optional(),
+	pinnedModels: z.record(z.string(), z.boolean()).optional(),
 
 	lastShownAnnouncementId: z.string().optional(),
 	customInstructions: z.string().optional(),
@@ -183,6 +212,13 @@ export const globalSettingsSchema = z.object({
 	alwaysAllowModeSwitch: z.boolean().optional(),
 	alwaysAllowSubtasks: z.boolean().optional(),
 	alwaysAllowExecute: z.boolean().optional(),
+	alwaysAllowExecuteOutsideWorkspace: z.boolean().optional(),
+	alwaysAllowBrowser: z.boolean().optional(),
+	alwaysAllowBrowserOutsideWorkspace: z.boolean().optional(),
+	browserToolEnabled: z.boolean().optional(),
+	browserHeadless: z.boolean().optional(),
+	browserUseSystemChrome: z.boolean().optional(),
+	browserViewportSize: browserViewportSizeSchema.optional(),
 	destructiveCommandGuardEnabled: z.boolean().optional(),
 	/**
 	 * Blanket auto-deny for unapproved commands. When true (and command
@@ -204,6 +240,12 @@ export const globalSettingsSchema = z.object({
 	workspaceCommandListsEnabled: z.boolean().optional(),
 	commandExecutionTimeout: z.number().optional(),
 	commandTimeoutAllowlist: z.array(z.string()).optional(),
+	terminalSandboxEnabled: z.boolean().optional(),
+	terminalSandboxAllowNetwork: z.boolean().optional(),
+	/** Extra absolute paths the terminal sandbox may write to beyond the workspace. */
+	terminalSandboxWritablePaths: z.array(z.string()).optional(),
+	/** Hosts the sandboxed command may reach when an allowlist is configured. */
+	terminalSandboxAllowedHosts: z.array(z.string()).optional(),
 	preventCompletionWithOpenTodos: z.boolean().optional(),
 	allowedMaxRequests: z.number().nullish(),
 	allowedMaxCost: z.number().nullish(),
@@ -272,6 +314,11 @@ export const globalSettingsSchema = z.object({
 	execaShellPath: z.string().optional(),
 
 	diagnosticsEnabled: z.boolean().optional(),
+	webSearchProvider: z.enum(["duckduckgo", "tavily", "brave"]).optional(),
+	webSearchApiKey: z.string().optional(),
+	subagentApiConfigName: z.string().optional(),
+	autoMemoryEnabled: z.boolean().optional(),
+	lifecycleHooksJson: z.string().optional(),
 	autoCloseZooOpenedFiles: z.boolean().optional(),
 	autoCloseZooOpenedFilesAfterUserEdited: z.boolean().optional(),
 	autoCloseZooOpenedNewFiles: z.boolean().optional(),
@@ -407,6 +454,7 @@ export const SECRET_STATE_KEYS = [
 	"friendliApiKey",
 	"vercelAiGatewayApiKey",
 	"opencodeGoApiKey",
+	"commandCodeApiKey",
 	"kenariApiKey",
 	"nanoGptApiKey",
 	"basetenApiKey",
@@ -416,6 +464,7 @@ export const SECRET_STATE_KEYS = [
 // Global secrets that are part of GlobalSettings (not ProviderSettings)
 export const GLOBAL_SECRET_KEYS = [
 	"openRouterImageApiKey", // For image generation
+	"webSearchApiKey", // For web_search provider API keys (Tavily/Brave)
 ] as const
 
 // Type for the actual secret storage keys

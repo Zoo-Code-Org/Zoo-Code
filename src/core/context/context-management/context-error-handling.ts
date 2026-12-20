@@ -22,7 +22,8 @@ function checkIsOpenRouterContextWindowError(error: unknown): boolean {
 
 		// Use Record<string, any> for proper type narrowing
 		const err = error as Record<string, any>
-		const status = err.status ?? err.code ?? err.error?.status ?? err.response?.status
+		const nestedCode = err.code ?? err.error?.code
+		const status = err.status ?? err.error?.status ?? err.response?.status ?? nestedCode
 		const message: string = String(err.message || err.error?.message || "")
 
 		// Known OpenAI/OpenRouter-style signal (code 400 and message includes "context length")
@@ -50,13 +51,25 @@ function checkIsOpenAIContextWindowError(error: unknown): boolean {
 			return true
 		}
 
-		const KNOWN_CONTEXT_ERROR_SUBSTRINGS = ["token", "context length"] as const
+		const KNOWN_CONTEXT_ERROR_SUBSTRINGS = ["token", "context length", "maximum context"] as const
+
+		if (!error || !(error instanceof APIError)) {
+			return false
+		}
+
+		// OpenAI SDK puts the HTTP status in `status`; `code` carries the
+		// provider error code (e.g. "context_length_exceeded"), not "400".
+		// Gateways such as Command Code therefore never matched a
+		// `code === "400"` check and fell through to generic backoff retry.
+		const nested = (error as unknown as { error?: { code?: unknown } }).error
+		const code = error.code?.toString() ?? nested?.code?.toString()
+		const isBadRequest = String(error.status) === String(CONTEXT_WINDOW_EXCEEDED_STATUS) || code === "400"
+		const isContextLengthCode = code === "context_length_exceeded"
 
 		return (
-			Boolean(error) &&
-			error instanceof APIError &&
-			error.code?.toString() === String(CONTEXT_WINDOW_EXCEEDED_STATUS) &&
-			KNOWN_CONTEXT_ERROR_SUBSTRINGS.some((substring) => error.message.includes(substring))
+			(isBadRequest || isContextLengthCode) &&
+			(isContextLengthCode ||
+				KNOWN_CONTEXT_ERROR_SUBSTRINGS.some((substring) => error.message.includes(substring)))
 		)
 	} catch {
 		return false

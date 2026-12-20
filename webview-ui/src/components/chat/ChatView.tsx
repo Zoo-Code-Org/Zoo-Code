@@ -9,16 +9,18 @@ import React, {
 	useState,
 } from "react"
 import { useDeepCompareEffect, useEvent } from "react-use"
-import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
+import { Virtualizer, type VirtualizerHandle } from "virtua"
 import removeMd from "remove-markdown"
 import useSound from "use-sound"
 import { LRUCache } from "lru-cache"
+import { ArrowDown } from "lucide-react"
 
 import { useDebounceEffect } from "@src/utils/useDebounceEffect"
 import { appendImages } from "@src/utils/imageUtils"
 import { getCostBreakdownIfNeeded } from "@src/utils/costFormatting"
 import { batchNearby } from "@src/utils/batchNearby"
 import { isBoundary, isIgnorableBetweenTargets } from "@src/utils/chatBatchingPredicates"
+import { groupChatSteps, isStepGroupItem, isTodoChecklistItem, type ChatDisplayItem } from "@src/utils/stepGrouping"
 
 import type {
 	ClineAsk,
@@ -64,12 +66,19 @@ import ChatRow from "./ChatRow"
 import WarningRow from "./WarningRow"
 import { ChatTextArea } from "./ChatTextArea"
 import TaskHeader from "./TaskHeader"
+import RunSummary from "./RunSummary"
 import ProfileViolationWarning from "./ProfileViolationWarning"
 import { CheckpointWarning } from "./CheckpointWarning"
 import { DynamicToolsStatus } from "./DynamicToolsStatus"
 import { QueuedMessages } from "./QueuedMessages"
+import { ProjectSelector } from "./ProjectSelector"
 import { WorktreeSelector } from "./WorktreeSelector"
+import { StepGroupRow } from "./StepGroupRow"
+import { LiveTodoChecklist } from "./LiveTodoChecklist"
 import FileChangesPanel from "./FileChangesPanel"
+import PromptNavigator from "./PromptNavigator"
+import { fileChangesFromMessages } from "./utils/fileChangesFromMessages"
+import { buildPromptEntries, findCurrentPromptIndex } from "./utils/promptEntries"
 import { useScrollLifecycle } from "@src/hooks/useScrollLifecycle"
 import { useEventCallback } from "@src/hooks/useEventCallback"
 import { isMessageForCurrentTask, useManualCondenseWait } from "./hooks/useManualCondenseWait"
@@ -85,13 +94,43 @@ export interface ChatViewRef {
 }
 
 import { MAX_IMAGES_PER_MESSAGE } from "./constants"
-const CHAT_DEFAULT_ITEM_HEIGHT = 180
-const CHAT_VIEWPORT_BUFFER = {
-	top: 600,
-	bottom: 800,
-} as const
+const CHAT_VIRTUALIZER_ITEM_SIZE = 220
+const CHAT_VIRTUALIZER_BUFFER_SIZE = 520
+
+/** Synthetic feed row that renders the file changes panel inline, under the turn's edits. */
+interface FileChangesFeedItem {
+	kind: "file_changes"
+	ts: number
+}
+
+type ChatFeedItem = ChatDisplayItem | FileChangesFeedItem
+
+function isFileChangesFeedItem(item: ChatFeedItem): item is FileChangesFeedItem {
+	return "kind" in item && item.kind === "file_changes"
+}
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
+
+const PRIMARY_ENTER_ASKS = new Set<ClineAsk>([
+	"command",
+	"tool",
+	"use_mcp_server",
+	"command_output",
+	"api_req_failed",
+	"mistake_limit_reached",
+	"resume_task",
+])
+
+function isInteractiveEnterTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) {
+		return false
+	}
+	return Boolean(
+		target.closest(
+			'button, a, input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="button"], [role="menuitem"], [role="option"], [role="switch"], [data-radix-popper-content-wrapper]',
+		),
+	)
+}
 
 const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewProps> = (
 	{ isHidden, showAnnouncement, hideAnnouncement },
@@ -102,7 +141,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const { t } = useAppTranslation()
-	const modeShortcutText = `${isMac ? "⌘" : "Ctrl"} + . ${t("chat:forNextMode")}, ${isMac ? "⌘" : "Ctrl"} + Shift + . ${t("chat:forPreviousMode")}`
 
 	const {
 		clineMessages: messages,
@@ -119,8 +157,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		soundEnabled,
 		soundVolume,
 		messageQueue = [],
-		showWorktreesInHomeScreen,
 		telemetrySetting,
+		pendingChanges,
 	} = useExtensionState()
 
 	// Show a WarningRow when the user sends a message with a retired provider.
@@ -213,16 +251,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const primaryButtonText = primaryButtonKey ? t(primaryButtonKey) : undefined
 	const secondaryButtonText = secondaryButtonKey ? t(secondaryButtonKey) : undefined
 	const [_didClickCancel, setDidClickCancel] = useState(false)
-	const virtuosoRef = useRef<VirtuosoHandle>(null)
+	const virtualizerRef = useRef<VirtualizerHandle>(null)
 	const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
+	const [expandedStepGroups, setExpandedStepGroups] = useState<Record<number, boolean>>({})
 	const prevExpandedRowsRef = useRef<Record<number, boolean>>()
 	const scrollContainerRef = useRef<HTMLDivElement>(null)
+	const scrollViewportRef = useRef<HTMLDivElement>(null)
 	const lastTtsRef = useRef<string>("")
 	const [wasStreaming, setWasStreaming] = useState<boolean>(false)
 	const [checkpointWarning, setCheckpointWarning] = useState<
 		{ type: "WAIT_TIMEOUT" | "INIT_TIMEOUT"; timeout: number } | undefined
 	>(undefined)
 	const [isCondensing, setIsCondensing] = useState<boolean>(false)
+	const condenseStartedAtRef = useRef<number | null>(null)
 	const [showAnnouncementModal, setShowAnnouncementModal] = useState(false)
 	const everVisibleMessagesTsRef = useRef<LRUCache<number, boolean>>(
 		new LRUCache({
@@ -340,6 +381,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					// stamped on the message atomically with addToClineMessages, so the
 					// webview never needs to show -- and then clear -- approval buttons.
 					if (lastMessage.isAnswered) {
+						if (clineAsk !== undefined || enableButtons || primaryButtonKey !== undefined) {
+							setSendingDisabled(true)
+							setClineAsk(undefined)
+							setEnableButtons(false)
+							setPrimaryButtonKey(undefined)
+							setSecondaryButtonKey(undefined)
+						}
 						break
 					}
 					// Reset user response flag when a new ask arrives to allow auto-approval
@@ -416,6 +464,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 										setPrimaryButtonKey("chat:approve.title")
 										setSecondaryButtonKey("chat:reject.title")
 									}
+									break
+								case "presentPlan":
+									setPrimaryButtonKey("chat:plan.approve")
+									setSecondaryButtonKey("chat:plan.revise")
 									break
 								default:
 									setPrimaryButtonKey("chat:approve.title")
@@ -956,11 +1008,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clearApprovalButtons()
 	})
 
+	const modeShortcutText = `${isMac ? "⌘" : "Ctrl"} + . ${t("chat:forNextMode")}, ${isMac ? "⌘" : "Ctrl"} + Shift + . ${t("chat:forPreviousMode")}`
 	const { info: model } = useSelectedModel(apiConfiguration)
 
 	const selectImages = useCallback(() => vscode.postMessage({ type: "selectImages" }), [])
 
 	const shouldDisableImages = !model?.supportsImages || selectedImages.length >= MAX_IMAGES_PER_MESSAGE
+
+	const selectFiles = useCallback(
+		() => vscode.postMessage({ type: "selectFiles", bool: !shouldDisableImages }),
+		[shouldDisableImages],
+	)
 
 	const handleMessage = useCallback(
 		(e: MessageEvent) => {
@@ -980,9 +1038,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					break
 				case "selectedImages":
+				case "selectedFiles":
 					// Only handle selectedImages if it's not for editing context
 					// When context is "edit", ChatRow will handle the images
-					if (message.context !== "edit") {
+					if (message.context !== "edit" && message.images?.length) {
 						setSelectedImages((prevImages: string[]) =>
 							appendImages(prevImages, message.images, MAX_IMAGES_PER_MESSAGE),
 						)
@@ -1014,12 +1073,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "condenseTaskContextStarted":
 					// Automatic condensation shows progress but never sets the manual wait.
 					if (isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
+						condenseStartedAtRef.current = Date.now()
 						setIsCondensing(true)
 					}
 					break
 				case "condenseTaskContextResponse":
 					if (message.text && isMessageForCurrentTask(message.text, currentTaskIdRef.current)) {
 						finishManualCondenseWait(message.text)
+						condenseStartedAtRef.current = null
 						setIsCondensing(false)
 					}
 					break
@@ -1375,22 +1436,104 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			result.push({
 				type: "say",
 				say: "condense_context",
-				ts: Date.now(),
+				ts: condenseStartedAtRef.current ?? Date.now(),
 				partial: true,
 			} as ClineMessage)
 		}
 		return result
 	}, [isCondensing, visibleMessages])
 
+	const hasPendingApprovalPrompt = enableButtons && Boolean(primaryButtonText)
+	// Declared before the feed so the live checklist can tell a running task from a
+	// completed one that intentionally left a todo unchecked.
+	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
+	const isWaitingForUserAction =
+		(hasApprovalButtons && clineAsk !== "command_output") ||
+		clineAsk === "followup" ||
+		lastMessage?.ask === "api_req_failed" ||
+		(!lastMessage?.partial &&
+			(lastMessage?.ask === "completion_result" ||
+				lastMessage?.ask === "resume_task" ||
+				lastMessage?.ask === "resume_completed_task" ||
+				lastMessage?.ask === "mistake_limit_reached"))
+	const isTaskRunning =
+		isStreaming ||
+		(messages.length > 0 && (clineAsk === "command_output" || (sendingDisabled && !isWaitingForUserAction)))
+	const displayItems = useMemo(
+		() =>
+			groupChatSteps(groupedMessages, {
+				isStreaming,
+				hasPendingApproval: hasPendingApprovalPrompt,
+				latestTodos,
+			}),
+		[groupedMessages, isStreaming, hasPendingApprovalPrompt, latestTodos],
+	)
+
+	// The extension already scopes pending changes, and older entries carry no task id,
+	// so filter only when both sides have one.
+	const visiblePendingChanges = useMemo(
+		() =>
+			(pendingChanges ?? []).filter(
+				(change) => !change.taskId || !currentTaskId || change.taskId === currentTaskId,
+			),
+		[pendingChanges, currentTaskId],
+	)
+
+	const latestFileChanges = useMemo(() => fileChangesFromMessages(messages), [messages])
+
+	// Render the review panel inside the message stream, right after the turn's last
+	// file edit, instead of pinning it to the composer footer. Pending-only rows with
+	// no transcript card fall back to the end of the feed.
+	const feedItems = useMemo<ChatFeedItem[]>(() => {
+		if (latestFileChanges.length === 0 && visiblePendingChanges.length === 0) {
+			return displayItems
+		}
+
+		const changedTs = new Set(latestFileChanges.map((entry) => entry.ts))
+		const items: ChatFeedItem[] = [...displayItems]
+		let anchorIndex = -1
+
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i]
+			if (isFileChangesFeedItem(item)) continue
+			if (isStepGroupItem(item)) {
+				if (item.messages.some((message) => changedTs.has(message.ts))) {
+					anchorIndex = i
+				}
+			} else if (!isTodoChecklistItem(item) && changedTs.has(item.ts)) {
+				anchorIndex = i
+			}
+		}
+
+		items.splice(anchorIndex === -1 ? items.length : anchorIndex + 1, 0, {
+			kind: "file_changes",
+			ts: 0,
+		})
+		return items
+	}, [displayItems, latestFileChanges, visiblePendingChanges])
+
+	// The panel row is not a message: the last real row still needs the completion,
+	// follow-up, and streaming treatment that ChatRow applies to the final step.
+	const lastMessageIndex = useMemo(() => {
+		for (let i = feedItems.length - 1; i >= 0; i--) {
+			if (!isFileChangesFeedItem(feedItems[i])) {
+				return i
+			}
+		}
+		return -1
+	}, [feedItems])
+
 	const checkpointIndices = useMemo(() => {
 		const indices: number[] = []
-		for (let i = 0; i < groupedMessages.length; i++) {
-			if (groupedMessages[i]?.say === "checkpoint_saved") {
+		for (let i = 0; i < feedItems.length; i++) {
+			const item = feedItems[i]
+			if (isFileChangesFeedItem(item)) continue
+			if (!isStepGroupItem(item) && !isTodoChecklistItem(item) && item?.say === "checkpoint_saved") {
 				indices.push(i)
 			}
 		}
 		return indices
-	}, [groupedMessages])
+	}, [feedItems])
 
 	const hasLatestCheckpoint = checkpointIndices.length > 0
 	const checkpointJumpCursorRef = useRef<number | null>(null)
@@ -1404,21 +1547,61 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const {
 		showScrollToBottom,
 		handleRowHeightChange,
+		handleContentResize,
+		handleViewportScroll,
 		handleScrollToBottomClick,
 		enterUserBrowsingHistory,
-		followOutputCallback,
-		atBottomStateChangeCallback,
 		scrollToBottomAuto,
 		isAtBottomRef,
 		scrollPhaseRef,
 	} = useScrollLifecycle({
-		virtuosoRef,
+		virtualizerRef,
 		scrollContainerRef,
+		scrollViewportRef,
+		itemCount: feedItems.length,
 		taskTs: task?.ts,
 		isStreaming,
 		isHidden,
 		hasTask: !!task,
 	})
+
+	const promptEntries = useMemo(() => buildPromptEntries(feedItems), [feedItems])
+	const [firstVisibleFeedIndex, setFirstVisibleFeedIndex] = useState(0)
+
+	useEffect(() => {
+		setFirstVisibleFeedIndex(0)
+	}, [task?.ts])
+
+	const handlePromptNavigatorScroll = useCallback(
+		() => {
+			handleViewportScroll()
+			const virtualizer = virtualizerRef.current
+			// Test doubles for the virtualizer may not implement findItemIndex.
+			if (virtualizer && typeof virtualizer.findItemIndex === "function") {
+				setFirstVisibleFeedIndex(virtualizer.findItemIndex(virtualizer.scrollOffset))
+			}
+		},
+		[handleViewportScroll],
+	)
+
+	const currentPromptIndex = useMemo(
+		() => findCurrentPromptIndex(promptEntries, firstVisibleFeedIndex),
+		[promptEntries, firstVisibleFeedIndex],
+	)
+
+	const handleJumpToPrompt = useCallback(
+		(entryIndex: number) => {
+			const entry = promptEntries[entryIndex]
+			if (!entry) {
+				return
+			}
+			checkpointJumpCursorRef.current = null
+			enterUserBrowsingHistory("keyboard-nav-up")
+			setFirstVisibleFeedIndex(entry.feedIndex)
+			virtualizerRef.current?.scrollToIndex(entry.feedIndex, { align: "start", smooth: true })
+		},
+		[promptEntries, enterUserBrowsingHistory],
+	)
 
 	// Expanding a row indicates the user is browsing; disable sticky follow.
 	// Placed after the hook call so enterUserBrowsingHistory is defined.
@@ -1451,6 +1634,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[setExpandedRows], // setExpandedRows is stable
 	)
+
+	const toggleStepGroup = useCallback((ts: number) => {
+		setExpandedStepGroups((prev) => ({
+			...prev,
+			[ts]: !prev[ts],
+		}))
+	}, [])
 
 	// Scroll when user toggles certain rows.
 	const toggleRowExpansion = useCallback(
@@ -1570,59 +1760,59 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		checkpointJumpCursorRef.current = nextCursor
 
 		enterUserBrowsingHistory("keyboard-nav-up")
-		virtuosoRef.current?.scrollToIndex({
-			index: nextCheckpointIndex,
+		virtualizerRef.current?.scrollToIndex(nextCheckpointIndex, {
 			align: "center",
-			behavior: "smooth",
+			smooth: true,
 		})
 	})
 
-	const itemContent = useCallback(
-		(index: number, messageOrGroup: ClineMessage) => {
-			const hasCheckpoint = modifiedMessages.some((message) => message.say === "checkpoint_saved")
+	const hasCheckpoint = useMemo(
+		() => modifiedMessages.some((message) => message.say === "checkpoint_saved"),
+		[modifiedMessages],
+	)
+	const lastModifiedMessage = modifiedMessages.at(-1)
 
-			// regular message
-			return (
-				<ChatRow
-					key={messageOrGroup.ts}
-					message={messageOrGroup}
-					isExpanded={expandedRows[messageOrGroup.ts] || false}
-					onToggleExpand={toggleRowExpansion} // This was already stabilized
-					lastModifiedMessage={modifiedMessages.at(-1)} // Original direct access
-					isLast={index === groupedMessages.length - 1} // Original direct access
-					onHeightChange={handleRowHeightChange}
-					isStreaming={isStreaming}
-					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
-					onBatchFileResponse={handleBatchFileResponse}
-					onFollowUpUnmount={handleFollowUpUnmount}
-					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
-					isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
-					editable={
-						messageOrGroup.type === "ask" &&
-						messageOrGroup.ask === "tool" &&
-						(() => {
-							let tool: any = {}
-							try {
-								tool = JSON.parse(messageOrGroup.text || "{}")
-							} catch (_) {
-								if (messageOrGroup.text?.includes("updateTodoList")) {
-									tool = { tool: "updateTodoList" }
-								}
-							}
-							return tool.tool === "updateTodoList" && enableButtons && !!primaryButtonText
-						})()
-					}
-					hasCheckpoint={hasCheckpoint}
-					completionCheckpoint={messageOrGroup.ts === completionResultTs ? completionCheckpoint : undefined}
-					onJumpToPreviousCheckpoint={handleScrollToLatestCheckpoint}
-				/>
-			)
-		},
+	const renderChatRow = useCallback(
+		(messageOrGroup: ClineMessage, isLast: boolean) => (
+			<ChatRow
+				key={messageOrGroup.ts}
+				message={messageOrGroup}
+				isExpanded={expandedRows[messageOrGroup.ts] || false}
+				onToggleExpand={toggleRowExpansion} // This was already stabilized
+				lastModifiedMessage={isLast ? lastModifiedMessage : undefined}
+				isLast={isLast}
+				onHeightChange={handleRowHeightChange}
+				isStreaming={isLast ? isStreaming : false}
+				onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
+				onBatchFileResponse={handleBatchFileResponse}
+				onFollowUpUnmount={handleFollowUpUnmount}
+				isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
+				isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
+				editable={
+					messageOrGroup.type === "ask" &&
+					messageOrGroup.ask === "tool" &&
+					enableButtons &&
+					Boolean(primaryButtonText) &&
+					Boolean(messageOrGroup.text?.includes("updateTodoList")) &&
+					(() => {
+						try {
+							const parsed = JSON.parse(messageOrGroup.text || "{}")
+							return parsed.tool === "updateTodoList"
+						} catch {
+							return true
+						}
+					})()
+				}
+				hasCheckpoint={hasCheckpoint}
+				completionCheckpoint={messageOrGroup.ts === completionResultTs ? completionCheckpoint : undefined}
+				onJumpToPreviousCheckpoint={handleScrollToLatestCheckpoint}
+			/>
+		),
 		[
 			expandedRows,
 			toggleRowExpansion,
-			modifiedMessages,
-			groupedMessages.length,
+			hasCheckpoint,
+			lastModifiedMessage,
 			completionCheckpoint,
 			completionResultTs,
 			handleRowHeightChange,
@@ -1638,10 +1828,62 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		],
 	)
 
-	const computeMessageKey = useCallback(
-		(index: number, messageOrGroup: ClineMessage) => `${messageOrGroup.ts}-${index}`,
-		[],
+	const itemContent = useCallback(
+		(index: number, item: ChatFeedItem) => {
+			if (isFileChangesFeedItem(item)) {
+				return (
+					<FileChangesPanel
+						clineMessages={messages}
+						taskId={currentTaskId}
+						pendingChanges={visiblePendingChanges}
+					/>
+				)
+			}
+			const isLast = index === lastMessageIndex
+			if (isStepGroupItem(item)) {
+				return (
+					<StepGroupRow
+						group={item}
+						isExpanded={Boolean(expandedStepGroups[item.ts])}
+						onToggleExpand={toggleStepGroup}
+						renderMessage={(msg, _idx, isLastInGroup) => renderChatRow(msg, isLast && isLastInGroup)}
+					/>
+				)
+			}
+			if (isTodoChecklistItem(item)) {
+				return <LiveTodoChecklist todos={item.todos} isActive={isTaskRunning} />
+			}
+			return renderChatRow(item, isLast)
+		},
+		[
+			lastMessageIndex,
+			expandedStepGroups,
+			toggleStepGroup,
+			renderChatRow,
+			messages,
+			currentTaskId,
+			visiblePendingChanges,
+			isTaskRunning,
+		],
 	)
+
+	const computeMessageKey = useCallback((index: number, item: ChatFeedItem) => {
+		// Rows are re-keyed whenever everything after them shifts, which happens constantly
+		// while the agent works: a todo update inserts a checklist above later rows, and
+		// grouping splits or merges step runs. Including the index in the key remounted those
+		// rows and discarded expanded state, so group and checklist rows carry an identity
+		// that does not depend on their position.
+		if (isFileChangesFeedItem(item)) {
+			return "file-changes-panel"
+		}
+		if (isTodoChecklistItem(item)) {
+			return item.key
+		}
+		if (isStepGroupItem(item)) {
+			return `step-group-${item.ts}`
+		}
+		return `${item.ts}-${index}`
+	}, [])
 
 	// Function to handle mode switching
 	const switchToNextMode = useCallback(() => {
@@ -1661,8 +1903,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		switchToMode(allModes[previousModeIndex].slug)
 	}, [mode, customModes, switchToMode])
 
-	// Mode switching keyboard handler. Scroll-intent keyboard detection
-	// (PageUp, Home, ArrowUp) is handled by useScrollLifecycle.
+	const canSubmitPrimaryPromptOnEnter =
+		!isHidden &&
+		enableButtons &&
+		Boolean(primaryButtonText) &&
+		!isStreaming &&
+		clineAsk !== undefined &&
+		PRIMARY_ENTER_ASKS.has(clineAsk)
+
+	// Mode switching keyboard handler and Enter confirmation for pending prompts.
 	const handleKeyDown = useCallback(
 		(event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key === ".") {
@@ -1672,9 +1921,32 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					switchToNextMode()
 				}
+				return
+			}
+
+			if (
+				event.key === "Enter" &&
+				!event.defaultPrevented &&
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.altKey &&
+				!event.shiftKey &&
+				!event.isComposing &&
+				canSubmitPrimaryPromptOnEnter &&
+				!isInteractiveEnterTarget(event.target)
+			) {
+				event.preventDefault()
+				handlePrimaryButtonClick(inputValue, selectedImages)
 			}
 		},
-		[switchToNextMode, switchToPreviousMode],
+		[
+			switchToNextMode,
+			switchToPreviousMode,
+			canSubmitPrimaryPromptOnEnter,
+			handlePrimaryButtonClick,
+			inputValue,
+			selectedImages,
+		],
 	)
 
 	useEffect(() => {
@@ -1714,7 +1986,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "condenseTaskContextRequest", text: taskId })
 	}
 
-	const hasApprovalButtons = Boolean(primaryButtonText || secondaryButtonText)
 	const areButtonsVisible = showScrollToBottom || hasApprovalButtons
 	const currentTaskAggregatedCosts = currentTaskId ? aggregatedCostsMap.get(currentTaskId) : undefined
 
@@ -1758,7 +2029,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						contextTokens={apiMetrics.contextTokens}
 						buttonsDisabled={sendingDisabled}
 						handleCondenseContext={handleCondenseContext}
-						todos={latestTodos}
 					/>
 
 					<DynamicToolsStatus />
@@ -1786,124 +2056,157 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				</div>
 			)}
 
-			{!task && showWorktreesInHomeScreen && <WorktreeSelector />}
+			{/* Bottom-aligned compact bar above composer */}
 
 			{task && (
 				<>
-					<div className="grow flex" ref={scrollContainerRef}>
-						<Virtuoso
-							ref={virtuosoRef}
-							key={task.ts}
-							className="scrollable grow overflow-y-scroll mb-1"
-							computeItemKey={computeMessageKey}
-							defaultItemHeight={CHAT_DEFAULT_ITEM_HEIGHT}
-							increaseViewportBy={CHAT_VIEWPORT_BUFFER}
-							data={groupedMessages}
-							itemContent={itemContent}
-							followOutput={followOutputCallback}
-							atBottomStateChange={atBottomStateChangeCallback}
-							atBottomThreshold={10}
+					<div className="relative flex-1 flex min-h-0" ref={scrollContainerRef}>
+						<div
+							ref={scrollViewportRef}
+							data-testid="virtuoso-item-list"
+							data-count={feedItems.length}
+							className="scrollable flex-1 min-h-0 overflow-y-auto overscroll-contain mb-1"
+							onScroll={handlePromptNavigatorScroll}>
+							<Virtualizer
+								ref={virtualizerRef}
+								key={task.ts}
+								scrollRef={scrollViewportRef}
+								data={feedItems}
+								bufferSize={CHAT_VIRTUALIZER_BUFFER_SIZE}
+								itemSize={CHAT_VIRTUALIZER_ITEM_SIZE}
+								onResize={handleContentResize}>
+								{(item, index) => (
+									<div key={computeMessageKey(index, item)} data-testid={`virtuoso-item-${index}`}>
+										{itemContent(index, item)}
+									</div>
+								)}
+							</Virtualizer>
+							<div className="h-5" aria-hidden="true" />
+						</div>
+						{/* Smooth bottom fade as chat messages scroll under the bottom bar */}
+						<div
+							className="pointer-events-none absolute inset-x-0 bottom-0 h-8"
+							style={{
+								background:
+									"linear-gradient(to top, var(--vscode-sideBar-background, var(--vscode-editor-background)) 10%, color-mix(in srgb, var(--vscode-sideBar-background, var(--vscode-editor-background)) 75%, transparent) 45%, transparent 100%)",
+							}}
+							aria-hidden="true"
+						/>
+						{showScrollToBottom && (
+							<div className="pointer-events-none absolute right-3 bottom-2 z-10 flex items-center gap-2">
+								<StandardTooltip content={t("chat:scrollToBottom")}>
+									<button
+										type="button"
+										onClick={handleScrollToBottomAndResetCheckpointCursor}
+										aria-label={t("chat:scrollToBottom")}
+										style={{
+											backgroundColor:
+												"color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-sideBar-background, var(--vscode-editor-background)))",
+											borderColor:
+												"color-mix(in srgb, var(--vscode-foreground) 16%, transparent)",
+											borderRadius: "9999px",
+											width: "32px",
+											height: "32px",
+										}}
+										className="pointer-events-auto inline-flex items-center justify-center border text-vscode-foreground shadow-md transition-opacity hover:opacity-90 cursor-pointer">
+										<ArrowDown className="size-4" aria-hidden="true" />
+										<span className="codicon codicon-chevron-down sr-only" aria-hidden="true" />
+									</button>
+								</StandardTooltip>
+								{!hasApprovalButtons && hasLatestCheckpoint && (
+									<StandardTooltip content={t("chat:scrollToLatestCheckpoint")}>
+										<button
+											type="button"
+											onClick={handleScrollToLatestCheckpoint}
+											aria-label={t("chat:scrollToLatestCheckpoint")}
+											style={{
+												backgroundColor:
+													"color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-sideBar-background, var(--vscode-editor-background)))",
+												borderColor:
+													"color-mix(in srgb, var(--vscode-foreground) 16%, transparent)",
+												borderRadius: "9999px",
+												width: "32px",
+												height: "32px",
+											}}
+											className="pointer-events-auto inline-flex items-center justify-center border text-vscode-foreground shadow-md transition-opacity hover:opacity-90 cursor-pointer">
+											<span className="codicon codicon-history text-[14px]" />
+										</button>
+									</StandardTooltip>
+								)}
+							</div>
+						)}
+						<PromptNavigator
+							entries={promptEntries}
+							currentIndex={currentPromptIndex}
+							bottom={showScrollToBottom ? 52 : 8}
+							onJump={handleJumpToPrompt}
 						/>
 					</div>
-					<FileChangesPanel clineMessages={messages} taskId={currentTaskId} />
-					{areButtonsVisible && (
+					{areButtonsVisible && hasApprovalButtons && (
 						<div
 							className={`flex h-9 items-center mb-1 px-[15px] ${
-								showScrollToBottom ? "opacity-100" : enableButtons ? "opacity-100" : "opacity-50"
-							}`}>
-							{showScrollToBottom && !hasApprovalButtons ? (
-								<>
-									<StandardTooltip content={t("chat:scrollToBottom")}>
-										<Button
-											variant="secondary"
-											className={hasLatestCheckpoint ? "flex-1 mr-[6px]" : "flex-[2]"}
-											onClick={handleScrollToBottomAndResetCheckpointCursor}>
-											<span className="codicon codicon-chevron-down"></span>
-										</Button>
-									</StandardTooltip>
-									{hasLatestCheckpoint && (
-										<StandardTooltip content={t("chat:scrollToLatestCheckpoint")}>
-											<Button
-												variant="secondary"
-												className="flex-1 ml-[6px]"
-												onClick={handleScrollToLatestCheckpoint}
-												aria-label={t("chat:scrollToLatestCheckpoint")}>
-												<span className="codicon codicon-history"></span>
-											</Button>
-										</StandardTooltip>
-									)}
-								</>
-							) : (
-								<>
-									{showScrollToBottom && (
-										<StandardTooltip content={t("chat:scrollToBottom")}>
-											<Button
-												variant="secondary"
-												className="w-9 shrink-0 mr-[6px]"
-												onClick={handleScrollToBottomAndResetCheckpointCursor}>
-												<span className="codicon codicon-chevron-down"></span>
-											</Button>
-										</StandardTooltip>
-									)}
-									{primaryButtonText && (
-										<StandardTooltip
-											content={
-												primaryButtonKey === "chat:retry.title"
-													? t("chat:retry.tooltip")
-													: primaryButtonKey === "chat:save.title"
-														? t("chat:save.tooltip")
-														: primaryButtonKey === "chat:approve.title"
-															? t("chat:approve.tooltip")
-															: primaryButtonKey === "chat:runCommand.title"
-																? t("chat:runCommand.tooltip")
-																: primaryButtonKey === "chat:startNewTask.title"
-																	? t("chat:startNewTask.tooltip")
-																	: primaryButtonKey === "chat:resumeTask.title"
-																		? t("chat:resumeTask.tooltip")
-																		: primaryButtonKey ===
-																			  "chat:proceedAnyways.title"
-																			? t("chat:proceedAnyways.tooltip")
-																			: primaryButtonKey ===
-																				  "chat:proceedWhileRunning.title"
-																				? t("chat:proceedWhileRunning.tooltip")
-																				: primaryButtonText
-											}>
-											<Button
-												variant="primary"
-												disabled={!enableButtons}
-												className={
-													secondaryButtonText
-														? "min-w-0 flex-1 mr-[6px]"
-														: "min-w-0 flex-[2] mr-0"
-												}
-												onClick={() => handlePrimaryButtonClick(inputValue, selectedImages)}>
-												<span className="min-w-0 truncate">{primaryButtonText}</span>
-											</Button>
-										</StandardTooltip>
-									)}
-									{secondaryButtonText && (
-										<StandardTooltip
-											content={
-												secondaryButtonKey === "chat:startNewTask.title"
-													? t("chat:startNewTask.tooltip")
-													: secondaryButtonKey === "chat:reject.title"
-														? t("chat:reject.tooltip")
-														: secondaryButtonKey === "chat:terminate.title"
-															? t("chat:terminate.tooltip")
-															: secondaryButtonKey === "chat:killCommand.title"
-																? t("chat:killCommand.tooltip")
-																: secondaryButtonText
-											}>
-											<Button
-												variant="secondary"
-												disabled={!enableButtons}
-												className="min-w-0 flex-1 ml-[6px]"
-												onClick={() => handleSecondaryButtonClick(inputValue, selectedImages)}>
-												<span className="min-w-0 truncate">{secondaryButtonText}</span>
-											</Button>
-										</StandardTooltip>
-									)}
-								</>
+								primaryButtonKey === "chat:startNewTask.title" && !secondaryButtonText
+									? "justify-center"
+									: ""
+							} ${enableButtons ? "opacity-100" : "opacity-50"}`}>
+							{primaryButtonText && (
+								<StandardTooltip
+									content={
+										primaryButtonKey === "chat:retry.title"
+											? t("chat:retry.tooltip")
+											: primaryButtonKey === "chat:save.title"
+												? t("chat:save.tooltip")
+												: primaryButtonKey === "chat:approve.title"
+													? t("chat:approve.tooltip")
+													: primaryButtonKey === "chat:runCommand.title"
+														? t("chat:runCommand.tooltip")
+														: primaryButtonKey === "chat:startNewTask.title"
+															? t("chat:startNewTask.tooltip")
+															: primaryButtonKey === "chat:resumeTask.title"
+																? t("chat:resumeTask.tooltip")
+																: primaryButtonKey === "chat:proceedAnyways.title"
+																	? t("chat:proceedAnyways.tooltip")
+																	: primaryButtonKey ===
+																		  "chat:proceedWhileRunning.title"
+																		? t("chat:proceedWhileRunning.tooltip")
+																		: primaryButtonText
+									}>
+									<Button
+										variant="primary"
+										disabled={!enableButtons}
+										className={
+											secondaryButtonText
+												? "min-w-0 flex-1 mr-[6px] rounded-[10px]"
+												: primaryButtonKey === "chat:startNewTask.title"
+													? "min-w-0 rounded-[10px] px-5"
+													: "min-w-0 flex-[2] mr-0 rounded-[10px]"
+										}
+										onClick={() => handlePrimaryButtonClick(inputValue, selectedImages)}>
+										<span className="min-w-0 truncate">{primaryButtonText}</span>
+									</Button>
+								</StandardTooltip>
+							)}
+							{secondaryButtonText && (
+								<StandardTooltip
+									content={
+										secondaryButtonKey === "chat:startNewTask.title"
+											? t("chat:startNewTask.tooltip")
+											: secondaryButtonKey === "chat:reject.title"
+												? t("chat:reject.tooltip")
+												: secondaryButtonKey === "chat:terminate.title"
+													? t("chat:terminate.tooltip")
+													: secondaryButtonKey === "chat:killCommand.title"
+														? t("chat:killCommand.tooltip")
+														: secondaryButtonText
+									}>
+									<Button
+										variant="secondary"
+										disabled={!enableButtons}
+										className="min-w-0 flex-1 ml-[6px] rounded-[10px]"
+										onClick={() => handleSecondaryButtonClick(inputValue, selectedImages)}>
+										<span className="min-w-0 truncate">{secondaryButtonText}</span>
+									</Button>
+								</StandardTooltip>
 							)}
 						</div>
 					)}
@@ -1915,6 +2218,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				onRemove={(index) => {
 					if (messageQueue[index]) {
 						vscode.postMessage({ type: "removeQueuedMessage", text: messageQueue[index].id })
+					}
+				}}
+				onSendNow={(index) => {
+					if (messageQueue[index]) {
+						vscode.postMessage({ type: "sendQueuedMessageNow", text: messageQueue[index].id })
 					}
 				}}
 				onUpdate={(index, newText, segments) => {
@@ -1941,6 +2249,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					/>
 				</div>
 			)}
+			<div className="flex min-w-0 items-center gap-1 px-3 pb-1">
+				<ProjectSelector />
+				<WorktreeSelector compact />
+			</div>
 			<ChatTextArea
 				ref={textAreaRef}
 				inputValue={inputValue}
@@ -1950,24 +2262,44 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				getInputSegments={getInputSegments}
 				setInputValueWithSegments={setInputValueWithSegments}
 				sendingDisabled={sendingDisabled || isProfileDisabled}
-				selectApiConfigDisabled={sendingDisabled && clineAsk !== "api_req_failed"}
+				selectApiConfigDisabled={manualCondenseTaskId !== undefined}
 				placeholderText={placeholderText}
 				selectedImages={selectedImages}
 				setSelectedImages={setSelectedImages}
 				onSend={sendCurrentInput}
+				onAcceptPrimaryAction={
+					canSubmitPrimaryPromptOnEnter
+						? () => handlePrimaryButtonClick(inputValue, selectedImages)
+						: undefined
+				}
 				onSelectImages={selectImages}
+				onSelectFiles={selectFiles}
 				shouldDisableImages={shouldDisableImages}
 				onHeightChange={() => {
 					if (isAtBottomRef.current && scrollPhaseRef.current !== "USER_BROWSING_HISTORY") {
 						scrollToBottomAuto()
 					}
 				}}
-				mode={mode}
 				setMode={setMode}
+				mode={mode}
 				modeShortcutText={modeShortcutText}
-				isStreaming={isStreaming}
+				isStreaming={isTaskRunning}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
+				runSummary={
+					<RunSummary
+						messages={modifiedMessages}
+						apiMetrics={{
+							totalTokensIn: apiMetrics.totalTokensIn,
+							totalTokensOut: apiMetrics.totalTokensOut,
+							totalCost: apiMetrics.totalCost,
+							contextTokens: apiMetrics.contextTokens,
+						}}
+						isTaskRunning={isTaskRunning}
+						taskStartTs={taskTs}
+						todos={latestTodos}
+					/>
+				}
 			/>
 
 			{isProfileDisabled && (

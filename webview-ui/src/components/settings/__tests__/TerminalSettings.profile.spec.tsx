@@ -52,6 +52,9 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 	VSCodeTextField: ({ value, onInput, placeholder, "data-testid": dataTestId }: any) => (
 		<input type="text" value={value ?? ""} placeholder={placeholder} onInput={onInput} data-testid={dataTestId} />
 	),
+	VSCodeTextArea: ({ value, onInput, placeholder, "data-testid": dataTestId }: any) => (
+		<textarea value={value ?? ""} placeholder={placeholder} onInput={onInput} data-testid={dataTestId} />
+	),
 }))
 
 // Helper used by the Select mock to render SelectItem children as buttons.

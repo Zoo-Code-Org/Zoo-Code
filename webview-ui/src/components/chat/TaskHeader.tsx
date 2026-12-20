@@ -28,7 +28,6 @@ import { TaskActions } from "./TaskActions"
 import { isShowableTimestamp, MessageTimestamp } from "./MessageTimestamp"
 import { ContextWindowProgress } from "./ContextWindowProgress"
 import { Mention } from "./Mention"
-import { TodoListDisplay } from "./TodoListDisplay"
 import { LucideIconButton } from "./LucideIconButton"
 
 export interface TaskHeaderProps {
@@ -45,7 +44,6 @@ export interface TaskHeaderProps {
 	contextTokens: number
 	buttonsDisabled: boolean
 	handleCondenseContext: (taskId: string) => void
-	todos?: any[]
 }
 
 const TaskHeader = ({
@@ -62,7 +60,6 @@ const TaskHeader = ({
 	contextTokens,
 	buttonsDisabled,
 	handleCondenseContext,
-	todos,
 }: TaskHeaderProps) => {
 	const { t } = useAppTranslation()
 	const { apiConfiguration, currentTaskItem, timeFormat, dateFormat } = useExtensionState()
@@ -98,8 +95,6 @@ const TaskHeader = ({
 			onClick={() => currentTaskItem && handleCondenseContext(currentTaskItem.id)}
 		/>
 	)
-
-	const hasTodos = todos && Array.isArray(todos) && todos.length > 0
 
 	// Determine if this is a subtask (has a parent)
 	const isSubtask = !!parentTaskId
@@ -152,14 +147,8 @@ const TaskHeader = ({
 					"bg-vscode-input-background hover:bg-vscode-input-background/90",
 					"text-vscode-foreground/80 hover:text-vscode-foreground",
 					"shadow-lg shadow-vscode-sideBar-background/50 rounded-xl",
-					hasTodos && "border-b-0",
 				)}
 				onClick={(e) => {
-					// Don't expand if clicking on todos section
-					if (e.target instanceof Element && e.target.closest("[data-todo-list]")) {
-						return
-					}
-
 					// Don't expand if clicking on buttons or interactive elements
 					if (
 						e.target instanceof Element &&
@@ -489,8 +478,6 @@ const TaskHeader = ({
 						</div>
 					</>
 				)}
-				{/* Todo list - always shown at bottom when todos exist */}
-				{hasTodos && <TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />}
 			</div>
 		</div>
 	)

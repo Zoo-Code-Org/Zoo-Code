@@ -31,7 +31,7 @@ export function formatReminderSection(todoList?: TodoItem[]): string {
 
 	lines.push(
 		"",
-		"IMPORTANT: When task status changes, remember to call the `update_todo_list` tool to update your progress.",
+		"IMPORTANT: When task status changes, share a brief 1-2 sentence status update and call the `update_todo_list` tool to update your progress.",
 		"",
 	)
 	return lines.join("\n")

@@ -2,10 +2,30 @@ import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, us
 import { useEvent } from "react-use"
 import DynamicTextArea from "react-textarea-autosize"
 import { useEventCallback } from "@src/hooks/useEventCallback"
-import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square } from "lucide-react"
+import {
+	Plus,
+	Ellipsis,
+	Paperclip,
+	Folder,
+	AtSign,
+	SquarePen,
+	Globe,
+	VolumeX,
+	X,
+	ListEnd,
+	Square,
+	ArrowRight,
+	LogIn,
+	LogOut,
+	SquareArrowOutUpRight,
+	Sparkles,
+	Loader2,
+	Shield,
+} from "lucide-react"
 
-import type { ExtensionMessage, MentionSegment } from "@roo-code/types"
+import { DEFAULT_TERMINAL_SANDBOX_ENABLED, type ExtensionMessage, type MentionSegment } from "@roo-code/types"
 import { generatedSegments } from "@roo/mentionSegments"
+import { getZooCodeAuthUrl } from "@src/oauth/urls"
 
 import { mentionRegex, mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "@roo/context-mentions"
 import { WebviewMessage } from "@roo/WebviewMessage"
@@ -24,19 +44,34 @@ import {
 } from "@src/utils/context-mentions"
 import { cn } from "@src/lib/utils"
 import { convertToMentionPath } from "@src/utils/path-mentions"
-import { StandardTooltip } from "@src/components/ui"
+import { Popover, PopoverContent, PopoverTrigger, StandardTooltip } from "@src/components/ui"
+import { useRooPortal } from "@src/components/ui/hooks/useRooPortal"
+import { useSelectedModel } from "@src/components/ui/hooks/useSelectedModel"
 
 import Thumbnails from "../common/Thumbnails"
 import { ModeSelector } from "./ModeSelector"
 import { ApiConfigSelector } from "./ApiConfigSelector"
 import { ModelSelector } from "./ModelSelector"
+import {
+	ReasoningEffortSelector,
+	getReasoningEffortOptions,
+	type ReasoningEffortOption,
+} from "./ReasoningEffortSelector"
+import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipClassName } from "./chatControlStyles"
 import { AutoApproveDropdown } from "./AutoApproveDropdown"
 import { MAX_IMAGES_PER_MESSAGE } from "./constants"
 import ContextMenu from "./ContextMenu"
 import { IndexingStatusBadge } from "./IndexingStatusBadge"
-import { ZooCodeAuthBadge } from "./ZooCodeAuthBadge"
 import { usePromptHistory } from "./hooks/usePromptHistory"
-import { disabledChatControlClassName, enabledChatControlClassName } from "./chatControlStyles"
+import RunSummary from "./RunSummary"
+
+const COMPOSER_TEXT = "px-3 pb-2 font-vscode-font-family text-base leading-vscode-editor-line-height"
+const COMPOSER_TRIGGER = "min-h-7 min-w-0 rounded-md border-0 bg-transparent px-1.5 text-xs"
+const COMPOSER_ICON_BUTTON =
+	"inline-flex size-7 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-vscode-descriptionForeground hover:bg-vscode-toolbar-hoverBackground hover:text-vscode-foreground cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder"
+const COMPOSER_MENU_BUTTON =
+	"flex min-h-8 w-full items-center gap-3 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-base text-vscode-foreground enabled:cursor-pointer enabled:hover:bg-vscode-toolbar-hoverBackground focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder disabled:opacity-50"
+const COMPOSER_MENU_ICON = "size-4 shrink-0 text-vscode-descriptionForeground"
 
 // Data transfer types that signal a file-oriented drag rather than an in-webview
 // text selection drag. "Files" covers drags from the OS file manager; the
@@ -58,6 +93,125 @@ const isFileDrag = (dataTransfer: DataTransfer): boolean =>
 		FILE_DRAG_DATA_TRANSFER_TYPES.some((fileType) => fileType.toLowerCase() === type.toLowerCase()),
 	)
 
+interface ComposerToolbarLayout {
+	showMode: boolean
+	showProfile: boolean
+	showReasoning: boolean
+	compactMode: boolean
+	compactProfile: boolean
+	compactReasoning: boolean
+	compactAutoApprove: boolean
+	compactModel: boolean
+}
+
+const FULL_TOOLBAR_LAYOUT: ComposerToolbarLayout = {
+	showMode: true,
+	showProfile: true,
+	showReasoning: true,
+	compactMode: false,
+	compactProfile: false,
+	compactReasoning: false,
+	compactAutoApprove: false,
+	compactModel: false,
+}
+
+/**
+ * Keeps the active model name untruncated by collapsing secondary toolbar
+ * controls to icons first, and moving them into the "+" menu only when even
+ * icon buttons would crowd out the model label.
+ */
+function computeComposerToolbarLayout({
+	composerWidth,
+	modelLabel,
+	profileLabelLength,
+	hasMode,
+	hasReasoning,
+	isEditMode,
+	hasEnqueue,
+}: {
+	composerWidth: number | null
+	modelLabel: string
+	profileLabelLength: number
+	hasMode: boolean
+	hasReasoning: boolean
+	isEditMode: boolean
+	hasEnqueue: boolean
+}): ComposerToolbarLayout {
+	if (composerWidth === null || composerWidth <= 0) {
+		return FULL_TOOLBAR_LAYOUT
+	}
+
+	const modelReserve = Math.min(200, Math.max(90, Math.ceil(modelLabel.length * 6.3) + 32))
+	const horizontalPadding = composerWidth >= 480 ? 32 : 16
+	const gapWidth = composerWidth >= 480 ? 18 : 12
+	const extraActionButtons = (isEditMode ? 32 : 0) + (hasEnqueue ? 32 : 0)
+	const chromeWidth = horizontalPadding + 56 + gapWidth + extraActionButtons + 38
+	const fixedBaseWidth = chromeWidth + modelReserve
+
+	const ICON_SLOT = composerWidth >= 480 ? 32 : 30
+	const totalIconsNeeded = ((hasMode ? 1 : 0) + (hasReasoning ? 1 : 0) + 1) * ICON_SLOT
+	let remaining = composerWidth - fixedBaseWidth
+	const hasOverflow = remaining < totalIconsNeeded
+	if (hasOverflow) {
+		// Reserve space for the "..." overflow button when at least one control moves into it.
+		remaining -= ICON_SLOT
+	}
+
+	const modelAvailableWidth = composerWidth - chromeWidth - (hasOverflow ? ICON_SLOT : 0)
+	const modelLabelWidth = Math.max(90, Math.ceil(modelLabel.length * 7.6) + 56)
+	const compactModel = modelAvailableWidth < modelLabelWidth
+
+	let showMode = false
+	if (hasMode && remaining >= ICON_SLOT) {
+		showMode = true
+		remaining -= ICON_SLOT
+	}
+
+	let showReasoning = false
+	if (hasReasoning && remaining >= ICON_SLOT) {
+		showReasoning = true
+		remaining -= ICON_SLOT
+	}
+
+	let showProfile = false
+	if (remaining >= ICON_SLOT) {
+		showProfile = true
+		remaining -= ICON_SLOT
+	}
+
+	let compactMode = true
+	if (showMode && remaining >= 58) {
+		compactMode = false
+		remaining -= 58
+	}
+
+	const profileExtra = Math.min(84, Math.max(36, profileLabelLength * 7 + 8))
+	let compactProfile = true
+	if (showProfile && remaining >= profileExtra) {
+		compactProfile = false
+		remaining -= profileExtra
+	}
+
+	let compactReasoning = true
+	if (showReasoning && remaining >= 86) {
+		compactReasoning = false
+		remaining -= 86
+	}
+
+	const compactAutoApprove = remaining < 118
+
+	return {
+		showMode,
+		showProfile,
+		showReasoning,
+		compactMode,
+		compactProfile,
+		compactReasoning,
+		compactAutoApprove,
+		compactModel,
+	}
+}
+
 interface ChatTextAreaProps {
 	inputValue: string
 	setInputValue: (value: string) => void
@@ -74,12 +228,14 @@ interface ChatTextAreaProps {
 	selectedImages: string[]
 	setSelectedImages: React.Dispatch<React.SetStateAction<string[]>>
 	onSend: () => void
+	onAcceptPrimaryAction?: () => void
 	onSelectImages: () => void
+	onSelectFiles?: () => void
 	shouldDisableImages: boolean
 	onHeightChange?: (height: number) => void
-	mode: Mode
-	setMode: (value: Mode) => void
-	modeShortcutText: string
+	setMode?: (value: Mode) => void
+	mode?: Mode
+	modeShortcutText?: string
 	// Edit mode props
 	isEditMode?: boolean
 	onCancel?: () => void
@@ -87,6 +243,8 @@ interface ChatTextAreaProps {
 	isStreaming?: boolean
 	onStop?: () => void
 	onEnqueueMessage?: () => void
+	/** Run summary rendered inside the composer card, above the toolbar. */
+	runSummary?: React.ReactNode
 }
 
 export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
@@ -102,17 +260,20 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			selectedImages,
 			setSelectedImages,
 			onSend,
+			onAcceptPrimaryAction,
 			onSelectImages,
+			onSelectFiles,
 			shouldDisableImages,
 			onHeightChange,
-			mode,
 			setMode,
+			mode,
 			modeShortcutText,
 			isEditMode = false,
 			onCancel,
 			isStreaming = false,
 			onStop,
 			onEnqueueMessage,
+			runSummary,
 		},
 		ref,
 	) => {
@@ -138,7 +299,17 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			commands,
 			enterBehavior,
 			lockApiConfigAcrossModes,
+			browserToolEnabled,
+			setBrowserToolEnabled,
+			terminalSandboxEnabled,
+			setTerminalSandboxEnabled,
+			zooCodeIsAuthenticated,
+			zooCodeBaseUrl,
+			uriScheme,
+			deviceName,
 		} = useExtensionState()
+
+		const zooCodeAuthUrl = getZooCodeAuthUrl(uriScheme, zooCodeBaseUrl, deviceName)
 
 		// Find the ID and display text for the currently selected API configuration.
 		const { currentConfigId, displayName } = useMemo(() => {
@@ -169,6 +340,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		// Generated text routes through this setter so it is never marked as user text.
 		const setInputValueProgrammatic = setInputValueGenerated ?? setInputValue
+		const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false)
 
 		const programmaticInsertRef = useRef(false)
 
@@ -204,7 +376,6 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							setInputValueProgrammatic(message.text)
 						}
 					}
-
 					setIsEnhancingPrompt(false)
 				} else if (message.type === "insertTextIntoTextarea") {
 					if (message.text && textAreaRef.current) {
@@ -260,8 +431,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		}, [setInputValue, setInputValueProgrammatic, searchRequestId, normalizedInputValue])
 
 		const [isDraggingOver, setIsDraggingOver] = useState(false)
-		const [textAreaBaseHeight, setTextAreaBaseHeight] = useState<number | undefined>(undefined)
 		const [showContextMenu, setShowContextMenu] = useState(false)
+		const [composerMenuOpen, setComposerMenuOpen] = useState(false)
 		const [cursorPosition, setCursorPosition] = useState(0)
 		const [searchQuery, setSearchQuery] = useState("")
 		const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -272,8 +443,6 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		const [justDeletedSpaceAfterMention, setJustDeletedSpaceAfterMention] = useState(false)
 		const [intendedCursorPosition, setIntendedCursorPosition] = useState<number | null>(null)
 		const contextMenuContainerRef = useRef<HTMLDivElement>(null)
-		const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false)
-		const [isFocused, setIsFocused] = useState(false)
 
 		// Use custom hook for prompt history navigation
 		const { handleHistoryNavigation, resetHistoryNavigation, resetOnInputChange } = usePromptHistory({
@@ -298,8 +467,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		}, [selectedType, searchQuery])
 
 		const handleEnhancePrompt = useCallback(() => {
+			setComposerMenuOpen(false)
 			const trimmedInput = normalizedInputValue.trim()
-
 			if (trimmedInput) {
 				setIsEnhancingPrompt(true)
 				vscode.postMessage({ type: "enhancePrompt" as const, text: trimmedInput })
@@ -374,7 +543,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 				if (type === ContextMenuOptionType.Mode && value) {
 					// Handle mode selection.
-					setMode(value)
+					setMode?.(value)
 					setInputValue("")
 					setShowContextMenu(false)
 					vscode.postMessage({ type: "mode", text: value })
@@ -551,19 +720,19 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 				// Handle Enter key based on enterBehavior setting
 				if (event.key === "Enter" && !isComposing) {
-					if (enterBehavior === "newline") {
-						// New behavior: Enter = newline, Ctrl/Cmd+Enter = send
-						if (event.ctrlKey || event.metaKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
-							onSend()
-						}
-						// Otherwise, let Enter create newline (don't preventDefault)
-					} else {
-						// Default behavior: Enter = send, Shift+Enter = newline
-						if (!event.shiftKey) {
-							event.preventDefault()
-							resetHistoryNavigation()
+					const isSubmitKey = enterBehavior === "newline" ? event.ctrlKey || event.metaKey : !event.shiftKey
+
+					if (isSubmitKey) {
+						event.preventDefault()
+						resetHistoryNavigation()
+						if (
+							!normalizedInputValue.trim() &&
+							selectedImages.length === 0 &&
+							!composerMenuOpen &&
+							onAcceptPrimaryAction
+						) {
+							onAcceptPrimaryAction()
+						} else {
 							onSend()
 						}
 					}
@@ -720,8 +889,6 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			if (!isMouseDownOnMenu) {
 				setShowContextMenu(false)
 			}
-
-			setIsFocused(false)
 		}, [isMouseDownOnMenu])
 
 		const handlePaste = useCallback(
@@ -869,6 +1036,37 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			[updateCursorPosition],
 		)
 
+		const insertMentionPaths = useCallback(
+			(lines: string[], ensureLeadingSpace = false) => {
+				if (lines.length === 0) {
+					return
+				}
+
+				const before = normalizedInputValue.slice(0, cursorPosition)
+				let inserted = ensureLeadingSpace && before && !/\s$/.test(before) ? " " : ""
+
+				// Using a standard for loop instead of forEach for potential performance gains.
+				for (let i = 0; i < lines.length; i++) {
+					// Convert each path to a mention-friendly format
+					inserted += convertToMentionPath(lines[i], cwd)
+
+					// Add space after each mention except the last one
+					if (i < lines.length - 1) {
+						inserted += " "
+					}
+				}
+
+				// Add space after the last mention and append the rest of the input
+				inserted += " "
+				const newValue = before + inserted + normalizedInputValue.slice(cursorPosition)
+				const newCursorPosition = before.length + inserted.length
+				setInputValue(newValue)
+				setCursorPosition(newCursorPosition)
+				setIntendedCursorPosition(newCursorPosition)
+			},
+			[cursorPosition, cwd, normalizedInputValue, setInputValue],
+		)
+
 		const handleDrop = useCallback(
 			async (e: React.DragEvent<HTMLDivElement>) => {
 				e.preventDefault()
@@ -881,37 +1079,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				if (text) {
 					// Split text on newlines to handle multiple files
 					const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "")
-
-					if (lines.length > 0) {
-						// Process each line as a separate file path
-						let newValue = normalizedInputValue.slice(0, cursorPosition)
-						let totalLength = 0
-
-						// Using a standard for loop instead of forEach for potential performance gains.
-						for (let i = 0; i < lines.length; i++) {
-							const line = lines[i]
-							// Convert each path to a mention-friendly format
-							const mentionText = convertToMentionPath(line, cwd)
-							newValue += mentionText
-							totalLength += mentionText.length
-
-							// Add space after each mention except the last one
-							if (i < lines.length - 1) {
-								newValue += " "
-								totalLength += 1
-							}
-						}
-
-						// Add space after the last mention and append the rest of the input
-						newValue += " " + normalizedInputValue.slice(cursorPosition)
-						totalLength += 1
-
-						setInputValue(newValue)
-						const newCursorPosition = cursorPosition + totalLength
-						setCursorPosition(newCursorPosition)
-						setIntendedCursorPosition(newCursorPosition)
-					}
-
+					insertMentionPaths(lines)
 					return
 				}
 
@@ -961,20 +1129,63 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					}
 				}
 			},
-			[
-				cursorPosition,
-				cwd,
-				normalizedInputValue,
-				setInputValue,
-				setCursorPosition,
-				setIntendedCursorPosition,
-				shouldDisableImages,
-				setSelectedImages,
-				t,
-			],
+			[insertMentionPaths, shouldDisableImages, setSelectedImages, t],
 		)
 
 		const [isTtsPlaying, setIsTtsPlaying] = useState(false)
+		const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+		const portalContainer = useRooPortal("roo-portal")
+		const composerCardRef = useRef<HTMLDivElement>(null)
+		const [composerWidth, setComposerWidth] = useState<number | null>(null)
+
+		useEffect(() => {
+			const element = composerCardRef.current
+			if (!element || typeof ResizeObserver === "undefined") return
+			const observer = new ResizeObserver(([entry]) => {
+				setComposerWidth(entry.contentRect.width)
+			})
+			observer.observe(element)
+			return () => observer.disconnect()
+		}, [])
+		const focusEditorAfterMenu = useRef(false)
+
+		const openMentionMenu = (targetType: ContextMenuOptionType | null) => {
+			const editor = textAreaRef.current
+			if (!editor) return
+
+			const before = normalizedInputValue.slice(0, editor.selectionEnd)
+			const after = normalizedInputValue.slice(editor.selectionEnd)
+			const prefix = before.endsWith("@") ? before : `${before}${before && !/\s$/.test(before) ? " " : ""}@`
+			// Separate the mention query from any text already present after the cursor.
+			const suffix = after && !/^\s/.test(after) ? ` ${after}` : after
+			setInputValue(prefix + suffix)
+			setCursorPosition(prefix.length)
+			setIntendedCursorPosition(prefix.length)
+			setSearchQuery("")
+			setSelectedMenuIndex(targetType === null ? 3 : 0)
+			setSelectedType(targetType)
+			setShowContextMenu(true)
+			focusEditorAfterMenu.current = true
+			setComposerMenuOpen(false)
+		}
+
+		const openActionsMenu = () => {
+			const editor = textAreaRef.current
+			if (!editor) return
+
+			const trimmedStart = normalizedInputValue.trimStart()
+			const nextValue = trimmedStart.startsWith("/") ? trimmedStart : trimmedStart ? `/${trimmedStart}` : "/"
+			setInputValue(nextValue)
+			setCursorPosition(1)
+			setIntendedCursorPosition(1)
+			setSearchQuery("/")
+			setSelectedMenuIndex(1)
+			setSelectedType(null)
+			setShowContextMenu(true)
+			vscode.postMessage({ type: "requestCommands" })
+			focusEditorAfterMenu.current = true
+			setComposerMenuOpen(false)
+		}
 
 		useEvent("message", (event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
@@ -983,15 +1194,54 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 				setIsTtsPlaying(true)
 			} else if (message.type === "ttsStop") {
 				setIsTtsPlaying(false)
+			} else if (message.type === "selectedFiles" && !isEditMode && message.context !== "edit") {
+				if (message.filePaths?.length) {
+					insertMentionPaths(message.filePaths, true)
+				}
+				if (message.images?.length || message.filePaths?.length) {
+					setTimeout(() => textAreaRef.current?.focus(), 0)
+				}
 			}
 		})
 
-		const placeholderBottomText = `\n(${t("chat:addContext")}${shouldDisableImages ? `, ${t("chat:dragFiles")}` : `, ${t("chat:dragFilesImages")}`})`
+		const showStop = !isEditMode && isStreaming
+		const sendLabel = showStop
+			? t("chat:stop.title")
+			: t("chat:pressToSend", { keyCombination: sendKeyCombination })
+		const sendDisabled = !showStop && !hasInputContent
 
-		// Common mode selector handler
+		const { id: selectedModelId, info: selectedModelInfo } = useSelectedModel(apiConfiguration)
+		const modelLabel = selectedModelInfo?.displayName ?? selectedModelId ?? ""
+		const hasReasoningOptions = useMemo(
+			() =>
+				getReasoningEffortOptions(
+					selectedModelInfo?.supportsReasoningEffort as boolean | ReasoningEffortOption[] | undefined,
+					selectedModelInfo?.requiredReasoningEffort,
+				).length > 0,
+			[selectedModelInfo?.supportsReasoningEffort, selectedModelInfo?.requiredReasoningEffort],
+		)
+		const hasEnqueueButton = Boolean(showStop && hasInputContent && onEnqueueMessage)
+		const toolbarLayout = useMemo(
+			() =>
+				computeComposerToolbarLayout({
+					composerWidth,
+					modelLabel,
+					profileLabelLength: displayName.length,
+					hasMode: Boolean(mode),
+					hasReasoning: hasReasoningOptions,
+					isEditMode,
+					hasEnqueue: hasEnqueueButton,
+				}),
+			[composerWidth, modelLabel, displayName.length, mode, hasReasoningOptions, isEditMode, hasEnqueueButton],
+		)
+		const hasOverflowControls =
+			(Boolean(mode) && !toolbarLayout.showMode) ||
+			!toolbarLayout.showProfile ||
+			(hasReasoningOptions && !toolbarLayout.showReasoning)
+
 		const handleModeChange = useCallback(
 			(value: Mode) => {
-				setMode(value)
+				setMode?.(value)
 				vscode.postMessage({ type: "mode", text: value })
 			},
 			[setMode],
@@ -1009,13 +1259,18 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		return (
 			<div
+				ref={composerCardRef}
 				className={cn(
-					"flex flex-col gap-1 bg-editor-background outline-none border border-none box-border",
-					isEditMode ? "p-2 w-full" : "relative px-1.5 pb-1 w-[calc(100%-16px)] ml-auto mr-auto",
+					"relative min-w-0 rounded-xl border border-vscode-foreground/10 bg-vscode-foreground/5 p-1.5",
+					isEditMode ? "w-full" : "mx-2.5 mb-3",
 				)}>
-				<div className={cn(!isEditMode && "relative")}>
+				<div
+					className={cn(
+						"zoo-composer-card @container/composer min-w-0 rounded-[10px] border bg-vscode-editor-background focus-within:border-vscode-focusBorder",
+						isDraggingOver ? "border-dashed border-vscode-focusBorder" : "border-vscode-foreground/15",
+					)}>
 					<div
-						className={cn("chat-text-area", !isEditMode && "relative", "flex", "flex-col", "outline-none")}
+						className="chat-text-area relative flex flex-col"
 						onDrop={handleDrop}
 						onDragOver={(e) => {
 							// Accept file drags from the OS file manager, the VS Code
@@ -1074,45 +1329,27 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							</div>
 						)}
 
-						<div
-							className={cn(
-								"relative",
-								"flex-1",
-								"flex",
-								"flex-col-reverse",
-								"min-h-0",
-								"overflow-hidden",
-								"rounded-lg",
-							)}>
+						{selectedImages.length > 0 && (
+							<Thumbnails
+								images={selectedImages}
+								setImages={setSelectedImages}
+								style={{
+									// Previews sit above the input, aligned with its text.
+									padding: "10px 12px 0",
+								}}
+							/>
+						)}
+
+						<div className="relative flex min-h-0 overflow-hidden rounded-t-[9px]">
 							<div
 								ref={highlightLayerRef}
 								data-testid="highlight-layer"
+								aria-hidden="true"
 								className={cn(
-									"absolute",
-									"inset-0",
-									"pointer-events-none",
-									"whitespace-pre-wrap",
-									"break-words",
-									"text-transparent",
-									"overflow-hidden",
-									"font-vscode-font-family",
-									"text-vscode-editor-font-size",
-									"leading-vscode-editor-line-height",
-									isFocused
-										? "border border-vscode-focusBorder outline outline-vscode-focusBorder"
-										: isDraggingOver
-											? "border-2 border-dashed border-vscode-focusBorder"
-											: "border border-transparent",
-									"pl-2",
-									"py-2",
-									isEditMode ? "pr-20" : "pr-9",
-									"z-10",
-									"forced-color-adjust-none",
-									"rounded-lg",
+									COMPOSER_TEXT,
+									selectedImages.length > 0 ? "pt-2" : "pt-3",
+									"pointer-events-none absolute inset-0 z-10 overflow-hidden whitespace-pre-wrap break-words text-transparent forced-color-adjust-none",
 								)}
-								style={{
-									color: "transparent",
-								}}
 							/>
 							<DynamicTextArea
 								ref={(el) => {
@@ -1128,275 +1365,375 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									handleInputChange(e)
 									updateHighlights()
 								}}
-								onFocus={() => setIsFocused(true)}
 								onKeyDown={handleKeyDown}
 								onKeyUp={handleKeyUp}
 								onBlur={handleBlur}
 								onPaste={handlePaste}
 								onSelect={updateCursorPosition}
 								onMouseUp={updateCursorPosition}
-								onHeightChange={(height) => {
-									if (textAreaBaseHeight === undefined || height < textAreaBaseHeight) {
-										setTextAreaBaseHeight(height)
-									}
-
-									onHeightChange?.(height)
-								}}
+								onHeightChange={onHeightChange}
 								placeholder={placeholderText}
-								minRows={3}
+								aria-label={placeholderText}
+								minRows={1}
 								maxRows={15}
 								autoFocus={document.hasFocus()}
 								className={cn(
-									"w-full",
-									"text-vscode-input-foreground",
-									"font-vscode-font-family",
-									"text-vscode-editor-font-size",
-									"leading-vscode-editor-line-height",
-									"cursor-text",
-									"py-2 pl-2",
-									isFocused
-										? "border border-vscode-focusBorder outline outline-vscode-focusBorder"
-										: isDraggingOver
-											? "border-2 border-dashed border-vscode-focusBorder"
-											: "border border-transparent",
-									isDraggingOver
-										? "bg-[color-mix(in_srgb,var(--vscode-input-background)_95%,var(--vscode-focusBorder))]"
-										: "bg-vscode-input-background",
-									"transition-background-color duration-150 ease-in-out",
-									"will-change-background-color",
-									"min-h-[94px]",
-									"box-border",
-									"rounded",
-									"resize-none",
-									"overflow-x-hidden",
-									"overflow-y-auto",
-									isEditMode ? "pr-20" : "pr-9",
-									"flex-none flex-grow",
-									"z-[2]",
-									"scrollbar-none",
-									"scrollbar-hide",
+									COMPOSER_TEXT,
+									selectedImages.length > 0 ? "pt-2" : "pt-3",
+									"box-border min-h-[40px] w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent text-vscode-input-foreground placeholder:text-vscode-descriptionForeground focus:outline-0 scrollbar-none scrollbar-hide",
+									isDraggingOver && "bg-vscode-focusBorder/5",
 								)}
 								onScroll={() => updateHighlights()}
 							/>
-
-							<div className="absolute bottom-2 right-1 z-30 flex flex-col items-center gap-0">
-								<StandardTooltip content={t("chat:addImages")}>
-									<button
-										aria-label={t("chat:addImages")}
-										disabled={shouldDisableImages}
-										onClick={!shouldDisableImages ? onSelectImages : undefined}
-										className={cn(
-											"relative inline-flex items-center justify-center",
-											"bg-transparent border-none p-1.5",
-											"rounded-md min-w-[28px] min-h-[28px]",
-											"text-vscode-descriptionForeground hover:text-vscode-foreground",
-											"transition-all duration-1000",
-											"cursor-pointer",
-											!shouldDisableImages
-												? "opacity-50 delay-750 pointer-events-auto"
-												: "opacity-0 pointer-events-none duration-200 delay-0",
-											!shouldDisableImages && enabledChatControlClassName,
-											"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-											shouldDisableImages && disabledChatControlClassName,
-										)}>
-										<Image className="w-4 h-4" />
-									</button>
-								</StandardTooltip>
-								{isEditMode ? (
-									<StandardTooltip content={t("chat:cancel.title")}>
-										<button
-											aria-label={t("chat:cancel.title")}
-											disabled={false}
-											onClick={onCancel}
-											className={cn(
-												"relative inline-flex items-center justify-center",
-												"bg-transparent border-none p-1.5",
-												"rounded-md min-w-[28px] min-h-[28px]",
-												"opacity-60 text-vscode-descriptionForeground hover:text-vscode-foreground",
-												"transition-all duration-150",
-												enabledChatControlClassName,
-												"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-												"cursor-pointer",
-											)}>
-											<X className="w-4 h-4" />
-										</button>
-									</StandardTooltip>
-								) : (
-									<StandardTooltip content={t("chat:enhancePrompt")}>
-										<button
-											aria-label={t("chat:enhancePrompt")}
-											disabled={false}
-											onClick={handleEnhancePrompt}
-											className={cn(
-												"relative inline-flex items-center justify-center",
-												"bg-transparent border-none p-1.5",
-												"rounded-md min-w-[28px] min-h-[28px]",
-												"text-vscode-descriptionForeground hover:text-vscode-foreground",
-												"transition-all duration-1000",
-												"cursor-pointer",
-												hasInputContent
-													? "opacity-50 delay-750 pointer-events-auto"
-													: "opacity-0 pointer-events-none duration-200 delay-0",
-												hasInputContent && enabledChatControlClassName,
-												"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-											)}>
-											<WandSparkles
-												className={cn("w-4 h-4", isEnhancingPrompt && "animate-spin")}
-											/>
-										</button>
-									</StandardTooltip>
-								)}
-								{/* Queue button - shown when streaming and user has typed content */}
-								{!isEditMode && isStreaming && hasInputContent && onEnqueueMessage && (
-									<StandardTooltip content={t("chat:enqueueMessage")}>
-										<button
-											aria-label={t("chat:enqueueMessage")}
-											disabled={false}
-											onClick={onEnqueueMessage}
-											className={cn(
-												"relative inline-flex items-center justify-center",
-												"bg-transparent border-none p-1.5",
-												"rounded-md min-w-[28px] min-h-[28px]",
-												"text-vscode-descriptionForeground hover:text-vscode-foreground",
-												"transition-all duration-200",
-												"opacity-100 pointer-events-auto",
-												enabledChatControlClassName,
-												"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-												"cursor-pointer",
-											)}>
-											<ListEnd className="w-4 h-4" />
-										</button>
-									</StandardTooltip>
-								)}
-								{/* Send/Stop button - morphs based on streaming state, always visible in edit mode */}
-								<StandardTooltip
-									content={
-										isEditMode
-											? t("chat:pressToSend", { keyCombination: sendKeyCombination })
-											: isStreaming
-												? t("chat:stop.title")
-												: t("chat:pressToSend", { keyCombination: sendKeyCombination })
-									}>
-									<button
-										aria-label={
-											isEditMode
-												? t("chat:pressToSend", { keyCombination: sendKeyCombination })
-												: isStreaming
-													? t("chat:stop.title")
-													: t("chat:pressToSend", { keyCombination: sendKeyCombination })
-										}
-										disabled={false}
-										onClick={isStreaming ? onStop : onSend}
-										className={cn(
-											"relative inline-flex items-center justify-center",
-											"bg-transparent border-none p-1.5",
-											"rounded-full min-w-[28px] min-h-[28px]",
-											"text-vscode-descriptionForeground hover:text-vscode-foreground",
-											"transition-all duration-200",
-											isEditMode || isStreaming || hasInputContent
-												? "opacity-100 pointer-events-auto"
-												: "opacity-0 pointer-events-none",
-											(isEditMode || isStreaming || hasInputContent) &&
-												enabledChatControlClassName,
-											"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-											(isEditMode || isStreaming || hasInputContent) && "cursor-pointer",
-											isStreaming &&
-												"bg-vscode-button-background hover:bg-vscode-button-background active:bg-vscode-button-background",
-										)}>
-										{isStreaming ? (
-											<Square className="size-4 stroke-none fill-vscode-button-foreground" />
-										) : (
-											<SendHorizontal className="size-4" />
-										)}
-									</button>
-								</StandardTooltip>
-							</div>
-
-							{!normalizedInputValue && (
-								<div
-									className={cn(
-										"absolute left-2 z-30 flex items-center h-8 font-vscode-font-family text-vscode-editor-font-size leading-vscode-editor-line-height",
-										isEditMode ? "pr-20" : "pr-9",
-									)}
-									style={{
-										bottom: "0.75rem",
-										color: "color-mix(in oklab, var(--vscode-input-foreground) 50%, transparent)",
-										userSelect: "none",
-										pointerEvents: "none",
-									}}>
-									{placeholderBottomText}
-								</div>
-							)}
 						</div>
 					</div>
-				</div>
 
-				{selectedImages.length > 0 && (
-					<Thumbnails
-						images={selectedImages}
-						setImages={setSelectedImages}
-						style={{
-							left: "16px",
-							zIndex: 2,
-							marginBottom: 0,
-						}}
-					/>
-				)}
+					{runSummary}
 
-				<div className="flex items-center gap-2">
-					<div className="flex items-center gap-2 min-w-0 overflow-clip flex-1 min-[310px]:flex-wrap min-[310px]:overflow-visible">
-						<ModeSelector
-							value={mode}
-							title={t("chat:selectMode")}
-							onChange={handleModeChange}
-							triggerClassName="text-ellipsis overflow-hidden flex-shrink-0"
-							modeShortcutText={modeShortcutText}
-							customModes={customModes}
-							customModePrompts={customModePrompts}
-						/>
-						<ApiConfigSelector
-							value={currentConfigId}
-							displayName={displayName}
-							disabled={selectApiConfigDisabled}
-							title={t("chat:selectApiConfig")}
-							onChange={handleApiConfigChange}
-							triggerClassName="min-w-[28px] text-ellipsis overflow-hidden flex-shrink min-[310px]:min-w-fit min-[310px]:overflow-visible min-[310px]:flex-shrink-0"
-							listApiConfigMeta={listApiConfigMeta || []}
-							pinnedApiConfigs={pinnedApiConfigs}
-							togglePinnedApiConfig={togglePinnedApiConfig}
-							lockApiConfigAcrossModes={!!lockApiConfigAcrossModes}
-							onToggleLockApiConfig={handleToggleLockApiConfig}
-						/>
-						<ModelSelector
-							apiConfiguration={apiConfiguration}
-							disabled={selectApiConfigDisabled}
-							title={t("chat:selectModel")}
-							triggerClassName="min-w-[28px] text-ellipsis overflow-hidden flex-shrink"
-						/>
-						<AutoApproveDropdown triggerClassName="min-w-[28px] text-ellipsis overflow-hidden flex-shrink min-[310px]:overflow-visible min-[310px]:flex-shrink-0" />
-					</div>
-					<div className={cn("flex flex-shrink-0 items-center gap-0.5 h-5 leading-none pr-2")}>
-						{isTtsPlaying && (
-							<StandardTooltip content={t("chat:stopTts")}>
+					<div
+						data-testid="composer-toolbar"
+						className="flex min-w-0 flex-nowrap items-center gap-1 px-2 pb-2 @min-[480px]/composer:gap-1.5 @min-[480px]/composer:px-4">
+						<Popover open={composerMenuOpen} onOpenChange={setComposerMenuOpen}>
+							<PopoverTrigger
+								data-testid="composer-overflow-trigger"
+								aria-label={t("chat:composerActions")}
+								aria-busy={isEnhancingPrompt}
+								title={isEnhancingPrompt ? t("chat:enhancePrompt") : t("chat:composerActions")}
+								className={COMPOSER_ICON_BUTTON}>
+								{isEnhancingPrompt ? (
+									<Loader2 className="size-4 animate-spin" />
+								) : (
+									<Plus className="size-4" />
+								)}
+							</PopoverTrigger>
+							<PopoverContent
+								data-testid="composer-actions-menu"
+								aria-label={t("chat:composerActions")}
+								side="top"
+								align="start"
+								sideOffset={8}
+								collisionPadding={8}
+								container={portalContainer}
+								onOpenAutoFocus={(e) => e.preventDefault()}
+								onCloseAutoFocus={(event) => {
+									if (focusEditorAfterMenu.current) {
+										focusEditorAfterMenu.current = false
+										event.preventDefault()
+										textAreaRef.current?.focus()
+									}
+								}}
+								className={cn(
+									chatMenuBoundsClassName,
+									chatMenuSurfaceClassName,
+									"w-[min(13rem,calc(100vw-16px))] p-1.5",
+								)}>
 								<button
-									aria-label={t("chat:stopTts")}
-									onClick={() => vscode.postMessage({ type: "stopTts" })}
+									type="button"
+									onClick={() => {
+										setComposerMenuOpen(false)
+										;(onSelectFiles ?? onSelectImages)()
+									}}
+									className={COMPOSER_MENU_BUTTON}>
+									<Paperclip className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.files")}
+								</button>
+								<button
+									type="button"
+									onClick={() => openMentionMenu(ContextMenuOptionType.Folder)}
+									className={COMPOSER_MENU_BUTTON}>
+									<Folder className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.folder")}
+								</button>
+								<button
+									type="button"
+									onClick={() => openMentionMenu(null)}
+									className={COMPOSER_MENU_BUTTON}>
+									<AtSign className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.mentions")}
+								</button>
+								<button type="button" onClick={openActionsMenu} className={COMPOSER_MENU_BUTTON}>
+									<SquarePen className={COMPOSER_MENU_ICON} />
+									{t("chat:composerMenu.actions")}
+								</button>
+								<button
+									type="button"
+									onClick={handleEnhancePrompt}
+									disabled={isEnhancingPrompt}
+									className={cn(COMPOSER_MENU_BUTTON, isEnhancingPrompt && "cursor-wait opacity-60")}>
+									{isEnhancingPrompt ? (
+										<Loader2 className={cn(COMPOSER_MENU_ICON, "animate-spin")} />
+									) : (
+										<Sparkles className={COMPOSER_MENU_ICON} />
+									)}
+									{t("chat:enhancePrompt")}
+								</button>
+								<button
+									type="button"
+									onClick={() => {
+										const nextEnabled = !(browserToolEnabled ?? true)
+										setBrowserToolEnabled(nextEnabled)
+										vscode.postMessage({
+											type: "updateSettings",
+											updatedSettings: { browserToolEnabled: nextEnabled },
+										})
+										setComposerMenuOpen(false)
+									}}
+									className={cn(COMPOSER_MENU_BUTTON, "justify-between")}>
+									<span className="flex items-center gap-2.5">
+										<Globe className={COMPOSER_MENU_ICON} />
+										{t("chat:composerMenu.browser")}
+									</span>
+									<span
+										className={cn(
+											"text-[11px] font-medium px-1.5 py-0.5 rounded",
+											(browserToolEnabled ?? true)
+												? "text-vscode-charts-green bg-vscode-charts-green/15"
+												: "text-vscode-descriptionForeground bg-vscode-badge-background/50",
+										)}>
+										{(browserToolEnabled ?? true)
+											? t("chat:composerMenu.browserOn")
+											: t("chat:composerMenu.browserOff")}
+									</span>
+								</button>
+								<button
+									type="button"
+									onClick={() => {
+										const nextEnabled = !(
+											terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED
+										)
+										setTerminalSandboxEnabled?.(nextEnabled)
+										vscode.postMessage({
+											type: "updateSettings",
+											updatedSettings: { terminalSandboxEnabled: nextEnabled },
+										})
+										setComposerMenuOpen(false)
+									}}
+									className={cn(COMPOSER_MENU_BUTTON, "justify-between")}>
+									<span className="flex items-center gap-2.5">
+										<Shield className={COMPOSER_MENU_ICON} />
+										{t("chat:composerMenu.sandbox")}
+									</span>
+									<span
+										className={cn(
+											"text-[11px] font-medium px-1.5 py-0.5 rounded",
+											(terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED)
+												? "text-vscode-charts-green bg-vscode-charts-green/15"
+												: "text-vscode-descriptionForeground bg-vscode-badge-background/50",
+										)}>
+										{(terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED)
+											? t("chat:composerMenu.sandboxOn")
+											: t("chat:composerMenu.sandboxOff")}
+									</span>
+								</button>
+								{isTtsPlaying && (
+									<div className="mt-1 border-t border-zoo-composer-menu-border pt-1">
+										<button
+											type="button"
+											onClick={() => vscode.postMessage({ type: "stopTts" })}
+											className={COMPOSER_MENU_BUTTON}>
+											<VolumeX className={COMPOSER_MENU_ICON} />
+											{t("chat:stopTts")}
+										</button>
+									</div>
+								)}
+								<div className="mt-1 border-t border-zoo-composer-menu-border pt-1">
+									{!isEditMode && (
+										<div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+											<span className="text-[13px] text-vscode-foreground">
+												{t("chat:indexingStatus.status")}
+											</span>
+											<IndexingStatusBadge />
+										</div>
+									)}
+									{!zooCodeIsAuthenticated ? (
+										<a
+											href={zooCodeAuthUrl}
+											onClick={() => setComposerMenuOpen(false)}
+											className={COMPOSER_MENU_BUTTON}>
+											<LogIn className={COMPOSER_MENU_ICON} />
+											{t("chat:zooCodeAuth.signIn")}
+										</a>
+									) : (
+										<>
+											<a
+												href={`${zooCodeBaseUrl || "https://www.zoocode.dev"}/dashboard`}
+												onClick={() => setComposerMenuOpen(false)}
+												className={COMPOSER_MENU_BUTTON}>
+												<SquareArrowOutUpRight className={COMPOSER_MENU_ICON} />
+												{t("chat:zooCodeAuth.goToDashboard")}
+											</a>
+											<button
+												type="button"
+												onClick={() => {
+													vscode.postMessage({ type: "zooCodeSignOut" })
+													setComposerMenuOpen(false)
+												}}
+												className={cn(COMPOSER_MENU_BUTTON, "text-vscode-errorForeground")}>
+												<LogOut className={COMPOSER_MENU_ICON} />
+												{t("chat:zooCodeAuth.signOut")}
+											</button>
+										</>
+									)}
+								</div>
+							</PopoverContent>
+						</Popover>
+						{hasOverflowControls && (
+							<Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+								<PopoverTrigger
+									data-testid="composer-more-trigger"
+									aria-label={t("chat:composerActions")}
+									title={t("chat:composerActions")}
+									className={COMPOSER_ICON_BUTTON}>
+									<Ellipsis className="size-4" />
+								</PopoverTrigger>
+								<PopoverContent
+									data-testid="composer-more-menu"
+									aria-label={t("chat:composerActions")}
+									side="top"
+									align="start"
+									sideOffset={8}
+									collisionPadding={8}
+									container={portalContainer}
+									onOpenAutoFocus={(e) => e.preventDefault()}
+									onCloseAutoFocus={(e) => e.preventDefault()}
 									className={cn(
-										"relative inline-flex items-center justify-center",
-										"bg-transparent border-none p-1.5",
-										"rounded-md min-w-[28px] min-h-[28px]",
-										"text-vscode-foreground opacity-85",
-										"transition-all duration-150",
-										enabledChatControlClassName,
-										"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-										"cursor-pointer",
+										chatMenuBoundsClassName,
+										chatMenuSurfaceClassName,
+										"grid w-[min(14rem,calc(100vw-16px))] gap-1 p-1.5",
 									)}>
-									<VolumeX className="w-4 h-4" />
+									{mode && !toolbarLayout.showMode && (
+										<ModeSelector
+											value={mode}
+											title={t("chat:selectMode")}
+											onChange={handleModeChange}
+											triggerClassName={COMPOSER_MENU_BUTTON}
+											modeShortcutText={modeShortcutText ?? ""}
+											customModes={customModes}
+											customModePrompts={customModePrompts}
+											hideTooltip
+											menuClassName="z-[60]"
+										/>
+									)}
+									{!toolbarLayout.showProfile && (
+										<ApiConfigSelector
+											value={currentConfigId}
+											displayName={displayName}
+											disabled={selectApiConfigDisabled}
+											title={t("chat:selectProfile")}
+											onChange={handleApiConfigChange}
+											triggerClassName={COMPOSER_MENU_BUTTON}
+											alwaysShowName
+											listApiConfigMeta={listApiConfigMeta || []}
+											pinnedApiConfigs={pinnedApiConfigs}
+											togglePinnedApiConfig={togglePinnedApiConfig}
+											lockApiConfigAcrossModes={!!lockApiConfigAcrossModes}
+											onToggleLockApiConfig={handleToggleLockApiConfig}
+											menuClassName="z-[60]"
+										/>
+									)}
+									{hasReasoningOptions && !toolbarLayout.showReasoning && (
+										<ReasoningEffortSelector
+											apiConfiguration={apiConfiguration}
+											disabled={selectApiConfigDisabled}
+											title={t("settings:providers.reasoningEffort.label")}
+											triggerClassName={COMPOSER_MENU_BUTTON}
+											compact={false}
+											menuClassName="z-[60]"
+										/>
+									)}
+								</PopoverContent>
+							</Popover>
+						)}
+						{toolbarLayout.showMode && mode && (
+							<ModeSelector
+								value={mode}
+								title={t("chat:selectMode")}
+								onChange={handleModeChange}
+								triggerClassName={cn(COMPOSER_TRIGGER, "max-w-28 shrink-0")}
+								modeShortcutText={modeShortcutText ?? ""}
+								customModes={customModes}
+								customModePrompts={customModePrompts}
+								iconOnly={toolbarLayout.compactMode}
+							/>
+						)}
+						<AutoApproveDropdown
+							composer
+							compact={toolbarLayout.compactAutoApprove}
+							triggerClassName={cn(COMPOSER_TRIGGER, "max-w-40 shrink-0")}
+						/>
+						<div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+							{toolbarLayout.showProfile && (
+								<ApiConfigSelector
+									value={currentConfigId}
+									displayName={displayName}
+									disabled={selectApiConfigDisabled}
+									title={t("chat:selectProfile")}
+									onChange={handleApiConfigChange}
+									triggerClassName={cn(COMPOSER_TRIGGER, "max-w-24 shrink-0")}
+									iconOnly={toolbarLayout.compactProfile}
+									listApiConfigMeta={listApiConfigMeta || []}
+									pinnedApiConfigs={pinnedApiConfigs}
+									togglePinnedApiConfig={togglePinnedApiConfig}
+									lockApiConfigAcrossModes={!!lockApiConfigAcrossModes}
+									onToggleLockApiConfig={handleToggleLockApiConfig}
+								/>
+							)}
+							<ModelSelector
+								key={`model:${currentConfigId}:${apiConfiguration.apiProvider}`}
+								apiConfiguration={apiConfiguration}
+								disabled={selectApiConfigDisabled}
+								title={t("chat:selectModel")}
+								iconOnly={toolbarLayout.compactModel}
+								triggerClassName={cn(COMPOSER_TRIGGER, "max-w-full min-w-0")}
+							/>
+							{toolbarLayout.showReasoning && (
+								<ReasoningEffortSelector
+									key={`effort:${currentConfigId}:${apiConfiguration.apiProvider}`}
+									apiConfiguration={apiConfiguration}
+									disabled={selectApiConfigDisabled}
+									title={t("settings:providers.reasoningEffort.label")}
+									triggerClassName={cn(COMPOSER_TRIGGER, "max-w-28 shrink-0")}
+									compact={toolbarLayout.compactReasoning}
+								/>
+							)}
+						</div>
+						{isEditMode && (
+							<StandardTooltip content={t("chat:cancel.title")} className={chatTriggerTooltipClassName}>
+								<button
+									type="button"
+									aria-label={t("chat:cancel.title")}
+									onClick={onCancel}
+									className={COMPOSER_ICON_BUTTON}>
+									<X className="size-4" />
 								</button>
 							</StandardTooltip>
 						)}
-						{!isEditMode ? <IndexingStatusBadge /> : null}
-						{!isEditMode ? <ZooCodeAuthBadge /> : null}
+						{showStop && hasInputContent && onEnqueueMessage && (
+							<StandardTooltip content={t("chat:enqueueMessage")} className={chatTriggerTooltipClassName}>
+								<button
+									type="button"
+									aria-label={t("chat:enqueueMessage")}
+									onClick={onEnqueueMessage}
+									className={COMPOSER_ICON_BUTTON}>
+									<ListEnd className="size-4" />
+								</button>
+							</StandardTooltip>
+						)}
+						<StandardTooltip content={sendLabel} className={chatTriggerTooltipClassName}>
+							<button
+								type="button"
+								data-testid="composer-send"
+								aria-label={sendLabel}
+								disabled={sendDisabled}
+								onClick={showStop ? onStop : onSend}
+								className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border-0 bg-vscode-button-background text-vscode-button-foreground enabled:cursor-pointer enabled:hover:bg-vscode-button-hoverBackground focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder disabled:opacity-50 @max-[250px]/composer:ml-auto">
+								{showStop ? (
+									<Square className="size-3 stroke-none fill-current" />
+								) : (
+									<ArrowRight className="size-4" />
+								)}
+							</button>
+						</StandardTooltip>
 					</div>
 				</div>
 			</div>

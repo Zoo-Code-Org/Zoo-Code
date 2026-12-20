@@ -22,7 +22,13 @@
 	"fileChangesInConversation": {
 		"header_one": "इस वार्तालाप में {{count}} फ़ाइल बदली गई",
 		"header_other": "इस वार्तालाप में {{count}} फ़ाइलें बदली गईं",
-		"lineStatsAriaLabel": "जोड़ी गई पंक्तियाँ: {{added}}, हटाई गई पंक्तियाँ: {{removed}}"
+		"lineStatsAriaLabel": "जोड़ी गई पंक्तियाँ: {{added}}, हटाई गई पंक्तियाँ: {{removed}}",
+		"review": "समीक्षा करें",
+		"acceptAll": "सभी स्वीकार करें",
+		"rejectAll": "सभी अस्वीकार करें",
+		"acceptFile": "इस फ़ाइल में परिवर्तन स्वीकार करें",
+		"rejectFile": "इस फ़ाइल में परिवर्तन अस्वीकार करें",
+		"deleteFile": "इस फ़ाइल को डिस्क से हटाएँ"
 	},
 	"tokenProgress": {
 		"availableSpace": "उपलब्ध स्थान: {{amount}} tokens",
@@ -93,6 +99,11 @@
 	},
 	"enqueueMessage": "संदेश को कतार में जोड़ें (वर्तमान कार्य पूरा होने के बाद भेजा जाएगा)",
 	"scrollToBottom": "चैट के निचले हिस्से तक स्क्रॉल करें",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "पिछले चेकपॉइंट तक स्क्रॉल करें",
 	"about": "Zoo Code आपके संपादक में एक पूरी AI देव टीम है।",
 	"docs": "और जानने के लिए हमारे <DocsLink>दस्तावेज़</DocsLink> देखें।",
@@ -115,7 +126,47 @@
 		"description": "इस API कॉन्फ़िगरेशन के लिए उपयोग किया जाने वाला मॉडल चुनें।",
 		"searchPlaceholder": "मॉडल खोजें...",
 		"unsupportedTooltip": "इस प्रदाता का मॉडल सेटिंग्स में कॉन्फ़िगर किया जाता है",
-		"loading": "मॉडल लोड हो रहे हैं..."
+		"loading": "मॉडल लोड हो रहे हैं...",
+		"pinnedProfiles": "पिन किए गए प्रोफ़ाइल",
+		"manageProfiles": "प्रोफ़ाइल",
+		"pinnedModels": "पिन किए गए मॉडल",
+		"allModels": "सभी मॉडल",
+		"usage": "उपयोग",
+		"resetSoon": "जल्द रीसेट होगा",
+		"resetInDaysHours": "{{days}}दिन {{hours}}घंटे में रीसेट",
+		"resetInHoursMinutes": "{{hours}}घंटे {{minutes}}मिनट में रीसेट",
+		"resetInMinutes": "{{minutes}}मिनट में रीसेट",
+		"contextShort": "संदर्भ",
+		"outputShort": "आउटपुट",
+		"reasoningSupported": "रीज़निंग",
+		"reasoningNotSupported": "रीज़निंग समर्थित नहीं है",
+		"imagesSupported": "चित्र (विज़न)",
+		"imagesNotSupported": "चित्र समर्थित नहीं हैं",
+		"cacheSupported": "प्रॉम्प्ट कैश",
+		"cacheNotSupported": "कोई प्रॉम्प्ट कैश नहीं",
+		"toolsSupported": "टूल कॉलिंग",
+		"toolsNotSupported": "टूल समर्थित नहीं हैं",
+		"effortTitle": "रीज़निंग प्रयास",
+		"effortDefault": "ऑटो",
+		"effortDefaultShort": "ऑटो",
+		"effortShort": {
+			"off": "बंद",
+			"minimal": "न्यूनतम",
+			"low": "कम",
+			"medium": "मध्यम",
+			"high": "उच्च",
+			"xhigh": "अति उच्च",
+			"max": "अधिकतम"
+		},
+		"effortLevels": {
+			"none": "कोई नहीं",
+			"minimal": "न्यूनतम",
+			"low": "कम",
+			"medium": "मध्यम",
+			"high": "उच्च",
+			"xhigh": "अतिरिक्त उच्च",
+			"max": "अधिकतम"
+		}
 	},
 	"lockApiConfigAcrossModes": "इस कार्यक्षेत्र में सभी मोड के लिए API कॉन्फ़िगरेशन लॉक करें",
 	"unlockApiConfigAcrossModes": "इस कार्यक्षेत्र में सभी मोड के लिए API कॉन्फ़िगरेशन लॉक है (अनलॉक करने के लिए क्लिक करें)",
@@ -135,7 +186,33 @@
 		"settings": "मोड सेटिंग्स",
 		"description": "विशेष व्यक्तित्व जो Zoo के व्यवहार को अनुकूलित करते हैं।",
 		"searchPlaceholder": "मोड खोजें...",
-		"noResults": "कोई परिणाम नहीं मिला"
+		"noResults": "कोई परिणाम नहीं मिला",
+		"modes": {
+			"architect": {
+				"name": "आर्किटेक्ट",
+				"description": "कार्यान्वयन से पहले योजना और डिज़ाइन बनाएं"
+			},
+			"code": {
+				"name": "कोड",
+				"description": "कोड लिखें, संशोधित करें और रिफैक्टर करें"
+			},
+			"ask": {
+				"name": "पूछें",
+				"description": "उत्तर और स्पष्टीकरण प्राप्त करें"
+			},
+			"debug": {
+				"name": "डीबग",
+				"description": "सॉफ़्टवेयर समस्याओं का निदान और समाधान करें"
+			},
+			"orchestrator": {
+				"name": "ऑर्केस्ट्रेटर",
+				"description": "कई मोड में कार्यों का समन्वय करें"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "कार्य के अनुसार स्वतः अनुकूलित होता है"
+			}
+		}
 	},
 	"errorReadingFile": "फ़ाइल पढ़ने में त्रुटि",
 	"noValidImages": "कोई मान्य चित्र प्रोसेस नहीं किया गया",
@@ -207,7 +284,8 @@
 		"wantsToGenerateImage": "Zoo एक छवि बनाना चाहता है",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo कार्यक्षेत्र के बाहर एक छवि बनाना चाहता है",
 		"wantsToGenerateImageProtected": "Zoo एक संरक्षित स्थान पर छवि बनाना चाहता है",
-		"didGenerateImage": "Zoo ने एक छवि बनाई"
+		"didGenerateImage": "Zoo ने एक छवि बनाई",
+		"outsideWorkspaceBadge": "प्रोजेक्ट से बाहर"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo इस निर्देशिका में शीर्ष स्तर की फ़ाइलें देखना चाहता है",
@@ -295,7 +373,18 @@
 		"triggerLabel_other": "{{count}} स्वतः-अनुमोदित",
 		"triggerLabelAll": "BRRR",
 		"enabled": "सक्षम",
-		"toggleAriaLabel": "स्वतः-अनुमोदन टॉगल करें"
+		"toggleAriaLabel": "स्वतः-अनुमोदन टॉगल करें",
+		"askForApproval": "अनुमोदन मांगें",
+		"executeScopeDcg": "कमांड: DCG सुरक्षा",
+		"executeScopeAll": "कमांड: सभी (*)",
+		"executeScopeList": "कमांड: अनुमति सूची ({{count}})",
+		"allowAllCommands": "सभी (*)",
+		"outsideScopeAsk": "प्रोजेक्ट से बाहर: पूछें",
+		"outsideScopeNoProject": "कोई प्रोजेक्ट नहीं: बाहर पूछेगा",
+		"outsideScopeRisky": "प्रोजेक्ट से बाहर: जोखिम भरा",
+		"outsideWorkspaceAllow": "अनुमति दें",
+		"outsideWorkspaceAllowed": "चालू",
+		"outsideWorkspaceTooltip": "सावधानी: सक्रिय ऑटो-अप्रूव नियमों को प्रोजेक्ट के बाहर फ़ाइलों, कमांड और ब्राउज़र पर बिना पूछे चलने देता है।"
 	},
 	"reasoning": {
 		"thinking": "विचार कर रहा है",
@@ -326,7 +415,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "इनपुट में कॉपी करें (या Shift + क्लिक)",
-		"timerPrefix": "ऑटो-अनुमोदन सक्षम है। {{seconds}}s में चयन किया जा रहा है…"
+		"timerPrefix": "ऑटो-अनुमोदन सक्षम है। {{seconds}}s में चयन किया जा रहा है…",
+		"recommended": "अनुशंसित",
+		"otherPlaceholder": "अपना उत्तर लिखें…",
+		"otherRowPlaceholder": "अन्य (अपना उत्तर लिखें)",
+		"multiSelect": "बहु-चयन",
+		"continue": "जारी रखें",
+		"skip": "छोड़ें",
+		"submit": "सबमिट करें",
+		"submitSelected": "सबमिट करें ({{count}})",
+		"prevQuestion": "पिछला प्रश्न",
+		"nextQuestion": "अगला प्रश्न",
+		"collapse": "समेटें",
+		"expand": "विस्तार करें"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} रिलीज़ हो गया",
@@ -442,15 +543,16 @@
 	},
 	"queuedMessages": {
 		"title": "कतार में संदेश",
-		"clickToEdit": "संदेश संपादित करने के लिए क्लिक करें"
+		"clickToEdit": "संदेश संपादित करने के लिए क्लिक करें",
+		"sendNow": "अभी भेजें",
+		"edit": "संपादित करें",
+		"delete": "हटाएं"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo एक स्लैश कमांड चलाना चाहता है",
 		"didRun": "Zoo ने एक स्लैश कमांड चलाया"
 	},
 	"todo": {
-		"partial": "{{total}} में से {{completed}} टू-डू हो गए",
-		"complete": "{{total}} टू-डू हो गए",
 		"updated": "टू-डू सूची अपडेट की गई",
 		"listUpdated": "टू-डू सूची अपडेट की गई",
 		"userEdit": "उपयोगकर्ता का संपादन",
@@ -490,11 +592,11 @@
 		"openSettings": "सेटिंग्स खोलें"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code में साइन इन करें",
+		"signIn": "Zoo Cloud में साइन इन करें",
 		"goToDashboard": "डैशबोर्ड पर जाएँ",
 		"signOut": "साइन आउट करें",
 		"avatarAlt": "अवतार",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "कनेक्टेड"
 	},
 	"arguments": "आर्ग्युमेंट्स:",
@@ -508,5 +610,132 @@
 	"diffView": {
 		"hiddenLines_one": "{{count}} छिपी हुई पंक्ति",
 		"hiddenLines_other": "{{count}} छिपी हुई पंक्तियाँ"
+	},
+	"selectProfile": "प्रोफ़ाइल चुनें",
+	"projectSelector": {
+		"openFolder": "फ़ोल्डर खोलें",
+		"noProject": "कोई प्रोजेक्ट नहीं",
+		"currentProject": "प्रोजेक्ट: {{name}}",
+		"selectProject": "प्रोजेक्ट चुनें",
+		"searchPlaceholder": "प्रोजेक्ट खोजें..."
+	},
+	"addPhotos": "फ़ोटो जोड़ें",
+	"mentionFile": "फ़ाइल का उल्लेख करें",
+	"composerActions": "कंपोज़र क्रियाएं",
+	"composerMenu": {
+		"files": "फ़ाइलें",
+		"folder": "फ़ोल्डर",
+		"mentions": "उल्लेख",
+		"actions": "क्रियाएं",
+		"browser": "ब्राउज़र",
+		"browserOn": "चालू",
+		"browserOff": "बंद",
+		"sandbox": "सैंडबॉक्स",
+		"sandboxOn": "चालू",
+		"sandboxOff": "बंद"
+	},
+	"browser": {
+		"wantsTo": "Zoo एक ब्राउज़र क्रिया चलाना चाहता है ({{action}})",
+		"did": "Zoo ने एक ब्राउज़र क्रिया चलाई ({{action}})",
+		"actions": {
+			"launch": "पेज खोलें",
+			"click": "क्लिक",
+			"type": "टेक्स्ट टाइप करें",
+			"fill": "फ़ील्ड भरें",
+			"press_key": "कुंजी दबाएं",
+			"wait": "प्रतीक्षा करें",
+			"hover": "होवर करें",
+			"scroll_down": "नीचे स्क्रॉल करें",
+			"scroll_up": "ऊपर स्क्रॉल करें",
+			"close": "ब्राउज़र बंद करें"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo {{count}} सबएजेंट चलाना चाहता है",
+		"running": "सबएजेंट ({{completed}}/{{total}})",
+		"completed": "सबएजेंट ({{completed}}/{{total}} पूर्ण)",
+		"readOnly": "केवल पढ़ने योग्य",
+		"writeWorktree": "worktree",
+		"writeShared": "लेखन",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} फ़ाइल(ें)",
+		"worktreeBranch": "ब्रांच",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "मर्ज करें",
+		"discardWorktree": "त्यागें",
+		"worktreeMerged": "Worktree मुख्य कार्यक्षेत्र में मर्ज किया गया",
+		"worktreeDiscarded": "Worktree परिवर्तन त्याग दिए गए"
+	},
+	"plan": {
+		"wantsToPresent": "प्रस्तावित योजना",
+		"presented": "योजना",
+		"approve": "अनुमोदित करें और लागू करें",
+		"revise": "योजना संशोधित करें"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo URL प्राप्त करना चाहता है",
+		"fetchedUrl": "URL प्राप्त किया गया",
+		"wantsToSearchWeb": "Zoo वेब पर खोजना चाहता है",
+		"searchedWeb": "वेब पर खोजा गया",
+		"wantsToCheckDiagnostics": "Zoo डायग्नोस्टिक्स की जांच करना चाहता है",
+		"checkedDiagnostics": "डायग्नोस्टिक्स की जांच की गई",
+		"workspaceScope": "कार्यक्षेत्र",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "सबएजेंट को संदेश भेजें",
+		"mergeWorktree": "सबएजेंट worktree मर्ज करें",
+		"discardWorktree": "सबएजेंट worktree त्यागें",
+		"memoryAction": "मेमोरी ({{action}})",
+		"readBackground": "पृष्ठभूमि कमांड आउटपुट पढ़ें",
+		"stopBackground": "पृष्ठभूमि कमांड रोकें",
+		"widgetTitle": "इंटरैक्टिव विजेट",
+		"widgetLoading": "इंटरैक्टिव विजेट बनाया जा रहा है..."
+	},
+	"markdown": {
+		"widgetTitle": "इंटरैक्टिव विजेट",
+		"alerts": {
+			"note": "नोट",
+			"tip": "सुझाव",
+			"important": "महत्वपूर्ण",
+			"warning": "चेतावनी",
+			"caution": "सावधानी"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} तक काम किया",
+		"working": "कार्य जारी है",
+		"running": "चल रहा है: {{action}}",
+		"steps_one": "{{count}} चरण",
+		"steps_other": "{{count}} चरण",
+		"actions": {
+			"readingFiles": "फ़ाइलें पढ़ना",
+			"editingFiles": "फ़ाइलें संपादित करना",
+			"searchingCode": "कोड खोजना",
+			"runningCommand": "कमांड",
+			"browsing": "ब्राउज़र",
+			"thinking": "तर्क",
+			"updatingPlan": "चरण अपडेट",
+			"working": "कार्य"
+		}
+	},
+	"liveChecklist": {
+		"title": "कार्य प्रगति",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"runSummary": {
+		"thinking": "Working",
+		"idle": "Ready",
+		"steps": "{{count}} steps",
+		"subagents": "{{running}}/{{total}} subagents",
+		"checks": "{{passed}} checks ok · {{failed}} not ok",
+		"context": "{{used}}k context",
+		"todos": "Plan: {{done}}/{{total}} done",
+		"categories": {
+			"read": "Read",
+			"edit": "Edit",
+			"command": "Command",
+			"search": "Search",
+			"browser": "Browser",
+			"other": "Tools"
+		}
 	}
 }

@@ -29,6 +29,7 @@ import type {
 } from "../index"
 import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { handleOpenAIError } from "./utils/error-handler"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 import {
 	hasUsableTimeout,
 	toSdkTimeoutMs,
@@ -185,7 +186,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		const inputTokens = requestyUsage?.prompt_tokens || 0
 		const outputTokens = requestyUsage?.completion_tokens || 0
 		const cacheWriteTokens = requestyUsage?.prompt_tokens_details?.caching_tokens || 0
-		const cacheReadTokens = requestyUsage?.prompt_tokens_details?.cached_tokens || 0
+		const cacheReadTokens = extractCacheReadTokens(requestyUsage) ?? 0
 		const { totalCost } = modelInfo
 			? calculateApiCostOpenAI(modelInfo, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens)
 			: { totalCost: 0 }
@@ -219,9 +220,17 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 			...convertToOpenAiMessages(messages),
 		]
 
+		const effectiveEffort =
+			info.supportsReasoningEffort &&
+			this.options.reasoningEffort === undefined &&
+			this.options.enableReasoningEffort !== false &&
+			metadata?.reasoningEffort
+				? metadata.reasoningEffort
+				: reasoning_effort
+
 		// Map extended efforts to OpenAI Chat Completions-accepted values (omit unsupported)
-		const allowedEffort = (["low", "medium", "high"] as const).includes(reasoning_effort as any)
-			? (reasoning_effort as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming["reasoning_effort"])
+		const allowedEffort = (["low", "medium", "high"] as const).includes(effectiveEffort as any)
+			? (effectiveEffort as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming["reasoning_effort"])
 			: undefined
 
 		const completionParams: RequestyChatCompletionParamsStreaming = {

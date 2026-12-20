@@ -95,7 +95,10 @@ describe("enhancePrompt", () => {
 
 		expect(result).toBe("Enhanced prompt")
 		const handler = buildApiHandler(mockApiConfig)
-		expect(requireCompletionHandler(handler).completePrompt).toHaveBeenCalledWith(`Test prompt`, undefined)
+		expect(requireCompletionHandler(handler).completePrompt).toHaveBeenCalledWith(
+			`Test prompt`,
+			expect.objectContaining({ abortSignal: expect.any(AbortSignal), timeoutMs: 60_000 }),
+		)
 	})
 
 	it("disposes each handler it builds, after success and after failure", async () => {
@@ -149,7 +152,7 @@ describe("enhancePrompt", () => {
 		const handler = buildApiHandler(mockApiConfig)
 		expect(requireCompletionHandler(handler).completePrompt).toHaveBeenCalledWith(
 			`${customEnhancePrompt}\n\nTest prompt`,
-			undefined,
+			expect.objectContaining({ abortSignal: expect.any(AbortSignal), timeoutMs: 60_000 }),
 		)
 	})
 
