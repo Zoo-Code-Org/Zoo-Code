@@ -121,6 +121,41 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.3 Flash is Zhipu's fast multimodal coding and agent model with a 1M context window and configurable reasoning effort. Available via the Opencode Go plan.",
 	},
+	"glm-5.4": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `glm-5.4` (released 2026-12-03): 1M context, 131k max output, image
+		// input, and always-on reasoning with effort (Low/High/Max).
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
+	"glm-5.3-fast": {
+		// Go-exclusive high-throughput serving of the GLM-5.3 checkpoint
+		// (canonical id zhipuai/glm-5.3, live since 2026-12-20); text-only on Go.
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 2.8,
+		outputPrice: 8.8,
+		cacheReadsPrice: 0.52,
+		description:
+			"GLM-5.3 Fast serves the GLM-5.3 model on a high-throughput endpoint for long-horizon coding and agent tasks, with 128k max output and always-on reasoning. Available via the Opencode Go plan.",
+	},
 	"glm-5.2": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,
@@ -155,6 +190,41 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct ($2 in / $0.20 cache / $10 out per 1M tokens).
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is the first model of the K3.1 series and Kimi's most capable flagship: a 3T-class multimodal model with a 1M context window and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro-fast": {
+		// Go-exclusive high-throughput serving of the Kimi K3.1 Pro checkpoint
+		// (canonical id moonshotai/kimi-k3.1-pro, live since 2026-12-20).
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 4.0,
+		outputPrice: 20.0,
+		cacheReadsPrice: 0.4,
+		description:
+			"Kimi K3.1 Pro Fast serves the Kimi K3.1 Pro checkpoint on a high-throughput endpoint for long-horizon agent tasks, with the same 1M context window and always-on reasoning. Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -211,6 +281,23 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.006,
 		description:
 			"LongCat 2.0 is Meituan's long-context reasoning and coding model with a 1M context window. Available via the Opencode Go plan.",
+	},
+	"longcat-2.5": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `longcat-2.5` (released 2026-11-02): 1M context, 262k max output,
+		// image input, and a reasoning on/off toggle.
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningBinary: true,
+		preserveReasoning: true,
+		inputPrice: 0.3,
+		outputPrice: 1.2,
+		cacheReadsPrice: 0.006,
+		description:
+			"LongCat 2.5 is Meituan's multimodal reasoning and coding model for long-horizon agent tasks, with visual understanding and a 1M context window. Available via the Opencode Go plan.",
 	},
 
 	// --- Xiaomi MiMo ---
@@ -355,6 +442,63 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.06,
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
+	},
+	"minimax-m3.1-flash": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `minimax-m3.1-flash` (released 2026-10-19): 1M context, multimodal
+		// input, and always-on thinking served over chat completions, so cache
+		// reads are billed at the gateway's server-side cache rate.
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window, image and video input, and always-on thinking. Available via the Opencode Go plan.",
+	},
+	"minimax-m4": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `minimax-m4` (released 2026-12-03): 1M context, 262k max output,
+		// image/video input, and always-on reasoning with effort
+		// (low/high/xhigh/max, default max). Chat completions is the gateway's
+		// recommended format, so server-side cache reads bill at cacheReadsPrice.
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M context window, and always-on interleaved thinking, built for long-horizon agent and coding tasks. Available via the Opencode Go plan.",
+	},
+
+	// --- StepFun ---
+	"step-5": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `step-5` (released 2026-12-01): 1M context, 65k max output, image and
+		// video input, and configurable reasoning effort (low through max).
+		maxTokens: 65_536,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		preserveReasoning: true,
+		inputPrice: 1.0,
+		outputPrice: 2.7,
+		cacheReadsPrice: 0.1,
+		description:
+			"Step 5 is StepFun's flagship model for agentic work, coding, and professional tasks, with native text, image, and video input and a 1M context window. Available via the Opencode Go plan.",
 	},
 
 	// --- Alibaba Qwen ---
@@ -576,6 +720,43 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Hunyuan 4 Preview is Tencent's long-context reasoning and coding model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	hy4: {
+		// Capabilities and pricing mirror the live Go /models payload for `hy4`
+		// (released 2026-11-04): ~1M context, 65k max output, image input, and a
+		// none/high reasoning effort pair.
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["none", "high"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.834,
+		outputPrice: 2.501,
+		cacheReadsPrice: 0.042,
+		description:
+			"Hunyuan 4 is Tencent's next-generation multimodal productivity model with enhanced agent and complex-task execution capabilities and a 1M context window. Available via the Opencode Go plan.",
+	},
+	"hy4-flash": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `hy4-flash` (released 2026-11-30), the lower-cost Hunyuan 4 tier.
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["none", "high"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.07,
+		outputPrice: 0.281,
+		cacheReadsPrice: 0.003,
+		description:
+			"Hunyuan 4 Flash is Tencent's lower-cost Hunyuan 4 tier for everyday agent and productivity tasks, with image understanding and a 1M context window. Available via the Opencode Go plan.",
+	},
 	hy3: {
 		maxTokens: 64_000,
 		contextWindow: 256_000,
@@ -720,6 +901,58 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Grok 4.6 is xAI's multimodal reasoning and agent model with a 500k context window. Available via the Opencode Go plan.",
 	},
+	"grok-4.7": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `grok-4.7` (released 2026-09-21): 500k context and output, long-context
+		// pricing above 200k prompt tokens, and a Responses-only wire format.
+		maxTokens: 500_000,
+		contextWindow: 500_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		inputPrice: 2.0,
+		outputPrice: 6.0,
+		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"Grok 4.7 is xAI's frontier model for long-running agents, coding, knowledge work, and visual projects, with a 500k context window. Available via the Opencode Go plan.",
+	},
+
+	// --- Anthropic ---
+	"claude-haiku-5-5": {
+		// Capabilities and pricing mirror the live Go /models payload for
+		// `claude-haiku-5-5` (released 2026-10-07): 1M context, 128k max output,
+		// tiered pricing above 100k prompt tokens, and an Anthropic Messages-only
+		// wire format with adaptive-thinking on/off toggling.
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: false,
+		supportsReasoningBinary: true,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheWritesPrice: 0.125,
+		cacheReadsPrice: 0.01,
+		longContextPricing: {
+			thresholdTokens: 100_000,
+			inputPriceMultiplier: 5,
+			outputPriceMultiplier: 5,
+			cacheWritesPriceMultiplier: 5,
+			cacheReadsPriceMultiplier: 5,
+		},
+		description:
+			"Claude Haiku 5.5 is Anthropic's fastest Claude model, built for responsive assistance, classification, and lightweight agents. Available via the Opencode Go plan.",
+	},
 	"muse-spark-1.3-contributor": {
 		maxTokens: 131_072,
 		contextWindow: 1_048_576,
@@ -780,6 +1013,8 @@ export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
 	"minimax-m3",
 	"minimax-m2.7",
 	"minimax-m2.5",
+	// --- Anthropic ---
+	"claude-haiku-5-5",
 ])
 
 /**
@@ -804,6 +1039,7 @@ export const OPENCODE_GO_RESPONSES_FORMAT_MODELS = new Set<string>([
 	"gpt-6-luna",
 	// --- xAI ---
 	"grok-4.6",
+	"grok-4.7",
 	// --- Meta ---
 	"muse-spark-1.3-contributor",
 	"muse-spark-1.2-contributor",
