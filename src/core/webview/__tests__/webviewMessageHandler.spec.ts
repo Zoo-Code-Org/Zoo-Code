@@ -18,6 +18,7 @@ vi.mock("../../../api", () => ({
 }))
 vi.mock("../../../services/zoo-code-auth", () => ({
 	disconnectZooCode: vi.fn().mockResolvedValue(undefined),
+	getCachedZooCodeToken: vi.fn().mockReturnValue(""),
 }))
 vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 	getLMStudioModels: vi.fn(),
@@ -1170,6 +1171,32 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 			},
 		})
 	})
+
+	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+		"uses only a Pass profile fallback for Pass discovery (active: %s)",
+		async (apiProvider) => {
+			mockClineProvider.getState = vi
+				.fn()
+				.mockResolvedValue({ apiConfiguration: { apiProvider, zooSessionToken: "profile-token" } })
+			mockGetModels.mockResolvedValue({})
+			await webviewMessageHandler(mockClineProvider, {
+				type: "requestRouterModels",
+				requestId: "pass-discovery",
+				values: { provider: providerIdentifiers.zooPass },
+			})
+
+			expect(mockGetModels).toHaveBeenCalledExactlyOnceWith(
+				{
+					provider: providerIdentifiers.zooPass,
+					apiKey: apiProvider === providerIdentifiers.zooPass ? "profile-token" : undefined,
+				},
+				expect.anything(),
+			)
+			expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "routerModels", requestId: "pass-discovery" }),
+			)
+		},
+	)
 
 	it("successfully fetches models from all providers", async () => {
 		const mockModels: ModelRecord = {

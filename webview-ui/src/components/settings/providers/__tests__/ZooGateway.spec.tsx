@@ -1,11 +1,9 @@
-import { providerIdentifiers } from "@roo-code/types"
+import { providerIdentifiers, resolveZooPassModelId } from "@roo-code/types"
 import React from "react"
 import { fireEvent, render, screen, waitFor } from "@/utils/test-utils"
 import type { ModelInfo, ProviderSettings, RouterModels } from "@roo-code/types"
 
-import type { ModelPicker as ModelPickerComponent } from "../../ModelPicker"
-
-import { ZooGateway, ZooPass, pickZooGatewayDefaultModelId, pickZooPassDefaultModelId } from "../ZooGateway"
+import { ZooGateway, ZooPass, pickZooGatewayDefaultModelId } from "../ZooGateway"
 
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
@@ -28,23 +26,6 @@ vi.mock("@src/context/ExtensionStateContext", () => ({
 
 vi.mock("@src/oauth/urls", () => ({
 	getZooCodeAuthUrl: () => "https://www.zoocode.dev/dashboard/connect",
-}))
-
-vi.mock("../../ModelPicker", () => ({
-	ModelPicker: ({
-		defaultModelId,
-		models,
-		modelIdKey,
-		setApiConfigurationField,
-	}: React.ComponentProps<typeof ModelPickerComponent>) => (
-		<div data-testid="model-picker" data-default-model={defaultModelId}>
-			{Object.keys(models ?? {}).map((id) => (
-				<button key={id} onClick={() => setApiConfigurationField(modelIdKey, id)}>
-					{id}
-				</button>
-			))}
-		</div>
-	),
 }))
 
 const baseInfo: ModelInfo = {
@@ -119,7 +100,7 @@ describe("ZooGateway component", () => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith(
 				"zooGatewayModelId",
 				"anthropic/claude-sonnet-4.5",
-				false,
+				true,
 			)
 		})
 	})
@@ -207,18 +188,16 @@ describe("ZooGateway component", () => {
 	})
 })
 
-describe("pickZooPassDefaultModelId", () => {
+describe("resolveZooPassModelId", () => {
 	it("prefers the Zoo Pass default when the pass lists it", () => {
-		expect(pickZooPassDefaultModelId(["deepseek/deepseek-v4.1-flash-1214", "zai/glm-5.3-flash"])).toBe(
+		expect(resolveZooPassModelId(["deepseek/deepseek-v4.1-flash-1214", "zai/glm-5.3-flash"])).toBe(
 			"zai/glm-5.3-flash",
 		)
 	})
 
 	it("uses the first listed model otherwise, and the static default when the list is empty", () => {
-		expect(pickZooPassDefaultModelId(["deepseek/deepseek-v4.1-flash-1214"])).toBe(
-			"deepseek/deepseek-v4.1-flash-1214",
-		)
-		expect(pickZooPassDefaultModelId([])).toBe("zai/glm-5.3-flash")
+		expect(resolveZooPassModelId(["deepseek/deepseek-v4.1-flash-1214"])).toBe("deepseek/deepseek-v4.1-flash-1214")
+		expect(resolveZooPassModelId([])).toBe("zai/glm-5.3-flash")
 	})
 })
 
@@ -235,10 +214,11 @@ it("shows only the Pass catalog and distinguishes initialization from selection"
 			organizationAllowList={{ allowAll: true, providers: {} }}
 		/>,
 	)
-	expect(screen.queryByRole("button", { name: "anthropic/claude-sonnet-4" })).not.toBeInTheDocument()
-	expect(screen.getByRole("button", { name: "zai/glm-5.3-flash" })).toBeInTheDocument()
+	fireEvent.click(screen.getByTestId("model-picker-button"))
+	expect(screen.queryByTestId("model-option-anthropic/claude-sonnet-4")).not.toBeInTheDocument()
+	expect(screen.getByTestId("model-option-zai/glm-5.3-flash")).toBeInTheDocument()
 	expect(setApiConfigurationField).toHaveBeenCalledTimes(1)
 	expect(setApiConfigurationField).toHaveBeenCalledWith("zooPassModelId", "zai/glm-5.3-flash", false)
-	fireEvent.click(screen.getByRole("button", { name: "deepseek/deepseek-v4.1-flash-1214" }))
+	fireEvent.click(screen.getByTestId("model-option-deepseek/deepseek-v4.1-flash-1214"))
 	expect(setApiConfigurationField).toHaveBeenLastCalledWith("zooPassModelId", "deepseek/deepseek-v4.1-flash-1214")
 })

@@ -11,7 +11,6 @@ let secretStorage: vscode.SecretStorage | undefined
 
 // In-memory cache for synchronous access in ZooCodeHandler hot path
 let _cachedToken: string | undefined = undefined
-let _sessionCleared = false
 let _cachedUserName: string | undefined = undefined
 let _cachedUserEmail: string | undefined = undefined
 let _cachedUserImage: string | undefined = undefined
@@ -26,7 +25,6 @@ export async function initZooCodeAuth(context: vscode.ExtensionContext): Promise
 
 	// Pre-load the token and user info into memory on init so ZooCodeHandler can access them synchronously
 	_cachedToken = await secretStorage.get(ZOO_CODE_TOKEN_KEY)
-	_sessionCleared = false
 	_cachedUserName = await secretStorage.get(ZOO_CODE_USER_NAME_KEY)
 	_cachedUserEmail = await secretStorage.get(ZOO_CODE_USER_EMAIL_KEY)
 	_cachedUserImage = await secretStorage.get(ZOO_CODE_USER_IMAGE_KEY)
@@ -34,20 +32,20 @@ export async function initZooCodeAuth(context: vscode.ExtensionContext): Promise
 	// Validate persisted auth state on init before reporting the user as connected.
 	// Network errors / 5xx ("unreachable") leave the cached session in place so a
 	// transient backend blip doesn't force users to sign in again.
-	if (_cachedToken) {
-		const result = await verifyZooCodeToken()
-		if (result === "invalid") {
+	const startupToken = _cachedToken
+	if (startupToken) {
+		const result = await verifyZooCodeToken(startupToken)
+		if (result === "invalid" && (await clearZooCodeToken(startupToken))) {
 			await clearZooCodeUserInfo()
-			await clearZooCodeToken()
 		}
 	}
 
 	// Watch for secret changes and update cache
 	context.secrets.onDidChange((e) => {
 		if (e.key === ZOO_CODE_TOKEN_KEY) {
-			secretStorage?.get(ZOO_CODE_TOKEN_KEY).then((token) => {
-				_cachedToken = token
-			})
+			void queueTokenMutation(async () => {
+				_cachedToken = await secretStorage?.get(ZOO_CODE_TOKEN_KEY)
+			}).catch(() => console.warn("[Zoo Code] Could not read the updated session"))
 		}
 		if (e.key === ZOO_CODE_USER_NAME_KEY) {
 			secretStorage?.get(ZOO_CODE_USER_NAME_KEY).then((name) => {
@@ -78,13 +76,8 @@ export function getCachedZooCodeToken(): string {
  * or 401 clear, profile tokens are ignored so stale credentials cannot be reused.
  */
 export function resolveZooGatewaySessionToken(profileToken?: string): string | undefined {
-	if (_cachedToken) {
-		return _cachedToken
-	}
-	if (_sessionCleared) {
-		return undefined
-	}
-	return profileToken || undefined
+	// An empty value marks explicit sign-out and survives a restart.
+	return (_cachedToken ?? profileToken) || undefined
 }
 
 export function getCachedZooCodeUserInfo(): { name?: string; email?: string; image?: string } {
@@ -100,6 +93,11 @@ export async function getZooCodeToken(): Promise<string | undefined> {
 	return secretStorage.get(ZOO_CODE_TOKEN_KEY)
 }
 
+// Legacy profile tokens are only a fallback before this installation manages a Zoo session.
+export async function hasManagedZooCodeSession(): Promise<boolean> {
+	return (await getZooCodeToken()) !== undefined
+}
+
 let tokenMutation: Promise<unknown> = Promise.resolve()
 
 function queueTokenMutation<T>(mutate: () => Promise<T>): Promise<T> {
@@ -113,7 +111,6 @@ export function setZooCodeToken(token: string): Promise<void> {
 		if (!secretStorage) return
 		await secretStorage.store(ZOO_CODE_TOKEN_KEY, token)
 		_cachedToken = token
-		_sessionCleared = false
 	})
 }
 
@@ -159,15 +156,19 @@ export async function clearZooCodeUserInfo(): Promise<void> {
 	_cachedUserImage = undefined
 }
 
-export function clearZooCodeToken(expectedToken?: string, profileToken?: string): Promise<boolean> {
+export function clearZooCodeToken(expectedToken?: string | null, profileToken?: string): Promise<boolean> {
 	return queueTokenMutation(async () => {
-		if (expectedToken !== undefined && resolveZooGatewaySessionToken(profileToken) !== expectedToken) {
+		const storedToken = secretStorage ? await secretStorage.get(ZOO_CODE_TOKEN_KEY) : _cachedToken
+		_cachedToken = storedToken
+		const currentToken = (storedToken ?? profileToken) || null
+		if (expectedToken !== undefined && currentToken !== expectedToken) {
+			console.info("[Zoo Code] Session changed before cleanup")
 			return false
 		}
 
-		await secretStorage?.delete(ZOO_CODE_TOKEN_KEY)
-		_cachedToken = undefined
-		_sessionCleared = true
+		await secretStorage?.store(ZOO_CODE_TOKEN_KEY, "")
+		_cachedToken = ""
+		console.info("[Zoo Code] Session cleared")
 		return true
 	})
 }
@@ -228,8 +229,8 @@ export async function handleAuthCallback(token: string): Promise<boolean> {
  *
  * This function has no side-effects; callers are responsible for acting on the result.
  */
-export async function verifyZooCodeToken(): Promise<"valid" | "invalid" | "unreachable"> {
-	const token = await getZooCodeToken()
+export async function verifyZooCodeToken(expectedToken?: string): Promise<"valid" | "invalid" | "unreachable"> {
+	const token = expectedToken ?? (await getZooCodeToken())
 	if (!token) return "invalid"
 
 	const baseUrl = getZooCodeBaseUrl()
@@ -261,6 +262,8 @@ export async function isZooCodeAuthenticated(): Promise<boolean> {
 
 export async function disconnectZooCode(): Promise<void> {
 	const token = await getZooCodeToken()
+	if (!(await clearZooCodeToken(token || null))) return
+	await clearZooCodeUserInfo()
 	if (token) {
 		const baseUrl = getZooCodeBaseUrl()
 
@@ -274,7 +277,6 @@ export async function disconnectZooCode(): Promise<void> {
 			// Ignore errors during revocation
 		}
 	}
-	await clearZooCodeToken()
-	await clearZooCodeUserInfo()
+	console.info("[Zoo Code] Signed out")
 	vscode.window.showInformationMessage(t("common:zooAuth.info.disconnected"))
 }

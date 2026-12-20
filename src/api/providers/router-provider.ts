@@ -39,6 +39,7 @@ export abstract class RouterProvider extends BaseProvider {
 		this.defaultModelId = defaultModelId
 		this.defaultModelInfo = defaultModelInfo
 		this.apiKey = apiKey
+		this.catalogApiKey = apiKey
 
 		this.client = new OpenAI({
 			baseURL,
@@ -52,11 +53,26 @@ export abstract class RouterProvider extends BaseProvider {
 	}
 
 	private modelFetchPromise?: Promise<{ id: string; info: ModelInfo }>
-	/** Last catalog refresh attempt per missing model id (ms), for negative caching. */
-	private missingModelRefreshAt = new Map<string, number>()
+	private catalogApiKey?: string
+
+	protected getCatalogApiKey(): string | undefined {
+		return this.apiKey
+	}
+
+	private syncCatalogApiKey(apiKey: string | undefined): void {
+		if (this.catalogApiKey === apiKey) return
+		this.catalogApiKey = apiKey
+		this.models = {}
+		this.missingModelRefreshAt = undefined
+		this.modelFetchPromise = undefined
+	}
+	/** Last lookup for this handler’s configured model, when the catalog did not contain it. */
+	private missingModelRefreshAt?: number
 	private static readonly MISSING_MODEL_RETRY_MS = 5 * 60 * 1000
 
-	public async fetchModel() {
+	public async fetchModel(): Promise<{ id: string; info: ModelInfo }> {
+		const apiKey = this.getCatalogApiKey()
+		this.syncCatalogApiKey(apiKey)
 		// Refetch when the selected model is missing — a stale non-empty map
 		// would otherwise keep serving defaultModelInfo prices for cost estimates.
 		const id = this.modelId || this.defaultModelId
@@ -66,7 +82,7 @@ export abstract class RouterProvider extends BaseProvider {
 
 		// After a catalog fetch that still lacks this id, don't hammer getModels
 		// on every createMessage; retry only after the negative-cache window.
-		const lastMissingAttempt = this.missingModelRefreshAt.get(id)
+		const lastMissingAttempt = this.missingModelRefreshAt
 		if (
 			lastMissingAttempt !== undefined &&
 			Date.now() - lastMissingAttempt < RouterProvider.MISSING_MODEL_RETRY_MS
@@ -77,33 +93,31 @@ export abstract class RouterProvider extends BaseProvider {
 		if (!this.modelFetchPromise) {
 			const fetchOptions = {
 				provider: this.name,
-				apiKey: this.apiKey,
+				apiKey,
 				baseUrl: this.client.baseURL,
 			}
 
-			this.modelFetchPromise = (async () => {
+			const fetch = (async () => {
 				let models = await getModels(fetchOptions, this)
-				this.models = models
 
 				// getModels may return a shared cached catalog that predates this
 				// model. Force a provider refresh before recording a miss so
 				// newly listed models are not blocked for MISSING_MODEL_RETRY_MS.
 				// Auth-scoped providers already bypass that cache in getModels;
-				// a second live lookup cannot repair a stale shared-cache result.
+				// a miss already reflects a live response, so skip a second request.
 				if (!models[id] && !this.getModelCacheScope()?.authScoped) {
 					models = await refreshModels(fetchOptions, this)
-					this.models = models
 				}
 
-				if (models[id]) {
-					this.missingModelRefreshAt.delete(id)
-				} else {
-					this.missingModelRefreshAt.set(id, Date.now())
-				}
+				if (apiKey !== this.getCatalogApiKey()) return this.fetchModel()
+				this.models = models
+
+				this.missingModelRefreshAt = models[id] ? undefined : Date.now()
 				return this.getModel()
 			})().finally(() => {
-				this.modelFetchPromise = undefined
+				if (this.modelFetchPromise === fetch) this.modelFetchPromise = undefined
 			})
+			this.modelFetchPromise = fetch
 		}
 
 		return this.modelFetchPromise
@@ -127,14 +141,20 @@ export abstract class RouterProvider extends BaseProvider {
 		await detachOnAbort(fetch, signal)
 	}
 
+	protected resolveCatalogModelId(id: string): string {
+		return id
+	}
+
 	override getModel(): { id: string; info: ModelInfo } {
+		const apiKey = this.getCatalogApiKey()
+		this.syncCatalogApiKey(apiKey)
 		// Use `||` (not `??`) so an empty-string modelId also falls back to the default,
 		// guaranteeing a non-empty id rather than forwarding "" to the API as an invalid
 		// request. Note this guarantees non-empty, not viable: defaultModelId is provider-
 		// supplied and may not be a model that actually exists on the user's server (e.g.
 		// OpenAI-compatible have no inherent default), so a configured-but-empty selection
 		// can still resolve to a model the server rejects.
-		const id = this.modelId || this.defaultModelId
+		const id = this.resolveCatalogModelId(this.modelId || this.defaultModelId)
 
 		// First check instance models (populated by fetchModel)
 		if (this.models[id]) {
@@ -148,7 +168,7 @@ export abstract class RouterProvider extends BaseProvider {
 			{
 				provider: this.name,
 				baseUrl: this.client.baseURL,
-				apiKey: this.apiKey,
+				apiKey,
 			},
 			this,
 		)

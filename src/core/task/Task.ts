@@ -4897,9 +4897,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
-						} else if (error instanceof OutputTokenLimitError) {
-							// Truncation repeats on an identical request, so never auto-retry it
-							// (even with auto-approval); let the user decide once.
+						} else if (error instanceof OutputTokenLimitError || isZooPassSubscriptionError(error)) {
+							// These errors need a user decision before repeating the request.
 							const { response } = await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {

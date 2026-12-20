@@ -150,7 +150,14 @@ import {
 } from "./worktree"
 
 const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): ApiHandler =>
-	buildApiHandler({ ...apiConfiguration, apiProvider: provider })
+	buildApiHandler({
+		...apiConfiguration,
+		apiProvider: provider,
+		...(provider === providerIdentifiers.zooPass &&
+			apiConfiguration.apiProvider !== provider && {
+				zooSessionToken: undefined,
+			}),
+	})
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -1553,6 +1560,8 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case RouterModelsMessageType.requestRouterModels: {
+			const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
+			const zooToken = getCachedZooCodeToken()
 			const { apiConfiguration } = await provider.getState()
 
 			// Optional single provider filter from webview
@@ -1626,7 +1635,10 @@ export const webviewMessageHandler = async (
 					key: providerIdentifiers.zooPass,
 					options: {
 						provider: providerIdentifiers.zooPass,
-						apiKey: apiConfiguration.zooSessionToken,
+						apiKey:
+							apiConfiguration.apiProvider === providerIdentifiers.zooPass
+								? apiConfiguration.zooSessionToken
+								: undefined,
 					},
 				},
 				{
@@ -1827,7 +1839,10 @@ export const webviewMessageHandler = async (
 				const routerName = modelFetchPromises[index].key
 
 				if (result.status === "fulfilled") {
-					routerModels[routerName] = result.value.models
+					const isZooCatalog =
+						routerName === providerIdentifiers.zooGateway || routerName === providerIdentifiers.zooPass
+					routerModels[routerName] =
+						isZooCatalog && zooToken !== getCachedZooCodeToken() ? {} : result.value.models
 
 					// Ollama and LM Studio settings pages still need these events. They are not fetched here.
 				} else {
@@ -1848,6 +1863,7 @@ export const webviewMessageHandler = async (
 
 			await provider.postMessageToWebview({
 				type: RouterModelsMessageType.routerModels,
+				...(message.requestId && { requestId: message.requestId }),
 				routerModels,
 				values: providerFilter ? { provider: requestedProvider } : undefined,
 			})

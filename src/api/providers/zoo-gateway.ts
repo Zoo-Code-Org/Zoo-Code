@@ -157,13 +157,17 @@ async function surfaceGatewayApiError(
 			return
 		}
 		case "zoo_pass": {
-			const clicked = await vscode.window.showErrorMessage(
-				t(`common:zooAuth.errors.${action.code}`),
-				t("common:zooAuth.buttons.open_zoo_pass"),
+			void Promise.resolve(
+				vscode.window.showErrorMessage(
+					t(`common:zooAuth.errors.${action.code}`),
+					t("common:zooAuth.buttons.open_zoo_pass"),
+				),
 			)
-			if (clicked) {
-				void vscode.env.openExternal(vscode.Uri.parse(`${getZooCodeBaseUrl()}/dashboard/zoo-pass`))
-			}
+				.then(async (clicked) => {
+					if (clicked)
+						await vscode.env.openExternal(vscode.Uri.parse(`${getZooCodeBaseUrl()}/dashboard/zoo-pass`))
+				})
+				.catch(() => console.warn("[Zoo Code] Could not show the Zoo Pass action"))
 			return
 		}
 		case "add_credits": {
@@ -249,14 +253,21 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			this.service === ZOO_GATEWAY_SERVICE && "baseUrl" in options && options.baseUrl
 				? options.baseUrl
 				: `${getZooCodeBaseUrl()}${this.service.apiPath}`
-		return getZooGatewayModels({
-			zooSessionToken: "apiKey" in options ? options.apiKey : undefined,
-			zooGatewayBaseUrl: baseUrl,
-		})
+		return getZooGatewayModels(
+			{
+				zooSessionToken: "apiKey" in options ? options.apiKey : undefined,
+				zooGatewayBaseUrl: baseUrl,
+			},
+			this.service.name,
+		)
+	}
+
+	protected override getCatalogApiKey(): string | undefined {
+		return resolveZooGatewaySessionToken(this.options.zooSessionToken)
 	}
 
 	private ensureAuthenticated(): string {
-		const token = resolveZooGatewaySessionToken(this.options.zooSessionToken)
+		const token = this.getCatalogApiKey()
 		if (!token) {
 			throw new Error(`${this.service.name} requires authentication. Please sign in to Zoo Code first.`)
 		}
@@ -265,16 +276,19 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 	private getRequestAuth(): { requestToken: string | undefined; headers: Record<string, string> } {
 		const currentToken = this.ensureAuthenticated()
-		if (this.service !== ZOO_GATEWAY_SERVICE) {
-			// An open Zoo Pass task can outlive the session used to construct its SDK client.
-			return { requestToken: currentToken, headers: { Authorization: `Bearer ${currentToken}` } }
-		}
-
-		// Gateway supports custom headers. A rejection of an override must not clear the Zoo session.
 		const hasCustomAuthorization = Object.keys(this.options.openAiHeaders ?? {}).some(
 			(name) => name.toLowerCase() === "authorization",
 		)
-		return { requestToken: hasCustomAuthorization ? undefined : this.apiKey, headers: {} }
+		// A custom Gateway header owns its authorization and cannot clear the Zoo session.
+		return hasCustomAuthorization
+			? { requestToken: undefined, headers: {} }
+			: {
+					requestToken: currentToken,
+					headers:
+						this.service !== ZOO_GATEWAY_SERVICE || this.apiKey !== currentToken
+							? { Authorization: `Bearer ${currentToken}` }
+							: {},
+				}
 	}
 
 	override async *createMessage(
@@ -420,7 +434,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			const { requestToken, headers } = this.getRequestAuth()
 			const createOptions: OpenAI.RequestOptions = {
-				...(this.service !== ZOO_GATEWAY_SERVICE && { headers }),
+				...(Object.keys(headers).length > 0 && { headers }),
 				...(requestAbortSignal && { signal: requestAbortSignal }),
 				...(hasUsableTimeout(options?.timeoutMs) && { timeout: toSdkTimeoutMs(options.timeoutMs) }),
 			}

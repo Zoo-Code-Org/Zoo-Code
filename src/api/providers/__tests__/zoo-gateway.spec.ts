@@ -895,7 +895,10 @@ describe("ZooGatewayHandler", () => {
 			showErrorMessage.mockResolvedValueOnce("common:zooAuth.buttons.sign_in")
 
 			await expect(drainCreateMessage(handler)).rejects.toThrow()
-			expect(clearZooCodeToken).toHaveBeenCalledTimes(1)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				mockOptions.zooSessionToken,
+				mockOptions.zooSessionToken,
+			)
 			expect(showErrorMessage).toHaveBeenCalledWith(
 				"common:zooAuth.errors.session_expired",
 				"common:zooAuth.buttons.sign_in",
@@ -915,6 +918,22 @@ describe("ZooGatewayHandler", () => {
 			expect(showErrorMessage).not.toHaveBeenCalled()
 		})
 
+		it("uses the replacement session for a non-streaming request and clears only that credential", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			mockGetCachedZooCodeToken.mockReturnValue("replacement-session")
+			mockCreate.mockRejectedValueOnce(makeApiError(401))
+
+			await expect(handler.completePrompt("Test")).rejects.toThrow()
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ stream: false }),
+				expect.objectContaining({ headers: { Authorization: "Bearer replacement-session" } }),
+			)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				"replacement-session",
+				mockOptions.zooSessionToken,
+			)
+		})
+
 		it("does not open a URL on 401 when the user dismisses the prompt", async () => {
 			const handler = new ZooGatewayHandler(mockOptions)
 			mockCreate.mockImplementation(function () {
@@ -923,7 +942,10 @@ describe("ZooGatewayHandler", () => {
 			showErrorMessage.mockResolvedValueOnce(undefined)
 
 			await expect(drainCreateMessage(handler)).rejects.toThrow()
-			expect(clearZooCodeToken).toHaveBeenCalledTimes(1)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				mockOptions.zooSessionToken,
+				mockOptions.zooSessionToken,
+			)
 			expect(openExternal).not.toHaveBeenCalled()
 		})
 

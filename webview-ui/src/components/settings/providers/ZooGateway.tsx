@@ -5,6 +5,7 @@ import {
 	type RouterModels,
 	zooGatewayDefaultModelId,
 	zooPassDefaultModelId,
+	resolveZooPassModelId,
 	providerIdentifiers,
 } from "@roo-code/types"
 
@@ -63,11 +64,6 @@ export function pickZooGatewayDefaultModelId(modelIds: string[]) {
 	)
 }
 
-// Exported for unit tests.
-export function pickZooPassDefaultModelId(modelIds: string[]) {
-	return modelIds.includes(zooPassDefaultModelId) ? zooPassDefaultModelId : (modelIds[0] ?? zooPassDefaultModelId)
-}
-
 const ZooProviderSettings = ({
 	apiConfiguration,
 	setApiConfigurationField,
@@ -100,9 +96,16 @@ const ZooProviderSettings = ({
 		}
 
 		if (!currentModelId || !modelIds.includes(currentModelId)) {
-			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, false)
+			// Offer Save when the displayed default differs from the runtime's default.
+			const runtimeDefault =
+				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
+			setApiConfigurationField(
+				modelIdKey,
+				resolvedDefaultModelId,
+				!currentModelId && resolvedDefaultModelId !== runtimeDefault,
+			)
 		}
-	}, [currentModelId, modelIdKey, modelIds, resolvedDefaultModelId, setApiConfigurationField])
+	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, setApiConfigurationField])
 
 	return (
 		<>
@@ -175,7 +178,7 @@ export const ZooPass = (props: ZooGatewayProps) => {
 			serviceName="Zoo Pass"
 			signInError={t("settings:validation.zooPassSignIn")}
 			signInDescription={t("settings:providers.zooPass.signInDescription")}
-			pickDefaultModelId={pickZooPassDefaultModelId}
+			pickDefaultModelId={resolveZooPassModelId}
 		/>
 	)
 }

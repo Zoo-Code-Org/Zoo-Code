@@ -694,6 +694,28 @@ describe("Cline", () => {
 			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("Output token limit reached"))
 		})
 
+		it.each([false, true])(
+			"asks before retrying a mid-stream subscription error (auto-approval: %s)",
+			async (autoApprovalEnabled) => {
+				const task = await createAutoApprovedTask()
+				vi.mocked(mockProvider.getState).mockResolvedValue(
+					providerStateWith({ autoApprovalEnabled, requestDelaySeconds: 0 }),
+				)
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+				const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementation(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "request" }])
+
+				expect(attempt).toHaveBeenCalledOnce()
+				expect(backoff).not.toHaveBeenCalled()
+				expect(ask).toHaveBeenCalledWith("api_req_failed", "Pass paused")
+			},
+		)
+
 		it("retries from a fresh attempt count when the user confirms", async () => {
 			const task = await createAutoApprovedTask()
 			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)

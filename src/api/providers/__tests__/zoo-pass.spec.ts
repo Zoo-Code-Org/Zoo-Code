@@ -32,6 +32,7 @@ import * as vscode from "vscode"
 
 import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
 
+import { clearZooCodeToken } from "../../../services/zoo-code-auth"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
 import { classifyGatewayApiError, isZooPassSubscriptionError } from "../zoo-gateway"
@@ -121,6 +122,38 @@ describe("ZooPassHandler", () => {
 		expect(vscode.env.openExternal).not.toHaveBeenCalled()
 	})
 
+	it("uses the current session when handling a 401 from a Pass stream", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			Response.json({ error: { message: "Expired" } }, { status: 401 }),
+		)
+		vi.mocked(clearZooCodeToken).mockResolvedValueOnce(true)
+		const handler = new ZooPassHandler({ zooSessionToken: "profile-token" })
+		resolveSession.mockReturnValue("sent-token")
+
+		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow()
+		expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith("sent-token", "profile-token")
+	})
+
+	it("discards model data from a prior session and selects an available Pass model", async () => {
+		const previousModel = "vendor/previous-model"
+		const currentModel = "vendor/current-model"
+		const info = { contextWindow: 300_000, supportsPromptCache: false }
+		const handler = new ZooPassHandler({
+			zooSessionToken: "old-token",
+			zooPassModelId: previousModel,
+		})
+		getZooGatewayModels
+			.mockImplementationOnce(async () => {
+				resolveSession.mockReturnValue("new-token")
+				return { [previousModel]: info }
+			})
+			.mockResolvedValueOnce({ [currentModel]: info })
+
+		await expect(handler.fetchModel()).resolves.toEqual({ id: currentModel, info })
+		expect(getZooGatewayModels).toHaveBeenCalledTimes(2)
+	})
+
 	it("falls back to the Zoo Pass default model", () => {
 		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
 
@@ -135,10 +168,13 @@ describe("ZooPassHandler", () => {
 		await expect(
 			handler.fetchModels({ provider: providerIdentifiers.zooPass, apiKey: "zoo_ext_test_token" }),
 		).resolves.toBe(models)
-		expect(getZooGatewayModels).toHaveBeenCalledWith({
-			zooSessionToken: "zoo_ext_test_token",
-			zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
-		})
+		expect(getZooGatewayModels).toHaveBeenCalledWith(
+			{
+				zooSessionToken: "zoo_ext_test_token",
+				zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
+			},
+			"Zoo Pass",
+		)
 	})
 
 	it("refuses to send a prompt without a Zoo Code session", async () => {

@@ -20,6 +20,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { Mode, modes } from "../../shared/modes"
 import { buildApiHandler } from "../../api"
+import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 
@@ -448,6 +449,14 @@ export class ProviderSettingsManager {
 					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
+				if (
+					(filteredConfig.apiProvider === providerIdentifiers.zooGateway ||
+						filteredConfig.apiProvider === providerIdentifiers.zooPass) &&
+					filteredConfig.zooSessionToken &&
+					(await hasManagedZooCodeSession())
+				) {
+					delete filteredConfig.zooSessionToken
+				}
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
 				await this.store(providerProfiles)
 				return id
@@ -461,17 +470,19 @@ export class ProviderSettingsManager {
 	public async clearZooProfileToken(profileId: string): Promise<void> {
 		await this.lock(async () => {
 			const profiles = await this.load()
-			const profile = Object.values(profiles.apiConfigs).find((config) => config.id === profileId)
-			if (
-				!profile?.zooSessionToken ||
-				(profile.apiProvider !== providerIdentifiers.zooGateway &&
-					profile.apiProvider !== providerIdentifiers.zooPass)
-			) {
-				return
+			let changed = false
+			for (const profile of Object.values(profiles.apiConfigs)) {
+				if (
+					profile.id === profileId &&
+					profile.zooSessionToken &&
+					(profile.apiProvider === providerIdentifiers.zooGateway ||
+						profile.apiProvider === providerIdentifiers.zooPass)
+				) {
+					delete profile.zooSessionToken
+					changed = true
+				}
 			}
-
-			delete profile.zooSessionToken
-			await this.store(profiles)
+			if (changed) await this.store(profiles)
 		})
 	}
 

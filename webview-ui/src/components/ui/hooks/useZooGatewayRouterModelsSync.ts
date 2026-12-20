@@ -17,22 +17,32 @@ import { fetchRouterModels } from "./useRouterModels"
  * Keeps Zoo provider models in the shared routerModels query fresh when credentials
  * become available (sign-in or profile seeding) without coupling auth to modelCache.
  */
+const zooProviders = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass] as const
+
 export function useZooGatewayRouterModelsSync() {
 	const queryClient = useQueryClient()
 	const { zooCodeIsAuthenticated } = useExtensionState()
+	const syncGeneration = useRef(0)
 	const wasAuthenticatedRef = useRef<boolean | undefined>(undefined)
+	const invalidateSync = useCallback(() => ++syncGeneration.current, [])
 
 	const syncZooGatewayModels = useCallback(async () => {
 		if (!zooCodeIsAuthenticated) {
 			return
 		}
 
+		const generation = invalidateSync()
+		await queryClient.cancelQueries({
+			queryKey: [RouterModelsMessageType.routerModels],
+			predicate: ({ queryKey }) =>
+				queryKey[1] === allRouterModelsProvider || zooProviders.some((provider) => queryKey[1] === provider),
+		})
 		await Promise.all(
-			[providerIdentifiers.zooGateway, providerIdentifiers.zooPass].map(async (zooProvider) => {
+			zooProviders.map(async (zooProvider) => {
 				try {
 					const partial = await fetchRouterModels(zooProvider)
 					const zooModels = partial[zooProvider]
-					if (zooModels && Object.keys(zooModels).length > 0) {
+					if (generation === syncGeneration.current && zooModels) {
 						queryClient.setQueryData<RouterModels>(
 							[RouterModelsMessageType.routerModels, zooProvider],
 							partial,
@@ -47,7 +57,7 @@ export function useZooGatewayRouterModelsSync() {
 				}
 			}),
 		)
-	}, [queryClient, zooCodeIsAuthenticated])
+	}, [invalidateSync, queryClient, zooCodeIsAuthenticated])
 
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -58,8 +68,11 @@ export function useZooGatewayRouterModelsSync() {
 		}
 
 		window.addEventListener("message", onMessage)
-		return () => window.removeEventListener("message", onMessage)
-	}, [syncZooGatewayModels])
+		return () => {
+			invalidateSync()
+			window.removeEventListener("message", onMessage)
+		}
+	}, [invalidateSync, syncZooGatewayModels])
 
 	useEffect(() => {
 		const wasAuthenticated = wasAuthenticatedRef.current

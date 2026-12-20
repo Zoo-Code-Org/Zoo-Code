@@ -1,10 +1,12 @@
 ----------------------------- MODULE ZooPass -----------------------------
 \* Sources are provider selection and model settings. ZooGatewayHandler sends requests.
+\* Review 6427711239 adds a separate fault for selecting the other provider model.
+\* Startup and sign-in skip a profile write when routing and credentials already match.
 \* Expect a shared route or model setting to fail provider isolation.
 \* Model requests must use the selected provider's endpoint and model setting.
 \* Review ratchet for PR 3130: 4 covered, 16 added, 2 gaps.
-\* Fixed run: 956 states. Each of 15 fault configs failed as expected.
-\* TLC cost: 9 seconds for the full gate. The model found no new issue.
+\* Fixed run: 1034 states. Each of 17 fault configs failed as expected.
+\* TLC cost: about 10 seconds for the full gate. The model found no new issue.
 \* Focused tests replay the review cases at the request, profile and UI entry points.
 \* TLC checks bounded choices and action order. Tests check the code and the SDK.
 CONSTANT implementation
@@ -61,9 +63,14 @@ FinishCleanup ==
     /\ request' = <<"cleanup", <<active, model>>, <<active', model'>>, "none">>
     /\ UNCHANGED <<session, inFlight>>
 
+ModelSettings == [gateway |-> "gateway-model", pass |-> "pass-model"]
+
 Send(provider) ==
     /\ request[1] = "none"
-    /\ request' = <<"sendRequest", provider, IF implementation = "shared" THEN "gateway" ELSE provider, provider>>
+    /\ LET modelProvider == IF implementation = "wrongModel" /\ provider = "pass" THEN "gateway" ELSE provider IN
+       request' = <<"sendRequest", provider,
+                    IF implementation = "shared" THEN "gateway" ELSE provider,
+                    ModelSettings[modelProvider]>>
     /\ UNCHANGED <<session, inFlight, active, model, cleanup>>
 
 \* PR 3130 review threads are identified by their GitHub discussion IDs.
@@ -93,6 +100,7 @@ Inputs == [
     catalog    |-> {"signed-in", "signed-out"},
     order      |-> {"both", "pass-only"},
     notice     |-> {"subscription", "stream-subscription", "credits"},
+    routing    |-> {"current", "stale", "legacy-token"},
     fallback   |-> {"unset", "unavailable", "available"},
     pill       |-> {"pass", "gateway"}
 ]
@@ -112,6 +120,7 @@ Decision(check, input) ==
                              ELSE <<"other", "pass">>
       [] check = "notice"     -> IF input # "credits" /\ ~(fault /\ input = "stream-subscription")
                                 THEN "zoo-pass" ELSE "credits"
+      [] check = "routing"    -> IF input = "current" /\ ~fault THEN "keep" ELSE "write"
       [] check = "fallback"   -> IF input = "available" \/ fault THEN "configured" ELSE "default"
       [] check = "pill"       -> IF input = "pass" /\ ~fault THEN "volt" ELSE "neutral"
 
@@ -127,7 +136,7 @@ Next == (\E provider \in {"gateway", "pass"} : Send(provider))
 
 ProviderIsolation ==
     CASE request[1] = "none" -> TRUE
-      [] request[1] = "sendRequest" -> request[2] = request[3] /\ request[2] = request[4]
+      [] request[1] = "sendRequest" -> request[2] = request[3] /\ ModelSettings[request[2]] = request[4]
       [] request[1] = "credential" -> request[2] = request[3]
       [] request[1] = "reject" -> request[2] # request[3] => request[4] = request[2]
       [] request[1] = "cleanup" -> request[2] = request[3]
@@ -142,6 +151,7 @@ ProviderIsolation ==
           /\ (request[2] = "both") => request[3][1] = "gateway"
           /\ request[3][IF request[2] = "both" THEN 3 ELSE 2] = "pass"
       [] request[1] = "notice" -> (request[2] # "credits") = (request[3] = "zoo-pass")
+      [] request[1] = "routing" -> (request[2] = "current") = (request[3] = "keep")
       [] request[1] = "fallback" -> (request[2] = "available") = (request[3] = "configured")
       [] request[1] = "pill" -> (request[2] = "pass") = (request[3] = "volt")
 

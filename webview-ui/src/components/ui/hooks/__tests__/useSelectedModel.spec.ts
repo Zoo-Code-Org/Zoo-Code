@@ -149,6 +149,20 @@ describe("useSelectedModel", () => {
 		},
 	)
 
+	it("selects an available Pass model when the live catalog excludes the default", () => {
+		mockUseRouterModels.mockReturnValue(
+			createRouterModelsResult({
+				[providerIdentifiers.zooPass]: { "vendor/available": configuredModelInfo },
+			}),
+		)
+		mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+		const { result } = renderHook(
+			() => useSelectedModel({ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "vendor/unavailable" }),
+			{ wrapper: createWrapper() },
+		)
+		expect(result.current.id).toBe("vendor/available")
+	})
+
 	describe("OpenAI Native model selection", () => {
 		beforeEach(() => {
 			mockUseRouterModels.mockReturnValue(createRouterModelsResult({}))
