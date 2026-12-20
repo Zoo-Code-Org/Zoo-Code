@@ -14,22 +14,23 @@
 \* F1 An SDK deadline reports AbortError instead of the phase-aware TimeoutError the series pins.
 \* F2 A pre-aborted task still runs request work instead of fast-failing.
 
-\* F3 A stream-open non-abort error loses its 'Opencode Go completion error:' wrap identity.
+\* F3 A stream-open non-abort error loses its 'Opencode Go completion error:' wrap identity on the Anthropic and Responses paths.
 \* F4 A stream error exit skips the bridge detach, so the caller signal keeps the listener.
 
 \* Invariants: TimeoutVerdictDistinct (F1), PreAbortedFastFails (F2), NonAbortErrorKeepsWrap (F3), MidStreamErrorNoWrap (F3), BridgeDetachedOnEveryExit (F4).
 \* Caller-abort exit: the CallerAbort action; verdict classification stays with ProviderAbortErrors.
 \* EXPECTED: base clean; TimeoutAsAbortError reports AbortError at a deadline; PreAbortedRuns runs request work for a pre-aborted task;
 
-\* WrapLost reports AbortError at stream open; DetachSkipped keeps the listener attached; no new failure expected.
+\* WrapLost reports AbortError at stream open; DetachSkipped keeps the listener attached; CatchRemoved and ChatWrapClaimed each break one half of NonAbortErrorKeepsWrap; no new failure expected in the base.
 \* Configs: OpencodeGoCancellation.cfg (Variant = Fixed) must pass; TimeoutAsAbortError.cfg, PreAbortedRuns.cfg, WrapLost.cfg,
 
-\* DetachSkipped.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
+\* DetachSkipped.cfg, CatchRemoved.cfg, ChatWrapClaimed.cfg must fail their named invariant; each variant cfg lists TypeOK and its target only.
 \* Ratchet: rounds 2026-12-13, 2026-12-21 (#2972): added 4 (fast-fail kept in every mode except
-\* PreAbortedRuns; caller-abort exit at any point with bridge detach; stream-open wrap kept; mid-stream no-wrap pinned as MidStreamErrorNoWrap). Totals: covered 0, added 4, gap 0.
+\* PreAbortedRuns; caller-abort exit at any point with bridge detach; stream-open wrap kept; mid-stream no-wrap pinned as MidStreamErrorNoWrap). Totals: covered 0, added 4, gap 0. Fourth finding: NonAbortErrorKeepsWrap narrowed format-aware in place, no new invariant.
 
 \* Result: base passes (39 states, depth 4); TimeoutAsAbortError violates F1 at 25 states (depth 4); PreAbortedRuns violates F2 at 20 states (depth 3);
-\* WrapLost violates F3 at 27 states (depth 4); DetachSkipped violates F4 at 25 states (depth 4); found vs expected: all held.
+\* WrapLost violates F3 at 27 states (depth 4); DetachSkipped violates F4 at 25 states (depth 4); CatchRemoved violates the F3 wrap half at 27 states (depth 4);
+\* ChatWrapClaimed violates the F3 chat-completions half at 32 states (depth 4); found vs expected: all held.
 
 \* Adjacency: AbortBridge (#2626) owns bridge ordering and the detach contract; ProviderAbortErrors (Stage 1A) owns the phase/cause report; cite, do not merge.
 \* Cost: about 12 agent minutes for both Stage 1B modules.
@@ -110,16 +111,18 @@ StreamError ==
   /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
   /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamOpenError, phase, verdict>>
 
-\* A stream-open error (before iteration) carries the 'Opencode Go completion error:' prefix
-\* on the Anthropic and Responses paths (opencode-go.ts:566-568, :437-439). WrapLost
-\* misclassifies the error as an abort, so the wrap is lost.
+\* A stream-open error (before iteration) carries the 'Opencode Go completion error:' wrap on
+\* the Anthropic and Responses paths (opencode-go.ts:566-568, :437-439); the chat-completions
+\* path has no catch (opencode-go.ts:280), so its stream-open error propagates unchanged.
+\* WrapLost misclassifies the wrap formats as an abort; CatchRemoved drops the wrap;
+\* ChatWrapClaimed claims a wrap on the chat-completions path the code never produces.
 
 StreamOpenError ==
   /\ requestStarted
   /\ verdict = "none"
   /\ exitKind = "none"
   /\ streamOpenError' = TRUE
-  /\ verdict' = IF Variant = "WrapLost" THEN "AbortError" ELSE "wrapped"
+  /\ verdict' = IF format = "chatcompletions" THEN (IF Variant = "ChatWrapClaimed" THEN "wrapped" ELSE "none") ELSE (IF Variant = "WrapLost" THEN "AbortError" ELSE (IF Variant = "CatchRemoved" THEN "none" ELSE "wrapped"))
   /\ exitKind' = "error"
   /\ listener' = IF Variant = "DetachSkipped" THEN listener ELSE "detached"
   /\ UNCHANGED <<format, preAborted, requestStarted, deadlineHit, streamError, phase>>
@@ -164,9 +167,9 @@ TimeoutVerdictDistinct == deadlineHit => verdict = "TimeoutError" /\ phase # "no
 \* F2: a pre-aborted task never starts request work; the fast-fail settles it first.
 PreAbortedFastFails == preAborted => ~requestStarted
 
-\* F3: a stream-open non-abort error keeps the wrapped identity; a mid-stream error
-\* propagates unchanged and carries no verdict.
-NonAbortErrorKeepsWrap == streamOpenError => verdict = "wrapped"
+\* F3: a stream-open non-abort error keeps the wrapped identity on the Anthropic and
+\* Responses paths; the chat-completions path has no wrap, so it carries no verdict.
+NonAbortErrorKeepsWrap == streamOpenError => (IF format = "chatcompletions" THEN verdict = "none" ELSE verdict = "wrapped")
 
 \* F3 mid-stream half: a mid-stream error propagates unchanged, so it carries no verdict.
 MidStreamErrorNoWrap == streamError => verdict = "none"
