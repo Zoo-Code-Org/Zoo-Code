@@ -1,0 +1,31 @@
+name: Windows CI profile
+
+on:
+    push:
+        branches: [spike/windows-ci-profile-0niuc]
+
+permissions:
+    contents: read
+
+jobs:
+    profile:
+        runs-on: windows-latest
+        timeout-minutes: 22
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Setup Node.js and pnpm
+              id: setup
+              uses: ./.github/actions/setup-node-pnpm
+              with:
+                  install-args: "--frozen-lockfile"
+            - name: Build test dependencies
+              id: dependencies
+              run: pnpm turbo run build --filter="@roo-code/types" --filter="@roo-code/build"
+            - name: Profile extension core imports
+              run: pnpm --dir src run test:core --maxWorkers=2 --reporter=default --experimental.importDurations.print --experimental.importDurations.limit=25
+            - name: Profile webview imports
+              if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+              run: pnpm --dir webview-ui run test --maxWorkers=4 --reporter=default --experimental.importDurations.print --experimental.importDurations.limit=25
