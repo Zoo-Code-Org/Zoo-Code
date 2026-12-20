@@ -6,8 +6,8 @@
 \* Invariant: changed parents attach nothing, attached bytes come from
 \* the verified handle, and valid Windows images remain available.
 \* Before the fix, the Windows case fails. The other faults remove guards.
-\* Review ratchet: #3009 Claude session 0c7acc6d, 0 covered,
-\* 3 added, 0 gaps.
+\* Review ratchet: #3009 review, 0 covered, 3 added (Windows
+\* availability, parent boundary, verified bytes), 0 gaps.
 \* Cost: five source cases, with one check and one read per case.
 \* Result: base 15 states passes. Four faults fail at 11, 12, 14,
 \* and 13 states. Real filesystem tests replay all five cases.

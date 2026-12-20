@@ -136,15 +136,16 @@ describe("image mention filesystem boundaries", () => {
 		const inside = path.join(cwd, "inside")
 		await fs.mkdir(inside)
 		await fs.writeFile(path.join(inside, "fixture.png"), bytes)
-		const original = path.join(cwd, "moved")
-		const open = fs.open
-		vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
-			const handle = await open(...args)
-			await fs.rename(inside, original)
-			await fs.symlink(original, inside, "junction")
-			return handle
+		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		let parentChecks = 0
+		vi.mocked(fs.lstat).mockImplementation(async (...args) => {
+			const stats = await lstat(...args)
+			if (args[0] !== inside || ++parentChecks !== 2) return stats
+			const ino = typeof stats.ino === "bigint" ? stats.ino + 1n : stats.ino + 1
+			return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { ino })
 		})
 		expect((await resolveImageMentions({ cwd, text: "@/inside/fixture.png" })).images).toEqual([])
+		expect(parentChecks).toBe(2)
 	})
 
 	it.each([Buffer.from("replacement"), Buffer.from("second replacement with more bytes")])(
@@ -162,6 +163,7 @@ describe("image mention filesystem boundaries", () => {
 				return stats
 			})
 			expect((await resolveImageMentions({ cwd, text: "@/visible.png" })).images).toEqual([png])
+			expect(rootChecks).toBe(2)
 		},
 	)
 })
