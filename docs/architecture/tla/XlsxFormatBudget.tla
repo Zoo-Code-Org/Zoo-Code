@@ -5,6 +5,8 @@
 \* Cost: two sheets and spans up to four; TLC runs in seconds. Agent time is not measured.
 \* Result: 110 safe states; populated, reset, and blank-filter faults fail at 43, 88, and 28 states.
 \* Finding: a count of populated cells, a sheet reset, or a skipped blank span exceeds the budget.
+\* Review ratchet: #3034 full Codex Search review, 1 covered (blank tail span),
+\* 0 added here, 3 added in XlsxFormatOutput, 0 gaps.
 \* Limits: ExcelJS loading, sparse row creation, row limit, and rendering need real-code tests.
 
 EXTENDS Naturals

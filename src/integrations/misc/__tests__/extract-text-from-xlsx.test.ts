@@ -278,6 +278,20 @@ describe("formatWorkbook", () => {
 			expect(formatWorkbook(workbook)).toBe("--- Sheet: Styled tail ---\nkept")
 		})
 
+		it("charges styled blank rows after the row limit", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled tail")
+			sheet.getCell("A1").value = "kept"
+			for (let row = 50001; row <= 50016; row++) {
+				sheet.getCell(`XFD${row}`).font = { bold: true }
+			}
+			workbook.addWorksheet("Later").getCell("A1").value = "must not appear"
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toBe("--- Sheet: Styled tail ---\nkept\n[... workbook text truncated ...]")
+		})
+
 		it("reports the first populated row beyond the row limit", () => {
 			const workbook = new ExcelJS.Workbook()
 			const sheet = workbook.addWorksheet("Sparse tail")
@@ -363,6 +377,44 @@ describe("formatWorkbook", () => {
 				...Array<string>(15).fill(value),
 				"[... workbook text truncated ...]",
 			])
+		})
+
+		it("skips a long blank row and keeps later text that fits", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Near limit")
+			for (let row = 0; row < 32; row++) sheet.addRow(["x".repeat(32_000)])
+			sheet.addRow([" ".repeat(25_000)])
+			sheet.addRow(["total: 42"])
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toContain("total: 42")
+			expect(result).not.toContain("[... workbook text truncated ...]")
+		})
+
+		it("preserves trailing fields in the last accepted row before truncation", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Fields")
+			sheet.addRow(["value  ", ""])
+			sheet.addRow(["x".repeat(1024 * 1024)])
+
+			const result = formatWorkbook(workbook)
+			expect(result).toBe("--- Sheet: Fields ---\nvalue  \t\n[... workbook text truncated ...]")
+		})
+
+		it("reserves notice space at the exact output boundary", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("A")
+			const header = "--- Sheet: A ---\n"
+			const notice = "[... workbook text truncated ...]"
+			const value = "x".repeat(1024 * 1024 - notice.length - 1 - header.length - 1)
+			sheet.addRow([value])
+			workbook.addWorksheet("Later")
+
+			const result = formatWorkbook(workbook)
+			expect(result.startsWith(`${header}${value}\n`)).toBe(true)
+			expect(result.endsWith(notice)).toBe(true)
+			expect(result.length).toBe(1024 * 1024 - 1)
 		})
 	})
 

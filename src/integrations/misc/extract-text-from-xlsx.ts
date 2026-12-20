@@ -62,7 +62,6 @@ export async function extractTextFromXLSX(source: Buffer): Promise<string> {
 export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 	let excelText = ""
 	let remainingCells = CELL_LIMIT
-	const rowLimitReached = Symbol()
 	const workbookLimitReached = Symbol()
 	// Keep room for the truncation notice inside the text limit.
 	const textLimit = TEXT_LIMIT - WORKBOOK_TRUNCATED.length - 1
@@ -99,18 +98,23 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 				let rowText = ""
 				let previousColumn = 1
 				let hasContent = false
+				let draftTooLong = false
 				row.eachCell((cell, column) => {
 					const cellText = formatCellValue(cell)
 					const gap = column - previousColumn
-					if (gap + cellText.length > remainingText - rowText.length) {
-						throw workbookLimitReached
+					if (!draftTooLong) {
+						if (gap + cellText.length > remainingText - rowText.length) {
+							draftTooLong = true
+						} else {
+							rowText += "\t".repeat(gap) + cellText
+						}
 					}
-					rowText += "\t".repeat(gap) + cellText
 					previousColumn = column
 					hasContent ||= cellText.trim().length > 0
 				})
 
 				if (hasContent) {
+					if (draftTooLong) throw workbookLimitReached
 					// Keep trailing empty fields if the row already has cells in those columns.
 					const trailing = row.cellCount - previousColumn
 					if (trailing + 1 > remainingText - rowText.length) {
@@ -121,17 +125,19 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 			}
 
 			if (worksheet.rowCount > ROW_LIMIT) {
-				try {
-					// ExcelJS filters blank rows here. Throw to stop at the first data row.
-					worksheet.eachRow((_row, rowNumber) => {
-						if (rowNumber > ROW_LIMIT) {
-							append(`[... truncated at row ${rowNumber} ...]\n`)
-							throw rowLimitReached
-						}
-					})
-				} catch (error) {
-					if (error !== rowLimitReached) {
-						throw error
+				// ExcelJS eachRow skips styled blank rows. Its sparse row array lets us
+				// charge only materialized tail rows without probing every row number.
+				const rows = (worksheet as ExcelJS.Worksheet & { _rows: Array<ExcelJS.Row | undefined> })._rows
+				for (const key of Object.keys(rows)) {
+					const rowNumber = Number(key) + 1
+					if (rowNumber <= ROW_LIMIT) continue
+					const row = rows[Number(key)]
+					if (!row) continue
+					remainingCells -= row.cellCount
+					if (remainingCells < 0) throw workbookLimitReached
+					if (row.hasValues) {
+						append(`[... truncated at row ${rowNumber} ...]\n`)
+						break
 					}
 				}
 			}
@@ -142,7 +148,7 @@ export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 		if (error !== workbookLimitReached) {
 			throw error
 		}
-		return excelText.trimEnd() + "\n" + WORKBOOK_TRUNCATED
+		return excelText + WORKBOOK_TRUNCATED
 	}
 
 	return excelText.trim()
