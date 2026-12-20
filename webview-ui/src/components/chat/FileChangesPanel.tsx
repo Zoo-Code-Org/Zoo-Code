@@ -21,12 +21,29 @@ interface FileChangesPanelProps {
 // `ts` is not unique, so the message's own id identifies it; `ts` only covers messages persisted without one.
 const originalKey = (entry: { messageId?: string; ts: number }) => entry.messageId ?? `ts:${entry.ts}`
 
+type FileSnapshot = {
+	requestId: string
+	taskId?: string
+	requestTurn?: string | number
+	entries: FileChangeEntry[]
+	content?: string | null
+}
+
+function isSameRevision(previous: FileChangeEntry[], current: FileChangeEntry[]): boolean {
+	return (
+		previous.length === current.length &&
+		previous.every((entry, index) => {
+			const next = current[index]
+			return entry.ts === next.ts && entry.messageId === next.messageId && entry.diff === next.diff
+		})
+	)
+}
+
 const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChangesPanelProps) => {
 	const { t } = useAppTranslation()
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
-	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
-	const pendingPathsRef = useRef<Set<string>>(new Set())
+	const [snapshots, setSnapshots] = useState<Map<string, FileSnapshot>>(() => new Map())
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -40,18 +57,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	// Keep row expansion through streaming updates and reset it when switching tasks.
 	useEffect(() => {
 		setExpandedPaths(new Set())
+		setSnapshots(new Map())
 	}, [taskId])
-
-	useEffect(() => {
-		setFinalContentByPath({})
-		pendingPathsRef.current = new Set()
-	}, [clineMessages, taskId])
 
 	// Originals are keyed by message id, which is stable across message updates, so they only reset per task
 	useEffect(() => {
 		setOriginalContentByKey({})
 	}, [taskId])
 
+	const latestRequest = clineMessages?.findLast((message) => message.say === "api_req_started")
+	const requestTurn = latestRequest?.messageId ?? latestRequest?.ts
 	const fileChanges = useMemo(() => fileChangesFromMessages(clineMessages), [clineMessages])
 
 	// Group by path so we show one row per file (multiple edits to same file combined for display)
@@ -80,6 +95,21 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const togglePath = useCallback(
 		(path: string) => {
 			expandedTaskIdRef.current = taskId
+			const entries = byPath.get(path)
+			if (!expandedPaths.has(path) && entries?.[0].hasOriginalContent) {
+				const pending = snapshots.get(path)
+				if (
+					!pending ||
+					pending.content !== undefined ||
+					pending.taskId !== taskId ||
+					pending.requestTurn !== requestTurn ||
+					!isSameRevision(pending.entries, entries)
+				) {
+					const requestId = crypto.randomUUID()
+					setSnapshots((prev) => new Map(prev).set(path, { requestId, taskId, requestTurn, entries }))
+					vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
+				}
+			}
 			setExpandedPaths((prev) => {
 				const next = new Set(prev)
 				if (next.has(path)) next.delete(path)
@@ -87,25 +117,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				return next
 			})
 		},
-		[taskId],
+		[byPath, expandedPaths, requestTurn, snapshots, taskId],
 	)
 
-	// Request the final file content (and the omitted original content) when a row is expanded and the edit has an original
+	// Load the historical original if the host omitted it from the message.
 	useEffect(() => {
-		if (expandedTaskIdRef.current !== taskId) return
+		if (!panelExpanded || expandedTaskIdRef.current !== taskId) return
 		for (const path of expandedPaths) {
 			const entries = byPath.get(path)
 			if (!entries?.length) continue
 			const first = entries[0]
-			const lookupPath = path.startsWith("./") ? path.slice(2) : path
-			if (
-				first.hasOriginalContent &&
-				!(lookupPath in finalContentByPath) &&
-				!pendingPathsRef.current.has(lookupPath)
-			) {
-				pendingPathsRef.current.add(lookupPath)
-				vscode.postMessage({ type: "readFileContent", text: lookupPath })
-			}
 			const requestKey = `${taskId ?? ""}|${originalKey(first)}`
 			if (
 				first.hasOriginalContent &&
@@ -122,16 +143,19 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				})
 			}
 		}
-	}, [expandedPaths, byPath, finalContentByPath, originalContentByKey, taskId])
+	}, [expandedPaths, byPath, originalContentByKey, panelExpanded, taskId])
 
 	// Listen for fileContent and originalContent responses
 	useEffect(() => {
 		const handler = (event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
-				const fc = message.fileContent
-				pendingPathsRef.current.delete(fc.path)
-				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
+				const { path, content } = message.fileContent
+				setSnapshots((prev) => {
+					const request = prev.get(path)
+					if (!request || request.requestId !== message.requestId || request.taskId !== taskId) return prev
+					return new Map(prev).set(path, { ...request, content })
+				})
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
 				const key = originalKey(id)
@@ -190,10 +214,15 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
-						const lookupPath = path.startsWith("./") ? path.slice(2) : path
-						const finalContent = finalContentByPath[lookupPath]
-						const hasMergedDiff =
-							originalContent !== undefined && finalContent != null && finalContent !== ""
+						const snapshot = snapshots.get(path)
+						const finalContent =
+							snapshot &&
+							snapshot.taskId === taskId &&
+							snapshot.requestTurn === requestTurn &&
+							isSameRevision(snapshot.entries, entries)
+								? snapshot.content
+								: undefined
+						const hasMergedDiff = originalContent !== undefined && finalContent != null
 						const displayDiff = hasMergedDiff
 							? createTwoFilesPatch(path, path, originalContent, finalContent)
 							: entries.map((e) => e.diff).join("\n\n")
