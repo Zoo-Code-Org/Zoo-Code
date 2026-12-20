@@ -40,33 +40,41 @@ describe("projectClineMessageForRemote", () => {
 
 	it("shapes say:tool, command, and use_mcp_server asks", () => {
 		const huge = "y".repeat(REMOTE_MESSAGE_TEXT_MAX_CHARS + 100)
-		for (const message of [
-			{
-				ts: 1,
-				type: "say" as const,
-				say: "tool" as const,
-				text: JSON.stringify({ content: huge, code: huge }),
-			},
-			{
-				ts: 2,
-				type: "ask" as const,
-				ask: "command" as const,
-				text: JSON.stringify({ result: huge }),
-			},
-			{
-				ts: 3,
-				type: "ask" as const,
-				ask: "use_mcp_server" as const,
-				text: JSON.stringify({ originalContent: huge }),
-			},
-		]) {
+		for (const [message, keys] of [
+			[
+				{
+					ts: 1,
+					type: "say" as const,
+					say: "tool" as const,
+					text: JSON.stringify({ content: huge, code: huge }),
+				},
+				["content", "code"],
+			],
+			[
+				{
+					ts: 2,
+					type: "ask" as const,
+					ask: "command" as const,
+					text: JSON.stringify({ result: huge }),
+				},
+				["result"],
+			],
+			[
+				{
+					ts: 3,
+					type: "ask" as const,
+					ask: "use_mcp_server" as const,
+					text: JSON.stringify({ originalContent: huge }),
+				},
+				["originalContent"],
+			],
+		] as const) {
 			const shaped = projectClineMessageForRemote(message)
 			const parsed = JSON.parse(shaped.text!) as Record<string, string>
-			for (const value of Object.values(parsed)) {
-				if (typeof value === "string" && value.length > 100) {
-					expect(value.length).toBeLessThanOrEqual(REMOTE_MESSAGE_TEXT_MAX_CHARS + 40)
-					expect(value).toContain("[truncated")
-				}
+			expect(Object.keys(parsed)).toEqual(keys)
+			for (const key of keys) {
+				expect(parsed[key]).toMatch(/^y{1000,}\n…\[truncated \d+ chars\]$/)
+				expect(parsed[key]!.length).toBeLessThanOrEqual(REMOTE_MESSAGE_TEXT_MAX_CHARS)
 			}
 		}
 	})
@@ -180,12 +188,14 @@ describe("projectClineMessageForRemote", () => {
 		const parsed = JSON.parse(shaped.text!) as {
 			batchDiffs: Array<string | null | { path?: string; diff?: string; content?: string }>
 		}
-		expect(parsed.batchDiffs).toHaveLength(20)
-		expect(parsed.batchDiffs[0]).toMatchObject({ path: "a.ts" })
-		expect((parsed.batchDiffs[0] as { diff: string }).diff).toContain("[truncated")
-		expect((parsed.batchDiffs[0] as { content: string }).content).toContain("[truncated")
-		expect(parsed.batchDiffs[1]).toBe("skip-me")
-		expect(parsed.batchDiffs[2]).toBeNull()
+		const cut = expect.stringMatching(/^d{1000,}\n…\[truncated \d+ chars\]$/)
+		expect(parsed.batchDiffs).toEqual([
+			{ path: "a.ts", diff: cut, content: cut },
+			"skip-me",
+			null,
+			{ path: "b.ts", note: "ok" },
+			...Array.from({ length: 16 }, (_, i) => ({ path: `x${i}.ts`, diff: "small" })),
+		])
 	})
 
 	it("truncates plain text and reasoning, and leaves out images too large to send whole", () => {
@@ -228,10 +238,7 @@ describe("projectClineMessageForRemote", () => {
 			say: "text" as const,
 			text: `m${i}`,
 		}))
-		const window = projectClineMessagesForSnapshot(messages)
-		expect(window).toHaveLength(REMOTE_SNAPSHOT_MAX_MESSAGES)
-		expect(window[0]?.text).toBe(`m${40}`)
-		expect(window.at(-1)?.text).toBe(`m${REMOTE_SNAPSHOT_MAX_MESSAGES + 39}`)
+		expect(projectClineMessagesForSnapshot(messages)).toEqual(messages.slice(40))
 	})
 
 	it("keeps a wide tool object inside the budget quickly, as valid JSON", () => {
@@ -247,8 +254,12 @@ describe("projectClineMessageForRemote", () => {
 
 	it("returns valid JSON for tool text too deeply nested to shape", () => {
 		const deep = "[".repeat(30_000) + "0" + "]".repeat(30_000)
-		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: deep }).text!
-		expect(() => JSON.parse(text)).not.toThrow()
+		expect(projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: deep }).text).toBe(deep)
+		const deeper = "[".repeat(60_000) + "0" + "]".repeat(60_000)
+		expect(deeper.length).toBeGreaterThan(REMOTE_MESSAGE_JSON_MAX_CHARS)
+		expect(projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: deeper }).text).toBe(
+			'{"truncated":true}',
+		)
 		const shallow = projectClineMessageForRemote({
 			ts: 1,
 			type: "ask",
@@ -271,5 +282,26 @@ describe("projectClineMessageForRemote", () => {
 		expect(JSON.stringify(window).length).toBeLessThanOrEqual(REMOTE_SNAPSHOT_MAX_CHARS)
 		expect(window.length).toBeLessThan(messages.length)
 		expect(window.at(-1)?.ts).toBe(REMOTE_SNAPSHOT_MAX_MESSAGES - 1)
+	})
+
+	it("counts the array's brackets and commas against the snapshot budget", () => {
+		const image = (fill: string) => `data:image/png;base64,${fill.repeat(299_000)}`
+		const sized = (ts: number) => {
+			const message = {
+				ts,
+				type: "say" as const,
+				say: "text" as const,
+				text: "",
+				images: [image("a"), image("b")],
+			}
+			message.text = "t".repeat(REMOTE_SNAPSHOT_MAX_CHARS / 4 - JSON.stringify(message).length)
+			return message
+		}
+		const messages = [sized(1), sized(2), sized(3), sized(4)]
+		for (const message of messages) {
+			expect(JSON.stringify(projectClineMessageForRemote(message)).length).toBe(REMOTE_SNAPSHOT_MAX_CHARS / 4)
+		}
+
+		expect(projectClineMessagesForSnapshot(messages)).toEqual(messages.slice(1))
 	})
 })
