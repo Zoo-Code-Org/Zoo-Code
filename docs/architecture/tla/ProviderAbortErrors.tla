@@ -17,24 +17,26 @@
 \* F5 Two modules assemble the same timeout report. -> SingleHome.
 \* Modeled: two deadline paths that name a phase, the kept cause, the racing HTTP status,
 
-\* the phase-less export. Input rule: causeIn is "present" only when a failure is in hand.
+\* the phase-less export. Input rule: causeIn names a cause only when a failure is in hand.
 \* EXPECTED (before the run): base is clean over a small state space; I do NOT expect a new
 
 \* failure. A clean base run is data, not a miss.
-\* Configs: ProviderAbortErrors.cfg (Variant = Fixed, all five invariants) must pass. Must fail:
-
-\* DropCause.cfg, PhaselessDuplicate.cfg, LoseHttpIdentity.cfg, one target invariant each.
+\* Configs: ProviderAbortErrors.cfg (Variant = Fixed via the MC FixedMode, all six invariants)
+\* must pass. Must fail: DropCause.cfg, PhaselessDuplicate.cfg, LoseHttpIdentity.cfg,
+\* CauseSwapped.cfg, one target invariant each.
 \* Adjacency: StreamReadCancellation covers Task-side reads; this module covers the catch report.
 
-\* Ratchet: #2801 terminal-status finding added to HttpIdentitySurvivesRacingAbort. Covered 0, added 2, gap 0.
-\* Cost: about 10 agent minutes. FOUND: base passes (176 states); each variant violates as expected.
+\* Ratchet: #2801 terminal-status finding added to HttpIdentitySurvivesRacingAbort.
+\* Round 2026-12-13 (#2962): added 2 (timeout report yields to a settled HTTP status; two
+\* opaque cause identities with a swap control); the Fixed default moved to the MC module.
+\* Totals: covered 0, added 4, gap 0.
+\* Cost: about 10 agent minutes. FOUND: base passes (232 states); CauseSwapped, DropCause,
+\* PhaselessDuplicate and LoseHttpIdentity violate their named invariant (73, 73, 28, 63 states).
 
 \* Gate: check.sh on main carries -noGenerateSpecTE (bot 2fc6e59c22); ran the pre-bot invocation.
 EXTENDS Naturals
 
-CONSTANTS Sites
-
-Variant == "Fixed"
+CONSTANTS Sites, Variant
 
 VARIABLES deadlineAt, hadCause, causeIn, named, home, builtPhase, builtCause,
           repKind, repPhase, repCause, httpArrived, abortFired, httpAtReport
@@ -44,6 +46,9 @@ vars == <<deadlineAt, hadCause, causeIn, named, home, builtPhase, builtCause,
 
 \* The phase each path names (#2627): the catalog wait, the post-wait guard.
 PhaseOf(s) == IF s = "catalog" THEN "model discovery" ELSE "completion request"
+
+\* The swap control replaces one supplied cause with the other (#2962).
+OtherCause(c) == IF c = "causeA" THEN "causeB" ELSE IF c = "causeB" THEN "causeA" ELSE c
 
 Init ==
   /\ deadlineAt = "none"
@@ -82,12 +87,13 @@ PassCause ==
   /\ home = "none"
   /\ repKind = "none"
   /\ causeIn = "none"
-  /\ causeIn' \in {"none", "present"}
+  /\ causeIn' \in {"none", "causeA", "causeB"}
   /\ UNCHANGED <<deadlineAt, hadCause, named, home, builtPhase, builtCause, repKind,
                 repPhase, repCause, httpArrived, abortFired, httpAtReport>>
 
 \* The single home: request-timeout.ts assembles the report from the arguments.
-\* DropCause discards the cause argument; the report side stays faithful to the builder.
+\* DropCause discards the cause argument; CauseSwapped replaces its identity; the report
+\* side stays faithful to the builder.
 
 BuildTimeout ==
   /\ deadlineAt # "none"
@@ -95,7 +101,9 @@ BuildTimeout ==
   /\ home = "none"
   /\ home' = "requestTimeout"
   /\ builtPhase' = named
-  /\ builtCause' = IF Variant = "DropCause" THEN "none" ELSE causeIn
+  /\ builtCause' = IF Variant = "DropCause" THEN "none"
+                   ELSE IF (Variant = "CauseSwapped" /\ causeIn # "none") THEN OtherCause(causeIn)
+                   ELSE causeIn
   /\ UNCHANGED <<deadlineAt, hadCause, causeIn, named, repKind, repPhase, repCause,
                 httpArrived, abortFired, httpAtReport>>
 
@@ -142,15 +150,18 @@ ReportRace ==
                 httpArrived, abortFired>>
 
 \* The catch reports the deadline as a timeout error, keeping the builder's fields.
+\* A settled HTTP status beats the pending timeout report; the snapshot records arrival.
 ReportTimeout ==
   /\ deadlineAt # "none"
   /\ home # "none"
   /\ repKind = "none"
+  /\ ~httpArrived
   /\ repKind' = "timeout"
   /\ repPhase' = builtPhase
   /\ repCause' = builtCause
+  /\ httpAtReport' = httpArrived
   /\ UNCHANGED <<deadlineAt, hadCause, causeIn, named, home, builtPhase, builtCause,
-                httpArrived, abortFired, httpAtReport>>
+                httpArrived, abortFired>>
 
 Next ==
   (\E path \in Sites : SeeDeadline(path))
@@ -162,8 +173,8 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ deadlineAt \in (Sites \cup {"none"})
   /\ hadCause \in BOOLEAN /\ abortFired \in BOOLEAN /\ httpArrived \in BOOLEAN
-  /\ causeIn \in {"none", "present"} /\ builtCause \in {"none", "present"}
-  /\ repCause \in {"none", "present"}
+  /\ causeIn \in {"none", "causeA", "causeB"} /\ builtCause \in {"none", "causeA", "causeB"}
+  /\ repCause \in {"none", "causeA", "causeB"}
   /\ named \in {"none", "model discovery", "completion request"}
   /\ builtPhase \in {"none", "model discovery", "completion request"}
   /\ repPhase \in {"none", "model discovery", "completion request"}
