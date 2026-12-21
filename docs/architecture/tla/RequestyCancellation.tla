@@ -36,6 +36,19 @@
 \* depth 5.
 \* LookupNotRacedMode still fails at 5 distinct and depth 3. Cumulative: covered 4, added
 \* 3, gap 0. Cost this round: about 35 agent minutes.
+\* Round 2026-12-22 (#3165, CodeRabbit thread 5008860723, Minor): the F2 guard read
+\* lookupRaced and sdkRaced, but no action ever clears them, so from the first retry wait on
+\* sdkRaced stays TRUE and F2 could only ever fire in CancelWaitsForSdkMode. Dropping the two
+\* race conjuncts costs nothing, SdkCompletes sets sdkDone and that disables SdkRetryWait, so
+\* normal completion is still excluded, and a caller cancel settles by design, ~cancelled.
+\* Re-measured on the tightened guard, the model checks clean in all three configurations,
+\* Fixed 41 states over printed depth 7, CancelWaitsForSdkMode 45 over 7, LookupNotRacedMode
+\* 34 over 7. The pre-fix model and a sabotage that lets SdkWakes settle again both violate it
+\* in all three, 12 and 10, 12 and 10, 12 and 9, each at printed depth 4, where the guard with
+\* the race conjuncts fired only under CancelWaitsForSdkMode. The documented F1 failures are
+\* unchanged, 14 and 12 at depth 5 and 5 and 5 at depth 3. No variable, action or invariant was
+\* added this round, the guard was tightened, so totals stand, covered 4, added 3, gap 0.
+\* Cost this round: about 25 agent minutes.
 EXTENDS Naturals
 
 Variant == "Fixed"
@@ -128,10 +141,16 @@ TypeOK ==
 \* F1: once the caller cancels, the request settles now, not when the SDK wakes.
 CancelSettlesDuringRetryWait == cancelled => settled
 
-\* F2 (#3165, thread 5008359793): an SDK wake-up is not a completion. A state that shows
-\* the request settled, no cancel yet, a further SdkRetryWait still enabled (ENABLED is
-\* that action's own guard), and neither race armed settled the request at a wake.
-SdkWakeDoesNotSettle == ~(settled /\ ~cancelled /\ ENABLED(SdkRetryWait)
-  /\ ~lookupRaced /\ ~sdkRaced)
+\* F2 (#3165, threads 5008359793 and 5008860723): an SDK wake-up is not a completion, so a
+\* state where the request has settled, the caller has not cancelled, and a further
+\* SdkRetryWait is still enabled (ENABLED is that action's own guard) settled it at a wake.
+\* The two race flags stay out of the guard on purpose, no action ever clears them, so a
+\* guard that read them could fire only in CancelWaitsForSdkMode and would miss a settling
+\* wake behind an already armed wait. Normal completion is excluded because SdkCompletes
+\* sets sdkDone, which disables SdkRetryWait, and a caller cancel settles by design, which
+\* is why ~cancelled stays. The tightened form was priced on all three configurations, in
+\* both directions and under a sabotage, and the numbers are in the header above.
+SdkWakeDoesNotSettle == ~(settled /\ ~cancelled /\ ENABLED(SdkRetryWait))
 
 ====
+
