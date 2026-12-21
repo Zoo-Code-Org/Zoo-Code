@@ -4440,7 +4440,8 @@ describe("ClineProvider", () => {
 		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
 		await provider.postStateToWebviewWithoutTaskHistory()
 		await provider.postClineMessagesSync()
-		const posts = () => mockPostMessage.mock.calls.map(([message]) => message as ExtensionMessage)
+		const posts = () =>
+			vi.mocked(mockWebviewView.webview.postMessage).mock.calls.map(([message]) => message as ExtensionMessage)
 		const first = posts().filter((message) => message.type === "state")
 		expect(first).toHaveLength(1)
 		expect(posts().some((message) => message.type === "clineMessagesSync")).toBe(false)

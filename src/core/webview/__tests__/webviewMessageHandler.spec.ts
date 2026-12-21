@@ -1047,7 +1047,8 @@ describe("webviewMessageHandler - image mentions", () => {
 			rooIgnoreController: undefined,
 			handleWebviewAskResponse: respond,
 		} satisfies Pick<Task, "taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse">
-		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as Task)
+		// The handler only reads this typed subset of Task. A live Task needs storage and a provider.
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as unknown as Task)
 		await webviewMessageHandler(mockClineProvider, {
 			type: "askResponse",
 			askResponse: "yesButtonClicked",
@@ -1066,7 +1067,8 @@ describe("webviewMessageHandler - image mentions", () => {
 			rooIgnoreController: undefined,
 			handleWebviewAskResponse: respond,
 		} satisfies Pick<Task, "taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse">
-		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as Task)
+		// The handler only reads this typed subset of Task. A live Task needs storage and a provider.
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as unknown as Task)
 		let complete!: (value: Awaited<ReturnType<typeof resolveImageMentions>>) => void
 		const resolution = new Promise<Awaited<ReturnType<typeof resolveImageMentions>>>((resolve) => {
 			complete = resolve
