@@ -6534,11 +6534,8 @@ describe("webviewMessageHandler - terminalOutputPreviewSize", () => {
 			type: "updateSettings",
 			updatedSettings: { terminalOutputPreviewSize: "large" },
 		})
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("terminalOutputPreviewSize", "large")
-		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalledWith(
-			"terminalShellIntegrationDisabled",
-			expect.anything(),
-		)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 	})
 })
