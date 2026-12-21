@@ -14,6 +14,7 @@ export interface FileChangeEntry {
 	ts: number
 	messageId?: string
 	messageIndex: number
+	movePath?: string
 	/** True when the edit has an original (inline, or omitted by the extension and requestable by `ts`) */
 	hasOriginalContent: boolean
 }
@@ -69,6 +70,7 @@ export function fileChangesFromMessages(messages: ClineMessage[] | undefined): F
 				diff,
 				diffStats: tool.diffStats,
 				originalContent: tool.originalContent,
+				...(tool.movePath ? { movePath: tool.movePath } : {}),
 				ts: msg.ts,
 				messageId: msg.messageId,
 				messageIndex,

@@ -341,6 +341,54 @@ describe("FileChangesPanel", () => {
 			])
 		})
 
+		it("discards a destination snapshot when the current request can overwrite it with a move", () => {
+			const earlier = createEditWithOriginal({ originalContent: "original\n", diff: "+recorded destination" })
+			const request: ClineMessage = { type: "say", say: "api_req_started", ts: TS }
+			const move = createEditWithOriginal({
+				path: "src/source.ts",
+				movePath: "./src/FOO.ts",
+				diff: "+replacement",
+			})
+			const { rerender } = renderPanel([earlier, request], "task")
+			expandRow()
+			const { requestId } = requestsOfType("readFileContent")[0]
+			respondWithFile("before move\n", requestId)
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+before move")
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[earlier, request, move]} taskId="task" />
+				</TranslationProvider>,
+			)
+
+			const destination = screen.getAllByTestId("accordian-toggle")[0]
+			expect(screen.getAllByTestId("accordian-code")[0]).toHaveTextContent("+recorded destination")
+			fireEvent.click(destination)
+			fireEvent.click(destination)
+			respondWithFile("late pre-move reply\n", requestId)
+			expect(screen.getAllByTestId("accordian-code")[0]).toHaveTextContent("+recorded destination")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+		})
+
+		it("can reopen a row after a disk read fails", () => {
+			renderPanel([createEditWithOriginal({ originalContent: "original\n", diff: "+recorded edit" })], "task")
+			expandRow()
+			const first = requestsOfType("readFileContent")[0]
+			respond({
+				type: "fileContent",
+				requestId: first.requestId,
+				fileContent: { path: "src/foo.ts", content: null, error: "Cannot read file" },
+			})
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded edit")
+			const row = screen.getByTestId("accordian-toggle")
+			fireEvent.click(row)
+			fireEvent.click(row)
+			const requests = requestsOfType("readFileContent")
+			expect(requests).toHaveLength(2)
+			expect(requests[1].requestId).not.toBe(first.requestId)
+			respondWithFile("read on reopen\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+read on reopen")
+		})
+
 		it("keeps an empty inline original (new file) without requesting it", () => {
 			renderPanel([createEditWithOriginal({ tool: "newFileCreated", originalContent: "" })])
 			expandRow()

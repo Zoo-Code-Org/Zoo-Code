@@ -46,10 +46,13 @@ function isSameRevision(previous: FileChangeEntry[], current: FileChangeEntry[])
 function canReadDiskSnapshot(
 	entries: FileChangeEntry[] | undefined,
 	latestRequestIndex: number,
+	hasCurrentMove: boolean,
 ): entries is FileChangeEntry[] {
 	// Approval can appear in the transcript before the current tool writes
-	// the file. Use the recorded diff for edits in that request.
+	// the file. Use recorded diffs for that request's edits. A move can also
+	// change another open row through a different spelling of its path.
 	return (
+		!hasCurrentMove &&
 		entries?.[0]?.hasOriginalContent === true &&
 		(latestRequestIndex < 0 || entries[entries.length - 1].messageIndex < latestRequestIndex)
 	)
@@ -138,6 +141,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const latestRequest = clineMessages?.[latestRequestIndex]
 	const requestTurn = latestRequest?.messageId ?? latestRequest?.ts
 	const fileChanges = useMemo(() => fileChangesFromMessages(clineMessages), [clineMessages])
+	const hasCurrentMove =
+		latestRequestIndex >= 0 &&
+		fileChanges.some((entry) => entry.messageIndex > latestRequestIndex && entry.movePath)
 
 	// Group by path so we show one row per file (multiple edits to same file combined for display)
 	const byPath = useMemo(() => {
@@ -163,7 +169,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					!expandedPaths.has(path) ||
 					snapshot.taskId !== taskId ||
 					snapshot.requestTurn !== requestTurn ||
-					!canReadDiskSnapshot(entries, latestRequestIndex) ||
+					!canReadDiskSnapshot(entries, latestRequestIndex, hasCurrentMove) ||
 					!isSameRevision(snapshot.entries, entries)
 				) {
 					current.delete(path)
@@ -171,7 +177,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			}
 			return current.size === previous.size ? previous : current
 		})
-	}, [byPath, expandedPaths, latestRequestIndex, panelExpanded, requestTurn, taskId])
+	}, [byPath, expandedPaths, hasCurrentMove, latestRequestIndex, panelExpanded, requestTurn, taskId])
 
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
@@ -190,14 +196,14 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			for (const path of paths) {
 				if (next.size >= MAX_DISK_SNAPSHOTS) break
 				const entries = byPath.get(path)
-				if (!canReadDiskSnapshot(entries, latestRequestIndex) || next.has(path)) continue
+				if (!canReadDiskSnapshot(entries, latestRequestIndex, hasCurrentMove) || next.has(path)) continue
 				const requestId = crypto.randomUUID()
 				next.set(path, { requestId, taskId, requestTurn, entries })
 				vscode.postMessage({ type: "readFileContent", text: path, requestId, taskId })
 			}
 			if (next.size !== snapshots.size) setSnapshots(next)
 		},
-		[byPath, latestRequestIndex, requestTurn, snapshots, taskId],
+		[byPath, hasCurrentMove, latestRequestIndex, requestTurn, snapshots, taskId],
 	)
 
 	const togglePath = (path: string) => {
@@ -322,7 +328,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 							snapshot &&
 							snapshot.taskId === taskId &&
 							snapshot.requestTurn === requestTurn &&
-							canReadDiskSnapshot(entries, latestRequestIndex) &&
+							canReadDiskSnapshot(entries, latestRequestIndex, hasCurrentMove) &&
 							isSameRevision(snapshot.entries, entries)
 								? snapshot.content
 								: undefined

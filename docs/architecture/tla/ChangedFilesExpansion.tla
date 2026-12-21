@@ -1,6 +1,6 @@
 \* Models FileChangesPanel row visibility, snapshot requests and history changes.
 \* Expect refresh to preserve expansion. Only a matching, live reply can display.
-\* An edit in the current request uses its recorded diff.
+\* A current edit or possible move target uses its recorded diff.
 \* Cost: one row, two openings, two revisions, and two request positions.
 \* TLC checked 497 states. All six fault controls violated their invariants.
 \* Added 1 from PR #2724 review 6431813717. Component tests check the size limit.
