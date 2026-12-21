@@ -706,6 +706,9 @@
 			"description": "Controla o quão detalhadas são as respostas do modelo. A verbosidade baixa produz respostas concisas, enquanto a verbosidade alta fornisce explicações detalhadas."
 		},
 		"setReasoningLevel": "Habilitar esforço de raciocínio",
+		"zooPass": {
+			"signInDescription": "Entre para usar o Zoo Pass com sua conta"
+		},
 		"zooGateway": {
 			"account": "Conta Zoo Code",
 			"signInButton": "Entrar no Zoo Code",
@@ -723,7 +726,8 @@
 			"step2": "2. Autentique-se com sua conta",
 			"step3": "3. As credenciais OAuth serão salvas automaticamente",
 			"setupInstructions": "Instruções de configuração"
-		}
+		},
+		"requestyInvalidBaseUrl": "Insira uma URL base HTTP ou HTTPS válida sem nome de usuário ou senha."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -949,18 +953,6 @@
 			"name": "Ativar comandos slash iniciados pelo modelo",
 			"description": "Quando ativado, Zoo pode executar seus comandos slash para executar fluxos de trabalho."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Ativar ferramentas personalizadas",
-			"description": "Quando habilitado, o Zoo pode carregar e usar ferramentas TypeScript/JavaScript personalizadas do diretório .roo/tools do seu projeto ou ~/.roo/tools para ferramentas globais. Nota: estas ferramentas serão aprovadas automaticamente.",
-			"toolsHeader": "Ferramentas personalizadas disponíveis",
-			"noTools": "Nenhuma ferramenta personalizada carregada. Adicione arquivos .ts ou .js ao diretório .roo/tools do seu projeto ou ~/.roo/tools para ferramentas globais.",
-			"refreshButton": "Atualizar",
-			"refreshing": "Atualizando...",
-			"refreshSuccess": "Ferramentas atualizadas com sucesso",
-			"refreshError": "Falha ao atualizar ferramentas",
-			"toolParameters": "Parâmetros",
-			"required": "obrigatório"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforço de pensamento dinâmico",
 			"description": "Prepara a ferramenta set_thinking_effort para suporte posterior: esta configuração apenas salva a preferência, o comportamento por solicitação chegará em trabalho futuro. (experimental)"
@@ -1051,6 +1043,7 @@
 		"modelNotAllowed": "O modelo '{{model}}' não é permitido para o provedor '{{provider}}' pela sua organização",
 		"profileInvalid": "Este perfil contém um provedor ou modelo que não é permitido pela sua organização",
 		"qwenCodeOauthPath": "Você deve fornecer um caminho válido de credenciais OAuth",
+		"zooPassSignIn": "Faça login no Zoo Code para usar o Zoo Pass.",
 		"zooGatewaySignIn": "Faça login no Zoo Code para usar o Zoo Gateway.",
 		"bedrockErgoArnInference": "Para Amazon Ergo 1.0, ative \"{{globalOption}}\" ou use um ARN em uma região dos EUA com \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Para Amazon Ergo 1.0, ative \"{{globalOption}}\" ou selecione uma região dos EUA com \"{{crossRegionOption}}\"."

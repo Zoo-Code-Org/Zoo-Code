@@ -332,12 +332,11 @@
 		"title": "Zoo Code {{version}} veröffentlicht",
 		"support": "Bitte unterstütze Zoo Code, indem du uns auf <githubLink>GitHub</githubLink> einen Stern gibst.",
 		"release": {
-			"heading": "Neu in Zoo Code v3.100.0",
-			"highlight0": "💬 Lange Chats: Speichere große Konversationsverläufe mit deutlich weniger Arbeitsspeicher. Große gestreamte Tool-Argumente und lange Verläufe bleiben reaktionsschnell.",
+			"heading": "Neu in Zoo Code v3.104.0",
+			"highlight0": "🤖 Neue Modelle: Gemini Helium ist neu bei den Gemini- und Vertex-AI-Anbietern, DeepSeek V4.1 Flash 1214 ist neu, und Claude Mythos 5.2 mit Qwen4 Max ist neu bei OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Modelle: Nutze Z.AI GLM-5.4 mit einem 1M-Kontextfenster. Sprich Azure-AI-Foundry-Modelle über den Deployment-Namen im nativen OpenAI an. Amazon Ergo 1.0 ist neu in Bedrock.",
-			"highlight2": "🔧 Tool-Aufrufe: Reasoning bleibt über Bedrock- und Gemini-Proxy-Tool-Aufrufe hinweg intakt.",
-			"highlight3": "🛠️ Korrekturen: Das Kontextfenster-Feld bleibt bearbeitbar, wenn du es leerst."
+			"highlight1": "🧹 Entfernte Funktionen: Zoo Code entfernt die Kommandozeile, das Experiment für benutzerdefinierte Tools, den integrierten Debug-Proxy, den automatischen Import von Einstellungen beim Start und das lokale Webview-Hot-Reload.",
+			"highlight2": "🛡️ Sicherheits- und Zuverlässigkeitskorrekturen: Marketplace-MCP-Parameter, die Git-Commit-Suche und Linux-Text-to-Speech sind jetzt gegen Injektionen geschützt. Zoo Code bewahrt verschränkte Befehls- und MCP-Ausgaben und hält Databricks-Endpunkte kompatibel."
 		}
 	},
 	"costs": {
@@ -475,14 +474,8 @@
 			"confirm": "Löschen"
 		}
 	},
-	"tooManyTools": {
-		"title": "Zu viele Tools aktiviert",
-		"toolsPart_one": "{{count}} Tool",
-		"toolsPart_other": "{{count}} Tools",
-		"serversPart_one": "{{count}} MCP-Server",
-		"serversPart_other": "{{count}} MCP-Server",
-		"messageTemplate": "Du hast {{tools}} über {{servers}} aktiviert. Eine so hohe Anzahl kann das Modell verwirren und zu Fehlern führen. Versuche, es unter {{threshold}} zu halten.",
-		"openMcpSettings": "MCP-Einstellungen öffnen"
+	"dynamicToolsStatus": {
+		"summary": "In diesem Schritt angehängte MCP-Tools: {{attached}} von {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Deaktiviertes Tool ignoriert",

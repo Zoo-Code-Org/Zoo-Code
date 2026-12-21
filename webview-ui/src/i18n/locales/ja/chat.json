@@ -329,12 +329,11 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.100.0 の新機能",
-			"highlight0": "💬 長いチャット：大きな会話履歴をはるかに少ないメモリで保存できます。大きなストリーミングされたツール引数や長いトランスクリプトも応答性を保てます。",
+			"heading": "Zoo Code v3.104.0 の新機能",
+			"highlight0": "🤖 モデル：Gemini と Vertex AI プロバイダーで Gemini Helium と DeepSeek V4.1 Flash 1214 を追加し、OpenCode Go で Qwen4 Max と合わせて Claude Mythos 5.2 を追加しました。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 モデル：1M のコンテキストウィンドウを持つ Z.AI GLM-5.4 を利用できます。ネイティブ OpenAI で Azure AI Foundry のモデルをデプロイメント名で指定できます。Bedrock に Amazon Ergo 1.0 を追加しました。",
-			"highlight2": "🔧 ツール呼び出し：Bedrock と Gemini プロキシのツール呼び出しを通してもプロバイダーの推論が壊れません。",
-			"highlight3": "🛠️ 修正：コンテキストウィンドウの項目はクリアしても編集できます。"
+			"highlight1": "🧹 機能削除：Zoo Code からコマンドラインインターフェイス、カスタムツールの実験、組み込みデバッグプロキシ、起動時の設定自動インポート、ローカル webview のホットリロードを削除しました。",
+			"highlight2": "🛡️ セキュリティと信頼性の修正：マーケットプレイスの MCP パラメーター、Git コミット検索、Linux のテキスト読み上げがインジェクションに耐えるようになりました。コマンドと MCP の出力が入り混じっても保持され、Databricks エンドポイントとの互換性を保ちます。"
 		}
 	},
 	"costs": {
@@ -470,12 +469,8 @@
 			"confirm": "削除"
 		}
 	},
-	"tooManyTools": {
-		"title": "有効になっているツールが多すぎます",
-		"toolsPart_other": "{{count}} ツール",
-		"serversPart_other": "{{count}} MCP サーバー",
-		"messageTemplate": "{{servers}}経由で{{tools}}が有効になっています。このような高い数は、モデルを混乱させてエラーを引き起こす可能性があります。{{threshold}}以下に保つようにしてください。",
-		"openMcpSettings": "MCP 設定を開く"
+	"dynamicToolsStatus": {
+		"summary": "このターンで添付された MCP ツール: {{total}} 件中 {{attached}} 件"
 	},
 	"ignoredDisabledTools": {
 		"title": "無効化されたツールは無視されました",

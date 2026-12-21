@@ -6,7 +6,7 @@ import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types
 export default [
 	...config,
 	{
-		files: ["src/**/*.ts"],
+		files: ["src/**/*.ts", "worktree-draft/**/*.ts"],
 		languageOptions: {
 			parserOptions: {
 				project: true,

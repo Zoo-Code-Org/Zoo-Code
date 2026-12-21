@@ -47,11 +47,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in Zoo Code v3.100.0
+## Nieuw in Zoo Code v3.104.0
 
-- 💬 Lange chats: Sla grote gespreksgeschiedenissen op met veel minder geheugen. Grote gestreamde toolargumenten en lange transcripts blijven responsief.
-- 🔌 Modellen en providers: Gebruik Z.AI GLM-5.4 met een contextvenster van 1M. Spreek Azure AI Foundry-modellen aan op de deployment-naam in native OpenAI. Amazon Ergo 1.0 is toegevoegd aan Bedrock.
-- 🛠️ Oplossingen: Redeneren van de provider blijft intact via Bedrock- en Gemini-proxy-toolaanroepen. Het contextvensterveld blijft bewerkbaar na wissen.
+- 🤖 Nieuwe modellen: Gemini Helium is nieuw bij de providers Gemini en Vertex AI, DeepSeek V4.1 Flash 1214 is nieuw, en Claude Mythos 5.2 met Qwen4 Max is nieuw bij OpenCode Go.
+- 🧹 Verwijderde functies: Zoo Code verwijdert de opdrachtregelinterface, het experiment met aangepaste tools, de ingebouwde debug-proxy, het automatisch importeren van instellingen bij het opstarten en de lokale webview-hot-reload.
+- 🛡️ Beveiligings- en betrouwbaarheidsfixes: Marketplace-MCP-parameters, het zoeken naar Git-commits en tekst-naar-spraak op Linux zijn nu bestand tegen injectie. Zoo Code bewaart interleaved opdracht- en MCP-uitvoer en houdt Databricks-endpoints compatibel.
 
 ## Wat kan Zoo Code voor JOU doen?
 
@@ -109,7 +109,7 @@ Gebruik voor actieve ontwikkeling de ingebouwde foutopsporing van VSCode:
 
 Druk op `F5` (of ga naar **Uitvoeren** → **Foutopsporing starten**) in VSCode. Dit opent een nieuw VSCode-venster waarin de Zoo Code-extensie wordt uitgevoerd.
 
-- Wijzigingen in de webweergave verschijnen onmiddellijk.
+- Voer na de webview-build **Developer: Reload Webviews** uit om de wijzigingen te zien.
 - Wijzigingen in de kernextensie worden ook automatisch hot-herladen.
 
 ### Geautomatiseerde VSIX-installatie

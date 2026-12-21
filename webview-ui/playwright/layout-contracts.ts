@@ -12,6 +12,7 @@ export const REFLOW_VIEWPORT_WIDTH = 320
 interface BoundedLayoutOptions {
 	actionRows?: Locator[]
 	focusedControl: Locator
+	scope?: string
 }
 
 export function collectBoundedLayoutFailures(element: HTMLElement) {
@@ -109,19 +110,22 @@ export function collectBoundedLayoutFailures(element: HTMLElement) {
 export async function expectBoundedLayout(
 	page: Page,
 	root: Locator,
-	{ actionRows = [], focusedControl }: BoundedLayoutOptions,
+	{ actionRows = [], focusedControl, scope = "#root" }: BoundedLayoutOptions,
 ) {
 	await page.setViewportSize({ width: REFLOW_VIEWPORT_WIDTH, height: 640 })
-	await page.evaluate((spacing) => {
-		document.querySelector("#playwright-wcag-text-spacing")?.remove()
-		const style = document.createElement("style")
-		style.id = "playwright-wcag-text-spacing"
-		style.textContent = `
-			#root, #root * { line-height: ${spacing.lineHeight} !important; letter-spacing: ${spacing.letterSpacing} !important; word-spacing: ${spacing.wordSpacing} !important; }
-			#root p { margin-bottom: ${spacing.paragraphSpacing} !important; }
+	await page.evaluate(
+		({ scope: selector, ...spacing }) => {
+			document.querySelector("#playwright-wcag-text-spacing")?.remove()
+			const style = document.createElement("style")
+			style.id = "playwright-wcag-text-spacing"
+			style.textContent = `
+			${selector}, ${selector} * { line-height: ${spacing.lineHeight} !important; letter-spacing: ${spacing.letterSpacing} !important; word-spacing: ${spacing.wordSpacing} !important; }
+			${selector} p { margin-bottom: ${spacing.paragraphSpacing} !important; }
 		`
-		document.head.append(style)
-	}, WCAG_TEXT_SPACING)
+			document.head.append(style)
+		},
+		{ ...WCAG_TEXT_SPACING, scope },
+	)
 
 	await expect.poll(() => root.evaluate(collectBoundedLayoutFailures)).toEqual([])
 

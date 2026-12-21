@@ -46,11 +46,11 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 - **Workflow terminal dan pengeditan yang lebih andal** — perbaikan untuk terminal yang selesai terlalu dini, race condition status task, pengelolaan konteks, pengeditan diff, dan penggunaan tool khusus provider.
 - **Kontrol lebih besar atas workspace kamu** — pengelolaan rules, pembatasan MCP per mode, kontrol path multi-root, opsi reasoning model, dan tindakan untuk meninjau perubahan saat selesai.
 
-## Yang baru di Zoo Code v3.100.0
+## Yang baru di Zoo Code v3.104.0
 
-- 💬 Chat panjang: Simpan riwayat percakapan besar dengan memori jauh lebih sedikit. Argumen tool hasil streaming yang besar dan transkrip panjang tetap responsif.
-- 🔌 Model dan penyedia: Gunakan Z.AI GLM-5.4 dengan jendela konteks 1M. Akses model Azure AI Foundry dengan nama deployment di OpenAI native. Menambahkan Amazon Ergo 1.0 di Bedrock.
-- 🛠️ Perbaikan: Penalaran penyedia tetap utuh melalui pemanggilan tool Bedrock dan proxy Gemini. Kolom jendela konteks tetap dapat diedit saat dikosongkan.
+- 🤖 Model baru: Menambahkan Gemini Helium pada penyedia Gemini dan Vertex AI, DeepSeek V4.1 Flash 1214, serta Claude Mythos 5.2 dengan Qwen4 Max di OpenCode Go.
+- 🧹 Penghapusan besar: Zoo Code menghapus antarmuka baris perintah, eksperimen tool kustom, proxy debug bawaan, impor pengaturan otomatis saat mulai, dan hot reload webview lokal.
+- 🛡️ Perbaikan keamanan dan keandalan: Parameter MCP marketplace, pencarian commit Git, dan text-to-speech Linux kini tahan terhadap injeksi. Zoo Code menjaga output perintah dan MCP yang saling berselang serta menjaga kompatibilitas endpoint Databricks.
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 
@@ -108,7 +108,7 @@ Untuk pengembangan aktif, gunakan debugging bawaan VSCode:
 
 Tekan `F5` (atau buka **Run** → **Start Debugging**) di VSCode. Ini akan membuka jendela VSCode baru dengan ekstensi Zoo Code berjalan.
 
-- Perubahan pada webview akan segera muncul.
+- Setelah build webview selesai, jalankan **Developer: Reload Webviews** untuk melihat perubahan.
 - Perubahan pada ekstensi inti juga akan di-hot reload secara otomatis.
 
 ### Instalasi VSIX Otomatis
