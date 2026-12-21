@@ -871,6 +871,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setSecondaryButtonKey(undefined)
 	}, [])
 
+	const sendApprovalResponse = (
+		askResponse: "yesButtonClicked" | "noButtonClicked",
+		text?: string,
+		images?: string[],
+	) => {
+		const message = { type: "askResponse", askResponse, ...displayedAsk.current } as const
+		const trimmed = text?.trim()
+		if (trimmed || images?.length) {
+			postDraft(message, trimmed ?? "", images)
+		} else {
+			vscode.postMessage(message)
+		}
+	}
+
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
@@ -878,28 +892,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Mark that user has responded
 		userRespondedRef.current = true
 
-		const trimmedInput = text?.trim()
-
 		switch (clineAsk) {
 			case "api_req_failed":
 			case "command":
 			case "tool":
 			case "use_mcp_server":
 			case "mistake_limit_reached":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft(
-						{ type: "askResponse", askResponse: "yesButtonClicked", ...displayedAsk.current },
-						trimmedInput ?? "",
-						images,
-					)
-				} else {
-					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "yesButtonClicked",
-						...displayedAsk.current,
-					})
-				}
+				sendApprovalResponse("yesButtonClicked", text, images)
 				break
 			case "resume_task":
 				// For completed subtasks (tasks with a parentTaskId and a completion_result),
@@ -912,20 +911,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				if (isCompletedSubtaskForClick) {
 					startNewTask()
 				} else {
-					// Only send text/images if they exist
-					if (trimmedInput || (images && images.length > 0)) {
-						postDraft(
-							{ type: "askResponse", askResponse: "yesButtonClicked", ...displayedAsk.current },
-							trimmedInput ?? "",
-							images,
-						)
-					} else {
-						vscode.postMessage({
-							type: "askResponse",
-							askResponse: "yesButtonClicked",
-							...displayedAsk.current,
-						})
-					}
+					sendApprovalResponse("yesButtonClicked", text, images)
 				}
 				break
 			case "completion_result":
@@ -944,10 +930,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
 		userRespondedRef.current = true
-
-		const trimmedInput = text?.trim()
 
 		if (isStreaming) {
 			vscode.postMessage({ type: "cancelTask" })
@@ -964,17 +947,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "command":
 			case "tool":
 			case "use_mcp_server":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft(
-						{ type: "askResponse", askResponse: "noButtonClicked", ...displayedAsk.current },
-						trimmedInput ?? "",
-						images,
-					)
-				} else {
-					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked", ...displayedAsk.current })
-				}
+				sendApprovalResponse("noButtonClicked", text, images)
 				break
 			case "command_output":
 				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
