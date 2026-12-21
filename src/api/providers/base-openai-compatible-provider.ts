@@ -40,7 +40,9 @@ type OpenAiRequestConfig = {
 
 /**
  * Provider-shaped envelope error (base_resp): the message already carries the provider
- * name, so the stream-loop catch passes it through instead of re-prefixing it.
+ * name, so both request catches pass it through instead of re-prefixing it. Passing it
+ * through also keeps it out of the abort branch of handleOpenAIRequestError, so a caller
+ * that stops in the same window still receives the verdict the provider reported.
  */
 class ProviderEnvelopeError extends Error {}
 
@@ -392,21 +394,30 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 				? await rejectOnAbort(created, requestSignal, this.providerName, () => new APIUserAbortError())
 				: await created
 
-			// A cancellation that lands while the response is in flight must not be reported as a
-			// completed prompt: the response is discarded and the abort contract is raised instead.
-			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
-
-			// Check for provider-specific error responses (e.g., MiniMax base_resp)
+			// Check for provider-specific error responses (e.g., MiniMax base_resp) before the
+			// abort check below, as the stream loop does: a response already in hand is the
+			// provider's own terminal verdict, and a caller that stopped in the same window must
+			// still receive it. The error type is the stream loop's, so the catch below recognises
+			// it and does not re-prefix or reclassify it.
 			const responseAny = response as any
 			if (responseAny.base_resp?.status_code && responseAny.base_resp.status_code !== 0) {
-				throw new Error(
+				throw new ProviderEnvelopeError(
 					`${this.providerName} API Error (${responseAny.base_resp.status_code}): ${responseAny.base_resp.status_msg || "Unknown error"}`,
 				)
 			}
 
+			// A cancellation that lands while the response is in flight must not be reported as a
+			// completed prompt: the response is discarded and the abort contract is raised instead.
+			throwIfCancelled(this.providerName, options?.abortSignal, requestSignal)
+
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
-			throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+			// The envelope error already carries the provider name, so it passes through unwrapped:
+			// re-prefixing it would double the name, and the handler below would turn it into an
+			// AbortError whenever the caller stopped while the response was arriving.
+			throw error instanceof ProviderEnvelopeError
+				? error
+				: handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 		} finally {
 			// Completion, HTTP failure and the abort-driven throw all leave the request
 			// through here, so the bridge is released on whichever path the request took.

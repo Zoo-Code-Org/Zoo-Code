@@ -1591,9 +1591,9 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 		})
 	})
 	// The base_resp envelope is how MiniMax-class providers report a failure inside a 200
-	// response, and no row in this repo ever carried one, so neither check executed. The
-	// stream throw leaves createMessage directly, while the completePrompt throw is caught
-	// by its own catch and rewrapped, which is why the two messages differ.
+	// response, and no row in this repo ever carried one, so neither check executed. Both routes
+	// now pass the envelope error through their own catch unchanged, so the two routes report the
+	// same message and a caller stop cannot relabel that verdict as a cancellation.
 	describe("provider error envelope (base_resp)", () => {
 		it("turns a base_resp carried by a streamed chunk into a provider API error", async () => {
 			mockCreate.mockImplementationOnce(() =>
@@ -1607,7 +1607,9 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 			expect((failure as Error).message).toBe("TestProvider API Error (1004): insufficient balance")
 		})
 
-		it("rewraps a base_resp carried by a completed response through the error handler", async () => {
+		it("surfaces a completed base_resp verdict without re-prefixing the provider name", async () => {
+			// The completed route handed the envelope error to handleOpenAIRequestError, which wrapped
+			// it as "TestProvider completion error: ..." and stated the provider name twice.
 			mockCreate.mockResolvedValueOnce({
 				choices: [{ message: { content: "ignored" } }],
 				base_resp: { status_code: 1004, status_msg: "insufficient balance" },
@@ -1616,9 +1618,7 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
 
 			expect(failure).toBeInstanceOf(Error)
-			expect((failure as Error).message).toBe(
-				"TestProvider completion error: TestProvider API Error (1004): insufficient balance",
-			)
+			expect((failure as Error).message).toBe("TestProvider API Error (1004): insufficient balance")
 		})
 
 		it("falls back to a named unknown error when the streamed base_resp has no message", async () => {
@@ -1644,9 +1644,7 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
 
 			expect(failure).toBeInstanceOf(Error)
-			expect((failure as Error).message).toBe(
-				"TestProvider completion error: TestProvider API Error (2003): Unknown error",
-			)
+			expect((failure as Error).message).toBe("TestProvider API Error (2003): Unknown error")
 		})
 
 		it("streams normally when the streamed base_resp carries the success status code", async () => {
@@ -1675,6 +1673,69 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 			})
 
 			await expect(handler.completePrompt("hello")).resolves.toBe("done")
+		})
+
+		it("reports a completed base_resp verdict when the caller stopped while the response arrived", async () => {
+			// The entry throwIfAborted rejects a caller that stopped before the request on both routes,
+			// so the interleaving that can still lose the verdict is the one where the stop lands while
+			// the response is arriving: options.abortSignal reports the stop, and the request-local
+			// bridge signal never saw it. Structural double: completePrompt reads only aborted,
+			// addEventListener and removeEventListener off the caller signal, and the flip below is the
+			// stop landing in that window.
+			const caller = { aborted: false }
+			const stoppedSignal = {
+				get aborted() {
+					return caller.aborted
+				},
+				addEventListener: vi.fn(),
+				removeEventListener: vi.fn(),
+			} as unknown as AbortSignal
+
+			mockCreate.mockImplementationOnce(() => {
+				caller.aborted = true
+				return Promise.resolve({
+					choices: [{ message: { content: "ignored" } }],
+					base_resp: { status_code: 1041, status_msg: "Overloaded" },
+				})
+			})
+
+			const failure = await captureError(handler.completePrompt("hello", { abortSignal: stoppedSignal }))
+
+			expect(failure.name).not.toBe("AbortError")
+			expect(failure.message).toBe("TestProvider API Error (1041): Overloaded")
+		})
+
+		it("resolves the content when a completed response carries no base_resp", async () => {
+			// The success path beside the row above: reordering the guard must not swallow a plain
+			// completion, and no envelope member means no verdict to report.
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "answer" } }] })
+
+			await expect(handler.completePrompt("hello")).resolves.toBe("answer")
+		})
+
+		it("keeps the abort contract when a stopped completion carries no verdict", async () => {
+			// Counterpart of the row above: with no terminal provider verdict in hand, the caller's
+			// stop is still the failure the caller asked for, with the Task.ts abort contract.
+			const controller = new AbortController()
+			// Emulate the SDK: the pending request rejects when its signal aborts, so the stop below,
+			// and not the request itself, settles the completion.
+			mockCreate.mockImplementationOnce(
+				() =>
+					new Promise<never>((_resolve, reject) => {
+						controller.signal.addEventListener("abort", () => reject(new APIUserAbortError()), {
+							once: true,
+						})
+					}),
+			)
+
+			const requestPromise = handler.completePrompt("test prompt", { abortSignal: controller.signal })
+
+			controller.abort()
+
+			const failure = await captureError(requestPromise)
+
+			expect(failure.name).toBe("AbortError")
+			expect(failure.message).toBe("The TestProvider request was aborted")
 		})
 	})
 })
