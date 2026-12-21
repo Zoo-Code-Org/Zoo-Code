@@ -200,29 +200,43 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama") // dynamic provider
 	})
 
-	it("pins Zoo Gateway and Zoo Pass first with other providers in alphabetical order", () => {
+	const pinnedProviders: string[] = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass]
+	const unpinnedProviders = () =>
+		PROVIDERS.filter(({ value }) => !pinnedProviders.includes(value))
+			.sort((a, b) => a.label.localeCompare(b.label))
+			.map(({ value }) => value)
+
+	it("pins Zoo Gateway and Zoo Pass first with every other provider in alphabetical order", () => {
 		renderWithProviders()
 
-		const options = getProviderOptions()
-		const remainingLabels = options.slice(2).map(({ label }) => label)
-
-		expect(options.slice(0, 2).map(({ value }) => value)).toEqual([
-			providerIdentifiers.zooGateway,
-			providerIdentifiers.zooPass,
-		])
-		expect(remainingLabels).toEqual([...remainingLabels].sort((a, b) => a.localeCompare(b)))
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([...pinnedProviders, ...unpinnedProviders()])
 	})
 
 	it("places Zoo Gateway, Zoo Pass, then OpenRouter first in the welcome view", () => {
 		renderWithProviders({ ...defaultProps, fromWelcomeView: true })
 
-		const providerValues = getProviderOptions().map(({ value }) => value)
-
-		expect(providerValues.slice(0, 3)).toEqual([
-			providerIdentifiers.zooGateway,
-			providerIdentifiers.zooPass,
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([
+			...pinnedProviders,
 			providerIdentifiers.openrouter,
+			...unpinnedProviders().filter((value) => value !== providerIdentifiers.openrouter),
 		])
+	})
+
+	it("keeps Zoo Gateway before Zoo Pass when it is already the first provider", () => {
+		vi.mocked(useExtensionState).mockReturnValueOnce({
+			...useExtensionState(),
+			organizationAllowList: {
+				allowAll: false,
+				providers: {
+					[providerIdentifiers.zooGateway]: { allowAll: true },
+					[providerIdentifiers.zooPass]: { allowAll: true },
+				},
+			},
+		})
+
+		renderWithProviders()
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual(pinnedProviders)
 	})
 
 	it.each([false, true])("validates Zoo Pass against the organization allow list (allowed: %s)", (allowed) => {
