@@ -7,7 +7,7 @@
 \* Rules: ReasoningAndTools, Streaming, ExtraBody, WellFormed. The SDK is an oracle.
 \* Failure: construction or request exit retains a listener.
 \* Rules: NoListenerDuringBuild and ListenerReleased model attach, abort, and disposal order.
-\* Only the Responses message route registers a bridge listener.
+\* Both the message route and the completion route register a bridge listener.
 \* Parameters and protocol rules are in ResponsesRequestParameters.tla and ResponsesProtocol.tla.
 \* Initial review ratchet: 0 covered, 3 added, 2 gap (translations and pixels).
 \* Threads: discussion_r4616096233, discussion_r4616097051, discussion_r4616097077 on PR 2498.
@@ -17,6 +17,7 @@
 \* Review e7ed99742a: 0 covered, 9 added, 2 gap (helper duplication and code/model correspondence).
 \* Finding 9's blanket rejection of max was false; supported effort values depend on the model.
 \* Review 6385d18512: 1 covered (subclass isolation), 2 added (null defaults and replay scope), 5 gap.
+\* Review 2922 (2026-12-22): 1 covered (completion listener release), 1 added (CompletionListenerReleased), 0 gap.
 \* Gaps 4-8 concern test evidence, malformed SDK output, comments, and UI wording.
 \* The routing model already covered incompatible providers, but DeepSeek lacked the code guard.
 \* Current gate: 6912 routing states pass; ten sabotage configs and the unfixed config fail.
@@ -29,7 +30,7 @@
 \* Run each config with OpenAICompatibleResponsesMC.tla. Metadata must be outside the repo.
 \* Unit gate: openai.spec.ts, openai-compatible-responses.spec.ts, and responses-api-contract.spec.ts.
 \* The model checks the request boundary. It does not prove the code correct.
-CONSTANTS RequestBoundary, CleanupBoundary, InitialListenerBoundary
+CONSTANTS RequestBoundary, CleanupBoundary, InitialListenerBoundary, BridgeCompletions
 VARIABLES source, phase, listener, aborted
 vars == <<source, phase, listener, aborted>>
 sink == RequestBoundary[source]
@@ -58,7 +59,7 @@ Build ==
 Attach ==
     /\ phase = "ready"
     /\ phase' = "request"
-    /\ listener' = (ExpectedResponses /\ source.entrypoint = "message" /\ source.signal = "live" /\ ~aborted)
+    /\ listener' = (ExpectedResponses /\ source.signal = "live" /\ ~aborted /\ (source.entrypoint = "message" \/ BridgeCompletions))
     /\ UNCHANGED <<source, aborted>>
 
 \* The once-only abort listener removes itself when the external signal fires.
@@ -91,6 +92,10 @@ ReasoningAndTools == RequestBuilt =>
     /\ sink.tools = source.tools
 NoListenerDuringBuild == phase \in {"build", "ready", "buildFailed"} => ~listener
 ListenerReleased == phase \in {"done", "buildFailed"} => ~listener
+CompletionListenerReleased ==
+    source.entrypoint = "completion" /\ ExpectedResponses /\ source.signal = "live" /\ ~aborted =>
+        (phase \in {"request", "cleanup"} => listener) /\ (phase \in {"done", "buildFailed"} => ~listener)
+WitnessNoCompletionListener == ~(source.entrypoint = "completion" /\ source.signal = "live" /\ phase \in {"request", "cleanup"} /\ listener)
 Streaming == RequestBuilt => sink.streaming = (source.entrypoint = "message" /\ source.streaming # "off")
 ExtraBody == RequestBuilt => sink.extra = source.extra
 WellFormed == RequestBuilt => ~sink.badText
