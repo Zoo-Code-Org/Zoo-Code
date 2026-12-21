@@ -914,9 +914,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+						postDraft(
+							{ type: "askResponse", askResponse: "yesButtonClicked", ...displayedAsk.current },
+							trimmedInput ?? "",
+							images,
+						)
 					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						vscode.postMessage({
+							type: "askResponse",
+							askResponse: "yesButtonClicked",
+							...displayedAsk.current,
+						})
 					}
 				}
 				break

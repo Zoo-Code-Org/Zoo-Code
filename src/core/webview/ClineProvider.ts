@@ -433,6 +433,7 @@ export class ClineProvider
 	private transcriptRendererEpoch = 0
 	private awaitingTranscriptHydration = false
 	private retryTranscriptHydration = false
+	private deferredTranscriptPost = false
 	public supportsClineMessagesDelta = false
 	private readonly clineMessageDelivery = new ClineMessageDelivery()
 
@@ -2925,6 +2926,7 @@ export class ClineProvider
 		this.transcriptRendererEpoch++
 		this.awaitingTranscriptHydration = true
 		this.retryTranscriptHydration = false
+		this.deferredTranscriptPost = false
 		this.clineMessageDelivery.resetTranscript()
 		return this.transcriptRendererEpoch
 	}
@@ -2979,6 +2981,15 @@ export class ClineProvider
 							this.retryTranscriptHydration = false
 						}
 					})
+					if (
+						!this.awaitingTranscriptHydration &&
+						this.deferredTranscriptPost &&
+						rendererEpoch === this.transcriptRendererEpoch &&
+						viewEpoch === this.webviewRecoveryEpoch
+					) {
+						this.deferredTranscriptPost = false
+						await this.postStateToWebviewWithoutTaskHistory()
+					}
 				} else {
 					await this.postMessageToWebview(message)
 				}
@@ -3014,7 +3025,12 @@ export class ClineProvider
 	 *   `taskHistoryUpdated` / `taskHistoryItemUpdated`.
 	 */
 	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
-		if (this._disposed || this.awaitingTranscriptHydration) return
+		if (this._disposed) return
+		if (this.awaitingTranscriptHydration) {
+			// A pending ask can be appended without changing the task generation.
+			this.deferredTranscriptPost = true
+			return
+		}
 		const rendererEpoch = this.transcriptRendererEpoch
 		const viewEpoch = this.webviewRecoveryEpoch
 		const clineMessagesSeq = ++this.clineMessagesSeq

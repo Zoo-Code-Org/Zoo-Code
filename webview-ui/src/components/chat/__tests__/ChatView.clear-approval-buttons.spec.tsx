@@ -367,6 +367,22 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
+	it.each([undefined, "resume with feedback"])("scopes Resume to the displayed ask (feedback: %s)", async (text) => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages("resume_task"), "visible-task"))
+		await screen.findByText(RESUME_BUTTON_LABEL)
+		invoke("primaryButtonClick", text)
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "yesButtonClicked",
+				taskId: "visible-task",
+				messageTs: 2,
+				...(text ? { text } : {}),
+			}),
+		)
+	})
+
 	it("cancels streaming when the extension invokes the secondary action", async () => {
 		renderChatView()
 		await act(async () =>

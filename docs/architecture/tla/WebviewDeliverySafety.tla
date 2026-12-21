@@ -2,25 +2,30 @@
 \* A failed launch post must not end hydration.
 \* A stale approval must not answer another ask.
 \* Cost: one delivery result or one response across image resolution.
+\* A post deferred during launch must be sent after delivery.
 \* Native delivery and task identity checks are inputs.
-\* Added 2 from PR #2749 review 6407799648.
-\* TLC passed 9 states. Both fault controls violated their invariants.
+\* Added 3 from PR #2749 reviews 6407799648 and 6444800107.
+\* TLC passed 18 states. All three fault controls violated their invariants.
 ---- MODULE WebviewDeliverySafety ----
-CONSTANT FinishHydration(_), AcceptResponse(_, _)
-VARIABLES phase, delivered, currentAtStart, currentAtEnd, accepted
-vars == <<phase, delivered, currentAtStart, currentAtEnd, accepted>>
+CONSTANT FinishHydration(_), AcceptResponse(_, _), CatchUp(_)
+VARIABLES phase, delivered, currentAtStart, currentAtEnd, accepted, deferred, caughtUp
+vars == <<phase, delivered, currentAtStart, currentAtEnd, accepted, deferred, caughtUp>>
 Init == /\ phase = "start"
-        /\ delivered = FALSE /\ currentAtStart = FALSE /\ currentAtEnd = FALSE /\ accepted = FALSE
+        /\ delivered = FALSE /\ currentAtStart = FALSE /\ currentAtEnd = FALSE /\ accepted = FALSE /\ deferred = FALSE /\ caughtUp = FALSE
 Post == /\ phase = "start" /\ delivered' \in BOOLEAN
         /\ phase' = "posted" /\ accepted' = FinishHydration(delivered')
-        /\ UNCHANGED <<currentAtStart, currentAtEnd>>
+        /\ caughtUp' = (delivered' /\ CatchUp(deferred))
+        /\ UNCHANGED <<currentAtStart, currentAtEnd, deferred>>
 Receive == /\ phase = "start" /\ currentAtStart' \in BOOLEAN
-           /\ phase' = "resolving" /\ UNCHANGED <<delivered, currentAtEnd, accepted>>
+           /\ phase' = "resolving" /\ UNCHANGED <<delivered, currentAtEnd, accepted, deferred, caughtUp>>
 Respond == /\ phase = "resolving" /\ currentAtEnd' \in BOOLEAN
            /\ phase' = "responded" /\ accepted' = AcceptResponse(currentAtStart, currentAtEnd')
-           /\ UNCHANGED <<delivered, currentAtStart>>
-Next == Post \/ Receive \/ Respond
+           /\ UNCHANGED <<delivered, currentAtStart, deferred, caughtUp>>
+Defer == /\ phase = "start" /\ ~deferred /\ deferred' = TRUE
+         /\ UNCHANGED <<phase, delivered, currentAtStart, currentAtEnd, accepted, caughtUp>>
+Next == Defer \/ Post \/ Receive \/ Respond
 Spec == Init /\ [][Next]_vars
 DeliveryRequired == phase = "posted" => (accepted = delivered)
 ScopedResponse == phase = "responded" => (accepted = (currentAtStart /\ currentAtEnd))
+PostDeferredUpdate == phase = "posted" /\ delivered /\ deferred => caughtUp
 ====

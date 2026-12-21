@@ -3690,11 +3690,44 @@ describe("ClineProvider", () => {
 			type: "state",
 			state: { taskHistory: base.taskHistory, soundEnabled: true, clineMessages: [first], clineMessagesSeq: 3 },
 		})
-		await provider.postStateToWebviewWithoutTaskHistory()
 		expect(post.mock.calls[2]?.[0].clineMessagesDelta).toMatchObject({
 			baseSeq: 3,
 			updates: [{ index: 1, message: current }],
 		})
+	})
+
+	test("posts an ask appended while the launch snapshot is waiting for delivery", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const posted: ExtensionMessage[] = []
+		let deliver!: (success: boolean) => void
+		const initialDelivery = new Promise<boolean>((resolve) => {
+			deliver = resolve
+		})
+		mockPostMessage.mockImplementation((message: ExtensionMessage) => {
+			if (message.type !== "state") return Promise.resolve(true)
+			posted.push(message)
+			return posted.length === 1 ? initialDelivery : Promise.resolve(true)
+		})
+
+		const epoch = provider.beginWebviewTranscriptSession(true)
+		const launch = provider.hydrateWebviewTranscript(epoch)
+		try {
+			await vi.waitFor(() => expect(posted).toHaveLength(1))
+			const ask = { type: "ask", ask: "command", ts: 123, text: "echo ready" } as const
+			task.clineMessages.push(ask)
+			await provider.postStateToWebviewWithoutTaskHistory()
+			await provider.postStateToWebviewWithoutTaskHistory()
+			expect(posted).toHaveLength(1)
+			deliver(true)
+			await launch
+			expect(posted).toHaveLength(2)
+			expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
+		} finally {
+			deliver(true)
+			await launch
+		}
 	})
 
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
@@ -4425,7 +4458,7 @@ describe("ClineProvider", () => {
 			expect.any(Function),
 		)
 		await handler({ type: "webviewHeartbeat" })
-		expect(read).toHaveBeenCalledTimes(2)
+		expect(read).toHaveBeenCalledTimes(3)
 	})
 
 	test.each(["dropped", "rejected"])("retries a %s launch snapshot on heartbeat", async (failure) => {
@@ -4452,8 +4485,9 @@ describe("ClineProvider", () => {
 		await hydrate.mock.results[1]?.value
 		expect(hydrate).toHaveBeenCalledTimes(2)
 		const snapshots = posted.filter((message) => message.type === "state")
-		expect(snapshots).toHaveLength(2)
+		expect(snapshots).toHaveLength(3)
 		expect(snapshots[1]?.state).toMatchObject({ clineMessages: [], taskHistory: [] })
+		expect(snapshots[2]?.state).not.toHaveProperty("taskHistory")
 		await handler({ type: "webviewHeartbeat" })
 		expect(hydrate).toHaveBeenCalledTimes(2)
 	})
