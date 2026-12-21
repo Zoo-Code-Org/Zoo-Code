@@ -22,17 +22,35 @@
 \* states during SDK sleep; LookupNotRaced violates F1 at 5 states during pending lookup.
 
 \* Gate: check.sh on main carries -noGenerateSpecTE (bot 2fc6e59c22); ran the pre-bot invocation.
+\* Round 2026-12-22 (#3165, CodeRabbit thread 5008359793, Minor): the first wake settled, so a
+\* cancel in a later retry wait preserved that settled and the model missed the defect there.
+\* Added 1: sdkWoke (wake) and sdkDone (completion) split the two events; SdkWakes settles
+\* nothing; SdkWakeDoesNotSettle carries the claim. That claim is the probe the finding asked
+\* for. At head 8adef8c45e, before the fix, it fails under CancelWaitsForSdkMode at depth 4
+\* (10 distinct) and holds under Fixed and LookupNotRacedMode; after the fix it holds in all
+\* three. A sabotage that lets SdkWakes settle again fails it at depth 4, so it is not vacuous.
+\* Breadth first reports the shallowest violation only: at head this invariant at depth 4 hid
+\* the depth 5 CancelSettlesDuringRetryWait in one run; after the fix the same run reports the
+\* documented invariant, so only CancelWaitsForSdkMode discriminates. After the fix: Fixed
+\* passes at 26 distinct over depth 7; CancelWaitsForSdkMode still fails, 12 distinct,
+\* depth 5.
+\* LookupNotRacedMode still fails at 5 distinct and depth 3. Cumulative: covered 4, added
+\* 3, gap 0. Cost this round: about 35 agent minutes.
 EXTENDS Naturals
 
 Variant == "Fixed"
 
-VARIABLES cancelled, settled, bridged, lookupDone, sdkSleeping, lookupRaced, sdkRaced
+VARIABLES cancelled, settled, sdkWoke, sdkDone, bridged, lookupDone,
+  sdkSleeping, lookupRaced, sdkRaced
 
-vars == <<cancelled, settled, bridged, lookupDone, sdkSleeping, lookupRaced, sdkRaced>>
+vars == <<cancelled, settled, sdkWoke, sdkDone, bridged, lookupDone,
+  sdkSleeping, lookupRaced, sdkRaced>>
 
 Init ==
   /\ cancelled = FALSE
   /\ settled = FALSE
+  /\ sdkWoke = FALSE
+  /\ sdkDone = FALSE
   /\ bridged = FALSE
   /\ lookupDone = FALSE
   /\ sdkSleeping = FALSE
@@ -46,30 +64,46 @@ Bridge ==
   /\ ~bridged
   /\ bridged' = TRUE
   /\ lookupRaced' = (Variant # "LookupNotRaced")
-  /\ UNCHANGED <<cancelled, settled, lookupDone, sdkSleeping, sdkRaced>>
+  /\ UNCHANGED <<cancelled, settled, sdkWoke, sdkDone, lookupDone, sdkSleeping, sdkRaced>>
 
 \* The model lookup runs.
 Lookup ==
   /\ ~lookupDone
   /\ lookupDone' = TRUE
-  /\ UNCHANGED <<cancelled, settled, bridged, sdkSleeping, lookupRaced, sdkRaced>>
+  /\ UNCHANGED <<cancelled, settled, sdkWoke, sdkDone, bridged, sdkSleeping,
+    lookupRaced, sdkRaced>>
 
 \* The retry wait starts: the pre-SDK scope ends and the SDK race arms here unless the
-\* variant disables it. A free input (oracle) for the sleep itself.
+\* variant disables it. A free input (oracle) for the sleep itself. The ~sdkDone guard is
+\* load-bearing, a request the SDK already completed otherwise starts a wait again, seen at
+\* depth 6 in CancelWaitsForSdkMode, and dropping it grows Fixed alone from 41 states over
+\* depth 7 to 54 states over depth 8.
 SdkRetryWait ==
   /\ ~sdkSleeping
   /\ lookupDone
+  /\ ~sdkDone
   /\ sdkSleeping' = TRUE
   /\ sdkRaced' = (Variant # "CancelWaitsForSdk")
   /\ lookupRaced' = FALSE
-  /\ UNCHANGED <<cancelled, settled, bridged, lookupDone>>
+  /\ UNCHANGED <<cancelled, settled, sdkWoke, sdkDone, bridged, lookupDone>>
 
-\* The SDK finishes the retry sleep and settles.
+\* The SDK wakes from one retry sleep. Waking is not completion: the SDK may
+\* sleep again, so the wake arms nothing and settles nothing.
 SdkWakes ==
   /\ sdkSleeping
   /\ sdkSleeping' = FALSE
+  /\ sdkWoke' = TRUE
+  /\ UNCHANGED <<cancelled, settled, sdkDone, bridged, lookupDone, lookupRaced, sdkRaced>>
+
+\* Final completion: the SDK call ends and the request is finished. A request that
+\* is not settled yet settles now. Wake-up and completion are separate events.
+SdkCompletes ==
+  /\ sdkWoke
+  /\ ~sdkSleeping
+  /\ ~settled
+  /\ sdkDone' = TRUE
   /\ settled' = TRUE
-  /\ UNCHANGED <<cancelled, bridged, lookupDone, lookupRaced, sdkRaced>>
+  /\ UNCHANGED <<cancelled, sdkWoke, bridged, lookupDone, sdkSleeping, lookupRaced, sdkRaced>>
 
 \* The caller cancels after the bridge. An armed race settles now; an unarmed phase waits
 \* (LookupNotRaced during the lookup; CancelWaitsForSdk during the SDK retry sleep).
@@ -79,18 +113,25 @@ Cancel ==
   /\ bridged
   /\ cancelled' = TRUE
   /\ settled' = (settled \/ lookupRaced \/ sdkRaced)
-  /\ UNCHANGED <<bridged, lookupDone, sdkSleeping, lookupRaced, sdkRaced>>
+  /\ UNCHANGED <<bridged, lookupDone, sdkSleeping, sdkWoke, sdkDone, lookupRaced, sdkRaced>>
 
-Next == Bridge \/ Lookup \/ SdkRetryWait \/ SdkWakes \/ Cancel
+Next == Bridge \/ Lookup \/ SdkRetryWait \/ SdkWakes \/ SdkCompletes \/ Cancel
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ cancelled \in BOOLEAN /\ settled \in BOOLEAN /\ bridged \in BOOLEAN
   /\ lookupDone \in BOOLEAN /\ sdkSleeping \in BOOLEAN
+  /\ sdkWoke \in BOOLEAN /\ sdkDone \in BOOLEAN
   /\ lookupRaced \in BOOLEAN /\ sdkRaced \in BOOLEAN
 
 \* F1: once the caller cancels, the request settles now, not when the SDK wakes.
 CancelSettlesDuringRetryWait == cancelled => settled
+
+\* F2 (#3165, thread 5008359793): an SDK wake-up is not a completion. A state that shows
+\* the request settled, no cancel yet, a further SdkRetryWait still enabled (ENABLED is
+\* that action's own guard), and neither race armed settled the request at a wake.
+SdkWakeDoesNotSettle == ~(settled /\ ~cancelled /\ ENABLED(SdkRetryWait)
+  /\ ~lookupRaced /\ ~sdkRaced)
 
 ====
