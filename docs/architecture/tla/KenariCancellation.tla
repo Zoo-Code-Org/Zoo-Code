@@ -28,9 +28,9 @@
 \* Adjacency: StreamReadCancellation models the same settlement shape on the Task read path.
 \* Ratchet: review fixes 1-6; fixes 2/3/4 added as invariants. Round 2026-12-13 (#2962):
 \* added 3 (bridge-before-build rule, cancel-input domain with call arity, exit-kind guard on request work).
-\* Round 2026-12-21 (#2962): added 1 (cancel-reaches-sdk-signal; the F2 cancel case was mapped to
+\* Round 2026-12-21 guard (#2962): added 1 (cancel-reaches-sdk-signal; the F2 cancel case was mapped to
 \* CallerSignalReachesSdk but not enforced, now enforced by CancelReachesSdkSignal). Totals: covered 1, added 7, gap 1.
-\* Round 2026-12-21 (#2962): added 1 (no-signal-after-dispose); CancelAfterDispose
+\* Round 2026-12-21 dispose (#2962): added 1 (no-signal-after-dispose); CancelAfterDispose
 \* models the post-disposal cancel and signalAfterDispose makes the step rule checkable.
 \* Totals: covered 1, added 8, gap 1.
 \* Provenance: the exit kind guard on Cancel moved base from 74 generated and 40
@@ -43,7 +43,7 @@
 \* Cost: about 8 agent minutes. FOUND: base passes (45 states, depth 6); BridgeLeak violates F3 at 30 (depth 5),
 \* BufferedChunkPulled violates F1 at 37 (depth 6); CancelSkipsSignal violates F2 at 17 (depth 3);
 \* LateCancelSetsSignal violates NoSignalAfterDispose at 16 (depth 3). found vs expected: held.
-\* Gate: per config run java -XX:+UseParallelGC -cp /c/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla.
+\* Gate: per config run java -XX:+UseParallelGC -cp C:/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla (Git-bash mount: /c/tools/tla2tools.jar).
 \* The committed check.sh carries -noGenerateSpecTE; TLC 2.19 on this box rejects it, so that flag is dropped here.
 
 EXTENDS Naturals
