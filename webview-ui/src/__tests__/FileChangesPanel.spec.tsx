@@ -295,6 +295,52 @@ describe("FileChangesPanel", () => {
 			])
 		})
 
+		it("shows the recorded edit while an approved write may still be pending", () => {
+			const request: ClineMessage = { type: "say", say: "api_req_started", ts: TS, messageId: "request" }
+			const edit = createEditWithOriginal({ originalContent: "before save\n", diff: "+recorded edit" })
+			const { rerender } = renderPanel([request, edit], "task")
+			expandRow()
+
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded edit")
+			expect(requestsOfType("readFileContent")).toHaveLength(0)
+			expect(requestsOfType("readOriginalContent")).toHaveLength(0)
+
+			// The next request starts after the tool returns. Its timestamp can match
+			// the edit, so the transcript order determines the boundary.
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel
+						clineMessages={[request, edit, { ...request, messageId: "next-request" }]}
+						taskId="task"
+					/>
+				</TranslationProvider>,
+			)
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+recorded edit")
+			expect(requestsOfType("readFileContent")).toHaveLength(0)
+			const row = screen.getByTestId("accordian-toggle")
+			fireEvent.click(row)
+			fireEvent.click(row)
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			respondWithFile("after save\n")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+after save")
+		})
+
+		it("can read older files even when another file has an edit in the current request", () => {
+			const originalContent = "old line\n"
+			const first = createEditWithOriginal({ originalContent, diff: "+earlier edit" })
+			const older = createEditWithOriginal({ path: "src/older.ts", originalContent })
+			const request: ClineMessage = { type: "say", say: "api_req_started", ts: TS }
+			const current = createEditWithOriginal({ diff: "+current edit" })
+			renderPanel([first, older, request, current], "task")
+			fireEvent.click(screen.getByRole("button", { name: /2 file/ }))
+			for (const row of screen.getAllByTestId("accordian-toggle")) fireEvent.click(row)
+
+			expect(screen.getAllByTestId("accordian-code")[0]).toHaveTextContent("+earlier edit +current edit")
+			expect(requestsOfType("readFileContent")).toEqual([
+				{ type: "readFileContent", text: "src/older.ts", taskId: "task", requestId: expect.any(String) },
+			])
+		})
+
 		it("keeps an empty inline original (new file) without requesting it", () => {
 			renderPanel([createEditWithOriginal({ tool: "newFileCreated", originalContent: "" })])
 			expandRow()

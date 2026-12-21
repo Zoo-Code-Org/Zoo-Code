@@ -9,4 +9,6 @@ ReadAgain == TRUE
 IgnoreVisit(current, reply) == TRUE
 RejectEveryReply(current, reply) == FALSE
 KeepInvalid == FALSE
+ReadOlderEdit(older) == older
+ReadCurrentEdit(older) == TRUE
 ====

@@ -106,6 +106,7 @@ describe("fileChangesFromMessages", () => {
 			diff: "@@ -1 +1 @@\n+line",
 			diffStats: { added: 1, removed: 0 },
 			ts: messages[0].ts,
+			messageIndex: 0,
 			hasOriginalContent: false,
 		})
 	})
@@ -192,7 +193,13 @@ describe("fileChangesFromMessages", () => {
 		]
 		const result = fileChangesFromMessages(messages)
 		expect(result).toHaveLength(2)
-		expect(result[0]).toEqual({ path: "a.ts", diff: "content a", ts: messages[0].ts, hasOriginalContent: false })
+		expect(result[0]).toEqual({
+			path: "a.ts",
+			diff: "content a",
+			ts: messages[0].ts,
+			messageIndex: 0,
+			hasOriginalContent: false,
+		})
 		expect(result[1].path).toBe("b.ts")
 		expect(result[1].diff).toBe("content b")
 	})
