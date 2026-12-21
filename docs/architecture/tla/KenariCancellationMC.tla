@@ -5,4 +5,5 @@ BufferedChunkPulledMode == "BufferedChunkPulled"
 CancelSkipsSignalMode == "CancelSkipsSignal"
 LateCancelSetsSignalMode == "LateCancelSetsSignal"
 DropsTimeoutMode == "DropsTimeout"
+StartReadUnguardedMode == "StartReadUnguarded"
 ====

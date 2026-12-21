@@ -37,6 +37,9 @@
 \* Round 2026-12-21 inputs (#2962): split hasInputs into hasCallerSignal and hasTimeout with per-input
 \* forwarding flags; split PullChunk into StartRead and CompleteRead; close the merge gap.
 \* CallerSignalReachesSdk and CancelReachesSdkSignal refined to range over both inputs. Totals: covered 1, added 8, gap 0.
+\* Round 2026-12-22 (#2962): guard StartRead against a post-cancel read start; narrow
+\* BufferedChunkPulled to the read side (CompleteRead) only; add the StartReadUnguarded
+\* variant that drops the guard and must fail NoPullAfterCancel. Totals: covered 1, added 8, gap 0.
 \* Provenance: the exit kind guard on Cancel moved base from 74 generated and 40
 \* distinct to 64 generated and 40 distinct at depth 6. Making the post-disposal
 \* cancel explicit restores 74 generated at 45 distinct. That round counterexample
@@ -45,8 +48,9 @@
 \* NoSignalAfterDispose.
 
 \* Cost: about 12 agent minutes. FOUND: base passes (136 states, depth 7); BridgeLeak violates F3 at 61 (depth 5),
-\* BufferedChunkPulled violates F1 at 80 (depth 6); CancelSkipsSignal violates F2 at 27 (depth 3);
-\* LateCancelSetsSignal violates NoSignalAfterDispose at 26 (depth 3); DropsTimeout violates CallerSignalReachesSdk at 47 (depth 4). found vs expected: held.
+\* BufferedChunkPulled violates F1 at 116 (depth 7); StartReadUnguarded violates F1 at 79 (depth 6);
+\* CancelSkipsSignal violates F2 at 27 (depth 3); LateCancelSetsSignal violates NoSignalAfterDispose at 26 (depth 3);
+\* DropsTimeout violates CallerSignalReachesSdk at 47 (depth 4). found vs expected: held.
 \* Gate: per config run java -XX:+UseParallelGC -cp C:/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla (Git-bash mount: /c/tools/tla2tools.jar).
 \* The committed check.sh carries -noGenerateSpecTE; TLC 2.19 on this box rejects it, so that flag is dropped here.
 
@@ -129,8 +133,10 @@ StartRead ==
   /\ built
   /\ exitKind = "none"
   /\ ~readPending
+  /\ (Variant = "StartReadUnguarded" \/ ~cancelled)
   /\ readPending' = TRUE
-  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal>>
+  /\ afterCancel' = cancelled
+  /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal>>
 
 CompleteRead ==
   /\ built
@@ -144,7 +150,7 @@ CompleteRead ==
 ReportAnswer ==
   /\ built
   /\ exitKind = "none"
-  /\ (Variant = "BufferedChunkPulled" \/ ~cancelled)
+  /\ ~cancelled
   /\ afterCancel' = cancelled
   /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
