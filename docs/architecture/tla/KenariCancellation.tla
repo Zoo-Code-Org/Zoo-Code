@@ -15,6 +15,7 @@
 \* F1 A cancelled request still pulls a chunk or reports after the stop. -> NoPullAfterCancel.
 
 \* F2 The cancel does not reach the SDK signal, or the call arity does not match the inputs. -> CancelReachesSdkSignal, CallerSignalReachesSdk.
+\* CancelReachesSdkSignal scopes to the live bridge, not every cancel ever; a cancel after disposal is NoSignalAfterDispose.
 \* F3 The listener stays attached on an early consumer return. -> BridgeDetachedOnEarlyReturn.
 
 \* F4 A lookup/build split lets an exit path skip the detach. -> OneTryOneFinally.
@@ -30,18 +31,19 @@
 \* Round 2026-12-21 (#2962): added 1 (cancel-reaches-sdk-signal; the F2 cancel case was mapped to
 \* CallerSignalReachesSdk but not enforced, now enforced by CancelReachesSdkSignal). Totals: covered 1, added 7, gap 1.
 
-\* Cost: about 8 agent minutes. FOUND: base passes (40 states, depth 6); BridgeLeak violates F3 at 28 states (depth 5),
-\* BufferedChunkPulled violates F1 at 35 states (depth 6); CancelSkipsSignal violates F2 at 9 states (depth 2).
-\* sdkSignal is deterministic (cancelled /\ hasInputs); the base count stays 40. found vs expected: held.
-\* Gate: check.sh on main carries -noGenerateSpecTE (bot 2fc6e59c22); ran the pre-bot invocation.
+\* Cost: about 8 agent minutes. FOUND: base passes (45 states, depth 6); BridgeLeak violates F3 at 30 (depth 5),
+\* BufferedChunkPulled violates F1 at 37 (depth 6); CancelSkipsSignal violates F2 at 17 (depth 3);
+\* LateCancelSetsSignal violates NoSignalAfterDispose at 16 (depth 3). found vs expected: held.
+\* Gate: per config run java -XX:+UseParallelGC -cp /c/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla.
+\* The committed check.sh carries -noGenerateSpecTE; TLC 2.19 on this box rejects it, so that flag is dropped here.
 
 EXTENDS Naturals
 
 Variant == "Fixed"
 
-VARIABLES cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal
+VARIABLES cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal, signalAfterDispose
 
-vars == <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+vars == <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal, signalAfterDispose>>
 
 Init ==
   /\ cancelled = FALSE
@@ -54,6 +56,7 @@ Init ==
   /\ hasInputs \in {FALSE, TRUE}
   /\ optionsArg = FALSE
   /\ sdkSignal = FALSE
+  /\ signalAfterDispose = FALSE
 
 \* The bridge call attaches the caller abort listener.
 Bridge ==
@@ -88,6 +91,16 @@ Cancel ==
   /\ exitKind = "none"
   /\ cancelled' = TRUE
   /\ sdkSignal' = IF Variant = "CancelSkipsSignal" THEN sdkSignal ELSE IF hasInputs THEN TRUE ELSE sdkSignal
+  /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg>>
+
+\* A cancel that arrives after the stream exited. The bridge is already detached, so the
+\* merged signal cannot rise; Fixed leaves sdkSignal untouched, the sabotage raises it.
+
+CancelAfterDispose ==
+  /\ exitKind # "none"
+  /\ ~cancelled
+  /\ cancelled' = TRUE
+  /\ sdkSignal' = IF Variant = "LateCancelSetsSignal" THEN TRUE ELSE sdkSignal
   /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg>>
 
 \* Pulling the next chunk. The post-cancel check owns the pull; BufferedChunkPulled
@@ -134,9 +147,17 @@ Throw ==
 
 Next ==
   Bridge \/ Lookup \/ BuildRequest \/ Cancel \/ PullChunk \/ ReportAnswer \/
-  EarlyReturn \/ FinishStream \/ Throw
+  EarlyReturn \/ FinishStream \/ Throw \/ CancelAfterDispose
 
-Spec == Init /\ [][Next]_vars
+\* The disposed-bridge latch. sdkSignal is itself a latch: a pre-exit cancel that reaches the
+\* signal leaves it true after the exit, legitimately. The latch rises only when the signal
+\* goes false to true while the bridge is already disposed.
+
+DisposeRise == exitKind # "none" /\ ~sdkSignal /\ sdkSignal'
+
+TracedNext == (Next) /\ (signalAfterDispose' = (signalAfterDispose \/ DisposeRise))
+
+Spec == Init /\ [][TracedNext]_vars
 
 TypeOK ==
   /\ cancelled \in BOOLEAN /\ afterCancel \in BOOLEAN /\ lookupDone \in BOOLEAN
@@ -145,6 +166,7 @@ TypeOK ==
   /\ exitKind \in {"none", "normal", "early", "throw"}
   /\ optionsSignal \in {"none", "bridged"}
   /\ hasInputs \in BOOLEAN
+  /\ signalAfterDispose \in BOOLEAN
 
 \* F1: no observable (pull or answer report) happens after the caller cancels.
 NoPullAfterCancel == ~afterCancel
@@ -153,8 +175,12 @@ NoPullAfterCancel == ~afterCancel
 \* signal and the options object when inputs exist; the one-argument call when none exist.
 CallerSignalReachesSdk == built => (optionsSignal = (IF hasInputs THEN "bridged" ELSE "none") /\ optionsArg = hasInputs)
 
-\* F2 cancel half: a cancel with inputs reaches the signal the SDK observes.
-CancelReachesSdkSignal == exitKind = "none" /\ cancelled /\ hasInputs => sdkSignal
+\* F2 cancel half: while the bridge is live, a cancel with inputs reaches the signal the SDK
+\* observes. A cancel after disposal is the scope of NoSignalAfterDispose, not of this rule.
+CancelReachesSdkSignal == listener = "attached" /\ cancelled /\ hasInputs => sdkSignal
+
+\* F2 dispose half: the merged signal is not raised after the bridge is disposed.
+NoSignalAfterDispose == ~signalAfterDispose
 
 \* F3: an early consumer return detaches the bridge.
 BridgeDetachedOnEarlyReturn == exitKind = "early" => listener = "detached"
