@@ -430,11 +430,11 @@ const ApiOptions = ({
 			}
 		}
 
-		const gatewayIndex = options.findIndex((option) => option.value === providerIdentifiers.zooGateway)
-		if (gatewayIndex > 0) options.unshift(...options.splice(gatewayIndex, 1))
-
-		const passIndex = options.findIndex((option) => option.value === providerIdentifiers.zooPass)
-		if (passIndex >= 0 && passIndex < options.length - 1) options.push(...options.splice(passIndex, 1))
+		const pinned = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass].flatMap((value) => {
+			const index = options.findIndex((option) => option.value === value)
+			return index >= 0 ? options.splice(index, 1) : []
+		})
+		options.unshift(...pinned)
 
 		return options
 	}, [organizationAllowList, apiConfiguration.apiProvider, fromWelcomeView])
