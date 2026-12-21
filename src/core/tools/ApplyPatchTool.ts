@@ -5,7 +5,7 @@ import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getErrorCode } from "../../utils/errorCode"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isPathInsideExactWorkspace, isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
@@ -320,7 +320,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		const originalContent = change.originalContent || ""
 		const newContent = change.newContent || ""
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		// Leave move approvals at the original workspace-name boundary. Direct
+		// edits can use the broader native workspace containment check.
+		const isOutsideWorkspace =
+			isPathOutsideWorkspace(absolutePath) ||
+			(change.movePath !== undefined && !isPathInsideExactWorkspace(absolutePath))
 
 		// Initialize diff view
 		task.diffViewProvider.editType = "modify"
@@ -408,7 +412,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			// Check if destination path is outside workspace
-			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
+			const isMoveOutsideWorkspace =
+				!isPathInsideExactWorkspace(moveAbsolutePath) || isPathOutsideWorkspace(moveAbsolutePath)
 			if (isMoveOutsideWorkspace) {
 				await task.diffViewProvider.reset()
 				task.consecutiveMistakeCount++
@@ -450,6 +455,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				const parentDir = path.dirname(moveAbsolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
 				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
+				task.diffViewProvider.userEdits = undefined
+				task.diffViewProvider.newProblemsMessage = undefined
 			}
 
 			// Delete the original file

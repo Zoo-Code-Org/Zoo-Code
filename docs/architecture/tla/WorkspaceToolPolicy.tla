@@ -2,24 +2,26 @@
 \* Expect source checks before preparation and no source edits on refusal.
 \* A move must not write and unlink when both names name the same file.
 \* Cost: one move. Source permission and file identity are inputs.
-\* Added 1 for the same-file case in PR #2753 review 6433071079.
-\* TLC passed 7 states. All three fault controls violated their invariants.
+\* PR #2753 keeps move admission within the original workspace spelling.
+\* The model treats the native check and the original boundary as inputs.
+\* TLC passed 9 states. All four fault controls violated their invariants.
 ---- MODULE WorkspaceToolPolicy ----
-CONSTANT CanPrepare(_), MoveUsesEditor, CanWriteMove(_)
-VARIABLES phase, sourceAllowed, sourceEdited, sameFile
-vars == <<phase, sourceAllowed, sourceEdited, sameFile>>
-Init == /\ phase = "start" /\ sourceEdited = FALSE /\ sourceAllowed \in BOOLEAN /\ sameFile = FALSE
+CONSTANT CanPrepare(_), MoveUsesEditor, CanWriteMove(_, _)
+VARIABLES phase, sourceAllowed, sourceEdited, sameFile, insideNamedRoot
+vars == <<phase, sourceAllowed, sourceEdited, sameFile, insideNamedRoot>>
+Init == /\ phase = "start" /\ sourceEdited = FALSE /\ sourceAllowed \in BOOLEAN /\ sameFile = FALSE /\ insideNamedRoot = FALSE
 Prepare == phase = "start" /\ CanPrepare(sourceAllowed)
-           /\ phase' = "read" /\ UNCHANGED <<sourceAllowed, sourceEdited, sameFile>>
+           /\ phase' = "read" /\ UNCHANGED <<sourceAllowed, sourceEdited, sameFile, insideNamedRoot>>
 AskMove == phase = "read" /\ phase' = "approval" /\ sourceEdited' = MoveUsesEditor
-           /\ UNCHANGED <<sourceAllowed, sameFile>>
-DenyMove == phase = "approval" /\ phase' = "denied" /\ UNCHANGED <<sourceAllowed, sourceEdited, sameFile>>
-ApproveMove == /\ phase = "approval" /\ sameFile' \in BOOLEAN
-               /\ phase' = IF CanWriteMove(sameFile') THEN "moved" ELSE "refused"
+           /\ UNCHANGED <<sourceAllowed, sameFile, insideNamedRoot>>
+DenyMove == phase = "approval" /\ phase' = "denied" /\ UNCHANGED <<sourceAllowed, sourceEdited, sameFile, insideNamedRoot>>
+ApproveMove == /\ phase = "approval" /\ sameFile' \in BOOLEAN /\ insideNamedRoot' \in BOOLEAN
+               /\ phase' = IF CanWriteMove(sameFile', insideNamedRoot') THEN "moved" ELSE "refused"
                /\ UNCHANGED <<sourceAllowed, sourceEdited>>
 Next == Prepare \/ AskMove \/ DenyMove \/ ApproveMove
 Spec == Init /\ [][Next]_vars
 ValidateBeforeRead == phase = "read" => sourceAllowed
 NoRejectedPreview == phase = "denied" => ~sourceEdited
 DistinctMove == phase = "moved" => ~sameFile
+MoveStaysInNamedRoot == phase = "moved" => insideNamedRoot
 ====

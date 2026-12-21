@@ -4,6 +4,7 @@ UseSourcePolicy(allowed) == allowed
 NoMoveEditor == FALSE
 SkipSourceCheck(allowed) == TRUE
 OpenLiveEditor == TRUE
-RefuseSameFile(same) == ~same
-TrustDestination(same) == TRUE
+RefuseSameFile(same, inside) == ~same /\ inside
+TrustDestination(same, inside) == inside
+TrustBroaderRoot(same, inside) == ~same
 ====

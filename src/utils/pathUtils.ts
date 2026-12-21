@@ -24,6 +24,14 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	})
 }
 
+/** Check the original workspace name boundary for ApplyPatch moves. */
+export function isPathInsideExactWorkspace(filePath: string): boolean {
+	const absolutePath = path.resolve(filePath)
+	return (vscode.workspace.workspaceFolders ?? []).some(
+		({ uri }) => absolutePath === uri.fsPath || absolutePath.startsWith(uri.fsPath + path.sep),
+	)
+}
+
 /** Determine whether an outside path can use a file grant. */
 export function canUseExternalFileGrant(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)

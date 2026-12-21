@@ -4,7 +4,12 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "fs/promises"
 import os from "os"
 import * as vscode from "vscode"
 
-import { canUseExternalFileGrant, isPathOutsideWorkspace, resolveWorkspaceTarget } from "../pathUtils"
+import {
+	canUseExternalFileGrant,
+	isPathInsideExactWorkspace,
+	isPathOutsideWorkspace,
+	resolveWorkspaceTarget,
+} from "../pathUtils"
 
 vi.mock("vscode", () => ({ workspace: { workspaceFolders: [] } }))
 
@@ -174,6 +179,24 @@ describe("workspace paths on disk", () => {
 			expect(canUseExternalFileGrant(requested)).toBe(false)
 		},
 	)
+
+	it.runIf(process.platform === "win32")("keeps move admission on the original workspace spelling", async () => {
+		const exact = path.join(nested, "notes.md")
+		const alternate = path.join(parent, "PROJECTA", "notes.md")
+
+		expect(isPathOutsideWorkspace(alternate)).toBe(false)
+		expect(isPathInsideExactWorkspace(exact)).toBe(true)
+
+		// In a workspace with just the nested root open, the parent root must
+		// not mask the difference in spelling at the nested root boundary.
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: nested } }],
+		})
+		expect(isPathOutsideWorkspace(alternate)).toBe(false)
+		expect(isPathInsideExactWorkspace(alternate)).toBe(false)
+		expect(isPathInsideExactWorkspace(exact)).toBe(true)
+	})
 
 	it("fails closed for a dangling directory link", async () => {
 		const link = path.join(third, "missing-link")
