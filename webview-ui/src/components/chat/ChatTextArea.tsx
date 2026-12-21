@@ -1363,7 +1363,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 							triggerClassName={cn(
 								"min-w-[28px] text-ellipsis overflow-hidden flex-shrink min-[310px]:min-w-fit min-[310px]:overflow-visible min-[310px]:flex-shrink-0",
 								apiConfiguration?.apiProvider === providerIdentifiers.zooPass &&
-									"bg-zoo-volt/15 border-zoo-volt/60 hover:border-zoo-volt",
+									"opacity-100 bg-vscode-focusBorder/12 border-vscode-focusBorder/45",
 							)}
 							listApiConfigMeta={listApiConfigMeta || []}
 							pinnedApiConfigs={pinnedApiConfigs}

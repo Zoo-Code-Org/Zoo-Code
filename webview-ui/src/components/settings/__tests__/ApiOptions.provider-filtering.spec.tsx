@@ -200,24 +200,29 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama") // dynamic provider
 	})
 
-	it("pins Zoo Gateway first and places Zoo Pass last with other providers in alphabetical order", () => {
+	it("pins Zoo Gateway and Zoo Pass first with other providers in alphabetical order", () => {
 		renderWithProviders()
 
 		const options = getProviderOptions()
-		const remainingLabels = options.slice(1, -1).map(({ label }) => label)
+		const remainingLabels = options.slice(2).map(({ label }) => label)
 
-		expect(options[0].value).toBe(providerIdentifiers.zooGateway)
-		expect(options.at(-1)?.value).toBe(providerIdentifiers.zooPass)
+		expect(options.slice(0, 2).map(({ value }) => value)).toEqual([
+			providerIdentifiers.zooGateway,
+			providerIdentifiers.zooPass,
+		])
 		expect(remainingLabels).toEqual([...remainingLabels].sort((a, b) => a.localeCompare(b)))
 	})
 
-	it("places Zoo Gateway first, OpenRouter second, and Zoo Pass last in the welcome view", () => {
+	it("places Zoo Gateway, Zoo Pass, then OpenRouter first in the welcome view", () => {
 		renderWithProviders({ ...defaultProps, fromWelcomeView: true })
 
 		const providerValues = getProviderOptions().map(({ value }) => value)
 
-		expect(providerValues.slice(0, 2)).toEqual([providerIdentifiers.zooGateway, providerIdentifiers.openrouter])
-		expect(providerValues.at(-1)).toBe(providerIdentifiers.zooPass)
+		expect(providerValues.slice(0, 3)).toEqual([
+			providerIdentifiers.zooGateway,
+			providerIdentifiers.zooPass,
+			providerIdentifiers.openrouter,
+		])
 	})
 
 	it.each([false, true])("validates Zoo Pass against the organization allow list (allowed: %s)", (allowed) => {

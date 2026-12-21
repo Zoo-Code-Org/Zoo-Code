@@ -91,7 +91,7 @@ describe("ChatTextArea", () => {
 	})
 
 	it.each([providerIdentifiers.zooPass, providerIdentifiers.zooGateway])(
-		"uses the Zoo Pass tint only for a Pass profile (%s)",
+		"tints the profile pill only for a Zoo Pass profile (%s)",
 		(apiProvider) => {
 			vi.mocked(useExtensionState).mockReturnValue({
 				...useExtensionState(),
@@ -101,8 +101,9 @@ describe("ChatTextArea", () => {
 			render(<ChatTextArea {...defaultProps} />)
 
 			const trigger = screen.getByRole("button", { name: "Test profile" })
-			expect(trigger.classList.contains("bg-zoo-volt/15")).toBe(apiProvider === providerIdentifiers.zooPass)
-			expect(trigger.classList.contains("border-zoo-volt/60")).toBe(apiProvider === providerIdentifiers.zooPass)
+			expect(trigger.classList.contains("bg-vscode-focusBorder/12")).toBe(
+				apiProvider === providerIdentifiers.zooPass,
+			)
 		},
 	)
 
