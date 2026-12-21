@@ -30,6 +30,15 @@
 \* added 3 (bridge-before-build rule, cancel-input domain with call arity, exit-kind guard on request work).
 \* Round 2026-12-21 (#2962): added 1 (cancel-reaches-sdk-signal; the F2 cancel case was mapped to
 \* CallerSignalReachesSdk but not enforced, now enforced by CancelReachesSdkSignal). Totals: covered 1, added 7, gap 1.
+\* Round 2026-12-21 (#2962): added 1 (no-signal-after-dispose); CancelAfterDispose
+\* models the post-disposal cancel and signalAfterDispose makes the step rule checkable.
+\* Totals: covered 1, added 8, gap 1.
+\* Provenance: the exit kind guard on Cancel moved base from 74 generated and 40
+\* distinct to 64 generated and 40 distinct at depth 6. Making the post-disposal
+\* cancel explicit restores 74 generated at 45 distinct. That round counterexample
+\* was Init, Throw, Cancel with the signal raised, 20 generated, 16 distinct,
+\* depth 3. The behaviour is now a reachable state whose outcome is enforced by
+\* NoSignalAfterDispose.
 
 \* Cost: about 8 agent minutes. FOUND: base passes (45 states, depth 6); BridgeLeak violates F3 at 30 (depth 5),
 \* BufferedChunkPulled violates F1 at 37 (depth 6); CancelSkipsSignal violates F2 at 17 (depth 3);
