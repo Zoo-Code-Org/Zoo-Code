@@ -18,10 +18,11 @@
 \* blocked by this streak, so normal repeated edits to one file stay.
 \* Expectations before the run: base (fixed) passes all three. Defect
 \* (streak keyed on the full call, the shipped behavior) violates
-\* SamePathReadsBounded with four same-path reads at rotating anchors.
-\* Unscoped (streak counts every tool) violates WritesNeverBlocked with
-\* three writes to one file. NoForwardExempt (path streak without the
-\* forward-page rule) violates ForwardPagesAllowed.
+\* SamePathReadsBounded on the third same-path read at rotating
+\* anchors (SoftLimit 2). Unscoped (streak counts every tool) violates
+\* WritesNeverBlocked with three writes to one file. NoForwardExempt
+\* (path streak without the forward-page rule) violates
+\* ForwardPagesAllowed.
 \* Config modes: fixed = streak keyed on the file path for reads, with
 \* forward pages cleared (the fix); defect = streak keyed on the full
 \* call, the shipped #2141 behavior; unscoped = path streak that counts
@@ -75,9 +76,10 @@ NoKey == IF Mode = "defect"
     THEN <<"none", "none", 0>>
     ELSE "none"
 
-\* The fixed guard counts reads only. Defect and noForwardExempt: the
-\* shipped guard counted every tool on the full call / the path streak
-\* counts every tool. Unscoped: every tool joins the streak.
+\* Fixed and noForwardExempt scope the streak to read_file only.
+\* Defect scopes every tool and keys on the full call (the shipped
+\* #2141 behavior). Unscoped lets every tool join the path-keyed
+\* streak.
 Scoped(c) == IF Mode \in {"fixed", "noForwardExempt"} THEN c.tool = "read_file" ELSE TRUE
 
 VARIABLES lastKey, pathStreak, execStreak, lastExecPath, sink, sinkTool, maxAnchor, lastForward
