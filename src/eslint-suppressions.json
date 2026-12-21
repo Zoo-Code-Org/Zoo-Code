@@ -91,7 +91,7 @@
 	},
 	"api/providers/__tests__/native-ollama.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 21
+			"count": 18
 		}
 	},
 	"api/providers/__tests__/openai-codex-native-tool-calls.spec.ts": {
@@ -449,11 +449,6 @@
 			"count": 2
 		}
 	},
-	"core/assistant-message/__tests__/presentAssistantMessage-custom-tool.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 3
-		}
-	},
 	"core/assistant-message/__tests__/presentAssistantMessage-images.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 14
@@ -466,7 +461,7 @@
 	},
 	"core/assistant-message/presentAssistantMessage.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 3
+			"count": 2
 		}
 	},
 	"core/auto-approval/__tests__/AutoApprovalHandler.spec.ts": {
@@ -891,7 +886,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 195
+			"count": 186
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {
@@ -966,7 +961,7 @@
 	},
 	"core/webview/__tests__/webviewMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 34
+			"count": 22
 		}
 	},
 	"core/webview/messageEnhancer.ts": {
@@ -1096,7 +1091,7 @@
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 22
+			"count": 21
 		}
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {
@@ -1186,7 +1181,7 @@
 	},
 	"services/marketplace/SimpleInstaller.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 5
 		}
 	},
 	"services/marketplace/__tests__/MarketplaceManager.spec.ts": {
@@ -1206,7 +1201,7 @@
 	},
 	"services/mcp/McpHub.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 5
 		}
 	},
 	"services/mcp/McpOAuthClientProvider.ts": {
@@ -1221,17 +1216,12 @@
 	},
 	"services/mcp/__tests__/McpHub.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 150
+			"count": 142
 		}
 	},
 	"services/mcp/__tests__/McpOAuthClientProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 18
-		}
-	},
-	"services/mcp/__tests__/SecretStorageService.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
 		}
 	},
 	"services/mcp/utils/__tests__/oauth.spec.ts": {
@@ -1246,7 +1236,7 @@
 	},
 	"services/mcp/utils/oauth.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"services/mdm/__tests__/MdmService.spec.ts": {

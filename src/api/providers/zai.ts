@@ -40,7 +40,8 @@ type ZAiChatCompletionParams = Omit<OpenAI.Chat.ChatCompletionCreateParams, "rea
  * GLM-5.3. Zoo Code must send it explicitly so reasoning_content is kept in
  * context; see https://docs.z.ai/guides/capabilities/thinking-mode
  */
-const isGlm53Model = (model: string) => model === "glm-5.3" || model === "glm-5.3-flash" || model === "glm-5.4"
+const isGlm53Model = (model: string) =>
+	model === "glm-5.3" || model === "glm-5.3-flash" || model === "glm-5.3-flashx" || model === "glm-5.4"
 
 export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 	constructor(options: ApiHandlerOptions) {

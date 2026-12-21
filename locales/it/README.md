@@ -47,11 +47,11 @@ Zoo Code parte dalle fondamenta create da Roo Code e continua ad ampliarle con:
 - **Workflow di terminale e modifica più affidabili** — correzioni per il completamento prematuro del terminale, le race condition dello stato delle attività, la gestione del contesto, la modifica dei diff e l'uso di strumenti specifici dei provider.
 - **Più controllo sul tuo workspace** — gestione delle regole, restrizioni MCP per modalità, controlli dei percorsi multi-root, opzioni di reasoning dei modelli e azioni per esaminare le modifiche al completamento.
 
-## Novità di Zoo Code v3.100.0
+## Novità di Zoo Code v3.104.0
 
-- 💬 Chat lunghe: Salva cronologie di conversazione grandi con molta meno memoria. I grandi argomenti degli strumenti in streaming e le trascrizioni lunghe restano reattivi.
-- 🔌 Modelli e provider: Usa Z.AI GLM-5.4 con una finestra di contesto da 1M. Indirizza i modelli Azure AI Foundry per nome di distribuzione su OpenAI nativo. Aggiunto Amazon Ergo 1.0 su Bedrock.
-- 🛠️ Correzioni: Il ragionamento del provider resta intatto attraverso le chiamate agli strumenti di Bedrock e del proxy Gemini. Il campo finestra di contesto resta modificabile quando lo cancelli.
+- 🤖 Nuovi modelli: Aggiunti Gemini Helium sui provider Gemini e Vertex AI, DeepSeek V4.1 Flash 1214, e Claude Mythos 5.2 con Qwen4 Max su OpenCode Go.
+- 🧹 Rimozioni importanti: Zoo Code rimuove l'interfaccia a riga di comando, l'esperimento degli strumenti personalizzati, il proxy di debug integrato, l'importazione automatica delle impostazioni all'avvio e l'hot reload del webview locale.
+- 🛡️ Correzioni di sicurezza e affidabilità: I parametri MCP del marketplace, la ricerca dei commit Git e la sintesi vocale su Linux ora resistono all'injection. Zoo Code preserva l'output intrecciato di comandi e MCP e mantiene la compatibilità con gli endpoint Databricks.
 
 ## Cosa può fare Zoo Code per TE?
 
@@ -109,7 +109,7 @@ Per lo sviluppo attivo, usa il debug integrato di VSCode:
 
 Premi `F5` (o vai su **Esegui** → **Avvia debug**) in VSCode. Si aprirà una nuova finestra di VSCode con l'estensione Zoo Code in esecuzione.
 
-- Le modifiche alla webview appariranno immediatamente.
+- Al termine della compilazione della webview, esegui **Developer: Reload Webviews** per vedere le modifiche.
 - Anche le modifiche all'estensione principale verranno ricaricate automaticamente a caldo.
 
 ### Installazione automatizzata di VSIX

@@ -10,7 +10,7 @@ vi.mock("openai", async () => {
 
 const tiers = [undefined, "default", "flex", "priority", "fast", "unexpected-tier"] as const
 // Cover accepted and rejected tiers on both sides of the long-context threshold.
-const cases = (["gpt-6.2-sol", "gpt-6.2-astra"] as const).flatMap((apiModelId) =>
+const cases = (["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"] as const).flatMap((apiModelId) =>
 	([undefined, "default", "priority"] as const).flatMap((requested) =>
 		tiers.flatMap((actual) =>
 			[272_000, 272_001].map((inputTokens) => ({ apiModelId, requested, actual, inputTokens })),
@@ -94,7 +94,7 @@ describe.each(paths)("OpenAI service tier costs via $transport ($shape)", ({ tra
 				actual === "fast" ? "priority" : actual === "unexpected-tier" ? requested : (actual ?? requested)
 			const priority = effective === "priority"
 			const long = inputTokens > 272_000 && (effective === undefined || effective === "default" || priority)
-			const scale = (apiModelId === "gpt-6.2-astra" ? 4 : 1) * (priority ? 2 : 1)
+			const scale = (apiModelId === "gpt-6.2-sol" ? 1 : 4) * (priority ? 2 : 1)
 			const expected =
 				(scale *
 					(((inputTokens - 150_000) * 2 + 100_000 * 0.1 + 30_000 * 2.5 + 20_000 * 5) * (long ? 2 : 1) +

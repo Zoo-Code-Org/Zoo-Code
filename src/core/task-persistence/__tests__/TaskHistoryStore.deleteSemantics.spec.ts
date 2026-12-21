@@ -70,7 +70,8 @@ describe("TaskHistoryStore best-effort deletion semantics", () => {
 	let onWrite: ReturnType<typeof vi.fn>
 
 	beforeEach(async () => {
-		storagePath = await fs.mkdtemp(path.join(os.tmpdir(), "task-history-delete-semantics-"))
+		// Fault hooks must use the same resolved paths as the JSON delete helper.
+		storagePath = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "task-history-delete-semantics-")))
 		stores = []
 		onWrite = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(withFileLock).mockImplementation(actualFileLock.withFileLock)

@@ -705,6 +705,9 @@
 			"description": "Bepaalt hoe gedetailleerd de reacties van het model zijn. Lage uitvoerbaarheid levert beknopte antwoorden op, terwijl hoge uitvoerbaarheid uitgebreide uitleg geeft."
 		},
 		"setReasoningLevel": "Redeneervermogen inschakelen",
+		"zooPass": {
+			"signInDescription": "Log in om Zoo Pass met je account te gebruiken"
+		},
 		"zooGateway": {
 			"account": "Zoo Code Account",
 			"signInButton": "Inloggen bij Zoo Code",
@@ -722,7 +725,8 @@
 			"step2": "2. Authenticeer met je account",
 			"step3": "3. OAuth-referenties worden automatisch opgeslagen",
 			"setupInstructions": "Installatie-instructies"
-		}
+		},
+		"requestyInvalidBaseUrl": "Voer een geldige HTTP- of HTTPS-basis-URL in zonder gebruikersnaam of wachtwoord."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -948,18 +952,6 @@
 			"name": "Model-geïnitieerde slash-commando's inschakelen",
 			"description": "Wanneer ingeschakeld, kan Zoo je slash-commando's uitvoeren om workflows uit te voeren."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Aangepaste tools inschakelen",
-			"description": "Indien ingeschakeld kan Zoo aangepaste TypeScript/JavaScript-tools laden en gebruiken uit de map .roo/tools van je project of ~/.roo/tools voor globale tools. Opmerking: deze tools worden automatisch goedgekeurd.",
-			"toolsHeader": "Beschikbare aangepaste tools",
-			"noTools": "Geen aangepaste tools geladen. Voeg .ts- of .js-bestanden toe aan de map .roo/tools van je project of ~/.roo/tools voor globale tools.",
-			"refreshButton": "Vernieuwen",
-			"refreshing": "Vernieuwen...",
-			"refreshSuccess": "Tools succesvol vernieuwd",
-			"refreshError": "Fout bij vernieuwen van tools",
-			"toolParameters": "Parameters",
-			"required": "verplicht"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamisch denkwerk",
 			"description": "Bereidt het set_thinking_effort-gereedschap voor op latere ondersteuning: deze instelling slaat alleen de voorkeur op, het gedrag per verzoek volgt in later werk. (experimenteel)"
@@ -1048,6 +1040,7 @@
 		"modelNotAllowed": "Model '{{model}}' is niet toegestaan voor provider '{{provider}}' door je organisatie",
 		"profileInvalid": "Dit profiel bevat een provider of model dat niet is toegestaan door je organisatie",
 		"qwenCodeOauthPath": "Je moet een geldig OAuth-referentiepad opgeven",
+		"zooPassSignIn": "Log in bij Zoo Code om Zoo Pass te gebruiken.",
 		"zooGatewaySignIn": "Log in bij Zoo Code om Zoo Gateway te gebruiken.",
 		"bedrockErgoArnInference": "Schakel voor Amazon Ergo 1.0 \"{{globalOption}}\" in, of gebruik een ARN in een Amerikaanse regio met \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Selecteer voor Amazon Ergo 1.0 \"{{globalOption}}\", of een Amerikaanse regio met \"{{crossRegionOption}}\"."

@@ -43,11 +43,11 @@ Zoo Code 基于 Roo Code 打下的基础持续扩展，新增了：
 - **更可靠的终端和编辑工作流** — 修复终端过早完成、任务状态竞争、上下文管理、差异更新编辑和提供商专用工具调用等问题。
 - **更全面的工作区控制** — 支持规则管理、按模式限制 MCP、多根工作区路径控制、模型推理选项和完成后的变更审查操作。
 
-## Zoo Code v3.100.0 新增内容
+## Zoo Code v3.104.0 新增内容
 
-- 💬 长对话：保存大型对话历史时占用的内存大幅减少。大型流式工具参数和长记录依然保持响应流畅。
-- 🔌 模型与提供商：使用拥有 1M 上下文窗口的 Z.AI GLM-5.4。原生 OpenAI 上可按部署名称指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。
-- 🛠️ 修复：Bedrock 和 Gemini 代理工具调用中的提供商推理保持完整；上下文窗口字段清空后仍可编辑。
+- 🤖 新模型：Gemini 和 Vertex AI 提供商新增 Gemini Helium 和 DeepSeek V4.1 Flash 1214，OpenCode Go 新增 Claude Mythos 5.2 与 Qwen4 Max。
+- 🧹 功能移除：Zoo Code 移除了命令行界面、自定义工具实验、内置调试代理、启动时自动导入设置，以及本地 webview 热重载。
+- 🛡️ 安全性与可靠性修复：Marketplace MCP 参数、Git 提交搜索和 Linux 文本转语音现已抵御注入攻击。Zoo Code 会保留交错的命令与 MCP 输出，并保持与 Databricks 端点的兼容。
 
 ## Zoo Code 能为您做什么？
 
@@ -105,7 +105,7 @@ pnpm install
 
 在 VSCode 中按 `F5`（或转到 **Run** → **Start Debugging**）。这将在运行 Zoo Code 扩展程序的新 VSCode 窗口中打开。
 
-- 对 webview 的更改将立即显示。
+- webview 构建完成后，运行 **Developer: Reload Webviews** 以查看更改。
 - 对核心扩展程序的更改也会自动热重载。
 
 ### 自动化 VSIX 安装

@@ -42,8 +42,6 @@
 		"delete_api_config": "Verwijderen van API-configuratie mislukt",
 		"list_api_config": "Ophalen van lijst met API-configuraties mislukt",
 		"update_server_timeout": "Bijwerken van server-timeout mislukt",
-		"hmr_not_running": "Lokale ontwikkelserver draait niet, HMR werkt niet. Voer 'npm run dev' uit voordat je de extensie start om HMR in te schakelen.",
-		"hmr_probe_timeout": "De lokale ontwikkelserver heeft niet binnen 5 seconden gereageerd. De gebouwde extensie-interface wordt zonder HMR gebruikt.",
 		"retrieve_current_mode": "Fout: ophalen van huidige modus uit status mislukt.",
 		"custom_storage_path_unusable": "Aangepast opslagpad \"{{path}}\" is onbruikbaar, standaardpad wordt gebruikt",
 		"cannot_access_path": "Kan pad {{path}} niet openen: {{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}"
+		"rooHistoryImport": "Importeren van Roo Code-geschiedenis mislukt: {{error}}",
+		"invalid_requesty_url": "De instelling voor de Requesty-basis-URL is ongeldig"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Het herstellen van het checkpoint is mislukt en de taak is gestopt. Wil je deze opnieuw starten?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Geen terminalinhoud geselecteerd",
-		"auto_import_failed": "Automatisch importeren van ZooCode-instellingen mislukt: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Geen Roo Code-taakgeschiedenis gevonden om te importeren van {{domain}}.",
 			"alreadyImported_one": "De {{count}} Roo Code-taakgeschiedenis is al geïmporteerd in Zoo Code.",
@@ -138,7 +136,6 @@
 		"custom_storage_path_set": "Aangepast opslagpad ingesteld: {{path}}",
 		"default_storage_path": "Terug naar standaard opslagpad",
 		"settings_imported": "Instellingen succesvol geïmporteerd.",
-		"auto_import_success": "ZooCode-instellingen automatisch geïmporteerd van {{filename}}",
 		"image_copied_to_clipboard": "Afbeelding data-URI gekopieerd naar klembord",
 		"image_saved": "Afbeelding opgeslagen naar {{path}}",
 		"mode_exported": "Modus '{{mode}}' succesvol geëxporteerd",
@@ -220,7 +217,10 @@
 			"session_expired": "Zoo Code-sessie verlopen. Meld je opnieuw aan om Zoo Gateway te blijven gebruiken.",
 			"out_of_credits": "Zoo Gateway: onvoldoende tegoed. Voeg tegoed toe om door te gaan.",
 			"account_unavailable": "Zoo Gateway: je account is momenteel niet beschikbaar. Neem contact op met support.",
-			"budget_exceeded": "Zoo Gateway: gebruiksbudget bereikt. Wacht op de reset of laad bij."
+			"budget_exceeded": "Zoo Gateway: gebruiksbudget bereikt. Wacht op de reset of laad bij.",
+			"zoo_pass_required": "Zoo Pass is niet actief op dit account. Abonneer je via je Zoo Code-dashboard om het te gebruiken.",
+			"zoo_pass_payment_failed": "Zoo Pass: je laatste betaling is niet gelukt. Werk je kaart bij om het te blijven gebruiken.",
+			"zoo_pass_paused": "Zoo Pass is gepauzeerd zolang je in een team zit. De modellen van je team zijn beschikbaar via Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Succesvol verbonden! Je kunt Zoo Code nu gebruiken als AI-provider.",
@@ -229,7 +229,8 @@
 		"buttons": {
 			"sign_in": "Aanmelden",
 			"add_credits": "Tegoed toevoegen",
-			"contact_support": "Contact opnemen"
+			"contact_support": "Contact opnemen",
+			"open_zoo_pass": "Zoo Pass openen"
 		}
 	},
 	"codeActions": {

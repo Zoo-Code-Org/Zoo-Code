@@ -330,12 +330,11 @@
 		"title": "Zoo Code {{version}} đã phát hành",
 		"support": "Hãy ủng hộ Zoo Code bằng cách tặng sao cho chúng tôi trên <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Điểm mới trong Zoo Code v3.100.0",
-			"highlight0": "💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.",
+			"heading": "Điểm mới trong Zoo Code v3.104.0",
+			"highlight0": "🤖 Mô hình mới: Thêm Gemini Helium trên các nhà cung cấp Gemini và Vertex AI, DeepSeek V4.1 Flash 1214, và Claude Mythos 5.2 cùng Qwen4 Max trên OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Mô hình: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.",
-			"highlight2": "🔧 Lệnh gọi công cụ: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini.",
-			"highlight3": "🛠️ Sửa lỗi: Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa."
+			"highlight1": "🧹 Loại bỏ quan trọng: Zoo Code loại bỏ giao diện dòng lệnh, thử nghiệm công cụ tùy chỉnh, proxy gỡ lỗi tích hợp, tự động nhập cài đặt khi khởi động và hot reload webview cục bộ.",
+			"highlight2": "🛡️ Sửa lỗi bảo mật và độ tin cậy: Tham số MCP từ marketplace, tìm kiếm commit Git và chuyển văn bản thành giọng nói trên Linux giờ đã chống được chèn mã. Zoo Code giữ nguyên đầu ra lệnh và MCP đan xen và giữ tương thích với endpoint Databricks."
 		}
 	},
 	"costs": {
@@ -471,12 +470,8 @@
 			"confirm": "Xóa"
 		}
 	},
-	"tooManyTools": {
-		"title": "Đã bật quá nhiều công cụ",
-		"toolsPart_other": "{{count}} công cụ",
-		"serversPart_other": "{{count}} máy chủ MCP",
-		"messageTemplate": "Bạn đã bật {{tools}} qua {{servers}}. Số lượng lớn như vậy có thể khiến mô hình bối rối và dẫn đến lỗi. Cố gắng giữ nó dưới {{threshold}}.",
-		"openMcpSettings": "Mở cài đặt MCP"
+	"dynamicToolsStatus": {
+		"summary": "Công cụ MCP được đính kèm trong lượt này: {{attached}} trên {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Đã bỏ qua công cụ bị tắt",

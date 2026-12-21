@@ -335,12 +335,11 @@
 		"title": "Zoo Code {{version}} est disponible",
 		"support": "Soutiens Zoo Code en nous donnant une étoile sur <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Nouveautés de Zoo Code v3.100.0",
-			"highlight0": "💬 Longues discussions : Enregistre de grands historiques de conversation avec beaucoup moins de mémoire. Les grands arguments d'outils en streaming et les longues transcriptions restent réactifs.",
+			"heading": "Nouveautés de Zoo Code v3.104.0",
+			"highlight0": "🤖 Nouveaux modèles : Ajout de Gemini Helium sur les fournisseurs Gemini et Vertex AI, de DeepSeek V4.1 Flash 1214, et de Claude Mythos 5.2 avec Qwen4 Max sur OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Modèles : Utilise Z.AI GLM-5.4 avec une fenêtre de contexte de 1M. Adresse les modèles Azure AI Foundry par nom de déploiement sur l'OpenAI natif. Ajout d'Amazon Ergo 1.0 sur Bedrock.",
-			"highlight2": "🔧 Appels d'outils : Le raisonnement du fournisseur reste intact via les appels d'outils Bedrock et du proxy Gemini.",
-			"highlight3": "🛠️ Corrections : Le champ de fenêtre de contexte reste modifiable quand tu l'effaces."
+			"highlight1": "🧹 Suppressions majeures : Zoo Code supprime l'interface en ligne de commande, l'expérimentation des outils personnalisés, le proxy de débogage intégré, l'importation automatique des paramètres au démarrage et le rechargement à chaud du webview local.",
+			"highlight2": "🛡️ Correctifs de sécurité et de fiabilité : Les paramètres MCP du marketplace, la recherche de commits Git et la synthèse vocale sous Linux résistent désormais à l'injection. Zoo Code préserve la sortie entrelacée des commandes et des outils MCP et garde la compatibilité des endpoints Databricks."
 		}
 	},
 	"costs": {
@@ -480,16 +479,8 @@
 			"confirm": "Supprimer"
 		}
 	},
-	"tooManyTools": {
-		"title": "Trop d'outils activés",
-		"toolsPart_one": "{{count}} outil",
-		"toolsPart_many": "{{count}} outils",
-		"toolsPart_other": "{{count}} outils",
-		"serversPart_one": "{{count}} serveur MCP",
-		"serversPart_many": "{{count}} serveurs MCP",
-		"serversPart_other": "{{count}} serveurs MCP",
-		"messageTemplate": "Tu as {{tools}} activés via {{servers}}. Un nombre aussi élevé peut confondre le modèle et entraîner des erreurs. Essaie de le maintenir en dessous de {{threshold}}.",
-		"openMcpSettings": "Ouvrir les paramètres MCP"
+	"dynamicToolsStatus": {
+		"summary": "Outils MCP joints à ce tour : {{attached}} sur {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Outil désactivé ignoré",
