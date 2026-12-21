@@ -2,6 +2,7 @@
 
 import fs from "fs/promises"
 import path from "path"
+import { tmpdir } from "node:os"
 
 import type { MockedFunction } from "vitest"
 
@@ -17,6 +18,7 @@ vi.mock("fs/promises", () => ({
 		unlink: vi.fn().mockResolvedValue(undefined),
 		writeFile: vi.fn(),
 		mkdir: vi.fn(),
+		stat: vi.fn(),
 	},
 }))
 
@@ -58,6 +60,9 @@ describe("ApplyPatchTool.execute", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.mocked(fs.stat)
+			.mockReset()
+			.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
 
 		mockedFileExistsAtPath.mockResolvedValue(true)
 		mockedIsPathOutsideWorkspace.mockReturnValue(false)
@@ -158,6 +163,42 @@ describe("ApplyPatchTool.execute", () => {
 			expect(mockHandleError).not.toHaveBeenCalled()
 		},
 	)
+
+	it("preserves the source when an approved move names the same file through an alias", async () => {
+		const disk = await vi.importActual<typeof fs>("fs/promises")
+		const fixture = await disk.mkdtemp(path.join(tmpdir(), "zoo-apply-patch-move-"))
+		try {
+			mockTask.cwd = fixture
+			const source = path.join(fixture, "src", "old.ts")
+			const target = path.join(fixture, "other", "new.ts")
+			await Promise.all([disk.mkdir(path.dirname(source)), disk.mkdir(path.dirname(target))])
+			await disk.writeFile(source, "original file content\n")
+			await disk.link(source, target)
+			vi.mocked(fs.stat).mockImplementation(disk.stat)
+			await runPatch(patchMove)
+
+			expect(mockAskApproval).toHaveBeenCalledOnce()
+			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("same file"))
+			expect(fs.mkdir).not.toHaveBeenCalled()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.unlink).not.toHaveBeenCalled()
+			expect(await disk.readFile(source, "utf8")).toBe("original file content\n")
+			expect(mockTask.didEditFile).toBe(false)
+		} finally {
+			await disk.rm(fixture, { recursive: true, force: true })
+		}
+	})
+
+	it("leaves both paths unchanged if destination identity cannot be read", async () => {
+		const error = Object.assign(new Error("Cannot stat destination"), { code: "EACCES" })
+		vi.mocked(fs.stat).mockRejectedValueOnce(error)
+		await runPatch(patchMove)
+
+		expect(mockHandleError).toHaveBeenCalledWith("apply patch", error)
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockTask.didEditFile).toBe(false)
+	})
 
 	it("writes an approved move without editing the source preview", async () => {
 		const source = path.resolve(mockTask.cwd, "src/old.ts")

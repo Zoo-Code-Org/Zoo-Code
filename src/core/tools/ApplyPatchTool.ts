@@ -3,6 +3,7 @@ import path from "path"
 
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
+import { getErrorCode } from "../../utils/errorCode"
 import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
@@ -416,6 +417,23 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
 				return
+			}
+
+			// A destination with a different spelling can name the source. Compare
+			// filesystem identity before the write-and-unlink operation.
+			const destination = await fs.stat(moveAbsolutePath, { bigint: true }).catch((error: unknown) => {
+				if (getErrorCode(error) !== "ENOENT") throw error
+				return undefined
+			})
+			if (destination) {
+				const source = await fs.stat(absolutePath, { bigint: true })
+				if (source.dev === destination.dev && source.ino === destination.ino) {
+					await task.diffViewProvider.reset()
+					const errorMessage = "Cannot move a file to a path that names the same file."
+					await task.say("error", errorMessage)
+					pushToolResult(formatResponse.toolError(errorMessage))
+					return
+				}
 			}
 
 			// Save new content to the new path
