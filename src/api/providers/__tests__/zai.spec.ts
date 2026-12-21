@@ -643,20 +643,32 @@ describe("ZAiHandler", () => {
 				zaiApiLine: "international_coding",
 			})
 			const controller = new AbortController()
-
-			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
-
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
+			})
 			const messageGenerator = handlerWithModel.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await messageGenerator.next()
-
-			// The base createMessage bridges the caller signal, so the Z AI SDK request options
-			// carry a request-owned signal bridged to the caller signal, not the caller signal.
+			const iteration = messageGenerator.next()
+			void iteration.catch(() => {})
+			await requestSent
 			const requestOptions = mockCreate.mock.calls[0]?.[1]
-			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal).not.toBe(controller.signal)
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			// The parent hands the SDK the caller signal directly, so this fails there.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK
+			// signal. The parent passes this too, so it pins the contract, not the fix.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
 		})
 	})
 

@@ -383,19 +383,32 @@ describe("BaseOpenAiCompatibleProvider", () => {
 	describe("abort signal wiring", () => {
 		it("should bridge the metadata abort signal into the client request", async () => {
 			const controller = new AbortController()
-			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
-
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
+			})
 			const stream = handler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await stream.next()
-
-			// The SDK is handed a request-owned signal bridged to the caller signal, not the
-			// reusable caller signal itself, so its abort listeners stay off the caller signal.
+			const iteration = stream.next()
+			void iteration.catch(() => {})
+			await requestSent
 			const requestOptions = mockCreate.mock.calls[0]?.[1]
-			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal).not.toBe(controller.signal)
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			// The parent hands the SDK the caller signal directly, so this fails there.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK
+			// signal. The parent passes this too, so it pins the contract, not the fix.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
 		})
 
 		it("should reject before issuing any request when the abort signal is already aborted", async () => {
