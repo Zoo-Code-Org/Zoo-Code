@@ -168,7 +168,7 @@ describe("ApplyPatchTool.execute", () => {
 		const disk = await vi.importActual<typeof fs>("fs/promises")
 		const fixture = await disk.mkdtemp(path.join(tmpdir(), "zoo-apply-patch-move-"))
 		try {
-			mockTask.cwd = fixture
+			mockTask = { ...mockTask, cwd: fixture }
 			const source = path.join(fixture, "src", "old.ts")
 			const target = path.join(fixture, "other", "new.ts")
 			await Promise.all([disk.mkdir(path.dirname(source)), disk.mkdir(path.dirname(target))])
