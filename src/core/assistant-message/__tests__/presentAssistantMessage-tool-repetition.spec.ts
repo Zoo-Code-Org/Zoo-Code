@@ -337,7 +337,7 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 		await present()
 		expect(readFileHandle).toHaveBeenCalledTimes(1)
 		const { error } = JSON.parse(String(findToolResult("read_anchor_2")?.content)) as { error: string }
-		expect(error).toContain("tools:toolRepetitionSoftBlockSamePath")
+		expect(error).toContain("tools:toolRepetitionSoftBlock")
 
 		startNextTurn([anchoredRead("read_anchor_3", 100)])
 		await present()

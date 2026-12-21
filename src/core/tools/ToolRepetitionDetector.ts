@@ -136,15 +136,9 @@ export class ToolRepetitionDetector {
 			(this.consecutiveIdenticalToolCallCount >= this.softWarningLimit ||
 				this.consecutiveSamePathReadCount >= this.softWarningLimit)
 		) {
-			// Name the streak that fired: a same-path streak has different
-			// arguments, so the identical-parameters message would be wrong.
-			const exactTriggered = this.consecutiveIdenticalToolCallCount >= this.softWarningLimit
-			const messageKey = exactTriggered
-				? "tools:toolRepetitionSoftBlock"
-				: "tools:toolRepetitionSoftBlockSamePath"
 			return {
 				action: "soft_block",
-				message: t(messageKey, { toolName: currentToolCallBlock.name }),
+				message: t("tools:toolRepetitionSoftBlock", { toolName: currentToolCallBlock.name }),
 			}
 		}
 

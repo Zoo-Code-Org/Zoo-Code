@@ -574,8 +574,8 @@ describe("ToolRepetitionDetector", () => {
 			const soft = detector.check(createNativeReadFile({ path: "big.txt", offset: 40 })) // streak 2
 			expect(soft.action).toBe("soft_block")
 			if (soft.action === "soft_block") {
-				// The same-path case has its own message: the arguments differ.
-				expect(soft.message).toContain("SamePath")
+				// One message covers both streaks: it names parameters and reads.
+				expect(soft.message).toContain("read_file")
 			}
 		})
 
