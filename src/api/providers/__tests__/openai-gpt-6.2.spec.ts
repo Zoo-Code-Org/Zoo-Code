@@ -18,7 +18,7 @@ const reasoningCases = [
 	{ selected: undefined, native: "medium", codex: "low" },
 ] as const
 
-describe.each(["gpt-6.2-sol", "gpt-6.2-astra"])("%s tool requests", (apiModelId) => {
+describe.each(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"])("%s tool requests", (apiModelId) => {
 	beforeEach(() => {
 		create.mockReset().mockImplementation(() =>
 			asyncStreamFrom([
@@ -52,6 +52,7 @@ describe.each(["gpt-6.2-sol", "gpt-6.2-astra"])("%s tool requests", (apiModelId)
 			openAiNativeApiKey: "test-key",
 			reasoningEffort: selected,
 		})
+		expect(handler.getModel().info.contextWindow).toBe(1_050_000)
 		const [body] = await requestTool(handler)
 		expect(body).toMatchObject({
 			model: apiModelId,
@@ -70,6 +71,7 @@ describe.each(["gpt-6.2-sol", "gpt-6.2-astra"])("%s tool requests", (apiModelId)
 			openAiCodexServiceTier: "priority",
 			reasoningEffort: selected,
 		})
+		expect(handler.getModel().info.contextWindow).toBe(872_000)
 		const [body, options] = await requestTool(handler)
 		expect(body).toMatchObject({
 			model: apiModelId,

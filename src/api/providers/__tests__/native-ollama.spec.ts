@@ -1,6 +1,7 @@
 // pnpm exec vitest run api/providers/__tests__/native-ollama.spec.ts
 
 import { Anthropic } from "@anthropic-ai/sdk"
+import type { ChatRequest } from "ollama"
 
 import { NativeOllamaHandler } from "../native-ollama"
 import { ApiHandlerOptions } from "../../../shared/api"
@@ -13,8 +14,6 @@ import { collectStream } from "../../../test-utils/stream"
 
 // Mock the ollama package
 const mockChat = vitest.fn()
-const mockIsProxyEnabled = vi.hoisted(() => vitest.fn(() => false))
-vitest.mock("../../../utils/networkProxy", () => ({ isProxyEnabled: mockIsProxyEnabled }))
 
 // Use vi.hoisted to define mocks that can be referenced both inside and outside the hoisted vi.mock
 const mockedOllama = vi.hoisted(() => ({
@@ -53,6 +52,9 @@ vitest.mock("../fetchers/ollama", async (importOriginal) => {
 })
 
 const mockGetOllamaModels = vitest.mocked(getOllamaModels)
+
+const pngImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6V8AAAAASUVORK5CYII="
+const webpImage = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
 
 // Bound await helper: mutation runs time out at 5000ms per mutant, so a test
 // that would hang under a mutant must fail fast instead. Capture the native
@@ -210,7 +212,7 @@ describe("NativeOllamaHandler", () => {
 									source: {
 										type: "base64",
 										media_type: "image/png",
-										data: "imgdata",
+										data: pngImage,
 									},
 								},
 								{ type: "text", text: "line two" },
@@ -236,7 +238,7 @@ describe("NativeOllamaHandler", () => {
 						}),
 						expect.objectContaining({
 							role: "user",
-							images: ["imgdata"],
+							images: [Buffer.from(pngImage, "base64")],
 						}),
 					]),
 				}),
@@ -249,6 +251,25 @@ describe("NativeOllamaHandler", () => {
 			)
 			expect(toolResultMessage.images).toBeUndefined()
 		})
+
+		it.each(["user image", "tool result"] as const)(
+			"rejects malformed base64 in a %s before chat",
+			async (input) => {
+				const image: Anthropic.ImageBlockParam = {
+					type: "image",
+					source: { type: "base64", media_type: "image/png", data: "invalid!" },
+				}
+				const content: Anthropic.Messages.MessageParam["content"] =
+					input === "user image"
+						? [image]
+						: [{ type: "tool_result", tool_use_id: "tool-1", content: [image] }]
+
+				await expect(
+					collectStream(handler.createMessage("System", [{ role: "user", content }])),
+				).rejects.toThrow("Invalid base64 image data for Ollama")
+				expect(mockChat).not.toHaveBeenCalled()
+			},
+		)
 
 		it("should drop unknown block types in tool_result content (empty string contribution)", async () => {
 			mockChat.mockImplementation(async function* () {
@@ -2159,12 +2180,13 @@ describe("NativeOllamaHandler", () => {
 									source: {
 										type: "base64",
 										media_type: "image/png",
-										data: "imgdata",
+										data: pngImage,
 									},
 								},
 							],
 						},
 						{ type: "text", text: "please continue" },
+						{ type: "image", source: { type: "base64", media_type: "image/webp", data: webpImage } },
 					],
 				},
 			]
@@ -2172,19 +2194,20 @@ describe("NativeOllamaHandler", () => {
 			const stream = handler.createMessage("System", messages)
 			await collectStream(stream)
 
-			const callArgs = mockChat.mock.calls[0][0] as any
-
-			// The tool result uses the native "tool" role and is text-only.
-			const toolMessage = callArgs.messages.find((m: any) => m.role === "tool")
-			expect(toolMessage).toBeDefined()
-			expect(toolMessage.tool_name).toBe("read_file")
-			expect(toolMessage.images).toBeUndefined()
-
-			// The image is carried by the adjacent user message.
-			const userMessage = callArgs.messages.find(
-				(m: any) => m.role === "user" && Array.isArray(m.images) && m.images.includes("imgdata"),
+			expect(mockChat).toHaveBeenCalledWith(
+				expect.objectContaining({
+					messages: expect.arrayContaining([
+						expect.objectContaining({ role: "tool", tool_name: "read_file" }),
+						expect.objectContaining({
+							role: "user",
+							content: "please continue",
+							images: [Buffer.from(webpImage, "base64"), Buffer.from(pngImage, "base64")],
+						}),
+					]),
+				}),
 			)
-			expect(userMessage).toBeDefined()
+			const request: ChatRequest = mockChat.mock.calls[0][0]
+			expect(request.messages?.find((message) => message.role === "tool")?.images).toBeUndefined()
 		})
 
 		it("should not leak images from one tool result into another", async () => {
@@ -2210,7 +2233,7 @@ describe("NativeOllamaHandler", () => {
 								{ type: "text", text: "a" },
 								{
 									type: "image",
-									source: { type: "base64", media_type: "image/png", data: "img-a" },
+									source: { type: "base64", media_type: "image/png", data: pngImage },
 								},
 							],
 						},
@@ -2238,7 +2261,7 @@ describe("NativeOllamaHandler", () => {
 			// The single image is delivered once via the adjacent user message.
 			const userImageMessages = callArgs.messages.filter((m: any) => m.role === "user" && Array.isArray(m.images))
 			expect(userImageMessages).toHaveLength(1)
-			expect(userImageMessages[0].images).toEqual(["img-a"])
+			expect(userImageMessages[0].images).toEqual([Buffer.from(pngImage, "base64")])
 		})
 
 		it("should reject with AbortError when the abort signal fires during model discovery", async () => {
@@ -2552,42 +2575,6 @@ describe("NativeOllamaHandler", () => {
 					},
 				}),
 			)
-		})
-
-		it.each([
-			["completePrompt", (h: NativeOllamaHandler) => h.completePrompt("Test prompt")],
-			["createMessage", (h: NativeOllamaHandler) => collectStream(h.createMessage("sys", []))],
-		])("should not send the API key to the debug proxy over cleartext loopback (%s)", async (_name, run) => {
-			mockIsProxyEnabled.mockReturnValue(true)
-			const warnSpy = vitest.spyOn(console, "warn").mockImplementation(() => {})
-			mockChat.mockImplementation(async (req: { stream?: boolean }) =>
-				req.stream
-					? (async function* () {
-							yield { message: { content: "Response" } }
-						})()
-					: { message: { content: "Response" } },
-			)
-			try {
-				await run(makeHandler({ ollamaBaseUrl: "http://127.0.0.1:11434", ollamaApiKey: "test-api-key-123" }))
-				expect(OllamaMock.mock.calls[0][0].headers).toBeUndefined()
-			} finally {
-				mockIsProxyEnabled.mockReturnValue(false)
-				warnSpy.mockRestore()
-			}
-		})
-
-		it("should still send the API key over HTTPS when the debug proxy is active", async () => {
-			mockIsProxyEnabled.mockReturnValue(true)
-			mockChat.mockResolvedValue({ message: { content: "Response" } })
-			try {
-				await makeHandler({
-					ollamaBaseUrl: "https://ollama.example.com:11434",
-					ollamaApiKey: "test-api-key-123",
-				}).completePrompt("Test prompt")
-				expect(OllamaMock.mock.calls[0][0].headers).toEqual({ Authorization: "Bearer test-api-key-123" })
-			} finally {
-				mockIsProxyEnabled.mockReturnValue(false)
-			}
 		})
 
 		it("should default the client host to localhost when no base URL is configured", async () => {

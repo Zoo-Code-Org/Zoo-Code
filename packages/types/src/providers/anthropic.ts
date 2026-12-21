@@ -256,6 +256,54 @@ export const anthropicModels = {
 		description:
 			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work.",
 	},
+	"claude-fable-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 8.0, // $8 per million input tokens
+		outputPrice: 40.0, // $40 per million output tokens
+		cacheWritesPrice: 10, // $10.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (2.5% of base input price)
+		// Fable 5.2 only accepts adaptive thinking (or an omitted thinking field).
+		// Manual budget_tokens and non-default sampling parameters return a 400.
+		// Unlike Fable 5.1, a request that fails the thinking prefix check (the
+		// system prompt, tools, or an earlier message changed since a thinking
+		// block was produced) returns a 400, so the provider path sends the
+		// documented drop_block stopgap for this model.
+		// https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 8.0, // $8 per million input tokens
+		outputPrice: 40.0, // $40 per million output tokens
+		cacheWritesPrice: 10, // $10.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (2.5% of base input price)
+		// Mythos 5.2 is the same model as Fable 5.2 under a gated model ID, so
+		// it shares Fable 5.2's adaptive-thinking and sampling constraints:
+		// only adaptive thinking (or an omitted thinking field) is accepted,
+		// manual budget_tokens and non-default sampling parameters return a
+		// 400, and the thinking prefix check needs the drop_block stopgap.
+		// Access requires Anthropic verification-program approval.
+		// https://platform.claude.com/docs/en/models/mythos-5-2/overview
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Mythos 5.2 is Claude Fable 5.2 for verified organizations, built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking. Access requires Anthropic verification-program approval.",
+	},
 	"claude-fable-5-1": {
 		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 1_000_000,

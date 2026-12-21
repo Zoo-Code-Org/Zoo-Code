@@ -1,21 +1,31 @@
 ---- MODULE UrlRedaction ----
-\* Models the warning log in toRequestyServiceUrl (src/shared/utils/requesty.ts, catch branch).
-\* The code logs a fixed message now. The Regex variant models the removed redaction regex.
+\* Retrospective model of the warning removed from toRequestyServiceUrl in PR #3041.
+\* The resolver now throws a fixed validation error without logging the supplied URL.
+\* Fixed overapproximates the absent log with a constant. Regex models the old redaction.
+\* PR #3041 review: stale source metadata was one gap; this header is corrected.
 \* The Regex variant is a sabotage check only. The Fixed variant is true by construction.
 \* Failure: an untrusted baseUrl puts credential text in the warning log.
-\* Invariant: NoSecretInLog. The oracle `parses` is unconstrained. The log runs when it is FALSE.
-\* Result, MaxLen 8: Regex fails with x:S@. Fixed holds in 20,624 states.
+\* Invariant: NoSecretInLog. Both malformed and parsed credential-bearing inputs can reach cache logs.
+\* Result, MaxLen 8: Regex and RawCache fail. Fixed holds in 10,312 states.
 \* Replay: https:secret@h:bad leaks in real code. The bot comment on PR 2408 does not name this form.
-\* Replay: https://secret/@h:bad parses in real code. It is a false alarm from the oracle.
+\* Historical replay: https://secret/@h:bad parsed and was a false alarm for the old warning.
 \* Cost: TLC runs in under 1 second. Agent time is not measured.
 \* Review: 0 covered, 1 added (bot thread on the redaction regex, PR 2408), 0 gap.
 \* The first version was written after the bot thread. It is not an independent first pass.
 
+\* Ratchet round 3 (#3041 Claude): modelCache refresh logs the raw cache key,
+\* which includes baseUrl. Userinfo can parse successfully but still be rejected.
+\* Expected: log an irreversible filename token, never the raw key. RawCache
+\* sabotage returns the input, even for parsed URLs. Fixed is a policy oracle.
+\* Replay: real webview refresh/cache tests reject username/password URLs and
+\* assert that logs omit the supplied URL and credentials. Four real-cache tests
+\* fail before the logging fix. Fixed passes; RawCache and Regex sabotage fail.
+\* Cost: about five minutes for the cache-log extension and real replay.
 EXTENDS Naturals, Sequences
 
-CONSTANTS Alphabet, MaxLen, Variant   \* Variant is "Regex" or "Fixed"
+CONSTANTS Alphabet, MaxLen, Variant   \* Variant is "Regex", "RawCache", or "Fixed"
 
-VARIABLES in, parses
+VARIABLE in
 
 Delim == {"/"}                        \* The regex class [^/?#]. "?" and "#" are not in Alphabet.
 
@@ -44,16 +54,16 @@ RedactRegex(s) ==
              j == Max(AtPos(s, i))
          IN SubSeq(s, 1, i-1) \o <<"/", "/">> \o SubSeq(s, j+1, Len(s))
 
-LogMsg(s) == IF Variant = "Regex" THEN RedactRegex(s) ELSE <<"m">>
+LogMsg(s) == IF Variant = "RawCache" THEN s ELSE IF Variant = "Regex" THEN RedactRegex(s) ELSE <<"m">>
 
-TypeOK == in \in Inputs /\ parses \in BOOLEAN
+TypeOK == in \in Inputs
 
-Init == in \in Inputs /\ parses \in BOOLEAN
-Next == UNCHANGED <<in, parses>>
-Spec == Init /\ [][Next]_<<in, parses>>
+Init == in \in Inputs
+Next == UNCHANGED in
+Spec == Init /\ [][Next]_in
 
-\* Safety: when the parse fails, the log line holds no credential text.
+\* Safety: resolver or cache errors must not put credential text in a log.
 NoSecretInLog ==
-    ~parses => \A p \in 1..Len(LogMsg(in)) : LogMsg(in)[p] # "S"
+    \A p \in 1..Len(LogMsg(in)) : LogMsg(in)[p] # "S"
 
 ====

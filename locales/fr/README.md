@@ -47,11 +47,11 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de Zoo Code v3.100.0
+## Nouveautés de Zoo Code v3.104.0
 
-- 💬 Longues discussions : Enregistre de grands historiques de conversation avec beaucoup moins de mémoire. Les grands arguments d'outils en streaming et les longues transcriptions restent réactifs.
-- 🔌 Modèles et fournisseurs : Utilise Z.AI GLM-5.4 avec une fenêtre de contexte de 1M. Adresse les modèles Azure AI Foundry par nom de déploiement sur l'OpenAI natif. Ajout d'Amazon Ergo 1.0 sur Bedrock.
-- 🛠️ Corrections : Le raisonnement du fournisseur reste intact via les appels d'outils Bedrock et du proxy Gemini. Le champ de fenêtre de contexte reste modifiable quand tu l'effaces.
+- 🤖 Nouveaux modèles : Ajout de Gemini Helium sur les fournisseurs Gemini et Vertex AI, de DeepSeek V4.1 Flash 1214, et de Claude Mythos 5.2 avec Qwen4 Max sur OpenCode Go.
+- 🧹 Suppressions majeures : Zoo Code supprime l'interface en ligne de commande, l'expérimentation des outils personnalisés, le proxy de débogage intégré, l'importation automatique des paramètres au démarrage et le rechargement à chaud du webview local.
+- 🛡️ Correctifs de sécurité et de fiabilité : Les paramètres MCP du marketplace, la recherche de commits Git et la synthèse vocale sous Linux résistent désormais à l'injection. Zoo Code préserve la sortie entrelacée des commandes et des outils MCP et garde la compatibilité des endpoints Databricks.
 
 ## Que peut faire Zoo Code pour VOUS ?
 
@@ -109,7 +109,7 @@ Pour un développement actif, utilisez le débogage intégré de VSCode :
 
 Appuyez sur `F5` (ou allez dans **Exécuter** → **Démarrer le débogage**) dans VSCode. Cela ouvrira une nouvelle fenêtre VSCode avec l'extension Zoo Code en cours d'exécution.
 
-- Les modifications apportées à la vue Web apparaîtront immédiatement.
+- Après la compilation de la vue Web, exécutez **Developer: Reload Webviews** pour voir les modifications.
 - Les modifications apportées à l'extension principale se rechargeront également à chaud automatiquement.
 
 ### Installation automatisée de VSIX

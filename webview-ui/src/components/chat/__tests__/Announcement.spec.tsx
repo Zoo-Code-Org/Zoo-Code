@@ -14,7 +14,7 @@ vi.mock("@src/utils/vscode", () => ({
 
 vi.mock("@roo/package", () => ({
 	Package: {
-		version: "3.98.2",
+		version: "3.104.0",
 	},
 }))
 
@@ -32,16 +32,14 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
 		t: (key: string, options?: { version?: string }) => {
 			const translations: Record<string, string> = {
-				"chat:announcement.release.heading": "What is new in Zoo Code v3.98.2",
+				"chat:announcement.release.heading": "What is new in Zoo Code v3.104.0",
 				"chat:announcement.release.highlight0":
-					"💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.",
-				"chat:announcement.release.highlight0Url": "https://zoocode.dev/pass",
+					"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.",
+				"chat:announcement.release.highlight0Url": "https://docs.zoocode.dev/",
 				"chat:announcement.release.highlight1":
-					"🔌 Models: Use Gemini 3.8 Flash and the new Gemini 4 Carbon, Hydrogen, and Neon models. Set xhigh thinking on Gemini.",
+					"🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.",
 				"chat:announcement.release.highlight2":
-					"🌐 Responses API: Turn on Responses API support for OpenAI Compatible providers. Reasoning with tool use works on endpoints that require it.",
-				"chat:announcement.release.highlight3":
-					"🔧 Fixes: Vertex Gemini requests no longer end on a model turn. Gemini thought signatures stay intact through LiteLLM. Ollama tasks condense at the configured context limit.",
+					"🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.",
 			}
 
 			if (key === "chat:announcement.title") {
@@ -57,38 +55,33 @@ describe("Announcement", () => {
 	it("renders the announcement title and highlights", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
-		expect(screen.getByText("Zoo Code 3.98.2 Released")).toBeInTheDocument()
-		expect(screen.getByText("What is new in Zoo Code v3.98.2")).toBeInTheDocument()
-		const zooPassHighlight = screen.getAllByRole("listitem")[0]
-		expect(zooPassHighlight).toHaveTextContent(
-			"💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.",
+		expect(screen.getByText("Zoo Code 3.104.0 Released")).toBeInTheDocument()
+		expect(screen.getByText("What is new in Zoo Code v3.104.0")).toBeInTheDocument()
+		const modelsHighlight = screen.getAllByRole("listitem")[0]
+		expect(modelsHighlight).toHaveTextContent(
+			"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.",
 		)
-		expect(zooPassHighlight).toHaveTextContent("https://zoocode.dev/pass")
+		expect(modelsHighlight).toHaveTextContent("https://docs.zoocode.dev/")
 		expect(
 			screen.getByText(
-				"🔌 Models: Use Gemini 3.8 Flash and the new Gemini 4 Carbon, Hydrogen, and Neon models. Set xhigh thinking on Gemini.",
+				"🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.",
 			),
 		).toBeInTheDocument()
 		expect(
 			screen.getByText(
-				"🌐 Responses API: Turn on Responses API support for OpenAI Compatible providers. Reasoning with tool use works on endpoints that require it.",
-			),
-		).toBeInTheDocument()
-		expect(
-			screen.getByText(
-				"🔧 Fixes: Vertex Gemini requests no longer end on a model turn. Gemini thought signatures stay intact through LiteLLM. Ollama tasks condense at the configured context limit.",
+				"🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.",
 			),
 		).toBeInTheDocument()
 	})
 
-	it("renders four release highlight bullets with Zoo Pass first", () => {
+	it("renders three release highlight bullets with models first", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
 		const highlights = screen.getAllByRole("listitem")
 		expect(screen.getByRole("list")).toHaveClass("list-none", "p-0")
-		expect(highlights).toHaveLength(4)
+		expect(highlights).toHaveLength(3)
 		expect(highlights[0]).toHaveTextContent(
-			"💫Preview the Zoo Pass with unlimited GLM-5.3-Flash free until Dec 1 with any amount of money on your Zoo Gateway account.https://zoocode.dev/pass",
+			"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.https://docs.zoocode.dev/",
 		)
 	})
 
@@ -101,7 +94,7 @@ describe("Announcement", () => {
 	it("posts each announcement link to the extension host exactly once", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
-		fireEvent.click(screen.getByRole("link", { name: "https://zoocode.dev/pass" }))
+		fireEvent.click(screen.getByRole("link", { name: "https://docs.zoocode.dev/" }))
 		fireEvent.click(screen.getByRole("link", { name: "GitHub" }))
 		fireEvent.click(screen.getByRole("link", { name: "X" }))
 		fireEvent.click(screen.getByRole("link", { name: "Discord" }))
@@ -110,7 +103,7 @@ describe("Announcement", () => {
 		expect(vscode.postMessage).toHaveBeenCalledTimes(5)
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(1, {
 			type: "openExternal",
-			url: "https://zoocode.dev/pass",
+			url: "https://docs.zoocode.dev/",
 		})
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(2, { type: "openExternal", url: EXTERNAL_LINKS.GITHUB_REPO })
 		expect(vscode.postMessage).toHaveBeenNthCalledWith(3, { type: "openExternal", url: "https://x.com/ZooCodeDev" })

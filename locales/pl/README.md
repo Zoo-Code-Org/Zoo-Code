@@ -45,11 +45,11 @@ Zoo Code rozwija fundament stworzony przez Roo Code i stale rozszerza go o:
 - **Bardziej niezawodne workflow terminala i edycji** — poprawki przedwczesnego kończenia poleceń terminala, race condition stanu zadań, zarządzania kontekstem, edycji diff i użycia narzędzi właściwych dla providerów.
 - **Większą kontrolę nad workspace** — zarządzanie regułami, ograniczenia MCP dla poszczególnych trybów, kontrolę ścieżek multi-root, opcje reasoning modeli i akcje przeglądu zmian po ukończeniu.
 
-## Nowości w Zoo Code v3.100.0
+## Nowości w Zoo Code v3.104.0
 
-- 💬 Długie czaty: Zapisuj duże historie rozmów przy znacznie mniejszym zużyciu pamięci. Duże strumieniowane argumenty narzędzi i długie transkrypcje pozostają responsywne.
-- 🔌 Modele i dostawcy: Korzystaj z Z.AI GLM-5.4 z oknem kontekstu 1M. Adresuj modele Azure AI Foundry po nazwie deploymentu w natywnym OpenAI. Dodano Amazon Ergo 1.0 w Bedrock.
-- 🛠️ Poprawki: Rozumowanie dostawcy pozostaje nienaruszone przez wywołania narzędzi Bedrock i proxy Gemini. Pole okna kontekstu pozostaje edytowalne po wyczyszczeniu.
+- 🤖 Nowe modele: Dodano Gemini Helium u dostawców Gemini i Vertex AI, DeepSeek V4.1 Flash 1214 oraz Claude Mythos 5.2 z Qwen4 Max u OpenCode Go.
+- 🧹 Usunięte funkcje: Zoo Code usuwa interfejs wiersza poleceń, eksperyment narzędzi niestandardowych, wbudowane proxy debugowania, automatyczny import ustawień przy uruchamianiu i lokalny hot reload webview.
+- 🛡️ Poprawki bezpieczeństwa i niezawodności: Parametry MCP marketplace, wyszukiwanie commitów Git i zamiana tekstu na mowę w Linuksie są teraz odporne na wstrzyknięcia. Zoo Code zachowuje przeplatane dane wyjściowe poleceń i MCP oraz zachowuje zgodność z punktami końcowymi Databricks.
 
 ## Co Zoo Code może zrobić dla CIEBIE?
 
@@ -107,7 +107,7 @@ Do aktywnego programowania użyj wbudowanego debugowania VSCode:
 
 Naciśnij `F5` (lub przejdź do **Uruchom** → **Rozpocznij debugowanie**) w VSCode. Otworzy to nowe okno VSCode z uruchomionym rozszerzeniem Zoo Code.
 
-- Zmiany w widoku internetowym pojawią się natychmiast.
+- Po zakończeniu kompilacji widoku internetowego uruchom **Developer: Reload Webviews**, aby zobaczyć zmiany.
 - Zmiany w rdzeniu rozszerzenia również zostaną automatycznie przeładowane na gorąco.
 
 ### Zautomatyzowana instalacja VSIX

@@ -468,6 +468,7 @@ describe("ZAiHandler", () => {
 		it("should expose GLM-5.3 on the international API", () => {
 			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3")
 			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3-flash")
+			expect(getZAiModels("international_api")).toHaveProperty("glm-5.3-flashx")
 			const handlerWithModel = new ZAiHandler({
 				apiModelId: "glm-5.3",
 				zaiApiKey: "test-zai-api-key",
@@ -529,6 +530,7 @@ describe("ZAiHandler", () => {
 		it("should not expose Coding Plan-only models", () => {
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3")
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3-flash")
+			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.3-flashx")
 			expect(getZAiModels("china_api")).not.toHaveProperty("glm-5.4")
 		})
 	})
@@ -1257,29 +1259,32 @@ describe("ZAiHandler", () => {
 			)
 		})
 
-		it("should use the official GLM-5.3-Flash thinking and sampling defaults", async () => {
-			const handlerWithModel = new ZAiHandler({
-				apiModelId: "glm-5.3-flash",
-				zaiApiKey: "test-zai-api-key",
-				zaiApiLine: "international_coding",
-				reasoningEffort: "disable",
-			})
+		it.each(["glm-5.3-flash", "glm-5.3-flashx"])(
+			"should use the official GLM-5.3-Flash thinking and sampling defaults for %s",
+			async (modelId) => {
+				const handlerWithModel = new ZAiHandler({
+					apiModelId: modelId,
+					zaiApiKey: "test-zai-api-key",
+					zaiApiLine: "international_api",
+					reasoningEffort: "disable",
+				})
 
-			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+				mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
 
-			const messageGenerator = handlerWithModel.createMessage("system prompt", [])
-			await messageGenerator.next()
+				const messageGenerator = handlerWithModel.createMessage("system prompt", [])
+				await messageGenerator.next()
 
-			expect(mockCreate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					model: "glm-5.3-flash",
-					thinking: { type: "enabled", clear_thinking: false },
-					reasoning_effort: "max",
-					temperature: 1,
-				}),
-				undefined,
-			)
-		})
+				expect(mockCreate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						model: modelId,
+						thinking: { type: "enabled", clear_thinking: false },
+						reasoning_effort: "max",
+						temperature: 1,
+					}),
+					undefined,
+				)
+			},
+		)
 
 		it("should keep GLM-5.3 reasoning enabled when the master reasoning setting is disabled", async () => {
 			const handlerWithModel = new ZAiHandler({
@@ -1327,28 +1332,31 @@ describe("ZAiHandler", () => {
 			)
 		})
 
-		it("should use the official GLM-5.3-Flash parameters for completePrompt", async () => {
-			const handlerWithModel = new ZAiHandler({
-				apiModelId: "glm-5.3-flash",
-				zaiApiKey: "test-zai-api-key",
-				zaiApiLine: "international_api",
-				reasoningEffort: "low",
-			})
+		it.each(["glm-5.3-flash", "glm-5.3-flashx"])(
+			"should use the official GLM-5.3-Flash parameters for completePrompt for %s",
+			async (modelId) => {
+				const handlerWithModel = new ZAiHandler({
+					apiModelId: modelId,
+					zaiApiKey: "test-zai-api-key",
+					zaiApiLine: "international_api",
+					reasoningEffort: "low",
+				})
 
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+				mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 
-			await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
-			expect(mockCreate).toHaveBeenCalledWith(
-				{
-					model: "glm-5.3-flash",
-					messages: [{ role: "user", content: "prompt" }],
-					temperature: 1,
-					thinking: { type: "enabled", clear_thinking: false },
-					reasoning_effort: "low",
-				},
-				undefined,
-			)
-		})
+				await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
+				expect(mockCreate).toHaveBeenCalledWith(
+					{
+						model: modelId,
+						messages: [{ role: "user", content: "prompt" }],
+						temperature: 1,
+						thinking: { type: "enabled", clear_thinking: false },
+						reasoning_effort: "low",
+					},
+					undefined,
+				)
+			},
+		)
 
 		it("should omit reasoning_effort for GLM-5.2 when reasoningEffort is set to disable", async () => {
 			const handlerWithModel = new ZAiHandler({
