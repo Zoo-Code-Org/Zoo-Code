@@ -130,8 +130,12 @@ async function postForm(
 		// thrown unchanged. The internal timeout is never normalized here: timeout errors are
 		// rethrown as they are so callers can distinguish a stalled POST from a cancellation.
 		const callerAborted = signal?.aborted === true
+		// Match the reason by value identity, not by equality: a caller may abort with a reason that is not
+		// equal to itself (NaN), and fetch forwards that reason verbatim, so equality would classify a
+		// genuine cancellation as an independent failure.
 		const isCallerAbortRejection =
-			callerAborted && (error === signal?.reason || (error instanceof Error && error.name === "AbortError"))
+			callerAborted &&
+			(Object.is(error, signal?.reason) || (error instanceof Error && error.name === "AbortError"))
 		if (isCallerAbortRejection) {
 			throw createOAuthAbortError(error)
 		}
@@ -301,11 +305,22 @@ export class KimiCodeOAuthManager {
 		return queued
 	}
 
-	private saveCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean = () => true): Promise<boolean> {
-		return this.queueCredentialWrite(() => this.writeCredentials(credentials, isCurrent))
+	/** The third argument records whether this write carries a pair the server already rotated: only such
+	 * a write may keep its pair in memory when the store fails, because only then is there no way back.
+	 * A device sign-in whose store fails stays a failed sign-in. */
+	private saveCredentials(
+		credentials: KimiCodeCredentials,
+		isCurrent: () => boolean = () => true,
+		rotatedByServer = true,
+	): Promise<boolean> {
+		return this.queueCredentialWrite(() => this.writeCredentials(credentials, isCurrent, rotatedByServer))
 	}
 
-	private async writeCredentials(credentials: KimiCodeCredentials, isCurrent: () => boolean): Promise<boolean> {
+	private async writeCredentials(
+		credentials: KimiCodeCredentials,
+		isCurrent: () => boolean,
+		rotatedByServer: boolean,
+	): Promise<boolean> {
 		if (!this.context) throw new Error("Kimi Code OAuth manager is not initialized")
 		if (!isCurrent()) return false
 		const serialized = JSON.stringify(credentials)
@@ -316,8 +331,10 @@ export class KimiCodeOAuthManager {
 			// memory, the next request keeps working, and the next save retries the store. The install
 			// keeps the write's ownership (a cancelled sign-in must not re-install what its delete
 			// removes) and advances the generation like the successful store below, so a delayed
-			// invalid_grant from an older refresh cannot clear the pair now in memory.
-			if (isCurrent()) {
+			// invalid_grant from an older refresh cannot clear the pair now in memory. A device sign-in is
+			// excluded below: its pair was never rotated by the server, so a failed store there must
+			// leave the user signed out instead of usable from memory.
+			if (rotatedByServer && isCurrent()) {
 				this.credentialsGeneration++
 				this.credentials = credentials
 				this.state = { status: "authenticated" }
@@ -380,7 +397,12 @@ export class KimiCodeOAuthManager {
 	}
 
 	async getAccessToken(forceRefresh = false, signal?: AbortSignal): Promise<string | null> {
-		const credentials = await this.loadCredentials()
+		await this.loadCredentials()
+		// Read the pair after the await instead of keeping the value the load returned: a sign-in can
+		// install a newer pair while that return is still on its way here. Everything below runs without
+		// another await, so the pair used for the fence, the cached answer and startRefresh is the same
+		// pair whose generation startRefresh captures.
+		const credentials = this.credentials
 		// Cancellation is checked before any early answer, including the empty-credentials one: a caller
 		// that cancelled while the secret read was pending must reach the cancellation. Answering null
 		// here surfaces as the sign-in error in the caller's resolveAccessToken, and its post-preparation
@@ -601,6 +623,7 @@ export class KimiCodeOAuthManager {
 					const saved = await this.saveCredentials(
 						credentials,
 						() => generation === this.authorizationGeneration && this.pollingController === controller,
+						false,
 					)
 					if (!saved) throw new Error("Kimi Code authorization was cancelled")
 					return credentials

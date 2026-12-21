@@ -634,6 +634,56 @@ describe("KimiCodeOAuthManager", () => {
 		expect(fetchSpy, "the newer pair is served from memory").not.toHaveBeenCalled()
 	})
 
+	it("refreshes with the pair installed after the stored read resolved", async () => {
+		// The pair the caller uses and the generation startRefresh captures must come from one read. The
+		// stored read and a sign-in store share one promise, so the store's reaction runs immediately
+		// after the read's and before getAccessToken resumes: the value the read returned is already the
+		// older pair by then, while this.credentials holds the pair the sign-in installed.
+		const key = "kimi-code-oauth-credentials"
+		const stored = JSON.stringify({
+			type: "kimi-code",
+			accessToken: "old",
+			refreshToken: "stale-refresh",
+			expiresAt: 0,
+		})
+		const { context, values } = createContext()
+		values.set(key, stored)
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		let releaseRead!: (value: string) => void
+		const shared = new Promise<string>((resolve) => {
+			releaseRead = resolve
+		})
+		// One promise for both awaits: the read registered its reaction first, so the store's install
+		// lands one microtask later, which is the window this row has to hit.
+		vi.mocked(context.secrets.get).mockImplementation(() => shared as Promise<string | undefined>)
+		vi.mocked(context.secrets.store).mockImplementation(() => shared as unknown as Promise<void>)
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(rotatedTokenResponse())
+
+		const pending = manager.getAccessToken(true)
+		const installing = manager["saveCredentials"](
+			{
+				type: "kimi-code",
+				accessToken: "fresh",
+				refreshToken: "fresh-refresh",
+				expiresAt: Date.now() + 3_600_000,
+			},
+			() => true,
+		)
+		await vi.waitFor(() => expect(context.secrets.store).toHaveBeenCalled())
+		releaseRead(stored)
+
+		await expect(pending).resolves.toBe("rotated")
+		const body = new URLSearchParams(String((fetchSpy.mock.calls[0]?.[1] as RequestInit)?.body))
+		expect(body.get("grant_type")).toBe("refresh_token")
+		expect(
+			body.get("refresh_token"),
+			"the refresh posts the pair installed last, not the pair the stored read returned",
+		).toBe("fresh-refresh")
+		expect(fetchSpy).toHaveBeenCalledTimes(1)
+		await installing
+	})
+
 	it("lets one caller cancel its wait without aborting a shared refresh another waiter needs", async () => {
 		const { context, values } = createContext()
 		values.set(
@@ -831,6 +881,63 @@ describe("KimiCodeOAuthManager", () => {
 		await expect(result).rejects.toMatchObject({ name: "AbortError" })
 	})
 
+	it("normalizes a caller abort whose reason cannot equal itself", async () => {
+		// AbortSignal.abort(NaN) carries NaN as the reason and fetch forwards that reason verbatim. NaN
+		// never equals itself, so an equality match classifies this cancellation as an independent
+		// failure and the caller loses the AbortError contract; value identity matches it.
+		let startedResolve!: () => void
+		const started = new Promise<void>((resolve) => {
+			startedResolve = resolve
+		})
+		vi.spyOn(globalThis, "fetch").mockImplementation(((_url, init) => {
+			const signal = (init as RequestInit)?.signal as AbortSignal
+			startedResolve()
+			return new Promise<Response>((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+			})
+		}) as typeof fetch)
+
+		const controller = new AbortController()
+		const pending = refreshKimiCodeAccessToken(
+			{ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 },
+			controller.signal,
+		)
+		await started
+		controller.abort(Number.NaN)
+
+		const error = await captureError(pending)
+		expect(error.name, "a reason that cannot equal itself is still the caller's cancellation").toBe("AbortError")
+		expect(Object.is(error.cause, Number.NaN), "the contract keeps the caller's reason").toBe(true)
+	})
+
+	it("preserves an independent failure even when the caller reason cannot equal itself", async () => {
+		// Accept path of the same guard: matching the reason by value identity must not widen the
+		// normalization, so a rejection that is not the caller's reason still surfaces unchanged.
+		let rejectFetch!: (error: Error) => void
+		let startedResolve!: () => void
+		const started = new Promise<void>((resolve) => {
+			startedResolve = resolve
+		})
+		vi.spyOn(globalThis, "fetch").mockImplementation((() => {
+			startedResolve()
+			return new Promise<Response>((_resolve, reject) => {
+				rejectFetch = reject
+			})
+		}) as typeof fetch)
+
+		const controller = new AbortController()
+		const result = refreshKimiCodeAccessToken(
+			{ type: "kimi-code", accessToken: "old", refreshToken: "refresh", expiresAt: 0 },
+			controller.signal,
+		).catch((error: Error) => error)
+		await started
+		controller.abort(Number.NaN)
+		const independent = new Error("network exploded")
+		rejectFetch(independent)
+
+		await expect(result).resolves.toBe(independent)
+	})
+
 	it("a sign-in that completes inside a parked sign-out delete keeps the fresh pair", async () => {
 		const { context, values } = createContext()
 		const key = "kimi-code-oauth-credentials"
@@ -972,8 +1079,11 @@ describe("KimiCodeOAuthManager", () => {
 
 		// The fixture still supplies credentials while both sign-outs are parked: a token request in
 		// this window is served the fence, not the cached pair, and starts no POST. Without the fence
-		// the cached pair is expired, so the row would pass on a refresh instead.
-		const fetchSpy = vi.spyOn(globalThis, "fetch")
+		// the cached pair is expired, so the row would pass on a refresh instead. The stub makes
+		// that failure local: a fence regression rejects here instead of starting a real network POST.
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+			throw new Error("a fenced token request must not reach the network")
+		})
 		expect(await manager.getAccessToken(), "the fence serves no token mid sign-out").toBeNull()
 		expect(fetchSpy, "the fence blocks the refresh start").not.toHaveBeenCalled()
 
@@ -1519,6 +1629,42 @@ describe("KimiCodeOAuthManager", () => {
 		).rejects.toThrow("disk full")
 		expect(manager["credentials"]).toMatchObject({ accessToken: "rotated" })
 		expect(manager["credentialsGeneration"], "the in-memory install advances the generation").toBe(before + 1)
+	})
+
+	it("leaves the user signed out when a completed device sign-in cannot store its pair", async () => {
+		// A device pair is not a rotation: the server issued it for a flow the user can retry, so a
+		// failed store must fail the sign-in instead of leaving a pair usable from memory alone. The
+		// refresh rows above pin the other half: a rotated pair does stay in memory.
+		const { context } = createContext()
+		const manager = new KimiCodeOAuthManager()
+		manager.initialize(context)
+		const fetchSpy = vi.spyOn(globalThis, "fetch")
+		fetchSpy.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					device_code: "device",
+					user_code: "CODE",
+					verification_uri: "https://auth.kimi.com/device",
+					expires_in: 600,
+					interval: 1,
+				}),
+				{ status: 200 },
+			),
+		)
+		fetchSpy.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({ access_token: "signed-in", refresh_token: "signed-in-refresh", expires_in: 3600 }),
+				{ status: 200 },
+			),
+		)
+		vi.mocked(context.secrets.store).mockRejectedValueOnce(new Error("disk full"))
+
+		await manager.startAuthorization()
+		await expect(manager.waitForAuthorization()).rejects.toThrow("disk full")
+		expect(manager["credentials"], "a sign-in whose store failed installs nothing in memory").toBeNull()
+		expect(manager.getState().status, "the sign-in reports the store failure").toBe("error")
+		// The next provider request has no token to use, which is the state before this series.
+		await expect(manager.getAccessToken()).resolves.toBeNull()
 	})
 
 	it("keeps the newer pair when a stale refresh store lands last", async () => {

@@ -79,6 +79,7 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 		let resolveTokenPost!: (response: Response) => void
 		let refreshSignal: AbortSignal | undefined
 		let tokenPosts = 0
+		let completionAuth: string | null | undefined
 		vi.spyOn(globalThis, "fetch").mockImplementation(((url, init) => {
 			if (String(url).includes("/oauth/token")) {
 				tokenPosts++
@@ -87,6 +88,7 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 					resolveTokenPost = resolve
 				})
 			}
+			completionAuth = new Headers((init as RequestInit)?.headers).get("authorization")
 			return Promise.resolve(
 				new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', {
 					status: 200,
@@ -119,6 +121,9 @@ describe("KimiCodeHandler OAuth cancellation", () => {
 			}),
 		)
 		await expect(secondNext).resolves.toMatchObject({ value: { type: "text", text: "ok" } })
+		// The completion above is the survivor's answer; it also proves the surviving request was
+		// authenticated with the token the shared refresh produced, not the pair first read from storage.
+		expect(completionAuth, "the surviving request carries the refreshed token").toBe("Bearer new")
 		expect(tokenPosts).toBe(1)
 		// Close the second caller's stream so the shared refresh state is released.
 		await secondStream.return(undefined)
