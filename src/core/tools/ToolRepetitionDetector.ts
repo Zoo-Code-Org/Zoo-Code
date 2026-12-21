@@ -38,14 +38,17 @@ export type RepetitionCheckResult =
  *    limit also governs repeated identical tool calls.
  * Reads of one file also share a path streak: calls that change only the line
  * arguments never repeat exactly, so the streak counts read_file calls of the
- * same path no matter what the other arguments are (issue #2141). Any call of
- * another tool resets the path streak.
+ * same path no matter what the other arguments are (issue #2141). A forward
+ * page, a read past the highest line already requested, is progress and clears
+ * the streak instead. Any call of another tool resets the path streak, and a
+ * native MCP call, which bypasses this detector, does not.
  */
 export class ToolRepetitionDetector {
 	private previousToolCallJson: string | null = null
 	private consecutiveIdenticalToolCallCount: number = 0
 	private previousReadFilePath: string | null = null
 	private consecutiveSamePathReadCount: number = 0
+	private highestReadPosition: number = 0
 	private softWarningLimit: number
 	private hardStopLimit: number
 
@@ -66,9 +69,9 @@ export class ToolRepetitionDetector {
 	}
 
 	/**
-	 * Checks if the current tool call is identical to the previous one
-	 * and determines if execution should be allowed, soft-blocked, or
-	 * hard-blocked.
+	 * Checks if the current tool call is identical to the previous one, or
+	 * repeats a read of one file, and determines if execution should be
+	 * allowed, soft-blocked, or hard-blocked.
 	 *
 	 * @param currentToolCallBlock ToolUse object representing the current tool call
 	 * @returns A RepetitionCheckResult describing how the caller should proceed.
@@ -88,13 +91,22 @@ export class ToolRepetitionDetector {
 		// Reads of one file at moving anchors serialize differently, so the
 		// exact streak above never fires for them (#2141). The path streak
 		// counts reads of the same path no matter what the other arguments
-		// are. Any non-read call resets it.
+		// are. A forward page clears it, because a new page is progress and
+		// ReadFileTool tells the model to continue with a new offset. Any
+		// non-read call resets it.
 		const readFilePath = this.extractReadFilePath(currentToolCallBlock)
 		if (readFilePath !== null && this.previousReadFilePath === readFilePath) {
-			this.consecutiveSamePathReadCount++
+			const readPosition = this.extractReadPosition(currentToolCallBlock)
+			if (readPosition !== null && readPosition > this.highestReadPosition) {
+				this.highestReadPosition = readPosition
+				this.consecutiveSamePathReadCount = 0
+			} else {
+				this.consecutiveSamePathReadCount++
+			}
 		} else {
 			this.consecutiveSamePathReadCount = 0
 			this.previousReadFilePath = readFilePath
+			this.highestReadPosition = readFilePath === null ? 0 : (this.extractReadPosition(currentToolCallBlock) ?? 0)
 		}
 
 		// Hard stop check (0 means unlimited / disabled).
@@ -124,9 +136,15 @@ export class ToolRepetitionDetector {
 			(this.consecutiveIdenticalToolCallCount >= this.softWarningLimit ||
 				this.consecutiveSamePathReadCount >= this.softWarningLimit)
 		) {
+			// Name the streak that fired: a same-path streak has different
+			// arguments, so the identical-parameters message would be wrong.
+			const exactTriggered = this.consecutiveIdenticalToolCallCount >= this.softWarningLimit
+			const messageKey = exactTriggered
+				? "tools:toolRepetitionSoftBlock"
+				: "tools:toolRepetitionSoftBlockSamePath"
 			return {
 				action: "soft_block",
-				message: t("tools:toolRepetitionSoftBlock", { toolName: currentToolCallBlock.name }),
+				message: t(messageKey, { toolName: currentToolCallBlock.name }),
 			}
 		}
 
@@ -160,6 +178,7 @@ export class ToolRepetitionDetector {
 		this.previousToolCallJson = null
 		this.consecutiveSamePathReadCount = 0
 		this.previousReadFilePath = null
+		this.highestReadPosition = 0
 	}
 
 	/**
@@ -168,12 +187,7 @@ export class ToolRepetitionDetector {
 	 * streak key, which covers the single-file loop from issue #2141.
 	 */
 	private extractReadFilePath(toolUse: ToolUse): string | null {
-		if (toolUse.name !== "read_file") {
-			return null
-		}
-		// ToolUse is generic over every tool name, so the args union needs
-		// narrowing to the read_file shape.
-		const args = toolUse.nativeArgs as unknown as ReadFileToolParams | undefined
+		const args = this.readFileArgs(toolUse)
 		if (!args) {
 			return null
 		}
@@ -182,6 +196,39 @@ export class ToolRepetitionDetector {
 			return typeof first?.path === "string" ? first.path : null
 		}
 		return typeof args.path === "string" ? args.path : null
+	}
+
+	/**
+	 * Returns the 1-based line a read_file call starts at: the offset of a
+	 * slice read, the anchor line of an indentation read, or the first range
+	 * start of a legacy call. Returns null for every other tool. Sends no
+	 * request: the tool already ran, so this only classifies the call.
+	 */
+	private extractReadPosition(toolUse: ToolUse): number | null {
+		const args = this.readFileArgs(toolUse)
+		if (!args) {
+			return null
+		}
+		if (isLegacyReadFileParams(args)) {
+			const start = args.files[0]?.lineRanges?.[0]?.start
+			return typeof start === "number" ? start : null
+		}
+		if (args.mode === "indentation") {
+			return args.indentation?.anchor_line ?? args.offset ?? 1
+		}
+		return args.offset ?? 1
+	}
+
+	/**
+	 * Narrows the tool call to the read_file argument union. ToolUse is
+	 * generic, so a single assertion to the read_file instantiation gives
+	 * typed nativeArgs without the double assertion.
+	 */
+	private readFileArgs(toolUse: ToolUse): ReadFileToolParams | undefined {
+		if (toolUse.name !== "read_file") {
+			return undefined
+		}
+		return (toolUse as ToolUse<"read_file">).nativeArgs
 	}
 
 	/**

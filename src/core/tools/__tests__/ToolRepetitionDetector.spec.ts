@@ -1,6 +1,6 @@
 // npx vitest run src/core/tools/__tests__/ToolRepetitionDetector.spec.ts
 
-import type { LineRange, ToolName } from "@roo-code/types"
+import type { FileEntry, LineRange, ReadFileToolParams, ToolName } from "@roo-code/types"
 
 import type { ToolUse } from "../../../shared/tools"
 
@@ -440,24 +440,24 @@ describe("ToolRepetitionDetector", () => {
 	// context window (issue #2141). The path streak below counts reads of the
 	// same path regardless of the other arguments.
 	describe("same-path read streak", () => {
-		function createNativeReadFile(path: string, nativeArgs: Record<string, unknown>): ToolUse {
+		function createNativeReadFile(nativeArgs: ReadFileToolParams): ToolUse {
 			return {
 				type: "tool_use",
 				name: "read_file",
 				params: {},
 				partial: false,
 				nativeArgs,
-			} as unknown as ToolUse
+			}
 		}
 
-		function createLegacyReadFile(files: Array<{ path: string; lineRanges?: LineRange[] }>): ToolUse {
+		function createLegacyReadFile(files: FileEntry[]): ToolUse {
 			return {
 				type: "tool_use",
 				name: "read_file",
 				params: {},
 				partial: false,
 				nativeArgs: { files, _legacyFormat: true },
-			} as unknown as ToolUse
+			}
 		}
 
 		it("blocks reads of one file at different anchors inside one call sequence", () => {
@@ -469,7 +469,7 @@ describe("ToolRepetitionDetector", () => {
 			const actions = anchors.map(
 				(anchor) =>
 					detector.check(
-						createNativeReadFile("loader.c", {
+						createNativeReadFile({
 							path: "loader.c",
 							mode: "indentation",
 							indentation: { anchor_line: anchor },
@@ -485,15 +485,25 @@ describe("ToolRepetitionDetector", () => {
 			const read = (range: LineRange) =>
 				detector.check(createLegacyReadFile([{ path: "a.txt", lineRanges: [range] }])).action
 
-			expect(read({ start: 1, end: 20 })).toBe("allow")
 			expect(read({ start: 30, end: 40 })).toBe("allow")
-			expect(read({ start: 1, end: 40 })).toBe("soft_block")
+			expect(read({ start: 20, end: 30 })).toBe("allow")
+			expect(read({ start: 10, end: 20 })).toBe("soft_block")
+		})
+
+		it("treats a legacy forward page as progress", () => {
+			const detector = new ToolRepetitionDetector(2, 3)
+			const read = (range: LineRange) =>
+				detector.check(createLegacyReadFile([{ path: "a.txt", lineRanges: [range] }])).action
+
+			expect(read({ start: 1, end: 10 })).toBe("allow")
+			expect(read({ start: 11, end: 20 })).toBe("allow")
+			expect(read({ start: 21, end: 30 })).toBe("allow")
+			expect(read({ start: 31, end: 40 })).toBe("allow")
 		})
 
 		it("resets the path streak when a different tool call runs between reads", () => {
 			const detector = new ToolRepetitionDetector(2, 3)
-			const read = (offset: number) =>
-				detector.check(createNativeReadFile("a.txt", { path: "a.txt", offset })).action
+			const read = (offset: number) => detector.check(createNativeReadFile({ path: "a.txt", offset })).action
 			const write = (content: string) =>
 				detector.check({
 					type: "tool_use",
@@ -508,10 +518,10 @@ describe("ToolRepetitionDetector", () => {
 			expect(write("x")).toBe("allow")
 			// A write intervened, so these reads start a fresh streak.
 			expect(read(3)).toBe("allow")
-			expect(read(4)).toBe("allow")
+			expect(read(2)).toBe("allow")
 			// The fresh streak re-accumulates: the soft limit of 2 fires on
-			// the third consecutive read of the same path.
-			expect(read(5)).toBe("soft_block")
+			// the third read that does not advance the page.
+			expect(read(1)).toBe("soft_block")
 		})
 
 		it("never path-blocks repeated writes to one file with different content", () => {
@@ -532,13 +542,55 @@ describe("ToolRepetitionDetector", () => {
 
 		it("never path-blocks when both limits are disabled", () => {
 			const detector = new ToolRepetitionDetector(0, 0)
-			const read = (offset: number) =>
-				detector.check(createNativeReadFile("a.txt", { path: "a.txt", offset })).action
+			const read = (offset: number) => detector.check(createNativeReadFile({ path: "a.txt", offset })).action
 
 			expect(read(1)).toBe("allow")
 			expect(read(2)).toBe("allow")
 			expect(read(3)).toBe("allow")
 			expect(read(4)).toBe("allow")
+		})
+
+		it("does not path-block forward paging through one file", () => {
+			// ReadFileTool tells the model to continue with a new offset, so a
+			// strictly increasing page sequence is progress, not a loop.
+			const detector = new ToolRepetitionDetector(2, 3)
+			const page = (offset: number) =>
+				detector.check(createNativeReadFile({ path: "big.txt", offset, limit: 100 })).action
+
+			expect(page(1)).toBe("allow")
+			expect(page(101)).toBe("allow")
+			expect(page(201)).toBe("allow")
+			expect(page(301)).toBe("allow")
+			expect(page(401)).toBe("allow")
+		})
+
+		it("keeps counting a re-read at or below the highest page already requested", () => {
+			const detector = new ToolRepetitionDetector(2, 3)
+			const page = (offset: number) => detector.check(createNativeReadFile({ path: "big.txt", offset })).action
+
+			expect(page(1)).toBe("allow")
+			expect(page(101)).toBe("allow") // forward page: clears the streak
+			expect(page(50)).toBe("allow") // behind the high-water mark: streak 1
+			const soft = detector.check(createNativeReadFile({ path: "big.txt", offset: 40 })) // streak 2
+			expect(soft.action).toBe("soft_block")
+			if (soft.action === "soft_block") {
+				// The same-path case has its own message: the arguments differ.
+				expect(soft.message).toContain("SamePath")
+			}
+		})
+
+		it("preserves the path streak when the limits change", () => {
+			const detector = new ToolRepetitionDetector(5, 10)
+			const read = (offset: number) => detector.check(createNativeReadFile({ path: "a.txt", offset })).action
+
+			expect(read(10)).toBe("allow")
+			expect(read(5)).toBe("allow") // streak 1
+
+			detector.updateLimits(2, 5)
+
+			// The streak continues under the new soft limit; a cleared streak
+			// would allow this call.
+			expect(read(3)).toBe("soft_block")
 		})
 	})
 })

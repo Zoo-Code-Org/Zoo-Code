@@ -321,6 +321,33 @@ describe("presentAssistantMessage - Tool Repetition Detection", () => {
 		expect(findToolResult(nextToolCallId)).toBeDefined()
 	})
 
+	it("counts three reads of one path at moving anchors as one streak", async () => {
+		// #2141: the exact streak never fires here because every call has a
+		// different anchor, so only the path streak can block this loop.
+		const anchoredRead = (id: string, anchor: number): ToolUse<"read_file"> => ({
+			...makeReadFileBlock(id),
+			nativeArgs: { path: "test.txt", mode: "indentation", indentation: { anchor_line: anchor } },
+		})
+
+		mockTask.assistantMessageContent = [anchoredRead("read_anchor_1", 300)]
+		await present()
+		expect(readFileHandle).toHaveBeenCalledTimes(1)
+
+		startNextTurn([anchoredRead("read_anchor_2", 200)])
+		await present()
+		expect(readFileHandle).toHaveBeenCalledTimes(1)
+		const { error } = JSON.parse(String(findToolResult("read_anchor_2")?.content)) as { error: string }
+		expect(error).toContain("tools:toolRepetitionSoftBlockSamePath")
+
+		startNextTurn([anchoredRead("read_anchor_3", 100)])
+		await present()
+		expect(readFileHandle).toHaveBeenCalledTimes(1)
+		expect(mockTask.ask).toHaveBeenCalledWith(
+			"mistake_limit_reached",
+			expect.stringContaining("tools:toolRepetitionLimitReached"),
+		)
+	})
+
 	it("should apply repetition checks to attempt_completion as well", async () => {
 		const firstId = "attempt_completion_1"
 		mockTask.assistantMessageContent = [makeAttemptCompletionBlock(firstId)]

@@ -19,7 +19,9 @@
 //   7. Same-path read streak (#2141): reads of one file at different anchors
 //      count toward the same streak (np). The decision reads max(n, np), so
 //      same-path reads can never execute past the hard limit, and non-read
-//      calls reset np. The expected path keys live in the fixture metadata,
+//      calls reset np. A read past the highest line already requested is a
+//      forward page and clears np, because ReadFileTool tells the model to page
+//      with a new offset. The expected path keys live in the fixture metadata,
 //      never in a copy of the production extraction, and the multi-file
 //      legacy fixtures pin the first-entry rule from both orders.
 
@@ -209,11 +211,13 @@ type CallEvent = "readA1" | "readA2" | "readB" | "readLegacyA" | "readLegacyAC" 
 // pathKey is hand-written fixture metadata: the streak key the detector is
 // CONTRACTED to derive from the block. The oracle must not derive it through
 // the production extraction, or a mirrored bug in both would pass unnoticed.
-// The multi-file legacy fixtures pin the first-entry rule from both sides:
-// readLegacyAC ([a.txt, c.txt]) keys on a.txt, readLegacyCA ([c.txt, a.txt])
-// keys on c.txt. Every block is a typed literal: the compiler, not an
-// assertion, checks the fixture shapes.
-const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> = {
+// position is the 1-based line the call starts at (offset, anchor line or first
+// legacy range start), also hand-written. The multi-file legacy fixtures pin
+// the first-entry rule from both sides: readLegacyAC ([a.txt, c.txt]) keys on
+// a.txt, readLegacyCA ([c.txt, a.txt]) keys on c.txt. Every block is a typed
+// literal: the compiler, not an assertion, checks the fixture shapes.
+type PathCallBlock = ToolUse<"read_file"> | ToolUse<"write_to_file">
+const PATH_CALLS: Record<CallEvent, { block: PathCallBlock; pathKey: string | null; position: number | null }> = {
 	readA1: {
 		block: {
 			type: "tool_use",
@@ -223,6 +227,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 1 } },
 		},
 		pathKey: "a.txt",
+		position: 1,
 	},
 	readA2: {
 		block: {
@@ -233,6 +238,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			nativeArgs: { path: "a.txt", mode: "indentation", indentation: { anchor_line: 2 } },
 		},
 		pathKey: "a.txt",
+		position: 2,
 	},
 	readB: {
 		block: {
@@ -243,6 +249,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			nativeArgs: { path: "b.txt", mode: "indentation", indentation: { anchor_line: 1 } },
 		},
 		pathKey: "b.txt",
+		position: 1,
 	},
 	readLegacyA: {
 		block: {
@@ -256,6 +263,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			},
 		},
 		pathKey: "a.txt",
+		position: 1,
 	},
 	readLegacyAC: {
 		block: {
@@ -272,6 +280,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			},
 		},
 		pathKey: "a.txt",
+		position: 1,
 	},
 	readLegacyCA: {
 		block: {
@@ -288,6 +297,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			},
 		},
 		pathKey: "c.txt",
+		position: 3,
 	},
 	writeA1: {
 		block: {
@@ -298,6 +308,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			nativeArgs: { path: "a.txt", content: "one" },
 		},
 		pathKey: null,
+		position: null,
 	},
 	writeA2: {
 		block: {
@@ -308,6 +319,7 @@ const PATH_CALLS: Record<CallEvent, { block: ToolUse; pathKey: string | null }> 
 			nativeArgs: { path: "a.txt", content: "two" },
 		},
 		pathKey: null,
+		position: null,
 	},
 }
 
@@ -337,10 +349,11 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 	const hardEnabled = isHardEnabled(hard)
 	const effectiveSoft = normalizeToolRepetitionSoftLimit(soft, hard)
 
-	let previous: { block: ToolUse; pathKey: string | null } | null = null
+	let previous: { block: PathCallBlock; pathKey: string | null; position: number | null } | null = null
 	let n = 0
 	let previousReadPath: string | null = null
 	let np = 0
+	let highWater = 0
 
 	for (let i = 0; i < events.length; i++) {
 		const current = PATH_CALLS[events[i]]
@@ -348,10 +361,18 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 
 		const readPath = current.pathKey
 		if (readPath !== null && previousReadPath === readPath) {
-			np += 1
+			// A forward page is progress: it clears the streak, as the spec's
+			// ForwardPage action does.
+			if (current.position !== null && current.position > highWater) {
+				highWater = current.position
+				np = 0
+			} else {
+				np += 1
+			}
 		} else {
 			np = 0
 			previousReadPath = readPath
+			highWater = readPath === null ? 0 : (current.position ?? 0)
 		}
 
 		const expected: Action =
@@ -375,6 +396,7 @@ function checkPathTrace(initial: Limits, events: CallEvent[]) {
 			np = 0
 			previous = null
 			previousReadPath = null
+			highWater = 0
 		}
 	}
 }

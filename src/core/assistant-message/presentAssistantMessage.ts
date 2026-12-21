@@ -819,7 +819,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 			}
 
-			// Check for identical consecutive tool calls.
+			// Check for identical consecutive tool calls, and for consecutive
+			// reads of one file at different line anchors.
 			if (!block.partial) {
 				// Use the detector to check for repetition, passing the ToolUse
 				// block directly.
