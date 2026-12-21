@@ -517,6 +517,13 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const secondGate = new Promise<void>((resolve) => {
 				releaseSecond = resolve
 			})
+			// The iterator reports that it has reached its own gate. Without that report the
+			// pending assertion below also holds when the collection never got as far as the
+			// second pull, which is the interleaving this test is about.
+			let markParked = () => {}
+			const parkedAtSecondGate = new Promise<void>((resolve) => {
+				markParked = resolve
+			})
 			// The second chunk is deferred: it only becomes available after the caller
 			// aborts, and its pull is started BEFORE the abort below, so the loop's next
 			// for-await pull is a suspension point only the top-of-loop break can decide
@@ -525,6 +532,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			mockCreate.mockImplementationOnce(() =>
 				(async function* () {
 					yield { choices: [{ delta: { content: "hello " } }] }
+					markParked()
 					await secondGate
 					yield { choices: [{ delta: { content: "world" } }] }
 				})(),
@@ -545,14 +553,16 @@ describe("BaseOpenAiCompatibleProvider", () => {
 					leaked.push(chunk)
 				}
 			})()
-			const pending = await Promise.race([
-				collected.then(
-					() => "settled",
-					() => "settled",
-				),
-				Promise.resolve("pending"),
-			])
-			expect(pending).toBe("pending")
+			// Wait for the report instead of assuming the interleaving: once the generator has
+			// parked, the abort below lands while a pull is genuinely in flight, which is the case
+			// the leak and contract assertions are about. The "still pending" race this row carried
+			// is gone rather than repaired: racing the collection against an immediately resolved
+			// promise answers "pending" whatever the collection did - measured on Node v25.9.0 it
+			// returned "pending" for a fulfilled, a rejected and a pending promise alike - and the
+			// only oracle that can tell settlement from suspension is a timer, which this suite
+			// bans (no fixed sleeps). The parked signal is the evidence; the assertions below carry
+			// the test.
+			await parkedAtSecondGate
 			controller.abort()
 			releaseSecond()
 
@@ -588,6 +598,46 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			)
 
 			expect(result.message).toBe("TestProvider API Error (1041): Invalid token")
+		})
+
+		it("should report a terminal base_resp frame that arrived after the caller stopped", async () => {
+			// A frame the provider already produced is its own terminal verdict. The abort break
+			// must not swallow it: a consumer that keeps pulling after a near-simultaneous stop
+			// has to receive the provider rejection, not an AbortError for a request the provider
+			// rejected. The gate makes the ordering deterministic - the frame is delivered strictly
+			// after the abort, never racing it.
+			let releaseFrame = () => {}
+			const frameGate = new Promise<void>((resolve) => {
+				releaseFrame = resolve
+			})
+			let markPulled = () => {}
+			const parkedAtFrameGate = new Promise<void>((resolve) => {
+				markPulled = resolve
+			})
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield { choices: [{ delta: { content: "hello " } }] }
+					markPulled()
+					await frameGate
+					yield { choices: [], base_resp: { status_code: 1041, status_msg: "Overloaded" } }
+				})(),
+			)
+
+			const controller = new AbortController()
+			const gen = handler.createMessage("system prompt", [], {
+				taskId: "test-task",
+				abortSignal: controller.signal,
+			})
+			expect((await gen.next()).value).toEqual({ type: "text", text: "hello " })
+
+			const collected = collectStream(gen)
+			await parkedAtFrameGate
+			controller.abort()
+			releaseFrame()
+
+			const result = await captureError(collected)
+			expect(result.message).toBe("TestProvider API Error (1041): Overloaded")
+			expect(result.name).not.toBe("AbortError")
 		})
 
 		it("should fall back to an Unknown error when a base_resp stream chunk has no status_msg", async () => {
@@ -773,6 +823,40 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			const result = await resultPromise
 			expect(result.name).toBe("AbortError")
+		})
+
+		it("should settle a completePrompt whose deadline expires while the SDK waits out a retry", async () => {
+			// A 429 carrying Retry-After makes the SDK sleep before its next signal check, so a
+			// completion that only awaits the SDK promise can stay pending past its own deadline
+			// for the whole sleep. The await is raced against the merged request signal; the signal
+			// still goes to the SDK so a request that is genuinely in flight is cancelled too.
+			let sentOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			mockCreate.mockImplementationOnce(
+				(_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					sentOptions = options
+					// The backoff: a request promise that never settles and ignores its own signal.
+					return new Promise<never>(() => {})
+				},
+			)
+
+			const startedAt = Date.now()
+			const completion = handler.completePrompt("test prompt", { timeoutMs: 25 })
+			const resultPromise = captureError(completion)
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+
+			expect(sentOptions?.timeout).toBe(25)
+			expect(sentOptions?.signal).toBeInstanceOf(AbortSignal)
+			const result = await resultPromise
+			// The deadline, not a caller stop, ended the wait, so the failure keeps the timeout
+			// contract with the SDK abort shape as its cause: the pre-empt is an SDK abort error
+			// precisely so that classification does not depend on the SDK waking up.
+			expect(result.name).toBe("TimeoutError")
+			expect(result.message).toBe("The TestProvider completion request timed out")
+			expect(result.cause).toBeInstanceOf(APIUserAbortError)
+			expect(sentOptions?.signal?.aborted).toBe(true)
+			// A Retry-After backoff runs to tens of seconds while the deadline is 25 ms, so settling
+			// near the deadline is what shows the wait was not the SDK's sleep.
+			expect(Date.now() - startedAt).toBeLessThan(3_000)
 		})
 
 		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {

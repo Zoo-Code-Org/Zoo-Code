@@ -222,9 +222,20 @@ function raceAbort<T>(pending: Promise<T>, signal: AbortSignal, abortError: () =
  *
  * Use {@link detachOnAbort} instead when the awaited work is shared with other
  * callers and the caller's own abort reason must propagate unchanged.
+ *
+ * `abortError` overrides the rejection used when the signal wins. Pass the SDK's own
+ * abort error where the caller normalizes the failure with the provider error handler
+ * afterwards: that handler classifies a deadline from the shape of the error it receives,
+ * so an SDK-shaped pre-empt keeps a timeout a timeout even though the SDK never reported
+ * it - which is the case this race exists for, a backoff sleep that ignores the signal.
  */
-export function rejectOnAbort<T>(pending: Promise<T>, signal: AbortSignal, providerName: string): Promise<T> {
-	return raceAbort(pending, signal, () => createAbortError(providerName))
+export function rejectOnAbort<T>(
+	pending: Promise<T>,
+	signal: AbortSignal,
+	providerName: string,
+	abortError?: () => unknown,
+): Promise<T> {
+	return raceAbort(pending, signal, abortError ?? (() => createAbortError(providerName)))
 }
 
 /**

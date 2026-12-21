@@ -80,6 +80,20 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 		expect(mockCreate.mock.calls.at(-1)?.[1]).not.toHaveProperty("timeout")
 		await provider["createStream"]("system", [], { taskId: "task", timeoutMs })
 		expect(mockCreate.mock.calls.at(-1)?.[1]).toBeUndefined()
+
+		// An unusable timeoutMs is read in createMessage, not in createStream, so the row has to
+		// go through createMessage as well: a createStream-only row stays green even when
+		// createMessage forwards the raw value, and it is the SDK that turns timeout: 0 into an
+		// immediate abort and rejects a NaN delay.
+		mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+		await collectStream(provider.createMessage("system", [], { taskId: "task", timeoutMs, abortSignal: signal }))
+		const composed = mockCreate.mock.calls.at(-1)?.[1] as { timeout?: number; signal?: AbortSignal } | undefined
+		expect(composed?.signal, "a cancellable request still needs its own signal").toBeInstanceOf(AbortSignal)
+		expect(composed?.signal).not.toBe(signal)
+		expect(composed?.timeout, `${String(timeoutMs)} must not reach the SDK`).toBeUndefined()
+		mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+		await collectStream(provider.createMessage("system", [], { taskId: "task", timeoutMs }))
+		expect(mockCreate.mock.calls.at(-1)?.[1]).toBeUndefined()
 	})
 
 	it("passes the caller-owned deadline and cancellation signal through to the SDK", async () => {

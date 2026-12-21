@@ -1,5 +1,5 @@
 import { Anthropic } from "@anthropic-ai/sdk"
-import OpenAI from "openai"
+import OpenAI, { APIUserAbortError } from "openai"
 
 import { type ModelInfo, openAiModelInfoSaneDefaults } from "@roo-code/types"
 
@@ -193,15 +193,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 				if (chunk?.usage) {
 					lastUsage = chunk.usage
 				}
-				// Streaming-loop abort defense: the for-await above already pulled this
-				// chunk; the top-of-loop break stops *processing* (and yielding) buffered
-				// content that arrived after the caller's signal aborted.
-				if (signal?.aborted) {
-					break
-				}
-				// Check for provider-specific error responses (e.g., MiniMax base_resp).
-				// ChatCompletionChunk has no base_resp member, so read it through an
-				// unknown guard instead of casting the whole chunk.
+				// Check for provider-specific error responses (e.g., MiniMax base_resp) before
+				// the abort break below. A frame already in hand is the provider's own terminal
+				// verdict: a caller that stopped at the same moment must still receive that error
+				// instead of an AbortError for a request the provider rejected. ChatCompletionChunk
+				// has no base_resp member, so read it through an unknown guard instead of casting
+				// the whole chunk.
 				const chunkUnknown: unknown = chunk
 				const baseResp: unknown =
 					typeof chunkUnknown === "object" && chunkUnknown !== null && "base_resp" in chunkUnknown
@@ -217,6 +214,15 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 					throw new ProviderEnvelopeError(
 						`${this.providerName} API Error (${baseRespStatusCode}): ${String(baseRespStatusMsg || "Unknown error")}`,
 					)
+				}
+				// Defensive guard, nothing demonstrates it today. The for-await above has
+				// already pulled this chunk, and commenting this break out leaves every suite
+				// green, including the mid-stream abort case, because the guards later in this
+				// loop and after it already settle the leak. Keep it so a later reorder cannot
+				// start yielding post-abort content unnoticed. The envelope check above runs
+				// first, so a provider verdict survives a stop.
+				if (signal?.aborted) {
+					break
 				}
 
 				const delta = chunk.choices?.[0]?.delta
@@ -373,7 +379,18 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		const requestConfig = this.buildRequestConfig(requestSignal, getRequestTimeoutMs(options?.timeoutMs))
 
 		try {
-			const response = await this.client.chat.completions.create(params, requestConfig)
+			// The SDK waits out a 429 backoff before its next signal check: it sleeps on Retry-After,
+			// so a completion that only awaits the SDK promise can sit past its own deadline for the
+			// whole sleep, and a caller stop is ignored just the same. Race the await against the
+			// merged request signal, as the stream path does, and keep handing that signal to the SDK
+			// so a request that is really in flight is cancelled too. The pre-empt carries the SDK's
+			// own abort error instead of the provider contract error on purpose: the handler below
+			// classifies the failure from the error it is given, so an expired deadline stays a timeout
+			// and a stop stays a cancellation, each with the same cause chain as an SDK-reported abort.
+			const created = this.client.chat.completions.create(params, requestConfig)
+			const response = requestSignal
+				? await rejectOnAbort(created, requestSignal, this.providerName, () => new APIUserAbortError())
+				: await created
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the response is discarded and the abort contract is raised instead.
