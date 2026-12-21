@@ -82,6 +82,24 @@ export const anthropicModels = {
 		supportsTemperature: false,
 		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
 	},
+	"claude-sonnet-5-6": {
+		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 2.0, // $2 per million input tokens
+		outputPrice: 10.0, // $10 per million output tokens
+		cacheWritesPrice: 2.5, // $2.50 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
+		cacheReadsPrice: 0.1, // $0.10 per million tokens (5% of base input price)
+		// Sonnet 5.6 always uses adaptive thinking and rejects manual budget_tokens
+		// and sampling parameters. The default effort is medium.
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Sonnet 5.6 is the best combination of speed and intelligence for everyday tasks, with always-on adaptive thinking.",
+	},
 	"claude-sonnet-4-5": {
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
@@ -229,6 +247,24 @@ export const anthropicModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Opus 5.5 is Anthropic's most capable model for complex agentic coding and enterprise work.",
+	},
+	"claude-opus-5-6": {
+		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.
+		contextWindow: 1_000_000, // 1M context window native (no beta header required)
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 4.0, // $4 per million input tokens
+		outputPrice: 20.0, // $20 per million output tokens
+		cacheWritesPrice: 5.0, // $5 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 8, // $8.00 per million tokens (2x input price, 1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (5% of base input price)
+		// Opus 5.6 always uses adaptive thinking and rejects manual budget_tokens
+		// and sampling parameters. The default effort is medium.
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Opus 5.6 is Anthropic's most capable model for long-running agentic coding and knowledge work, with always-on adaptive thinking.",
 	},
 	"claude-haiku-5-5": {
 		maxTokens: 128_000,

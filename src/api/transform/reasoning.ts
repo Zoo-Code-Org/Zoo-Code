@@ -154,6 +154,17 @@ export const getAnthropicProviderReasoning = ({
 		}
 	}
 
+	// Claude Sonnet 5.6 always thinks and rejects both manual budget_tokens and
+	// the between_tools / disabled toggles, so the reasoning toggle only controls
+	// whether thinking text is displayed (display: "summarized").
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off
+	if (modelId === "claude-sonnet-5-6" || modelId === "anthropic/claude-sonnet-5-6") {
+		return {
+			type: "adaptive",
+			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
+		}
+	}
+
 	if (model.supportsReasoningBinary && settings.enableReasoningEffort) {
 		return { type: "adaptive", display: "summarized" }
 	}
