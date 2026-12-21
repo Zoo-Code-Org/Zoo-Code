@@ -10,8 +10,8 @@
 \* classification). Fix 5 rule: forward only finite positive timeouts; round fractions up;
 \* cap at 2^31-1 ms; 0 or non-finite means no timeout signal. Fix 6 rule: abort and timeout
 \* rejections are classified as the provider AbortError, not the raw SDK error.
-\* Disclosed gap: hasInputs is one Boolean for the caller signal and the timeout; a build that
-\* forwards only one of two present inputs produces the same state as a build that forwards both.
+\* The caller signal and the timeout are separate inputs; a build forwards each present input, and
+\* CallerSignalReachesSdk checks each one reaches the bridged signal.
 \* F1 A cancelled request still pulls a chunk or reports after the stop. -> NoPullAfterCancel.
 
 \* F2 The cancel does not reach the SDK signal, or the call arity does not match the inputs. -> CancelReachesSdkSignal, CallerSignalReachesSdk.
@@ -23,7 +23,8 @@
 
 \* Configs: KenariCancellation.cfg (Variant = Fixed, all invariants) must pass. Must fail:
 \* BufferedChunkPulled.cfg (NoPullAfterCancel), BridgeLeak.cfg (BridgeDetachedOnEarlyReturn),
-\* CancelSkipsSignal.cfg (CancelReachesSdkSignal).
+\* CancelSkipsSignal.cfg (CancelReachesSdkSignal), LateCancelSetsSignal.cfg (NoSignalAfterDispose),
+\* DropsTimeout.cfg (CallerSignalReachesSdk).
 
 \* Adjacency: StreamReadCancellation models the same settlement shape on the Task read path.
 \* Ratchet: review fixes 1-6; fixes 2/3/4 added as invariants. Round 2026-12-13 (#2962):
@@ -33,6 +34,9 @@
 \* Round 2026-12-21 dispose (#2962): added 1 (no-signal-after-dispose); CancelAfterDispose
 \* models the post-disposal cancel and signalAfterDispose makes the step rule checkable.
 \* Totals: covered 1, added 8, gap 1.
+\* Round 2026-12-21 inputs (#2962): split hasInputs into hasCallerSignal and hasTimeout with per-input
+\* forwarding flags; split PullChunk into StartRead and CompleteRead; close the merge gap.
+\* CallerSignalReachesSdk and CancelReachesSdkSignal refined to range over both inputs. Totals: covered 1, added 8, gap 0.
 \* Provenance: the exit kind guard on Cancel moved base from 74 generated and 40
 \* distinct to 64 generated and 40 distinct at depth 6. Making the post-disposal
 \* cancel explicit restores 74 generated at 45 distinct. That round counterexample
@@ -40,9 +44,9 @@
 \* depth 3. The behaviour is now a reachable state whose outcome is enforced by
 \* NoSignalAfterDispose.
 
-\* Cost: about 8 agent minutes. FOUND: base passes (45 states, depth 6); BridgeLeak violates F3 at 30 (depth 5),
-\* BufferedChunkPulled violates F1 at 37 (depth 6); CancelSkipsSignal violates F2 at 17 (depth 3);
-\* LateCancelSetsSignal violates NoSignalAfterDispose at 16 (depth 3). found vs expected: held.
+\* Cost: about 12 agent minutes. FOUND: base passes (136 states, depth 7); BridgeLeak violates F3 at 61 (depth 5),
+\* BufferedChunkPulled violates F1 at 80 (depth 6); CancelSkipsSignal violates F2 at 27 (depth 3);
+\* LateCancelSetsSignal violates NoSignalAfterDispose at 26 (depth 3); DropsTimeout violates CallerSignalReachesSdk at 47 (depth 4). found vs expected: held.
 \* Gate: per config run java -XX:+UseParallelGC -cp C:/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla (Git-bash mount: /c/tools/tla2tools.jar).
 \* The committed check.sh carries -noGenerateSpecTE; TLC 2.19 on this box rejects it, so that flag is dropped here.
 
@@ -50,9 +54,9 @@ EXTENDS Naturals
 
 Variant == "Fixed"
 
-VARIABLES cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal, signalAfterDispose
+VARIABLES cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, signalAfterDispose, readPending
 
-vars == <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal, signalAfterDispose>>
+vars == <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, signalAfterDispose, readPending>>
 
 Init ==
   /\ cancelled = FALSE
@@ -62,23 +66,27 @@ Init ==
   /\ lookupDone = FALSE
   /\ built = FALSE
   /\ optionsSignal = "none"
-  /\ hasInputs \in {FALSE, TRUE}
+  /\ hasCallerSignal \in {FALSE, TRUE}
+  /\ hasTimeout \in {FALSE, TRUE}
   /\ optionsArg = FALSE
+  /\ fwdCallerSignal = FALSE
+  /\ fwdTimeout = FALSE
   /\ sdkSignal = FALSE
   /\ signalAfterDispose = FALSE
+  /\ readPending = FALSE
 
 \* The bridge call attaches the caller abort listener.
 Bridge ==
   /\ listener = "none"
   /\ listener' = "attached"
-  /\ UNCHANGED <<cancelled, afterCancel, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, afterCancel, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 \* The model lookup runs inside the one try (createMessage).
 Lookup ==
   /\ ~lookupDone
   /\ exitKind = "none"
   /\ lookupDone' = TRUE
-  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 \* The bridge attaches before the request is built (#2962). With cancel inputs the merged signal
 \* is linked and the options object carries the signal key; with neither input the one-argument
@@ -90,17 +98,19 @@ BuildRequest ==
   /\ listener = "attached"
   /\ exitKind = "none"
   /\ built' = TRUE
-  /\ optionsSignal' = IF hasInputs THEN "bridged" ELSE "none"
-  /\ optionsArg' = hasInputs
-  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, lookupDone, hasInputs, sdkSignal>>
+  /\ optionsSignal' = IF hasCallerSignal \/ hasTimeout THEN "bridged" ELSE "none"
+  /\ optionsArg' = (hasCallerSignal \/ hasTimeout)
+  /\ fwdCallerSignal' = hasCallerSignal
+  /\ fwdTimeout' = IF Variant = "DropsTimeout" THEN FALSE ELSE hasTimeout
+  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, lookupDone, hasCallerSignal, hasTimeout, sdkSignal, readPending>>
 
 \* The caller cancels.
 Cancel ==
   /\ ~cancelled
   /\ exitKind = "none"
   /\ cancelled' = TRUE
-  /\ sdkSignal' = IF Variant = "CancelSkipsSignal" THEN sdkSignal ELSE IF hasInputs THEN TRUE ELSE sdkSignal
-  /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg>>
+  /\ sdkSignal' = IF Variant = "CancelSkipsSignal" THEN sdkSignal ELSE IF hasCallerSignal \/ hasTimeout THEN TRUE ELSE sdkSignal
+  /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, readPending>>
 
 \* A cancel that arrives after the stream exited. The bridge is already detached, so the
 \* merged signal cannot rise; Fixed leaves sdkSignal untouched, the sabotage raises it.
@@ -110,17 +120,25 @@ CancelAfterDispose ==
   /\ ~cancelled
   /\ cancelled' = TRUE
   /\ sdkSignal' = IF Variant = "LateCancelSetsSignal" THEN TRUE ELSE sdkSignal
-  /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg>>
+  /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, readPending>>
 
-\* Pulling the next chunk. The post-cancel check owns the pull; BufferedChunkPulled
-\* drops the check, which is the shape fix 1 names.
+\* Pulling the next chunk is split into a start and a completion so a cancel can land between
+\* them. BufferedChunkPulled lets the completion deliver a chunk after the stop.
 
-PullChunk ==
+StartRead ==
   /\ built
   /\ exitKind = "none"
-  /\ (Variant = "BufferedChunkPulled" \/ ~cancelled)
-  /\ afterCancel' = cancelled
-  /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ ~readPending
+  /\ readPending' = TRUE
+  /\ UNCHANGED <<cancelled, afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal>>
+
+CompleteRead ==
+  /\ built
+  /\ exitKind = "none"
+  /\ readPending
+  /\ readPending' = FALSE
+  /\ afterCancel' = IF (Variant = "BufferedChunkPulled" /\ cancelled) THEN TRUE ELSE afterCancel
+  /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal>>
 
 \* Reporting the answer after the caller stopped is the same check shape (F1 clause 2).
 ReportAnswer ==
@@ -128,7 +146,7 @@ ReportAnswer ==
   /\ exitKind = "none"
   /\ (Variant = "BufferedChunkPulled" \/ ~cancelled)
   /\ afterCancel' = cancelled
-  /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, listener, exitKind, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 \* The consumer returns the stream early. Fixed detaches in the one finally;
 \* BridgeLeak skips the detach on this exit.
@@ -138,7 +156,7 @@ EarlyReturn ==
   /\ exitKind = "none"
   /\ exitKind' = "early"
   /\ listener' = IF Variant = "BridgeLeak" THEN listener ELSE "detached"
-  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 \* Normal stream end and a throw both exit through the one finally.
 FinishStream ==
@@ -146,16 +164,16 @@ FinishStream ==
   /\ exitKind = "none"
   /\ exitKind' = "normal"
   /\ listener' = "detached"
-  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 Throw ==
   /\ exitKind = "none"
   /\ exitKind' = "throw"
   /\ listener' = "detached"
-  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasInputs, optionsArg, sdkSignal>>
+  /\ UNCHANGED <<cancelled, afterCancel, lookupDone, built, optionsSignal, hasCallerSignal, hasTimeout, optionsArg, fwdCallerSignal, fwdTimeout, sdkSignal, readPending>>
 
 Next ==
-  Bridge \/ Lookup \/ BuildRequest \/ Cancel \/ PullChunk \/ ReportAnswer \/
+  Bridge \/ Lookup \/ BuildRequest \/ Cancel \/ StartRead \/ CompleteRead \/ ReportAnswer \/
   EarlyReturn \/ FinishStream \/ Throw \/ CancelAfterDispose
 
 \* The disposed-bridge latch. sdkSignal is itself a latch: a pre-exit cancel that reaches the
@@ -174,7 +192,8 @@ TypeOK ==
   /\ listener \in {"none", "attached", "detached"}
   /\ exitKind \in {"none", "normal", "early", "throw"}
   /\ optionsSignal \in {"none", "bridged"}
-  /\ hasInputs \in BOOLEAN
+  /\ hasCallerSignal \in BOOLEAN /\ hasTimeout \in BOOLEAN
+  /\ fwdCallerSignal \in BOOLEAN /\ fwdTimeout \in BOOLEAN /\ readPending \in BOOLEAN
   /\ signalAfterDispose \in BOOLEAN
 
 \* F1: no observable (pull or answer report) happens after the caller cancels.
@@ -182,11 +201,11 @@ NoPullAfterCancel == ~afterCancel
 
 \* F2: a built request carries the signal and the option arity its inputs require: the linked
 \* signal and the options object when inputs exist; the one-argument call when none exist.
-CallerSignalReachesSdk == built => (optionsSignal = (IF hasInputs THEN "bridged" ELSE "none") /\ optionsArg = hasInputs)
+CallerSignalReachesSdk == built => (optionsSignal = (IF hasCallerSignal \/ hasTimeout THEN "bridged" ELSE "none") /\ optionsArg = (hasCallerSignal \/ hasTimeout) /\ (hasCallerSignal => fwdCallerSignal) /\ (hasTimeout => fwdTimeout))
 
 \* F2 cancel half: while the bridge is live, a cancel with inputs reaches the signal the SDK
 \* observes. A cancel after disposal is the scope of NoSignalAfterDispose, not of this rule.
-CancelReachesSdkSignal == listener = "attached" /\ cancelled /\ hasInputs => sdkSignal
+CancelReachesSdkSignal == listener = "attached" /\ cancelled /\ (hasCallerSignal \/ hasTimeout) => sdkSignal
 
 \* F2 dispose half: the merged signal is not raised after the bridge is disposed.
 NoSignalAfterDispose == ~signalAfterDispose

@@ -4,4 +4,5 @@ BridgeLeakMode == "BridgeLeak"
 BufferedChunkPulledMode == "BufferedChunkPulled"
 CancelSkipsSignalMode == "CancelSkipsSignal"
 LateCancelSetsSignalMode == "LateCancelSetsSignal"
+DropsTimeoutMode == "DropsTimeout"
 ====
