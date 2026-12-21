@@ -1,0 +1,8 @@
+---- MODULE ProviderAbortErrorsMC ----
+EXTENDS ProviderAbortErrors
+FixedMode == "Fixed"
+DropCauseMode == "DropCause"
+PhaselessDuplicateMode == "PhaselessDuplicate"
+LoseHttpIdentityMode == "LoseHttpIdentity"
+CauseSwappedMode == "CauseSwapped"
+====
