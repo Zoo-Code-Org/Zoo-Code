@@ -49,6 +49,23 @@
 \* unchanged, 14 and 12 at depth 5 and 5 and 5 at depth 3. No variable, action or invariant was
 \* added this round, the guard was tightened, so totals stand, covered 4, added 3, gap 0.
 \* Cost this round: about 25 agent minutes.
+\* Round 2026-12-22 (#3165, CodeRabbit thread 5009095934, Minor): Lookup and SdkRetryWait did
+\* not require bridged, so the model admitted a lookup or a retry wait before the bridge was
+\* attached, an order no caller of completePrompt can produce. Both guards now require it.
+\* The conjunct on SdkRetryWait is implied, Bridge is the only action that sets bridged and
+\* nothing clears it, and the guard already needs lookupDone, measured, dropping that one
+\* conjunct gives 19 states 13 distinct over printed depth 7, 9 and 8 over depth 5 and 4 and 4
+\* over depth 3, identical to the shipped guards. The one on Lookup is load-bearing. After the
+\* pruning Fixed passes at 19 states generated and 13 distinct at printed depth 7,
+\* CancelWaitsForSdkMode still violates F1 at 9 and 8 at printed depth 5 and LookupNotRacedMode
+\* still violates it at 4 and 4 at printed depth 3, so both documented failures survive at the
+\* same depths on a smaller space. The F2 probe holds everywhere, 19 and 13, 23 and 16, 23 and
+\* 16, each over depth 7, and fires in all three configurations both on the pre-fix model
+\* carrying these guards and under the wake settling sabotage, 8 and 7 over printed depth 5, so
+\* the claim stays non-vacuous after pruning, at a depth one deeper than the 4 recorded above
+\* because the pruned orders were the shallow ones. The round four counts above were measured
+\* before this pruning and no longer describe this file. Cost this round: about 20 agent
+\* minutes.
 EXTENDS Naturals
 
 Variant == "Fixed"
@@ -81,6 +98,7 @@ Bridge ==
 
 \* The model lookup runs.
 Lookup ==
+  /\ bridged
   /\ ~lookupDone
   /\ lookupDone' = TRUE
   /\ UNCHANGED <<cancelled, settled, sdkWoke, sdkDone, bridged, sdkSleeping,
@@ -92,6 +110,7 @@ Lookup ==
 \* depth 6 in CancelWaitsForSdkMode, and dropping it grows Fixed alone from 41 states over
 \* depth 7 to 54 states over depth 8.
 SdkRetryWait ==
+  /\ bridged
   /\ ~sdkSleeping
   /\ lookupDone
   /\ ~sdkDone
@@ -153,4 +172,3 @@ CancelSettlesDuringRetryWait == cancelled => settled
 SdkWakeDoesNotSettle == ~(settled /\ ~cancelled /\ ENABLED(SdkRetryWait))
 
 ====
-
