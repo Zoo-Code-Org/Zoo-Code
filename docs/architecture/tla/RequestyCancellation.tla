@@ -1,9 +1,9 @@
 ---- MODULE RequestyCancellation ----
-\* Subsystem: RequestyHandler.createMessage in src/api/providers/requesty.ts.
+\* Subsystem: RequestyHandler.completePrompt in src/api/providers/requesty.ts.
 \* Owner PR: #1538 (closes #2510, part of #616). The shared helpers landed on #1537.
 
 \* NOTE: the owner PR is blocked; the awaiting-author label and the CHANGES_REQUESTED review stand.
-\* Source: RequestyHandler.createMessage bridge + rejectOnAbort races on the lookup and the
+\* Source: RequestyHandler.completePrompt bridge + rejectOnAbort races on the lookup and the
 \* SDK call. SDK retry sleep is an oracle.
 
 \* Sink: the SDK request (including the between-retry waits) and the caller-facing settlement.
@@ -78,7 +78,7 @@ Cancel ==
   /\ ~cancelled
   /\ bridged
   /\ cancelled' = TRUE
-  /\ settled' = (lookupRaced \/ sdkRaced)
+  /\ settled' = (settled \/ lookupRaced \/ sdkRaced)
   /\ UNCHANGED <<bridged, lookupDone, sdkSleeping, lookupRaced, sdkRaced>>
 
 Next == Bridge \/ Lookup \/ SdkRetryWait \/ SdkWakes \/ Cancel
