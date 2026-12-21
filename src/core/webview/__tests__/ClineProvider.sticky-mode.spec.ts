@@ -360,11 +360,8 @@ describe("ClineProvider - Sticky Mode", () => {
 				},
 			])
 
-			// Mock updateTaskHistory to track calls
-			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => {
-				return Promise.resolve([])
-			})
-
+			// A store-held item is updated field-only under the store lock
+			// (CR 2873 thread 4816587015), so assert the persisted outcome.
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask)
 
@@ -375,12 +372,10 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("mode", "architect")
 
 			// Verify task history was updated with new mode
-			expect(updateTaskHistorySpy).toHaveBeenCalledWith(
-				expect.objectContaining({
-					id: taskId,
-					mode: "architect",
-				}),
-			)
+			expect(provider.taskHistoryStore.get(taskId)).toMatchObject({
+				id: taskId,
+				mode: "architect",
+			})
 		})
 
 		it("should update task's taskMode property when switching modes", async () => {
@@ -453,24 +448,19 @@ describe("ClineProvider - Sticky Mode", () => {
 				},
 			])
 
-			// Mock updateTaskHistory to track calls
-			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => {
-				return Promise.resolve([])
-			})
-
+			// A store-held item is updated field-only under the store lock
+			// (CR 2873 thread 4816587015), so assert the persisted outcome.
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask)
 
 			// Switch mode
 			await provider.handleModeSwitch("architect")
 
-			// Verify updateTaskHistory was called with mode in the history item
-			expect(updateTaskHistorySpy).toHaveBeenCalledWith(
-				expect.objectContaining({
-					id: taskId,
-					mode: "architect",
-				}),
-			)
+			// Verify the store holds the item with the new mode
+			expect(provider.taskHistoryStore.get(taskId)).toMatchObject({
+				id: taskId,
+				mode: "architect",
+			})
 		})
 	})
 
@@ -576,12 +566,10 @@ describe("ClineProvider - Sticky Mode", () => {
 				},
 			])
 
-			// Mock updateTaskHistory to capture the updated history item
-			let updatedHistoryItem: any
-			vi.spyOn(provider, "updateTaskHistory").mockImplementation((item) => {
-				updatedHistoryItem = item
-				return Promise.resolve([item])
-			})
+			// The switch updates a store-held item field-only under the
+			// store lock; capture the updater and apply it to the current
+			// cached item (CR 2873 thread 4816587015).
+			const atomicSpy = vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate")
 
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask)
@@ -590,7 +578,9 @@ describe("ClineProvider - Sticky Mode", () => {
 			await provider.handleModeSwitch("debug")
 
 			// Verify mode was included in the updated history item
-			expect(updatedHistoryItem).toBeDefined()
+			expect(atomicSpy).toHaveBeenCalledWith(taskId, expect.any(Function))
+			const [, updater] = atomicSpy.mock.calls[atomicSpy.mock.calls.length - 1]
+			const updatedHistoryItem = updater(provider.taskHistoryStore.get(taskId)!)
 			expect(updatedHistoryItem.mode).toBe("debug")
 		})
 	})
@@ -636,7 +626,9 @@ describe("ClineProvider - Sticky Mode", () => {
 						}
 			})
 
-			// Mock updateTaskHistory to track mode changes
+			// Track mode changes on both write paths: store-held items go
+			// through atomicReadAndUpdate (CR 2873 thread 4816587015),
+			// fallback-only items through updateTaskHistory.
 			const updateTaskHistoryMock = vi.spyOn(provider, "updateTaskHistory")
 			updateTaskHistoryMock.mockImplementation((item) => {
 				// The handleModeSwitch method updates the task history for the current task
@@ -645,6 +637,17 @@ describe("ClineProvider - Sticky Mode", () => {
 					taskModes[item.id] = item.mode
 				}
 				return Promise.resolve([])
+			})
+			vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate").mockImplementation(async (id, updater) => {
+				const current = provider.taskHistoryStore.get(id)
+				if (!current) {
+					throw new Error(`[TaskHistoryStore] atomicReadAndUpdate: task ${id} not found in cache`)
+				}
+				const updated = updater(current)
+				if (updated.mode !== undefined) {
+					taskModes[updated.id] = updated.mode
+				}
+				return [updated]
 			})
 
 			// Add parent task to stack
@@ -859,11 +862,6 @@ describe("ClineProvider - Sticky Mode", () => {
 				},
 			])
 
-			// Mock updateTaskHistory
-			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockImplementation(() => {
-				return Promise.resolve([])
-			})
-
 			// Clear previous calls to globalState.update
 			vi.mocked(mockContext.globalState.update).mockClear()
 
@@ -883,9 +881,10 @@ describe("ClineProvider - Sticky Mode", () => {
 			// Verify the last mode switch wins
 			expect(lastModeCall).toEqual(["mode", "code"])
 
-			// Verify task history was updated with final mode
-			const lastCall = updateTaskHistorySpy.mock.calls[updateTaskHistorySpy.mock.calls.length - 1]
-			expect(lastCall[0]).toMatchObject({
+			// Verify task history was updated with the final mode: the
+			// switches serialize through the store lock, so the last one
+			// wins (CR 2873 thread 4816587015).
+			expect(provider.taskHistoryStore.get(mockTask.taskId)).toMatchObject({
 				id: mockTask.taskId,
 				mode: "code",
 			})
@@ -1073,8 +1072,10 @@ describe("ClineProvider - Sticky Mode", () => {
 				},
 			])
 
-			// Mock updateTaskHistory to throw error
-			vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("Update failed"))
+			// A store-held item persists through atomicReadAndUpdate; its
+			// failure must propagate the same way (CR 2873 thread
+			// 4816587015).
+			vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate").mockRejectedValue(new Error("Update failed"))
 
 			// Mock console.error
 			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
