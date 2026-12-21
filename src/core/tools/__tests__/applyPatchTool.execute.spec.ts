@@ -81,7 +81,13 @@ describe("ApplyPatchTool.execute", () => {
 -original file content
 +updated file content
 *** End Patch`
-		const task = {
+		const task: typeof mockTask & {
+			providerRef: Pick<Task["providerRef"], "deref">
+			diffViewProvider: Pick<
+				Task["diffViewProvider"],
+				"open" | "update" | "scrollToFirstDiff" | "revertChanges" | "reset"
+			>
+		} = {
 			...mockTask,
 			providerRef: { deref: () => undefined },
 			diffViewProvider: {
@@ -93,7 +99,8 @@ describe("ApplyPatchTool.execute", () => {
 			},
 		}
 		mockAskApproval.mockResolvedValueOnce(false)
-		await tool.execute({ patch: move }, task as Task, {
+		// This double supplies only the Task members used up to rejection.
+		await tool.execute({ patch: move }, task as unknown as Task, {
 			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
