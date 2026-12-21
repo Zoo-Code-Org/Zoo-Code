@@ -4432,25 +4432,26 @@ describe("ClineProvider", () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
 		const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+		const posted: ExtensionMessage[] = []
+		let canDeliverState = false
 		mockPostMessage.mockImplementation(async (message: ExtensionMessage) => {
-			if (message.type !== "state") return true
+			posted.push(message)
+			if (message.type !== "state" || canDeliverState) return true
 			if (failure === "rejected") throw new Error("renderer temporarily unavailable")
 			return false
 		})
 		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
 		await provider.postStateToWebviewWithoutTaskHistory()
 		await provider.postClineMessagesSync()
-		const posts = () =>
-			vi.mocked(mockWebviewView.webview.postMessage).mock.calls.map(([message]) => message as ExtensionMessage)
-		const first = posts().filter((message) => message.type === "state")
+		const first = posted.filter((message) => message.type === "state")
 		expect(first).toHaveLength(1)
-		expect(posts().some((message) => message.type === "clineMessagesSync")).toBe(false)
+		expect(posted.some((message) => message.type === "clineMessagesSync")).toBe(false)
 
-		mockPostMessage.mockResolvedValue(true)
+		canDeliverState = true
 		await handler({ type: "webviewHeartbeat" })
 		await hydrate.mock.results[1]?.value
 		expect(hydrate).toHaveBeenCalledTimes(2)
-		const snapshots = posts().filter((message) => message.type === "state")
+		const snapshots = posted.filter((message) => message.type === "state")
 		expect(snapshots).toHaveLength(2)
 		expect(snapshots[1]?.state).toMatchObject({ clineMessages: [], taskHistory: [] })
 		await handler({ type: "webviewHeartbeat" })
