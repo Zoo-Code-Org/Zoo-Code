@@ -1145,6 +1145,7 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		writeContent?: () => Promise<void>,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1157,7 +1158,11 @@ export class DiffViewProvider {
 
 		// Write the content directly to the file
 		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		if (writeContent) {
+			await writeContent()
+		} else {
+			await fs.writeFile(absolutePath, content, "utf-8")
+		}
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1172,7 +1177,8 @@ export class DiffViewProvider {
 			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			if (doc.isDirty) {
+			// A custom writer owns the write. Saving the editor would bypass it.
+			if (doc.isDirty && !writeContent) {
 				await doc.save()
 			}
 

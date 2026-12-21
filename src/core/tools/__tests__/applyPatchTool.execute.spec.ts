@@ -1,6 +1,7 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
-import fs from "fs/promises"
+import type { BigIntStats } from "fs"
+import fs, { type FileHandle } from "fs/promises"
 import path from "path"
 import { tmpdir } from "node:os"
 
@@ -16,7 +17,8 @@ vi.mock("fs/promises", () => ({
 	default: {
 		readFile: vi.fn().mockResolvedValue("original file content\n"),
 		unlink: vi.fn().mockResolvedValue(undefined),
-		writeFile: vi.fn(),
+		open: vi.fn(),
+		lstat: vi.fn(),
 		mkdir: vi.fn(),
 		stat: vi.fn(),
 	},
@@ -35,6 +37,14 @@ describe("ApplyPatchTool.execute", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 
+	const destinationStat = { dev: 1n, ino: 2n, isFile: () => true } as BigIntStats
+	const missing = Object.assign(new Error("missing"), { code: "ENOENT" })
+	const destinationHandle = {
+		stat: vi.fn().mockResolvedValue(destinationStat),
+		writeFile: vi.fn(),
+		truncate: vi.fn(),
+		close: vi.fn(),
+	} satisfies Pick<FileHandle, "stat" | "writeFile" | "truncate" | "close">
 	let tool: ApplyPatchTool
 	let mockTask: Pick<
 		Task,
@@ -68,7 +78,14 @@ describe("ApplyPatchTool.execute", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		vi.mocked(fs.writeFile).mockReset()
+		vi.mocked(fs.open)
+			.mockReset()
+			.mockResolvedValue(
+				// The double supplies the file handle operations used by the patch writer.
+				destinationHandle as unknown as FileHandle,
+			)
+		vi.mocked(fs.lstat).mockReset().mockRejectedValueOnce(missing).mockResolvedValue(destinationStat)
+		destinationHandle.stat.mockReset().mockResolvedValue(destinationStat)
 		vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined)
 		vi.mocked(fs.stat)
 			.mockReset()
@@ -168,7 +185,7 @@ describe("ApplyPatchTool.execute", () => {
 			expect(steps).toEqual(["approve", "reset"])
 			expect(preview.open).not.toHaveBeenCalled()
 			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("other/new.ts"))
-			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.open).not.toHaveBeenCalled()
 			expect(fs.unlink).not.toHaveBeenCalled()
 			expect(mockTask.didEditFile).toBe(false)
 			expect(mockHandleError).not.toHaveBeenCalled()
@@ -186,7 +203,7 @@ describe("ApplyPatchTool.execute", () => {
 		try {
 			await vi.waitFor(() => expect(mockAskApproval).toHaveBeenCalledOnce())
 			expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
-			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.open).not.toHaveBeenCalled()
 			expect(fs.unlink).not.toHaveBeenCalled()
 			expect(mockPushToolResult).not.toHaveBeenCalled()
 		} finally {
@@ -195,7 +212,7 @@ describe("ApplyPatchTool.execute", () => {
 		}
 		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledOnce()
 		expect(mockPushToolResult).toHaveBeenCalledWith("Changes were rejected by the user.")
-		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.open).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
 
@@ -207,7 +224,7 @@ describe("ApplyPatchTool.execute", () => {
 		expect(JSON.parse(String(approval))).toMatchObject({ isOutsideWorkspace: true })
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("path outside workspace"))
 		expect(fs.stat).not.toHaveBeenCalled()
-		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.open).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
 
@@ -223,10 +240,11 @@ describe("ApplyPatchTool.execute", () => {
 			if (alias) {
 				await disk.link(source, target)
 			} else {
-				await disk.writeFile(target, "previous contents\n")
+				await disk.writeFile(target, "previous contents that are longer than the new content\n")
 			}
 			vi.mocked(fs.stat).mockImplementation(disk.stat)
-			vi.mocked(fs.writeFile).mockImplementationOnce(disk.writeFile)
+			vi.mocked(fs.lstat).mockReset().mockImplementation(disk.lstat)
+			vi.mocked(fs.open).mockImplementationOnce(disk.open)
 			vi.mocked(fs.unlink).mockImplementationOnce(disk.unlink)
 			await runPatch(patchMove)
 
@@ -234,7 +252,7 @@ describe("ApplyPatchTool.execute", () => {
 			if (alias) {
 				expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("same file"))
 				expect(fs.mkdir).not.toHaveBeenCalled()
-				expect(fs.writeFile).not.toHaveBeenCalled()
+				expect(fs.open).not.toHaveBeenCalled()
 				expect(fs.unlink).not.toHaveBeenCalled()
 				expect(await disk.readFile(source, "utf8")).toBe("original file content\n")
 				expect(mockTask.didEditFile).toBe(false)
@@ -253,11 +271,11 @@ describe("ApplyPatchTool.execute", () => {
 
 	it("leaves both paths unchanged if destination identity cannot be read", async () => {
 		const error = Object.assign(new Error("Cannot stat destination"), { code: "EACCES" })
-		vi.mocked(fs.stat).mockRejectedValueOnce(error)
+		vi.mocked(fs.lstat).mockReset().mockRejectedValueOnce(error)
 		await runPatch(patchMove)
 
 		expect(mockHandleError).toHaveBeenCalledWith("apply patch", error)
-		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.open).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 		expect(mockTask.didEditFile).toBe(false)
 	})
@@ -270,9 +288,10 @@ describe("ApplyPatchTool.execute", () => {
 		await runPatch(patchMove)
 
 		expect(mockTask.diffViewProvider.open).not.toHaveBeenCalled()
-		expect(fs.writeFile).toHaveBeenCalledWith(target, "updated file content\n", "utf8")
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(target, "wx")
+		expect(destinationHandle.writeFile).toHaveBeenCalledExactlyOnceWith("updated file content\n", "utf8")
 		expect(fs.unlink).toHaveBeenCalledWith(source)
-		expect(vi.mocked(fs.writeFile).mock.invocationCallOrder[0]).toBeLessThan(
+		expect(destinationHandle.writeFile.mock.invocationCallOrder[0]).toBeLessThan(
 			vi.mocked(fs.unlink).mock.invocationCallOrder[0],
 		)
 		expect(mockTask.didEditFile).toBe(true)
@@ -281,6 +300,75 @@ describe("ApplyPatchTool.execute", () => {
 		expect(result).toMatchObject({ path: "other/new.ts", operation: "modified" })
 		expect(result).not.toHaveProperty("user_edits")
 		expect(result).not.toHaveProperty("problems")
+	})
+
+	it("preserves the source when exclusive creation finds a new destination", async () => {
+		const collision = Object.assign(new Error("destination exists"), { code: "EEXIST" })
+		vi.mocked(fs.open).mockRejectedValueOnce(collision)
+		await runPatch(patchMove)
+
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(path.resolve(mockTask.cwd, "other/new.ts"), "wx")
+		expect(destinationHandle.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledExactlyOnceWith("apply patch", collision)
+	})
+
+	it("does not open a non-regular destination", async () => {
+		vi.mocked(fs.lstat)
+			.mockReset()
+			.mockResolvedValueOnce({ ...destinationStat, isFile: () => false })
+		await runPatch(patchMove)
+
+		expect(fs.open).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				message: expect.stringContaining("regular file"),
+			}),
+		)
+	})
+
+	it("does not modify a different file opened after destination validation", async () => {
+		vi.mocked(fs.lstat).mockReset().mockResolvedValueOnce(destinationStat)
+		vi.mocked(fs.stat)
+			.mockReset()
+			.mockResolvedValueOnce({ ...destinationStat, ino: 1n })
+		destinationHandle.stat.mockResolvedValueOnce({ ...destinationStat, ino: 3n })
+		await runPatch(patchMove)
+
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(path.resolve(mockTask.cwd, "other/new.ts"), "r+")
+		expect(destinationHandle.writeFile).not.toHaveBeenCalled()
+		expect(destinationHandle.truncate).not.toHaveBeenCalled()
+		expect(destinationHandle.close).toHaveBeenCalledOnce()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				message: expect.stringContaining("changed before writing"),
+			}),
+		)
+	})
+
+	it("keeps the source when the written destination is replaced", async () => {
+		vi.mocked(fs.lstat)
+			.mockReset()
+			.mockRejectedValueOnce(missing)
+			.mockResolvedValueOnce({
+				...destinationStat,
+				ino: 3n,
+			})
+		await runPatch(patchMove)
+
+		expect(destinationHandle.writeFile).toHaveBeenCalledOnce()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({
+				cause: expect.objectContaining({ message: expect.stringContaining("changed after writing") }),
+			}),
+		)
 	})
 
 	it("reports a partial move and stops the patch if source deletion fails", async () => {
@@ -292,7 +380,8 @@ describe("ApplyPatchTool.execute", () => {
 
 		await runPatch(patch)
 
-		expect(fs.writeFile).toHaveBeenCalledExactlyOnceWith(target, "updated file content\n", "utf8")
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(target, "wx")
+		expect(destinationHandle.writeFile).toHaveBeenCalledExactlyOnceWith("updated file content\n", "utf8")
 		expect(fs.unlink).toHaveBeenCalledExactlyOnceWith(source)
 		expect(mockTask.didEditFile).toBe(true)
 		expect(mockTask.fileContextTracker.trackFileContext).toHaveBeenCalledExactlyOnceWith(
@@ -308,6 +397,20 @@ describe("ApplyPatchTool.execute", () => {
 		)
 		expect(mockPushToolResult).not.toHaveBeenCalled()
 		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledOnce()
+	})
+
+	it("requests outside-workspace approval for an outside directory entry", async () => {
+		const file = path.resolve(mockTask.cwd, "src/obsolete.ts")
+		mockedIsPathOutsideWorkspace.mockImplementation(
+			(candidate, operation) => candidate === file && operation === "remove-entry",
+		)
+		mockAskApproval.mockResolvedValueOnce(false)
+		await runPatch(`*** Begin Patch
+*** Delete File: src/obsolete.ts
+*** End Patch`)
+
+		expect(JSON.parse(String(mockAskApproval.mock.calls[0][1]))).toMatchObject({ isOutsideWorkspace: true })
+		expect(fs.unlink).not.toHaveBeenCalled()
 	})
 
 	it("deletes the file and records no local tool usage on success", async () => {

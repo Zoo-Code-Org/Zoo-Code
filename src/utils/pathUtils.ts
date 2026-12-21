@@ -6,9 +6,10 @@ import { getErrorCode } from "./errorCode"
 /**
  * Checks if a file path is outside all workspace folders
  * @param filePath The file path to check
+ * @param operation For removal, also check the directory containing the named entry.
  * @returns true if the path is outside all workspace folders, false otherwise
  */
-export function isPathOutsideWorkspace(filePath: string): boolean {
+export function isPathOutsideWorkspace(filePath: string, operation?: "remove-entry"): boolean {
 	const absolutePath = resolveForContainment(filePath)
 	const roots = workspaceRootsForContainment().filter(isProjectRoot)
 	const namedRoots = roots.filter((root) => isNamedPathInRoot(root, absolutePath))
@@ -17,11 +18,18 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	// A workspace link can point outside every open folder.
 	const target = tryResolveWorkspaceTarget(absolutePath)
 	if (target === undefined) return true
-	// Check the named roots first. A junction may also lead to another open root.
-	return ![...new Set([...namedRoots, ...roots])].some((root) => {
-		const realRoot = tryResolveWorkspaceTarget(root)
-		return realRoot !== undefined && isProjectRoot(realRoot) && isResolvedPathInRoot(realRoot, target)
-	})
+	// The final target and the directory containing an entry can belong to
+	// different roots. Unlink acts on the directory entry.
+	const candidates = [...new Set([...namedRoots, ...roots])]
+	const inside = (candidate: string) =>
+		candidates.some((root) => {
+			const resolved = tryResolveWorkspaceTarget(root)
+			return resolved !== undefined && isProjectRoot(resolved) && isResolvedPathInRoot(resolved, candidate)
+		})
+	if (!inside(target)) return true
+	if (operation !== "remove-entry") return false
+	const parent = tryResolveWorkspaceTarget(path.dirname(absolutePath))
+	return parent === undefined || !inside(parent)
 }
 
 /** Check the original workspace name boundary for ApplyPatch moves. */

@@ -136,6 +136,29 @@ describe("workspace paths on disk", () => {
 		},
 	)
 
+	it.runIf(process.platform === "win32")(
+		"checks the resolved parent of a removed entry as well as its target",
+		async () => {
+			const canonical = await realpath(third)
+			const sibling = path.join(path.dirname(canonical), "THIRD")
+			const entry = path.join(sibling, "link.txt")
+			const target = path.join(canonical, "target.txt")
+			const normal = path.join(canonical, "normal.txt")
+			await writeFile(target, "target")
+			const native = fs.realpathSync.native
+			// Model the native spellings of distinct case-sensitive directories.
+			vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) => {
+				const normalizeDrive = (value: string) => value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase())
+				if (normalizeDrive(String(filePath)) === normalizeDrive(entry)) return target
+				if (normalizeDrive(String(filePath)) === normalizeDrive(sibling)) return sibling
+				return native(filePath, options)
+			})
+			expect(isPathOutsideWorkspace(entry)).toBe(false)
+			expect(isPathOutsideWorkspace(entry, "remove-entry")).toBe(true)
+			expect(isPathOutsideWorkspace(normal, "remove-entry")).toBe(false)
+		},
+	)
+
 	it.runIf(process.platform === "win32")("allows different casing for a directly named volume file", async () => {
 		const canonical = await realpath(temp)
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {

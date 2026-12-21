@@ -813,6 +813,19 @@ describe("DiffViewProvider", () => {
 			expect(vscode.window.showTextDocument).not.toHaveBeenCalled()
 		})
 
+		it("uses the supplied writer and leaves a dirty editor unsaved", async () => {
+			const fs = await import("fs/promises")
+			const writer = vi.fn<() => Promise<void>>()
+			const document = makeTextDocument({ isDirty: true })
+			vi.mocked(vscode.workspace.openTextDocument).mockResolvedValueOnce(document)
+
+			await diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0, writer)
+
+			expect(writer).toHaveBeenCalledOnce()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(document.save).not.toHaveBeenCalled()
+		})
+
 		it("should skip diagnostics when diagnosticsEnabled is false", async () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()

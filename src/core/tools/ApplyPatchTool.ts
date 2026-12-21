@@ -1,3 +1,4 @@
+import type { BigIntStats } from "fs"
 import fs from "fs/promises"
 import path from "path"
 
@@ -260,7 +261,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			return
 		}
 
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath, "remove-entry")
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: "appliedDiff",
@@ -323,7 +324,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// Leave move approvals at the original workspace-name boundary. Direct
 		// edits can use the broader native workspace containment check.
 		const isOutsideWorkspace =
-			isPathOutsideWorkspace(absolutePath) ||
+			isPathOutsideWorkspace(absolutePath, change.movePath ? "remove-entry" : undefined) ||
 			(change.movePath !== undefined && !isPathInsideExactWorkspace(absolutePath))
 
 		// Initialize diff view
@@ -426,11 +427,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 			// A destination with a different spelling can name the source. Compare
 			// filesystem identity before the write-and-unlink operation.
-			const destination = await fs.stat(moveAbsolutePath, { bigint: true }).catch((error: unknown) => {
+			const destination = await fs.lstat(moveAbsolutePath, { bigint: true }).catch((error: unknown) => {
 				if (getErrorCode(error) !== "ENOENT") throw error
 				return undefined
 			})
 			if (destination) {
+				if (!destination.isFile()) {
+					throw new Error(`Move destination must be a regular file: ${change.movePath}`)
+				}
 				const source = await fs.stat(absolutePath, { bigint: true })
 				if (source.dev === destination.dev && source.ino === destination.ino) {
 					await task.diffViewProvider.reset()
@@ -438,6 +442,27 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					await task.say("error", errorMessage)
 					pushToolResult(formatResponse.toolError(errorMessage))
 					return
+				}
+			}
+
+			let writtenDestination: BigIntStats | undefined
+			const writeDestination = async () => {
+				// Create exclusively, or open without truncating and check the
+				// opened file before writing. Both modes work on Windows.
+				const file = await fs.open(moveAbsolutePath, destination ? "r+" : "wx")
+				try {
+					const opened = await file.stat({ bigint: true })
+					if (
+						!opened.isFile() ||
+						(destination && (opened.dev !== destination.dev || opened.ino !== destination.ino))
+					) {
+						throw new Error(`Move destination changed before writing: ${change.movePath}`)
+					}
+					await file.writeFile(newContent, "utf8")
+					if (destination) await file.truncate(Buffer.byteLength(newContent))
+					writtenDestination = opened
+				} finally {
+					await file.close()
 				}
 			}
 
@@ -449,18 +474,28 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					false,
 					diagnosticsEnabled,
 					writeDelayMs,
+					writeDestination,
 				)
 			} else {
 				// Write to new path and delete old file
 				const parentDir = path.dirname(moveAbsolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
-				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
+				await writeDestination()
 				task.diffViewProvider.userEdits = undefined
 				task.diffViewProvider.newProblemsMessage = undefined
 			}
 
 			task.didEditFile = true
 			try {
+				const current = await fs.lstat(moveAbsolutePath, { bigint: true })
+				if (
+					!writtenDestination ||
+					!current.isFile() ||
+					current.dev !== writtenDestination.dev ||
+					current.ino !== writtenDestination.ino
+				) {
+					throw new Error(`Move destination changed after writing: ${change.movePath}`)
+				}
 				await fs.unlink(absolutePath)
 			} catch (error) {
 				throw new Error(
