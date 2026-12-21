@@ -381,7 +381,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 	})
 
 	describe("abort signal wiring", () => {
-		it("should pass the metadata abort signal to the client request", async () => {
+		it("should bridge the metadata abort signal into the client request", async () => {
 			const controller = new AbortController()
 			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
 
@@ -391,9 +391,11 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			})
 			await stream.next()
 
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
-			})
+			// The SDK is handed a request-owned signal bridged to the caller signal, not the
+			// reusable caller signal itself, so its abort listeners stay off the caller signal.
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 		})
 
 		it("should reject before issuing any request when the abort signal is already aborted", async () => {

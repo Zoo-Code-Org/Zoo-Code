@@ -636,7 +636,7 @@ describe("ZAiHandler", () => {
 				undefined,
 			)
 		})
-		it("createMessage should forward the caller abort signal to the Z AI SDK request", async () => {
+		it("createMessage should bridge the caller abort signal into the Z AI SDK request", async () => {
 			const handlerWithModel = new ZAiHandler({
 				apiModelId: "glm-4.7",
 				zaiApiKey: "test-zai-api-key",
@@ -652,9 +652,11 @@ describe("ZAiHandler", () => {
 			})
 			await messageGenerator.next()
 
-			// The base createStream path is not bridged, so the caller's own signal is what
-			// reaches the SDK request options through createStreamWithThinking.
-			expect(mockCreate.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+			// The base createMessage bridges the caller signal, so the Z AI SDK request options
+			// carry a request-owned signal bridged to the caller signal, not the caller signal.
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 		})
 	})
 

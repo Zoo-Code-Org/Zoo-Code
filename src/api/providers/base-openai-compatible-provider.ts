@@ -130,14 +130,18 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// Creation errors are normalized once in createMessage: subclasses can override this
 		// method and return the SDK promise without awaiting it, so a catch here would not
 		// cover every provider.
+		// createMessage bridges the reusable caller signal into requestOptions, so the SDK
+		// attaches its abort listener to a request-owned signal. Forward the raw caller
+		// signal only when no request-owned signal arrived, so the bridge is never replaced.
+		const forwardRawCallerSignal = metadata?.abortSignal !== undefined && requestOptions?.signal === undefined
 		const effectiveOptions =
-			hasUsableTimeout(metadata?.timeoutMs) || metadata?.abortSignal
+			hasUsableTimeout(metadata?.timeoutMs) || forwardRawCallerSignal
 				? {
 						...requestOptions,
 						...(hasUsableTimeout(metadata?.timeoutMs)
 							? { timeout: toSdkTimeoutMs(metadata.timeoutMs) }
 							: {}),
-						...(metadata?.abortSignal ? { signal: metadata.abortSignal } : {}),
+						...(forwardRawCallerSignal ? { signal: metadata?.abortSignal } : {}),
 					}
 				: requestOptions
 		return await this.client.chat.completions.create(params, effectiveOptions)
@@ -151,166 +155,176 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		throwIfAborted(metadata?.abortSignal)
 		const signal = metadata?.abortSignal
 
-		// Per-request abort wiring (RequestConfigBuilder adoption): subclasses inherit
-		// it by receiving the built config as createStream's requestOptions.
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>().setAbortSignal(metadata).build()
+		// The SDK keeps abort listeners on the signal it is handed and does not detach them
+		// after a response, so the reusable caller signal must not be forwarded directly:
+		// hand the SDK a request-owned signal bridged to it and detach the bridge when the
+		// request ends. Abort classification stays on the caller signal.
+		const bridge = bridgeExternalAbortSignal(signal)
+		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>().setOption("signal", bridge.signal).build()
 		// Request creation can reject before the stream exists. Some subclasses return the
 		// SDK promise without awaiting it (e.g. FriendliHandler.createStream), so their own
 		// catch cannot fire; normalize creation-time failures here so an abort during request
 		// creation reaches Task.ts as an AbortError instead of a raw APIUserAbortError.
-		let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 		try {
-			// The SDK can sleep through a 429 backoff without observing the signal, so the creation
-			// await is raced against it: a stop settles the request instead of waiting out the sleep.
-			// Some subclasses return a thenable rather than a real promise, so normalise before racing it.
-			const created = () => Promise.resolve(this.createStream(systemPrompt, messages, metadata, requestConfig))
-			const createdSignal = requestConfig?.signal
-			stream = createdSignal ? await rejectOnAbort(created(), createdSignal, this.providerName) : await created()
-		} catch (error) {
-			throw handleOpenAIRequestError(error, this.providerName, signal)
-		}
-
-		const matcher = new TagMatcher(
-			["think", "thought"],
-			(chunk) =>
-				({
-					type: chunk.matched ? "reasoning" : "text",
-					text: chunk.data,
-				}) as const,
-		)
-
-		let lastUsage: OpenAI.CompletionUsage | undefined
-		const activeToolCallIds = new Set<string>()
-
-		// An iterator error is normalized only after the usage record below has been handed to the
-		// caller, so a mid-stream failure cannot bypass the tokens already streamed. The failure is
-		// tracked beside its value because a rejection can carry `undefined`, and that rejection must
-		// still reach the handler instead of ending the stream normally after partial output.
-		let streamError: unknown = undefined
-		let streamFailed = false
-
-		try {
-			for await (const chunk of stream) {
-				// Record the counters a frame already returned before the abort check below:
-				// the tokens behind a buffered frame are spent whether or not the caller
-				// stopped before the loop got to process that frame. Optional chain keeps a
-				// null chunk failing at the choices access, not here.
-				if (chunk?.usage) {
-					lastUsage = chunk.usage
-				}
-				// Streaming-loop abort defense: the for-await above already pulled this
-				// chunk; the top-of-loop break stops *processing* (and yielding) buffered
-				// content that arrived after the caller's signal aborted.
-				if (signal?.aborted) {
-					break
-				}
-				// Check for provider-specific error responses (e.g., MiniMax base_resp).
-				// ChatCompletionChunk has no base_resp member, so read it through an
-				// unknown guard instead of casting the whole chunk.
-				const chunkUnknown: unknown = chunk
-				const baseResp: unknown =
-					typeof chunkUnknown === "object" && chunkUnknown !== null && "base_resp" in chunkUnknown
-						? (chunkUnknown as { base_resp?: unknown }).base_resp
-						: undefined
-				const baseRespFields =
-					baseResp !== null && typeof baseResp === "object"
-						? (baseResp as Record<string, unknown>)
-						: undefined
-				const baseRespStatusCode = baseRespFields?.["status_code"]
-				const baseRespStatusMsg = baseRespFields?.["status_msg"]
-				if (baseRespStatusCode && baseRespStatusCode !== 0) {
-					throw new ProviderEnvelopeError(
-						`${this.providerName} API Error (${baseRespStatusCode}): ${String(baseRespStatusMsg || "Unknown error")}`,
-					)
-				}
-
-				const delta = chunk.choices?.[0]?.delta
-				const finishReason = chunk.choices?.[0]?.finish_reason
-
-				const reasoningText = extractReasoningFromDelta(delta)
-				if (reasoningText) {
-					yield { type: "reasoning", text: reasoningText }
-				}
-
-				if (delta?.content) {
-					for (const processedChunk of matcher.update(delta.content)) {
-						if (signal?.aborted) {
-							break
-						}
-						yield processedChunk
-					}
-				}
-
-				// Emit raw tool call chunks - NativeToolCallParser handles state management
-				if (delta?.tool_calls) {
-					for (const toolCall of delta.tool_calls) {
-						if (signal?.aborted) {
-							break
-						}
-						if (toolCall.id) {
-							activeToolCallIds.add(toolCall.id)
-						}
-						yield {
-							type: "tool_call_partial",
-							index: toolCall.index,
-							id: toolCall.id,
-							name: toolCall.function?.name,
-							arguments: toolCall.function?.arguments,
-						}
-					}
-				}
-
-				// Emit tool_call_end events when finish_reason is "tool_calls"
-				// This ensures tool calls are finalized even if the stream doesn't properly close
-				if (finishReason === "tool_calls" && activeToolCallIds.size > 0) {
-					for (const id of activeToolCallIds) {
-						if (signal?.aborted) {
-							break
-						}
-						yield { type: "tool_call_end", id }
-					}
-					activeToolCallIds.clear()
-				}
+			let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
+			try {
+				// The SDK can sleep through a 429 backoff without observing the signal, so the creation
+				// await is raced against it: a stop settles the request instead of waiting out the sleep.
+				// Some subclasses return a thenable rather than a real promise, so normalise before racing it.
+				const created = () =>
+					Promise.resolve(this.createStream(systemPrompt, messages, metadata, requestConfig))
+				const createdSignal = requestConfig?.signal
+				stream = createdSignal
+					? await rejectOnAbort(created(), createdSignal, this.providerName)
+					: await created()
+			} catch (error) {
+				throw handleOpenAIRequestError(error, this.providerName, signal)
 			}
-		} catch (error) {
-			// Normalize here, not after the usage yield: a caller that stops before the next pull must
-			// still see this failure instead of an AbortError from its own later stop. The envelope
-			// error already carries the provider name, so it passes through unwrapped; re-prefixing
-			// it would double the name in every message below.
-			streamError =
-				error instanceof ProviderEnvelopeError
-					? error
-					: handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
-			streamFailed = true
-		}
 
-		// Usage before the verdict: a captured usage record must reach the caller ahead of an
-		// abort or an iterator error, or the cost of the tokens already streamed disappears
-		// from the task's accounting exactly when the stream stops early.
-		if (lastUsage) {
-			yield this.processUsageMetrics(lastUsage, this.getModel().info)
-		}
+			const matcher = new TagMatcher(
+				["think", "thought"],
+				(chunk) =>
+					({
+						type: chunk.matched ? "reasoning" : "text",
+						text: chunk.data,
+					}) as const,
+			)
 
-		if (streamFailed) {
-			throw streamError
-		}
+			let lastUsage: OpenAI.CompletionUsage | undefined
+			const activeToolCallIds = new Set<string>()
 
-		// Post-loop abort defense: a signal that aborted while the loop was running must
-		// surface the Task.ts abort contract instead of letting the stream end normally
-		// with the matcher.final() content below.
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
-		}
+			// An iterator error is normalized only after the usage record below has been handed to the
+			// caller, so a mid-stream failure cannot bypass the tokens already streamed. The failure is
+			// tracked beside its value because a rejection can carry `undefined`, and that rejection must
+			// still reach the handler instead of ending the stream normally after partial output.
+			let streamError: unknown = undefined
+			let streamFailed = false
 
-		// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
-		// update, so final() yields at most one buffered chunk: the post-flush re-check below
-		// is the flush defense - a cancellation landing at that yield must still surface the
-		// abort contract instead of ending the stream normally on the next pull.
-		for (const processedChunk of matcher.final()) {
-			yield processedChunk
-		}
-		if (signal?.aborted) {
-			throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
+			try {
+				for await (const chunk of stream) {
+					// Record the counters a frame already returned before the abort check below:
+					// the tokens behind a buffered frame are spent whether or not the caller
+					// stopped before the loop got to process that frame. Optional chain keeps a
+					// null chunk failing at the choices access, not here.
+					if (chunk?.usage) {
+						lastUsage = chunk.usage
+					}
+					// Streaming-loop abort defense: the for-await above already pulled this
+					// chunk; the top-of-loop break stops *processing* (and yielding) buffered
+					// content that arrived after the caller's signal aborted.
+					if (signal?.aborted) {
+						break
+					}
+					// Check for provider-specific error responses (e.g., MiniMax base_resp).
+					// ChatCompletionChunk has no base_resp member, so read it through an
+					// unknown guard instead of casting the whole chunk.
+					const chunkUnknown: unknown = chunk
+					const baseResp: unknown =
+						typeof chunkUnknown === "object" && chunkUnknown !== null && "base_resp" in chunkUnknown
+							? (chunkUnknown as { base_resp?: unknown }).base_resp
+							: undefined
+					const baseRespFields =
+						baseResp !== null && typeof baseResp === "object"
+							? (baseResp as Record<string, unknown>)
+							: undefined
+					const baseRespStatusCode = baseRespFields?.["status_code"]
+					const baseRespStatusMsg = baseRespFields?.["status_msg"]
+					if (baseRespStatusCode && baseRespStatusCode !== 0) {
+						throw new ProviderEnvelopeError(
+							`${this.providerName} API Error (${baseRespStatusCode}): ${String(baseRespStatusMsg || "Unknown error")}`,
+						)
+					}
+
+					const delta = chunk.choices?.[0]?.delta
+					const finishReason = chunk.choices?.[0]?.finish_reason
+
+					const reasoningText = extractReasoningFromDelta(delta)
+					if (reasoningText) {
+						yield { type: "reasoning", text: reasoningText }
+					}
+
+					if (delta?.content) {
+						for (const processedChunk of matcher.update(delta.content)) {
+							if (signal?.aborted) {
+								break
+							}
+							yield processedChunk
+						}
+					}
+
+					// Emit raw tool call chunks - NativeToolCallParser handles state management
+					if (delta?.tool_calls) {
+						for (const toolCall of delta.tool_calls) {
+							if (signal?.aborted) {
+								break
+							}
+							if (toolCall.id) {
+								activeToolCallIds.add(toolCall.id)
+							}
+							yield {
+								type: "tool_call_partial",
+								index: toolCall.index,
+								id: toolCall.id,
+								name: toolCall.function?.name,
+								arguments: toolCall.function?.arguments,
+							}
+						}
+					}
+
+					// Emit tool_call_end events when finish_reason is "tool_calls"
+					// This ensures tool calls are finalized even if the stream doesn't properly close
+					if (finishReason === "tool_calls" && activeToolCallIds.size > 0) {
+						for (const id of activeToolCallIds) {
+							if (signal?.aborted) {
+								break
+							}
+							yield { type: "tool_call_end", id }
+						}
+						activeToolCallIds.clear()
+					}
+				}
+			} catch (error) {
+				// Normalize here, not after the usage yield: a caller that stops before the next pull must
+				// still see this failure instead of an AbortError from its own later stop. The envelope
+				// error already carries the provider name, so it passes through unwrapped; re-prefixing
+				// it would double the name in every message below.
+				streamError =
+					error instanceof ProviderEnvelopeError
+						? error
+						: handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
+				streamFailed = true
+			}
+
+			// Usage before the verdict: a captured usage record must reach the caller ahead of an
+			// abort or an iterator error, or the cost of the tokens already streamed disappears
+			// from the task's accounting exactly when the stream stops early.
+			if (lastUsage) {
+				yield this.processUsageMetrics(lastUsage, this.getModel().info)
+			}
+
+			if (streamFailed) {
+				throw streamError
+			}
+
+			// Post-loop abort defense: a signal that aborted while the loop was running must
+			// surface the Task.ts abort contract instead of letting the stream end normally
+			// with the matcher.final() content below.
+			if (signal?.aborted) {
+				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
+			}
+
+			// Process any remaining content. TagMatcher.pop() empties the chunk buffer on every
+			// update, so final() yields at most one buffered chunk: the post-flush re-check below
+			// is the flush defense - a cancellation landing at that yield must still surface the
+			// abort contract instead of ending the stream normally on the next pull.
+			for (const processedChunk of matcher.final()) {
+				yield processedChunk
+			}
+			if (signal?.aborted) {
+				throw handleOpenAIRequestError(createAbortError(this.providerName), this.providerName, signal)
+			}
+		} finally {
+			bridge.dispose()
 		}
 	}
 

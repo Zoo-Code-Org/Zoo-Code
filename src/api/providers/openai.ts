@@ -473,9 +473,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					text: message?.content || "",
 				}
 
-				// A cancellation after the last content chunk must not be reported as usage metrics.
-				this.throwIfRequestAborted(signal)
+				// Usage before the verdict: the tokens are already consumed, so emit the usage frame
+				// before a cancellation propagates, or the cost disappears from the task's accounting
+				// exactly when the stream stops early.
 				yield this.processUsageMetrics(response.usage, modelInfo)
+				this.throwIfRequestAborted(signal)
 			} finally {
 				bridge.dispose()
 			}
@@ -1000,9 +1002,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					type: "text",
 					text: message?.content || "",
 				}
-				// A cancellation after the last content chunk must not be reported as usage metrics.
-				this.throwIfRequestAborted(signal)
+				// Usage before the verdict: the tokens are already consumed, so emit the usage frame
+				// before a cancellation propagates, or the cost disappears from the task's accounting
+				// exactly when the stream stops early.
 				yield this.processUsageMetrics(response.usage)
+				this.throwIfRequestAborted(signal)
 			} finally {
 				bridge.dispose()
 			}
