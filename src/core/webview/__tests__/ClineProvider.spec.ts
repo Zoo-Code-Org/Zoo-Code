@@ -559,7 +559,7 @@ describe("ClineProvider", () => {
 		} as unknown as vscode.OutputChannel
 
 		// Mock webview
-		mockPostMessage = vi.fn()
+		mockPostMessage = vi.fn().mockResolvedValue(true)
 
 		mockWebviewView = {
 			webview: {
@@ -3669,7 +3669,9 @@ describe("ClineProvider", () => {
 			.mockReturnValueOnce(old)
 			.mockReturnValueOnce(launch)
 			.mockResolvedValueOnce({ ...state, clineMessages: [first, current] })
-		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		const post = vi.spyOn(provider, "postMessageToWebview").mockImplementation(async (_message, onDelivered) => {
+			onDelivered?.()
+		})
 		await provider.postStateToWebview()
 		const pendingOld = provider.postStateToWebviewWithoutTaskHistory()
 		provider.beginWebviewTranscriptSession(true)
@@ -4385,6 +4387,7 @@ describe("ClineProvider", () => {
 				type: "state",
 				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
 			}),
+			expect.any(Function),
 		)
 		expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "theme" }))
 	})
@@ -4419,9 +4422,38 @@ describe("ClineProvider", () => {
 				type: "state",
 				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
 			}),
+			expect.any(Function),
 		)
 		await handler({ type: "webviewHeartbeat" })
 		expect(read).toHaveBeenCalledTimes(2)
+	})
+
+	test.each(["dropped", "rejected"])("retries a %s launch snapshot on heartbeat", async (failure) => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
+		const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+		mockPostMessage.mockImplementation(async (message: ExtensionMessage) => {
+			if (message.type !== "state") return true
+			if (failure === "rejected") throw new Error("renderer temporarily unavailable")
+			return false
+		})
+		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+		await provider.postStateToWebviewWithoutTaskHistory()
+		await provider.postClineMessagesSync()
+		const posts = () => mockPostMessage.mock.calls.map(([message]) => message as ExtensionMessage)
+		const first = posts().filter((message) => message.type === "state")
+		expect(first).toHaveLength(1)
+		expect(posts().some((message) => message.type === "clineMessagesSync")).toBe(false)
+
+		mockPostMessage.mockResolvedValue(true)
+		await handler({ type: "webviewHeartbeat" })
+		await hydrate.mock.results[1]?.value
+		expect(hydrate).toHaveBeenCalledTimes(2)
+		const snapshots = posts().filter((message) => message.type === "state")
+		expect(snapshots).toHaveLength(2)
+		expect(snapshots[1]?.state).toMatchObject({ clineMessages: [], taskHistory: [] })
+		await handler({ type: "webviewHeartbeat" })
+		expect(hydrate).toHaveBeenCalledTimes(2)
 	})
 
 	test("a failed read from an old renderer does not start hydration for its replacement", async () => {
@@ -4448,6 +4480,7 @@ describe("ClineProvider", () => {
 				type: "state",
 				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
 			}),
+			expect.any(Function),
 		)
 	})
 

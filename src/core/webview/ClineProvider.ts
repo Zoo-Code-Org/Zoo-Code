@@ -1731,7 +1731,7 @@ export class ClineProvider
 		return task
 	}
 
-	public async postMessageToWebview(message: ExtensionMessage) {
+	public async postMessageToWebview(message: ExtensionMessage, onDelivered?: () => void) {
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
 		const stateSequence = message.state?.clineMessagesSeq
@@ -1757,6 +1757,7 @@ export class ClineProvider
 
 		try {
 			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
+			if (delivered) onDelivered?.()
 			this.diagnosticsRecorder.record({
 				boundary: "webview-out",
 				phase: delivered ? "success" : "failure",
@@ -2965,11 +2966,22 @@ export class ClineProvider
 			state.clineMessagesSeq = clineMessagesSeq
 			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
 			if (message) {
-				if (message.state?.clineMessages !== undefined) {
-					this.awaitingTranscriptHydration = false
-					this.retryTranscriptHydration = false
+				if (this.awaitingTranscriptHydration && message.state?.clineMessages !== undefined) {
+					await this.postMessageToWebview(message, () => {
+						if (
+							!this._disposed &&
+							viewEpoch === this.webviewRecoveryEpoch &&
+							rendererEpoch === this.transcriptRendererEpoch &&
+							owner === this.getCurrentTask() &&
+							generation === owner?.transcriptGeneration
+						) {
+							this.awaitingTranscriptHydration = false
+							this.retryTranscriptHydration = false
+						}
+					})
+				} else {
+					await this.postMessageToWebview(message)
 				}
-				await this.postMessageToWebview(message)
 			}
 			return
 		}

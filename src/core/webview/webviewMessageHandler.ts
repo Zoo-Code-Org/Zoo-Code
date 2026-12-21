@@ -787,19 +787,29 @@ export const webviewMessageHandler = async (
 			await provider.updateCustomInstructions(message.text)
 			break
 
-		case "askResponse":
-			{
-				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+		case "askResponse": {
+			const task = provider.getCurrentTask()
+			if (
+				!task ||
+				(message.taskId !== undefined && message.taskId !== task.taskId) ||
+				(message.messageTs !== undefined && message.messageTs !== task.lastMessageTs)
+			)
+				break
+			const segments = segmentsOf(message)
+			const resolved = await resolveIncomingImages({
+				text: message.text,
+				images: message.images,
+				segments,
+			})
+			// Image resolution can outlast the task or its prompt.
+			if (
+				provider.getCurrentTask() === task &&
+				(message.messageTs === undefined || message.messageTs === task.lastMessageTs)
+			) {
+				task.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
 			}
 			break
+		}
 
 		case "updateSettings": {
 			// The settings are written one at a time, in the order sent, and not as a transaction. If a write fails, the

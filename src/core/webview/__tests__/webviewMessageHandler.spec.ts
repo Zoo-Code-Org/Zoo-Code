@@ -108,6 +108,7 @@ import { seedCommandList } from "../../../utils/seedAllowedCommands"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { registerCopilotModelBroadcast } from "../../../services/language-models/copilotModelBroadcast"
 import type { ClineProvider } from "../ClineProvider"
+import type { Task } from "../../task/Task"
 import { experimentDefault } from "../../../shared/experiments"
 import { flushModels, getModels } from "../../../api/providers/fetchers/modelCache"
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
@@ -1031,6 +1032,59 @@ describe("webviewMessageHandler - image mentions", () => {
 			maxImageFileSize: 5,
 			maxTotalImageSize: 20,
 		})
+	})
+
+	it.each([
+		["old-task", 23],
+		["current-task", 22],
+		["current-task", 23],
+	])("routes an approval only to its displayed ask (%s, %s)", async (taskId, messageTs) => {
+		const respond = vi.fn()
+		const task = {
+			taskId: "current-task",
+			lastMessageTs: 23,
+			cwd: "/mock/workspace",
+			rooIgnoreController: undefined,
+			handleWebviewAskResponse: respond,
+		} satisfies Pick<Task, "taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse">
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as Task)
+		await webviewMessageHandler(mockClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			taskId,
+			messageTs,
+		})
+		expect(respond).toHaveBeenCalledTimes(taskId === task.taskId && messageTs === task.lastMessageTs ? 1 : 0)
+	})
+
+	it("discards a scoped approval when its ask changes during image resolution", async () => {
+		const respond = vi.fn()
+		const task = {
+			taskId: "current-task",
+			lastMessageTs: 23,
+			cwd: "/mock/workspace",
+			rooIgnoreController: undefined,
+			handleWebviewAskResponse: respond,
+		} satisfies Pick<Task, "taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse">
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as Task)
+		let complete!: (value: Awaited<ReturnType<typeof resolveImageMentions>>) => void
+		const resolution = new Promise<Awaited<ReturnType<typeof resolveImageMentions>>>((resolve) => {
+			complete = resolve
+		})
+		vi.mocked(resolveImageMentions).mockReturnValueOnce(resolution)
+		const response = webviewMessageHandler(mockClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			taskId: task.taskId,
+			messageTs: task.lastMessageTs,
+			text: "See @/img.png",
+		})
+		await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
+		expect(respond).not.toHaveBeenCalled()
+		task.lastMessageTs = 24
+		complete({ text: "See @/img.png", images: [] })
+		await response
+		expect(respond).not.toHaveBeenCalled()
 	})
 
 	it("should resolve image mentions for askResponse payloads", async () => {
