@@ -516,6 +516,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const secondGate = new Promise<void>((resolve) => {
 				releaseSecond = resolve
 			})
+			let secondPullStarted = false
 			// The second chunk is deferred: it only becomes available after the caller
 			// aborts, and its pull is started BEFORE the abort below, so the loop's next
 			// for-await pull is a suspension point only the top-of-loop break can decide
@@ -524,6 +525,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			mockCreate.mockImplementationOnce(() =>
 				(async function* () {
 					yield { choices: [{ delta: { content: "hello " } }] }
+					secondPullStarted = true
 					await secondGate
 					yield { choices: [{ delta: { content: "world" } }] }
 				})(),
@@ -544,28 +546,28 @@ describe("BaseOpenAiCompatibleProvider", () => {
 					leaked.push(chunk)
 				}
 			})()
-			const pending = await Promise.race([
-				collected.then(
-					() => "settled",
-					() => "settled",
-				),
-				Promise.resolve("pending"),
-			])
-			expect(pending).toBe("pending")
-			controller.abort()
-			releaseSecond()
+			try {
+				// Confirm the iterator actually reached the deferred second pull before cancelling, so
+				// the pending state is real and not an artifact of a race that reports "pending" either way.
+				await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+				controller.abort()
+				// Anything yielded after the abort is a leak: the deferred second chunk must not come
+				// through an aborted stream - only the top-of-loop break stops the loop from processing
+				// content pulled after the abort. Record every event, not just text: a non-text event
+				// leaking after the cancel would otherwise slip past a text-only filter.
+				releaseSecond()
+				const result = await captureError(collected)
 
-			// Anything yielded after the abort is a leak: the deferred second chunk
-			// must not come through an aborted stream - only the top-of-loop break
-			// stops the loop from processing content pulled after the abort. Record
-			// every event, not just text: a non-text event leaking after the cancel
-			// would otherwise slip past a text-only filter.
-			const result = await captureError(collected)
-
-			expect(leaked).toEqual([])
-			expect(result.name).toBe("AbortError")
-			expect(result.message).toBe("The TestProvider request was aborted")
-			expect(result.message.endsWith("aborted")).toBe(true)
+				expect(leaked).toEqual([])
+				expect(result.name).toBe("AbortError")
+				expect(result.message).toBe("The TestProvider request was aborted")
+				expect(result.message.endsWith("aborted")).toBe(true)
+			} finally {
+				// Release the gate and drain the collection even when the wait above failed, so a failed
+				// wait cannot leave the generator blocked on secondGate.
+				releaseSecond()
+				await collected.catch(() => {})
+			}
 		})
 
 		it("should surface a non-abort base_resp stream error without double-prefixing the provider name", async () => {
@@ -1141,10 +1143,15 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const stream = handler.createMessage("system prompt", [])
 			const chunks = await collectStream(stream)
 
-			// Without the clear(), the second tool_calls finish would re-emit the
-			// end event for the already-finalized call.
-			const endChunks = chunks.filter((chunk) => chunk.type === "tool_call_end")
-			expect(endChunks).toEqual([{ type: "tool_call_end", id: "call_dup" }])
+			// Without the clear(), the second tool_calls finish would re-emit the end event for
+			// the already-finalized call. Assert the whole sequence so a dropped trailing "more" or
+			// a dropped initial tool_call_partial cannot hide behind a type filter, and the second
+			// finish contributes no extra event.
+			expect(chunks.map((chunk) => chunk.type)).toEqual(["tool_call_partial", "tool_call_end", "text"])
+			expect(chunks.at(-1)).toMatchObject({ type: "text", text: "more" })
+			expect(chunks.filter((chunk) => chunk.type === "tool_call_end")).toEqual([
+				{ type: "tool_call_end", id: "call_dup" },
+			])
 		})
 	})
 })
@@ -1291,7 +1298,7 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 				yield { choices: [{ delta: { content: "hello " } }] }
 				await secondGate
 				yield {
-					choices: [{ delta: {}, index: 0 }],
+					choices: [{ delta: { content: "leaked" }, index: 0 }],
 					usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
 				}
 			})(),

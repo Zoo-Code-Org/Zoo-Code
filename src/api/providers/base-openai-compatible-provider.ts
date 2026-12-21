@@ -160,7 +160,12 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		// hand the SDK a request-owned signal bridged to it and detach the bridge when the
 		// request ends. Abort classification stays on the caller signal.
 		const bridge = bridgeExternalAbortSignal(signal)
-		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>().setOption("signal", bridge.signal).build()
+		// A subclass that overrides createStream receives this config verbatim, so the caller
+		// deadline rides along here; the base createStream re-derives it either way.
+		const requestConfig = new RequestConfigBuilder<OpenAiRequestConfig>()
+			.setOption("signal", bridge.signal)
+			.setOption("timeout", getRequestTimeoutMs(metadata?.timeoutMs))
+			.build()
 		// Request creation can reject before the stream exists. Some subclasses return the
 		// SDK promise without awaiting it (e.g. FriendliHandler.createStream), so their own
 		// catch cannot fire; normalize creation-time failures here so an abort during request

@@ -670,6 +670,24 @@ describe("ZAiHandler", () => {
 			controller.abort()
 			expect(sdkSignal?.aborted).toBe(true)
 		})
+
+		it("forwards the caller deadline into the Z AI thinking-route SDK request", async () => {
+			// The thinking route hands createMessage's request config to the SDK unchanged, so the
+			// caller deadline must reach it there. The base createStream re-derives the timeout and
+			// would hide the gap, which is why this asserts on the subclass forwarding path.
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-4.7",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+			})
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+			const messageGenerator = handlerWithModel.createMessage("system prompt", [], {
+				taskId: "test-task",
+				timeoutMs: 30000,
+			})
+			await messageGenerator.next()
+			expect(mockCreate.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ timeout: 30000 }))
+		})
 	})
 
 	describe("GLM-4.7 Thinking Mode", () => {

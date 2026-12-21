@@ -648,6 +648,37 @@ describe("OpenAiHandler", () => {
 			expect(result.message).toBe("OpenAI completion error: upstream died")
 		})
 
+		it("yields the recorded usage before an undefined iterator rejection instead of discarding it", async () => {
+			// Failure is decided by the stream-failed flag, not by the raw rejection value: an
+			// iterator that rejects with undefined must still surface as an error, so the usage
+			// recorded before it reaches the caller and the stream does not end silently.
+			mockCreate.mockImplementationOnce(() =>
+				(async function* () {
+					yield {
+						choices: [{ delta: { content: "partial " }, index: 0 }],
+						usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+					}
+					await Promise.reject(undefined)
+				})(),
+			)
+
+			const collected: unknown[] = []
+			const result = await captureError(
+				(async () => {
+					for await (const chunk of handler.createMessage(systemPrompt, messages)) {
+						collected.push(chunk)
+					}
+				})(),
+			)
+
+			expect(collected).toMatchObject([
+				{ type: "text", text: "partial " },
+				{ type: "usage", inputTokens: 11, outputTokens: 7 },
+			])
+			// The undefined rejection must not end the stream normally: it surfaces as an error.
+			expect(result).toBeInstanceOf(Error)
+		})
+
 		it("rejects with the abort contract when cancellation lands at the last buffered yield", async () => {
 			// A single-chunk final() flush: the caller cancels while holding that last chunk, so
 			// the next pull must raise the contract error instead of ending the stream normally.
@@ -1801,21 +1832,25 @@ describe("OpenAiHandler", () => {
 			expect(first.value).toEqual({ type: "text", text: "hello " })
 
 			const pendingPull = gen.next()
-			// Cancel while the pull is pending rather than before it starts: that is the
-			// interleaving the deferred chunk exists to create.
-			await vi.waitFor(() => expect(secondPullStarted).toBe(true))
-			controller.abort()
-			releaseSecond()
-
 			const leaked: string[] = []
 			let failure: Error | undefined
 			try {
+				// Cancel while the pull is pending rather than before it starts: that is the
+				// interleaving the deferred chunk exists to create.
+				await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+				controller.abort()
+				releaseSecond()
 				const pulled = await pendingPull
 				if (pulled.value?.type === "text") {
 					leaked.push(pulled.value.text)
 				}
 			} catch (error) {
 				failure = error instanceof Error ? error : new Error(String(error))
+			} finally {
+				// Release the gate and drain the pull even if the wait above failed, so a failed
+				// wait cannot leave the generator blocked on secondGate.
+				releaseSecond()
+				await pendingPull.catch(() => {})
 			}
 
 			expect(leaked).toEqual([])
@@ -1851,21 +1886,25 @@ describe("OpenAiHandler", () => {
 			expect(first.value).toEqual({ type: "text", text: "hello " })
 
 			const pendingPull = gen.next()
-			// Cancel while the pull is pending rather than before it starts: that is the
-			// interleaving the deferred chunk exists to create.
-			await vi.waitFor(() => expect(secondPullStarted).toBe(true))
-			controller.abort()
-			releaseSecond()
-
 			const leaked: string[] = []
 			let failure: Error | undefined
 			try {
+				// Cancel while the pull is pending rather than before it starts: that is the
+				// interleaving the deferred chunk exists to create.
+				await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+				controller.abort()
+				releaseSecond()
 				const pulled = await pendingPull
 				if (pulled.value?.type === "text") {
 					leaked.push(pulled.value.text)
 				}
 			} catch (error) {
 				failure = error instanceof Error ? error : new Error(String(error))
+			} finally {
+				// Release the gate and drain the pull even if the wait above failed, so a failed
+				// wait cannot leave the generator blocked on secondGate.
+				releaseSecond()
+				await pendingPull.catch(() => {})
 			}
 
 			expect(leaked).toEqual([])
@@ -3794,13 +3833,14 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 				}),
 		)
 		const answered = handler.completePrompt("prompt", { abortSignal: controller.signal })
-		// Resolve the SDK response and cancel in the same tick: the abort lands before the awaited
-		// continuation resumes, so the parsed text must not be reported as completed work.
+		// Resolve the SDK response, then defer the cancel by one microtask: the response resolves
+		// first so the race completes, and the post-response recheck is the sole path that drops the
+		// parsed text and raises the abort contract instead of the race replacing it.
 		resolveResponse({
 			status: "completed",
 			output: [{ type: "message", content: [{ type: "output_text", text: "answer" }] }],
 		})
-		controller.abort()
+		queueMicrotask(() => controller.abort())
 		const failure = await captureError(answered)
 		expect(failure.name).toBe("AbortError")
 	})
@@ -3819,6 +3859,36 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		expect((failure as { status?: number }).status).toBe(401)
 		expect(failure.name).not.toBe("AbortError")
 	})
+
+	it.each([
+		{ route: "Responses", useResponsesApi: true, createMock: mockResponsesCreate },
+		{ route: "Chat Completions", useResponsesApi: false, createMock: mockCreate },
+	])(
+		"preserves the terminal 401 when the caller stops mid-read on the $route route",
+		async ({ useResponsesApi, createMock }) => {
+			// completePrompt is the NON-STREAMING completion path: it has no usage chunk and no
+			// stream to terminate, so the streaming assertions (usage reaches the caller, stream
+			// terminates once) do not apply here. This row pins the async mid-read order the
+			// synchronous 401 test above cannot reach: the SDK call rejects with a terminal 401
+			// while the caller's stop lands in the same tick, so rejectOnAbort settles with the
+			// abort contract and the terminalError probe (create.catch) is the only thing that
+			// keeps the 401 visible to the caller.
+			const handler = new OpenAiHandler({ ...baseOptions, openAiUseResponsesApi: useResponsesApi })
+			const controller = new AbortController()
+			const terminal401 = Object.assign(new Error("401 Unauthorized"), { status: 401 })
+			createMock.mockImplementationOnce(() => Promise.reject(terminal401))
+			let settleCount = 0
+			const resultPromise = handler.completePrompt("prompt", { abortSignal: controller.signal }).finally(() => {
+				settleCount += 1
+			})
+			controller.abort()
+			const failure = await captureError(resultPromise)
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as { status?: number }).status).toBe(401)
+			expect(failure.name).not.toBe("AbortError")
+			expect(settleCount).toBe(1)
+		},
+	)
 
 	it.each(["failure", "close", "construction"])("clears prior reasoning on $s", async (exit) => {
 		const handler = new OpenAiHandler(baseOptions)
