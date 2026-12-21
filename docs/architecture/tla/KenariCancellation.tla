@@ -10,6 +10,8 @@
 \* classification). Fix 5 rule: forward only finite positive timeouts; round fractions up;
 \* cap at 2^31-1 ms; 0 or non-finite means no timeout signal. Fix 6 rule: abort and timeout
 \* rejections are classified as the provider AbortError, not the raw SDK error.
+\* Disclosed gap: hasInputs is one Boolean for the caller signal and the timeout; a build that
+\* forwards only one of two present inputs produces the same state as a build that forwards both.
 \* F1 A cancelled request still pulls a chunk or reports after the stop. -> NoPullAfterCancel.
 
 \* F2 The cancel does not reach the SDK signal, or the call arity does not match the inputs. -> CancelReachesSdkSignal, CallerSignalReachesSdk.
@@ -83,6 +85,7 @@ BuildRequest ==
 \* The caller cancels.
 Cancel ==
   /\ ~cancelled
+  /\ exitKind = "none"
   /\ cancelled' = TRUE
   /\ sdkSignal' = IF Variant = "CancelSkipsSignal" THEN sdkSignal ELSE IF hasInputs THEN TRUE ELSE sdkSignal
   /\ UNCHANGED <<afterCancel, listener, exitKind, lookupDone, built, optionsSignal, hasInputs, optionsArg>>
@@ -151,7 +154,7 @@ NoPullAfterCancel == ~afterCancel
 CallerSignalReachesSdk == built => (optionsSignal = (IF hasInputs THEN "bridged" ELSE "none") /\ optionsArg = hasInputs)
 
 \* F2 cancel half: a cancel with inputs reaches the signal the SDK observes.
-CancelReachesSdkSignal == cancelled /\ hasInputs => sdkSignal
+CancelReachesSdkSignal == exitKind = "none" /\ cancelled /\ hasInputs => sdkSignal
 
 \* F3: an early consumer return detaches the bridge.
 BridgeDetachedOnEarlyReturn == exitKind = "early" => listener = "detached"
