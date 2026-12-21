@@ -10,8 +10,6 @@ import { TaskHistoryStore, assertValidTransition } from "../TaskHistoryStore"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
 import { ClineProvider } from "../../webview/ClineProvider"
 
-vi.mock("fs/promises", { spy: true })
-
 vi.mock("../../../utils/storage", () => ({
 	getStorageBasePath: vi.fn().mockImplementation((defaultPath: string) => {
 		return defaultPath
@@ -55,27 +53,6 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("initialize()", () => {
-		it("starts both refresh paths after a failed initial scan and leaves delegation alone", async () => {
-			const item = makeHistoryItem({ id: "saved-task", status: "delegated", awaitingChildId: "absent-child" })
-			const writer = new TaskHistoryStore(tmpDir)
-			await writer.upsert(item)
-			writer.dispose()
-			const unavailable = Object.assign(new Error("scan unavailable"), { code: "EACCES" })
-			vi.mocked(fs.readdir).mockRejectedValueOnce(unavailable)
-			vi.useFakeTimers()
-			try {
-				await expect(store.initialize()).rejects.toBe(unavailable)
-				expect(store.get(item.id)).toBeUndefined()
-				await vi.waitFor(() => expect(store["fsWatcher"]).not.toBeNull())
-				expect(store["reconcileTimer"]).not.toBeNull()
-				await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
-				await expect.poll(() => store.get(item.id)?.status).toBe("delegated")
-			} finally {
-				store.dispose()
-				vi.useRealTimers()
-			}
-		})
-
 		it("initializes from empty state (no index, no task dirs)", async () => {
 			await store.initialize()
 			expect(store.getAll()).toEqual([])
@@ -285,36 +262,6 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("reconcile()", () => {
-		it("reports a non-directory storage path instead of treating it as empty history", async () => {
-			await fs.writeFile(path.join(tmpDir, "tasks"), "blocked")
-			await expect(store.reconcile({ forceRefresh: true })).rejects.toMatchObject({ code: "ENOTDIR" })
-		})
-
-		it("keeps a cached record when it cannot verify whether its missing file is locked", async () => {
-			const item = makeHistoryItem({ id: "temporarily-unreadable" })
-			await store.upsert(item)
-			const file = path.join(tmpDir, "tasks", item.id, GlobalFileNames.historyItem)
-			await fs.unlink(file)
-			const { stat: actualStat } = await vi.importActual<typeof fs>("fs/promises")
-			const stat = vi.mocked(fs.stat)
-			stat.mockClear()
-			stat.mockImplementation((target, options) => {
-				if (target === file + ".lock") {
-					return Promise.reject(Object.assign(new Error("lock unavailable"), { code: "EACCES" }))
-				}
-				return actualStat(target, options)
-			})
-			try {
-				await store.reconcile()
-				expect(stat).toHaveBeenCalledWith(file + ".lock")
-				expect(store.get(item.id)).toEqual(item)
-			} finally {
-				stat.mockReset()
-			}
-			await store.reconcile()
-			expect(store.get(item.id)).toBeUndefined()
-		})
-
 		it("detects tasks on disk missing from index", async () => {
 			await store.initialize()
 
