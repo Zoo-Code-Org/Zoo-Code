@@ -819,12 +819,32 @@ describe("bridgeExternalAbortSignal", () => {
 		expect(() => dispose()).not.toThrow()
 	})
 
+	it("forwards the external reason when the external signal is already aborted", () => {
+		const reason = new Error("caller gave up")
+		const controller = new AbortController()
+		controller.abort(reason)
+		const { signal, dispose } = bridgeExternalAbortSignal(controller.signal)
+		expect(signal?.aborted).toBe(true)
+		expect(signal?.reason).toBe(reason)
+		expect(() => dispose()).not.toThrow()
+	})
+
 	it("aborts the per-request signal when the external signal aborts", () => {
 		const controller = new AbortController()
 		const { signal } = bridgeExternalAbortSignal(controller.signal)
 		expect(signal?.aborted).toBe(false)
 		controller.abort()
 		expect(signal?.aborted).toBe(true)
+	})
+
+	it("forwards the external reason when the external signal aborts after the bridge is built", () => {
+		const reason = new Error("caller gave up")
+		const controller = new AbortController()
+		const { signal } = bridgeExternalAbortSignal(controller.signal)
+		expect(signal?.aborted).toBe(false)
+		controller.abort(reason)
+		expect(signal?.aborted).toBe(true)
+		expect(signal?.reason).toBe(reason)
 	})
 
 	it("detaches the retained listener on dispose", () => {

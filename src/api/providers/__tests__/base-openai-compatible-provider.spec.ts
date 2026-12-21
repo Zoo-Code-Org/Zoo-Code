@@ -381,19 +381,34 @@ describe("BaseOpenAiCompatibleProvider", () => {
 	})
 
 	describe("abort signal wiring", () => {
-		it("should pass the metadata abort signal to the client request", async () => {
+		it("should bridge the metadata abort signal into the client request", async () => {
 			const controller = new AbortController()
-			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
-
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
+			})
 			const stream = handler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await stream.next()
-
-			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
-			})
+			const iteration = stream.next()
+			void iteration.catch(() => {})
+			await requestSent
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			// The parent hands the SDK the caller signal directly, so this fails there.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK
+			// signal. The parent passes this too, so it pins the contract, not the fix.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
 		})
 
 		it("should reject before issuing any request when the abort signal is already aborted", async () => {
@@ -501,6 +516,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const secondGate = new Promise<void>((resolve) => {
 				releaseSecond = resolve
 			})
+			let secondPullStarted = false
 			// The second chunk is deferred: it only becomes available after the caller
 			// aborts, and its pull is started BEFORE the abort below, so the loop's next
 			// for-await pull is a suspension point only the top-of-loop break can decide
@@ -509,6 +525,7 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			mockCreate.mockImplementationOnce(() =>
 				(async function* () {
 					yield { choices: [{ delta: { content: "hello " } }] }
+					secondPullStarted = true
 					await secondGate
 					yield { choices: [{ delta: { content: "world" } }] }
 				})(),
@@ -529,28 +546,28 @@ describe("BaseOpenAiCompatibleProvider", () => {
 					leaked.push(chunk)
 				}
 			})()
-			const pending = await Promise.race([
-				collected.then(
-					() => "settled",
-					() => "settled",
-				),
-				Promise.resolve("pending"),
-			])
-			expect(pending).toBe("pending")
-			controller.abort()
-			releaseSecond()
+			try {
+				// Confirm the iterator actually reached the deferred second pull before cancelling, so
+				// the pending state is real and not an artifact of a race that reports "pending" either way.
+				await vi.waitFor(() => expect(secondPullStarted).toBe(true))
+				controller.abort()
+				// Anything yielded after the abort is a leak: the deferred second chunk must not come
+				// through an aborted stream - only the top-of-loop break stops the loop from processing
+				// content pulled after the abort. Record every event, not just text: a non-text event
+				// leaking after the cancel would otherwise slip past a text-only filter.
+				releaseSecond()
+				const result = await captureError(collected)
 
-			// Anything yielded after the abort is a leak: the deferred second chunk
-			// must not come through an aborted stream - only the top-of-loop break
-			// stops the loop from processing content pulled after the abort. Record
-			// every event, not just text: a non-text event leaking after the cancel
-			// would otherwise slip past a text-only filter.
-			const result = await captureError(collected)
-
-			expect(leaked).toEqual([])
-			expect(result.name).toBe("AbortError")
-			expect(result.message).toBe("The TestProvider request was aborted")
-			expect(result.message.endsWith("aborted")).toBe(true)
+				expect(leaked).toEqual([])
+				expect(result.name).toBe("AbortError")
+				expect(result.message).toBe("The TestProvider request was aborted")
+				expect(result.message.endsWith("aborted")).toBe(true)
+			} finally {
+				// Release the gate and drain the collection even when the wait above failed, so a failed
+				// wait cannot leave the generator blocked on secondGate.
+				releaseSecond()
+				await collected.catch(() => {})
+			}
 		})
 
 		it("should surface a non-abort base_resp stream error without double-prefixing the provider name", async () => {
@@ -703,25 +720,70 @@ describe("BaseOpenAiCompatibleProvider", () => {
 
 			expect(result).toBe("response")
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "test-model" }), {
-				signal: controller.signal,
+				signal: expect.any(AbortSignal),
 			})
 		})
 
 		it("should merge the completePrompt abort signal and timeoutMs into one request signal", async () => {
 			const controller = new AbortController()
-			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
-
-			await handler.completePrompt("test prompt", { abortSignal: controller.signal, timeoutMs: 5000 })
+			// Park the SDK call so the request-owned signal stays bridged while the caller aborts.
+			let releaseCreate = () => {}
+			const createGate = new Promise<void>((resolve) => {
+				releaseCreate = resolve
+			})
+			mockCreate.mockImplementationOnce(async () => {
+				await createGate
+				return { choices: [{ message: { content: "response" } }] }
+			})
+			const resultPromise = handler.completePrompt("test prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 5000,
+			})
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
 
 			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
 			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
-			expect(requestOptions?.signal.aborted).toBe(false)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
 			// A positive timeoutMs must be forwarded as the per-request SDK timeout.
 			expect(requestOptions?.timeout).toBe(5000)
-			// A timeout-only merged signal would still pass the assertions above;
-			// aborting the caller's controller proves caller cancellation survives.
+			// Aborting the caller while the request is pending aborts the single merged signal.
 			controller.abort()
-			expect(requestOptions?.signal.aborted).toBe(true)
+			await vi.waitFor(() => expect(requestOptions?.signal?.aborted).toBe(true))
+			releaseCreate()
+			const rejection: unknown = await resultPromise.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
+		})
+
+		it("should not accumulate abort listeners on the caller signal across repeated requests", async () => {
+			// Counting double: records addEventListener/removeEventListener on the reusable caller
+			// signal so a leaked bridge listener shows up as added - removed > 0.
+			let added = 0
+			let removed = 0
+			const callerSignal = {
+				aborted: false,
+				addEventListener: () => {
+					added++
+				},
+				removeEventListener: () => {
+					removed++
+				},
+			} as unknown as AbortSignal
+
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "response" } }] })
+
+			const signals: Array<AbortSignal | undefined> = []
+			for (let i = 0; i < 3; i++) {
+				await handler.completePrompt("test prompt", { abortSignal: callerSignal })
+				signals.push(mockCreate.mock.calls[i]?.[1]?.signal)
+			}
+
+			// Every request bridges the caller signal and detaches its bridge listener when the
+			// request ends, so the caller's listener count returns to zero after each request.
+			expect(added - removed).toBe(0)
+			for (const signal of signals) {
+				expect(signal).toBeInstanceOf(AbortSignal)
+				expect(signal).not.toBe(callerSignal)
+			}
 		})
 
 		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {
@@ -1081,10 +1143,15 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			const stream = handler.createMessage("system prompt", [])
 			const chunks = await collectStream(stream)
 
-			// Without the clear(), the second tool_calls finish would re-emit the
-			// end event for the already-finalized call.
-			const endChunks = chunks.filter((chunk) => chunk.type === "tool_call_end")
-			expect(endChunks).toEqual([{ type: "tool_call_end", id: "call_dup" }])
+			// Without the clear(), the second tool_calls finish would re-emit the end event for
+			// the already-finalized call. Assert the whole sequence so a dropped trailing "more" or
+			// a dropped initial tool_call_partial cannot hide behind a type filter, and the second
+			// finish contributes no extra event.
+			expect(chunks.map((chunk) => chunk.type)).toEqual(["tool_call_partial", "tool_call_end", "text"])
+			expect(chunks.at(-1)).toMatchObject({ type: "text", text: "more" })
+			expect(chunks.filter((chunk) => chunk.type === "tool_call_end")).toEqual([
+				{ type: "tool_call_end", id: "call_dup" },
+			])
 		})
 	})
 })
@@ -1231,7 +1298,7 @@ describe("BaseOpenAiCompatibleProvider cancellation ordering (PR 1311 reviewer r
 				yield { choices: [{ delta: { content: "hello " } }] }
 				await secondGate
 				yield {
-					choices: [{ delta: {}, index: 0 }],
+					choices: [{ delta: { content: "leaked" }, index: 0 }],
 					usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
 				}
 			})(),

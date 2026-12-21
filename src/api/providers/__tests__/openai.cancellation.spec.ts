@@ -333,14 +333,17 @@ describe("OpenAiHandler cancellation", () => {
 				expectAbortContract(failure)
 			})
 
-			it("stops before the usage event that follows the text", async () => {
+			it("emits the usage event that follows the text, then raises the abort contract", async () => {
 				mockCreate.mockImplementationOnce(async () => oneToolCall)
 
 				const { released, failure } = await cancelAfterEvents(makeHandler(), 2)
 
+				// The usage frame is emitted before the cancellation propagates, so the tokens
+				// already consumed stay in the task's accounting; no content follows it.
 				expect(released).toEqual([
 					{ type: "tool_call", id: "call_1", name: "test_tool_0", arguments: '{"arg":0}' },
 					{ type: "text", text: "answer" },
+					{ type: "usage", inputTokens: 10, outputTokens: 5 },
 				])
 				expectAbortContract(failure)
 			})

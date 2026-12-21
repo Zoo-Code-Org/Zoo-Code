@@ -645,59 +645,108 @@ describe("ZAiHandler", () => {
 			handler = new ZAiHandler({ zaiApiKey: "test-zai-api-key", zaiApiLine: "international_coding" })
 		})
 
-		it("createMessage should pass the abort signal on the GLM thinking path", async () => {
+		it("createMessage should bridge the abort signal on the GLM thinking path", async () => {
 			const thinkingHandler = new ZAiHandler({
 				apiModelId: "glm-4.7",
 				zaiApiKey: "test-zai-api-key",
 				zaiApiLine: "international_coding",
 			})
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
-			let sentOptions: { signal?: AbortSignal } | undefined
-			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
-				sentOptions = options
-				return asyncStreamFrom([])
+			// Pattern: base-openai-compatible-provider.spec.ts "should bridge the metadata abort signal
+			// into the client request". The base bridges the caller signal, so the SDK sees a
+			// request-owned signal; the request is parked so the abort lands while it is pending.
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
 			})
 
-			const gen = thinkingHandler.createMessage("system prompt", [], {
+			const stream = thinkingHandler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await gen.next()
-
+			const iteration = stream.next()
+			void iteration.catch(() => {})
+			await requestSent
 			expect(mockCreate).toHaveBeenCalledWith(
 				expect.objectContaining({ model: "glm-4.7", thinking: { type: "enabled" } }),
 				expect.anything(),
 			)
-			expect(sentOptions?.signal).toBe(controller.signal)
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK signal.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
+			// Assertion c: the path settles as an abort once the caller cancels mid-request.
+			const rejection: unknown = await iteration.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
 		})
 
-		it("createMessage should pass the abort signal for non-thinking models via the base path", async () => {
+		it("createMessage should bridge the abort signal for non-thinking models via the base path", async () => {
 			const plainHandler = new ZAiHandler({
 				apiModelId: "glm-4.6",
 				zaiApiKey: "test-zai-api-key",
 				zaiApiLine: "international_coding",
 			})
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
-			let sentOptions: { signal?: AbortSignal } | undefined
-			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
-				sentOptions = options
-				return asyncStreamFrom([])
+			// Pattern: base-openai-compatible-provider.spec.ts "should bridge the metadata abort signal
+			// into the client request". The base bridges the caller signal, so the SDK sees a
+			// request-owned signal; the request is parked so the abort lands while it is pending.
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
 			})
 
-			const gen = plainHandler.createMessage("system prompt", [], {
+			const stream = plainHandler.createMessage("system prompt", [], {
 				taskId: "test-task",
 				abortSignal: controller.signal,
 			})
-			await gen.next()
-
+			const iteration = stream.next()
+			void iteration.catch(() => {})
+			await requestSent
 			expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "glm-4.6" }), expect.anything())
-			expect(sentOptions?.signal).toBe(controller.signal)
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK signal.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
+			// Assertion c: the path settles as an abort once the caller cancels mid-request.
+			const rejection: unknown = await iteration.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
+		})
+
+		it("forwards the caller deadline into the Z AI thinking-route SDK request", async () => {
+			// Deadline forwarding moved from #2801: u2 owns the thinking-route request shape.
+			// The thinking route hands createMessage's request config to the SDK unchanged, so the
+			// caller deadline must reach it there. The base createStream re-derives the timeout and
+			// would hide the gap, which is why this asserts on the subclass forwarding path.
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-4.7",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+			})
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+			const messageGenerator = handlerWithModel.createMessage("system prompt", [], {
+				taskId: "test-task",
+				timeoutMs: 30000,
+			})
+			await messageGenerator.next()
+			expect(mockCreate.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ timeout: 30000 }))
 		})
 
 		it("createMessage should reject before any request when the abort signal is already aborted", async () => {
@@ -846,21 +895,33 @@ describe("ZAiHandler", () => {
 			expect(result.message.endsWith("aborted")).toBe(true)
 		})
 
-		it("completePrompt should pass the abort signal through to the client", async () => {
+		it("completePrompt should bridge the abort signal into the client request", async () => {
 			const controller = new AbortController()
-			// The double records the request options it received, so the signal can be compared by
-			// identity below: a live signal has no own properties, so a structural match would accept a
-			// replacement signal that is not the caller's cancellation.
-			let sentOptions: { signal?: AbortSignal } | undefined
-			mockCreate.mockImplementationOnce((_params: unknown, options: { signal?: AbortSignal }) => {
-				sentOptions = options
-				return Promise.resolve({ choices: [{ message: { content: "response" } }] })
+			// Pattern: base-openai-compatible-provider.spec.ts "should merge the completePrompt abort
+			// signal and timeoutMs into one request signal". The base bridges the caller signal, so the
+			// SDK sees a request-owned signal; the call is parked so the abort lands while it is pending.
+			let releaseCreate = () => {}
+			const createGate = new Promise<void>((resolve) => {
+				releaseCreate = resolve
+			})
+			mockCreate.mockImplementationOnce(async () => {
+				await createGate
+				return { choices: [{ message: { content: "response" } }] }
 			})
 
-			const result = await handler.completePrompt("test prompt", { abortSignal: controller.signal })
-
-			expect(result).toBe("response")
-			expect(sentOptions?.signal).toBe(controller.signal)
+			const resultPromise = handler.completePrompt("test prompt", { abortSignal: controller.signal })
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+			const requestOptions = mockCreate.mock.calls.at(-1)?.[1]
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			expect(requestOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(requestOptions?.signal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK signal.
+			controller.abort()
+			await vi.waitFor(() => expect(requestOptions?.signal?.aborted).toBe(true))
+			// Assertion c: releasing the parked call lets the base raise the abort contract.
+			releaseCreate()
+			const rejection: unknown = await resultPromise.catch((error: unknown) => error)
+			expect(rejection instanceof Error ? rejection.name : undefined).toBe("AbortError")
 		})
 
 		it("completePrompt should reject before any request when the signal is already aborted", async () => {

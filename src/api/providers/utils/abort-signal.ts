@@ -91,14 +91,14 @@ export function bridgeExternalAbortSignal(externalSignal?: AbortSignal): {
 
 	const controller = new AbortController()
 	if (externalSignal.aborted) {
-		controller.abort()
+		controller.abort(externalSignal.reason)
 		return { signal: controller.signal, dispose: () => {} }
 	}
 
 	// Retain the callback so the listener can be detached once this request
 	// ends: an anonymous listener on a long-lived external signal would
 	// outlive the request and retain the per-request controller.
-	const onExternalAbort = () => controller.abort()
+	const onExternalAbort = () => controller.abort(externalSignal.reason)
 	externalSignal.addEventListener("abort", onExternalAbort, { once: true })
 	return {
 		signal: controller.signal,
