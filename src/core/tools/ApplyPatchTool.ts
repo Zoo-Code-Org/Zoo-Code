@@ -459,14 +459,17 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				task.diffViewProvider.newProblemsMessage = undefined
 			}
 
-			// Delete the original file
+			task.didEditFile = true
 			try {
 				await fs.unlink(absolutePath)
 			} catch (error) {
-				console.error(`Failed to delete original file after move: ${error}`)
+				throw new Error(
+					`Wrote '${change.movePath}' but could not delete the source '${relPath}'. The move is incomplete.`,
+					{ cause: error },
+				)
+			} finally {
+				await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
 			}
-
-			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
 		} else {
 			// Save changes to the same file
 			if (isPreventFocusDisruptionEnabled) {

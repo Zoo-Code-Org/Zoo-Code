@@ -283,6 +283,33 @@ describe("ApplyPatchTool.execute", () => {
 		expect(result).not.toHaveProperty("problems")
 	})
 
+	it("reports a partial move and stops the patch if source deletion fails", async () => {
+		const source = path.resolve(mockTask.cwd, "src/old.ts")
+		const target = path.resolve(mockTask.cwd, "other/new.ts")
+		const deletionError = Object.assign(new Error("access denied"), { code: "EACCES" })
+		vi.mocked(fs.unlink).mockRejectedValueOnce(deletionError)
+		const patch = patchMove.replace("*** End Patch", "*** Delete File: src/later.ts\n*** End Patch")
+
+		await runPatch(patch)
+
+		expect(fs.writeFile).toHaveBeenCalledExactlyOnceWith(target, "updated file content\n", "utf8")
+		expect(fs.unlink).toHaveBeenCalledExactlyOnceWith(source)
+		expect(mockTask.didEditFile).toBe(true)
+		expect(mockTask.fileContextTracker.trackFileContext).toHaveBeenCalledExactlyOnceWith(
+			"other/new.ts",
+			"roo_edited",
+		)
+		expect(mockHandleError).toHaveBeenCalledExactlyOnceWith(
+			"apply patch",
+			expect.objectContaining({
+				message: "Wrote 'other/new.ts' but could not delete the source 'src/old.ts'. The move is incomplete.",
+				cause: deletionError,
+			}),
+		)
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockTask.diffViewProvider.reset).toHaveBeenCalledOnce()
+	})
+
 	it("deletes the file and records no local tool usage on success", async () => {
 		const patch = `*** Begin Patch
 *** Delete File: src/obsolete.ts
