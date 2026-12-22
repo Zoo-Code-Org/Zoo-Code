@@ -3893,6 +3893,16 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		expect(failure.name).not.toBe("AbortError")
 	})
 
+	it("prefixes a non-aborted Responses 401, preserving the status", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		mockResponsesCreate.mockRejectedValueOnce(Object.assign(new Error("401 Unauthorized"), { status: 401 }))
+		const failure = await captureError(handler.completePrompt("prompt"))
+		expect(failure).toBeInstanceOf(Error)
+		expect(failure.message).toBe("OpenAI completion error: 401 Unauthorized")
+		expect((failure as Error & { status?: number }).status).toBe(401)
+		expect(failure.name).not.toBe("AbortError")
+	})
+
 	it.each([
 		{ route: "Responses", useResponsesApi: true, createMock: mockResponsesCreate },
 		{ route: "Chat Completions", useResponsesApi: false, createMock: mockCreate },

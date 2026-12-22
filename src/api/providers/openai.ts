@@ -702,9 +702,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						? await rejectOnAbort(create, requestSignal, this.providerName)
 						: await create
 				} catch (error) {
-					// Only an abort or a deadline is normalized here. A native abort raised while the
-					// Responses body is read reaches the caller as the provider's contract error, as the
-					// Chat Completions branch below does; any other failure is wrapped once, by the outer catch.
+					// Only an abort, a deadline, or a terminal HTTP status is normalized here. A native
+					// abort raised while the Responses body is read reaches the caller as the provider's
+					// contract error, as the Chat Completions branch below does.
 					if (isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal)) {
 						// A terminal HTTP status the transport already rejected with keeps its status and gains
 						// the provider prefix once: backoff reads the top-level status, not a cancellation.
@@ -712,6 +712,13 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 							throw handleOpenAIRequestError(terminalError, this.providerName)
 						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 					}
+					// A terminal HTTP status is wrapped here so the provider prefix and status survive;
+					// the outer catch rethrows it as-is, so the prefix is not doubled.
+					if (hasNumericHttpStatus(error)) {
+						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+					}
+					// An ordinary SDK failure is not normalized here: the outer catch wraps it exactly
+					// once, so the caller never sees a doubled provider prefix.
 					throw error
 				} finally {
 					bridge.dispose()
