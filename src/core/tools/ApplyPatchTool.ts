@@ -15,6 +15,7 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface ApplyPatchParams {
 	patch: string
@@ -309,7 +310,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		const originalContent = change.originalContent || ""
 		const newContent = change.newContent || ""
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const sourceTarget = resolveApprovalFileTarget(task.cwd, relPath)
+		const moveTarget = change.movePath ? resolveApprovalFileTarget(task.cwd, change.movePath) : undefined
 
 		// Initialize diff view
 		task.diffViewProvider.editType = "modify"
@@ -339,9 +341,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const sharedMessageProps: ClineSayTool = {
 			tool: "appliedDiff",
 			path: getReadablePath(task.cwd, relPath),
+			movePath: change.movePath ? getReadablePath(task.cwd, change.movePath) : undefined,
 			diff: sanitizedDiff,
 			originalContent,
-			isOutsideWorkspace,
+			isOutsideWorkspace: sourceTarget.isOutsideWorkspace || (moveTarget?.isOutsideWorkspace ?? false),
 		}
 
 		const completeMessage = JSON.stringify({
@@ -358,7 +361,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval(
+			"tool",
+			completeMessage,
+			undefined,
+			isWriteProtected,
+			moveTarget ? { fileTargets: [sourceTarget, moveTarget] } : undefined,
+		)
 
 		if (!didApprove) {
 			if (!isPreventFocusDisruptionEnabled) {
@@ -370,8 +379,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		}
 
 		// Handle file move if specified
-		if (change.movePath) {
-			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
+		if (change.movePath && moveTarget) {
+			const moveAbsolutePath = moveTarget.absolutePath
 
 			// Validate destination path access permissions
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
@@ -395,8 +404,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			// Check if destination path is outside workspace
-			const isMoveOutsideWorkspace = isPathOutsideWorkspace(moveAbsolutePath)
-			if (isMoveOutsideWorkspace) {
+			if (isPathOutsideWorkspace(moveAbsolutePath)) {
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`

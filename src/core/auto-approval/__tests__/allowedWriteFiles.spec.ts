@@ -11,6 +11,7 @@ const askToWrite = async ({
 	isOutsideWorkspace,
 	cwd = CWD,
 	batchDiffs,
+	movePath,
 }: {
 	path?: string
 	state: Partial<State>
@@ -18,13 +19,14 @@ const askToWrite = async ({
 	isProtected?: boolean
 	isOutsideWorkspace?: boolean
 	cwd?: string
+	movePath?: string
 	batchDiffs?: { path: string }[]
 }) =>
 	checkAutoApproval({
 		state: { ...baseState, ...state },
 		cwd,
 		ask: "tool",
-		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs }),
+		text: JSON.stringify({ tool, path, isOutsideWorkspace, isProtected, batchDiffs, movePath }),
 		isProtected,
 	})
 
@@ -140,6 +142,21 @@ describe("allowedWriteFiles auto-approval", () => {
 		expect(await askToWrite({ path: "notes.md", cwd: "/path/to/other-repo", state })).toEqual({
 			decision: "ask",
 		})
+	})
+
+	it.each([
+		[["docs/*.md"], "approve"],
+		[["docs/notes.md"], "ask"],
+		[["docs/draft.md"], "ask"],
+	])("checks both paths of a move against %j", async (allowedWriteFiles, decision) => {
+		expect(
+			await askToWrite({
+				tool: "appliedDiff",
+				path: "docs/notes.md",
+				movePath: "docs/draft.md",
+				state: { allowedWriteFiles },
+			}),
+		).toEqual({ decision })
 	})
 
 	describe("a write naming several files", () => {

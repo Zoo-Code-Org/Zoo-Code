@@ -3,7 +3,7 @@
 import { toolNamesSchema, type ModeConfig } from "@roo-code/types"
 import type { ModelInfo } from "@roo-code/types"
 
-import { modes } from "../../../shared/modes"
+import { FileRestrictionError, modes } from "../../../shared/modes"
 import { TOOL_GROUPS } from "../../../shared/tools"
 
 import { buildToolRequirements } from "../../prompts/tools/effective-tool-policy"
@@ -14,6 +14,35 @@ const architectMode = modes.find((m) => m.slug === "architect")?.slug || "archit
 const askMode = modes.find((m) => m.slug === "ask")?.slug || "ask"
 
 describe("mode-validator", () => {
+	describe.each([
+		[
+			"validateToolUse",
+			(patch: string) =>
+				validateToolUse("apply_patch", architectMode, [], undefined, { patch }, undefined, ["apply_patch"]),
+		],
+		[
+			"isToolAllowedForMode",
+			(patch: string) =>
+				isToolAllowedForMode("apply_patch", architectMode, [], undefined, { patch }, undefined, [
+					"apply_patch",
+				]),
+		],
+	] as const)("%s with patch moves", (_, validate) => {
+		const movePatch = (source: string, destination: string) =>
+			`*** Begin Patch\n*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-old\n+new\n*** End Patch`
+
+		it("allows a move between Markdown files", () => {
+			expect(() => validate(movePatch("notes.md", "draft.md"))).not.toThrow()
+		})
+
+		it.each([
+			["notes.md", "draft.txt"],
+			["notes.txt", "draft.md"],
+		])("rejects a move from %s to %s when either path is restricted", (source, destination) => {
+			expect(() => validate(movePatch(source, destination))).toThrow(FileRestrictionError)
+		})
+	})
+
 	describe("isToolAllowedForMode", () => {
 		describe("code mode", () => {
 			it("allows all code mode tools", () => {

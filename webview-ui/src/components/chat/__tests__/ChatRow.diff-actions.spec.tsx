@@ -90,6 +90,19 @@ describe("ChatRow - inline diff stats and actions", () => {
 		expect(screen.getByText("-1")).toBeInTheDocument()
 	})
 
+	it("shows both paths when a diff moves a file", () => {
+		renderChatRow(
+			createToolAskMessage({
+				tool: "appliedDiff",
+				path: "docs/notes.md",
+				movePath: "docs/draft.md",
+				diff: "@@ -1,1 +1,1 @@\n-old\n+new\n",
+			}),
+		)
+
+		expect(screen.getByText(/docs\/notes\.md → docs\/draft\.md/)).toBeInTheDocument()
+	})
+
 	it("uses same edit treatment for editedExistingFile", () => {
 		const diff = "@@ -1,1 +1,1 @@\n-old\n+new\n"
 		const message = createToolAskMessage({
