@@ -466,6 +466,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	isInitialized = false
 
 	runState: RunState = initialRunState
+	private shadowAbandoned = false
 	readonly runRejections: RunRejection[] = []
 	private readonly divergenceCheckEnabled: boolean
 	private readonly reportedDivergences = new Set<string>()
@@ -3691,9 +3692,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.runState = state
 
 		if (this.divergenceCheckEnabled) {
+			// Keep the legacy write rule for the prerelease comparison.
+			this.shadowAbandoned ||=
+				event.tag === "abandonRequested" || (event.tag === "abortRequested" && event.abandoned)
 			const fields = {
 				abort: this.abort,
-				abandoned: this.abandoned,
+				abandoned: this.shadowAbandoned,
 				abortReason: this.abortReason,
 				isInitialized: this.isInitialized,
 				isStreaming: this.isStreaming,
