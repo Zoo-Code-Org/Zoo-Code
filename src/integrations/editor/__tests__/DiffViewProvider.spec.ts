@@ -802,6 +802,20 @@ describe("DiffViewProvider", () => {
 			expect(result.finalContent).toBe("new content")
 		})
 
+		it("does not write if the approved path fails validation after directory preparation", async () => {
+			const validateTarget = vi
+				.fn<() => Promise<void>>()
+				.mockResolvedValueOnce(undefined)
+				.mockRejectedValueOnce(new Error("File target changed"))
+
+			await expect(
+				diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0, validateTarget),
+			).rejects.toThrow("File target changed")
+
+			const fs = await import("fs/promises")
+			expect(fs.writeFile).not.toHaveBeenCalled()
+		})
+
 		it("should not open file when openWithoutFocus is false", async () => {
 			await diffViewProvider.saveDirectly("test.ts", "new content", false, true, 1000)
 

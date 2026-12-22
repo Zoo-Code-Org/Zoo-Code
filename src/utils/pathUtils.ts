@@ -61,16 +61,16 @@ export function decodeUntrustedPathToStable(filePath: string, maxIterations = 8)
 }
 
 // Realpath of the deepest existing ancestor of `filePath` (the path itself
-// when it exists). A dangling symlink — an entry that exists but whose target
+// when it exists), with any missing segments appended. A dangling symlink — an entry that exists but whose target
 // cannot be resolved — fails realpath with ENOENT without being a
 // nonexistent path: creation flows (mkdir -p) would follow it and could
 // escape the workspace, so such entries fail closed. Returns null on
 // unexpected errors: containment for untrusted paths fails closed.
-async function realPathOfExistingAncestor(filePath: string): Promise<string | null> {
+export async function realPathOfExistingAncestor(filePath: string): Promise<string | null> {
 	let current = filePath
 	for (;;) {
 		try {
-			return await fs.promises.realpath(current)
+			return path.join(await fs.promises.realpath(current), path.relative(current, filePath))
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code
 			// Stryker disable next-line EqualityOperator,ConditionalExpression,BlockStatement: ENOENT is the only expected code on a walk toward an existing ancestor; anything else (EACCES, EIO, ...) must fail closed

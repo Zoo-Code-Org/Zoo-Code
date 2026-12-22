@@ -9,6 +9,8 @@ import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
+import { assertApprovalFileTargetUnchanged, resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
+
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 
 interface ListFilesParams {
@@ -34,10 +36,12 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			task.consecutiveMistakeCount = 0
 
-			const absolutePath = path.resolve(task.cwd, relDirPath)
-			const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+			const { absolutePath, isOutsideWorkspace } = await resolveApprovalFileTarget(task.cwd, relDirPath)
+			await assertApprovalFileTargetUnchanged(absolutePath)
 
-			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200)
+			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, {
+				followSymlinks: false,
+			})
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
 			const result = formatResponse.formatFilesList(
@@ -51,7 +55,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			const sharedMessageProps: ClineSayTool = {
 				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				path: getReadablePath(task.cwd, relDirPath),
+				path: getReadablePath(task.cwd, absolutePath),
 				isOutsideWorkspace,
 			}
 
@@ -62,6 +66,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 				return
 			}
 
+			await assertApprovalFileTargetUnchanged(absolutePath)
 			pushToolResult(result)
 		} catch (error) {
 			await handleError("listing files", error)
