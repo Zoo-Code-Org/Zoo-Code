@@ -4,7 +4,7 @@ import { providerIdentifiers } from "@roo-code/types"
 import { act, fireEvent, renderWithExtensionState, screen, waitFor } from "@/utils/test-utils"
 import SettingsView from "../SettingsView"
 
-vi.mock("../McpView", () => ({ default: () => null }))
+vi.mock("../../mcp/McpView", () => ({ default: () => null }))
 vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 vi.mock("@/utils/TelemetryClient", () => ({ telemetryClient: { capture: vi.fn() } }))
 vi.mock("../ApiConfigManager", () => ({ default: () => null }))

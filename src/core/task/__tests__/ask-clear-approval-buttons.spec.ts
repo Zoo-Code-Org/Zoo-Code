@@ -14,8 +14,7 @@ type ProviderStub = {
 // Narrow test: this file exercises one `Task.ask` behavior through an
 // `Object.create(Task.prototype)` double, so the heavy dependency subtrees
 // that only the full constructor path touches are stubbed out to cut their
-// import cost. Factories keep the real modules from executing. See
-// Task.throttle.test.ts for the same pattern.
+// import cost. Factories keep the real modules from executing.
 vi.mock("../../../api", () => ({
 	buildApiHandler: vi.fn(() => ({
 		getModel: () => ({ info: {}, id: "test-model" }),

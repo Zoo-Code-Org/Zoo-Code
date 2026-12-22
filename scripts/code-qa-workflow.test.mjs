@@ -218,7 +218,10 @@ describe("draft pull request runner use", () => {
 		it(`${name} skips heavy jobs for drafts and runs them when the PR is ready`, () => {
 			const config = fs.readFileSync(path.join(repositoryRoot, `.github/workflows/${name}.yml`), "utf8")
 			const events = config.split("\nconcurrency:")[0]
-			assert.match(events, /^    pull_request:\n        types: \[.*\bready_for_review\b.*\]$/m)
+			assert.match(
+				events,
+				/^    pull_request:\n        types: \[opened, reopened, ready_for_review, synchronize\]$/m,
+			)
 			assert.doesNotMatch(events, /^        paths(?:-ignore)?:/m)
 			if (name !== "codeql") {
 				assert.match(events, /^    merge_group:$/m)

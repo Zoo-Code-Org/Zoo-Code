@@ -6,6 +6,8 @@
 \* Model scope: Existing job eligibility is an input. YAML tests check event triggers.
 \* Findings: Six states pass. Both faults violate their expected invariants.
 \* Cost: Three TLC runs took about two seconds. No new failure was found.
+\* PR #3171 review finding 3: Trigger delivery is a model gap (1 gap).
+\* A YAML test checks all four PR triggers. Removing each CodeQL trigger failed it.
 \* Hosted queue times and runner usage are outside the model.
 CONSTANT Policy
 VARIABLES event, draft
