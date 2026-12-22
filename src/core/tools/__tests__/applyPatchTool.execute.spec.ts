@@ -1,7 +1,13 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
+import fs from "fs/promises"
+import path from "path"
+
 import type { MockedFunction } from "vitest"
 
+import type { AskApproval } from "../../../shared/tools"
+import { checkAutoApproval } from "../../auto-approval"
+import { baseState } from "../../auto-approval/__tests__/fixtures"
 import { fileExistsAtPath } from "../../../utils/fs"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
@@ -11,6 +17,7 @@ vi.mock("fs/promises", () => ({
 	default: {
 		readFile: vi.fn().mockResolvedValue("original file content\n"),
 		unlink: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
 	},
 }))
 
@@ -22,7 +29,7 @@ vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
 }))
 
-describe("ApplyPatchTool.execute - delete file success path", () => {
+describe("ApplyPatchTool.execute", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 
@@ -93,5 +100,59 @@ describe("ApplyPatchTool.execute - delete file success path", () => {
 		// attribution point, not locally by the handler.
 		expect(mockTask.recordToolUsage).not.toHaveBeenCalled()
 		expect(mockTask.recordToolError).not.toHaveBeenCalled()
+	})
+
+	it("names both move paths and requires both to match the write allowlist", async () => {
+		const patch = [
+			"*** Begin Patch",
+			"*** Update File: docs/old.md",
+			"*** Move to: docs/new.md",
+			"@@",
+			"-original file content",
+			"+updated file content",
+			"*** End Patch",
+		].join("\n")
+		const diffViewProvider = {
+			open: vi.fn(),
+			update: vi.fn(),
+			scrollToFirstDiff: vi.fn(),
+			revertChanges: vi.fn(),
+			reset: vi.fn(),
+		}
+		// The move stops at approval; only these Task and diff view members are used.
+		const task = { ...mockTask, providerRef: { deref: () => undefined }, diffViewProvider } as unknown as Task
+		const askApproval = vi.fn<AskApproval>().mockResolvedValue(false)
+
+		await tool.execute({ patch }, task, {
+			askApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "test-move",
+		})
+
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(askApproval).toHaveBeenCalledOnce()
+		const [ask, text, , isProtected, context] = askApproval.mock.calls[0]
+		expect(text && JSON.parse(text)).toMatchObject({
+			batchDiffs: [{ path: "docs/old.md" }, { path: "docs/new.md" }],
+		})
+		expect(context?.fileTargets).toEqual([
+			{ absolutePath: path.resolve(task.cwd, "docs/old.md"), isOutsideWorkspace: false },
+			{ absolutePath: path.resolve(task.cwd, "docs/new.md"), isOutsideWorkspace: false },
+		])
+		const evaluate = (allowedWriteFiles: string[]) =>
+			checkAutoApproval({
+				state: { ...baseState, allowedWriteFiles },
+				cwd: task.cwd,
+				ask,
+				text,
+				isProtected,
+				fileTargets: context?.fileTargets,
+			})
+		expect(await evaluate(["docs/old.md"])).toEqual({ decision: "ask" })
+		expect(await evaluate(["docs/new.md"])).toEqual({ decision: "ask" })
+		expect(await evaluate(["docs/**"])).toEqual({ decision: "approve" })
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
 	})
 })

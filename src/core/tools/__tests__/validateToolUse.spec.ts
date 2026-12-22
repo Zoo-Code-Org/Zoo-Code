@@ -3,7 +3,7 @@
 import { toolNamesSchema, type ModeConfig } from "@roo-code/types"
 import type { ModelInfo } from "@roo-code/types"
 
-import { modes } from "../../../shared/modes"
+import { FileRestrictionError, modes } from "../../../shared/modes"
 import { TOOL_GROUPS } from "../../../shared/tools"
 
 import { buildToolRequirements } from "../../prompts/tools/effective-tool-policy"
@@ -14,6 +14,48 @@ const architectMode = modes.find((m) => m.slug === "architect")?.slug || "archit
 const askMode = modes.find((m) => m.slug === "ask")?.slug || "ask"
 
 describe("mode-validator", () => {
+	describe("patch file restrictions", () => {
+		const mode: ModeConfig = {
+			slug: "docs-only",
+			name: "Docs only",
+			roleDefinition: "Edit documentation",
+			groups: [["edit", { fileRegex: "\\.md$" }]],
+		}
+
+		it.each([
+			{ operation: "indented add", header: "  *** Add File: ", rest: "+Notes", blocked: false },
+			{ operation: "indented add", header: "  *** Add File: ", rest: "+Notes", blocked: true },
+			{ operation: "indented delete", header: "  *** Delete File: ", rest: "", blocked: false },
+			{ operation: "indented delete", header: "  *** Delete File: ", rest: "", blocked: true },
+			{ operation: "indented update", header: "  *** Update File: ", rest: "@@\n+Notes", blocked: false },
+			{ operation: "indented update", header: "  *** Update File: ", rest: "@@\n+Notes", blocked: true },
+			{ operation: "move", header: "*** Update File: old.md\n*** Move to: ", rest: "@@\n+Notes", blocked: false },
+			{ operation: "move", header: "*** Update File: old.md\n*** Move to: ", rest: "@@\n+Notes", blocked: true },
+		])("checks $operation (blocked: $blocked)", ({ header, rest, blocked }) => {
+			const file = blocked ? "notes.txt" : "notes.md"
+			const patch = ["*** Begin Patch", header + file, ...(rest ? [rest] : []), "*** End Patch"].join("\n")
+			const args = [
+				"apply_patch",
+				mode.slug,
+				[mode],
+				undefined,
+				{ patch },
+				undefined,
+				["apply_patch"],
+			] satisfies Parameters<typeof validateToolUse>
+			const checkAllowed = () => isToolAllowedForMode(...args)
+			const validate = () => validateToolUse(...args)
+
+			if (blocked) {
+				expect(checkAllowed).toThrow(FileRestrictionError)
+				expect(validate).toThrow(FileRestrictionError)
+			} else {
+				expect(checkAllowed()).toBe(true)
+				expect(validate).not.toThrow()
+			}
+		})
+	})
+
 	describe("isToolAllowedForMode", () => {
 		describe("code mode", () => {
 			it("allows all code mode tools", () => {
