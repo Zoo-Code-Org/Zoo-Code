@@ -1,5 +1,4 @@
 import { memo, useMemo } from "react"
-import { VSCodeProgressRing } from "@vscode/webview-ui-toolkit/react"
 import { type ToolProgressStatus } from "@roo-code/types"
 import { getLanguageFromPath } from "@src/utils/getLanguageFromPath"
 import { formatPathTooltip } from "@src/utils/formatPathTooltip"
@@ -15,7 +14,6 @@ interface CodeAccordionProps {
 	code?: string
 	language: string
 	progressStatus?: ToolProgressStatus
-	isLoading?: boolean
 	isExpanded: boolean
 	isFeedback?: boolean
 	onToggleExpand: () => void
@@ -30,7 +28,6 @@ const CodeAccordion = ({
 	code = "",
 	language,
 	progressStatus,
-	isLoading,
 	isExpanded,
 	isFeedback,
 	onToggleExpand,
@@ -55,7 +52,6 @@ const CodeAccordion = ({
 		<ToolUseBlock>
 			{hasHeader && (
 				<ToolUseBlockHeader onClick={onToggleExpand} className="group">
-					{isLoading && <VSCodeProgressRing className="size-3 mr-2" />}
 					{header ? (
 						<div className="flex items-center">
 							<span className="codicon codicon-server mr-1.5"></span>

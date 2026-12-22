@@ -109,6 +109,18 @@ describe("ChatRow - inline diff stats and actions", () => {
 		expect(container.querySelector(icon)).toBeInTheDocument()
 	})
 
+	it.each(["appliedDiff", "insertContent"])("shows progress only in the row header for partial %s", (tool) => {
+		const message = { ...createToolAskMessage({ tool, path: "src/file.ts" }), partial: true }
+		const { rerender } = renderWithExtensionState(chatRow(message, true))
+
+		expect(screen.getByText(/src\/file\.ts/)).toBeVisible()
+		expect(screen.getByRole("progressbar", { hidden: true })).toBeVisible()
+		expect(screen.queryByRole("progressbar")).toBeNull()
+
+		rerender(chatRow(message, false))
+		expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull()
+	})
+
 	it.each([
 		{ ask: "command", text: "echo hi", icon: ".lucide-square-terminal" },
 		{
