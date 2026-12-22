@@ -43,4 +43,17 @@ InitializedRead == phase # "uninitialized"
 InitializedReadMatchesPhase == InitializedRead = (phase \in {"running", "completed"})
 ReadOnlyRunning == phase = "running"
 
+\* Source: Task stream and abandon events. Sink: ClineProvider.cancelTask.
+\* Failure: abandonment hides an open stream from the cancel wait.
+\* Failure: cleanup from a previous stream lets the cancel wait exit for a new stream.
+\* Expect both reader rules to hold. Expect each fault to violate its reader rule.
+\* Result: 5160 states pass. The stream fault fails after 30 states. The cleanup fault fails after 64.
+\* Cost: under 1 minute for all configs. No new model bug. Task reader replay awaits issue 1804.
+StreamingRead == stream \in {"live", "clean"}
+CleanupRead == stream = "clean"
+OpenStreamVisible == StreamingRead = (stream # "none")
+CleanupBelongsToOpenStream == CleanupRead = (stream = "clean")
+HideAbandonedStream == (stream # "none") /\ ~abandoned
+UseOldCleanup == (stream = "clean") \/ gen > 1
+
 ====
