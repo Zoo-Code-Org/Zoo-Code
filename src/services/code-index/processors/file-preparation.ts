@@ -90,8 +90,7 @@ export class FilePreparation {
 
 		return blocks.map((block, index) => {
 			const normalizedAbsolutePath = generateNormalizedAbsolutePath(block.file_path, dependencies.workspacePath)
-			const stableName = `${normalizedAbsolutePath}:${block.start_line}`
-			const pointId = uuidv5(stableName, QDRANT_CODE_BLOCK_NAMESPACE)
+			const pointId = uuidv5(block.segmentHash, QDRANT_CODE_BLOCK_NAMESPACE)
 
 			return {
 				id: pointId,
@@ -101,6 +100,7 @@ export class FilePreparation {
 					codeChunk: block.content,
 					startLine: block.start_line,
 					endLine: block.end_line,
+					segmentHash: block.segmentHash,
 				},
 			}
 		})

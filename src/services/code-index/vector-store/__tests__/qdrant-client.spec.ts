@@ -1009,20 +1009,128 @@ describe("QdrantVectorStore", () => {
 		expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledWith(expectedCollectionName)
 	})
 
-	it("should return false and log warning for non-404 errors", async () => {
-		const genericError = new Error("Network error")
-		mockQdrantClientInstance.getCollection.mockRejectedValue(genericError)
-		vitest.spyOn(console, "warn").mockImplementation(function () {})
+	it.each([
+		["top-level status", Object.assign(new Error("Not Found"), { status: 404 })],
+		["string status", Object.assign(new Error("Not Found"), { status: "404" })],
+		["not-found message", new Error("Not found")],
+	])("should treat a %s error as a missing collection", async (_name, error) => {
+		mockQdrantClientInstance.getCollection.mockRejectedValue(error)
 
-		const result = await vectorStore.collectionExists()
+		await expect(vectorStore.collectionExists()).resolves.toBe(false)
+	})
 
-		expect(result).toBe(false)
+	it.each([
+		["Error", new Error("Network error")],
+		["status object", { status: 500 }],
+	])("should rethrow non-404 errors (%s)", async (_name, error) => {
+		mockQdrantClientInstance.getCollection.mockRejectedValue(error)
+
+		await expect(vectorStore.collectionExists()).rejects.toBe(error)
 		expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledTimes(1)
-		expect(console.warn).toHaveBeenCalledWith(
-			expect.stringContaining(`Warning during getCollectionInfo for "${expectedCollectionName}"`),
-			genericError.message,
-		)
-		;(console.warn as any).mockRestore()
+		expect(mockQdrantClientInstance.getCollection).toHaveBeenCalledWith(expectedCollectionName)
+	})
+
+	describe("deletePointsByMultipleFilePaths", () => {
+		it("should skip deletion when the collection does not exist", async () => {
+			mockQdrantClientInstance.getCollection.mockRejectedValue({
+				response: { status: 404 },
+				message: "Not found",
+			})
+			const warnSpy = vitest.spyOn(console, "warn").mockImplementation(() => {})
+
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/a.ts"])).resolves.toBeUndefined()
+
+			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+			expect(warnSpy).toHaveBeenCalledWith(
+				expect.stringContaining(`Skipping deletion - collection "${expectedCollectionName}" does not exist`),
+			)
+			warnSpy.mockRestore()
+		})
+
+		it("should throw when collection lookup fails with a non-404 error", async () => {
+			const lookupError = new Error("Network error")
+			mockQdrantClientInstance.getCollection.mockRejectedValue(lookupError)
+			const errorSpy = vitest.spyOn(console, "error").mockImplementation(() => {})
+
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/a.ts"])).rejects.toThrow(lookupError)
+
+			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+			expect(errorSpy).toHaveBeenCalledWith(
+				"[QdrantVectorStore] Failed to delete points by file paths:",
+				expect.objectContaining({
+					error: lookupError.message,
+					collection: expectedCollectionName,
+					fileCount: 1,
+				}),
+			)
+			errorSpy.mockRestore()
+		})
+
+		it("should delete points with normalized path filters and wait for confirmation", async () => {
+			mockQdrantClientInstance.getCollection.mockResolvedValue({ config: {} })
+			mockQdrantClientInstance.delete.mockResolvedValue(undefined)
+
+			await vectorStore.deletePointsByMultipleFilePaths(["/test/workspace/src/a.ts", "src/b.ts"])
+
+			expect(mockQdrantClientInstance.delete).toHaveBeenCalledExactlyOnceWith(expectedCollectionName, {
+				filter: {
+					should: [
+						{
+							must: [
+								{ key: "pathSegments.0", match: { value: "src" } },
+								{ key: "pathSegments.1", match: { value: "a.ts" } },
+							],
+						},
+						{
+							must: [
+								{ key: "pathSegments.0", match: { value: "src" } },
+								{ key: "pathSegments.1", match: { value: "b.ts" } },
+							],
+						},
+					],
+				},
+				wait: true,
+			})
+		})
+
+		it("should throw and log when deleting points fails", async () => {
+			const deleteError = Object.assign(new Error("Qdrant server unavailable"), { status: 503 })
+			mockQdrantClientInstance.getCollection.mockResolvedValue({ config: {} })
+			mockQdrantClientInstance.delete.mockRejectedValue(deleteError)
+			const errorSpy = vitest.spyOn(console, "error").mockImplementation(() => {})
+
+			await expect(vectorStore.deletePointsByMultipleFilePaths(["src/a.ts"])).rejects.toThrow(deleteError)
+
+			expect(errorSpy).toHaveBeenCalledWith(
+				"[QdrantVectorStore] Failed to delete points by file paths:",
+				expect.objectContaining({
+					error: deleteError.message,
+					status: 503,
+					collection: expectedCollectionName,
+					fileCount: 1,
+				}),
+			)
+			errorSpy.mockRestore()
+		})
+
+		it("should return early without querying the collection when no paths are provided", async () => {
+			await vectorStore.deletePointsByMultipleFilePaths([])
+
+			expect(mockQdrantClientInstance.getCollection).not.toHaveBeenCalled()
+			expect(mockQdrantClientInstance.delete).not.toHaveBeenCalled()
+		})
+
+		it("should delete points by a single file path", async () => {
+			mockQdrantClientInstance.getCollection.mockResolvedValue({ config: {} })
+			const multipleSpy = vitest
+				.spyOn(vectorStore, "deletePointsByMultipleFilePaths")
+				.mockResolvedValue(undefined)
+
+			await vectorStore.deletePointsByFilePath("src/a.ts")
+
+			expect(multipleSpy).toHaveBeenCalledExactlyOnceWith(["src/a.ts"])
+			multipleSpy.mockRestore()
+		})
 	})
 	describe("deleteCollection", () => {
 		it("should delete collection when it exists", async () => {
