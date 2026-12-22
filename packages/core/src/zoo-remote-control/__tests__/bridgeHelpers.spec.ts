@@ -45,6 +45,17 @@ describe("bridgeHelpers", () => {
 		expect(partitionRemoteCommands(null)).toBeUndefined()
 	})
 
+	it("acks overflow past the batch limit as failed instead of running it late", () => {
+		const commands = Array.from({ length: 27 }, (_, i) => ({
+			commandId: `c${i}`,
+			type: "start_task",
+			payload: { text: "go" },
+		}))
+		const batch = partitionRemoteCommands({ commands: [...commands, { commandId: "", type: "nope" }] })
+		expect(batch?.commands.map((c) => c.commandId)).toEqual(Array.from({ length: 25 }, (_, i) => `c${i}`))
+		expect(batch?.invalidCommandIds).toEqual(["c25", "c26"])
+	})
+
 	it("finds a blocking ask when a later say was appended", () => {
 		const messages = [
 			{ ts: 42, type: "ask", partial: false },
