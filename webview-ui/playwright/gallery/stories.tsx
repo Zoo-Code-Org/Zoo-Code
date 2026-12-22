@@ -677,6 +677,12 @@ export const stories: Record<string, Story> = {
 			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
 		return <TaskHeaderTimestampStory />
 	},
+	"task-header-remote-session": async (props) => {
+		const { TaskHeaderRemoteSessionStory } =
+			await import("@/components/chat/__tests__/TaskHeaderRemoteSession.visual.fixture")
+		const state = props?.state === "active" || props?.state === "unavailable" ? props.state : "offer"
+		return <TaskHeaderRemoteSessionStory state={state} />
+	},
 	"task-item-footer-absolute": async () => {
 		const { TaskItemFooterAbsoluteStory } =
 			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")

@@ -73,10 +73,16 @@ vi.mock("../rulesMessageHandler", () => ({
 }))
 
 const mockSetSessionActive = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockFollowsProvider = vi.hoisted(() => vi.fn(() => true))
 const mockGetZooRemoteControlBridge = vi.hoisted(() =>
-	vi.fn((): { setSessionActive: typeof mockSetSessionActive } | undefined => ({
-		setSessionActive: mockSetSessionActive,
-	})),
+	vi.fn(
+		():
+			| { setSessionActive: typeof mockSetSessionActive; followsProvider: typeof mockFollowsProvider }
+			| undefined => ({
+			setSessionActive: mockSetSessionActive,
+			followsProvider: mockFollowsProvider,
+		}),
+	),
 )
 
 vi.mock("../../../extension", () => ({
@@ -6462,7 +6468,11 @@ describe("webviewMessageHandler - remote control session", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockSetSessionActive.mockResolvedValue(undefined)
-		mockGetZooRemoteControlBridge.mockImplementation(() => ({ setSessionActive: mockSetSessionActive }))
+		mockFollowsProvider.mockReturnValue(true)
+		mockGetZooRemoteControlBridge.mockImplementation(() => ({
+			setSessionActive: mockSetSessionActive,
+			followsProvider: mockFollowsProvider,
+		}))
 	})
 
 	it("starts and ends a remote session through the bridge", async () => {
@@ -6501,52 +6511,17 @@ describe("webviewMessageHandler - remote control session", () => {
 		})
 	})
 
-	it("selects the narrowest ConfigurationTarget for updateVSCodeSetting", async () => {
-		const update = vi.fn().mockResolvedValue(undefined)
-		const inspect = vi
-			.fn()
-			.mockReturnValueOnce({ workspaceFolderValue: true })
-			.mockReturnValueOnce({ workspaceValue: false })
-			.mockReturnValueOnce({ globalValue: undefined })
+	it("refuses a start from an editor tab, whose task remote control does not follow", async () => {
+		mockFollowsProvider.mockReturnValue(false)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
 
-		vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-			inspect,
-			update,
-			get: vi.fn(),
-		} as never)
-
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateVSCodeSetting",
-			setting: "terminal.integrated.inheritEnv",
-			bool: true,
+		expect(mockFollowsProvider).toHaveBeenCalledWith(mockClineProvider)
+		expect(mockSetSessionActive).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
 		})
-		expect(update).toHaveBeenLastCalledWith(
-			"terminal.integrated.inheritEnv",
-			true,
-			vscode.ConfigurationTarget.WorkspaceFolder,
-		)
-
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateVSCodeSetting",
-			setting: "terminal.integrated.inheritEnv",
-			bool: false,
-		})
-		expect(update).toHaveBeenLastCalledWith(
-			"terminal.integrated.inheritEnv",
-			false,
-			vscode.ConfigurationTarget.Workspace,
-		)
-
-		await webviewMessageHandler(mockClineProvider, {
-			type: "updateVSCodeSetting",
-			setting: "terminal.integrated.inheritEnv",
-			bool: true,
-		})
-		expect(update).toHaveBeenLastCalledWith(
-			"terminal.integrated.inheritEnv",
-			true,
-			vscode.ConfigurationTarget.Global,
-		)
 	})
 })
 

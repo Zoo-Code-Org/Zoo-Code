@@ -118,14 +118,17 @@ describe("projectClineMessageForRemote", () => {
 			}),
 		})
 		expect(shaped.text!.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
-		expect(JSON.parse(shaped.text!)).toEqual(expect.any(Object))
+		// Strings halve together until six of them fit: 48,000 -> 24,000 -> 12,000 characters each.
+		const marker = `\n…[truncated ${chunk.length - 12_000} chars]`
+		const kept = `${"z".repeat(12_000 - marker.length)}${marker}`
+		expect(JSON.parse(shaped.text!)).toEqual({ a: kept, b: kept, c: kept, d: kept, e: kept, f: kept })
 	})
 
 	it("keeps valid JSON when a wide tool object is still over budget after string shrinking", () => {
-		const fields: Record<string, string> = {}
-		for (let i = 0; i < 200; i++) {
-			fields[`k${i}`] = "z".repeat(600)
-		}
+		// Numbers cannot be shrunk like strings, so this stays over the budget after string halving.
+		const fields = Object.fromEntries(
+			Array.from({ length: 2000 }, (_, i) => [`k${i}`, Array.from({ length: 20 }, () => 123456789)]),
+		)
 		const shaped = projectClineMessageForRemote({
 			ts: 1,
 			type: "ask",
@@ -133,7 +136,16 @@ describe("projectClineMessageForRemote", () => {
 			text: JSON.stringify(fields),
 		})
 		expect(shaped.text!.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
-		expect(JSON.parse(shaped.text!)).toEqual(expect.any(Object))
+		expect(JSON.parse(shaped.text!)).toEqual(Object.fromEntries(Object.entries(fields).slice(0, 459)))
+	})
+
+	it("keeps the leading items of a top-level array that is still over budget after string halving", () => {
+		const grid = Array.from({ length: 20 }, () =>
+			Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => 1))),
+		)
+		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: JSON.stringify(grid) }).text!
+		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
+		expect(JSON.parse(text)).toEqual(grid.slice(0, 5))
 	})
 
 	it("recursively truncates nested tool JSON strings beyond top-level keys", () => {
@@ -281,7 +293,13 @@ describe("projectClineMessageForRemote", () => {
 			text: JSON.stringify(nested),
 		}).text!
 		expect(Date.now() - started).toBeLessThan(1_000)
-		expect(() => JSON.parse(text)).not.toThrow()
+		// Halving each blob once to 24,000 characters brings the three leaves under the budget.
+		const cap = REMOTE_MESSAGE_TEXT_MAX_CHARS / 2
+		const marker = `\n…[truncated ${REMOTE_MESSAGE_TEXT_MAX_CHARS - cap} chars]`
+		const keptLeaf = { blob: `${"z".repeat(cap - marker.length)}${marker}`, keep: "ok" }
+		let expected: unknown = [keptLeaf, keptLeaf, keptLeaf]
+		for (let depth = 0; depth < 200; depth += 1) expected = [expected]
+		expect(JSON.parse(text)).toEqual(expected)
 		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
 	})
 

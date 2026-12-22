@@ -6,7 +6,7 @@ export type ZooRemoteCommandHostTask = {
 	hasPendingAsk: () => boolean
 	/** Timestamp of the ask currently blocking the task, when one is pending. */
 	pendingAskTs: () => number | undefined
-	/** Ask type of the ask currently blocking the task, when one is pending. */
+	/** Whether a terminal command is running in the task, so a terminal operation can continue or abort it. */
 	hasRunningCommand: () => boolean
 	approveAsk: (payload?: { text?: string; images?: string[] }) => void
 	denyAsk: (payload?: { text?: string; images?: string[] }) => void
@@ -98,7 +98,7 @@ function approvalAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteComm
 	return undefined
 }
 
-function hasContent(payload: ZooRemoteCommand["payload"]): boolean {
+function hasContent(payload: ZooRemoteCommand["payload"]): payload is NonNullable<ZooRemoteCommand["payload"]> {
 	return Boolean(payload?.text?.trim()) || (payload?.images?.length ?? 0) > 0
 }
 
@@ -175,10 +175,10 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await bound.task.submitMessage(command.payload?.text ?? "", command.payload?.images)
+					await bound.task.submitMessage(command.payload.text ?? "", command.payload.images)
 					// The message has landed. Keep the claim if the follow-up mode switch fails.
 					applied = true
-					if (command.payload?.mode) {
+					if (command.payload.mode) {
 						if (!host.isLifecycleCurrent(epoch)) {
 							return
 						}
@@ -296,8 +296,8 @@ export async function executeRemoteCommand(options: {
 						return
 					}
 					await host.startNewTask({
-						text: command.payload?.text,
-						images: command.payload?.images,
+						text: command.payload.text,
+						images: command.payload.images,
 					})
 					applied = true
 					break
@@ -319,9 +319,9 @@ export async function executeRemoteCommand(options: {
 						return
 					}
 					await host.endRemoteSession()
+					applied = true
 					// Ending the session invalidates this epoch, so the shared ack below would be skipped.
 					await client.ackCommand({ commandId: command.commandId, status: "acked" })
-					applied = true
 					return
 				default: {
 					const _exhaustive: never = command.type
