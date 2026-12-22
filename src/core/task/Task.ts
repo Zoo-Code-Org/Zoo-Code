@@ -156,7 +156,15 @@ import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
-import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
+import {
+	abandoned,
+	abort,
+	abortReason,
+	initialRunState,
+	type Ask,
+	type RunEvent,
+	type RunState,
+} from "./run-state/runState"
 import { applyRunEvent, type RunRejection } from "./run-state/runStateShadow"
 import {
 	divergenceKey,
@@ -455,10 +463,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	interactiveAsk?: ClineMessage
 
 	didFinishAbortingStream = false
-	abandoned = false
 	isInitialized = false
 
 	runState: RunState = initialRunState
+	private shadowAbandoned = false
 	readonly runRejections: RunRejection[] = []
 	private readonly divergenceCheckEnabled: boolean
 	private readonly reportedDivergences = new Set<string>()
@@ -3640,6 +3648,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "completionAccepted", askTs })
 	}
 
+	get abandoned(): boolean {
+		return abandoned(this.runState)
+	}
+
 	get abort(): boolean {
 		return abort(this.runState)
 	}
@@ -3653,9 +3665,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbort(isAbandoned: boolean): void {
-		if (isAbandoned) {
-			this.abandoned = true
-		}
 		// The S4a write guard compares this counter with the value a queued write
 		// captured when it started, so every cancellation must advance it and it
 		// must never go backwards. Main moved the abort flag into the run-state
@@ -3667,7 +3676,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbandon(): void {
-		this.abandoned = true
 		this.driveRunEvent({ tag: "abandonRequested" })
 	}
 
@@ -3684,9 +3692,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.runState = state
 
 		if (this.divergenceCheckEnabled) {
+			// Keep the legacy write rule for the prerelease comparison.
+			this.shadowAbandoned ||=
+				event.tag === "abandonRequested" || (event.tag === "abortRequested" && event.abandoned)
 			const fields = {
 				abort: this.abort,
-				abandoned: this.abandoned,
+				abandoned: this.shadowAbandoned,
 				abortReason: this.abortReason,
 				isInitialized: this.isInitialized,
 				isStreaming: this.isStreaming,
