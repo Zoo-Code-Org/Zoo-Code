@@ -12,6 +12,7 @@ import { VercelAiGatewayEmbedder } from "../embedders/vercel-ai-gateway"
 import { BedrockEmbedder } from "../embedders/bedrock"
 import { OpenRouterEmbedder } from "../embedders/openrouter"
 import type { CodeIndexConfig } from "../interfaces/config"
+import { ProviderPacerRegistry } from "../provider-pacer"
 
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -58,6 +59,7 @@ const mockGetDefaultModelId = getDefaultModelId as MockedFunction<typeof getDefa
 const mockGetModelDimension = getModelDimension as MockedFunction<typeof getModelDimension>
 
 describe("CodeIndexServiceFactory", () => {
+	const pacers = new ProviderPacerRegistry()
 	let factory: CodeIndexServiceFactory
 	let embedderFactory: EmbedderFactory
 	let vectorStoreFactory: VectorStoreFactory
@@ -75,7 +77,7 @@ describe("CodeIndexServiceFactory", () => {
 
 		mockCacheManager = {}
 
-		factory = new CodeIndexServiceFactory(mockConfigManager, "/test/workspace", mockCacheManager)
+		factory = new CodeIndexServiceFactory(mockConfigManager, "/test/workspace", mockCacheManager, pacers)
 	})
 
 	describe("createEmbedder", () => {

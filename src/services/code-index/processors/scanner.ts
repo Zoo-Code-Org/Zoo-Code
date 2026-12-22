@@ -30,6 +30,8 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
 import { sanitizeErrorMessage } from "../shared/validation-helpers"
 import { Package } from "../../../shared/package"
+import { ProviderPacerRegistry } from "../provider-pacer"
+import { createPacedEmbeddings } from "../shared/retry-policy"
 
 export class DirectoryScanner implements IDirectoryScanner {
 	private readonly batchSegmentThreshold: number
@@ -41,6 +43,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 		private readonly cacheManager: CacheManager,
 		private readonly ignoreInstance: Ignore,
 		batchSegmentThreshold?: number,
+		private readonly pacers: Pick<ProviderPacerRegistry, "get"> = new ProviderPacerRegistry(),
 	) {
 		// Get the configurable batch size from VSCode settings, fallback to default
 		// If not provided in constructor, try to get from VSCode settings
@@ -211,6 +214,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 												scanWorkspace,
 												onError,
 												onBlocksIndexed,
+												signal,
 											),
 										)
 										activeBatchPromises.add(batchPromise)
@@ -302,7 +306,15 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 				// Queue final batch processing
 				const batchPromise = batchLimiter(() =>
-					this.processBatch(batchBlocks, batchTexts, batchFileInfos, scanWorkspace, onError, onBlocksIndexed),
+					this.processBatch(
+						batchBlocks,
+						batchTexts,
+						batchFileInfos,
+						scanWorkspace,
+						onError,
+						onBlocksIndexed,
+						signal,
+					),
 				)
 				activeBatchPromises.add(batchPromise)
 
@@ -393,16 +405,24 @@ export class DirectoryScanner implements IDirectoryScanner {
 		scanWorkspace: string,
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
+		signal?: AbortSignal,
 	): Promise<void> {
 		if (batchBlocks.length === 0) return
 
 		let attempts = 0
 		let success = false
 		let lastError: Error | null = null
+		let embeddings: number[][] | undefined
 
 		while (attempts < MAX_BATCH_RETRIES && !success) {
 			attempts++
 			try {
+				// Embed once, before the deletion: a Stop during the paced wait keeps the old points,
+				// and retries after a deletion have no cancellable wait.
+				const batchEmbeddings = (embeddings ??= (
+					await createPacedEmbeddings(this.embedder, this.pacers, batchTexts, signal)
+				).embeddings)
+
 				// --- Deletion Step ---
 				const uniqueFilePaths = [
 					...new Set(
@@ -444,9 +464,6 @@ export class DirectoryScanner implements IDirectoryScanner {
 				}
 				// --- End Deletion Step ---
 
-				// Create embeddings for batch
-				const { embeddings } = await this.embedder.createEmbeddings(batchTexts)
-
 				// Prepare points for Qdrant
 				const points = batchBlocks.map((block, index) => {
 					const normalizedAbsolutePath = generateNormalizedAbsolutePath(block.file_path, scanWorkspace)
@@ -456,7 +473,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 					return {
 						id: pointId,
-						vector: embeddings[index],
+						vector: batchEmbeddings[index],
 						payload: {
 							filePath: generateRelativeFilePath(normalizedAbsolutePath, scanWorkspace),
 							codeChunk: block.content,
@@ -477,6 +494,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 				}
 				success = true
 			} catch (error) {
+				// A stop before the embeddings exist is not a failure. After that, finish the store steps.
+				if (signal?.aborted && !embeddings) return
 				lastError = error as Error
 				console.error(
 					`[DirectoryScanner] Error processing batch (attempt ${attempts}) in workspace ${scanWorkspace}:`,

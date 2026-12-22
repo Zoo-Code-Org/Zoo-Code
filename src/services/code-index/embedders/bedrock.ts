@@ -12,6 +12,7 @@ import { getDefaultModelId } from "../../../shared/embeddingModels"
 import { Package } from "../../../shared/package"
 import { t } from "../../../i18n"
 import { withValidationErrorHandling, formatEmbeddingError } from "../shared/validation-helpers"
+import { makeRateLimitScope } from "../provider-pacer"
 import { TelemetryEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -21,6 +22,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 export class BedrockEmbedder implements IEmbedder {
 	private bedrockClient: BedrockRuntimeClient
 	private readonly defaultModelId: string
+	readonly rateLimitScope: string
 
 	/**
 	 * Creates a new Amazon Bedrock embedder
@@ -54,6 +56,7 @@ export class BedrockEmbedder implements IEmbedder {
 		})
 
 		this.defaultModelId = modelId || getDefaultModelId("bedrock")
+		this.rateLimitScope = makeRateLimitScope("bedrock", undefined, `${region}|${profile ?? ""}`)
 	}
 
 	/**
