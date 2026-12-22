@@ -167,6 +167,36 @@ describe("ApplyPatchTool.execute deletion", () => {
 		expect(mockTask.didEditFile).toBe(false)
 	})
 
+	it("asks for a requested protected path even when its link points elsewhere", async () => {
+		const rules = path.join(fixture, "external-rules")
+		await fs.mkdir(rules)
+		const file = path.join(rules, "policy.md")
+		await fs.writeFile(file, "keep")
+		await fs.symlink(rules, path.join(workspaceRoot, ".roo"), "junction")
+		mockTask.rooProtectedController = new RooProtectedController(workspaceRoot)
+		useAutoApproval({ ...baseState, alwaysAllowWrite: true, alwaysAllowWriteOutsideWorkspace: true })
+
+		await requestDeletion(".roo/policy.md")
+
+		expect(mockAskApproval.mock.calls[0][3]).toBe(true)
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("asks for a resolved protected path reached through a plain alias", async () => {
+		const rules = path.join(workspaceRoot, ".roo", "rules")
+		await fs.mkdir(rules, { recursive: true })
+		const file = path.join(rules, "policy.md")
+		await fs.writeFile(file, "keep")
+		await fs.symlink(rules, path.join(workspaceRoot, "alias"), "junction")
+		mockTask.rooProtectedController = new RooProtectedController(workspaceRoot)
+		useAutoApproval({ ...baseState, alwaysAllowWrite: true })
+
+		await requestDeletion("alias/policy.md")
+
+		expect(mockAskApproval.mock.calls[0][3]).toBe(true)
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
 	it("asks before deleting a protected path under a linked workspace root", async () => {
 		const linkedRoot = path.join(fixture, "linked-workspace")
 		await fs.symlink(workspaceRoot, linkedRoot, "junction")
@@ -195,6 +225,20 @@ describe("ApplyPatchTool.execute deletion", () => {
 
 		await requestDeletion(file)
 
+		expect(JSON.parse(mockAskApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ path: "src/obsolete.ts" })
+		await expect(fs.lstat(file)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it("deletes an outside entry after explicit approval", async () => {
+		const outside = path.join(fixture, "outside")
+		await fs.mkdir(outside)
+		const file = path.join(outside, "obsolete.txt")
+		await fs.writeFile(file, "remove")
+		await fs.symlink(outside, path.join(workspaceRoot, "alias"), "junction")
+
+		await requestDeletion("alias/obsolete.txt")
+
+		expect(mockAskApproval).toHaveBeenCalled()
 		await expect(fs.lstat(file)).rejects.toMatchObject({ code: "ENOENT" })
 	})
 

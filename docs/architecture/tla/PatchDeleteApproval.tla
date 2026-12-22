@@ -5,8 +5,9 @@
 \* Invariants: NoUnapprovedDelete and NoFalsePrompt for the modeled allowlist decision.
 \* Oracle: reqAllowed, targetAllowed, lexicalProtected, physicalProtected, linkedRoot.
 \* Review #3046: 3 added (two High, one Medium); 1 gap (Task.ask integration coverage).
+\* Review 2: 1 added (model precedence); 4 gaps in code/tests now have real tests.
 \* Expected: base passes; NoRequested, NoPhysical, and NoRootEquivalence fail.
-\* Result: base 36 states passes; faults fail at 35, 39, and 36 states.
+\* Result: base 64 states passes; NoRequested, NoPhysical, NoRootEquivalence fail at 41, 59, 58.
 \* Replay: three real deletion tests failed on the original PR head and pass after the fix.
 \* Cost: TLC takes under 3 seconds for four configs. Agent time is not measured.
 \* Limit: path matching and filesystem changes are oracles. Tests check actual paths.
@@ -33,10 +34,10 @@ EffectiveTargetAllowed == targetAllowed /\ (RootEquivalence \/ ~linkedRoot)
 Decide ==
     /\ phase = "select"
     /\ phase' = "done"
-    /\ approved' = EffectiveTargetAllowed
-                    /\ (~CheckRequested \/ reqAllowed)
-                    /\ ~lexicalProtected
-                    /\ (~CheckPhysical \/ ~physicalProtected)
+    /\ approved' = (EffectiveTargetAllowed
+                     /\ (~CheckRequested \/ reqAllowed)
+                     /\ ~lexicalProtected
+                     /\ (~CheckPhysical \/ ~physicalProtected))
     /\ UNCHANGED <<reqAllowed, targetAllowed, lexicalProtected, physicalProtected, linkedRoot>>
 
 Next == Decide

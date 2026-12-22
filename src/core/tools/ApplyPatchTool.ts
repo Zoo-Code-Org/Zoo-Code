@@ -260,7 +260,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const isProtected =
 			isWriteProtected || Boolean(task.rooProtectedController?.isWriteProtected(resolvedRelativeTarget))
 		const isOutsideWorkspace = isResolvedDirectoryOutsideWorkspace(parent)
-		const displayPath = isOutsideWorkspace ? target : getReadablePath(task.cwd, target)
+		const displayPath = isOutsideWorkspace ? target : getReadablePath(resolvedCwd, target)
 		const completeMessage = JSON.stringify({
 			tool: "appliedDiff",
 			path: displayPath,
