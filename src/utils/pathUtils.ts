@@ -12,36 +12,22 @@ import { getErrorCode } from "./errorCode"
 export function isPathOutsideWorkspace(filePath: string, operation?: "remove-entry"): boolean {
 	const absolutePath = resolveForContainment(filePath)
 	const roots = workspaceRootsForContainment().filter(isProjectRoot)
-	const namedRoots = roots.filter((root) => {
-		if (isPathInRoot(root, absolutePath)) return true
-		if (!isNamedPathInRoot(root, absolutePath)) return false
-		// Confirm the requested root prefix itself, before resolving any links
-		// below it. A distinct Windows directory can have the same folded name.
-		try {
-			const requestedRoot = fs.lstatSync(absolutePath.slice(0, root.length), { bigint: true })
-			const configuredRoot = fs.lstatSync(root, { bigint: true })
-			return requestedRoot.dev === configuredRoot.dev && requestedRoot.ino === configuredRoot.ino
-		} catch {
-			return false
-		}
-	})
-	if (namedRoots.length === 0) return true
+	// Tools reopen the supplied path. A directory spelling that differs in case
+	// from every configured root must still go through outside approval.
+	if (!roots.some((root) => isPathInRoot(root, absolutePath))) return true
 
 	// A workspace link can point outside every open folder.
 	const target = tryResolveWorkspaceTarget(absolutePath)
 	if (target === undefined) return true
 	// The final target and the directory containing an entry can belong to
 	// different roots. Unlink acts on the directory entry.
-	const candidates = [...new Set([...namedRoots, ...roots])]
 	const inside = (candidate: string) =>
-		candidates.some((root) => {
+		roots.some((root) => {
 			const resolved = tryResolveWorkspaceTarget(root)
 			return resolved !== undefined && isProjectRoot(resolved) && isResolvedPathInRoot(resolved, candidate)
 		})
 	if (!inside(target)) return true
-	// A folded spelling selects a candidate on Windows. Confirm where the
-	// name lives before granting ordinary access through that spelling.
-	if (operation !== "remove-entry" && namedRoots.some((root) => isPathInRoot(root, absolutePath))) return false
+	if (operation !== "remove-entry") return false
 	const parent = tryResolveWorkspaceTarget(path.dirname(absolutePath))
 	return parent === undefined || !inside(parent)
 }

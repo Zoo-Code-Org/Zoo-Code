@@ -111,6 +111,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
+			// Known destination refusals must stop the patch before any file is changed.
+			for (const { movePath } of changes) {
+				if (movePath && !(await this.validateMoveDestination(movePath, task, callbacks))) return
+			}
+
 			// Process each file change
 			for (const change of changes) {
 				const relPath = change.path
@@ -135,7 +140,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					await this.handleDeleteFile(absolutePath, relPath, task, callbacks, isWriteProtected)
 				} else if (change.type === "update") {
 					// Update file
-					await this.handleUpdateFile(change, absolutePath, relPath, task, callbacks, isWriteProtected)
+					const canContinue = await this.handleUpdateFile(
+						change,
+						absolutePath,
+						relPath,
+						task,
+						callbacks,
+						isWriteProtected,
+					)
+					if (canContinue === false) return
 				}
 			}
 
@@ -295,6 +308,29 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task.processQueuedMessages()
 	}
 
+	private async validateMoveDestination(movePath: string, task: Task, callbacks: ToolCallbacks): Promise<boolean> {
+		if (!task.rooIgnoreController?.validateAccess(movePath)) {
+			await task.say("rooignore_error", movePath)
+			callbacks.pushToolResult(formatResponse.rooIgnoreError(movePath))
+			return false
+		}
+
+		const absolutePath = path.resolve(task.cwd, movePath)
+		const reason = task.rooProtectedController?.isWriteProtected(movePath)
+			? "write-protected path"
+			: !isPathInsideExactWorkspace(absolutePath) || isPathOutsideWorkspace(absolutePath)
+				? "path outside workspace"
+				: undefined
+		if (!reason) return true
+
+		task.consecutiveMistakeCount++
+		task.recordToolError("apply_patch")
+		const errorMessage = `Cannot move file to ${reason}: ${movePath}`
+		await task.say("error", errorMessage)
+		callbacks.pushToolResult(formatResponse.toolError(errorMessage))
+		return false
+	}
+
 	private async handleUpdateFile(
 		change: ApplyPatchFileChange,
 		absolutePath: string,
@@ -302,7 +338,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task: Task,
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
-	): Promise<void> {
+	): Promise<false | void> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file exists
@@ -362,8 +398,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			diffStats,
 		} satisfies ClineSayTool)
 
-		// Show diff view if focus disruption prevention is disabled
-		if (!isPreventFocusDisruptionEnabled) {
+		// Move approval shows the chat diff without editing the source document.
+		const showEditorPreview = !change.movePath && !isPreventFocusDisruptionEnabled
+		if (showEditorPreview) {
 			await task.diffViewProvider.open(relPath)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
@@ -372,7 +409,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
 
 		if (!didApprove) {
-			if (!isPreventFocusDisruptionEnabled) {
+			if (showEditorPreview) {
 				await task.diffViewProvider.revertChanges()
 			}
 			pushToolResult("Changes were rejected by the user.")
@@ -384,39 +421,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		if (change.movePath) {
 			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
 
-			// Validate destination path access permissions
-			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
-			if (!moveAccessAllowed) {
-				await task.say("rooignore_error", change.movePath)
-				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+			// Rules or workspace folders may have changed while approval was pending.
+			if (!(await this.validateMoveDestination(change.movePath, task, callbacks))) {
 				await task.diffViewProvider.reset()
-				return
-			}
-
-			// Check if destination path is write-protected
-			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
-			if (isMovePathWriteProtected) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
-				return
-			}
-
-			// Check if destination path is outside workspace
-			// Keep move eligibility within the original workspace spelling.
-			const isMoveOutsideWorkspace =
-				!isPathInsideExactWorkspace(moveAbsolutePath) || isPathOutsideWorkspace(moveAbsolutePath)
-			if (isMoveOutsideWorkspace) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				await task.diffViewProvider.reset()
-				return
+				return false
 			}
 
 			// Save new content to the new path
@@ -439,7 +447,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			try {
 				await fs.unlink(absolutePath)
 			} catch (error) {
-				console.error(`Failed to delete original file after move: ${error}`)
+				task.didEditFile = true
+				await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
+				throw new Error(
+					`Wrote '${change.movePath}' but could not delete the source '${relPath}'. The move is incomplete.`,
+					{ cause: error },
+				)
 			}
 
 			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
@@ -456,7 +469,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		task.didEditFile = true
 
-		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false)
+		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false, change.movePath)
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()

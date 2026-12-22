@@ -459,10 +459,11 @@ export class DiffViewProvider {
 	 * @param task Task instance to get protocol info
 	 * @param cwd Current working directory for path resolution
 	 * @param isNewFile Whether this is a new file or an existing file being modified
+	 * @param resultPath The destination when it differs from the path in the editor.
 	 * @returns Formatted message (JSON)
 	 */
-	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean): Promise<string> {
-		if (!this.relPath) {
+	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean, resultPath = this.relPath): Promise<string> {
+		if (!resultPath) {
 			throw new Error("No file path available in DiffViewProvider")
 		}
 
@@ -471,7 +472,7 @@ export class DiffViewProvider {
 			// Create say object for UI feedback
 			const say: ClineSayTool = {
 				tool: isNewFile ? "newFileCreated" : "editedExistingFile",
-				path: getReadablePath(cwd, this.relPath),
+				path: getReadablePath(cwd, resultPath),
 				diff: this.userEdits,
 			}
 
@@ -497,7 +498,7 @@ export class DiffViewProvider {
 			user_edits?: string
 			problems?: string
 		} = {
-			path: this.relPath,
+			path: resultPath,
 			operation: isNewFile ? "created" : "modified",
 			notice: notices.join(" "),
 		}

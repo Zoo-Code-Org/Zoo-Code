@@ -227,6 +227,15 @@ describe("DiffViewProvider", () => {
 		} as unknown as DecorationController
 	})
 
+	it("reports an explicit write destination independently of the editor path", async () => {
+		const result = await diffViewProvider.pushToolWriteResult(mockTask, mockCwd, false, "destination.txt")
+		expect(JSON.parse(result)).toMatchObject({ path: "destination.txt", operation: "modified" })
+		expect(JSON.parse(await diffViewProvider.pushToolWriteResult(mockTask, mockCwd, false))).toMatchObject({
+			path: "test.txt",
+			operation: "modified",
+		})
+	})
+
 	describe("update method", () => {
 		it("should preserve empty last line when original content has one", async () => {
 			diffViewProvider.originalContent = "Original content\n"

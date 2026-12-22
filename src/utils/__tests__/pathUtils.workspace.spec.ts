@@ -120,66 +120,37 @@ describe("workspace paths on disk", () => {
 		},
 	)
 
-	it.runIf(process.platform === "win32")(
-		"uses actual directory casing while keeping distinct siblings outside",
-		async () => {
-			expect(isPathOutsideWorkspace(path.join(parent, "PROJECTA", "new.txt"))).toBe(false)
-			const native = fs.realpathSync.native
-			const otherFile = path.join(temp, "THIRD", "existing.txt")
-			const realpath = vi
-				.spyOn(fs.realpathSync, "native")
-				.mockImplementation((filePath, options) =>
-					String(filePath).toLowerCase() === otherFile.toLowerCase() ? otherFile : native(filePath, options),
-				)
-			expect(isPathOutsideWorkspace(otherFile)).toBe(true)
-			expect(realpath.mock.calls.some(([file]) => String(file).toLowerCase() === third.toLowerCase())).toBe(true)
-		},
-	)
+	it.runIf(process.platform === "win32")("requires outside approval for a differently cased root name", async () => {
+		const requested = path.join(temp, "THIRD", "existing.txt")
+		const inside = path.join(third, "existing.txt")
+		await writeFile(inside, "inside")
+		// Confirm the filesystem resolves both names to the same file.
+		expect(await realpath(requested)).toBe(await realpath(inside))
+		expect(isPathOutsideWorkspace(requested)).toBe(true)
+		expect(canUseExternalFileGrant(requested)).toBe(false)
+		expect(isPathOutsideWorkspace(inside)).toBe(false)
+		expect(isPathOutsideWorkspace(path.join(parent, "PROJECTA", "new.txt"))).toBe(false)
+	})
 
-	it.runIf(process.platform === "win32")(
-		"checks the resolved parent of a removed entry as well as its target",
-		async () => {
-			const canonical = fs.realpathSync.native(third)
-			// Use the same parent spelling for the workspace and requested entry.
-			// The temporary directory can itself have a Windows alias.
-			Object.defineProperty(vscode.workspace, "workspaceFolders", {
-				configurable: true,
-				value: [{ uri: { fsPath: canonical } }],
-			})
-			const sibling = path.join(path.dirname(canonical), "THIRD")
-			const entry = path.join(sibling, "link.txt")
-			const target = path.join(canonical, "target.txt")
-			const normal = path.join(canonical, "normal.txt")
-			await writeFile(target, "target")
-			const native = fs.realpathSync.native
-			// Model the native spellings of distinct case-sensitive directories.
-			vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) => {
-				const normalizeDrive = (value: string) => value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase())
-				if (
-					[entry, path.join(sibling, "redirect", "link.txt")].some(
-						(file) => normalizeDrive(String(filePath)) === normalizeDrive(file),
-					)
-				)
-					return target
-				if (normalizeDrive(String(filePath)) === normalizeDrive(sibling)) return sibling
-				if (normalizeDrive(String(filePath)) === normalizeDrive(path.join(sibling, "redirect")))
-					return canonical
-				return native(filePath, options)
-			})
-			const lookup = fs.lstatSync
-			vi.spyOn(fs, "lstatSync").mockImplementation((filePath, options) => {
-				const stat = lookup(filePath, options)
-				if (String(filePath).endsWith("\\THIRD") && typeof stat?.ino === "bigint") {
-					stat.ino += 1n
-				}
-				return stat
-			})
-			expect(isPathOutsideWorkspace(path.join(sibling, "redirect", "link.txt"))).toBe(true)
-			expect(isPathOutsideWorkspace(entry)).toBe(true)
-			expect(isPathOutsideWorkspace(entry, "remove-entry")).toBe(true)
-			expect(isPathOutsideWorkspace(normal, "remove-entry")).toBe(false)
-		},
-	)
+	it("checks the directory containing a removed entry as well as its final target", async () => {
+		const entry = path.join(third, "forward", "item.txt")
+		const target = path.join(third, "item.txt")
+		await writeFile(target, "inside")
+
+		const native = fs.realpathSync.native
+		const realTarget = native(target)
+		const realOutside = native(outside)
+		vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) => {
+			const supplied = String(filePath)
+			if (supplied.toLowerCase() === entry.toLowerCase()) return realTarget
+			if (supplied.toLowerCase() === path.dirname(entry).toLowerCase()) return realOutside
+			return native(filePath, options)
+		})
+
+		expect(isPathOutsideWorkspace(entry)).toBe(false)
+		expect(isPathOutsideWorkspace(entry, "remove-entry")).toBe(true)
+		expect(isPathOutsideWorkspace(target, "remove-entry")).toBe(false)
+	})
 
 	it.runIf(process.platform === "win32")("allows different casing for a directly named volume file", async () => {
 		const canonical = await realpath(temp)
@@ -238,7 +209,7 @@ describe("workspace paths on disk", () => {
 			configurable: true,
 			value: [{ uri: { fsPath: nested } }],
 		})
-		expect(isPathOutsideWorkspace(alternate)).toBe(false)
+		expect(isPathOutsideWorkspace(alternate)).toBe(true)
 		expect(isPathInsideExactWorkspace(alternate)).toBe(false)
 		expect(isPathInsideExactWorkspace(exact)).toBe(true)
 	})
