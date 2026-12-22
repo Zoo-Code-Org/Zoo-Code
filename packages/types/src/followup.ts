@@ -5,11 +5,24 @@ import { z } from "zod"
  * This represents the data structure for follow-up questions that the LLM can ask
  * to gather more information needed to complete a task.
  */
+export interface FollowUpStep {
+	/** The question text for this step */
+	question: string
+	/** Suggested answers for this step */
+	suggest?: Array<SuggestionItem>
+	/** Whether multiple suggestions can be picked simultaneously */
+	multiSelect?: boolean
+}
+
 export interface FollowUpData {
 	/** The question being asked by the LLM */
 	question?: string
 	/** Array of suggested answers that the user can select */
 	suggest?: Array<SuggestionItem>
+	/** Whether multiple suggestions can be picked simultaneously */
+	multiSelect?: boolean
+	/** Optional multi-step follow-up questions */
+	questions?: Array<FollowUpStep>
 }
 
 /**
@@ -75,11 +88,22 @@ export const suggestionItemSchema = z.object({
 })
 
 /**
+ * Zod schema for FollowUpStep
+ */
+export const followUpStepSchema = z.object({
+	question: z.string(),
+	suggest: z.array(suggestionItemSchema).optional(),
+	multiSelect: z.boolean().optional(),
+})
+
+/**
  * Zod schema for FollowUpData
  */
 export const followUpDataSchema = z.object({
 	question: z.string().optional(),
 	suggest: z.array(suggestionItemSchema).optional(),
+	multiSelect: z.boolean().optional(),
+	questions: z.array(followUpStepSchema).optional(),
 })
 
 export type FollowUpDataType = z.infer<typeof followUpDataSchema>

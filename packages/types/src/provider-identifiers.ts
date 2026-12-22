@@ -13,6 +13,7 @@ export const providerIdentifiers = {
 	poe: "poe",
 	deepseek: "deepseek",
 	opencodeGo: "opencode-go",
+	commandCode: "command-code",
 	kenari: "kenari",
 	nanogpt: "nanogpt",
 	ollama: "ollama",

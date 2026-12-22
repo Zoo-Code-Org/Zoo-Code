@@ -122,6 +122,10 @@ export class KimiCodeHandler extends OpenAiHandler {
 		}
 	}
 
+	protected override hasExplicitReasoningSelection(): boolean {
+		return this.kimiOptions.reasoningEffort !== undefined
+	}
+
 	override getModel() {
 		const id = this.kimiOptions.apiModelId || kimiCodeDefaultModelId
 		const info: ModelInfo = this.models[id] ?? kimiCodeDefaultModelInfo

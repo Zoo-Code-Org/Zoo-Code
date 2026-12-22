@@ -1,7 +1,8 @@
 import type { ModelRecord } from "@roo-code/types"
-import { moonshotModels } from "@roo-code/types"
+import { moonshotModels, providerIdentifiers } from "@roo-code/types"
 
 import { DEFAULT_HEADERS } from "../constants"
+import { enrichModelInfoFromModelsDev, fetchModelsDevCatalog, resolveModelsDevMatch } from "./modelsDev"
 
 /**
  * Fetches available models from the Moonshot API and merges them with known specs.
@@ -30,10 +31,13 @@ export async function getMoonshotModels(
 		headers["Authorization"] = `Bearer ${apiKey}`
 	}
 
-	const response = await fetch(url, {
-		headers,
-		signal: opts?.signal,
-	})
+	const [response, catalog] = await Promise.all([
+		fetch(url, {
+			headers,
+			signal: opts?.signal,
+		}),
+		fetchModelsDevCatalog(opts?.signal),
+	])
 
 	if (!response.ok) {
 		let errorBody = ""
@@ -72,13 +76,24 @@ export async function getMoonshotModels(
 		if (knownSpecs) {
 			models[modelId] = { ...knownSpecs }
 		} else {
-			models[modelId] = {
-				maxTokens: 16_000,
-				contextWindow: 262_144,
-				supportsImages: false,
-				supportsPromptCache: true,
-				description: `Moonshot model: ${modelId}`,
-			}
+			const match = resolveModelsDevMatch(catalog, providerIdentifiers.moonshot, modelId)
+			models[modelId] = enrichModelInfoFromModelsDev(
+				modelId,
+				{
+					maxTokens: 16_000,
+					contextWindow: 262_144,
+					supportsImages: false,
+					supportsPromptCache: true,
+					description: `Moonshot model: ${modelId}`,
+				},
+				match,
+				{
+					hasExplicitImages: false,
+					fillMaxTokens: true,
+					allowPricing: true,
+					allowCanonicalPromptCache: true,
+				},
+			)
 		}
 	}
 

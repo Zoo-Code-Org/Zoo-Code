@@ -504,6 +504,10 @@ export async function initializeModelCacheRefresh(buildHandler: (provider: Route
 				provider: providerIdentifiers.nanogpt,
 				options: { provider: providerIdentifiers.nanogpt },
 			},
+			{
+				provider: providerIdentifiers.commandCode,
+				options: { provider: providerIdentifiers.commandCode },
+			},
 		]
 
 		// Refresh each provider in background (fire and forget)

@@ -30,6 +30,7 @@ import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
 
 import { BaseProvider } from "./base-provider"
+import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 import { NOT_PROVIDED } from "./constants"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { isMcpTool } from "../../utils/mcp-name"
@@ -250,7 +251,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		const { verbosity } = this.getModel()
 
 		// Resolve reasoning effort for models that support it
-		const reasoningEffort = this.getReasoningEffort(model)
+		const reasoningEffort = this.getReasoningEffort(model, metadata)
 
 		// Format full conversation (messages already include reasoning items from API history)
 		const formattedInput = this.formatFullConversation(systemPrompt, messages)
@@ -533,10 +534,13 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 
 		try {
 			// Use the official SDK with per-request headers
-			const stream = (await (this.client as any).responses.create(requestBody, {
-				signal: requestController.signal,
-				headers: requestHeaders,
-			})) as AsyncIterable<any>
+			const stream = (await unwrapWithRateLimitHeaders(
+				this.providerName,
+				(this.client as any).responses.create(requestBody, {
+					signal: requestController.signal,
+					headers: requestHeaders,
+				}),
+			)) as AsyncIterable<any>
 
 			if (typeof (stream as any)[Symbol.asyncIterator] !== "function") {
 				throw new Error(
@@ -1662,9 +1666,14 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		}
 	}
 
-	private getReasoningEffort(model: OpenAiNativeModel): ReasoningEffortExtended | undefined {
+	private getReasoningEffort(
+		model: OpenAiNativeModel,
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): ReasoningEffortExtended | undefined {
 		const supported = model.info.supportsReasoningEffort
-		const configured = this.options.reasoningEffort
+		const configured =
+			this.options.reasoningEffort ??
+			(this.options.enableReasoningEffort !== false ? metadata?.reasoningEffort : undefined)
 		const fallback = model.info.reasoningEffort
 
 		if (configured === "disable" && !model.info.requiredReasoningEffort) return undefined

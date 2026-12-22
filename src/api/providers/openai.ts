@@ -36,11 +36,14 @@ import {
 } from "../transform/responses-api-reasoning"
 import { OutputTokenLimitError } from "./utils/output-token-limit-error"
 import { getModelParams } from "../transform/model-params"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
+import { getOpenAiReasoning, type OpenAiReasoningParams } from "../transform/reasoning"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
+import { unwrapWithRateLimitHeaders } from "./utils/rate-limit-tracker"
 import { applyThoughtSignatures, thoughtSignatureOrigin, ThoughtSignatureReader } from "./utils/thought-signature"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import {
@@ -167,7 +170,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			return
 		}
 
-		const { info: modelInfo, reasoning } = this.getModel()
+		const { info: modelInfo, reasoning: baseReasoning } = this.getModel()
+		const reasoning = this.resolveEffectiveReasoning(modelInfo, baseReasoning, metadata)
 		const modelUrl = this.options.openAiBaseUrl ?? ""
 		// Stryker disable next-line LogicalOperator: equivalent. An unset option makes `&&`
 		// yield undefined, which the parameter default in convertToolsForOpenAI turns back into
@@ -268,11 +272,16 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 			let stream
 			try {
-				stream = await this.client.chat.completions.create(requestOptions, {
-					signal: metadata?.abortSignal,
-					...(hasUsableTimeout(metadata?.timeoutMs) ? { timeout: toSdkTimeoutMs(metadata.timeoutMs) } : {}),
-					...(isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
-				})
+				stream = await unwrapWithRateLimitHeaders(
+					this.providerName,
+					this.client.chat.completions.create(requestOptions, {
+						signal: metadata?.abortSignal,
+						...(hasUsableTimeout(metadata?.timeoutMs)
+							? { timeout: toSdkTimeoutMs(metadata.timeoutMs) }
+							: {}),
+						...(isAzureAiInference ? { path: OPENAI_AZURE_AI_INFERENCE_PATH } : {}),
+					}),
+				)
 			} catch (error) {
 				throw handleOpenAIError(error, this.providerName)
 			}
@@ -382,7 +391,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
 		this.responsesReasoning = []
-		const { info: modelInfo, reasoning } = this.getModel()
+		const { info: modelInfo, reasoning: baseReasoning } = this.getModel()
+		const reasoning = this.resolveEffectiveReasoning(modelInfo, baseReasoning, metadata)
 		// Stryker disable next-line LogicalOperator: equivalent. An unset option makes `&&`
 		// yield undefined, which the parameter default in convertToolsForOpenAI turns back into
 		// the same strict value as `??`.
@@ -530,6 +540,34 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		}
 	}
 
+	protected hasExplicitReasoningSelection(modelInfo: ModelInfo): boolean {
+		return modelInfo.reasoningEffort !== undefined
+	}
+
+	private resolveEffectiveReasoning(
+		modelInfo: ModelInfo,
+		baseReasoning: OpenAiReasoningParams | undefined,
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): OpenAiReasoningParams | undefined {
+		if (
+			!metadata?.reasoningEffort ||
+			this.options.enableReasoningEffort === false ||
+			this.hasExplicitReasoningSelection(modelInfo)
+		) {
+			return baseReasoning
+		}
+		const adaptiveSettings = applyAdaptiveReasoningMetadata(
+			{ ...this.options, reasoningEffort: undefined },
+			metadata,
+		)
+		return getOpenAiReasoning({
+			model: modelInfo,
+			reasoningBudget: undefined,
+			reasoningEffort: adaptiveSettings.reasoningEffort,
+			settings: adaptiveSettings,
+		})
+	}
+
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
 		try {
 			if (this.options.openAiUseResponsesApi) {
@@ -610,7 +648,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { info: modelInfo, reasoning } = this.getModel()
+		const { info: modelInfo, reasoning: baseReasoning } = this.getModel()
+		const reasoning = this.resolveEffectiveReasoning(modelInfo, baseReasoning, metadata)
 		const methodIsAzureAiInference = this._isAzureAiInference(this.options.openAiBaseUrl)
 		// Stryker disable next-line LogicalOperator: equivalent. An unset option makes `&&`
 		// yield undefined, which the parameter default in convertToolsForOpenAI turns back into

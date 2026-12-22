@@ -28,6 +28,11 @@ const nullableOptional = <Schema extends z.ZodTypeAny>(schema: Schema) =>
 	>
 
 export const baseProviderSettingsShape = {
+	// Opt-in per-turn model routing (Stage 3): cheap tier for routine turns.
+	// Unset (default) disables routing entirely; the strong tier falls back
+	// to the configured model when no strong override is set.
+	modelRoutingCheapModelId: z.string().optional(),
+	modelRoutingStrongModelId: z.string().optional(),
 	includeMaxTokens: z.boolean().optional(),
 	todoListEnabled: z.boolean().optional(),
 	modelTemperature: z.number().nullish(),

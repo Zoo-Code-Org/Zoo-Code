@@ -23,13 +23,52 @@ import type { RuleMetadata } from "./rules.js"
 import type { TelemetrySetting } from "./telemetry.js"
 import type { WorktreeIncludeStatus } from "./worktree.js"
 
+export interface PendingFileChangeSummary {
+	path: string
+	absolutePath: string
+	added: number
+	removed: number
+	isNewFile: boolean
+	hunkCount: number
+	/**
+	 * Task that owns the unreviewed edit. Pending changes are tracked globally by absolute
+	 * path, so the webview filters by this to show a task only its own files.
+	 */
+	taskId?: string
+}
+
+/**
+ * What the user decided about a pending file shown in the task view.
+ * - `keep`   accepts the edit: the baseline moves forward, the file stays tracked until clean.
+ * - `revert` restores the baseline content, leaving the file on disk.
+ * - `delete` removes the file from disk and stops tracking it.
+ */
+export type PendingFileAction = "keep" | "revert" | "delete"
+
 /** Provider lookups the extension host runs for the webview, keeping provider origins out of the CSP. */
 export type ProviderInfoKind = keyof ProviderInfoResultMap
 
 export interface ProviderInfoParams {
+	provider?: string
 	apiKey?: string
 	baseUrl?: string
 	modelId?: string
+}
+
+export interface ProviderUsageLimitItem {
+	id: string
+	label: string
+	remainingPercent?: number
+	valueText: string
+	resetAtMs?: number
+	resetText?: string
+}
+
+export interface ProviderUsageSummary {
+	provider: string
+	title?: string
+	limits: ProviderUsageLimitItem[]
+	updatedAt: number
 }
 
 /** Result of each lookup. The host and the webview share it, so the kind fixes the result type. */
@@ -50,6 +89,7 @@ export interface ProviderInfoResultMap {
 		org_balance: string
 		config: { aliases?: Record<string, unknown> }
 	} | null
+	providerUsage: ProviderUsageSummary | null
 }
 
 /**
@@ -63,6 +103,7 @@ export interface ExtensionMessage {
 		| "taskHistoryUpdated"
 		| "taskHistoryItemUpdated"
 		| "selectedImages"
+		| "selectedFiles"
 		| "theme"
 		| "workspaceUpdated"
 		| "invoke"
@@ -98,6 +139,7 @@ export interface ExtensionMessage {
 		| "fileSearchResults"
 		| "providerInfo"
 		| "toggleApiConfigPin"
+		| "toggleModelPin"
 		| "acceptInput"
 		| "setHistoryPreviewCollapsed"
 		| "commandExecutionStatus"
@@ -140,6 +182,7 @@ export interface ExtensionMessage {
 		| "rules"
 		| "fileContent"
 		| "originalContent"
+		| "pendingChanges"
 		| "rooHistoryImportProgress"
 		| "themeFixtureProbeRequest"
 		| "diagnosticsRequest"
@@ -236,6 +279,7 @@ export interface ExtensionMessage {
 	list?: string[] // For dismissedUpsells
 	skills?: SkillMetadata[] // For skills response
 	rules?: RuleMetadata[] // For rules response
+	pendingChanges?: PendingFileChangeSummary[] // Pending unreviewed AI edits per file
 	modes?: { slug: string; name: string }[] // For modes response
 	rooHistoryImportProgress?: {
 		status: "starting" | "copying" | "finished" | "failed"
@@ -316,6 +360,7 @@ export type ExtensionState = Pick<
 	| "currentApiConfigName"
 	| "listApiConfigMeta"
 	| "pinnedApiConfigs"
+	| "pinnedModels"
 	| "customInstructions"
 	| "dismissedUpsells"
 	| "autoApprovalEnabled"
@@ -331,6 +376,13 @@ export type ExtensionState = Pick<
 	| "alwaysAllowSubtasks"
 	| "alwaysAllowFollowupQuestions"
 	| "alwaysAllowExecute"
+	| "alwaysAllowExecuteOutsideWorkspace"
+	| "alwaysAllowBrowser"
+	| "alwaysAllowBrowserOutsideWorkspace"
+	| "browserToolEnabled"
+	| "browserHeadless"
+	| "browserUseSystemChrome"
+	| "browserViewportSize"
 	| "destructiveCommandGuardEnabled"
 	| "alwaysDenyUnapprovedCommands"
 	| "followupAutoApproveTimeoutMs"
@@ -355,6 +407,10 @@ export type ExtensionState = Pick<
 	| "terminalZdotdir"
 	| "terminalProfile"
 	| "execaShellPath"
+	| "terminalSandboxEnabled"
+	| "terminalSandboxAllowNetwork"
+	| "terminalSandboxWritablePaths"
+	| "terminalSandboxAllowedHosts"
 	| "diagnosticsEnabled"
 	| "autoCloseZooOpenedFiles"
 	| "autoCloseZooOpenedFilesAfterUserEdited"
@@ -472,6 +528,11 @@ export type ExtensionState = Pick<
 	profileThresholds: Record<string, number>
 	hasOpenedModeSelector: boolean
 	openRouterImageApiKey?: string
+	webSearchProvider?: "duckduckgo" | "tavily" | "brave"
+	webSearchApiKey?: string
+	subagentApiConfigName?: string
+	autoMemoryEnabled?: boolean
+	lifecycleHooksJson?: string
 	messageQueue?: QueuedMessage[]
 	lastShownAnnouncementId?: string
 	apiModelId?: string
@@ -594,11 +655,13 @@ export interface WebviewMessage {
 		| "webviewHeartbeat"
 		| "webviewDidFocus"
 		| "newTask"
+		| "openProjectFolder"
 		| "askResponse"
 		| "terminalOperation"
 		| "clearTask"
 		| "didShowAnnouncement"
 		| "selectImages"
+		| "selectFiles"
 		| "exportCurrentTask"
 		| "shareCurrentTask"
 		| "showTaskWithId"
@@ -624,6 +687,7 @@ export interface WebviewMessage {
 		| "openImage"
 		| "saveImage"
 		| "openFile"
+		| "openFileDiff"
 		| "readFileContent"
 		| "readOriginalContent"
 		| "openMention"
@@ -679,6 +743,7 @@ export interface WebviewMessage {
 		| "telemetrySetting"
 		| "searchFiles"
 		| "toggleApiConfigPin"
+		| "toggleModelPin"
 		| "hasOpenedModeSelector"
 		| "lockApiConfigAcrossModes"
 		| "clearCloudAuthSkipModel"
@@ -726,9 +791,12 @@ export interface WebviewMessage {
 		| "queueMessage"
 		| "removeQueuedMessage"
 		| "editQueuedMessage"
+		| "sendQueuedMessageNow"
 		| "dismissUpsell"
 		| "getDismissedUpsells"
 		| "openMarkdownPreview"
+		| "copyMarkdownPreview"
+		| "openMarkdownSource"
 		| "updateSettings"
 		| "getTaskWithAggregatedCosts"
 		| "openDebugApiHistory"
@@ -772,6 +840,14 @@ export interface WebviewMessage {
 		| "openRulesDirectory"
 		| "themeFixtureProbeResponse"
 		| "diagnosticsResponse"
+		| "acceptPendingChange"
+		| "rejectPendingChange"
+		| "deletePendingChange"
+		| "acceptAllPendingChanges"
+		| "rejectAllPendingChanges"
+		| "requestPendingChanges"
+		| "revertToMessage"
+		| "subagentWorktreeAction"
 	text?: string
 	taskId?: string
 	editedMessageContent?: string
@@ -923,6 +999,10 @@ export interface WebviewMessage {
 	worktreeCreateNewBranch?: boolean
 	worktreeForce?: boolean
 	worktreeNewWindow?: boolean
+	worktreeIncludeContent?: string
+	// Subagent worktree resolution properties
+	subagentId?: string
+	subagentWorktreeAction?: "merge" | "discard"
 }
 
 export interface WebviewThemeFixture {
@@ -994,6 +1074,27 @@ export interface LanguageModelChatSelector {
 	id?: string
 }
 
+export type SubagentAccessMode = "read_only" | "write"
+export type SubagentWorkspaceMode = "worktree" | "inherit"
+export type SubagentRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled"
+
+export interface SubagentItemState {
+	id: string
+	role: string
+	access: SubagentAccessMode
+	workspace: SubagentWorkspaceMode
+	status: SubagentRunStatus
+	turns: number
+	maxTurns: number
+	currentTool?: string
+	worktreePath?: string
+	branch?: string
+	worktreeResolution?: "merged" | "discarded"
+	changedFiles?: string[]
+	summary?: string
+	error?: string
+}
+
 export interface ClineSayTool {
 	tool:
 		| "editedExistingFile"
@@ -1008,11 +1109,27 @@ export interface ClineSayTool {
 		| "switchMode"
 		| "newTask"
 		| "finishTask"
+		| "runSubagents"
+		| "messageSubagent"
+		| "manageSubagentWorktree"
+		| "fetchUrl"
+		| "webSearch"
+		| "getDiagnostics"
+		| "codeNavigation"
+		| "presentPlan"
+		| "renderWidget"
+		| "memorySave"
+		| "schedule"
+		| "debugSession"
+		| "startBackgroundCommand"
+		| "readBackgroundOutput"
+		| "stopBackgroundCommand"
 		| "generateImage"
 		| "imageGenerated"
 		| "runSlashCommand"
 		| "updateTodoList"
 		| "skill"
+		| "browserAction"
 	path?: string
 	// For readCommandOutput
 	readStart?: number
@@ -1067,6 +1184,8 @@ export interface ClineSayTool {
 		isOutsideWorkspace?: boolean
 		key: string
 	}>
+	/** Status entries for parallel background subagents (`run_subagents`). */
+	subagents?: SubagentItemState[]
 	question?: string
 	imageData?: string // Base64 encoded image data for generated images
 	// Properties for runSlashCommand tool
@@ -1076,6 +1195,24 @@ export interface ClineSayTool {
 	description?: string
 	// Properties for skill tool
 	skill?: string
+	// Properties for browserAction tool
+	action?: string
+	url?: string
+	coordinate?: string
+	text?: string
+	logs?: string
+	subagentId?: string
+	severity?: string
+	symbol?: string
+	planTitle?: string
+	targetMode?: string
+	memoryCategory?: string
+	processId?: string
+	widgetHeight?: number
+	prompt?: string
+	delaySeconds?: number
+	cronExpression?: string
+	maxIterations?: number
 }
 
 export interface ClineAskUseMcpServer {

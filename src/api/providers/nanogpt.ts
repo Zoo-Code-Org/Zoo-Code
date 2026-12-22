@@ -16,6 +16,7 @@ import type { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 
 import type { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
+import { applyAdaptiveReasoningMetadata } from "../transform/auto-reasoning"
 import type {
 	ApiHandlerCreateMessageMetadata,
 	CompletePromptOptions,
@@ -26,6 +27,7 @@ import { RouterProvider } from "./router-provider"
 import { getNanoGptModels } from "./fetchers/nanogpt"
 import { handleProviderError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { extractCacheReadTokens } from "./utils/usage-tokens"
 import { hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 
 type NanoGptUsage = OpenAI.CompletionUsage & {
@@ -85,7 +87,7 @@ function mapNanoGptUsage(usage: NanoGptUsage): ApiStreamUsageChunk {
 		type: "usage",
 		inputTokens: usage.prompt_tokens ?? 0,
 		outputTokens: usage.completion_tokens ?? 0,
-		cacheReadTokens: usage.cache_read_input_tokens ?? usage.prompt_tokens_details?.cached_tokens,
+		cacheReadTokens: extractCacheReadTokens(usage),
 		cacheWriteTokens: usage.cache_creation_input_tokens,
 		reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens,
 	}
@@ -164,7 +166,7 @@ export class NanoGptHandler extends RouterProvider implements SingleCompletionHa
 			body.temperature = this.options.modelTemperature
 		}
 
-		const reasoningEffort = getReasoningEffort(this.options, info)
+		const reasoningEffort = getReasoningEffort(applyAdaptiveReasoningMetadata(this.options, metadata), info)
 		if (reasoningEffort) {
 			;(body as { reasoning_effort?: ReasoningEffortExtended }).reasoning_effort = reasoningEffort
 		}
