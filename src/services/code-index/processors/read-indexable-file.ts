@@ -37,7 +37,7 @@ export async function readIndexableFile(
 			if (
 				!actual.isFile() ||
 				actual.ino !== expected.ino ||
-				actual.dev !== expected.dev ||
+				(process.platform !== "win32" && actual.dev !== expected.dev) ||
 				(await realpath(candidate)) !== candidate
 			) {
 				return unsafePath

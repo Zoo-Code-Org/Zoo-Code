@@ -111,6 +111,7 @@ describe("DirectoryScanner", () => {
 		it("skips files rejected by the shared reader before parsing or indexing", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+			mockCacheManager.getAllHashes.mockReturnValue({ "test/file1.js": "old-hash" })
 
 			vi.mocked(readIndexableFile).mockResolvedValueOnce({ reason: "File is too large" })
 
@@ -120,6 +121,8 @@ describe("DirectoryScanner", () => {
 			expect(readIndexableFile).toHaveBeenCalledWith("/test", "test/file1.js")
 			expect(mockEmbedder.createEmbeddings).not.toHaveBeenCalled()
 			expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledWith("test/file1.js")
+			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith("test/file1.js")
 		})
 
 		it("should parse changed files and return empty codeBlocks array", async () => {
