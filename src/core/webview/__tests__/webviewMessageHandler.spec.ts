@@ -1058,53 +1058,65 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(respond).toHaveBeenCalledTimes(taskId === task.taskId && messageTs === task.lastMessageTs ? 1 : 0)
 	})
 
-	it.each([false, true])("offers to restore a stale reply after image resolution (restore=%s)", async (restore) => {
-		const respond = vi.fn()
-		vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(
-			restore ? { title: "Restore Draft" } : undefined,
-		)
-		const task = {
-			taskId: "current-task",
-			lastMessageTs: 23,
-			cwd: "/mock/workspace",
-			rooIgnoreController: undefined,
-			handleWebviewAskResponse: respond,
-		} satisfies Pick<Task, "taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse">
-		// The handler only reads this typed subset of Task. A live Task needs storage and a provider.
-		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as unknown as Task)
-		let complete!: (value: Awaited<ReturnType<typeof resolveImageMentions>>) => void
-		const resolution = new Promise<Awaited<ReturnType<typeof resolveImageMentions>>>((resolve) => {
-			complete = resolve
-		})
-		vi.mocked(resolveImageMentions).mockReturnValueOnce(resolution)
-		const response = webviewMessageHandler(mockClineProvider, {
-			type: "askResponse",
-			askResponse: "yesButtonClicked",
-			taskId: task.taskId,
-			messageTs: task.lastMessageTs,
-			text: "See @/img.png",
-			images: ["data:image/png;base64,AA=="],
-		})
-		await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
-		expect(respond).not.toHaveBeenCalled()
-		task.lastMessageTs = 24
-		complete({ text: "See @/img.png", images: [] })
-		await response
-		expect(respond).not.toHaveBeenCalled()
-		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.any(String), { title: "Restore Draft" })
-		if (restore) {
-			expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
-				expect.objectContaining({
-					type: "invoke",
-					invoke: "setChatBoxMessage",
-					text: "See @/img.png",
-					images: ["data:image/png;base64,AA=="],
-				}),
+	it.each([
+		{ restore: false, scoped: true },
+		{ restore: true, scoped: true },
+		{ restore: true, scoped: false },
+	])(
+		"offers to restore a stale reply after image resolution (restore=$restore, scoped=$scoped)",
+		async ({ restore, scoped }) => {
+			const respond = vi.fn()
+			vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(
+				restore ? { title: "Restore Draft" } : undefined,
 			)
-		} else {
-			expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
-		}
-	})
+			const task = {
+				taskId: "current-task",
+				lastMessageTs: 23,
+				cwd: "/mock/workspace",
+				rooIgnoreController: undefined,
+				handleWebviewAskResponse: respond,
+			} satisfies Pick<
+				Task,
+				"taskId" | "lastMessageTs" | "cwd" | "rooIgnoreController" | "handleWebviewAskResponse"
+			>
+			// The handler only reads this typed subset of Task. A live Task needs storage and a provider.
+			vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(task as unknown as Task)
+			let complete!: (value: Awaited<ReturnType<typeof resolveImageMentions>>) => void
+			const resolution = new Promise<Awaited<ReturnType<typeof resolveImageMentions>>>((resolve) => {
+				complete = resolve
+			})
+			vi.mocked(resolveImageMentions).mockReturnValueOnce(resolution)
+			const response = webviewMessageHandler(mockClineProvider, {
+				type: "askResponse",
+				askResponse: scoped ? "yesButtonClicked" : "messageResponse",
+				...(scoped ? { taskId: task.taskId, messageTs: task.lastMessageTs } : {}),
+				text: "See @/img.png",
+				images: ["data:image/png;base64,AA=="],
+			})
+			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
+			expect(respond).not.toHaveBeenCalled()
+			if (scoped) task.lastMessageTs = 24
+			else vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(undefined)
+			complete({ text: "See @/img.png", images: [] })
+			await response
+			expect(respond).not.toHaveBeenCalled()
+			expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.any(String), {
+				title: "Restore Draft",
+			})
+			if (restore) {
+				expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: "invoke",
+						invoke: "setChatBoxMessage",
+						text: "See @/img.png",
+						images: ["data:image/png;base64,AA=="],
+					}),
+				)
+			} else {
+				expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+			}
+		},
+	)
 
 	it("should resolve image mentions for askResponse payloads", async () => {
 		const mockHandleWebviewAskResponse = vi.fn()

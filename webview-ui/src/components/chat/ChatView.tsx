@@ -782,6 +782,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					vscode.postMessage({
 						type: "askResponse",
 						askResponse: "messageResponse",
+						taskId: currentTaskIdRef.current,
 						text,
 						images,
 						segments,

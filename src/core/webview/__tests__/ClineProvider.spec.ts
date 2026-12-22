@@ -3696,7 +3696,7 @@ describe("ClineProvider", () => {
 		})
 	})
 
-	test.each(["delivered", "read failed", "post dropped"] as const)(
+	test.each(["delivered", "read failed", "post dropped", "superseded by dropped post"] as const)(
 		"publishes an ask deferred during launch (%s)",
 		async (outcome) => {
 			await provider.resolveWebviewView(mockWebviewView)
@@ -3711,7 +3711,9 @@ describe("ClineProvider", () => {
 				if (message.type !== "state") return Promise.resolve(true)
 				posted.push(message)
 				if (posted.length === 1) return initialDelivery
-				return Promise.resolve(outcome !== "post dropped" || posted.length !== 2)
+				return Promise.resolve(
+					!["post dropped", "superseded by dropped post"].includes(outcome) || posted.length !== 2,
+				)
 			})
 
 			const epoch = provider.beginWebviewTranscriptSession(true)
@@ -3729,7 +3731,24 @@ describe("ClineProvider", () => {
 						new Error("deferred read failed"),
 					)
 				}
-				deliver(true)
+				let finishDeferred: (() => void) | undefined
+				if (outcome === "superseded by dropped post") {
+					const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+					const blocked = new Promise<ExtensionState>((resolve) => {
+						finishDeferred = () => resolve(state)
+					})
+					const read = vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(blocked)
+					deliver(true)
+					await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+					try {
+						await provider.postStateToWebviewWithoutTaskHistory()
+						expect(posted).toHaveLength(2)
+					} finally {
+						finishDeferred?.()
+					}
+				} else {
+					deliver(true)
+				}
 				await launch
 				if (outcome === "delivered") {
 					expect(posted).toHaveLength(2)

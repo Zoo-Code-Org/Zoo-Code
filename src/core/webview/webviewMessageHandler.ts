@@ -791,7 +791,7 @@ export const webviewMessageHandler = async (
 			const task = provider.getCurrentTask()
 			const segments = segmentsOf(message)
 			const offerDraftRecovery = async () => {
-				if (message.taskId === undefined || (!message.text?.trim() && !message.images?.length)) return
+				if (!message.text?.trim() && !message.images?.length) return
 				const restore = { title: "Restore Draft" }
 				const selected = await vscode.window.showWarningMessage(
 					"The prompt changed before your reply could be applied.",

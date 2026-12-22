@@ -3079,10 +3079,11 @@ export class ClineProvider
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
 		if (message) {
-			if (onDelivered) await this.postMessageToWebview(message, onDelivered)
-			else await this.postMessageToWebview(message)
-		} else {
-			onDelivered?.()
+			if (onDelivered && (message.state?.clineMessages !== undefined || message.clineMessagesDelta)) {
+				await this.postMessageToWebview(message, onDelivered)
+			} else {
+				await this.postMessageToWebview(message)
+			}
 		}
 	}
 
