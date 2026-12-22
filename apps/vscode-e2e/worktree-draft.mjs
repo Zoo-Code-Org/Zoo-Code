@@ -1,11 +1,10 @@
-import assert from "node:assert/strict"
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { downloadAndUnzipVSCode } from "@vscode/test-electron"
 import { build } from "esbuild"
-import { _electron } from "@playwright/test"
+import { _electron, expect } from "@playwright/test"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, "../..")
@@ -80,7 +79,7 @@ try {
 		await waitStage("cancel")
 		const input = page.locator(".quick-input-widget input").first()
 		await input.waitFor({ state: "visible" })
-		assert.equal(path.basename(await input.inputValue()), ".worktreeinclude")
+		await expect(input).toHaveValue(/\.worktreeinclude$/)
 		await input.press("Escape")
 		for (const stage of ["save", "save-live-link", "save-dangling-link", "save-error"]) {
 			const { destination } = await waitStage(stage)
