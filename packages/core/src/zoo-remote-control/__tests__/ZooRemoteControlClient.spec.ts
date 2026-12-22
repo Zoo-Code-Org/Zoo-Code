@@ -154,7 +154,7 @@ describe("ZooRemoteControlClient", () => {
 		expect(result.body?.invalidCommandIds).toEqual(["bad", "huge"])
 	})
 
-	it("retains only the first 25 commands from an oversized batch", async () => {
+	it("retains the first 25 commands from an oversized batch and marks the rest failed", async () => {
 		fetchFn.mockResolvedValue(
 			reply(200, {
 				commands: Array.from({ length: 26 }, (_, index) => ({
@@ -168,7 +168,7 @@ describe("ZooRemoteControlClient", () => {
 		expect(result.ok).toBe(true)
 		expect(result.body?.commands).toHaveLength(25)
 		expect(result.body?.commands[24]?.commandId).toBe("c24")
-		expect(result.body?.invalidCommandIds).toEqual([])
+		expect(result.body?.invalidCommandIds).toEqual(["c25"])
 	})
 
 	it("returns status 0 when getCommands JSON body is malformed", async () => {

@@ -110,12 +110,20 @@ import {
 	type ZooRemoteCommandsResponse,
 } from "./types.js"
 
-/** How many commands one poll may retain. The rest stay queued for the next poll. */
+/** How many commands one poll may run. Overflow is acked as failed so it never runs late. */
 export const MAX_REMOTE_COMMAND_BATCH = 25
+
+function validCommandId(entry: unknown): string | undefined {
+	const commandId = entry && typeof entry === "object" && "commandId" in entry ? entry.commandId : undefined
+	const parsed = zooRemoteCommandIdSchema.safeParse(commandId)
+	return parsed.success ? parsed.data : undefined
+}
 
 /**
  * Validate each command on its own. One invalid entry must not drop the rest of the batch,
  * because the server has already claimed the whole poll and will only release what we ack.
+ * Entries past the first MAX_REMOTE_COMMAND_BATCH are acked as failed so they never run late;
+ * overflow without a valid id is dropped.
  */
 export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsResponse | undefined {
 	if (!data || typeof data !== "object" || Array.isArray(data) || !("commands" in data)) return undefined
@@ -124,17 +132,15 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 
 	const commands: ZooRemoteCommand[] = []
 	const invalidCommandIds: string[] = []
-	for (const entry of entries.slice(0, MAX_REMOTE_COMMAND_BATCH)) {
-		const parsed = zooRemoteCommandSchema.safeParse(entry)
-		if (parsed.success) {
+	entries.forEach((entry: unknown, index) => {
+		const parsed = index < MAX_REMOTE_COMMAND_BATCH ? zooRemoteCommandSchema.safeParse(entry) : undefined
+		if (parsed?.success) {
 			commands.push(parsed.data)
-			continue
+			return
 		}
-		const commandId = entry && typeof entry === "object" && "commandId" in entry ? entry.commandId : undefined
-		if (zooRemoteCommandIdSchema.safeParse(commandId).success) {
-			invalidCommandIds.push(commandId as string)
-		}
-	}
+		const commandId = validCommandId(entry)
+		if (commandId !== undefined) invalidCommandIds.push(commandId)
+	})
 	return { commands, invalidCommandIds }
 }
 
