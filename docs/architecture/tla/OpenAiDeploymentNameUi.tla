@@ -14,6 +14,9 @@
 \* Rules were updated after reading the reviews. No new code bug is expected from this model change.
 \* Finite-domain replay: SettingsView.profile-switch.spec.tsx enumerates source and target values.
 \* OpenAI.spec.tsx replays external changes and local input; unchanged-profile tests edit the API key.
+\* PR #3171 replay: A duplicate ApiOptions mock removed the checkbox in ten Windows cases.
+\* Keep the single factory that renders OpenAI. The existing invariants cover profile behavior.
+\* Mock selection is outside the model (1 gap). The existing webview test detects this failure.
 \* Scope: two profiles and empty/nonempty values. Import/Discard only sync when the value changes.
 \* Equal-value import/Discard keep a local checked box. Save and request paths are outside this model.
 \* Rename does not update cached identity. Rename then recreate the old name can keep a checked empty box.
