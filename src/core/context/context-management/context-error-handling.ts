@@ -25,9 +25,10 @@ function checkIsOpenRouterContextWindowError(error: unknown): boolean {
 		const status = err.status ?? err.code ?? err.error?.status ?? err.response?.status
 		const message: string = String(err.message || err.error?.message || "")
 
-		// Known OpenAI/OpenRouter-style signal (code 400 and message includes "context length")
+		// Known OpenAI/OpenRouter-style signal (code 400 and message includes "context length").
+		// llama.cpp uses "context size" in its message.
 		const CONTEXT_ERROR_PATTERNS = [
-			/\bcontext\s*(?:length|window)\b/i,
+			/\bcontext\s*(?:length|window|size)\b/i,
 			/\bmaximum\s*context\b/i,
 			/\b(?:input\s*)?tokens?\s*exceed/i,
 			/\btoo\s*many\s*tokens?\b/i,
