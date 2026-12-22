@@ -178,7 +178,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				subprocess.all?.destroy()
 				subprocess.stdout?.destroy()
 				subprocess.stderr?.destroy()
-				resolve()
+				resolve(undefined)
 			}, 5_000)
 		})
 

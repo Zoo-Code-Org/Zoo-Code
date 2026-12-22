@@ -1,7 +1,7 @@
 \* Models ExecaTerminalProcess.abort and its normal and aborted exit paths.
 \* Expect a stopped command to complete after bounded cleanup even when output stays open.
 \* Cost: one command, one lookup, and one termination deadline.
-\* TLC checked 12 states. Both fault configurations violated the intended invariant.
+\* TLC checked 14 distinct states. Both fault configurations violated the intended invariant.
 \* The model found no additional defect. A controlled stream test checks the deadline.
 ---- MODULE ExecaAbortCompletion ----
 CONSTANT CanFinishAbort(_, _)
