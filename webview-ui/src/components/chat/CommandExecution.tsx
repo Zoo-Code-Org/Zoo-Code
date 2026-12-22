@@ -1,7 +1,7 @@
 import { useCallback, useState, memo, useMemo } from "react"
 import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
-import { ChevronDown, OctagonX } from "lucide-react"
+import { ChevronDown, ChevronRight, OctagonX, Terminal } from "lucide-react"
 
 import {
 	type ExtensionMessage,
@@ -42,9 +42,25 @@ interface CommandExecutionProps {
 	icon?: JSX.Element | null
 	title?: JSX.Element | null
 	isDenied?: boolean
+	/** Render completed commands as a single expandable summary row */
+	compact?: boolean
+	/**
+	 * True while this command is the newest row in the feed. Auto-approval sets
+	 * isAnswered before the "started" status arrives, which would otherwise let
+	 * the row flash into compact form and back, jumping the chat layout.
+	 */
+	isLive?: boolean
 }
 
-export const CommandExecution = ({ executionId, text, icon, title, isDenied = false }: CommandExecutionProps) => {
+export const CommandExecution = ({
+	executionId,
+	text,
+	icon,
+	title,
+	isDenied = false,
+	compact = false,
+	isLive = false,
+}: CommandExecutionProps) => {
 	const { t } = useAppTranslation()
 	const {
 		terminalShellIntegrationDisabled = false,
@@ -60,6 +76,7 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 
 	// Apply the preference on mount. Manual toggles remain in control afterwards.
 	const [isExpanded, setIsExpanded] = useState(!collapseCommandOutputByDefault && terminalShellIntegrationDisabled)
+	const [isCompactExpanded, setIsCompactExpanded] = useState(false)
 	const [streamingOutput, setStreamingOutput] = useState("")
 	// Initialize from the module-level cache so that components mounting after
 	// the "started" event was delivered still show the running indicator.
@@ -184,6 +201,61 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 
 	useEvent("message", onMessage)
 
+	const singleLineCommand = useMemo(() => command.replace(/\s+/g, " ").trim(), [command])
+	const isTerminalStatus = status?.status === "exited" || status?.status === "error" || status?.status === "timeout"
+	const isRunningCompact = status?.status === "started" || (isLive && !isTerminalStatus)
+	// Keep auto-approved/answered commands compact from the first frame so they never
+	// flash open as a large terminal box and slam shut on completion.
+	const showCompactSummary = compact && !isCompactExpanded && !isDenied
+
+	if (showCompactSummary) {
+		return (
+			<div
+				onClick={() => setIsCompactExpanded(true)}
+				title={command}
+				className="group flex items-center gap-2 rounded-lg px-2 py-0.5 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
+				<span className="w-[88px] shrink-0 truncate text-[12px] text-vscode-descriptionForeground/80">
+					{isRunningCompact
+						? t("chat:commandExecution.runningVerb", { defaultValue: "Running" })
+						: t("chat:stepGroup.actions.ranCommand", { defaultValue: "Ran" })}
+				</span>
+				<Terminal className="size-3.5 shrink-0 opacity-70" />
+				<span className="min-w-0 flex-1 truncate font-mono text-xs text-vscode-foreground/90">
+					{singleLineCommand || "..."}
+				</span>
+				{isRunningCompact && <span className="rounded-full size-1.5 shrink-0 bg-yellow-500 animate-pulse" />}
+				{status?.status === "started" && (
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation()
+							vscode.postMessage({
+								type: "terminalOperation",
+								terminalOperation: "abort",
+							})
+						}}
+						title={t("chat:commandExecution.abort")}
+						aria-label={t("chat:commandExecution.abort")}
+						className="inline-flex size-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-vscode-descriptionForeground hover:bg-vscode-foreground/10 hover:text-vscode-errorForeground cursor-pointer">
+						<OctagonX className="size-3.5" aria-hidden />
+					</button>
+				)}
+				{status?.status === "exited" && (
+					<span
+						className={cn(
+							"rounded-full size-1.5 shrink-0",
+							status.exitCode === 0 ? "bg-green-500/80" : "bg-red-500/80",
+						)}
+					/>
+				)}
+				{(status?.status === "error" || status?.status === "timeout") && (
+					<span className="rounded-full size-1.5 shrink-0 bg-red-500/80" />
+				)}
+				<ChevronRight className="size-3.5 shrink-0 opacity-45 group-hover:opacity-100 transition-opacity" />
+			</div>
+		)
+	}
+
 	return (
 		<>
 			<div className="flex flex-row items-center justify-between gap-2 mb-1">
@@ -250,11 +322,16 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 								/>
 							</Button>
 						)}
+						{compact && isCompactExpanded && (
+							<Button variant="ghost" size="icon" onClick={() => setIsCompactExpanded(false)}>
+								<ChevronDown className="size-4 rotate-180" />
+							</Button>
+						)}
 					</div>
 				</div>
 			</div>
 
-			<div className="bg-vscode-editor-background border border-vscode-border rounded-xs ml-6 mt-2">
+			<div className="bg-vscode-editor-background border border-vscode-panel-border rounded-[10px] overflow-hidden ml-6 mt-2">
 				<div className="p-2">
 					<CodeBlock source={command} language="shell" />
 					<OutputContainer isExpanded={isExpanded} output={output} />

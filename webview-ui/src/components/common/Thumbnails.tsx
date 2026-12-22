@@ -5,12 +5,14 @@ import { useAppTranslation } from "@src/i18n/TranslationContext"
 
 interface ThumbnailsProps {
 	images: string[]
+	/** Edge length of each preview in px. */
+	size?: number
 	style?: React.CSSProperties
 	setImages?: React.Dispatch<React.SetStateAction<string[]>>
 	onHeightChange?: (height: number) => void
 }
 
-const Thumbnails = ({ images, style, setImages, onHeightChange }: ThumbnailsProps) => {
+const Thumbnails = ({ images, size = 34, style, setImages, onHeightChange }: ThumbnailsProps) => {
 	const { t } = useAppTranslation()
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
 	const containerRef = useRef<HTMLDivElement>(null)
@@ -59,10 +61,10 @@ const Thumbnails = ({ images, style, setImages, onHeightChange }: ThumbnailsProp
 						src={image}
 						alt={t("common:image.thumbnailAlt", { index: index + 1 })}
 						style={{
-							width: 34,
-							height: 34,
+							width: size,
+							height: size,
 							objectFit: "cover",
-							borderRadius: 4,
+							borderRadius: size >= 48 ? 8 : 6,
 							cursor: "pointer",
 						}}
 						onClick={() => handleImageClick(image)}

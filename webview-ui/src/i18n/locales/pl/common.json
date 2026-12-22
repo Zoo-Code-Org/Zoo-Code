@@ -57,7 +57,11 @@
 		"editOnly": "Nie, tylko edytuj wiadomość",
 		"deleteOnly": "Nie, tylko usuń wiadomość",
 		"restoreToCheckpoint": "Tak, przywróć punkt kontrolny",
-		"proceed": "Kontynuuj"
+		"proceed": "Kontynuuj",
+		"revertToMessage": "Cofnij działania agenta i wróć do tej wiadomości",
+		"revertMessage": "Cofnąć do tej wiadomości?",
+		"revertWarning": "Spowoduje to cofnięcie zmian w plikach po tej wiadomości, usunięcie działań oraz odpowiedzi agenta i przywrócenie tekstu do pola wprowadzania. Tej operacji nie można cofnąć.",
+		"revertConfirm": "Cofnij"
 	},
 	"time_ago": {
 		"just_now": "przed chwilą",

@@ -58,23 +58,15 @@ vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
 }))
 
-vi.mock("react-virtuoso", () => ({
-	Virtuoso: function MockVirtuoso({
-		data,
-		itemContent,
+vi.mock("virtua", () => ({
+	Virtualizer: function MockVirtualizer({
+		data = [],
+		children,
 	}: {
-		data: ClineMessage[]
-		itemContent: (index: number, item: ClineMessage) => React.ReactNode
+		data?: ClineMessage[]
+		children: (item: ClineMessage, index: number) => React.ReactNode
 	}) {
-		return (
-			<div data-testid="virtuoso-item-list">
-				{data.map((item, index) => (
-					<div key={item.ts} data-testid={`virtuoso-item-${index}`}>
-						{itemContent(index, item)}
-					</div>
-				))}
-			</div>
-		)
+		return <>{data.map((item, index) => children(item, index))}</>
 	},
 }))
 

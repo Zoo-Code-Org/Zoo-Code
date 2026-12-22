@@ -42,7 +42,8 @@
 		"language": "Dil",
 		"about": "Zoo Code Hakkında",
 		"skills": "Skills",
-		"rules": "Kurallar"
+		"rules": "Kurallar",
+		"browser": "Tarayıcı"
 	},
 	"about": {
 		"bugReport": {
@@ -277,7 +278,8 @@
 			"description": "Etkinleştirildiğinde, Zoo otomatik olarak dizin içeriğini görüntüleyecek ve Onayla düğmesine tıklamanıza gerek kalmadan dosyaları okuyacaktır.",
 			"outsideWorkspace": {
 				"label": "Çalışma alanı dışındaki dosyaları dahil et",
-				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışındaki dosyaları okumasına izin ver."
+				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışındaki dosyaları okumasına izin ver.",
+				"warning": "Dikkat: onay olmadan çalışma alanı dışındaki herhangi bir dosyaya okuma erişimi verir."
 			}
 		},
 		"write": {
@@ -285,7 +287,8 @@
 			"description": "Onay gerektirmeden otomatik olarak dosya oluştur ve düzenle",
 			"outsideWorkspace": {
 				"label": "Çalışma alanı dışındaki dosyaları dahil et",
-				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışında dosya oluşturmasına ve düzenlemesine izin ver."
+				"description": "Zoo'nun onay gerektirmeden mevcut çalışma alanı dışında dosya oluşturmasına ve düzenlemesine izin ver.",
+				"warning": "Tehlike: Zoo nun sormadan çalışma alanı dışındaki dosyaları oluşturmasına veya değiştirmesine izin verir."
 			},
 			"protected": {
 				"label": "Korumalı dosyaları dahil et",
@@ -340,7 +343,12 @@
 			"deniedCommandsDescription": "Onay istenmeden otomatik olarak reddedilecek komut önekleri. İzin verilen komutlarla çakışma durumunda, en uzun önek eşleşmesi öncelik alır. Tüm komutları reddetmek için * ekleyin.",
 			"commandPlaceholder": "Komut öneki girin (örn. 'git ')",
 			"deniedCommandPlaceholder": "Reddetmek için komut öneki girin (örn. 'rm -rf')",
-			"addButton": "Ekle"
+			"addButton": "Ekle",
+			"outsideWorkspace": {
+				"label": "Çalışma alanı dışındaki komutları dahil et",
+				"description": "Açık proje yokken veya çalışma alanı dışındaki dizinlerde terminal komutlarının otomatik onaylanmasına izin ver.",
+				"warning": "Tehlike: proje kökü dışında terminal komutlarının onay olmadan çalışmasına izin verir."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maksimum İstek",
@@ -352,6 +360,14 @@
 		},
 		"maxLimits": {
 			"description": "Bu sınırlara ulaşana kadar otomatik olarak istekleri yap, sonrasında devam etmek için onay iste."
+		},
+		"browser": {
+			"label": "Tarayıcı",
+			"outsideWorkspace": {
+				"label": "Çalışma alanı dışındaki tarayıcı işlemlerini dahil et",
+				"description": "Proje klasörü açık olmasa bile tarayıcı ve web işlemlerinin otomatik onaylanmasına izin ver.",
+				"warning": "Dikkat: etkin proje sınırı olmadan otomatik tarayıcı ve web isteklerine izin verir."
+			}
 		}
 	},
 	"providers": {
@@ -689,6 +705,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Model Akıl Yürütme Çabası",
+			"auto": "Otomatik",
 			"none": "Yok",
 			"minimal": "Minimal (en hızlı)",
 			"high": "Yüksek",
@@ -723,6 +740,8 @@
 			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
 			"setupInstructions": "Kurulum talimatları"
 		},
+		"commandCodeApiKey": "Command Code API Anahtarı",
+		"getCommandCodeApiKey": "Command Code API Anahtarı Al",
 		"requestyInvalidBaseUrl": "Kullanıcı adı veya parola içermeyen geçerli bir HTTP ya da HTTPS temel URL girin."
 	},
 	"checkpoints": {
@@ -888,6 +907,24 @@
 		"execaShellPath": {
 			"label": "Satır İçi Terminal kabuğu",
 			"description": "Satır İçi Terminal'in komutları çalıştırdığı kabuk dosyasının tam yolu; örneğin /bin/bash veya C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. VS Code'un varsayılan kabuğu yerine platformun varsayılan kabuğunu kullanmak için boş bırakın. Platformun varsayılan kabuğu Linux ve macOS'ta /bin/sh, Windows'ta cmd.exe'dir."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Sandbox'ta ek yazılabilir yollar",
+			"description": "Sandbox komutunun çalışma alanı dışında yazabileceği mutlak yollar, satır başına bir tane. Linux'ta bwrap ile okuma-yazma bağlanır; macOS'ta yazılabilir alt yollara eklenir.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Sandbox'ta izin verilen ana makineler",
+			"description": "Ayarlanırsa, bu listede olmayan ana makineleri belirten ağ komutları onay ister. Satır başına bir ana makine; *.github.com gibi joker karakterler desteklenir.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -952,6 +989,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dinamik düşünme çabası",
 			"description": "set_thinking_effort aracını sonraki destek için hazırlar: bu ayar yalnızca tercihi saklar, istek başına davranış sonraki çalışmada gelir. (deneysel)"
+		},
+		"autoMemory": {
+			"name": "Proje otomatik belleği",
+			"description": "Hassas olmayan çalışma alanı bilgilerini, derleme komutlarını ve kuralları oturumlar arasında VS Code depolamasında saklar."
+		},
+		"webSearch": {
+			"name": "Web arama sağlayıcısı",
+			"apiKeyPlaceholder": "Tavily veya Brave Search API anahtarını girin",
+			"duckduckgo": "DuckDuckGo (API Anahtarı Yok)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Alt ajan API profili",
+			"inherit": "Etkin görev profilini devral",
+			"description": "Arka plan alt ajanları için isteğe bağlı ayrı sağlayıcı yapılandırma profili (ör. daha hızlı/ekonomik bir model)."
+		},
+		"lifecycleHooks": {
+			"name": "Yaşam döngüsü kancaları (JSON)",
+			"description": "İsteğe bağlı kabuk kancaları (afterFileEdit, beforeCommand, afterTaskComplete). Komutlar yine de izin listesi ve DCG kontrollerinden geçmelidir."
 		}
 	},
 	"temperature": {
@@ -1199,6 +1256,30 @@
 			"history": "Görev geçmişi",
 			"relative": "5 dk önce",
 			"hover": "(üzerine gelince: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Tarayıcı otomasyon aracını (Playwright) etkinleştir",
+			"description": "Aracının sayfaları açmasına, öğelere tıklamasına, metin yazmasına, ekran görüntüsü almasına ve konsol günlüklerini okumasına olanak tanır."
+		},
+		"headless": {
+			"label": "Başsız (headless) mod",
+			"description": "Tarayıcıyı görünür bir pencere göstermeden çalıştırır. Tarayıcı eylemlerini gerçek zamanlı izlemek için devre dışı bırakın."
+		},
+		"useSystemChrome": {
+			"label": "Sistemdeki Google Chrome / Chromium'u tercih et",
+			"description": "Playwright Chromium'a geçmeden önce yüklü bir Chrome/Chromium ikili dosyasını başlatmayı dener."
+		},
+		"viewport": {
+			"label": "Görünüm alanı (viewport) boyutu",
+			"description": "Ekran görüntüleri ve tıklama koordinatları için kullanılan tarayıcı görünüm alanı boyutları.",
+			"options": {
+				"largeDesktop": "Büyük Masaüstü (1280x800)",
+				"wideDesktop": "Geniş Masaüstü (1440x900)",
+				"smallDesktop": "Küçük Masaüstü (1024x768)",
+				"compact": "Kompakt (900x600)"
+			}
 		}
 	}
 }

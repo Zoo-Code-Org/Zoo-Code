@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, memo } from "react"
-import { Server, ChevronDown } from "lucide-react"
+import { Server, ChevronDown, ChevronRight, Plug } from "lucide-react"
 import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 
@@ -36,6 +36,7 @@ interface McpExecutionProps {
 	}
 	useMcpServer?: ClineAskUseMcpServer
 	alwaysAllowMcp?: boolean
+	compact?: boolean
 }
 
 export const McpExecution = ({
@@ -47,6 +48,7 @@ export const McpExecution = ({
 	server,
 	useMcpServer,
 	alwaysAllowMcp = false,
+	compact = false,
 }: McpExecutionProps) => {
 	const { t } = useAppTranslation()
 
@@ -56,6 +58,7 @@ export const McpExecution = ({
 	const [argumentsText, setArgumentsText] = useState(text || "")
 	const [serverName, setServerName] = useState(initialServerName)
 	const [toolName, setToolName] = useState(initialToolName)
+	const [isCompactExpanded, setIsCompactExpanded] = useState(false)
 
 	// Only need expanded state for response section (like command output)
 	const [isResponseExpanded, setIsResponseExpanded] = useState(false)
@@ -184,6 +187,33 @@ export const McpExecution = ({
 		}
 	}, [text, useMcpServer, initialServerName, initialToolName, serverName, toolName, isArguments])
 
+	if (compact && !isCompactExpanded) {
+		const targetLabel = useMcpServer?.uri || toolName || useMcpServer?.toolName
+		return (
+			<div
+				onClick={() => setIsCompactExpanded(true)}
+				className="group flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
+				<Plug className="size-3.5 shrink-0 opacity-75" />
+				{serverName && <span className="shrink-0 font-medium text-vscode-foreground/90">{serverName}</span>}
+				{targetLabel && (
+					<code className="min-w-0 flex-1 truncate font-mono text-[11px] text-vscode-descriptionForeground">
+						{targetLabel}
+					</code>
+				)}
+				{status && (
+					<span
+						className={cn("rounded-full size-1.5 shrink-0", {
+							"bg-yellow-500 animate-pulse": status.status === "started",
+							"bg-green-500/80": status.status === "completed",
+							"bg-red-500/80": status.status === "error",
+						})}
+					/>
+				)}
+				<ChevronRight className="ml-auto size-3.5 shrink-0 opacity-50 group-hover:opacity-100 transition-opacity" />
+			</div>
+		)
+	}
+
 	return (
 		<>
 			<div className="flex flex-row items-center justify-between gap-2 mb-1">
@@ -229,11 +259,16 @@ export const McpExecution = ({
 								/>
 							</Button>
 						)}
+						{compact && isCompactExpanded && (
+							<Button variant="ghost" size="icon" onClick={() => setIsCompactExpanded(false)}>
+								<ChevronDown className="size-4 rotate-180" />
+							</Button>
+						)}
 					</div>
 				</div>
 			</div>
 
-			<div className="w-full bg-vscode-editor-background rounded-xs p-2">
+			<div className="w-full bg-vscode-editor-background rounded-[10px] overflow-hidden p-2">
 				{/* Tool information section */}
 				{useMcpServer?.type === "use_mcp_tool" && (
 					<div onClick={(e) => e.stopPropagation()}>
@@ -323,8 +358,8 @@ const ResponseContainerInternal = ({
 	return (
 		<div
 			className={cn("overflow-hidden", {
-				"max-h-96 overflow-y-auto mt-1 pt-1 border-t border-border/25": hasArguments,
-				"max-h-96 overflow-y-auto mt-1 pt-1": !hasArguments,
+				"mt-1 pt-1 border-t border-border/25": hasArguments,
+				"mt-1 pt-1": !hasArguments,
 			})}>
 			{isJson ? (
 				<CodeBlock source={response} language="json" />

@@ -63,10 +63,8 @@ export default defineConfig({
 		"process.env.PKG_RELEASE_CHANNEL": JSON.stringify("stable"),
 	},
 	optimizeDeps: {
-		// Pre-bundle the real toolkit: every story now renders the same toolkit
-		// custom elements the extension uses. If Vite finds it during the first
-		// page load, it re-optimizes and reloads mid-test.
-		include: ["@vscode/webview-ui-toolkit/react"],
+		// Pre-bundle dependencies used in lazy stories to avoid reloading mid-test.
+		include: ["@vscode/webview-ui-toolkit/react", "react-icons/ri", "react-icons/si"],
 		exclude: ["@vscode/codicons"],
 	},
 	publicDir: path.resolve(webviewRoot, "../src/assets/images"),

@@ -44,6 +44,10 @@ const mockExtensionState: {
 	currentTaskItem: { id: string; task?: string; title?: string; autoTitle?: string } | null
 	clineMessages: any[]
 	taskHistory: any[]
+	openedTabs: any[]
+	filePaths: string[]
+	commands: any[]
+	customModes: any[]
 	timeFormat?: "auto" | "12h" | "24h"
 	dateFormat?: "auto" | "mdy" | "dmy" | "ymd"
 } = {
@@ -55,6 +59,10 @@ const mockExtensionState: {
 	currentTaskItem: { id: "test-task-id" },
 	clineMessages: [],
 	taskHistory: [],
+	openedTabs: [],
+	filePaths: [],
+	commands: [],
+	customModes: [],
 }
 
 // Mock the ExtensionStateContext
@@ -482,6 +490,22 @@ describe("TaskHeader", () => {
 			renderTaskHeader({ contextTokens: 250 })
 
 			expect(screen.getByText("25%")).toBeInTheDocument()
+		})
+
+		it("exposes edit and revert controls for the initial task prompt", () => {
+			renderTaskHeader({
+				task: { ts: 12345, type: "say", say: "task", text: "Initial task prompt" },
+				buttonsDisabled: false,
+			})
+
+			fireEvent.click(screen.getByTestId("task-revert-prompt-button"))
+			const dialog = screen.getByRole("alertdialog")
+			expect(dialog).toBeInTheDocument()
+			fireEvent.click(screen.getByRole("button", { name: "common:confirmation.revertConfirm" }))
+			expect(mockPostMessage).toHaveBeenCalledWith({ type: "revertToMessage", value: 12345 })
+
+			fireEvent.click(screen.getByTestId("task-edit-prompt-button"))
+			expect(screen.getByRole("textbox")).toHaveValue("Initial task prompt")
 		})
 	})
 })

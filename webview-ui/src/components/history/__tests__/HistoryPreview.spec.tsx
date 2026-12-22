@@ -124,7 +124,7 @@ describe("HistoryPreview", () => {
 		expect(screen.queryByTestId(/task-group-/)).not.toBeInTheDocument()
 	})
 
-	it("renders up to 4 groups when tasks are available", () => {
+	it("renders up to 3 groups when tasks are available", () => {
 		mockUseTaskSearch.mockReturnValue({
 			tasks: mockTasks,
 			searchQuery: "",
@@ -147,16 +147,16 @@ describe("HistoryPreview", () => {
 
 		render(<HistoryPreview />)
 
-		// Should render only the first 4 groups
+		// Should render only the first 3 groups
 		expect(screen.getByTestId("task-group-task-1")).toBeInTheDocument()
 		expect(screen.getByTestId("task-group-task-2")).toBeInTheDocument()
 		expect(screen.getByTestId("task-group-task-3")).toBeInTheDocument()
-		expect(screen.getByTestId("task-group-task-4")).toBeInTheDocument()
+		expect(screen.queryByTestId("task-group-task-4")).not.toBeInTheDocument()
 		expect(screen.queryByTestId("task-group-task-5")).not.toBeInTheDocument()
 		expect(screen.queryByTestId("task-group-task-6")).not.toBeInTheDocument()
 	})
 
-	it("renders all groups when there are 4 or fewer", () => {
+	it("renders all groups when there are 3 or fewer", () => {
 		const threeTasks = mockTasks.slice(0, 3)
 		mockUseTaskSearch.mockReturnValue({
 			tasks: threeTasks,

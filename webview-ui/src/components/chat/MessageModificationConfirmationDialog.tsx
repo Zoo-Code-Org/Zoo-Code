@@ -15,7 +15,28 @@ interface MessageModificationConfirmationDialogProps {
 	open: boolean
 	onOpenChange: (open: boolean) => void
 	onConfirm: () => void
-	type: "edit" | "delete"
+	type: "edit" | "delete" | "revert"
+}
+
+const DIALOG_COPY: Record<
+	MessageModificationConfirmationDialogProps["type"],
+	{ titleKey: string; descriptionKey: string; confirmKey: string }
+> = {
+	edit: {
+		titleKey: "common:confirmation.editMessage",
+		descriptionKey: "common:confirmation.editWarning",
+		confirmKey: "common:confirmation.proceed",
+	},
+	delete: {
+		titleKey: "common:confirmation.deleteMessage",
+		descriptionKey: "common:confirmation.deleteWarning",
+		confirmKey: "common:confirmation.proceed",
+	},
+	revert: {
+		titleKey: "common:confirmation.revertMessage",
+		descriptionKey: "common:confirmation.revertWarning",
+		confirmKey: "common:confirmation.revertConfirm",
+	},
 }
 
 export const MessageModificationConfirmationDialog: React.FC<MessageModificationConfirmationDialogProps> = ({
@@ -26,9 +47,9 @@ export const MessageModificationConfirmationDialog: React.FC<MessageModification
 }) => {
 	const { t } = useAppTranslation()
 
-	const isEdit = type === "edit"
-	const title = isEdit ? t("common:confirmation.editMessage") : t("common:confirmation.deleteMessage")
-	const description = isEdit ? t("common:confirmation.editWarning") : t("common:confirmation.deleteWarning")
+	const copy = DIALOG_COPY[type]
+	const title = t(copy.titleKey)
+	const description = t(copy.descriptionKey)
 
 	return (
 		<AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -44,7 +65,7 @@ export const MessageModificationConfirmationDialog: React.FC<MessageModification
 					<AlertDialogAction
 						onClick={onConfirm}
 						className="bg-vscode-button-background hover:bg-vscode-button-hoverBackground text-vscode-button-foreground border-vscode-button-border">
-						{t("common:confirmation.proceed")}
+						{t(copy.confirmKey)}
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialogContent>

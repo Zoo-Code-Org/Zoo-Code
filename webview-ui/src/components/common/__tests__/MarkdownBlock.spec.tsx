@@ -1,4 +1,4 @@
-import { render, screen } from "@/utils/test-utils"
+import { fireEvent, render, screen } from "@/utils/test-utils"
 
 import MarkdownBlock from "../MarkdownBlock"
 
@@ -216,5 +216,54 @@ describe("MarkdownBlock", () => {
 		expect(screen.getByText("Second level unordered")).toBeInTheDocument()
 		expect(screen.getByText("Third level ordered")).toBeInTheDocument()
 		expect(screen.getByText("Back to first level")).toBeInTheDocument()
+	})
+
+	it("renders <details>/<summary>, safe <img> tags with fallback pill, and <kbd>", async () => {
+		const markdown = [
+			"<details>",
+			"<summary>Screenshot Preview</summary>",
+			"",
+			'<img src="https://raw.githubusercontent.com/demo/repo/main/shot.png" alt="Demo Shot" width="320" />',
+			"",
+			"Press <kbd>Ctrl+K</kbd> to open.",
+			"</details>",
+		].join("\n")
+
+		const { container } = render(<MarkdownBlock markdown={markdown} />)
+		await screen.findByText("Screenshot Preview")
+
+		const details = container.querySelector("details.markdown-details")
+		expect(details).not.toBeNull()
+		expect(details?.querySelector("summary")?.textContent).toBe("Screenshot Preview")
+		const img = details?.querySelector("img") as HTMLImageElement | null
+		expect(img).not.toBeNull()
+		expect(img).toHaveAttribute("src", "https://raw.githubusercontent.com/demo/repo/main/shot.png")
+		expect(details?.querySelector("kbd.markdown-kbd")?.textContent).toBe("Ctrl+K")
+
+		// Verify graceful fallback to clickable domain pill when an external image fails to load.
+		fireEvent.error(img!)
+		const fallbackLink = await screen.findByRole("link", { name: /Demo Shot/ })
+		expect(fallbackLink).toHaveAttribute("href", "https://raw.githubusercontent.com/demo/repo/main/shot.png")
+	})
+
+	it("provides a Preview | Raw toggle for markdown code blocks", async () => {
+		const markdown = [
+			"````markdown",
+			"## Inline Preview",
+			"",
+			"| Col A | Col B |",
+			"| --- | --- |",
+			"| 1 | 2 |",
+			"````",
+		].join("\n")
+
+		render(<MarkdownBlock markdown={markdown} />)
+		// Rich markdown blocks default to Preview mode
+		const heading = await screen.findByRole("heading", { name: "Inline Preview" })
+		expect(heading).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole("button", { name: "chat:codeblock.raw" }))
+		expect(screen.queryByRole("heading", { name: "Inline Preview" })).toBeNull()
+		expect(screen.getByText(/## Inline Preview/)).toBeInTheDocument()
 	})
 })

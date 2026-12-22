@@ -1,26 +1,21 @@
 /**
  * Characterization suite for `useScrollLifecycle`'s debounced scroll command.
  *
- * `scrollToBottomSmooth` is a leading-edge debounce (10 ms window) that is
- * `.clear()`ed on unmount. This file pins that observable behaviour so the
- * underlying debounce implementation can be swapped without drifting.
- *
- * Phase 1 of the swap ran this file against the `debounce` package; phase 2
- * runs it against the local `leadingEdgeDebounce` helper. Only the hook's
- * import changed; every assertion and timing here is unchanged.
+ * `scrollToBottomDebounced` uses a leading-edge debounce (10 ms window) that
+ * is `.clear()`ed on unmount and issues an instant `scrollToIndex` without
+ * smooth animation so auto-follow never fights mouse-wheel scrolling.
  */
 import { act, renderHook } from "@testing-library/react"
-import type { VirtuosoHandle } from "react-virtuoso"
-
+import type { ScrollListHandle } from "../useScrollLifecycle"
 import { useScrollLifecycle } from "../useScrollLifecycle"
 
-const SMOOTH_WINDOW_MS = 10
+const DEBOUNCE_WINDOW_MS = 10
 
-type ScrollCall = { index: "LAST"; align: "end"; behavior: "auto" | "smooth" }
+type ScrollCall = [number, { align?: "start" | "center" | "end" | "nearest"; smooth?: boolean }?]
 
-function makeVirtuosoRef() {
-	const scrollToIndex = vi.fn<(options: ScrollCall) => void>()
-	const ref = { current: { scrollToIndex } as unknown as VirtuosoHandle }
+function makeVirtualizerRef() {
+	const scrollToIndex = vi.fn<(...args: ScrollCall) => void>()
+	const ref = { current: { scrollToIndex } as unknown as ScrollListHandle }
 	return { ref, scrollToIndex }
 }
 
@@ -32,12 +27,14 @@ function makeContainerRef() {
 
 function renderScrollLifecycle(
 	overrides: Partial<Parameters<typeof useScrollLifecycle>[0]> = {},
-	virtuosoRef = makeVirtuosoRef(),
+	virtualizerRef = makeVirtualizerRef(),
 ) {
 	const hook = renderHook(() =>
 		useScrollLifecycle({
-			virtuosoRef: virtuosoRef.ref,
+			virtualizerRef: virtualizerRef.ref,
 			scrollContainerRef: makeContainerRef(),
+			scrollViewportRef: makeContainerRef(),
+			itemCount: 3,
 			taskTs: undefined,
 			isStreaming: false,
 			isHidden: false,
@@ -45,20 +42,21 @@ function renderScrollLifecycle(
 			...overrides,
 		}),
 	)
-	return { ...hook, scrollToIndex: virtuosoRef.scrollToIndex }
+	return { ...hook, scrollToIndex: virtualizerRef.scrollToIndex }
 }
 
-/** Drives the hook into ANCHORED_FOLLOWING with `isAtBottomRef` set. */
-function enterAnchoredFollowing(result: { current: ReturnType<typeof useScrollLifecycle> }) {
+/** Drives the hook into ANCHORED_FOLLOWING via an explicit scroll-to-bottom click. */
+function enterAnchoredFollowing(
+	result: { current: ReturnType<typeof useScrollLifecycle> },
+	scrollToIndex: ReturnType<typeof makeVirtualizerRef>["scrollToIndex"],
+) {
 	act(() => {
-		result.current.atBottomStateChangeCallback(true)
+		result.current.handleScrollToBottomClick()
+		vi.advanceTimersByTime(50)
 	})
+	scrollToIndex.mockClear()
 	expect(result.current.scrollPhaseRef.current).toBe("ANCHORED_FOLLOWING")
-	expect(result.current.isAtBottomRef.current).toBe(true)
 }
-
-const smoothCalls = (scrollToIndex: ReturnType<typeof makeVirtuosoRef>["scrollToIndex"]) =>
-	scrollToIndex.mock.calls.filter(([options]) => options.behavior === "smooth")
 
 describe("useScrollLifecycle debounced scroll command", () => {
 	beforeEach(() => {
@@ -70,21 +68,21 @@ describe("useScrollLifecycle debounced scroll command", () => {
 		document.body.innerHTML = ""
 	})
 
-	test("a taller row in anchored follow scrolls smoothly on the leading edge", () => {
+	test("a taller row in anchored follow scrolls instantly on the leading edge", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
-		expect(smoothCalls(scrollToIndex)[0][0]).toEqual({ index: "LAST", align: "end", behavior: "smooth" })
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
+		expect(scrollToIndex).toHaveBeenCalledWith(2, { align: "end" })
 	})
 
-	test("a burst of taller rows collapses into one smooth scroll", () => {
+	test("a burst of taller rows collapses into one scroll call", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
@@ -94,83 +92,80 @@ describe("useScrollLifecycle debounced scroll command", () => {
 			result.current.handleRowHeightChange(true)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
 	})
 
-	test("the smooth scroll is never deferred to the trailing edge", () => {
+	test("the scroll command is never deferred to the trailing edge", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
 
 		act(() => {
-			vi.advanceTimersByTime(SMOOTH_WINDOW_MS * 100)
+			vi.advanceTimersByTime(DEBOUNCE_WINDOW_MS * 100)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
 	})
 
 	test("the window reopens once 10 ms have elapsed since the last taller row", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
 		act(() => {
-			vi.advanceTimersByTime(SMOOTH_WINDOW_MS)
+			vi.advanceTimersByTime(DEBOUNCE_WINDOW_MS)
 		})
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(2)
+		expect(scrollToIndex).toHaveBeenCalledTimes(2)
 	})
 
-	test("a shorter row scrolls immediately with behavior auto, not through the debounce", () => {
+	test("a shorter row scrolls immediately, not through the debounce", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(false)
 		})
 
-		expect(scrollToIndex).toHaveBeenCalledWith({ index: "LAST", align: "end", behavior: "auto" })
-		expect(smoothCalls(scrollToIndex)).toHaveLength(0)
+		expect(scrollToIndex).toHaveBeenCalledWith(2, { align: "end" })
 	})
 
 	test("unmount clears the pending window so a late timer cannot scroll", () => {
 		const { result, scrollToIndex, unmount } = renderScrollLifecycle()
-		enterAnchoredFollowing(result)
+		enterAnchoredFollowing(result, scrollToIndex)
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
 
 		unmount()
 
-		// Checked before advancing: expired timers stop counting, so a removed
-		// clear() would still pass the assertion at the end of this test.
 		expect(vi.getTimerCount()).toBe(0)
 
 		act(() => {
-			vi.advanceTimersByTime(SMOOTH_WINDOW_MS * 100)
+			vi.advanceTimersByTime(DEBOUNCE_WINDOW_MS * 100)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(1)
+		expect(scrollToIndex).toHaveBeenCalledTimes(1)
 	})
 
-	test("no smooth scroll is issued while the user browses history", () => {
+	test("no scroll is issued while the user browses history", () => {
 		const { result, scrollToIndex } = renderScrollLifecycle()
 
 		act(() => {
 			result.current.handleRowHeightChange(true)
 		})
 
-		expect(smoothCalls(scrollToIndex)).toHaveLength(0)
+		expect(scrollToIndex).not.toHaveBeenCalled()
 	})
 })

@@ -1,4 +1,4 @@
-import { render, screen } from "@/utils/test-utils"
+import { fireEvent, render, screen } from "@/utils/test-utils"
 
 import CodeAccordion from "../CodeAccordion"
 
@@ -44,5 +44,30 @@ describe("CodeAccordion", () => {
 		)
 
 		expect(screen.getByText("chat:codeAccordion.userEdits")).toBeInTheDocument()
+	})
+
+	it("opens editor diff when clicking a file-row while keeping inline toggle on its chevron button", () => {
+		const onOpenDiff = vi.fn()
+		const onToggleExpand = vi.fn()
+
+		render(
+			<CodeAccordion
+				path="src/example.ts"
+				code="+added"
+				language="diff"
+				variant="file-row"
+				isExpanded={false}
+				onOpenDiff={onOpenDiff}
+				onToggleExpand={onToggleExpand}
+			/>,
+		)
+
+		fireEvent.click(screen.getByText("example.ts"))
+		expect(onOpenDiff).toHaveBeenCalledTimes(1)
+		expect(onToggleExpand).not.toHaveBeenCalled()
+
+		fireEvent.click(screen.getByLabelText("chat:fileChangesInConversation.toggleInlineDiff"))
+		expect(onToggleExpand).toHaveBeenCalledTimes(1)
+		expect(onOpenDiff).toHaveBeenCalledTimes(1)
 	})
 })

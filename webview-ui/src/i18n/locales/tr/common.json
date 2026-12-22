@@ -57,7 +57,11 @@
 		"editOnly": "Hayır, sadece mesajı düzenle",
 		"deleteOnly": "Hayır, sadece mesajı sil",
 		"restoreToCheckpoint": "Evet, kontrol noktasını geri yükle",
-		"proceed": "Devam Et"
+		"proceed": "Devam Et",
+		"revertToMessage": "Ajan işlemlerini geri al ve bu mesaja dön",
+		"revertMessage": "Bu mesaja geri dönülsün mü?",
+		"revertWarning": "Bu mesajdan sonraki dosya değişiklikleri ile ajan işlemleri ve yanıtları geri alınıp silinecek, mesajınız giriş kutusuna geri yüklenecektir. Bu işlem geri alınamaz.",
+		"revertConfirm": "Geri al"
 	},
 	"time_ago": {
 		"just_now": "şimdi",

@@ -1,7 +1,9 @@
 import React, { useState } from "react"
 import CodebaseSearchResult from "./CodebaseSearchResult"
 import { Trans } from "react-i18next"
+import { ChevronRight, Search } from "lucide-react"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
+import { cn } from "@/lib/utils"
 
 interface CodebaseSearchResultsDisplayProps {
 	results: Array<{
@@ -18,11 +20,12 @@ const CodebaseSearchResultsDisplay: React.FC<CodebaseSearchResultsDisplayProps> 
 	const [codebaseSearchResultsExpanded, setCodebaseSearchResultsExpanded] = useState(false)
 
 	return (
-		<div className="flex flex-col -mt-4 gap-1">
+		<div className="flex flex-col gap-1">
 			<div
 				onClick={() => setCodebaseSearchResultsExpanded(!codebaseSearchResultsExpanded)}
-				className="cursor-pointer flex items-center justify-between px-2 py-2 border bg-[var(--vscode-editor-background)] border-[var(--vscode-editorGroup-border)]">
-				<span>
+				className="group flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors">
+				<Search className="size-3.5 shrink-0 opacity-75" />
+				<span className="min-w-0 flex-1 truncate">
 					<Trans
 						t={t}
 						i18nKey="chat:codebaseSearch.didSearch"
@@ -30,11 +33,16 @@ const CodebaseSearchResultsDisplay: React.FC<CodebaseSearchResultsDisplayProps> 
 						values={{ count: results.length }}
 					/>
 				</span>
-				<span className={`codicon codicon-chevron-${codebaseSearchResultsExpanded ? "up" : "down"}`}></span>
+				<ChevronRight
+					className={cn(
+						"ml-auto size-3.5 shrink-0 opacity-50 transition-transform duration-150 group-hover:opacity-100",
+						codebaseSearchResultsExpanded && "rotate-90 opacity-90",
+					)}
+				/>
 			</div>
 
 			{codebaseSearchResultsExpanded && (
-				<div className="flex flex-col gap-1">
+				<div className="ml-5 flex flex-col gap-1">
 					{results.map((result, idx) => (
 						<CodebaseSearchResult
 							key={idx}

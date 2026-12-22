@@ -21,7 +21,20 @@
 	"pin": "ピン留め",
 	"fileChangesInConversation": {
 		"header_other": "この会話で {{count}} 個のファイルが変更されました",
-		"lineStatsAriaLabel": "追加行: {{added}}、削除行: {{removed}}"
+		"lineStatsAriaLabel": "追加行: {{added}}、削除行: {{removed}}",
+		"review": "レビュー",
+		"acceptAll": "すべて承認",
+		"rejectAll": "すべて拒否",
+		"acceptFile": "このファイルの変更を承認",
+		"rejectFile": "このファイルの変更を拒否",
+		"deleteFile": "このファイルをディスクから削除",
+		"openDiff": "Open diff in editor",
+		"status": {
+			"created": "Created",
+			"edited": "Edited",
+			"deleted": "Deleted"
+		},
+		"toggleInlineDiff": "Toggle inline diff"
 	},
 	"tokenProgress": {
 		"availableSpace": "利用可能な空き容量: {{amount}} トークン",
@@ -92,6 +105,11 @@
 	},
 	"enqueueMessage": "メッセージをキューに追加（現在のタスク完了後に送信されます）",
 	"scrollToBottom": "チャットの最下部にスクロール",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "前のチェックポイントまでスクロール",
 	"about": "Zoo Codeは、エディタに常駐するAI開発チームです。",
 	"docs": "詳細については、<DocsLink>ドキュメント</DocsLink>をご確認ください。",
@@ -114,7 +132,47 @@
 		"description": "この API 設定で使用するモデルを選択します。",
 		"searchPlaceholder": "モデルを検索...",
 		"unsupportedTooltip": "このプロバイダーのモデルは設定で構成します",
-		"loading": "モデルを読み込み中..."
+		"loading": "モデルを読み込み中...",
+		"pinnedProfiles": "ピン留め済みプロファイル",
+		"manageProfiles": "プロファイル",
+		"pinnedModels": "ピン留め済みモデル",
+		"allModels": "すべてのモデル",
+		"usage": "使用量",
+		"resetSoon": "まもなくリセット",
+		"resetInDaysHours": "{{days}}日 {{hours}}時間後にリセット",
+		"resetInHoursMinutes": "{{hours}}時間 {{minutes}}分後にリセット",
+		"resetInMinutes": "{{minutes}}分後にリセット",
+		"contextShort": "コンテキスト",
+		"outputShort": "出力",
+		"reasoningSupported": "推論",
+		"reasoningNotSupported": "推論に非対応",
+		"imagesSupported": "画像（ビジョン）",
+		"imagesNotSupported": "画像に非対応",
+		"cacheSupported": "プロンプトキャッシュ",
+		"cacheNotSupported": "プロンプトキャッシュなし",
+		"toolsSupported": "ツール呼び出し",
+		"toolsNotSupported": "ツールに非対応",
+		"effortTitle": "推論レベル",
+		"effortDefault": "自動",
+		"effortDefaultShort": "自動",
+		"effortShort": {
+			"off": "オフ",
+			"minimal": "最小",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "超高",
+			"max": "最大"
+		},
+		"effortLevels": {
+			"none": "なし",
+			"minimal": "最小",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "特高",
+			"max": "最大"
+		}
 	},
 	"lockApiConfigAcrossModes": "このワークスペースのすべてのモードでAPI構成をロック",
 	"unlockApiConfigAcrossModes": "このワークスペースのすべてのモードでAPI構成がロックされています（クリックで解除）",
@@ -134,7 +192,33 @@
 		"settings": "モード設定",
 		"description": "Zooの動作をカスタマイズする専門的なペルソナ。",
 		"searchPlaceholder": "モードを検索...",
-		"noResults": "結果が見つかりません"
+		"noResults": "結果が見つかりません",
+		"modes": {
+			"architect": {
+				"name": "Architect",
+				"description": "実装前に計画と設計を行う"
+			},
+			"code": {
+				"name": "Code",
+				"description": "コードの作成、変更、リファクタリングを行う"
+			},
+			"ask": {
+				"name": "Ask",
+				"description": "質問への回答や解説を得る"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "ソフトウェアの問題を診断して修正する"
+			},
+			"orchestrator": {
+				"name": "Orchestrator",
+				"description": "複数のモードにまたがるタスクを調整する"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "タスクに応じて自動適応"
+			}
+		}
 	},
 	"errorReadingFile": "ファイル読み込みエラー",
 	"noValidImages": "有効な画像が処理されませんでした",
@@ -206,7 +290,8 @@
 		"wantsToGenerateImage": "Zooは画像を生成したい",
 		"wantsToGenerateImageOutsideWorkspace": "Zooはワークスペース外で画像を生成したい",
 		"wantsToGenerateImageProtected": "Zooは保護された場所で画像を生成したい",
-		"didGenerateImage": "Zooは画像を生成しました"
+		"didGenerateImage": "Zooは画像を生成しました",
+		"outsideWorkspaceBadge": "プロジェクト外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zooはこのディレクトリのトップレベルファイルを表示したい",
@@ -234,7 +319,8 @@
 		"addToDenied": "拒否リストに追加",
 		"removeFromDenied": "拒否リストから削除",
 		"pid": "(PID: {{pid}})",
-		"clickToEditPattern": "クリックしてパターンを編集"
+		"clickToEditPattern": "クリックしてパターンを編集",
+		"runningVerb": "Running"
 	},
 	"text": {
 		"rooSaid": "Zooの発言"
@@ -293,7 +379,18 @@
 		"triggerLabel_other": "{{count}}個の自動承認済み",
 		"triggerLabelAll": "BRRR",
 		"enabled": "有効",
-		"toggleAriaLabel": "自動承認を切り替える"
+		"toggleAriaLabel": "自動承認を切り替える",
+		"askForApproval": "承認を求める",
+		"executeScopeDcg": "コマンド: DCG ガード",
+		"executeScopeAll": "コマンド: すべて (*)",
+		"executeScopeList": "コマンド: 許可リスト ({{count}})",
+		"allowAllCommands": "すべて (*)",
+		"outsideScopeAsk": "プロジェクト外: 確認する",
+		"outsideScopeNoProject": "プロジェクト未選択: 外は確認",
+		"outsideScopeRisky": "プロジェクト外: 危険",
+		"outsideWorkspaceAllow": "許可",
+		"outsideWorkspaceAllowed": "有効",
+		"outsideWorkspaceTooltip": "注意: 有効な自動承認ルールでプロジェクト外のファイル・コマンド・ブラウザを確認なしで実行できます。"
 	},
 	"reasoning": {
 		"thinking": "考え中",
@@ -323,7 +420,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "入力欄にコピー（またはShift + クリック）",
-		"timerPrefix": "自動承認が有効です。{{seconds}}秒後に選択中…"
+		"timerPrefix": "自動承認が有効です。{{seconds}}秒後に選択中…",
+		"recommended": "推奨",
+		"otherPlaceholder": "独自の回答を入力…",
+		"otherRowPlaceholder": "その他（回答を入力）",
+		"multiSelect": "複数選択",
+		"continue": "続行",
+		"skip": "スキップ",
+		"submit": "送信",
+		"submitSelected": "送信 ({{count}})",
+		"prevQuestion": "前の質問",
+		"nextQuestion": "次の質問",
+		"collapse": "折りたたむ",
+		"expand": "展開"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} リリース",
@@ -346,7 +455,10 @@
 			"expand": "コードブロックを展開",
 			"collapse": "コードブロックを折りたたむ",
 			"copy_code": "コードをコピー"
-		}
+		},
+		"preview": "Preview",
+		"raw": "Raw",
+		"previewToggle": "View mode"
 	},
 	"profileViolationWarning": "現在のプロファイルは組織の設定と互換性がありません",
 	"shellIntegration": {
@@ -437,15 +549,17 @@
 	},
 	"queuedMessages": {
 		"title": "キューメッセージ",
-		"clickToEdit": "クリックしてメッセージを編集"
+		"clickToEdit": "クリックしてメッセージを編集",
+		"sendNow": "今すぐ送信",
+		"edit": "編集",
+		"delete": "削除",
+		"moveToInput": "Move back to input"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zooはスラッシュコマンドを実行したい",
 		"didRun": "Zooはスラッシュコマンドを実行しました"
 	},
 	"todo": {
-		"partial": "{{total}}件中{{completed}}件のTo-Doが完了",
-		"complete": "{{total}}件のTo-Doが完了",
 		"updated": "To-Doリストを更新しました",
 		"listUpdated": "ToDo リストを更新しました",
 		"userEdit": "ユーザーによる編集",
@@ -485,11 +599,11 @@
 		"openSettings": "設定を開く"
 	},
 	"zooCodeAuth": {
-		"signIn": "Zoo Code にサインイン",
+		"signIn": "Zoo Cloud にサインイン",
 		"goToDashboard": "ダッシュボードへ",
 		"signOut": "サインアウト",
 		"avatarAlt": "アバター",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "接続済み"
 	},
 	"arguments": "引数:",
@@ -502,5 +616,151 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} 行が非表示"
+	},
+	"selectProfile": "プロファイルを選択",
+	"projectSelector": {
+		"openFolder": "フォルダーを開く",
+		"noProject": "プロジェクトなし",
+		"currentProject": "プロジェクト: {{name}}",
+		"selectProject": "プロジェクトを選択",
+		"searchPlaceholder": "プロジェクトを検索..."
+	},
+	"addPhotos": "写真を追加",
+	"mentionFile": "ファイルをメンション",
+	"composerActions": "コンポーザー操作",
+	"composerMenu": {
+		"files": "ファイル",
+		"folder": "フォルダー",
+		"mentions": "メンション",
+		"actions": "アクション",
+		"browser": "ブラウザー",
+		"browserOn": "オン",
+		"browserOff": "オフ",
+		"sandbox": "サンドボックス",
+		"sandboxOn": "オン",
+		"sandboxOff": "オフ"
+	},
+	"browser": {
+		"wantsTo": "Zoo はブラウザー操作（{{action}}）を実行しようとしています",
+		"did": "Zoo はブラウザー操作（{{action}}）を実行しました",
+		"actions": {
+			"launch": "ページを開く",
+			"click": "クリック",
+			"type": "テキスト入力",
+			"fill": "フィールド入力",
+			"press_key": "キー押下",
+			"wait": "待機",
+			"hover": "ホバー",
+			"scroll_down": "下にスクロール",
+			"scroll_up": "上にスクロール",
+			"close": "ブラウザーを閉じる"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo は {{count}} 件のサブエージェントを実行しようとしています",
+		"running": "サブエージェント ({{completed}}/{{total}})",
+		"completed": "サブエージェント ({{completed}}/{{total}} 完了)",
+		"readOnly": "読み取り専用",
+		"writeWorktree": "worktree",
+		"writeShared": "書き込み",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} ファイル",
+		"worktreeBranch": "ブランチ",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "マージ",
+		"discardWorktree": "破棄",
+		"worktreeMerged": "Worktree をメインワークスペースにマージしました",
+		"worktreeDiscarded": "Worktree の変更を破棄しました"
+	},
+	"plan": {
+		"wantsToPresent": "提案された計画",
+		"presented": "計画",
+		"approve": "承認して実装",
+		"revise": "計画を修正",
+		"phaseLabel": "Planning"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo は URL を取得しようとしています",
+		"fetchedUrl": "URL を取得しました",
+		"wantsToSearchWeb": "Zoo は Web 検索を実行しようとしています",
+		"searchedWeb": "Web を検索しました",
+		"wantsToCheckDiagnostics": "Zoo は診断情報を確認しようとしています",
+		"checkedDiagnostics": "診断を確認しました",
+		"workspaceScope": "ワークスペース",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "サブエージェントにメッセージを送信",
+		"mergeWorktree": "サブエージェントの worktree をマージ",
+		"discardWorktree": "サブエージェントの worktree を破棄",
+		"memoryAction": "メモリ ({{action}})",
+		"readBackground": "バックグラウンドコマンドの出力を読み取る",
+		"stopBackground": "バックグラウンドコマンドを停止",
+		"widgetTitle": "インタラクティブウィジェット",
+		"widgetLoading": "インタラクティブウィジェットを構築中...",
+		"wantsToSchedule": "Zoo wants to schedule task",
+		"scheduled": "Scheduled task",
+		"debugSession": "Debugger ({{action}})",
+		"debugSessionAsk": "Zoo wants to use debugger ({{action}})"
+	},
+	"markdown": {
+		"widgetTitle": "インタラクティブウィジェット",
+		"alerts": {
+			"note": "注記",
+			"tip": "ヒント",
+			"important": "重要",
+			"warning": "警告",
+			"caution": "注意"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "{{duration}} 実行しました",
+		"working": "実行中",
+		"running": "実行中: {{action}}",
+		"steps_other": "{{count}} ステップ",
+		"actions": {
+			"readingFiles": "ファイル読み取り",
+			"editingFiles": "ファイル編集",
+			"searchingCode": "コード検索",
+			"runningCommand": "コマンド",
+			"browsing": "ブラウザー",
+			"thinking": "推論",
+			"updatingPlan": "ステップ更新",
+			"working": "タスク",
+			"mcp": "MCP tool",
+			"delegating": "subagent",
+			"ranCommand": "Ran"
+		},
+		"phases": {
+			"readingFiles": "Research & reading",
+			"editingFiles": "File changes",
+			"searchingCode": "Search",
+			"runningCommand": "Commands",
+			"browsing": "Browser",
+			"mcp": "MCP tools",
+			"delegating": "Subagents",
+			"thinking": "Reasoning",
+			"updatingPlan": "Planning",
+			"working": "Other steps"
+		}
+	},
+	"liveChecklist": {
+		"title": "タスクの進行状況",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"composerStatus": {
+		"running": "Running",
+		"waiting": "Waiting for input",
+		"completed": "Completed",
+		"idle": "Ready",
+		"agentSection": "Agent & Mode",
+		"subagentsSection": "Subagents",
+		"planSection": "Plan",
+		"noSubagents": "No subagents in this task",
+		"noPlan": "No plan created yet",
+		"compact": "Compact"
+	},
+	"markdownPreview": {
+		"defaultTitle": "Preview",
+		"copy": "Copy",
+		"openSource": "Source (.md)"
 	}
 }

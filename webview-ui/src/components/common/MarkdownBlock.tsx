@@ -1,16 +1,20 @@
-import React, { memo, useMemo } from "react"
+import React, { Suspense, lazy, memo, useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import styled from "styled-components"
 import { visit } from "unist-util-visit"
 import rehypeKatex from "rehype-katex"
 import remarkMath from "remark-math"
 import remarkGfm from "remark-gfm"
+import { ExternalLink, Image as ImageIcon } from "lucide-react"
 
 import { vscode } from "@src/utils/vscode"
-import { type AlertType, remarkGithubAlerts } from "@src/utils/markdown"
+import { useAppTranslation } from "@src/i18n/TranslationContext"
+import { type AlertType, remarkAgyMarkdown, remarkGithubAlerts } from "@src/utils/markdown"
 
 import CodeBlock from "./CodeBlock"
-import MermaidBlock from "./MermaidBlock"
+import { HtmlWidgetBlock } from "./HtmlWidgetBlock"
+
+const MermaidBlock = lazy(() => import("./MermaidBlock"))
 
 // Codicon glyphs used as the leading icon for each GitHub-style alert type.
 const ALERT_ICONS: Record<AlertType, string> = {
@@ -32,7 +36,66 @@ const ALERT_LABELS: Record<AlertType, string> = {
 
 interface MarkdownBlockProps {
 	markdown?: string
+	nestedDepth?: number
 }
+
+function shouldDefaultPreviewMarkdown(source: string): boolean {
+	const lines = source.trim().split(/\r?\n/)
+	if (lines.length < 3) return false
+	return /(^|\n)\s{0,3}(?:#{1,6}\s|\|.+\||>\s*\[!|<details\b|[-*]\s+\[[ xX]\])/.test(source)
+}
+
+function formatImageHost(src: string): string {
+	try {
+		return new URL(src).hostname
+	} catch {
+		return src.split("/").pop() || "image"
+	}
+}
+
+const MarkdownImage = memo(({ src, alt, style, ...props }: React.ImgHTMLAttributes<HTMLImageElement>) => {
+	const [failed, setFailed] = useState(false)
+	if (!src) return null
+
+	const isLocalImage = typeof src === "string" && !src.includes("://") && !src.startsWith("data:")
+	if (failed && /^https?:\/\//i.test(src)) {
+		return (
+			<a
+				href={src}
+				target="_blank"
+				rel="noopener noreferrer"
+				className="inline-flex items-center gap-1.5 rounded-md border border-vscode-panel-border bg-vscode-foreground/[0.04] px-2 py-0.5 text-[11px] font-mono text-vscode-foreground/85 hover:bg-vscode-foreground/[0.08] no-underline my-1">
+				<ImageIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+				<span>{alt?.trim() || formatImageHost(src)}</span>
+				<ExternalLink className="size-2.5 shrink-0 opacity-60" aria-hidden="true" />
+			</a>
+		)
+	}
+
+	return (
+		<span className="markdown-image-wrap">
+			<img
+				{...props}
+				src={src}
+				alt={alt ?? ""}
+				loading="lazy"
+				onError={() => setFailed(true)}
+				onClick={
+					isLocalImage
+						? () =>
+								vscode.postMessage({
+									type: "openFile",
+									text: src.startsWith("/") || src.startsWith("./") ? src : `./${src}`,
+								})
+						: undefined
+				}
+				style={isLocalImage ? { ...style, cursor: "pointer" } : style}
+			/>
+			{alt ? <span className="markdown-image-caption">{alt}</span> : null}
+		</span>
+	)
+})
+MarkdownImage.displayName = "MarkdownImage"
 
 const StyledMarkdown = styled.div`
 	* {
@@ -46,10 +109,11 @@ const StyledMarkdown = styled.div`
 	code:not(pre > code) {
 		font-family: var(--vscode-editor-font-family, monospace);
 		font-size: 0.85em;
-		filter: saturation(110%) brightness(95%);
 		color: var(--vscode-textPreformat-foreground) !important;
-		background-color: var(--vscode-textPreformat-background) !important;
-		padding: 1px 2px;
+		background-color: color-mix(in srgb, var(--vscode-foreground) 7%, transparent) !important;
+		border: 1px solid color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+		border-radius: 5px;
+		padding: 1px 5px;
 		white-space: pre-line;
 		word-break: break-word;
 		overflow-wrap: anywhere;
@@ -221,14 +285,65 @@ const StyledMarkdown = styled.div`
 		background-color: var(--vscode-list-hoverBackground);
 	}
 
+	/* GFM task list checkboxes without bullet clutter */
+	ul.contains-task-list {
+		list-style: none;
+		padding-left: 0.25rem;
+	}
+
+	li.task-list-item {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.45rem;
+		margin: 0.25rem 0;
+	}
+
+	li.task-list-item > input[type="checkbox"] {
+		margin-top: 0.24rem;
+		accent-color: var(--vscode-button-background);
+		flex-shrink: 0;
+		cursor: default;
+	}
+
+	.markdown-image-wrap {
+		display: inline-flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		margin: 0.65rem 0;
+		max-width: 100%;
+		border: 1px solid var(--vscode-panel-border);
+		border-radius: 0.65rem;
+		padding: 0.35rem;
+		background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
+	}
+
+	.markdown-image-wrap img {
+		display: block;
+		max-width: 100%;
+		max-height: 22rem;
+		border-radius: 0.45rem;
+		object-fit: contain;
+	}
+
+	.markdown-image-caption {
+		font-size: 0.8em;
+		color: var(--vscode-descriptionForeground);
+		padding: 0 0.2rem;
+	}
+
 	/* GitHub-style Markdown alerts (#258). The accent color per type is set via
 	   the --alert-accent custom property on the element itself. */
 	.markdown-alert {
-		margin: 1em 0;
-		padding: 0.5em 1em;
-		border-left: 0.25em solid var(--alert-accent, var(--vscode-textBlockQuote-border));
-		border-radius: 3px;
-		background-color: var(--vscode-textBlockQuote-background);
+		margin: 0.65em 0;
+		padding: 0.55em 0.9em;
+		border: 1px solid color-mix(in srgb, var(--alert-accent, var(--vscode-textBlockQuote-border)) 22%, transparent);
+		border-left: 3px solid var(--alert-accent, var(--vscode-textBlockQuote-border));
+		border-radius: 8px;
+		background-color: color-mix(
+			in srgb,
+			var(--alert-accent, var(--vscode-textBlockQuote-border)) 7%,
+			var(--vscode-editor-background)
+		);
 	}
 
 	.markdown-alert > :first-child {
@@ -271,9 +386,63 @@ const StyledMarkdown = styled.div`
 	.markdown-alert-caution {
 		--alert-accent: var(--vscode-charts-red, var(--vscode-editorError-foreground));
 	}
+
+	.markdown-details {
+		margin: 0.7em 0;
+		border: 1px solid color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--vscode-foreground) 2.5%, transparent);
+		overflow: hidden;
+	}
+
+	.markdown-details-summary {
+		display: flex;
+		align-items: center;
+		gap: 0.45em;
+		padding: 0.48em 0.75em;
+		font-weight: 500;
+		cursor: pointer;
+		user-select: none;
+		list-style: none;
+		color: var(--vscode-foreground);
+	}
+
+	.markdown-details-summary::before {
+		content: "▸";
+		display: inline-block;
+		font-size: 0.85em;
+		opacity: 0.75;
+		transition: transform 0.15s ease;
+	}
+
+	.markdown-details[open] > .markdown-details-summary::before {
+		transform: rotate(90deg);
+	}
+
+	.markdown-details-summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.markdown-details-body {
+		padding: 0.5em 0.8em 0.65em;
+		border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+	}
+
+	kbd.markdown-kbd {
+		font-family: var(--vscode-editor-font-family, monospace);
+		font-size: 0.82em;
+		padding: 1px 5px;
+		border-radius: 4px;
+		border: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent);
+		border-bottom-width: 2px;
+		background: color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editor-background));
+		color: var(--vscode-foreground);
+	}
 `
 
-const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
+const MarkdownBlock = memo(({ markdown, nestedDepth = 0 }: MarkdownBlockProps) => {
+	const { t } = useAppTranslation()
+
 	const components = useMemo(
 		() => ({
 			table: ({ children, ...props }: any) => {
@@ -297,8 +466,10 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					// Handle absolute vs project-relative paths
 					let filePath = href.replace("file://", "")
 
-					// Extract line number if present
-					const match = filePath.match(/(.*):(\d+)(-\d+)?$/)
+					// Extract line number if present (supports both path:123 and path#L123-L145)
+					const hashMatch = filePath.match(/^(.*)#L(\d+)(?:-L?\d+)?$/i)
+					const colonMatch = !hashMatch ? filePath.match(/^(.*):(\d+)(?:-\d+)?$/) : null
+					const match = hashMatch ?? colonMatch
 					let values = undefined
 					if (match) {
 						filePath = match[1]
@@ -345,22 +516,52 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 				if (className.includes("language-mermaid")) {
 					return (
 						<div style={{ margin: "1em 0" }}>
-							<MermaidBlock code={codeString} />
+							<Suspense fallback={null}>
+								<MermaidBlock code={codeString} />
+							</Suspense>
 						</div>
 					)
+				}
+
+				// Handle inline interactive HTML / SVG widgets
+				if (
+					className.includes("language-widget") ||
+					className.includes("language-html-widget") ||
+					className.includes("language-svg")
+				) {
+					const widgetHtml = className.includes("language-svg")
+						? `<div style="display:flex;justify-content:center;align-items:center">${codeString}</div>`
+						: codeString
+					return <HtmlWidgetBlock code={widgetHtml} />
 				}
 
 				// Extract language from className
 				const match = /language-(\w+)/.exec(className)
 				const language = match ? match[1] : "text"
+				const canPreviewMarkdown = nestedDepth < 1 && (language === "markdown" || language === "md")
 
 				// Wrap CodeBlock in a div to ensure proper separation
 				return (
 					<div style={{ margin: "1em 0" }}>
-						<CodeBlock source={codeString} language={language} />
+						<CodeBlock
+							source={codeString}
+							language={language}
+							renderPreview={
+								canPreviewMarkdown
+									? (src) => <MarkdownBlock markdown={src} nestedDepth={nestedDepth + 1} />
+									: undefined
+							}
+							defaultPreview={canPreviewMarkdown && shouldDefaultPreviewMarkdown(codeString)}
+							onOpenPreview={
+								canPreviewMarkdown
+									? (src) => vscode.postMessage({ type: "openMarkdownPreview", text: src })
+									: undefined
+							}
+						/>
 					</div>
 				)
 			},
+			img: ({ src, alt, style, ...props }: any) => <MarkdownImage src={src} alt={alt} style={style} {...props} />,
 			code: ({ children, className, ...props }: any) => {
 				// This handles inline code
 				return (
@@ -384,14 +585,14 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					<blockquote className={className} data-alert-type={typedAlertType}>
 						<div className="markdown-alert-title">
 							<span className={`codicon ${ALERT_ICONS[typedAlertType]}`} aria-hidden="true" />
-							<span>{ALERT_LABELS[typedAlertType]}</span>
+							<span>{t(`chat:markdown.alerts.${typedAlertType}`, ALERT_LABELS[typedAlertType])}</span>
 						</div>
 						{children}
 					</blockquote>
 				)
 			},
 		}),
-		[],
+		[t, nestedDepth],
 	)
 
 	return (
@@ -403,6 +604,7 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					[remarkGfm, { singleTilde: false }],
 					remarkMath,
 					remarkGithubAlerts,
+					remarkAgyMarkdown,
 					() => {
 						return (tree: any) => {
 							visit(tree, "code", (node: any) => {

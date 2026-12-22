@@ -57,7 +57,11 @@
 		"editOnly": "Không, chỉ chỉnh sửa tin nhắn",
 		"deleteOnly": "Không, chỉ xóa tin nhắn",
 		"restoreToCheckpoint": "Có, khôi phục checkpoint",
-		"proceed": "Tiếp Tục"
+		"proceed": "Tiếp Tục",
+		"revertToMessage": "Hoàn tác hành động của tác nhân và quay lại tin nhắn này",
+		"revertMessage": "Quay lại tin nhắn này?",
+		"revertWarning": "Thao tác này sẽ hoàn tác các thay đổi tệp sau tin nhắn này, xóa toàn bộ hành động và phản hồi tiếp theo của tác nhân rồi đưa nội dung về ô nhập. Không thể hoàn tác thao tác này.",
+		"revertConfirm": "Hoàn tác"
 	},
 	"time_ago": {
 		"just_now": "vừa xong",

@@ -1,10 +1,12 @@
 import { useState, useMemo, useCallback } from "react"
 import { Fzf } from "fzf"
+import { Layers } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { enabledSelectorTriggerClassName, selectorTriggerClassName } from "@/components/ui/selectorTriggerStyles"
 import { useRooPortal } from "@/components/ui/hooks/useRooPortal"
 import { Popover, PopoverContent, PopoverTrigger, StandardTooltip } from "@/components/ui"
+import { chatMenuBoundsClassName, chatMenuSurfaceClassName, chatTriggerTooltipClassName } from "./chatControlStyles"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { vscode } from "@/utils/vscode"
 import { Button } from "@/components/ui"
@@ -18,6 +20,12 @@ interface ApiConfigSelectorProps {
 	title: string
 	onChange: (value: string) => void
 	triggerClassName?: string
+	/** Keep the profile name visible inside a portaled menu, where container queries do not apply. */
+	alwaysShowName?: boolean
+	/** Render only the profile icon to save horizontal space. */
+	iconOnly?: boolean
+	/** Optional classes for the popover menu surface (e.g. higher z-index when nested). */
+	menuClassName?: string
 	listApiConfigMeta: Array<{ id: string; name: string; modelId?: string }>
 	pinnedApiConfigs?: Record<string, boolean>
 	togglePinnedApiConfig: (id: string) => void
@@ -32,6 +40,9 @@ export const ApiConfigSelector = ({
 	title,
 	onChange,
 	triggerClassName = "",
+	alwaysShowName = false,
+	iconOnly = false,
+	menuClassName,
 	listApiConfigMeta,
 	pinnedApiConfigs,
 	togglePinnedApiConfig,
@@ -43,25 +54,26 @@ export const ApiConfigSelector = ({
 	const [searchValue, setSearchValue] = useState("")
 	const portalContainer = useRooPortal("roo-portal")
 
-	// Create searchable items for fuzzy search.
+	// Build fuzzy search index lazily only when the user types a search query.
 	const searchableItems = useMemo(
 		() =>
-			listApiConfigMeta.map((config) => ({
-				original: config,
-				searchStr: config.name,
-			})),
-		[listApiConfigMeta],
+			searchValue
+				? listApiConfigMeta.map((config) => ({
+						original: config,
+						searchStr: config.name,
+					}))
+				: [],
+		[searchValue, listApiConfigMeta],
 	)
 
-	// Create Fzf instance.
 	const fzfInstance = useMemo(
-		() => new Fzf(searchableItems, { selector: (item) => item.searchStr }),
-		[searchableItems],
+		() => (searchValue ? new Fzf(searchableItems, { selector: (item) => item.searchStr }) : null),
+		[searchValue, searchableItems],
 	)
 
 	// Filter configs based on search.
 	const filteredConfigs = useMemo(() => {
-		if (!searchValue) {
+		if (!searchValue || !fzfInstance) {
 			return listApiConfigMeta
 		}
 
@@ -97,48 +109,46 @@ export const ApiConfigSelector = ({
 			return (
 				<div
 					key={config.id}
-					onClick={() => handleSelect(config.id)}
 					className={cn(
-						"px-3 py-1.5 text-sm cursor-pointer flex items-center group",
+						"flex items-center gap-1 pr-3 text-sm group",
 						"hover:bg-vscode-list-hoverBackground",
 						isCurrentConfig &&
 							"bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground",
 					)}>
-					<div className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden">
-						<span className="flex-shrink-0">{config.name}</span>
+					<button
+						type="button"
+						aria-current={isCurrentConfig ? "true" : undefined}
+						onClick={() => handleSelect(config.id)}
+						className="flex min-w-0 flex-1 flex-col items-start gap-0.5 border-0 bg-transparent py-1.5 pl-3 text-left text-inherit cursor-pointer focus-visible:outline focus-visible:outline-vscode-focusBorder">
+						<span className="min-w-0 [overflow-wrap:anywhere]">{config.name}</span>
 						{config.modelId && (
-							<>
-								<span
-									className="text-vscode-descriptionForeground opacity-70 min-w-0 overflow-hidden"
-									style={{ direction: "rtl", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-									{config.modelId}
-								</span>
-							</>
+							<span className="max-w-full wrap-anywhere text-xs text-vscode-descriptionForeground opacity-70">
+								{config.modelId}
+							</span>
 						)}
-					</div>
+					</button>
 					<div className="flex items-center gap-1">
 						{isCurrentConfig && (
 							<div className="size-5 p-1 flex items-center justify-center">
 								<span className="codicon codicon-check text-xs" />
 							</div>
 						)}
-						<StandardTooltip content={isPinned ? t("chat:unpin") : t("chat:pin")}>
-							<Button
-								variant="ghost"
-								size="icon"
-								tabIndex={-1}
-								onClick={(e) => {
-									e.stopPropagation()
-									togglePinnedApiConfig(config.id)
-									vscode.postMessage({ type: "toggleApiConfigPin", text: config.id })
-								}}
-								className={cn("size-5 flex items-center justify-center", {
-									"opacity-0 group-hover:opacity-100": !isPinned && !isCurrentConfig,
-									"bg-accent opacity-100": isPinned,
-								})}>
-								<span className="codicon codicon-pin text-xs opacity-50" />
-							</Button>
-						</StandardTooltip>
+						<Button
+							variant="ghost"
+							size="icon"
+							title={isPinned ? t("chat:unpin") : t("chat:pin")}
+							aria-label={isPinned ? t("chat:unpin") : t("chat:pin")}
+							onClick={() => {
+								togglePinnedApiConfig(config.id)
+								vscode.postMessage({ type: "toggleApiConfigPin", text: config.id })
+							}}
+							className={cn("size-5 flex items-center justify-center", {
+								"opacity-0 group-hover:opacity-100 focus-visible:opacity-100":
+									!isPinned && !isCurrentConfig,
+								"bg-accent opacity-100": isPinned,
+							})}>
+							<span className="codicon codicon-pin text-xs opacity-50" />
+						</Button>
 					</div>
 				</div>
 			)
@@ -148,28 +158,55 @@ export const ApiConfigSelector = ({
 
 	return (
 		<Popover open={open} onOpenChange={setOpen} data-testid="api-config-selector-root">
-			<StandardTooltip content={title}>
+			<StandardTooltip
+				open={open ? false : undefined}
+				content={displayName ? `${title}: ${displayName}` : title}
+				className={chatTriggerTooltipClassName}>
 				<PopoverTrigger
 					disabled={disabled}
 					data-testid="dropdown-trigger"
+					aria-label={displayName ? `${title}: ${displayName}` : title}
 					className={cn(
-						"min-w-0 inline-flex items-center relative whitespace-nowrap px-1.5 py-1 text-xs",
+						"min-w-0 inline-flex items-center gap-1.5 relative px-1.5 py-1 text-xs",
 						selectorTriggerClassName,
 						disabled ? "opacity-50 cursor-not-allowed" : enabledSelectorTriggerClassName,
 						triggerClassName,
 					)}>
-					<span className="truncate">{displayName}</span>
+					<Layers className="size-3.5 shrink-0" />
+					{(!iconOnly || alwaysShowName) && (
+						<span
+							className={cn(
+								"min-w-0",
+								alwaysShowName
+									? "inline whitespace-normal wrap-anywhere"
+									: "hidden truncate @min-[380px]/composer:inline",
+							)}>
+							{displayName}
+						</span>
+					)}
 				</PopoverTrigger>
 			</StandardTooltip>
 			<PopoverContent
+				data-menu="profiles"
 				align="start"
+				side="top"
 				sideOffset={4}
+				collisionPadding={8}
 				container={portalContainer}
-				className="p-0 overflow-hidden w-[300px]">
-				<div className="flex flex-col w-full">
+				onOpenAutoFocus={(e) => {
+					if (listApiConfigMeta.length <= 6) e.preventDefault()
+				}}
+				onCloseAutoFocus={(e) => e.preventDefault()}
+				className={cn(
+					chatMenuBoundsClassName,
+					chatMenuSurfaceClassName,
+					"flex w-[min(20rem,calc(100vw-16px))] flex-col p-0",
+					menuClassName,
+				)}>
+				<div className="flex min-h-0 w-full flex-col">
 					{/* Search input or info blurb */}
 					{listApiConfigMeta.length > 6 ? (
-						<div className="relative p-2 border-b border-vscode-dropdown-border">
+						<div className="relative shrink-0 border-b border-vscode-dropdown-border p-2">
 							<input
 								aria-label={t("common:ui.search_placeholder")}
 								value={searchValue}
@@ -188,7 +225,7 @@ export const ApiConfigSelector = ({
 							)}
 						</div>
 					) : (
-						<div className="p-3 border-b border-vscode-dropdown-border">
+						<div className="shrink-0 border-b border-vscode-dropdown-border p-3">
 							<p className="text-xs text-vscode-descriptionForeground m-0">
 								{t("prompts:apiConfiguration.select")}
 							</p>
@@ -199,12 +236,12 @@ export const ApiConfigSelector = ({
 					{filteredConfigs.length === 0 && searchValue ? (
 						<div className="py-2 px-3 text-sm text-vscode-foreground/70">{t("common:ui.no_results")}</div>
 					) : (
-						<div className="max-h-[300px] overflow-y-auto">
+						<div className="max-h-[300px] min-h-12 overflow-y-auto">
 							{/* Pinned configs - sticky header */}
 							{pinnedConfigs.length > 0 && (
 								<div
 									className={cn(
-										"sticky top-0 z-10 bg-vscode-dropdown-background py-1",
+										"sticky top-0 z-10 bg-popover py-1",
 										unpinnedConfigs.length > 0 && "border-b border-vscode-dropdown-foreground/10",
 									)}
 									aria-label={t("prompts:apiConfiguration.pinnedGroupAriaLabel")}>
@@ -222,7 +259,7 @@ export const ApiConfigSelector = ({
 					)}
 
 					{/* Bottom bar with buttons on left and title on right */}
-					<div className="flex flex-row items-center justify-between px-2 py-2 border-t border-vscode-dropdown-border">
+					<div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-vscode-dropdown-border p-2">
 						<div className="flex flex-row gap-1">
 							<IconButton
 								iconClass="codicon-settings-gear"

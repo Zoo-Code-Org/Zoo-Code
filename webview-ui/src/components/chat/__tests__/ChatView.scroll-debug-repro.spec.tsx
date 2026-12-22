@@ -7,8 +7,6 @@ import { vscode } from "@src/utils/vscode"
 
 import ChatView, { type ChatViewProps } from "../ChatView"
 
-type FollowOutput = ((isAtBottom: boolean) => "auto" | false) | "auto" | false
-
 interface ExtensionStateMessage {
 	type: "state"
 	state: {
@@ -23,49 +21,42 @@ interface ExtensionStateMessage {
 	}
 }
 
-interface MockVirtuosoHandle {
-	scrollToIndex: (options: {
-		index: number | "LAST"
-		align?: "end" | "start" | "center"
-		behavior?: "auto" | "smooth"
-	}) => void
+interface MockVirtualizerHandle {
+	scrollToIndex: (
+		index: number,
+		opts?: {
+			align?: "end" | "start" | "center" | "nearest"
+			smooth?: boolean
+		},
+	) => void
 }
 
-interface MockVirtuosoProps {
-	data: ClineMessage[]
-	itemContent: (index: number, item: ClineMessage) => React.ReactNode
-	atBottomStateChange?: (isAtBottom: boolean) => void
-	followOutput?: FollowOutput
-	className?: string
-	initialTopMostItemIndex?: number
+interface MockVirtualizerProps {
+	data?: ClineMessage[]
+	children: (item: ClineMessage, index: number) => React.ReactNode
+	onResize?: () => void
 }
 
-interface VirtuosoHarnessState {
+interface VirtualizerHarnessState {
 	scrollCalls: number
 	scrollToIndexArgs: Array<{
-		index: number | "LAST"
-		align?: "end" | "start" | "center"
-		behavior?: "auto" | "smooth"
+		index: number
+		align?: "end" | "start" | "center" | "nearest"
+		smooth?: boolean
 	}>
 	atBottomAfterCalls: number
 	signalDelayMs: number
-	emitFalseOnDataChange: boolean
 	delayedGrowthMs: number | null
-	initialTopMostItemIndex: number | undefined
-	followOutput: FollowOutput | undefined
-	emitAtBottom: (isAtBottom: boolean) => void
+	emitResize: () => void
 }
 
-const harness = vi.hoisted<VirtuosoHarnessState>(() => ({
+const harness = vi.hoisted<VirtualizerHarnessState>(() => ({
 	scrollCalls: 0,
 	scrollToIndexArgs: [],
 	atBottomAfterCalls: Number.POSITIVE_INFINITY,
 	signalDelayMs: 20,
-	emitFalseOnDataChange: true,
 	delayedGrowthMs: null,
-	initialTopMostItemIndex: undefined,
-	followOutput: undefined,
-	emitAtBottom: () => {},
+	emitResize: () => {},
 }))
 
 function nullDefaultModule() {
@@ -136,48 +127,46 @@ vi.mock("../ChatRow", () => ({
 	default: ({ message }: { message: ClineMessage }) => <div data-testid="chat-row">{message.ts}</div>,
 }))
 
-vi.mock("react-virtuoso", () => {
-	const MockVirtuoso = React.forwardRef<MockVirtuosoHandle, MockVirtuosoProps>(function MockVirtuoso(
-		{ data, itemContent, atBottomStateChange, followOutput, className, initialTopMostItemIndex },
+vi.mock("virtua", () => {
+	const MockVirtualizer = React.forwardRef<MockVirtualizerHandle, MockVirtualizerProps>(function MockVirtualizer(
+		{ data = [], children, onResize },
 		ref,
 	) {
-		const atBottomRef = useRef(atBottomStateChange)
+		const onResizeRef = useRef(onResize)
 		const timeoutIdsRef = useRef<number[]>([])
 
-		harness.followOutput = followOutput
-		harness.initialTopMostItemIndex = initialTopMostItemIndex
-		harness.emitAtBottom = (isAtBottom: boolean) => {
-			atBottomRef.current?.(isAtBottom)
+		harness.emitResize = () => {
+			onResizeRef.current?.()
 		}
 
 		useImperativeHandle(ref, () => ({
-			scrollToIndex: (options) => {
+			scrollToIndex: (index, opts) => {
 				harness.scrollCalls += 1
-				harness.scrollToIndexArgs.push(options)
+				harness.scrollToIndexArgs.push({ index, ...opts })
 				const reachedBottom = harness.scrollCalls >= harness.atBottomAfterCalls
-				const timeoutId = window.setTimeout(() => {
-					atBottomRef.current?.(reachedBottom)
-				}, harness.signalDelayMs)
-				timeoutIdsRef.current.push(timeoutId)
+				const scrollable = document.querySelector(".scrollable")
+				if (
+					reachedBottom &&
+					scrollable instanceof HTMLElement &&
+					scrollable.scrollHeight > scrollable.clientHeight
+				) {
+					scrollable.scrollTop = scrollable.scrollHeight
+				}
 			},
 		}))
 
 		useEffect(() => {
-			atBottomRef.current = atBottomStateChange
-		}, [atBottomStateChange])
+			onResizeRef.current = onResize
+		}, [onResize])
 
 		useEffect(() => {
-			if (harness.emitFalseOnDataChange) {
-				atBottomStateChange?.(false)
-			}
-
 			if (harness.delayedGrowthMs !== null) {
 				const timeoutId = window.setTimeout(() => {
-					atBottomRef.current?.(false)
+					onResizeRef.current?.()
 				}, harness.delayedGrowthMs)
 				timeoutIdsRef.current.push(timeoutId)
 			}
-		}, [data.length, atBottomStateChange])
+		}, [data.length])
 
 		useEffect(
 			() => () => {
@@ -187,18 +176,10 @@ vi.mock("react-virtuoso", () => {
 			[],
 		)
 
-		return (
-			<div data-testid="virtuoso-item-list" className={className} data-count={data.length}>
-				{data.map((item, index) => (
-					<div key={item.ts} data-testid={`virtuoso-item-${index}`}>
-						{itemContent(index, item)}
-					</div>
-				))}
-			</div>
-		)
+		return <>{data.map((item, index) => children(item, index))}</>
 	})
 
-	return { Virtuoso: MockVirtuoso }
+	return { Virtualizer: MockVirtualizer }
 })
 
 const props: ChatViewProps = {
@@ -230,12 +211,12 @@ const buildMessagesWithMultipleCheckpoints = (baseTs: number): ClineMessage[] =>
 	{ type: "say", say: "text", ts: baseTs + 6, text: "row-6" },
 ]
 
-const resolveFollowOutput = (isAtBottom: boolean): "auto" | false => {
-	const followOutput = harness.followOutput
-	if (typeof followOutput === "function") {
-		return followOutput(isAtBottom)
-	}
-	return followOutput === "auto" ? "auto" : false
+const setupScrollableMetrics = (scrollable: HTMLElement, scrollHeight = 1200, clientHeight = 400, scrollTop = 800) => {
+	Object.defineProperties(scrollable, {
+		scrollHeight: { configurable: true, writable: true, value: scrollHeight },
+		clientHeight: { configurable: true, writable: true, value: clientHeight },
+	})
+	scrollable.scrollTop = scrollTop
 }
 
 const postState = (clineMessages: ClineMessage[]) => {
@@ -273,6 +254,7 @@ const hydrate = async (atBottomAfterCalls: number, clineMessages = buildMessages
 	harness.atBottomAfterCalls = atBottomAfterCalls
 	renderView()
 	await flushEffects()
+
 	await act(async () => {
 		postState(clineMessages)
 	})
@@ -281,6 +263,14 @@ const hydrate = async (atBottomAfterCalls: number, clineMessages = buildMessages
 	const list = document.querySelector("[data-testid='virtuoso-item-list']")
 	expect(list).toBeTruthy()
 	expect(list?.getAttribute("data-count")).toBe(String(Math.max(0, clineMessages.length - 1)))
+
+	if (list instanceof HTMLElement && atBottomAfterCalls > 1) {
+		Object.defineProperties(list, {
+			scrollHeight: { configurable: true, writable: true, value: 1200 },
+			clientHeight: { configurable: true, writable: true, value: 400 },
+		})
+		list.scrollTop = 0
+	}
 }
 
 const advanceTimers = async (ms: number) => {
@@ -375,11 +365,8 @@ describe("ChatView scroll behavior regression coverage", () => {
 		harness.scrollToIndexArgs = []
 		harness.atBottomAfterCalls = Number.POSITIVE_INFINITY
 		harness.signalDelayMs = 20
-		harness.emitFalseOnDataChange = true
 		harness.delayedGrowthMs = null
-		harness.initialTopMostItemIndex = undefined
-		harness.followOutput = undefined
-		harness.emitAtBottom = () => {}
+		harness.emitResize = () => {}
 	})
 
 	afterEach(() => {
@@ -387,53 +374,55 @@ describe("ChatView scroll behavior regression coverage", () => {
 		vi.useRealTimers()
 	})
 
-	it("existing-task entry does not set a top-most initial anchor", async () => {
-		await hydrate(2)
-		expect(harness.initialTopMostItemIndex).toBeUndefined()
-	})
-
-	it("rehydration uses bounded bottom pinning", async () => {
+	it("rehydration uses bounded bottom pinning without smooth animation", async () => {
 		await hydrate(2)
 		await waitForCalls(2)
 		await waitForCallsSettled()
 		expect(harness.scrollCalls).toBe(2)
-		expect(resolveFollowOutput(false)).toBe("auto")
+		expect(harness.scrollToIndexArgs[0]).toEqual({ index: 1, align: "end" })
 		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
 	})
 
-	it("transient hydration-time not-at-bottom signals do not disable sticky follow", async () => {
+	it("transient hydration-time resize signals do not disable sticky follow", async () => {
 		await hydrate(2)
 		await waitForCalls(1)
-		expect(resolveFollowOutput(false)).toBe("auto")
 		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
 
 		await act(async () => {
-			harness.emitAtBottom(false)
+			harness.emitResize()
 		})
 
-		expect(resolveFollowOutput(false)).toBe("auto")
+		expect(getScrollable().scrollTop).toBe(1200)
 		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
 
-		await waitForCalls(2)
 		await waitForCallsSettled()
-		expect(harness.scrollCalls).toBe(2)
-		expect(resolveFollowOutput(false)).toBe("auto")
+		expect(harness.scrollCalls).toBe(1)
+		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
 	})
 
-	it("delayed last-row growth during hydration keeps anchored follow with one bounded repin", async () => {
+	it("delayed last-row growth during hydration keeps anchored follow without user disengage", async () => {
+		const initialMessages = buildMessages(Date.now() - 3_000)
 		harness.delayedGrowthMs = 320
-		await hydrate(3)
+		await hydrate(2, initialMessages)
 		await waitForCalls(1)
 
 		await advanceTimers(950)
 
-		expect(harness.scrollCalls).toBe(2)
-		expect(resolveFollowOutput(false)).toBe("auto")
+		const callsAfterHydration = harness.scrollCalls
+		expect(callsAfterHydration).toBe(1)
+		expect(getScrollable().scrollTop).toBe(1200)
 		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
+
+		await act(async () => {
+			postState([...initialMessages, { type: "say", say: "text", ts: initialMessages[0].ts + 10, text: "next" }])
+		})
+		await flushEffects()
+		expect(harness.scrollCalls).toBe(callsAfterHydration + 1)
 	})
 
 	it("user escape hatch during hydration prevents repinning", async () => {
-		await hydrate(Number.POSITIVE_INFINITY)
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(Number.POSITIVE_INFINITY, initialMessages)
 		await waitForCalls(1)
 
 		await act(async () => {
@@ -441,26 +430,25 @@ describe("ChatView scroll behavior regression coverage", () => {
 		})
 
 		await advanceTimers(100)
-
-		expect(resolveFollowOutput(false)).toBe(false)
+		const callsAfterEscape = harness.scrollCalls
 
 		await act(async () => {
-			harness.emitAtBottom(true)
+			postState([...initialMessages, { type: "say", say: "text", ts: initialMessages[0].ts + 10, text: "next" }])
 		})
+		await flushEffects()
 
-		expect(resolveFollowOutput(false)).toBe(false)
-
+		expect(harness.scrollCalls).toBe(callsAfterEscape)
 		await expectChevronVisible()
 	})
 
 	it("non-wheel upward intent disengages sticky follow", async () => {
-		await hydrate(2)
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(2, initialMessages)
 		await waitForCalls(2)
 		await waitForCallsSettled()
-		expect(resolveFollowOutput(false)).toBe("auto")
 
 		const scrollable = getScrollable()
-		scrollable.scrollTop = 240
+		setupScrollableMetrics(scrollable, 1200, 400, 800)
 
 		await act(async () => {
 			fireEvent.pointerDown(scrollable)
@@ -469,14 +457,20 @@ describe("ChatView scroll behavior regression coverage", () => {
 			fireEvent.pointerUp(window)
 		})
 
-		expect(resolveFollowOutput(false)).toBe(false)
+		const callsAfterEscape = harness.scrollCalls
+		await act(async () => {
+			postState([...initialMessages, { type: "say", say: "text", ts: initialMessages[0].ts + 10, text: "next" }])
+		})
+		await flushEffects()
+		expect(harness.scrollCalls).toBe(callsAfterEscape)
+		await expectChevronVisible()
 	})
 
 	it("nested scroller scroll events do not falsely disengage sticky follow", async () => {
-		await hydrate(2)
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(2, initialMessages)
 		await waitForCalls(2)
 		await waitForCallsSettled()
-		expect(resolveFollowOutput(false)).toBe("auto")
 
 		const scrollable = getScrollable()
 		const nestedScrollable = document.createElement("div")
@@ -493,24 +487,45 @@ describe("ChatView scroll behavior regression coverage", () => {
 			fireEvent.pointerUp(window)
 		})
 
-		expect(resolveFollowOutput(false)).toBe("auto")
+		const callsBeforeMessage = harness.scrollCalls
+		await act(async () => {
+			postState([...initialMessages, { type: "say", say: "text", ts: initialMessages[0].ts + 10, text: "next" }])
+		})
+		await flushEffects()
+		expect(harness.scrollCalls).toBe(callsBeforeMessage + 1)
 		expect(document.querySelector(".codicon-chevron-down")).toBeNull()
 	})
 
-	it("wheel-up intent disengages sticky follow", async () => {
-		await hydrate(2)
+	it("wheel-up intent disengages sticky follow and content shrink does not pull back down", async () => {
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(2, initialMessages)
 		await waitForCalls(2)
 		await waitForCallsSettled()
-		expect(resolveFollowOutput(false)).toBe("auto")
 
 		const scrollable = getScrollable()
+		setupScrollableMetrics(scrollable, 1200, 400, 800)
 
 		await act(async () => {
 			fireEvent.wheel(scrollable, { deltaY: -120 })
+			scrollable.scrollTop = 780
+			fireEvent.scroll(scrollable)
 		})
 
-		expect(resolveFollowOutput(false)).toBe(false)
 		await expectChevronVisible()
+
+		// Even after the grace window elapses, a passive scroll event without downward movement must NOT re-anchor.
+		await advanceTimers(500)
+		await act(async () => {
+			fireEvent.scroll(scrollable)
+		})
+		await expectChevronVisible()
+
+		// Genuinely scrolling downward to the bottom outside the grace window DOES re-anchor.
+		await act(async () => {
+			scrollable.scrollTop = 800
+			fireEvent.scroll(scrollable)
+		})
+		await expectChevronHidden()
 	})
 
 	it("keeps pending approval controls visible while browsing history", async () => {
@@ -586,47 +601,52 @@ describe("ChatView scroll behavior regression coverage", () => {
 	})
 
 	it("hydration completion cannot override user escape hatch", async () => {
-		await hydrate(Number.POSITIVE_INFINITY)
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(Number.POSITIVE_INFINITY, initialMessages)
 		await waitForCalls(1)
 
 		await act(async () => {
 			fireEvent.keyDown(window, { key: "PageUp" })
 		})
 
-		expect(resolveFollowOutput(false)).toBe(false)
-
+		const callsAfterEscape = harness.scrollCalls
 		await advanceTimers(700)
 
-		expect(resolveFollowOutput(false)).toBe(false)
+		expect(harness.scrollCalls).toBe(callsAfterEscape)
 		await expectChevronVisible()
 	})
 
 	it("scroll-to-bottom CTA re-anchors with one interaction", async () => {
-		await hydrate(2)
+		const initialMessages = buildMessages(Date.now() - 3_000)
+		await hydrate(2, initialMessages)
 		await waitForCalls(2)
 		await waitForCallsSettled()
-		expect(resolveFollowOutput(false)).toBe("auto")
 
 		await act(async () => {
 			fireEvent.keyDown(window, { key: "PageUp" })
 		})
 
-		expect(resolveFollowOutput(false)).toBe(false)
 		await advanceTimers(100)
 		await expectChevronVisible()
 
 		const callsBeforeClick = harness.scrollCalls
-		harness.atBottomAfterCalls = callsBeforeClick + 2
+		harness.atBottomAfterCalls = callsBeforeClick + 1
 
 		await act(async () => {
 			getScrollToBottomButton().click()
 		})
 
-		expect(resolveFollowOutput(false)).toBe("auto")
-		await waitForCalls(callsBeforeClick + 2)
+		await waitForCalls(callsBeforeClick + 1)
+		await advanceTimers(50)
 		await waitForCallsSettled()
-		expect(harness.scrollCalls).toBe(callsBeforeClick + 2)
 		await expectChevronHidden()
+
+		const callsAfterAnchor = harness.scrollCalls
+		await act(async () => {
+			postState([...initialMessages, { type: "say", say: "text", ts: initialMessages[0].ts + 10, text: "next" }])
+		})
+		await flushEffects()
+		expect(harness.scrollCalls).toBe(callsAfterAnchor + 1)
 	})
 
 	it("shows jump-to-checkpoint button and scrolls to latest checkpoint", async () => {
@@ -654,7 +674,7 @@ describe("ChatView scroll behavior regression coverage", () => {
 		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({
 			index: 1,
 			align: "center",
-			behavior: "smooth",
+			smooth: true,
 		})
 	})
 
@@ -675,22 +695,22 @@ describe("ChatView scroll behavior regression coverage", () => {
 		await act(async () => {
 			;(checkpointButton as HTMLButtonElement).click()
 		})
-		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 4, align: "center", behavior: "smooth" })
+		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 4, align: "center", smooth: true })
 
 		await act(async () => {
 			;(checkpointButton as HTMLButtonElement).click()
 		})
-		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 2, align: "center", behavior: "smooth" })
+		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 2, align: "center", smooth: true })
 
 		await act(async () => {
 			;(checkpointButton as HTMLButtonElement).click()
 		})
-		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 0, align: "center", behavior: "smooth" })
+		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 0, align: "center", smooth: true })
 
 		// Once at the oldest checkpoint, additional clicks keep targeting it.
 		await act(async () => {
 			;(checkpointButton as HTMLButtonElement).click()
 		})
-		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 0, align: "center", behavior: "smooth" })
+		expect(harness.scrollToIndexArgs.at(-1)).toMatchObject({ index: 0, align: "center", smooth: true })
 	})
 })

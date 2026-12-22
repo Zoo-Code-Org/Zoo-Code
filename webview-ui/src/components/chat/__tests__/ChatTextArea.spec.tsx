@@ -1,8 +1,7 @@
 import { useState, type ComponentProps } from "react"
 import { providerIdentifiers } from "@roo-code/types"
-import { defaultModeSlug } from "@roo/modes"
 
-import { render, fireEvent, screen, act } from "@src/utils/test-utils"
+import { render, fireEvent, screen, act, within } from "@src/utils/test-utils"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
 import { vscode } from "@src/utils/vscode"
 import * as pathMentions from "@src/utils/path-mentions"
@@ -48,16 +47,6 @@ const mockConvertToMentionPath = pathMentions.convertToMentionPath as ReturnType
 // Mock ExtensionStateContext
 vi.mock("@src/context/ExtensionStateContext")
 
-// Custom query function to get the enhance prompt button
-const getEnhancePromptButton = () => {
-	return screen.getByRole("button", {
-		name: (_, element) => {
-			// Find the button with the wand sparkles icon (Lucide React)
-			return element.querySelector(".lucide-wand-sparkles") !== null
-		},
-	})
-}
-
 describe("ChatTextArea", () => {
 	const defaultProps = {
 		inputValue: "",
@@ -71,9 +60,7 @@ describe("ChatTextArea", () => {
 		selectedImages: [],
 		setSelectedImages: vi.fn(),
 		onHeightChange: vi.fn(),
-		mode: defaultModeSlug,
 		setMode: vi.fn(),
-		modeShortcutText: "(⌘. for next mode)",
 	}
 
 	beforeEach(() => {
@@ -87,6 +74,8 @@ describe("ChatTextArea", () => {
 			},
 			taskHistory: [],
 			cwd: "/test/workspace",
+			browserToolEnabled: true,
+			setBrowserToolEnabled: vi.fn(),
 		})
 	})
 
@@ -159,114 +148,113 @@ describe("ChatTextArea", () => {
 		}
 	})
 
-	describe("enhance prompt button", () => {
-		it("should be enabled even when sendingDisabled is true (for message queueing)", () => {
-			;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-				filePaths: [],
-				openedTabs: [],
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.anthropic,
-				},
-				taskHistory: [],
-				cwd: "/test/workspace",
-			})
-			render(<ChatTextArea {...defaultProps} sendingDisabled={true} />)
-			const enhanceButton = getEnhancePromptButton()
-			expect(enhanceButton).toHaveClass("cursor-pointer")
+	it("shows Files, Folder, Mentions, Actions and Browser in the plus menu while speech is idle", () => {
+		const setBrowserToolEnabled = vi.fn()
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			filePaths: [],
+			openedTabs: [],
+			apiConfiguration: {
+				apiProvider: providerIdentifiers.anthropic,
+			},
+			taskHistory: [],
+			cwd: "/test/workspace",
+			browserToolEnabled: true,
+			setBrowserToolEnabled,
+		})
+
+		render(<ChatTextArea {...defaultProps} inputValue="Draft" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		const actions = within(screen.getByTestId("composer-actions-menu")).getAllByRole("button")
+
+		expect(actions).toHaveLength(8)
+		expect(actions[0]).toHaveAccessibleName("chat:composerMenu.files")
+		expect(actions[1]).toHaveAccessibleName("chat:composerMenu.folder")
+		expect(actions[2]).toHaveAccessibleName("chat:composerMenu.mentions")
+		expect(actions[3]).toHaveAccessibleName("chat:composerMenu.actions")
+		expect(actions[4]).toHaveTextContent("chat:enhancePrompt")
+		expect(actions[5]).toHaveTextContent("chat:composerMenu.browser")
+		expect(actions[6]).toHaveTextContent("chat:composerMenu.sandbox")
+		expect(actions[7]).toHaveAccessibleName("chat:indexingStatus.ready")
+		expect(
+			within(screen.getByTestId("composer-actions-menu")).getByRole("link", {
+				name: "chat:zooCodeAuth.signIn",
+			}),
+		).toBeInTheDocument()
+
+		fireEvent.click(actions[5])
+		expect(setBrowserToolEnabled).toHaveBeenCalledWith(false)
+		expect(mockPostMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: { browserToolEnabled: false },
 		})
 	})
 
-	describe("handleEnhancePrompt", () => {
-		it("should send message with correct configuration when clicked", () => {
-			const apiConfiguration = {
-				apiProvider: providerIdentifiers.openrouter,
-				apiKey: "test-key",
-			}
+	it("sends the typed text to enhancePrompt from the plus menu", () => {
+		render(<ChatTextArea {...defaultProps} inputValue="Help me refactor this" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
 
-			;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-				filePaths: [],
-				openedTabs: [],
-				apiConfiguration,
-				taskHistory: [],
-				cwd: "/test/workspace",
-			})
+		fireEvent.click(
+			within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+				name: "chat:enhancePrompt",
+			}),
+		)
 
-			render(<ChatTextArea {...defaultProps} inputValue="Test prompt" />)
-
-			const enhanceButton = getEnhancePromptButton()
-			fireEvent.click(enhanceButton)
-
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "enhancePrompt",
-				text: "Test prompt",
-			})
-		})
-
-		it("should not send message when input is empty", () => {
-			;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-				filePaths: [],
-				openedTabs: [],
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openrouter,
-				},
-				taskHistory: [],
-				cwd: "/test/workspace",
-			})
-
-			render(<ChatTextArea {...defaultProps} inputValue="" />)
-
-			// Clear any calls from component initialization (e.g., IndexingStatusBadge)
-			mockPostMessage.mockClear()
-
-			const enhanceButton = getEnhancePromptButton()
-			fireEvent.click(enhanceButton)
-
-			expect(mockPostMessage).not.toHaveBeenCalled()
-		})
-
-		it("should show loading state while enhancing", () => {
-			;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-				filePaths: [],
-				openedTabs: [],
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openrouter,
-				},
-				taskHistory: [],
-				cwd: "/test/workspace",
-			})
-
-			render(<ChatTextArea {...defaultProps} inputValue="Test prompt" />)
-
-			const enhanceButton = getEnhancePromptButton()
-			fireEvent.click(enhanceButton)
-
-			// Check if the WandSparkles icon has the animate-spin class
-			const animatingIcon = enhanceButton.querySelector(".animate-spin")
-			expect(animatingIcon).toBeInTheDocument()
+		expect(mockPostMessage).toHaveBeenCalledWith({
+			type: "enhancePrompt",
+			text: "Help me refactor this",
 		})
 	})
 
-	describe("effect dependencies", () => {
-		it("should update when apiConfiguration changes", () => {
-			const { rerender } = render(<ChatTextArea {...defaultProps} />)
+	it("clears the enhancing state when an enhancedPrompt response arrives", () => {
+		render(<ChatTextArea {...defaultProps} inputValue="Help me refactor this" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(
+			within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+				name: "chat:enhancePrompt",
+			}),
+		)
 
-			// Update apiConfiguration
-			;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
-				filePaths: [],
-				openedTabs: [],
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openrouter,
-					newSetting: "test",
-				},
-				taskHistory: [],
-				cwd: "/test/workspace",
-			})
+		const trigger = screen.getByTestId("composer-overflow-trigger")
+		expect(trigger.querySelector(".animate-spin")).not.toBeNull()
+		expect(trigger).toHaveAttribute("aria-busy", "true")
 
-			rerender(<ChatTextArea {...defaultProps} />)
-
-			// Verify the enhance button appears after apiConfiguration changes
-			expect(getEnhancePromptButton()).toBeInTheDocument()
+		fireEvent.click(trigger)
+		const pendingButton = within(screen.getByTestId("composer-actions-menu")).getByRole("button", {
+			name: "chat:enhancePrompt",
 		})
+		expect(pendingButton).toBeDisabled()
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "enhancedPrompt" } }))
+		})
+
+		expect(pendingButton).not.toBeDisabled()
+		expect(trigger.querySelector(".animate-spin")).toBeNull()
+		expect(trigger).toHaveAttribute("aria-busy", "false")
+	})
+
+	it("offers dashboard and sign out in the plus menu when authenticated", () => {
+		;(useExtensionState as ReturnType<typeof vi.fn>).mockReturnValue({
+			filePaths: [],
+			openedTabs: [],
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			taskHistory: [],
+			cwd: "/test/workspace",
+			browserToolEnabled: true,
+			setBrowserToolEnabled: vi.fn(),
+			zooCodeIsAuthenticated: true,
+			zooCodeBaseUrl: "https://app.example.test",
+			uriScheme: "vscode",
+			deviceName: "test-device",
+		})
+
+		render(<ChatTextArea {...defaultProps} inputValue="Draft" />)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		const menu = within(screen.getByTestId("composer-actions-menu"))
+
+		expect(menu.getByRole("link", { name: "chat:zooCodeAuth.goToDashboard" })).toBeInTheDocument()
+		fireEvent.click(menu.getByRole("button", { name: "chat:zooCodeAuth.signOut" }))
+		expect(mockPostMessage).toHaveBeenCalledWith({ type: "zooCodeSignOut" })
 	})
 
 	describe("enhanced prompt response", () => {
@@ -1350,9 +1338,56 @@ describe("ChatTextArea", () => {
 
 	describe("selectApiConfig", () => {
 		// Helper function to get the API config dropdown
-		const getApiConfigDropdown = () => {
-			return screen.getByTestId("dropdown-trigger")
-		}
+		const getApiConfigDropdown = () => screen.getByTestId("dropdown-trigger")
+
+		it("switches the catalog, provider icon, and allowed reasoning levels after the host activates a profile", () => {
+			const state = vi.mocked(useExtensionState)
+			const common = {
+				...state(),
+				listApiConfigMeta: [
+					{ id: "gemini", name: "Google" },
+					{ id: "deepseek", name: "DeepSeek" },
+				],
+			}
+			state.mockReturnValue({
+				...common,
+				currentApiConfigName: "Google",
+				apiConfiguration: { apiProvider: providerIdentifiers.gemini, apiModelId: "gemini-3.8-flash" },
+			})
+			const { rerender } = render(<ChatTextArea {...defaultProps} />)
+			const model = () => screen.getByTestId("model-selector-trigger")
+			const effort = () => screen.getByTestId("reasoning-effort-selector-trigger")
+			expect(model().querySelector('[data-provider="gemini"] svg')).toBeInTheDocument()
+			fireEvent.click(effort())
+			expect(screen.getByTestId("reasoning-effort-option-medium")).toBeInTheDocument()
+
+			fireEvent.click(getApiConfigDropdown())
+			fireEvent.click(screen.getByRole("button", { name: "DeepSeek" }))
+			expect(mockPostMessage).toHaveBeenCalledWith({ type: "loadApiConfigurationById", text: "deepseek" })
+			state.mockReturnValue({
+				...common,
+				currentApiConfigName: "DeepSeek",
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.deepseek,
+					apiModelId: "deepseek-flash",
+					reasoningEffort: "high",
+				},
+			})
+			rerender(<ChatTextArea {...defaultProps} />)
+			expect(getApiConfigDropdown()).toHaveTextContent("DeepSeek")
+			expect(model().querySelector('[data-provider="deepseek"] svg')).toBeInTheDocument()
+			fireEvent.click(model())
+			expect(
+				screen
+					.getAllByTestId("model-selector-name")
+					.every((item) => /^deepseek[- ]/i.test(item.textContent ?? "")),
+			).toBe(true)
+			fireEvent.click(model())
+			fireEvent.click(effort())
+			expect(screen.queryByTestId("reasoning-effort-option-medium")).not.toBeInTheDocument()
+			expect(screen.getByTestId("reasoning-effort-option-high")).toHaveAttribute("aria-selected", "true")
+			expect(screen.getByTestId("reasoning-effort-option-max")).toBeInTheDocument()
+		})
 		it("should be enabled independently of sendingDisabled", () => {
 			render(<ChatTextArea {...defaultProps} sendingDisabled={true} selectApiConfigDisabled={false} />)
 			const apiConfigDropdown = getApiConfigDropdown()
@@ -1438,91 +1473,113 @@ describe("ChatTextArea", () => {
 	})
 
 	describe("send button visibility", () => {
-		it("should show send button when there are images but no text", () => {
-			const { container } = render(
-				<ChatTextArea
-					{...defaultProps}
-					inputValue=""
-					selectedImages={["data:image/png;base64,test1", "data:image/png;base64,test2"]}
-				/>,
-			)
-
-			// Find the send button by looking for the button with SendHorizontal icon
-			const buttons = container.querySelectorAll("button")
-			const sendButton = Array.from(buttons).find(
-				(button) => button.querySelector(".lucide-send-horizontal") !== null,
-			)
-
-			expect(sendButton).toBeInTheDocument()
-
-			// Check that the button is visible (has opacity-100 class when content exists)
-			expect(sendButton).toHaveClass("opacity-100")
-			expect(sendButton).toHaveClass("pointer-events-auto")
-			expect(sendButton).not.toHaveClass("opacity-0")
-			expect(sendButton).not.toHaveClass("pointer-events-none")
+		it.each([
+			{ inputValue: "", selectedImages: ["data:image/png;base64,test1"] },
+			{ inputValue: "Some text", selectedImages: [] },
+			{ inputValue: "Some text", selectedImages: ["data:image/png;base64,test1"] },
+		])("allows sending text, images, or both: %o", (draft) => {
+			render(<ChatTextArea {...defaultProps} {...draft} />)
+			const sendButton = screen.getByTestId("composer-send")
+			expect(sendButton).toBeEnabled()
+			fireEvent.click(sendButton)
+			expect(defaultProps.onSend).toHaveBeenCalledTimes(1)
 		})
 
-		it("should hide send button when there is no text and no images", () => {
-			const { container } = render(<ChatTextArea {...defaultProps} inputValue="" selectedImages={[]} />)
-
-			// Find the send button by looking for the button with SendHorizontal icon
-			const buttons = container.querySelectorAll("button")
-			const sendButton = Array.from(buttons).find(
-				(button) => button.querySelector(".lucide-send-horizontal") !== null,
-			)
-
-			expect(sendButton).toBeInTheDocument()
-
-			// Check that the button is hidden (has opacity-0 class when no content)
-			expect(sendButton).toHaveClass("opacity-0")
-			expect(sendButton).toHaveClass("pointer-events-none")
-			expect(sendButton).not.toHaveClass("opacity-100")
-			expect(sendButton).not.toHaveClass("pointer-events-auto")
+		it("keeps the send button visible but disabled for an empty draft", () => {
+			render(<ChatTextArea {...defaultProps} />)
+			const sendButton = screen.getByTestId("composer-send")
+			expect(sendButton).toBeVisible()
+			expect(sendButton).toBeDisabled()
 		})
 
-		it("should show send button when there is text but no images", () => {
-			const { container } = render(<ChatTextArea {...defaultProps} inputValue="Some text" selectedImages={[]} />)
-
-			// Find the send button by looking for the button with SendHorizontal icon
-			const buttons = container.querySelectorAll("button")
-			const sendButton = Array.from(buttons).find(
-				(button) => button.querySelector(".lucide-send-horizontal") !== null,
-			)
-
-			expect(sendButton).toBeInTheDocument()
-
-			// Check that the button is visible
-			expect(sendButton).toHaveClass("opacity-100")
-			expect(sendButton).toHaveClass("pointer-events-auto")
+		it("keeps stop available during streaming with an empty draft", () => {
+			const onStop = vi.fn()
+			render(<ChatTextArea {...defaultProps} isStreaming onStop={onStop} />)
+			fireEvent.click(screen.getByTestId("composer-send"))
+			expect(onStop).toHaveBeenCalledTimes(1)
+			expect(defaultProps.onSend).not.toHaveBeenCalled()
 		})
 
-		it("should show send button when there is both text and images", () => {
-			const { container } = render(
-				<ChatTextArea
-					{...defaultProps}
-					inputValue="Some text"
-					selectedImages={["data:image/png;base64,test1"]}
-				/>,
-			)
-
-			// Find the send button by looking for the button with SendHorizontal icon
-			const buttons = container.querySelectorAll("button")
-			const sendButton = Array.from(buttons).find(
-				(button) => button.querySelector(".lucide-send-horizontal") !== null,
-			)
-
-			expect(sendButton).toBeInTheDocument()
-
-			// Check that the button is visible
-			expect(sendButton).toHaveClass("opacity-100")
-			expect(sendButton).toHaveClass("pointer-events-auto")
+		it("keeps send and cancel available when editing a message", () => {
+			const onCancel = vi.fn()
+			render(<ChatTextArea {...defaultProps} inputValue="Edited message" isEditMode onCancel={onCancel} />)
+			fireEvent.click(screen.getByTestId("composer-send"))
+			expect(defaultProps.onSend).toHaveBeenCalledTimes(1)
+			fireEvent.click(screen.getByRole("button", { name: "chat:cancel.title" }))
+			expect(onCancel).toHaveBeenCalledTimes(1)
 		})
+	})
+
+	it.each([false, true])(
+		"triggers OS file selection from Files in the plus menu (shouldDisableImages=%s)",
+		(disabled) => {
+			const onSelectFiles = vi.fn()
+			render(<ChatTextArea {...defaultProps} onSelectFiles={onSelectFiles} shouldDisableImages={disabled} />)
+			const trigger = screen.getByTestId("composer-overflow-trigger")
+			fireEvent.click(trigger)
+			const addFiles = screen.getByRole("button", { name: "chat:composerMenu.files" })
+			expect(addFiles).toBeEnabled()
+			fireEvent.click(addFiles)
+			expect(onSelectFiles).toHaveBeenCalledTimes(1)
+			expect(trigger).toHaveAttribute("aria-expanded", "false")
+		},
+	)
+
+	it("opens the folder picker from plus and inserts a folder mention without losing draft text", () => {
+		const extensionState = vi.mocked(useExtensionState)
+		extensionState.mockReturnValue({ ...extensionState(), filePaths: ["src/source.ts", "src/folder/"] })
+		function Draft() {
+			const [value, setValue] = useState("Review this next")
+			return <ChatTextArea {...defaultProps} inputValue={value} setInputValue={setValue} shouldDisableImages />
+		}
+		render(<Draft />)
+		const editor = screen.getByRole("textbox") as HTMLTextAreaElement
+		editor.setSelectionRange(12, 12)
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.folder" }))
+		expect(editor).toHaveValue("Review this @ next")
+		expect(screen.queryByText("source.ts")).not.toBeInTheDocument()
+		fireEvent.click(screen.getByText("folder"))
+		expect(editor.value).toMatch(/^Review this @\/src\/folder\/ +next$/)
+		expect(defaultProps.onSend).not.toHaveBeenCalled()
+	})
+
+	it("opens mentions and actions menus from plus and inserts selected file paths from selectedFiles", () => {
+		const extensionState = vi.mocked(useExtensionState)
+		extensionState.mockReturnValue({
+			...extensionState(),
+			cwd: "/workspace/project",
+			filePaths: ["src/source.ts", "src/folder/"],
+		})
+		function Draft() {
+			const [value, setValue] = useState("")
+			return <ChatTextArea {...defaultProps} inputValue={value} setInputValue={setValue} />
+		}
+		render(<Draft />)
+		const editor = screen.getByRole("textbox") as HTMLTextAreaElement
+
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.mentions" }))
+		expect(editor).toHaveValue("@")
+		expect(screen.getByText("chat:contextMenu.problems")).toBeInTheDocument()
+
+		fireEvent.click(screen.getByTestId("composer-overflow-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:composerMenu.actions" }))
+		expect(editor.value.startsWith("/")).toBe(true)
+
+		fireEvent(
+			window,
+			new MessageEvent("message", {
+				data: { type: "selectedFiles", filePaths: ["/workspace/project/src/source.ts"] },
+			}),
+		)
+		expect(editor.value).toContain("@/src/source.ts")
 	})
 
 	describe("blank suggestion copy crash (issue #1226)", () => {
 		const getSendButton = (container: HTMLElement) => {
 			const buttons = container.querySelectorAll("button")
-			return Array.from(buttons).find((button) => button.querySelector(".lucide-send-horizontal") !== null)
+			return Array.from(buttons).find((button) => button.querySelector(".lucide-arrow-right") !== null)
 		}
 
 		it("renders without crashing and treats an undefined inputValue as empty", () => {
@@ -1541,17 +1598,10 @@ describe("ChatTextArea", () => {
 			expect(textarea).toBeInTheDocument()
 			expect(textarea).toHaveValue("")
 
-			// Clicking "Enhance prompt" with an undefined input must not crash either:
-			// the undefined input behaves like an empty one, so nothing is sent.
-			mockPostMessage.mockClear()
-			fireEvent.click(getEnhancePromptButton())
-			expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "enhancePrompt" }))
-
 			// An undefined input behaves like an empty input: no content to send.
 			const sendButton = getSendButton(container)
 			expect(sendButton).toBeInTheDocument()
-			expect(sendButton).toHaveClass("opacity-0")
-			expect(sendButton).toHaveClass("pointer-events-none")
+			expect(sendButton).toBeDisabled()
 		})
 
 		it.each([0, false, { answer: "nope" }])("treats a non-string inputValue of %p as empty", (value) => {
@@ -1565,14 +1615,9 @@ describe("ChatTextArea", () => {
 			expect(textarea).toBeInTheDocument()
 			expect(textarea).toHaveValue("")
 
-			mockPostMessage.mockClear()
-			fireEvent.click(getEnhancePromptButton())
-			expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "enhancePrompt" }))
-
 			const sendButton = getSendButton(container)
 			expect(sendButton).toBeInTheDocument()
-			expect(sendButton).toHaveClass("opacity-0")
-			expect(sendButton).toHaveClass("pointer-events-none")
+			expect(sendButton).toBeDisabled()
 		})
 	})
 
@@ -1677,32 +1722,11 @@ describe("ChatTextArea", () => {
 			expect(defaultProps.setInputValue).toHaveBeenCalledWith("/command updated ")
 		})
 
-		it("posts the trimmed input on enhance and follows a re-rendered value", () => {
-			const { rerender } = render(<ChatTextArea {...defaultProps} inputValue="  Test prompt  " />)
-
-			fireEvent.click(getEnhancePromptButton())
-			// Surrounding whitespace must not reach the extension.
-			expect(mockPostMessage).toHaveBeenCalledWith({ type: "enhancePrompt", text: "Test prompt" })
-
-			rerender(<ChatTextArea {...defaultProps} inputValue="updated" />)
-			fireEvent.click(getEnhancePromptButton())
-			// A stale handler would re-post the original "Test prompt" value.
-			expect(mockPostMessage).toHaveBeenLastCalledWith({ type: "enhancePrompt", text: "updated" })
-		})
-
-		it("keeps whitespace-only input hidden from the send button and placeholder", () => {
-			const getSendButton = (container: HTMLElement) =>
-				Array.from(container.querySelectorAll("button")).find((b) => b.querySelector(".lucide-send-horizontal"))
-			const { container, rerender } = render(<ChatTextArea {...defaultProps} inputValue="   " />)
-
-			// Whitespace-only input has no sendable content, and the placeholder only
-			// renders for a truly empty value.
-			expect(getSendButton(container)).toHaveClass("opacity-0")
-			expect(container.querySelector(".left-2.z-30")).toBeNull()
-
-			// A stale content memo would keep the send button hidden for real text.
+		it("disables sending for whitespace but enables it after entering text", () => {
+			const { rerender } = render(<ChatTextArea {...defaultProps} inputValue="   " />)
+			expect(screen.getByTestId("composer-send")).toBeDisabled()
 			rerender(<ChatTextArea {...defaultProps} inputValue="Text" />)
-			expect(getSendButton(container)).toHaveClass("opacity-100")
+			expect(screen.getByTestId("composer-send")).toBeEnabled()
 		})
 
 		it("moves the cursor to the end of the mention on Backspace at the end of the input", () => {
@@ -1807,6 +1831,19 @@ describe("ChatTextArea", () => {
 
 			// The remainder after the cursor ("def") is preserved.
 			expect(defaultProps.setInputValue).toHaveBeenCalledWith("abc/some/path def")
+		})
+
+		it("invokes onAcceptPrimaryAction when Enter is pressed with an empty input", () => {
+			const onAcceptPrimaryAction = vi.fn()
+			const { container } = render(
+				<ChatTextArea {...defaultProps} inputValue="" onAcceptPrimaryAction={onAcceptPrimaryAction} />,
+			)
+			const textarea = getTextarea(container)
+
+			fireEvent.keyDown(textarea, { key: "Enter" })
+
+			expect(onAcceptPrimaryAction).toHaveBeenCalledTimes(1)
+			expect(defaultProps.onSend).not.toHaveBeenCalled()
 		})
 	})
 })

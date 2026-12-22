@@ -42,7 +42,8 @@
 		"language": "Ngôn ngữ",
 		"about": "Giới thiệu",
 		"skills": "Skills",
-		"rules": "Quy tắc"
+		"rules": "Quy tắc",
+		"browser": "Trình duyệt"
 	},
 	"about": {
 		"bugReport": {
@@ -276,7 +277,8 @@
 			"description": "Khi được bật, Zoo sẽ tự động xem nội dung thư mục và đọc tệp mà không yêu cầu bạn nhấp vào nút Phê duyệt.",
 			"outsideWorkspace": {
 				"label": "Bao gồm các tệp ngoài không gian làm việc",
-				"description": "Cho phép Zoo đọc các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt."
+				"description": "Cho phép Zoo đọc các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt.",
+				"warning": "Thận trọng: cấp quyền đọc mọi tệp ngoài workspace trên máy mà không cần xác nhận."
 			}
 		},
 		"write": {
@@ -284,7 +286,8 @@
 			"description": "Tự động tạo và chỉnh sửa tệp mà không cần phê duyệt",
 			"outsideWorkspace": {
 				"label": "Bao gồm các tệp ngoài không gian làm việc",
-				"description": "Cho phép Zoo tạo và chỉnh sửa các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt."
+				"description": "Cho phép Zoo tạo và chỉnh sửa các tệp bên ngoài không gian làm việc hiện tại mà không yêu cầu phê duyệt.",
+				"warning": "Nguy hiểm: cho phép Zoo tạo hoặc sửa mọi tệp ngoài workspace mà không cần hỏi."
 			},
 			"protected": {
 				"label": "Bao gồm các tệp được bảo vệ",
@@ -339,7 +342,12 @@
 			"deniedCommandsDescription": "Tiền tố lệnh sẽ được tự động từ chối mà không yêu cầu phê duyệt. Trong trường hợp xung đột với lệnh được phép, khớp tiền tố dài nhất sẽ được ưu tiên. Thêm * để từ chối tất cả lệnh.",
 			"commandPlaceholder": "Nhập tiền tố lệnh (ví dụ: 'git ')",
 			"deniedCommandPlaceholder": "Nhập tiền tố lệnh để từ chối (ví dụ: 'rm -rf')",
-			"addButton": "Thêm"
+			"addButton": "Thêm",
+			"outsideWorkspace": {
+				"label": "Bao gồm lệnh ngoài workspace",
+				"description": "Cho phép Zoo tự động phê duyệt lệnh terminal khi chưa mở dự án hoặc chạy ngoài workspace.",
+				"warning": "Nguy hiểm: cho phép chạy lệnh terminal ngoài thư mục dự án mà không cần xác nhận."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Số lượng yêu cầu tối đa",
@@ -351,6 +359,14 @@
 		},
 		"maxLimits": {
 			"description": "Tự động thực hiện các yêu cầu lên đến các giới hạn này trước khi xin phê duyệt để tiếp tục."
+		},
+		"browser": {
+			"label": "Trình duyệt",
+			"outsideWorkspace": {
+				"label": "Bao gồm thao tác trình duyệt ngoài workspace",
+				"description": "Cho phép Zoo tự động phê duyệt thao tác trình duyệt và web ngay cả khi chưa mở thư mục dự án.",
+				"warning": "Thận trọng: cho phép tự động duyệt web và truy xuất mạng mà không có ranh giới dự án."
+			}
 		}
 	},
 	"providers": {
@@ -688,6 +704,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Nỗ lực suy luận của mô hình",
+			"auto": "Tự động",
 			"none": "Không",
 			"minimal": "Tối thiểu (nhanh nhất)",
 			"high": "Cao",
@@ -722,6 +739,8 @@
 			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
 			"setupInstructions": "Hướng dẫn thiết lập"
 		},
+		"commandCodeApiKey": "Khóa API Command Code",
+		"getCommandCodeApiKey": "Lấy khóa API Command Code",
 		"requestyInvalidBaseUrl": "Nhập URL cơ sở HTTP hoặc HTTPS hợp lệ không chứa tên người dùng hoặc mật khẩu."
 	},
 	"checkpoints": {
@@ -887,6 +906,24 @@
 		"execaShellPath": {
 			"label": "Shell của Terminal nội tuyến",
 			"description": "Đường dẫn tuyệt đối tới tệp thực thi shell mà Terminal nội tuyến chạy lệnh trong đó, ví dụ /bin/bash hoặc C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Để trống để sử dụng shell mặc định của nền tảng, không phải shell mặc định của VS Code. Shell mặc định của nền tảng là /bin/sh trên Linux và macOS, và cmd.exe trên Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Đường dẫn ghi bổ sung trong sandbox",
+			"description": "Đường dẫn tuyệt đối mà lệnh trong sandbox có thể ghi ra ngoài workspace, mỗi dòng một đường dẫn. Trên Linux chúng được gắn đọc-ghi bằng bwrap; trên macOS được thêm vào các đường dẫn con có thể ghi.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Máy chủ được phép trong sandbox",
+			"description": "Khi được đặt, các lệnh mạng nhắc đến máy chủ ngoài danh sách này sẽ yêu cầu xác nhận. Mỗi dòng một máy chủ; hỗ trợ ký tự đại diện như *.github.com.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -951,6 +988,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Nỗ lực suy nghĩ động",
 			"description": "Chuẩn bị công cụ set_thinking_effort cho hỗ trợ sau này: cài đặt này chỉ lưu tùy chọn, hành vi theo từng yêu cầu sẽ đến trong công việc tiếp theo. (thử nghiệm)"
+		},
+		"autoMemory": {
+			"name": "Bộ nhớ tự động của dự án",
+			"description": "Lưu các thông tin không nhạy cảm của không gian làm việc, lệnh build và quy ước giữa các phiên trong bộ nhớ VS Code."
+		},
+		"webSearch": {
+			"name": "Nhà cung cấp tìm kiếm web",
+			"apiKeyPlaceholder": "Nhập khóa API Tavily hoặc Brave Search",
+			"duckduckgo": "DuckDuckGo (Không cần khóa API)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Hồ sơ API tác nhân con",
+			"inherit": "Kế thừa hồ sơ tác vụ hiện tại",
+			"description": "Hồ sơ cấu hình nhà cung cấp riêng tùy chọn (ví dụ mô hình nhanh/rẻ hơn) cho các tác nhân con chạy nền."
+		},
+		"lifecycleHooks": {
+			"name": "Hook vòng đời (JSON)",
+			"description": "Các hook shell tùy chọn (afterFileEdit, beforeCommand, afterTaskComplete). Lệnh vẫn phải vượt qua kiểm tra danh sách cho phép và DCG."
 		}
 	},
 	"temperature": {
@@ -1196,6 +1253,30 @@
 			"history": "Lịch sử nhiệm vụ",
 			"relative": "5 phút trước",
 			"hover": "(di chuột: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Bật công cụ tự động hóa trình duyệt (Playwright)",
+			"description": "Cho phép tác nhân mở trang, nhấp phần tử, nhập văn bản, chụp ảnh màn hình và đọc nhật ký console."
+		},
+		"headless": {
+			"label": "Chế độ không giao diện (headless)",
+			"description": "Chạy trình duyệt mà không hiển thị cửa sổ. Tắt tùy chọn này để xem các thao tác trình duyệt theo thời gian thực."
+		},
+		"useSystemChrome": {
+			"label": "Ưu tiên Google Chrome / Chromium của hệ thống",
+			"description": "Thử khởi chạy tệp thực thi Chrome/Chromium đã cài sẵn trước khi dùng Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Kích thước khung nhìn (viewport)",
+			"description": "Kích thước khung nhìn trình duyệt dùng cho ảnh chụp màn hình và tọa độ nhấp.",
+			"options": {
+				"largeDesktop": "Màn hình lớn (1280x800)",
+				"wideDesktop": "Màn hình rộng (1440x900)",
+				"smallDesktop": "Màn hình nhỏ (1024x768)",
+				"compact": "Thu gọn (900x600)"
+			}
 		}
 	}
 }

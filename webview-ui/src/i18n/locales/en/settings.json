@@ -36,6 +36,7 @@
 		"notifications": "Notifications",
 		"contextManagement": "Context",
 		"terminal": "Terminal",
+		"browser": "Browser",
 		"slashCommands": "Slash Commands",
 		"rules": "Rules",
 		"prompts": "Prompts",
@@ -349,7 +350,8 @@
 			"description": "When enabled, Zoo will automatically view directory contents and read files without requiring you to click the Approve button.",
 			"outsideWorkspace": {
 				"label": "Include files outside workspace",
-				"description": "Allow Zoo to read files outside the current workspace without requiring approval."
+				"description": "Allow Zoo to read files outside the current workspace without requiring approval.",
+				"warning": "Caution: grants read access to files anywhere on your machine (including sensitive files outside the workspace) without confirmation."
 			}
 		},
 		"write": {
@@ -357,7 +359,8 @@
 			"description": "Automatically create and edit files without requiring approval",
 			"outsideWorkspace": {
 				"label": "Include files outside workspace",
-				"description": "Allow Zoo to create and edit files outside the current workspace without requiring approval."
+				"description": "Allow Zoo to create and edit files outside the current workspace without requiring approval.",
+				"warning": "Danger: lets Zoo create, overwrite, or delete files anywhere on your machine outside the workspace without asking."
 			},
 			"protected": {
 				"label": "Include protected files",
@@ -395,6 +398,14 @@
 			"description": "Automatically select the first suggested answer for follow-up questions after the configured timeout",
 			"timeoutLabel": "Time to wait before auto-selecting the first answer"
 		},
+		"browser": {
+			"label": "Browser",
+			"outsideWorkspace": {
+				"label": "Include browser actions outside workspace",
+				"description": "Allow Zoo to auto-approve browser and web actions even when no project folder is open.",
+				"warning": "Caution: allows automated browser and web fetches without an active project boundary."
+			}
+		},
 		"execute": {
 			"label": "Execute",
 			"description": "Automatically execute allowed terminal commands without requiring approval",
@@ -412,7 +423,12 @@
 			"deniedCommandsDescription": "Command prefixes that will be automatically denied without asking for approval. In case of conflicts with allowed commands, the longest prefix match takes precedence. Add * to deny all commands.",
 			"commandPlaceholder": "Enter command prefix (e.g., 'git ')",
 			"deniedCommandPlaceholder": "Enter command prefix to deny (e.g., 'rm -rf')",
-			"addButton": "Add"
+			"addButton": "Add",
+			"outsideWorkspace": {
+				"label": "Include commands outside workspace",
+				"description": "Allow Zoo to auto-approve terminal commands when no project is open or when running in a directory outside the workspace.",
+				"warning": "Danger: allows terminal commands to execute outside your project root without confirmation."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Max Count",
@@ -464,6 +480,8 @@
 		"getOpencodeGoApiKey": "Get Opencode Go API Key",
 		"kenariApiKey": "Kenari API Key",
 		"getKenariApiKey": "Get Kenari API Key",
+		"commandCodeApiKey": "Command Code API Key",
+		"getCommandCodeApiKey": "Get Command Code API Key",
 		"nanoGpt": {
 			"provider": "NanoGPT",
 			"apiKey": "NanoGPT API Key",
@@ -770,6 +788,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Model Reasoning Effort",
+			"auto": "Auto",
 			"none": "None",
 			"minimal": "Minimal (Fastest)",
 			"low": "Low",
@@ -894,6 +913,30 @@
 			"description": "Recursively discover and load .roo/rules and AGENTS.md files from subdirectories. Useful for monorepos with per-package rules."
 		}
 	},
+	"browser": {
+		"enabled": {
+			"label": "Enable browser automation tool (Playwright)",
+			"description": "Allows the agent to open pages, click elements, type text, capture screenshots, and read console logs."
+		},
+		"headless": {
+			"label": "Headless mode",
+			"description": "Run the browser without showing a visible window. Disable to watch the browser actions in real time."
+		},
+		"useSystemChrome": {
+			"label": "Prefer system Google Chrome / Chromium",
+			"description": "Try launching an installed Chrome/Chromium binary before falling back to Playwright Chromium."
+		},
+		"viewport": {
+			"label": "Viewport size",
+			"description": "Browser viewport dimensions used for screenshots and click coordinates.",
+			"options": {
+				"largeDesktop": "Large Desktop (1280x800)",
+				"wideDesktop": "Wide Desktop (1440x900)",
+				"smallDesktop": "Small Desktop (1024x768)",
+				"compact": "Compact (900x600)"
+			}
+		}
+	},
 	"terminal": {
 		"collapseCommandOutput": {
 			"label": "Collapse command output by default",
@@ -961,6 +1004,24 @@
 		"execaShellPath": {
 			"label": "Inline Terminal shell",
 			"description": "Absolute path to the shell executable that the Inline Terminal runs commands in, for example /bin/bash or C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Leave empty to use the platform default shell, not the VS Code default shell. The platform default is /bin/sh on Linux and macOS, and cmd.exe on Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Extra writable paths in sandbox",
+			"description": "Absolute paths the sandboxed command may write to beyond the workspace, one per line. On Linux these are bound read-write with bwrap; on macOS they are added to the writable profile subpaths.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Allowed hosts in sandbox",
+			"description": "When set, network commands that mention a host not on this list are flagged for confirmation. One host per line; wildcards like *.github.com are supported.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -973,6 +1034,26 @@
 		}
 	},
 	"experimental": {
+		"autoMemory": {
+			"name": "Project auto-memory",
+			"description": "Persist non-sensitive workspace facts, build commands, and conventions across sessions inside VS Code storage."
+		},
+		"webSearch": {
+			"name": "Web search provider",
+			"apiKeyPlaceholder": "Enter Tavily or Brave Search API key",
+			"duckduckgo": "DuckDuckGo (No API Key)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Subagent API profile",
+			"inherit": "Inherit active task profile",
+			"description": "Optional separate provider configuration profile (e.g. a faster/cheaper model) for background subagents."
+		},
+		"lifecycleHooks": {
+			"name": "Lifecycle hooks (JSON)",
+			"description": "Optional shell hooks (afterFileEdit, beforeCommand, afterTaskComplete). Commands must still pass allowlist & DCG checks."
+		},
 		"DIFF_STRATEGY_UNIFIED": {
 			"name": "Use experimental unified diff strategy",
 			"description": "Enable the experimental unified diff strategy. This strategy might reduce the number of retries caused by model errors but may cause unexpected behavior or incorrect edits. Only enable if you understand the risks and are willing to carefully review all changes."

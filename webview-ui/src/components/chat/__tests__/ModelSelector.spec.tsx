@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from "@/utils/test-utils"
 import { friendliModels, providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 
 import { ModelSelector } from "../ModelSelector"
+import { ModelCapabilityTooltipContent } from "@/components/common/ModelCapabilities"
 
 vi.mock("@/utils/vscode", () => ({
 	vscode: {
@@ -13,6 +14,11 @@ vi.mock("@/utils/vscode", () => ({
 const extensionState = vi.hoisted(() => ({
 	organizationAllowList: { allowAll: true, providers: {} } as Record<string, unknown>,
 	currentApiConfigName: "default",
+	listApiConfigMeta: [] as Array<{ id: string; name: string; apiProvider?: string; modelId?: string }>,
+	pinnedApiConfigs: {} as Record<string, boolean>,
+	pinnedModels: {} as Record<string, boolean>,
+	togglePinnedApiConfig: vi.fn(),
+	togglePinnedModel: vi.fn(),
 }))
 
 vi.mock("@/context/ExtensionStateContext", () => ({
@@ -82,6 +88,12 @@ describe("ModelSelector", () => {
 		routerModelsResult.value = { data: undefined, isLoading: false }
 		routerModelsResult.calls = []
 		extensionState.organizationAllowList = { allowAll: true, providers: {} }
+		extensionState.currentApiConfigName = "default"
+		extensionState.listApiConfigMeta = []
+		extensionState.pinnedApiConfigs = {}
+		extensionState.pinnedModels = {}
+		extensionState.togglePinnedApiConfig = vi.fn()
+		extensionState.togglePinnedModel = vi.fn()
 	})
 
 	test("shows the currently selected model on the trigger for a static-model provider", () => {
@@ -94,6 +106,73 @@ describe("ModelSelector", () => {
 		render(<ModelSelector apiConfiguration={anthropicConfig} title="Select model" disabled />)
 
 		expect(screen.getByTestId("model-selector-trigger")).toBeDisabled()
+	})
+
+	test.each([
+		["google/gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "gemini"],
+		["claude-sonnet-4-6", undefined, "claude"],
+		["openai/o3-mini", undefined, "openai"],
+		["gateway/deepseek/deepseek-v4-flash", undefined, "deepseek"],
+		["qwen3.5-coder", undefined, "qwen"],
+		["custom/123", "MiniMax M2.7", "minimax"],
+		["other/my-gemini-wrapper", "Private model", providerIdentifiers.commandCode],
+	])("uses the right icon for %s through Command Code", (modelId, displayName, icon) => {
+		routerModelsResult.value = {
+			data: { [providerIdentifiers.commandCode]: { [modelId]: { ...base, displayName } } },
+			isLoading: false,
+		}
+		render(
+			<ModelSelector
+				apiConfiguration={{ apiProvider: providerIdentifiers.commandCode, commandCodeModelId: modelId }}
+				title="Select model"
+			/>,
+		)
+		const trigger = screen.getByTestId("model-selector-trigger")
+		const iconSelector = `[data-model-icon="${icon}"] svg`
+		expect(trigger.querySelector(iconSelector)).toBeInTheDocument()
+		fireEvent.click(trigger)
+		expect(screen.getByTestId("model-selector-item").querySelector(iconSelector)).toBeInTheDocument()
+	})
+
+	test("opens the Command Code catalog and patches only its own model field", () => {
+		const current = "deepseek/custom"
+		const next = "google/next"
+		routerModelsResult.value = { data: undefined, isLoading: true }
+		const config: ProviderSettings = { apiProvider: providerIdentifiers.commandCode, commandCodeModelId: current }
+		const { rerender } = render(<ModelSelector apiConfiguration={config} title="Select model" />)
+		const trigger = screen.getByTestId("model-selector-trigger")
+		expect(trigger).toHaveTextContent(current)
+		fireEvent.click(trigger)
+		expect(screen.getByRole("status")).toBeInTheDocument()
+
+		routerModelsResult.value = {
+			data: {
+				[providerIdentifiers.commandCode]: {
+					[current]: { ...base, supportsReasoningEffort: ["disable", "high"] },
+					[next]: { ...base, displayName: "Next model" },
+				},
+				[providerIdentifiers.openrouter]: { "unrelated-model": base },
+			},
+			isLoading: false,
+		}
+		rerender(<ModelSelector apiConfiguration={config} title="Select model" />)
+		expect(screen.getAllByTestId("model-selector-name").map((item) => item.textContent)).toEqual([
+			current,
+			"Next model",
+		])
+		fireEvent.click(screen.getByRole("button", { name: /Next model/ }))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateProfileModel",
+			text: "default",
+			values: {
+				expectedProvider: providerIdentifiers.commandCode,
+				patch: expect.objectContaining({
+					commandCodeModelId: next,
+					reasoningEffort: null,
+					enableReasoningEffort: null,
+				}),
+			},
+		})
 	})
 
 	test("shows a search bar since anthropic has more than 6 models and filters the list", () => {
@@ -278,7 +357,9 @@ describe("ModelSelector", () => {
 
 		fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
-		const labels = screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+		const labels = screen
+			.getAllByTestId("model-selector-item")
+			.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		expect(labels).toEqual(["model-active", "model-new"])
 	})
 
@@ -297,7 +378,9 @@ describe("ModelSelector", () => {
 		)
 		fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
-		const labels = screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+		const labels = screen
+			.getAllByTestId("model-selector-item")
+			.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		expect(labels).toEqual(["model-a", "model-c"])
 	})
 
@@ -317,7 +400,10 @@ describe("ModelSelector", () => {
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
 
 			const items = screen.getAllByTestId("model-selector-item")
-			expect(items.map((el) => el.textContent)).toEqual(["vendor/model-one", "vendor/model-two"])
+			expect(items.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)).toEqual([
+				"vendor/model-one",
+				"vendor/model-two",
+			])
 
 			fireEvent.click(items[1])
 
@@ -383,7 +469,9 @@ describe("ModelSelector", () => {
 		const openPicker = () => {
 			render(<ModelSelector apiConfiguration={friendliConfig} title="Select model" />)
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
-			return screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+			return screen
+				.getAllByTestId("model-selector-item")
+				.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 		}
 
 		test("requests the Friendli catalog", () => {
@@ -418,7 +506,10 @@ describe("ModelSelector", () => {
 		})
 
 		test("replaces the static list with the fetched catalog in the same mounted picker", () => {
-			const listed = () => screen.getAllByTestId("model-selector-item").map((el) => el.textContent)
+			const listed = () =>
+				screen
+					.getAllByTestId("model-selector-item")
+					.map((el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent)
 			const { rerender } = render(<ModelSelector apiConfiguration={friendliConfig} title="Select model" />)
 			fireEvent.click(screen.getByTestId("model-selector-trigger"))
 			expect(listed()).toEqual(staticIds)
@@ -448,5 +539,230 @@ describe("ModelSelector", () => {
 		fireEvent.click(unsupportedTrigger)
 
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "switchTab", tab: "settings" })
+	})
+
+	describe("model capability indicators and hover tooltip content", () => {
+		test("renders inline capability badges for vision, reasoning, cache, and disabled tools", () => {
+			routerModelsResult.value = {
+				data: {
+					[providerIdentifiers.commandCode]: {
+						"full-model": {
+							contextWindow: 1_000_000,
+							maxTokens: 32_768,
+							supportsImages: true,
+							supportsPromptCache: true,
+							supportsReasoningEffort: ["disable", "low", "high"],
+							supportsToolCalling: true,
+						},
+						"no-tools-model": {
+							contextWindow: 64_000,
+							supportsImages: false,
+							supportsPromptCache: false,
+							supportsToolCalling: false,
+						},
+					},
+				},
+				isLoading: false,
+			}
+
+			render(
+				<ModelSelector
+					apiConfiguration={{
+						apiProvider: providerIdentifiers.commandCode,
+						commandCodeModelId: "full-model",
+					}}
+					title="Select model"
+				/>,
+			)
+
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+			const items = screen.getAllByTestId("model-selector-item")
+			expect(items).toHaveLength(2)
+
+			const fullItem = items[0]
+			expect(fullItem.querySelector('[data-testid="model-cap-images"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-reasoning"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-cache"]')).toBeInTheDocument()
+			expect(fullItem.querySelector('[data-testid="model-cap-no-tools"]')).not.toBeInTheDocument()
+
+			const noToolsItem = items[1]
+			expect(noToolsItem.querySelector('[data-testid="model-cap-images"]')).not.toBeInTheDocument()
+			expect(noToolsItem.querySelector('[data-testid="model-cap-no-tools"]')).toBeInTheDocument()
+		})
+
+		test("renders detailed capability summary for hover tooltip", () => {
+			render(
+				<ModelCapabilityTooltipContent
+					modelId="deepseek/deepseek-v4.1-flash"
+					modelInfo={{
+						displayName: "DeepSeek V4.1 Flash",
+						contextWindow: 1_000_000,
+						maxTokens: 32_768,
+						supportsImages: false,
+						supportsPromptCache: false,
+						supportsReasoningEffort: ["disable", "low", "high", "max"],
+						supportsToolCalling: true,
+					}}
+				/>,
+			)
+
+			const tooltip = screen.getByTestId("model-capability-tooltip")
+			expect(tooltip).toHaveTextContent("DeepSeek V4.1 Flash")
+			expect(tooltip).toHaveTextContent("deepseek/deepseek-v4.1-flash")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.imagesNotSupported")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.reasoningSupported (low, high, max)")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.cacheNotSupported")
+			expect(tooltip).toHaveTextContent("chat:modelSelector.toolsSupported")
+		})
+	})
+
+	describe("pinned provider profiles", () => {
+		test("shows only pinned profiles below search and switches profile on click", () => {
+			extensionState.currentApiConfigName = "Command"
+			extensionState.listApiConfigMeta = [
+				{
+					id: "cfg-1",
+					name: "Command",
+					apiProvider: providerIdentifiers.commandCode,
+					modelId: "deepseek/deepseek-v4-flash",
+				},
+				{
+					id: "cfg-2",
+					name: "Anthropic Work",
+					apiProvider: providerIdentifiers.anthropic,
+					modelId: "claude-sonnet-4-6",
+				},
+				{
+					id: "cfg-3",
+					name: "Unpinned",
+					apiProvider: providerIdentifiers.openaiNative,
+					modelId: "gpt-5.4",
+				},
+			]
+			extensionState.pinnedApiConfigs = { "cfg-1": true, "cfg-2": true }
+
+			render(<ModelSelector apiConfiguration={anthropicConfig} title="Select model" />)
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+
+			const pinnedSection = screen.getByTestId("model-selector-pinned-profiles")
+			expect(pinnedSection).toHaveTextContent("chat:modelSelector.pinnedProfiles")
+
+			const pinnedButtons = screen.getAllByTestId("model-selector-pinned-profile")
+			expect(pinnedButtons).toHaveLength(2)
+			expect(pinnedButtons[0]).toHaveTextContent("Command")
+			expect(pinnedButtons[0]).toHaveAttribute("aria-pressed", "true")
+			expect(pinnedButtons[1]).toHaveTextContent("Anthropic Work")
+			expect(pinnedButtons[1]).toHaveAttribute("aria-pressed", "false")
+
+			fireEvent.click(pinnedButtons[1])
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "loadApiConfigurationById",
+				text: "cfg-2",
+			})
+		})
+
+		test("allows pinning and unpinning provider profiles inline via manage-profiles toggle", () => {
+			extensionState.listApiConfigMeta = [
+				{
+					id: "cfg-1",
+					name: "Command",
+					apiProvider: providerIdentifiers.commandCode,
+					modelId: "deepseek/deepseek-v4-flash",
+				},
+				{
+					id: "cfg-2",
+					name: "Anthropic Work",
+					apiProvider: providerIdentifiers.anthropic,
+					modelId: "claude-sonnet-4-6",
+				},
+			]
+			extensionState.pinnedApiConfigs = { "cfg-1": true }
+
+			render(<ModelSelector apiConfiguration={anthropicConfig} title="Select model" />)
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+
+			fireEvent.click(screen.getByTestId("model-selector-manage-profiles"))
+			const pinProfile2 = screen.getByTestId("model-selector-pin-profile-cfg-2")
+			expect(pinProfile2).toHaveAttribute("aria-pressed", "false")
+
+			fireEvent.click(pinProfile2)
+			expect(extensionState.togglePinnedApiConfig).toHaveBeenCalledWith("cfg-2")
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "toggleApiConfigPin",
+				text: "cfg-2",
+			})
+		})
+
+		test("pins and unpins models per provider and renders pinned models first", () => {
+			staticModelsOverride.value = {
+				"model-alpha": { ...base, supportsImages: true },
+				"model-beta": { ...base },
+			}
+			extensionState.pinnedModels = {
+				[`${providerIdentifiers.anthropic}:model-beta`]: true,
+			}
+
+			render(
+				<ModelSelector
+					apiConfiguration={{ apiProvider: providerIdentifiers.anthropic, apiModelId: "model-alpha" }}
+					title="Select model"
+				/>,
+			)
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+
+			expect(screen.getByText("chat:modelSelector.pinnedModels")).toBeInTheDocument()
+			expect(screen.getByText("chat:modelSelector.allModels")).toBeInTheDocument()
+
+			const names = screen.getAllByTestId("model-selector-name").map((el) => el.textContent)
+			expect(names).toEqual(["model-beta", "model-alpha"])
+
+			const pinButtons = screen.getAllByTestId("model-selector-pin-model")
+			expect(pinButtons[0]).toHaveAttribute("aria-pressed", "true")
+			expect(pinButtons[1]).toHaveAttribute("aria-pressed", "false")
+
+			fireEvent.click(pinButtons[1])
+			expect(extensionState.togglePinnedModel).toHaveBeenCalledWith(
+				`${providerIdentifiers.anthropic}:model-alpha`,
+			)
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "toggleModelPin",
+				text: `${providerIdentifiers.anthropic}:model-alpha`,
+			})
+		})
+
+		test("attaches capability tooltip trigger only to capability icons (with info fallback)", () => {
+			staticModelsOverride.value = {
+				"model-rich": { ...base, supportsImages: true },
+				"model-plain": { ...base },
+			}
+
+			render(
+				<ModelSelector
+					apiConfiguration={{ apiProvider: providerIdentifiers.anthropic, apiModelId: "model-rich" }}
+					title="Select model"
+				/>,
+			)
+			fireEvent.click(screen.getByTestId("model-selector-trigger"))
+
+			const items = screen.getAllByTestId("model-selector-item")
+			const triggers = screen.getAllByTestId("model-selector-caps-trigger")
+			expect(triggers).toHaveLength(2)
+
+			const richItem = items.find(
+				(el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent === "model-rich",
+			)
+			const plainItem = items.find(
+				(el) => el.querySelector('[data-testid="model-selector-name"]')?.textContent === "model-plain",
+			)
+			expect(richItem).toBeDefined()
+			expect(plainItem).toBeDefined()
+
+			const richTrigger = richItem!.querySelector('[data-testid="model-selector-caps-trigger"]')
+			const plainTrigger = plainItem!.querySelector('[data-testid="model-selector-caps-trigger"]')
+			expect(richTrigger).toBeInTheDocument()
+			expect(plainTrigger).toBeInTheDocument()
+			expect(richTrigger!.querySelector('[data-testid="model-cap-images"]')).toBeInTheDocument()
+			expect(plainTrigger!.querySelector('[data-testid="model-cap-info"]')).toBeInTheDocument()
+		})
 	})
 })

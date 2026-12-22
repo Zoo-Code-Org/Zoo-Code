@@ -8,6 +8,8 @@ import {
 	ListChevronsDownUp,
 	ArrowLeft,
 	ArrowRight,
+	Pencil,
+	Undo2,
 } from "lucide-react"
 import prettyBytes from "pretty-bytes"
 
@@ -28,8 +30,10 @@ import { TaskActions } from "./TaskActions"
 import { isShowableTimestamp, MessageTimestamp } from "./MessageTimestamp"
 import { ContextWindowProgress } from "./ContextWindowProgress"
 import { Mention } from "./Mention"
-import { TodoListDisplay } from "./TodoListDisplay"
 import { LucideIconButton } from "./LucideIconButton"
+import { ChatTextArea } from "./ChatTextArea"
+import { CopyIconButton } from "../common/CopyIconButton"
+import { MessageModificationConfirmationDialog } from "./MessageModificationConfirmationDialog"
 
 export interface TaskHeaderProps {
 	task: ClineMessage
@@ -45,7 +49,6 @@ export interface TaskHeaderProps {
 	contextTokens: number
 	buttonsDisabled: boolean
 	handleCondenseContext: (taskId: string) => void
-	todos?: any[]
 }
 
 const TaskHeader = ({
@@ -62,14 +65,40 @@ const TaskHeader = ({
 	contextTokens,
 	buttonsDisabled,
 	handleCondenseContext,
-	todos,
 }: TaskHeaderProps) => {
 	const { t } = useAppTranslation()
 	const { apiConfiguration, currentTaskItem, timeFormat, dateFormat } = useExtensionState()
 	const { id: modelId, info: model } = useSelectedModel(apiConfiguration)
 	const [isTaskExpanded, setIsTaskExpanded] = useState(false)
 	const [isRenaming, setIsRenaming] = useState(false)
+	const [isEditingPrompt, setIsEditingPrompt] = useState(false)
+	const [editedPrompt, setEditedPrompt] = useState("")
+	const [editImages, setEditImages] = useState<string[]>([])
+	const [confirmRevertOpen, setConfirmRevertOpen] = useState(false)
 	const customTitle = currentTaskItem?.title || currentTaskItem?.autoTitle
+
+	const startEditingPrompt = () => {
+		setIsTaskExpanded(true)
+		setEditedPrompt(task.text || "")
+		setEditImages(task.images || [])
+		setIsEditingPrompt(true)
+	}
+
+	const cancelEditingPrompt = () => {
+		setIsEditingPrompt(false)
+		setEditedPrompt(task.text || "")
+		setEditImages(task.images || [])
+	}
+
+	const saveEditingPrompt = () => {
+		setIsEditingPrompt(false)
+		vscode.postMessage({
+			type: "submitEditedMessage",
+			value: task.ts,
+			editedMessageContent: editedPrompt,
+			images: editImages,
+		})
+	}
 
 	const textContainerRef = useRef<HTMLDivElement>(null)
 	const textRef = useRef<HTMLDivElement>(null)
@@ -98,8 +127,6 @@ const TaskHeader = ({
 			onClick={() => currentTaskItem && handleCondenseContext(currentTaskItem.id)}
 		/>
 	)
-
-	const hasTodos = todos && Array.isArray(todos) && todos.length > 0
 
 	// Determine if this is a subtask (has a parent)
 	const isSubtask = !!parentTaskId
@@ -152,14 +179,11 @@ const TaskHeader = ({
 					"bg-vscode-input-background hover:bg-vscode-input-background/90",
 					"text-vscode-foreground/80 hover:text-vscode-foreground",
 					"shadow-lg shadow-vscode-sideBar-background/50 rounded-xl",
-					hasTodos && "border-b-0",
 				)}
 				onClick={(e) => {
-					// Don't expand if clicking on todos section
-					if (e.target instanceof Element && e.target.closest("[data-todo-list]")) {
+					if (isEditingPrompt) {
 						return
 					}
-
 					// Don't expand if clicking on buttons or interactive elements
 					if (
 						e.target instanceof Element &&
@@ -203,7 +227,32 @@ const TaskHeader = ({
 								</div>
 							)}
 						</div>
-						<div className="flex items-center shrink-0 ml-2" onClick={(e) => e.stopPropagation()}>
+						<div className="flex items-center gap-0.5 shrink-0 ml-2" onClick={(e) => e.stopPropagation()}>
+							{!buttonsDisabled && !isEditingPrompt && (
+								<>
+									<StandardTooltip
+										content={t("chat:editMessage.title", { defaultValue: "Edit prompt" })}>
+										<button
+											type="button"
+											data-testid="task-edit-prompt-button"
+											aria-label={t("chat:editMessage.title", { defaultValue: "Edit prompt" })}
+											onClick={startEditingPrompt}
+											className="shrink-0 min-h-[20px] min-w-[20px] p-[2px] cursor-pointer opacity-0 group-hover:opacity-85 hover:!opacity-100 bg-transparent border-none rounded-md">
+											<Pencil size={13} />
+										</button>
+									</StandardTooltip>
+									<StandardTooltip content={t("common:confirmation.revertToMessage")}>
+										<button
+											type="button"
+											data-testid="task-revert-prompt-button"
+											aria-label={t("common:confirmation.revertToMessage")}
+											onClick={() => setConfirmRevertOpen(true)}
+											className="shrink-0 min-h-[20px] min-w-[20px] p-[2px] cursor-pointer opacity-0 group-hover:opacity-85 hover:!opacity-100 bg-transparent border-none rounded-md">
+											<Undo2 size={13} />
+										</button>
+									</StandardTooltip>
+								</>
+							)}
 							<StandardTooltip content={isTaskExpanded ? t("chat:task.collapse") : t("chat:task.expand")}>
 								<button
 									onClick={() => setIsTaskExpanded(!isTaskExpanded)}
@@ -336,26 +385,107 @@ const TaskHeader = ({
 				{/* Expanded state: Show task text and images */}
 				{isTaskExpanded && (
 					<>
-						<div
-							ref={textContainerRef}
-							className="text-vscode-font-size overflow-y-auto break-words break-anywhere relative">
+						{isEditingPrompt ? (
 							<div
-								ref={textRef}
-								className="overflow-auto max-h-80 whitespace-pre-wrap break-words break-anywhere cursor-text py-0.5"
-								style={{
-									display: "-webkit-box",
-									WebkitLineClamp: "unset",
-									WebkitBoxOrient: "vertical",
-								}}>
-								<Mention text={task.text} />
+								className="rounded-xl border border-vscode-panel-border bg-vscode-editor-background text-vscode-editor-foreground"
+								onClick={(e) => e.stopPropagation()}>
+								<ChatTextArea
+									inputValue={editedPrompt}
+									setInputValue={setEditedPrompt}
+									sendingDisabled={false}
+									selectApiConfigDisabled={true}
+									placeholderText={t("chat:editMessage.placeholder")}
+									selectedImages={editImages}
+									setSelectedImages={setEditImages}
+									onSend={saveEditingPrompt}
+									onSelectImages={() =>
+										vscode.postMessage({
+											type: "selectImages",
+											context: "edit",
+											messageTs: task.ts,
+										})
+									}
+									shouldDisableImages={!model?.supportsImages}
+									isEditMode={true}
+									onCancel={cancelEditingPrompt}
+								/>
 							</div>
-						</div>
-						{task.images && task.images.length > 0 && <Thumbnails images={task.images} />}
+						) : (
+							<div
+								ref={textContainerRef}
+								className="text-vscode-font-size overflow-y-auto break-words break-anywhere relative">
+								<div
+									ref={textRef}
+									onClick={(e) => {
+										if (!buttonsDisabled) {
+											e.stopPropagation()
+											startEditingPrompt()
+										}
+									}}
+									className={cn(
+										"overflow-auto max-h-80 whitespace-pre-wrap break-words break-anywhere py-0.5",
+										!buttonsDisabled ? "cursor-text" : "cursor-text",
+									)}
+									style={{
+										display: "-webkit-box",
+										WebkitLineClamp: "unset",
+										WebkitBoxOrient: "vertical",
+									}}>
+									<Mention text={task.text} />
+								</div>
+							</div>
+						)}
+						{!isEditingPrompt && task.images && task.images.length > 0 && (
+							<Thumbnails images={task.images} />
+						)}
 
-						{/* When the task's first message was sent (follows the Time/Date format settings). */}
-						{isShowableTimestamp(task.ts) && (
-							<div onClick={(e) => e.stopPropagation()}>
-								<MessageTimestamp ts={task.ts} timeFormat={timeFormat} dateFormat={dateFormat} />
+						{/* Timestamp + Copy / Edit / Revert actions for the initial task prompt */}
+						{(isShowableTimestamp(task.ts) || (!isEditingPrompt && (task.text || !buttonsDisabled))) && (
+							<div
+								className="flex items-center justify-between gap-2"
+								onClick={(e) => e.stopPropagation()}>
+								{isShowableTimestamp(task.ts) && (
+									<div>
+										<MessageTimestamp
+											ts={task.ts}
+											timeFormat={timeFormat}
+											dateFormat={dateFormat}
+										/>
+									</div>
+								)}
+								{!isEditingPrompt && (
+									<div className="ml-auto flex items-center gap-2 text-vscode-descriptionForeground">
+										{task.text && (
+											<CopyIconButton
+												text={task.text}
+												tooltip={t("common:mermaid.buttons.copy")}
+												className="opacity-60 hover:opacity-100"
+											/>
+										)}
+										{!buttonsDisabled && (
+											<>
+												<button
+													type="button"
+													onClick={startEditingPrompt}
+													title={t("chat:editMessage.title", { defaultValue: "Edit prompt" })}
+													aria-label={t("chat:editMessage.title", {
+														defaultValue: "Edit prompt",
+													})}
+													className="cursor-pointer border-0 bg-transparent p-0 opacity-60 hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground">
+													<Pencil className="w-3.5 h-3.5 shrink-0" />
+												</button>
+												<button
+													type="button"
+													onClick={() => setConfirmRevertOpen(true)}
+													title={t("common:confirmation.revertToMessage")}
+													aria-label={t("common:confirmation.revertToMessage")}
+													className="cursor-pointer border-0 bg-transparent p-0 opacity-60 hover:opacity-100 transition-opacity text-vscode-descriptionForeground hover:text-vscode-foreground">
+													<Undo2 className="w-3.5 h-3.5 shrink-0" />
+												</button>
+											</>
+										)}
+									</div>
+								)}
 							</div>
 						)}
 
@@ -489,8 +619,15 @@ const TaskHeader = ({
 						</div>
 					</>
 				)}
-				{/* Todo list - always shown at bottom when todos exist */}
-				{hasTodos && <TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />}
+				<MessageModificationConfirmationDialog
+					open={confirmRevertOpen}
+					onOpenChange={setConfirmRevertOpen}
+					type="revert"
+					onConfirm={() => {
+						setConfirmRevertOpen(false)
+						vscode.postMessage({ type: "revertToMessage", value: task.ts })
+					}}
+				/>
 			</div>
 		</div>
 	)

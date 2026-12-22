@@ -42,7 +42,8 @@
 		"language": "Taal",
 		"about": "Over Zoo Code",
 		"skills": "Skills",
-		"rules": "Regels"
+		"rules": "Regels",
+		"browser": "Browser"
 	},
 	"about": {
 		"bugReport": {
@@ -277,7 +278,8 @@
 			"description": "Indien ingeschakeld, bekijkt Zoo automatisch de inhoud van mappen en leest bestanden zonder dat je op de Goedkeuren-knop hoeft te klikken.",
 			"outsideWorkspace": {
 				"label": "Inclusief bestanden buiten werkruimte",
-				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte te lezen zonder goedkeuring."
+				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte te lezen zonder goedkeuring.",
+				"warning": "Let op: geeft zonder bevestiging leestoegang tot bestanden overal buiten de werkruimte."
 			}
 		},
 		"write": {
@@ -285,7 +287,8 @@
 			"description": "Automatisch bestanden aanmaken en bewerken zonder goedkeuring",
 			"outsideWorkspace": {
 				"label": "Inclusief bestanden buiten werkruimte",
-				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte aan te maken en te bewerken zonder goedkeuring."
+				"description": "Sta Zoo toe om bestanden buiten de huidige werkruimte aan te maken en te bewerken zonder goedkeuring.",
+				"warning": "Gevaar: laat Zoo zonder te vragen bestanden overal buiten de werkruimte aanmaken of wijzigen."
 			},
 			"protected": {
 				"label": "Inclusief beschermde bestanden",
@@ -340,7 +343,12 @@
 			"deniedCommandsDescription": "Commando-prefixen die automatisch worden geweigerd zonder om goedkeuring te vragen. Bij conflicten met toegestane commando's heeft de langste prefixovereenkomst voorrang. Voeg * toe om alle commando's te weigeren.",
 			"commandPlaceholder": "Voer commando-prefix in (bijv. 'git ')",
 			"deniedCommandPlaceholder": "Voer te weigeren commando-prefix in (bijv. 'rm -rf')",
-			"addButton": "Toevoegen"
+			"addButton": "Toevoegen",
+			"outsideWorkspace": {
+				"label": "Opdrachten buiten werkruimte opnemen",
+				"description": "Sta Zoo toe terminalopdrachten automatisch goed te keuren als er geen project open is of buiten de werkruimte.",
+				"warning": "Gevaar: staat terminalopdrachten buiten de projectmap zonder bevestiging toe."
+			}
 		},
 		"apiRequestLimit": {
 			"title": "Maximale verzoeken",
@@ -352,6 +360,14 @@
 		},
 		"maxLimits": {
 			"description": "Automatisch verzoeken indienen tot aan deze limieten voordat om goedkeuring wordt gevraagd om door te gaan."
+		},
+		"browser": {
+			"label": "Browser",
+			"outsideWorkspace": {
+				"label": "Browseracties buiten werkruimte opnemen",
+				"description": "Sta Zoo toe browser- en webacties automatisch goed te keuren zelfs zonder geopende projectmap.",
+				"warning": "Let op: staat geautomatiseerde browser- en webverzoeken toe zonder actieve projectgrens."
+			}
 		}
 	},
 	"providers": {
@@ -689,6 +705,7 @@
 		},
 		"reasoningEffort": {
 			"label": "Model redeneervermogen",
+			"auto": "Auto",
 			"none": "Geen",
 			"minimal": "Minimaal (Snelst)",
 			"high": "Hoog",
@@ -723,6 +740,8 @@
 			"step3": "3. OAuth-referenties worden automatisch opgeslagen",
 			"setupInstructions": "Installatie-instructies"
 		},
+		"commandCodeApiKey": "Command Code API-sleutel",
+		"getCommandCodeApiKey": "Command Code API-sleutel ophalen",
 		"requestyInvalidBaseUrl": "Voer een geldige HTTP- of HTTPS-basis-URL in zonder gebruikersnaam of wachtwoord."
 	},
 	"checkpoints": {
@@ -888,6 +907,24 @@
 		"execaShellPath": {
 			"label": "Shell voor Inline Terminal",
 			"description": "Absoluut pad naar de shell-toepassing waarin de Inline Terminal commando's uitvoert, bijvoorbeeld /bin/bash of C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe. Laat leeg om de standaardshell van het platform te gebruiken, niet de standaardshell van VS Code. De standaardshell van het platform is /bin/sh op Linux en macOS, en cmd.exe op Windows."
+		},
+		"sandboxEnabled": {
+			"label": "Terminal OS sandbox",
+			"description": "Isolates command writes to the workspace and hides sensitive home credential directories on Linux (bwrap) and macOS (sandbox-exec), with confirmation guardrails on Windows."
+		},
+		"sandboxAllowNetwork": {
+			"label": "Allow network access inside terminal sandbox",
+			"description": "Keep network enabled so git, package managers, and integration tests work normally. Disable for strict offline sandboxing."
+		},
+		"sandboxWritablePaths": {
+			"label": "Extra schrijfbare paden in sandbox",
+			"description": "Absolute paden waarnaar de sandbox-opdracht mag schrijven buiten de workspace, één per regel. Op Linux worden ze met bwrap lees-schrijf gemount; op macOS toegevoegd aan de schrijfbare subpaden.",
+			"placeholder": "/tmp/build\n/home/user/shared"
+		},
+		"sandboxAllowedHosts": {
+			"label": "Toegestane hosts in sandbox",
+			"description": "Indien ingesteld vragen netwerkopdrachten met hosts buiten deze lijst om bevestiging. Eén host per regel; wildcards zoals *.github.com worden ondersteund.",
+			"placeholder": "registry.npmjs.org\n*.github.com"
 		}
 	},
 	"advancedSettings": {
@@ -952,6 +989,26 @@
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamisch denkwerk",
 			"description": "Bereidt het set_thinking_effort-gereedschap voor op latere ondersteuning: deze instelling slaat alleen de voorkeur op, het gedrag per verzoek volgt in later werk. (experimenteel)"
+		},
+		"autoMemory": {
+			"name": "Automatisch projectgeheugen",
+			"description": "Bewaar niet-gevoelige werkruimtefeiten, build-opdrachten en conventies tussen sessies in de VS Code-opslag."
+		},
+		"webSearch": {
+			"name": "Webzoekprovider",
+			"apiKeyPlaceholder": "Voer Tavily- of Brave Search-API-sleutel in",
+			"duckduckgo": "DuckDuckGo (Geen API-sleutel)",
+			"tavily": "Tavily",
+			"brave": "Brave Search"
+		},
+		"subagentProfile": {
+			"name": "Subagent-API-profiel",
+			"inherit": "Profiel van actieve taak overnemen",
+			"description": "Optioneel apart providerconfiguratieprofiel (bijv. een sneller/goedkoper model) voor achtergrond-subagents."
+		},
+		"lifecycleHooks": {
+			"name": "Lifecycle-hooks (JSON)",
+			"description": "Optionele shell-hooks (afterFileEdit, beforeCommand, afterTaskComplete). Opdrachten moeten nog steeds door de toestemmingslijst en DCG-controles komen."
 		}
 	},
 	"temperature": {
@@ -1199,6 +1256,30 @@
 			"history": "Takengeschiedenis",
 			"relative": "5 min geleden",
 			"hover": "(bij aanwijzen: {{value}})"
+		}
+	},
+	"browser": {
+		"enabled": {
+			"label": "Browserautomatiseringstool (Playwright) inschakelen",
+			"description": "Staat de agent toe pagina's te openen, op elementen te klikken, tekst te typen, schermafbeeldingen te maken en consolelogs te lezen."
+		},
+		"headless": {
+			"label": "Headless-modus",
+			"description": "Voer de browser uit zonder zichtbaar venster. Schakel uit om browseracties in realtime te bekijken."
+		},
+		"useSystemChrome": {
+			"label": "Systeem-Google Chrome / Chromium verkiezen",
+			"description": "Probeer een geïnstalleerd Chrome/Chromium-binaire bestand te starten voordat Playwright Chromium wordt gebruikt."
+		},
+		"viewport": {
+			"label": "Viewport-grootte",
+			"description": "Afmetingen van de browserviewport voor schermafbeeldingen en klikcoördinaten.",
+			"options": {
+				"largeDesktop": "Grote desktop (1280x800)",
+				"wideDesktop": "Brede desktop (1440x900)",
+				"smallDesktop": "Kleine desktop (1024x768)",
+				"compact": "Compact (900x600)"
+			}
 		}
 	}
 }

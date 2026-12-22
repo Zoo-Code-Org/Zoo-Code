@@ -3,7 +3,7 @@ import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
 
 import MarkdownBlock from "../common/MarkdownBlock"
-import { Lightbulb, ChevronUp } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 interface ReasoningBlockProps {
@@ -47,28 +47,26 @@ export const ReasoningBlock = ({ content, isStreaming, isLast }: ReasoningBlockP
 	return (
 		<div className="group">
 			<div
-				className="flex items-center justify-between mb-2.5 pr-2 cursor-pointer select-none"
+				className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-vscode-descriptionForeground hover:bg-vscode-foreground/[0.04] hover:text-vscode-foreground cursor-pointer select-none transition-colors"
 				onClick={handleToggle}>
-				<div className="flex items-center gap-2">
-					<Lightbulb className="w-4" />
-					<span className="font-bold text-vscode-foreground">{t("chat:reasoning.thinking")}</span>
-					{elapsed > 0 && (
-						<span className="text-sm text-vscode-descriptionForeground mt-0.5">{secondsLabel}</span>
+				<span className="font-medium">{t("chat:reasoning.thinking")}</span>
+				{elapsed > 0 && (
+					<>
+						<span className="opacity-50">·</span>
+						<span className="tabular-nums opacity-85">{secondsLabel}</span>
+					</>
+				)}
+				<ChevronRight
+					className={cn(
+						"size-3.5 shrink-0 opacity-65 transition-transform duration-150",
+						!isCollapsed && "rotate-90 opacity-90",
 					)}
-				</div>
-				<div className="flex items-center gap-2">
-					<ChevronUp
-						className={cn(
-							"w-4 transition-all opacity-0 group-hover:opacity-100",
-							isCollapsed && "-rotate-180",
-						)}
-					/>
-				</div>
+				/>
 			</div>
 			{(content?.trim()?.length ?? 0) > 0 && !isCollapsed && (
 				<div
 					ref={contentRef}
-					className="border-l border-vscode-descriptionForeground/20 ml-2 pl-4 pb-1 text-vscode-descriptionForeground break-words">
+					className="mt-1 border-l border-vscode-panel-border/70 ml-2.5 pl-3.5 pb-1 text-xs text-vscode-descriptionForeground/90 break-words">
 					<MarkdownBlock markdown={content} />
 				</div>
 			)}

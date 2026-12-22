@@ -71,3 +71,51 @@ describe("command output collapse preference", () => {
 		expect(outputContainer()).toHaveClass(preference ? "max-h-0" : "max-h-[100%]")
 	})
 })
+
+describe("compact summary during auto-approval", () => {
+	const state = { state: { terminalShellIntegrationDisabled: true } }
+
+	it("keeps the live row compact immediately without flashing open before completion", () => {
+		renderWithExtensionState(
+			<CommandExecution
+				executionId="collapse-test"
+				text={`grep -n "foo" src\nOutput:\n${"x".repeat(120)}`}
+				compact
+				isLive
+			/>,
+			state,
+		)
+		expect(screen.queryByTestId("terminal-output")).toBeNull()
+		expect(screen.getByText('grep -n "foo" src')).toBeInTheDocument()
+		sendStatus({ status: "started", pid: 123 })
+		expect(screen.queryByTestId("terminal-output")).toBeNull()
+		sendStatus({ status: "exited", exitCode: 0 })
+		expect(screen.queryByTestId("terminal-output")).toBeNull()
+	})
+
+	it("expands into full terminal output only when clicked", () => {
+		renderWithExtensionState(
+			<CommandExecution
+				executionId="collapse-test"
+				text={`grep -n "foo" src\nOutput:\n${"x".repeat(120)}`}
+				compact
+				isLive
+			/>,
+			state,
+		)
+		fireEvent.click(screen.getByText('grep -n "foo" src'))
+		expect(screen.getByTestId("terminal-output")).toBeInTheDocument()
+	})
+
+	it("keeps historical rows without a status in compact form", () => {
+		renderWithExtensionState(
+			<CommandExecution
+				executionId="collapse-test"
+				text={`grep -n "foo" src\nOutput:\n${"x".repeat(120)}`}
+				compact
+			/>,
+			state,
+		)
+		expect(screen.queryByTestId("terminal-output")).toBeNull()
+	})
+})

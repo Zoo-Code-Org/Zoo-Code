@@ -20,11 +20,24 @@
 	"unpin": "Открепить",
 	"pin": "Закрепить",
 	"fileChangesInConversation": {
-		"header_one": "{{count}} файл изменен в этом разговоре",
-		"header_few": "{{count}} файла изменено в этом разговоре",
-		"header_many": "{{count}} файлов изменено в этом разговоре",
-		"header_other": "{{count}} файла изменено в этом разговоре",
-		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}"
+		"header_one": "{{count}} файл изменён",
+		"header_few": "{{count}} файла изменено",
+		"header_many": "{{count}} файлов изменено",
+		"header_other": "{{count}} файла изменено",
+		"review": "Просмотр",
+		"acceptAll": "Принять всё",
+		"rejectAll": "Отклонить всё",
+		"acceptFile": "Принять изменения в файле",
+		"rejectFile": "Отклонить изменения в файле",
+		"lineStatsAriaLabel": "Добавлено строк: {{added}}, удалено строк: {{removed}}",
+		"deleteFile": "Удалить этот файл с диска",
+		"openDiff": "Открыть diff в редакторе",
+		"status": {
+			"created": "Создан",
+			"edited": "Изменён",
+			"deleted": "Удалён"
+		},
+		"toggleInlineDiff": "Показать дифф в чате"
 	},
 	"retry": {
 		"title": "Повторить",
@@ -95,6 +108,11 @@
 	},
 	"enqueueMessage": "Добавить сообщение в очередь (будет отправлено после завершения текущей задачи)",
 	"scrollToBottom": "Прокрутить чат вниз",
+	"promptNavigatorTitle": "Навигатор промтов",
+	"promptNavigatorOpen": "Открыть навигатор промтов",
+	"promptNavigatorPrevious": "Предыдущий промт",
+	"promptNavigatorNext": "Следующий промт",
+	"promptNavigatorClose": "Закрыть навигатор промтов",
 	"scrollToLatestCheckpoint": "Прокрутить к предыдущему чекпоинту",
 	"about": "Zoo Code — это целая команда разработчиков ИИ в вашем редакторе.",
 	"docs": "Ознакомьтесь с нашей <DocsLink>документацией</DocsLink>, чтобы узнать больше.",
@@ -110,14 +128,62 @@
 	},
 	"selectMode": "Выберите режим взаимодействия",
 	"selectApiConfig": "Выберите конфигурацию API",
+	"selectProfile": "Выбрать профиль",
 	"selectModel": "Выбрать модель",
+	"projectSelector": {
+		"openFolder": "Открыть папку",
+		"noProject": "Без проекта",
+		"currentProject": "Проект: {{name}}",
+		"selectProject": "Выбрать проект",
+		"searchPlaceholder": "Поиск проектов..."
+	},
 	"modelSelector": {
 		"title": "Модели",
+		"pinnedProfiles": "Избранные профили",
+		"manageProfiles": "Профили",
+		"pinnedModels": "Избранные модели",
+		"allModels": "Все модели",
+		"usage": "Использование",
+		"resetSoon": "Сброс скоро",
+		"resetInDaysHours": "Сброс через {{days}}д {{hours}}ч",
+		"resetInHoursMinutes": "Сброс через {{hours}}ч {{minutes}}м",
+		"resetInMinutes": "Сброс через {{minutes}}м",
 		"settings": "Настройки модели",
 		"description": "Выберите модель для этой конфигурации API.",
 		"searchPlaceholder": "Поиск моделей...",
 		"unsupportedTooltip": "Модель этого провайдера настраивается в Настройках",
-		"loading": "Загрузка моделей..."
+		"loading": "Загрузка моделей...",
+		"contextShort": "контекст",
+		"outputShort": "выход",
+		"reasoningSupported": "рассуждения",
+		"reasoningNotSupported": "Рассуждения не поддерживаются",
+		"imagesSupported": "Изображения (vision)",
+		"imagesNotSupported": "Изображения не поддерживаются",
+		"cacheSupported": "Кэширование промпта",
+		"cacheNotSupported": "Без кэширования промпта",
+		"toolsSupported": "Инструменты (tools)",
+		"toolsNotSupported": "Инструменты не поддерживаются",
+		"effortTitle": "Усилие рассуждения",
+		"effortDefault": "Авто",
+		"effortDefaultShort": "Авто",
+		"effortShort": {
+			"off": "Выкл",
+			"minimal": "Мин",
+			"low": "Низк",
+			"medium": "Сред",
+			"high": "Выс",
+			"xhigh": "Оч. выс",
+			"max": "Макс"
+		},
+		"effortLevels": {
+			"none": "Нет",
+			"minimal": "Минимальный",
+			"low": "Низкий",
+			"medium": "Средний",
+			"high": "Высокий",
+			"xhigh": "Очень высокий",
+			"max": "Максимальный"
+		}
 	},
 	"lockApiConfigAcrossModes": "Заблокировать конфигурацию API для всех режимов в этом рабочем пространстве",
 	"unlockApiConfigAcrossModes": "Конфигурация API заблокирована для всех режимов в этом рабочем пространстве (нажми, чтобы разблокировать)",
@@ -129,13 +195,70 @@
 		"settings": "Настройки режимов",
 		"description": "Специализированные персоны, которые настраивают поведение Zoo.",
 		"searchPlaceholder": "Поиск режимов...",
-		"noResults": "Ничего не найдено"
+		"noResults": "Ничего не найдено",
+		"modes": {
+			"architect": {
+				"name": "Архитектор",
+				"description": "Планирование и проектирование перед реализацией"
+			},
+			"code": {
+				"name": "Код",
+				"description": "Написание, изменение и рефакторинг кода"
+			},
+			"ask": {
+				"name": "Вопросы",
+				"description": "Ответы и объяснения"
+			},
+			"debug": {
+				"name": "Отладка",
+				"description": "Диагностика и исправление ошибок"
+			},
+			"orchestrator": {
+				"name": "Оркестратор",
+				"description": "Координация задач между режимами"
+			},
+			"auto": {
+				"name": "Авто",
+				"description": "Автоматически подстраивается под задачу"
+			}
+		}
 	},
 	"addImages": "Добавить изображения к сообщению",
+	"addPhotos": "Добавить фото",
+	"mentionFile": "Упомянуть файл",
+	"composerActions": "Действия в чате",
+	"composerMenu": {
+		"files": "Файлы",
+		"folder": "Папка",
+		"mentions": "Упоминания",
+		"actions": "Действия",
+		"browser": "Браузер",
+		"browserOn": "Вкл",
+		"browserOff": "Выкл",
+		"sandbox": "Песочница",
+		"sandboxOn": "Вкл",
+		"sandboxOff": "Выкл"
+	},
+	"browser": {
+		"wantsTo": "Zoo хочет выполнить действие в браузере ({{action}})",
+		"did": "Zoo выполнил действие в браузере ({{action}})",
+		"actions": {
+			"launch": "открыть страницу",
+			"click": "клик",
+			"type": "ввод текста",
+			"fill": "заполнение поля",
+			"press_key": "нажатие клавиши",
+			"wait": "ожидание",
+			"hover": "наведение",
+			"scroll_down": "прокрутка вниз",
+			"scroll_up": "прокрутка вверх",
+			"close": "закрыть браузер"
+		}
+	},
 	"pressToSend": "Нажми {{keyCombination}} для отправки",
 	"stopTts": "Остановить синтез речи",
 	"typeMessage": "Введите сообщение...",
-	"typeTask": "Введите вашу задачу здесь...",
+	"typeTask": "Что создадим?",
 	"addContext": "@ для добавления контекста, / для команд",
 	"dragFiles": "удерживайте shift для перетаскивания файлов",
 	"dragFilesImages": "удерживайте shift для перетаскивания файлов/изображений",
@@ -204,7 +327,8 @@
 		"wantsToGenerateImage": "Zoo хочет сгенерировать изображение",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo хочет сгенерировать изображение вне рабочего пространства",
 		"wantsToGenerateImageProtected": "Zoo хочет сгенерировать изображение в защищённом месте",
-		"didGenerateImage": "Zoo сгенерировал изображение"
+		"didGenerateImage": "Zoo сгенерировал изображение",
+		"outsideWorkspaceBadge": "Вне проекта"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo хочет просмотреть файлы верхнего уровня в этой директории",
@@ -233,7 +357,8 @@
 		"addToDenied": "Добавить в список запрещенных",
 		"removeFromDenied": "Удалить из списка запрещенных",
 		"pid": "(PID: {{pid}})",
-		"clickToEditPattern": "Нажмите, чтобы изменить шаблон"
+		"clickToEditPattern": "Нажмите, чтобы изменить шаблон",
+		"runningVerb": "Выполняется"
 	},
 	"text": {
 		"rooSaid": "Zoo сказал"
@@ -258,6 +383,51 @@
 		"resultContent": "Результаты подзадачи",
 		"completionInstructions": "Подзадача завершена! Вы можете просмотреть результаты и предложить исправления или следующие шаги. Если всё в порядке, подтвердите для возврата результата в родительскую задачу.",
 		"goToSubtask": "Просмотреть задачу"
+	},
+	"subagents": {
+		"wantsToRun": "Zoo хочет запустить субагентов: {{count}}",
+		"running": "Субагенты ({{completed}}/{{total}})",
+		"completed": "Субагенты ({{completed}}/{{total}} готово)",
+		"readOnly": "чтение",
+		"writeWorktree": "worktree",
+		"writeShared": "запись",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "изменений: {{count}}",
+		"worktreeBranch": "Ветка",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Влить",
+		"discardWorktree": "Отменить",
+		"worktreeMerged": "Изменения из worktree влиты",
+		"worktreeDiscarded": "Изменения worktree удалены"
+	},
+	"plan": {
+		"wantsToPresent": "Предложенный план",
+		"presented": "План",
+		"approve": "Утвердить и выполнить",
+		"revise": "Доработать",
+		"phaseLabel": "Планирование"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo хочет загрузить страницу",
+		"fetchedUrl": "Страница загружена",
+		"wantsToSearchWeb": "Zoo хочет выполнить поиск в сети",
+		"searchedWeb": "Поиск в сети",
+		"wantsToCheckDiagnostics": "Zoo хочет проверить диагностику",
+		"checkedDiagnostics": "Диагностика проверена",
+		"workspaceScope": "весь проект",
+		"codeNavigation": "LSP ({{action}})",
+		"messageSubagent": "Сообщение субагенту",
+		"mergeWorktree": "Влить worktree субагента",
+		"discardWorktree": "Удалить worktree субагента",
+		"memoryAction": "Память проекта ({{action}})",
+		"readBackground": "Логи фоновой команды",
+		"stopBackground": "Остановить фоновую команду",
+		"widgetTitle": "Интерактивный виджет",
+		"widgetLoading": "Сборка интерактивного виджета...",
+		"wantsToSchedule": "Zoo хочет запланировать задачу",
+		"scheduled": "Задача запланирована",
+		"debugSession": "Отладчик ({{action}})",
+		"debugSessionAsk": "Zoo хочет использовать отладчик ({{action}})"
 	},
 	"questions": {
 		"hasQuestion": "У Zoo есть вопрос"
@@ -292,6 +462,7 @@
 		"none": "Ни одного",
 		"description": "Выполняйте эти действия, не спрашивая разрешения. Включайте это только для действий, которым вы полностью доверяете.",
 		"triggerLabelOff": "Авто-утверждение выкл",
+		"askForApproval": "Запрашивать разрешение",
 		"triggerLabelOffShort": "Выкл",
 		"triggerLabel_zero": "0 авто-утвержденных",
 		"triggerLabel_one": "{{count}} авто-утвержденное",
@@ -300,7 +471,17 @@
 		"triggerLabel_other": "{{count}} авто-утвержденных",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Включено",
-		"toggleAriaLabel": "Переключить авто-одобрение"
+		"toggleAriaLabel": "Переключить авто-одобрение",
+		"executeScopeDcg": "Команды: защита DCG",
+		"executeScopeAll": "Команды: все (*)",
+		"executeScopeList": "Команды: список ({{count}})",
+		"allowAllCommands": "Все (*)",
+		"outsideScopeAsk": "Вне проекта: спрашивать",
+		"outsideScopeNoProject": "Нет проекта: всё спрашивает",
+		"outsideScopeRisky": "Вне проекта: опасно",
+		"outsideWorkspaceAllow": "Разрешить",
+		"outsideWorkspaceAllowed": "Вкл",
+		"outsideWorkspaceTooltip": "Осторожно: разрешает включённым правилам автоодобрения работать с файлами, командами и браузером вне проекта без подтверждения."
 	},
 	"announcement": {
 		"title": "Выпущен Zoo Code {{version}}",
@@ -344,7 +525,29 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Скопировать во ввод (то же, что shift + клик)",
-		"timerPrefix": "Автоматическое одобрение включено. Выбор через {{seconds}}s…"
+		"timerPrefix": "Автоматическое одобрение включено. Выбор через {{seconds}}s…",
+		"recommended": "Рекомендуется",
+		"otherPlaceholder": "Другой вариант…",
+		"otherRowPlaceholder": "Другое (напишите свой ответ)",
+		"multiSelect": "Множественный выбор",
+		"continue": "Далее",
+		"skip": "Пропустить",
+		"submit": "Отправить",
+		"submitSelected": "Отправить ({{count}})",
+		"prevQuestion": "Предыдущий вопрос",
+		"nextQuestion": "Следующий вопрос",
+		"collapse": "Свернуть",
+		"expand": "Развернуть"
+	},
+	"markdown": {
+		"widgetTitle": "Интерактивный виджет",
+		"alerts": {
+			"note": "Заметка",
+			"tip": "Совет",
+			"important": "Важно",
+			"warning": "Внимание",
+			"caution": "Осторожно"
+		}
 	},
 	"costs": {
 		"totalWithSubtasks": "Общая стоимость (включая подзадачи): ${{cost}}",
@@ -356,7 +559,10 @@
 			"expand": "Развернуть блок кода",
 			"collapse": "Свернуть блок кода",
 			"copy_code": "Копировать код"
-		}
+		},
+		"preview": "Превью",
+		"raw": "Исходник",
+		"previewToggle": "Режим просмотра"
 	},
 	"profileViolationWarning": "Текущий профиль несовместим с настройками вашей организации",
 	"shellIntegration": {
@@ -452,16 +658,18 @@
 		"modes": "Режимы"
 	},
 	"queuedMessages": {
-		"title": "Сообщения в очереди",
-		"clickToEdit": "Нажмите, чтобы редактировать сообщение"
+		"title": "Очередь сообщений",
+		"clickToEdit": "Нажмите, чтобы редактировать сообщение",
+		"sendNow": "Отправить сейчас",
+		"edit": "Редактировать",
+		"delete": "Удалить",
+		"moveToInput": "Вернуть в поле ввода"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo хочет выполнить слеш-команду",
 		"didRun": "Zoo выполнил слеш-команду"
 	},
 	"todo": {
-		"partial": "{{completed}} из {{total}} задач выполнено",
-		"complete": "{{total}} задач выполнено",
 		"updated": "Список задач обновлен",
 		"listUpdated": "Список задач обновлён",
 		"userEdit": "Правка пользователя",
@@ -501,11 +709,11 @@
 		"openSettings": "Открыть настройки"
 	},
 	"zooCodeAuth": {
-		"signIn": "Войти в Zoo Code",
+		"signIn": "Войти в Zoo Cloud",
 		"goToDashboard": "Открыть панель управления",
 		"signOut": "Выйти",
 		"avatarAlt": "Аватар",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Подключено"
 	},
 	"arguments": "Аргументы:",
@@ -521,5 +729,60 @@
 		"hiddenLines_few": "{{count}} скрытые строки",
 		"hiddenLines_many": "{{count}} скрытых строк",
 		"hiddenLines_other": "{{count}} скрытой строки"
+	},
+	"stepGroup": {
+		"workedFor": "Работа заняла {{duration}}",
+		"working": "Выполняется",
+		"running": "Выполняется: {{action}}",
+		"steps_one": "{{count}} шаг",
+		"steps_few": "{{count}} шага",
+		"steps_many": "{{count}} шагов",
+		"steps_other": "{{count}} шага",
+		"actions": {
+			"readingFiles": "чтение файлов",
+			"editingFiles": "правка файлов",
+			"searchingCode": "поиск по коду",
+			"runningCommand": "команда",
+			"browsing": "браузер",
+			"thinking": "рассуждение",
+			"updatingPlan": "обновление шагов",
+			"working": "задача",
+			"mcp": "MCP-инструмент",
+			"delegating": "субагент",
+			"ranCommand": "Выполнено"
+		},
+		"phases": {
+			"readingFiles": "Исследование и чтение",
+			"editingFiles": "Правки файлов",
+			"searchingCode": "Поиск",
+			"runningCommand": "Команды",
+			"browsing": "Браузер",
+			"mcp": "MCP-инструменты",
+			"delegating": "Субагенты",
+			"thinking": "Рассуждения",
+			"updatingPlan": "Планирование",
+			"working": "Прочие шаги"
+		}
+	},
+	"liveChecklist": {
+		"title": "Прогресс задачи",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"composerStatus": {
+		"running": "Работает",
+		"waiting": "Ждёт действия",
+		"completed": "Завершено",
+		"idle": "Готов",
+		"agentSection": "Агент и режим",
+		"subagentsSection": "Субагенты",
+		"planSection": "План",
+		"noSubagents": "Субагенты не запускались",
+		"noPlan": "План пока не создан",
+		"compact": "Сжать"
+	},
+	"markdownPreview": {
+		"defaultTitle": "Предпросмотр",
+		"copy": "Копировать",
+		"openSource": "Исходник (.md)"
 	}
 }

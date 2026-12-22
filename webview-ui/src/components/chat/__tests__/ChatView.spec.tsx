@@ -16,11 +16,19 @@ import type { SuggestionItem } from "@roo-code/types"
 
 import ChatView, { ChatViewProps } from "../ChatView"
 
-const mockVirtuosoState = vi.hoisted(() => ({
+// The chat rows that would render real accordions are mocked below, so keep the
+// file changes panel's accordion light instead of importing the diff highlighter.
+vi.mock("@src/components/common/CodeAccordion", () => ({
+	default: function MockCodeAccordion({ path }: { path?: string }) {
+		return <div data-testid="code-accordian">{path}</div>
+	},
+}))
+
+const mockVirtualizerState = vi.hoisted(() => ({
 	lastConfig: null as {
-		computeItemKey?: (index: number, item: ClineMessage) => React.Key
-		defaultItemHeight?: number
-		increaseViewportBy?: number | { top?: number; bottom?: number }
+		itemSize?: number
+		bufferSize?: number
+		itemKeys: Array<React.Key | null>
 	} | null,
 	lastData: [] as ClineMessage[],
 	scrollToIndex: vi.fn(),
@@ -67,7 +75,7 @@ vi.mock("../ChatRow", () => ({
 		isFollowUpAnswered?: boolean
 		onJumpToPreviousCheckpoint: () => void
 	}) {
-		mockVirtuosoState.checkpointCallbacks.set(message.ts, onJumpToPreviousCheckpoint)
+		mockVirtualizerState.checkpointCallbacks.set(message.ts, onJumpToPreviousCheckpoint)
 		const [instance] = React.useState(() => ++nextRowInstance)
 		if (message.type === "ask" && message.ask === "followup" && message.text) {
 			try {
@@ -130,47 +138,40 @@ vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
 }))
 
-// Mock react-virtuoso to render items directly without virtualization
+// Mock virtua to render items directly without virtualization
 // This allows tests to verify items rendered in the chat list
-vi.mock("react-virtuoso", () => ({
-	Virtuoso: React.forwardRef(function MockVirtuoso(
+vi.mock("virtua", () => {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const React = require("react")
+	const MockVirtualizer = React.forwardRef(function MockVirtualizer(
 		{
-			data,
-			itemContent,
-			computeItemKey,
-			defaultItemHeight,
-			increaseViewportBy,
+			data = [],
+			children,
+			itemSize,
+			bufferSize,
 		}: {
-			data: ClineMessage[]
-			itemContent: (index: number, item: ClineMessage) => React.ReactNode
-			computeItemKey?: (index: number, item: ClineMessage) => React.Key
-			defaultItemHeight?: number
-			increaseViewportBy?: number | { top?: number; bottom?: number }
+			data?: ClineMessage[]
+			children: (item: ClineMessage, index: number) => React.ReactElement
+			itemSize?: number
+			bufferSize?: number
 		},
-		ref,
+		ref: React.Ref<unknown>,
 	) {
 		React.useImperativeHandle(ref, () => ({
-			scrollToIndex: mockVirtuosoState.scrollToIndex,
-			scrollTo: vi.fn(),
+			scrollToIndex: mockVirtualizerState.scrollToIndex,
 		}))
-		mockVirtuosoState.lastConfig = {
-			computeItemKey,
-			defaultItemHeight,
-			increaseViewportBy,
+		const elements = data.map((item, index) => children(item, index))
+		mockVirtualizerState.lastConfig = {
+			itemSize,
+			bufferSize,
+			itemKeys: elements.map((el) => el.key),
 		}
-		mockVirtuosoState.lastData = data
+		mockVirtualizerState.lastData = data
 
-		return (
-			<div data-testid="virtuoso-item-list">
-				{data.map((item, index) => (
-					<div key={computeItemKey?.(index, item) ?? item.ts} data-testid={`virtuoso-item-${index}`}>
-						{itemContent(index, item)}
-					</div>
-				))}
-			</div>
-		)
-	}),
-}))
+		return <>{elements}</>
+	})
+	return { Virtualizer: MockVirtualizer }
+})
 
 // Mock VersionIndicator - returns null by default to prevent rendering in tests
 vi.mock("../../common/VersionIndicator", () => ({
@@ -265,9 +266,11 @@ interface ChatTextAreaProps {
 	inputValue?: string
 	setInputValue?: (value: string) => void
 	sendingDisabled?: boolean
+	selectApiConfigDisabled?: boolean
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
+	isStreaming?: boolean
 }
 
 const mockInputRef = React.createRef<HTMLInputElement>()
@@ -308,6 +311,8 @@ vi.mock("../ChatTextArea", () => {
 						}
 					}}
 					data-sending-disabled={props.sendingDisabled}
+					data-select-api-config-disabled={props.selectApiConfigDisabled}
+					data-is-streaming={String(Boolean(props.isStreaming))}
 				/>
 			</div>
 		)
@@ -482,7 +487,7 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 
 		await waitFor(() => {
-			const toolRows = mockVirtuosoState.lastData.filter(
+			const toolRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "ask" && message.ask === "tool",
 			)
 			const [toolRow] = toolRows
@@ -519,10 +524,10 @@ describe("ChatView - Tool Batching Tests", () => {
 		})
 
 		await waitFor(() => {
-			const textRows = mockVirtuosoState.lastData.filter(
+			const textRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "say" && message.say === "text" && message.text === preamble,
 			)
-			const toolRows = mockVirtuosoState.lastData.filter(
+			const toolRows = mockVirtualizerState.lastData.filter(
 				(message) => message.type === "ask" && message.ask === "tool",
 			)
 
@@ -767,7 +772,7 @@ describe("ChatView - Sound Playing Tests", () => {
 describe("ChatView - Virtualization Configuration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		mockVirtuosoState.lastConfig = null
+		mockVirtualizerState.lastConfig = null
 	})
 
 	it("keeps the send callback stable while using the latest draft", async () => {
@@ -786,29 +791,28 @@ describe("ChatView - Virtualization Configuration", () => {
 	})
 
 	it("keeps the checkpoint callback stable and uses the current transcript", async () => {
-		mockVirtuosoState.checkpointCallbacks.clear()
+		mockVirtualizerState.checkpointCallbacks.clear()
 		renderChatView()
 		const task: ClineMessage = { type: "say", say: "task", ts: 1, text: "Task" }
 		const text: ClineMessage = { type: "say", say: "text", ts: 2, text: "Starting" }
 		mockPostMessage({ clineMessages: [task, text] })
 		await screen.findByTestId("chat-row")
-		const original = mockVirtuosoState.checkpointCallbacks.get(text.ts)
+		const original = mockVirtualizerState.checkpointCallbacks.get(text.ts)
 		expect(typeof original).toBe("function")
 
-		mockVirtuosoState.scrollToIndex.mockClear()
+		mockVirtualizerState.scrollToIndex.mockClear()
 		act(() => original?.())
-		expect(mockVirtuosoState.scrollToIndex).not.toHaveBeenCalled()
+		expect(mockVirtualizerState.scrollToIndex).not.toHaveBeenCalled()
 
 		const checkpoint: ClineMessage = { type: "say", say: "checkpoint_saved", ts: 3, text: "new-checkpoint" }
 		mockPostMessage({ clineMessages: [task, text, checkpoint] })
-		await waitFor(() => expect(mockVirtuosoState.lastData.some((row) => row.ts === checkpoint.ts)).toBe(true))
-		expect(mockVirtuosoState.checkpointCallbacks.get(text.ts)).toBe(original)
+		await waitFor(() => expect(mockVirtualizerState.lastData.some((row) => row.ts === checkpoint.ts)).toBe(true))
+		expect(mockVirtualizerState.checkpointCallbacks.get(text.ts)).toBe(original)
 		act(() => original?.())
-		expect(mockVirtuosoState.scrollToIndex).toHaveBeenLastCalledWith({
-			index: mockVirtuosoState.lastData.findIndex((row) => row.ts === checkpoint.ts),
-			align: "center",
-			behavior: "smooth",
-		})
+		expect(mockVirtualizerState.scrollToIndex).toHaveBeenLastCalledWith(
+			mockVirtualizerState.lastData.findIndex((row) => row.ts === checkpoint.ts),
+			{ align: "center", smooth: true },
+		)
 	})
 
 	it("preserves the row instance when a partial message completes", async () => {
@@ -851,15 +855,34 @@ describe("ChatView - Virtualization Configuration", () => {
 		})
 
 		await waitFor(() => {
-			expect(mockVirtuosoState.lastConfig).not.toBeNull()
+			expect(mockVirtualizerState.lastConfig).not.toBeNull()
 		})
 
-		expect(mockVirtuosoState.lastConfig?.defaultItemHeight).toBe(180)
-		expect(mockVirtuosoState.lastConfig?.increaseViewportBy).toEqual({ top: 600, bottom: 800 })
-		expect(mockVirtuosoState.lastConfig?.computeItemKey?.(1, { type: "say", ts: rowTs })).toBe(`${rowTs}-1`)
-		expect(mockVirtuosoState.lastConfig?.computeItemKey?.(1, { type: "say", ts: rowTs, partial: true })).toBe(
-			`${rowTs}-1`,
-		)
+		expect(mockVirtualizerState.lastConfig?.itemSize).toBe(220)
+		expect(mockVirtualizerState.lastConfig?.bufferSize).toBe(520)
+		expect(mockVirtualizerState.lastConfig?.itemKeys[0]).toBe(`${rowTs}-0`)
+
+		mockPostMessage({
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: taskTs,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "text",
+					ts: rowTs,
+					text: "Visible row",
+					partial: true,
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(mockVirtualizerState.lastConfig?.itemKeys[0]).toBe(`${rowTs}-0`)
+		})
 	})
 })
 
@@ -1985,5 +2008,293 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 
 		await respond("test-task-id")
 		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+	})
+
+	it("approves pending command prompt on window Enter when focus is outside interactive elements", async () => {
+		const { container, getByText } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: Date.now(), text: "pnpm test" },
+			],
+		})
+
+		await waitFor(() => expect(getByText("chat:runCommand.title")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+
+		await act(async () => {
+			fireEvent.keyDown(container.firstElementChild!, { key: "Enter" })
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+		})
+	})
+
+	it("clears approval buttons when a pending ask transitions to isAnswered=true", async () => {
+		const askTs = Date.now()
+		const { queryByText, getByText } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: askTs - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: askTs, text: "pnpm test" },
+			],
+		})
+
+		await waitFor(() => expect(getByText("chat:runCommand.title")).toBeInTheDocument())
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: askTs - 1000, text: "Run command" },
+				{ type: "ask", ask: "command", ts: askTs, text: "pnpm test", isAnswered: true },
+			],
+		})
+
+		await waitFor(() => expect(queryByText("chat:runCommand.title")).not.toBeInTheDocument())
+	})
+
+	it("keeps model/profile/reasoning selectors enabled while streaming and disables only during manual condense", async () => {
+		const { getByTestId } = renderChatView()
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Working" },
+				{ type: "say", say: "api_req_started", ts: Date.now() - 1000, text: "{}" },
+			],
+		})
+		await waitFor(() => expect(getByTestId("task-header")).toBeInTheDocument())
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+
+		// Task is mid-stream: sendingDisabled is true, but selectApiConfigDisabled remains false
+		await waitFor(() => {
+			expect(input().getAttribute("data-sending-disabled")).toBe("true")
+			expect(input().getAttribute("data-select-api-config-disabled")).toBe("false")
+		})
+
+		// Once task reaches ask/completion_result, manual context condense locks selectors until response
+		mockPostMessage({
+			currentTaskId: "test-task-id",
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Working" },
+				{ type: "ask", ask: "completion_result", ts: Date.now() - 500, text: "Done", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-sending-disabled")).toBe("false"))
+		fireEvent.click(getByTestId("mock-condense"))
+		await waitFor(() => expect(input().getAttribute("data-select-api-config-disabled")).toBe("true"))
+	})
+
+	it("keeps composer Stop state active during running commands and command_output asks", async () => {
+		const ts = Date.now()
+		const { getByTestId } = renderChatView()
+		const input = () => getByTestId("chat-textarea").querySelector("input")!
+
+		// 1. Finished API call starts an interactive command ask -> waiting for user approval (not streaming)
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command", ts: ts - 1000, text: "pnpm test", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("false"))
+
+		// 2. Command is approved/answered and executes while api_req_started already has cost -> Stop stays active
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command", ts: ts - 1000, text: "pnpm test", partial: false, isAnswered: true },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("true"))
+
+		// 3. Long-running command emits command_output ask -> Stop stays active
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "say", say: "api_req_started", ts: ts - 2000, text: JSON.stringify({ cost: 0.01 }) },
+				{ type: "ask", ask: "command_output", ts: ts - 500, text: "running..." },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("true"))
+
+		// 4. Completion clears Stop state back to Send
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Run command" },
+				{ type: "ask", ask: "completion_result", ts, text: "Done", partial: false },
+			],
+		})
+		await waitFor(() => expect(input().getAttribute("data-is-streaming")).toBe("false"))
+	})
+
+	it("renders live todo checklist inline inside the scrollable chat stream rather than pinned to the composer", async () => {
+		const ts = Date.now()
+		const { getByTestId, queryAllByTestId } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 3000, text: "Build widget" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 2000,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [{ id: "1", content: "Old plan", status: "in_progress" }],
+					}),
+					isAnswered: true,
+				},
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 1000,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [
+							{ id: "1", content: "Step 1", status: "completed" },
+							{ id: "2", content: "Step 2", status: "in_progress" },
+						],
+					}),
+					isAnswered: true,
+				},
+			],
+		})
+
+		await waitFor(() => expect(queryAllByTestId("live-todo-checklist")).toHaveLength(1))
+
+		const list = getByTestId("virtuoso-item-list")
+		const checklist = getByTestId("live-todo-checklist")
+		expect(list.contains(checklist)).toBe(true)
+	})
+
+	it("does not spin the todo checklist after the task completes with an undone todo", async () => {
+		const ts = Date.now()
+		const { getByTestId, queryAllByTestId } = renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: ts - 4000, text: "Build widget" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: ts - 3000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "updateTodoList",
+						todos: [
+							{ id: "1", content: "Step 1", status: "completed" },
+							{ id: "2", content: "Step 2", status: "completed" },
+							{ id: "3", content: "Push — user decision", status: "pending" },
+						],
+					}),
+				},
+				{ type: "ask", ask: "completion_result", ts: ts - 1000, text: "Done" },
+			],
+		})
+
+		await waitFor(() => expect(queryAllByTestId("live-todo-checklist")).toHaveLength(1))
+		expect(getByTestId("live-todo-checklist").querySelectorAll(".animate-spin")).toHaveLength(0)
+	})
+})
+
+describe("ChatView - File Changes Panel", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("renders the review panel in the stream right after the turn's file edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 3000, text: "Task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: Date.now() - 2000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "appliedDiff",
+						path: "src/a.ts",
+						diff: "diff --git a/src/a.ts b/src/a.ts",
+						diffStats: { added: 3, removed: 0 },
+					}),
+				},
+				{ type: "say", say: "text", ts: Date.now() - 1000, text: "Done." },
+			],
+		})
+
+		const header = await screen.findByText("chat:fileChangesInConversation.header")
+		const stepGroupTrigger = await screen.findByText("chat:stepGroup.steps")
+		fireEvent.click(stepGroupTrigger)
+		const editRow = await screen.findByText(/appliedDiff/)
+		const summaryRow = screen.getByText(/"say":"text"/)
+
+		expect(editRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(header.compareDocumentPosition(summaryRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(screen.getByTestId("virtuoso-item-list").contains(header)).toBe(true)
+		expect(screen.getByTestId("total-added")).toHaveTextContent("+3")
+	})
+
+	it("does not render the review panel without file edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 2000, text: "Task" },
+				{ type: "say", say: "text", ts: Date.now() - 1000, text: "No edits here." },
+			],
+		})
+
+		await screen.findByText(/No edits here/)
+		expect(screen.queryByText("chat:fileChangesInConversation.header")).not.toBeInTheDocument()
+	})
+})
+
+describe("ChatView - File Changes Panel completion", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("keeps the panel above a completion result that follows the edits", async () => {
+		renderChatView()
+
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: Date.now() - 4000, text: "Task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: Date.now() - 3000,
+					isAnswered: true,
+					text: JSON.stringify({
+						tool: "newFileCreated",
+						path: "demo-second-file.txt",
+						content: "hello",
+						diffStats: { added: 3, removed: 0 },
+					}),
+				},
+				{
+					type: "say",
+					say: "completion_result",
+					ts: Date.now() - 1000,
+					text: "Task Completed: created the file.",
+				},
+			],
+		})
+
+		const header = await screen.findByText("chat:fileChangesInConversation.header")
+		const stepGroupTrigger = await screen.findByText("chat:stepGroup.steps")
+		fireEvent.click(stepGroupTrigger)
+		const editRow = await screen.findByText(/newFileCreated/)
+		const completionRow = await screen.findByText(/Task Completed/)
+
+		expect(editRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+		expect(header.compareDocumentPosition(completionRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 	})
 })

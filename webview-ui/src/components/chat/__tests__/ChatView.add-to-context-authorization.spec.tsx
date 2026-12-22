@@ -30,8 +30,8 @@ vi.mock("../AutoApproveMenu", () => ({
 	default: () => null,
 }))
 
-vi.mock("react-virtuoso", () => ({
-	Virtuoso: () => <div data-testid="virtuoso-item-list" />,
+vi.mock("virtua", () => ({
+	Virtualizer: () => null,
 }))
 
 vi.mock("../../common/VersionIndicator", () => ({

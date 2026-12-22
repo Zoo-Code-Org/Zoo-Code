@@ -108,7 +108,7 @@ export function SettingsSearch({ index, onNavigate, sections }: SettingsSearchPr
 				inputRef={inputRef}
 			/>
 			{searchQuery && isOpen && (
-				<div className="absolute top-full left-0 w-full mt-2 border border-vscode-dropdown-border bg-vscode-dropdown-background rounded-2xl overflow-hidden shadow-xl z-50">
+				<div className="absolute top-full left-0 w-full mt-2 border border-zoo-composer-menu-border bg-popover text-popover-foreground rounded-[10px] overflow-hidden shadow-md z-50">
 					<SettingsSearchResults
 						results={results}
 						query={searchQuery}

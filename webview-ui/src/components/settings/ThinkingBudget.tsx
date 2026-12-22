@@ -7,6 +7,10 @@ Capability surface:
   - array → UI shows exactly the provided values (e.g. GPT-5.5 includes "xhigh")
 
 Selection behavior:
+- "auto":
+  - Label: t("settings:providers.reasoningEffort.auto")
+  - clear reasoningEffort and enableReasoningEffort from the profile
+  - the extension resolves the effort per request (adaptive reasoning) or falls back to the model default
 - "disable":
   - Label: t("settings:providers.reasoningEffort.none")
   - set enableReasoningEffort = false
@@ -24,7 +28,7 @@ Selection behavior:
 
 Required:
 - If modelInfo.requiredReasoningEffort is true, do not synthesize a "None" choice. Only show values from the capability.
-- On mount, if unset and a default exists, set enableReasoningEffort = true and use modelInfo.reasoningEffort.
+- Unset reasoning settings stay unset (Auto) on mount; the UI must not materialize a model default into the profile.
 
 Notes:
 - Current selection is normalized to the capability: unsupported persisted values are not shown.
@@ -82,6 +86,8 @@ export const ThinkingBudget = ({ apiConfiguration, setApiConfigurationField, mod
 	// Arrays from supportsReasoningEffort may include "disable" (e.g. Z.ai GLM), so type the
 	// full option set as ReasoningEffortExtended | "disable" from the start to avoid casts.
 	type ReasoningEffortOption = ReasoningEffortExtended | "disable"
+	type ReasoningEffortSelection = ReasoningEffortOption | "auto"
+	const AUTO_EFFORT = "auto" as const
 	const supports = modelInfo?.supportsReasoningEffort
 	const baseAvailableOptions: ReadonlyArray<ReasoningEffortOption> =
 		supports === true
@@ -101,46 +107,70 @@ export const ThinkingBudget = ({ apiConfiguration, setApiConfigurationField, mod
 		: baseAvailableOptions
 
 	// Use the model's declared default when present; otherwise fall back based on requiredReasoningEffort.
-	const modelDefaultReasoningEffort = modelInfo?.reasoningEffort as ReasoningEffortExtended | undefined
+	const modelDefaultReasoningEffort = modelInfo?.reasoningEffort as ReasoningEffortOption | undefined
 	const defaultReasoningEffort: ReasoningEffortOption =
 		modelDefaultReasoningEffort ?? (modelInfo?.requiredReasoningEffort ? "medium" : "disable")
-	// Current reasoning effort from settings, or fall back to default.
-	// Clamp to availableOptions so the Select trigger always renders a valid option.
-	const storedReasoningEffort = apiConfiguration.reasoningEffort as ReasoningEffortOption | undefined
-	const rawReasoningEffort: ReasoningEffortOption = storedReasoningEffort || defaultReasoningEffort
 	const fallbackReasoningEffort = availableOptions.includes(defaultReasoningEffort)
 		? defaultReasoningEffort
-		: (availableOptions[0] ?? rawReasoningEffort)
-	const currentReasoningEffort: ReasoningEffortOption = availableOptions.includes(rawReasoningEffort)
-		? rawReasoningEffort
-		: fallbackReasoningEffort
+		: (availableOptions[0] ?? defaultReasoningEffort)
 
-	// Keep normalized defaults pending so Save persists them to the provider profile.
+	// Keep an explicitly stored selection, clamped to the capability.
+	// An unset profile is Auto: reasoningEffort/enableReasoningEffort stay absent.
+	const storedReasoningEffort = apiConfiguration.reasoningEffort as ReasoningEffortOption | undefined
+	const isExplicitlyDisabled = apiConfiguration.enableReasoningEffort === false || storedReasoningEffort === "disable"
+	// With no advertised levels there is nothing to pick: keep the raw stored/default value.
+	const clampToCapability = (effort: ReasoningEffortOption): ReasoningEffortOption =>
+		availableOptions.length === 0 || availableOptions.includes(effort) ? effort : fallbackReasoningEffort
+	const currentReasoningEffort: ReasoningEffortSelection =
+		availableOptions.length === 0
+			? (storedReasoningEffort ?? defaultReasoningEffort)
+			: isExplicitlyDisabled
+				? clampToCapability("disable")
+				: storedReasoningEffort
+					? clampToCapability(storedReasoningEffort)
+					: AUTO_EFFORT
+
+	// Normalize an explicitly stored but unsupported value to a valid option.
+	// Unset settings are Auto and must not be materialized into the profile on mount.
 	useEffect(() => {
 		if (
 			isReasoningEffortSupported &&
+			availableOptions.length > 0 &&
+			storedReasoningEffort !== undefined &&
 			storedReasoningEffort !== currentReasoningEffort &&
-			currentReasoningEffort !== "disable"
+			currentReasoningEffort !== "disable" &&
+			currentReasoningEffort !== AUTO_EFFORT
 		) {
 			setApiConfigurationField("reasoningEffort", currentReasoningEffort as ReasoningEffortExtended)
 		}
-	}, [isReasoningEffortSupported, storedReasoningEffort, currentReasoningEffort, setApiConfigurationField])
+	}, [
+		isReasoningEffortSupported,
+		availableOptions.length,
+		storedReasoningEffort,
+		currentReasoningEffort,
+		setApiConfigurationField,
+	])
 
-	// Sync enableReasoningEffort based on selection
-	// "disable" turns off reasoning; "none" is a valid level (reasoning enabled)
+	// Explicit levels imply reasoning is enabled; Auto and disable keep the flag untouched.
 	useEffect(() => {
 		if (!isReasoningEffortSupported) return
-		const shouldEnable = modelInfo?.requiredReasoningEffort || currentReasoningEffort !== "disable"
-		if (shouldEnable && apiConfiguration.enableReasoningEffort !== true) {
+		if (currentReasoningEffort === AUTO_EFFORT || currentReasoningEffort === "disable") return
+		if (apiConfiguration.enableReasoningEffort !== true) {
 			setApiConfigurationField("enableReasoningEffort", true, false)
 		}
 	}, [
 		isReasoningEffortSupported,
-		modelInfo?.requiredReasoningEffort,
 		currentReasoningEffort,
 		apiConfiguration.enableReasoningEffort,
 		setApiConfigurationField,
 	])
+
+	const effortLabel = (value: ReasoningEffortSelection) =>
+		value === AUTO_EFFORT
+			? t("settings:providers.reasoningEffort.auto")
+			: value === "none" || value === "disable"
+				? t("settings:providers.reasoningEffort.none")
+				: t(`settings:providers.reasoningEffort.${value}`)
 
 	const enableReasoningEffort = apiConfiguration.enableReasoningEffort
 	const customMaxOutputTokens = apiConfiguration.modelMaxTokens || DEFAULT_HYBRID_REASONING_MODEL_MAX_TOKENS
@@ -271,9 +301,13 @@ export const ThinkingBudget = ({ apiConfiguration, setApiConfigurationField, mod
 				</div>
 				<Select
 					value={currentReasoningEffort}
-					onValueChange={(value: ReasoningEffortOption) => {
-						// "disable" turns off reasoning entirely; "none" is a valid reasoning level
-						if (value === "disable") {
+					onValueChange={(value: ReasoningEffortSelection) => {
+						if (value === AUTO_EFFORT) {
+							// Auto is the absence of explicit settings; the host resolves the effort per request.
+							setApiConfigurationField("reasoningEffort", undefined)
+							setApiConfigurationField("enableReasoningEffort", undefined)
+						} else if (value === "disable") {
+							// "disable" turns off reasoning entirely; "none" is a valid reasoning level
 							setApiConfigurationField("enableReasoningEffort", false)
 							setApiConfigurationField("reasoningEffort", "disable")
 						} else {
@@ -283,24 +317,16 @@ export const ThinkingBudget = ({ apiConfiguration, setApiConfigurationField, mod
 						}
 					}}>
 					<SelectTrigger className="w-full">
-						<SelectValue
-							placeholder={
-								currentReasoningEffort
-									? currentReasoningEffort === "none" || currentReasoningEffort === "disable"
-										? t("settings:providers.reasoningEffort.none")
-										: t(`settings:providers.reasoningEffort.${currentReasoningEffort}`)
-									: t("settings:common.select")
-							}
-						/>
+						<SelectValue placeholder={effortLabel(currentReasoningEffort)} />
 					</SelectTrigger>
 					<SelectContent>
-						{availableOptions.map((value) => (
-							<SelectItem key={value} value={value}>
-								{value === "none" || value === "disable"
-									? t("settings:providers.reasoningEffort.none")
-									: t(`settings:providers.reasoningEffort.${value}`)}
-							</SelectItem>
-						))}
+						{(availableOptions.length > 0 ? [AUTO_EFFORT, ...availableOptions] : availableOptions).map(
+							(value) => (
+								<SelectItem key={value} value={value}>
+									{effortLabel(value)}
+								</SelectItem>
+							),
+						)}
 					</SelectContent>
 				</Select>
 			</div>

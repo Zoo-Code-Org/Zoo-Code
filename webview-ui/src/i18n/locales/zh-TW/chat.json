@@ -21,7 +21,20 @@
 	"pin": "釘選",
 	"fileChangesInConversation": {
 		"header_other": "此對話中已變更 {{count}} 個檔案",
-		"lineStatsAriaLabel": "新增行數：{{added}}，刪除行數：{{removed}}"
+		"lineStatsAriaLabel": "新增行數：{{added}}，刪除行數：{{removed}}",
+		"review": "檢視",
+		"acceptAll": "全部接受",
+		"rejectAll": "全部拒絕",
+		"acceptFile": "接受此檔案中的變更",
+		"rejectFile": "拒絕此檔案中的變更",
+		"deleteFile": "從磁碟刪除此檔案",
+		"openDiff": "Open diff in editor",
+		"status": {
+			"created": "Created",
+			"edited": "Edited",
+			"deleted": "Deleted"
+		},
+		"toggleInlineDiff": "Toggle inline diff"
 	},
 	"retry": {
 		"title": "重試",
@@ -119,6 +132,11 @@
 		"placeholder": "編輯訊息..."
 	},
 	"scrollToBottom": "捲動至對話底部",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "捲動至上一個檢查點",
 	"about": "Zoo 是編輯器中的完整 AI 開發團隊。",
 	"docs": "請參閱 <DocsLink>說明文件</DocsLink> 開始使用。",
@@ -141,7 +159,47 @@
 		"description": "選擇此 API 設定使用的模型。",
 		"searchPlaceholder": "搜尋模型...",
 		"unsupportedTooltip": "此供應商的模型需在設定中配置",
-		"loading": "正在載入模型..."
+		"loading": "正在載入模型...",
+		"pinnedProfiles": "已釘選的設定檔",
+		"manageProfiles": "設定檔",
+		"pinnedModels": "已釘選的模型",
+		"allModels": "所有模型",
+		"usage": "用量",
+		"resetSoon": "即將重設",
+		"resetInDaysHours": "{{days}}天 {{hours}}小時後重設",
+		"resetInHoursMinutes": "{{hours}}小時 {{minutes}}分鐘後重設",
+		"resetInMinutes": "{{minutes}}分鐘後重設",
+		"contextShort": "上下文",
+		"outputShort": "輸出",
+		"reasoningSupported": "推理",
+		"reasoningNotSupported": "不支援推理",
+		"imagesSupported": "影像（視覺）",
+		"imagesNotSupported": "不支援影像",
+		"cacheSupported": "提示詞快取",
+		"cacheNotSupported": "不支援提示詞快取",
+		"toolsSupported": "工具呼叫",
+		"toolsNotSupported": "不支援工具",
+		"effortTitle": "推理強度",
+		"effortDefault": "自動",
+		"effortDefaultShort": "自動",
+		"effortShort": {
+			"off": "關",
+			"minimal": "最低",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "超高",
+			"max": "最大"
+		},
+		"effortLevels": {
+			"none": "無",
+			"minimal": "最低",
+			"low": "低",
+			"medium": "中",
+			"high": "高",
+			"xhigh": "超高",
+			"max": "最大"
+		}
 	},
 	"lockApiConfigAcrossModes": "鎖定此工作區所有模式的 API 設定",
 	"unlockApiConfigAcrossModes": "此工作區所有模式的 API 設定已鎖定（點擊解鎖）",
@@ -152,7 +210,33 @@
 		"settings": "模式設定",
 		"description": "專門量身打造 Zoo 行為的角色。",
 		"searchPlaceholder": "搜尋模式...",
-		"noResults": "找不到結果"
+		"noResults": "找不到結果",
+		"modes": {
+			"architect": {
+				"name": "架構師",
+				"description": "在實作前進行規劃與設計"
+			},
+			"code": {
+				"name": "編碼",
+				"description": "撰寫、修改與重構程式碼"
+			},
+			"ask": {
+				"name": "問答",
+				"description": "取得解答與說明"
+			},
+			"debug": {
+				"name": "除錯",
+				"description": "診斷並修復軟體問題"
+			},
+			"orchestrator": {
+				"name": "協調器",
+				"description": "跨多種模式協調任務"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "自動適應目前任務"
+			}
+		}
 	},
 	"enhancePromptDescription": "「強化提示詞」按鈕可透過提供額外內容、說明或改寫來協助改善提示詞。試著在這裡輸入提示詞，再點選一次按鈕以了解其運作方式。",
 	"addImages": "新增圖片到訊息中",
@@ -248,7 +332,8 @@
 		"wantsToGenerateImageProtected": "Zoo 想要在受保護位置產生圖片",
 		"didGenerateImage": "Zoo 已產生圖片",
 		"wantsToInsertWithLineNumber": "Zoo 想要在此檔案第 {{lineNumber}} 行插入內容",
-		"wantsToInsertAtEnd": "Zoo 想要在此檔案尾端新增內容"
+		"wantsToInsertAtEnd": "Zoo 想要在此檔案尾端新增內容",
+		"outsideWorkspaceBadge": "專案外"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo 想要檢視此目錄中最上層的檔案",
@@ -283,7 +368,8 @@
 		"addToDenied": "新增至拒絕清單",
 		"removeFromDenied": "從拒絕清單中移除",
 		"pid": "（PID：{{pid}}）",
-		"clickToEditPattern": "點擊以編輯模式"
+		"clickToEditPattern": "點擊以編輯模式",
+		"runningVerb": "Running"
 	},
 	"text": {
 		"rooSaid": "Zoo 說"
@@ -345,7 +431,18 @@
 		"triggerLabel_other": "{{count}} 個自動核准",
 		"triggerLabelAll": "BRRR",
 		"enabled": "已啟用",
-		"toggleAriaLabel": "切換自動核准"
+		"toggleAriaLabel": "切換自動核准",
+		"askForApproval": "詢問核准",
+		"executeScopeDcg": "命令：DCG 防護",
+		"executeScopeAll": "命令：全部 (*)",
+		"executeScopeList": "命令：允許清單 ({{count}})",
+		"allowAllCommands": "全部 (*)",
+		"outsideScopeAsk": "專案外: 詢問",
+		"outsideScopeNoProject": "未開啟專案: 專案外會詢問",
+		"outsideScopeRisky": "專案外: 有風險",
+		"outsideWorkspaceAllow": "允許",
+		"outsideWorkspaceAllowed": "已開啟",
+		"outsideWorkspaceTooltip": "注意: 允許已啟用的自動核准規則在專案外無需確認執行檔案、命令與瀏覽器操作。"
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} 已發布",
@@ -364,7 +461,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "複製到輸入欄（或按住 Shift 並點選）",
-		"timerPrefix": "自動核准已啟用。{{seconds}} 秒後自動選取..."
+		"timerPrefix": "自動核准已啟用。{{seconds}} 秒後自動選取...",
+		"recommended": "建議",
+		"otherPlaceholder": "輸入你自己的回答…",
+		"otherRowPlaceholder": "其他（填寫你的回答）",
+		"multiSelect": "多選",
+		"continue": "繼續",
+		"skip": "略過",
+		"submit": "送出",
+		"submitSelected": "送出 ({{count}})",
+		"prevQuestion": "上一題",
+		"nextQuestion": "下一題",
+		"collapse": "折疊",
+		"expand": "展開"
 	},
 	"costs": {
 		"totalWithSubtasks": "總成本（包含子任務）：${{cost}}",
@@ -376,7 +485,10 @@
 			"expand": "展開程式碼區塊",
 			"collapse": "摺疊程式碼區塊",
 			"copy_code": "複製程式碼"
-		}
+		},
+		"preview": "Preview",
+		"raw": "Raw",
+		"previewToggle": "View mode"
 	},
 	"profileViolationWarning": "目前設定檔與您的組織設定不相容",
 	"shellIntegration": {
@@ -416,7 +528,11 @@
 	},
 	"queuedMessages": {
 		"title": "佇列中的訊息",
-		"clickToEdit": "點選以編輯訊息"
+		"clickToEdit": "點選以編輯訊息",
+		"sendNow": "立即傳送",
+		"edit": "編輯",
+		"delete": "刪除",
+		"moveToInput": "Move back to input"
 	},
 	"contextMenu": {
 		"noResults": "找不到結果",
@@ -435,8 +551,6 @@
 		"modes": "模式"
 	},
 	"todo": {
-		"partial": "已完成 {{completed}}／{{total}} 個待辦事項",
-		"complete": "已完成 {{total}} 個待辦事項",
 		"updated": "已更新待辦事項清單",
 		"listUpdated": "待辦清單已更新",
 		"userEdit": "使用者編輯",
@@ -476,11 +590,11 @@
 		"openSettings": "開啟設定"
 	},
 	"zooCodeAuth": {
-		"signIn": "登入 Zoo Code",
+		"signIn": "登入 Zoo Cloud",
 		"goToDashboard": "前往儀表板",
 		"signOut": "登出",
 		"avatarAlt": "大頭貼",
-		"accountTitle": "Zoo Code：{{account}}",
+		"accountTitle": "Zoo Cloud：{{account}}",
 		"connected": "已連線"
 	},
 	"arguments": "參數：",
@@ -493,5 +607,151 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "已隱藏 {{count}} 行"
+	},
+	"selectProfile": "選擇設定檔",
+	"projectSelector": {
+		"openFolder": "開啟資料夾",
+		"noProject": "沒有專案",
+		"currentProject": "專案：{{name}}",
+		"selectProject": "選擇專案",
+		"searchPlaceholder": "搜尋專案..."
+	},
+	"addPhotos": "新增圖片",
+	"mentionFile": "提及檔案",
+	"composerActions": "輸入框操作",
+	"composerMenu": {
+		"files": "檔案",
+		"folder": "資料夾",
+		"mentions": "提及",
+		"actions": "操作",
+		"browser": "瀏覽器",
+		"browserOn": "開啟",
+		"browserOff": "關閉",
+		"sandbox": "沙盒",
+		"sandboxOn": "開啟",
+		"sandboxOff": "關閉"
+	},
+	"browser": {
+		"wantsTo": "Zoo 想要執行瀏覽器操作（{{action}}）",
+		"did": "Zoo 已執行瀏覽器操作（{{action}}）",
+		"actions": {
+			"launch": "開啟頁面",
+			"click": "點擊",
+			"type": "輸入文字",
+			"fill": "填入欄位",
+			"press_key": "按鍵",
+			"wait": "等待",
+			"hover": "懸停",
+			"scroll_down": "向下捲動",
+			"scroll_up": "向上捲動",
+			"close": "關閉瀏覽器"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo 想要執行 {{count}} 個子代理",
+		"running": "子代理 ({{completed}}/{{total}})",
+		"completed": "子代理 ({{completed}}/{{total}} 已完成)",
+		"readOnly": "唯讀",
+		"writeWorktree": "worktree",
+		"writeShared": "可寫",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} 個檔案",
+		"worktreeBranch": "分支",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "合併",
+		"discardWorktree": "捨棄",
+		"worktreeMerged": "Worktree 已合併至主工作區",
+		"worktreeDiscarded": "已捨棄 worktree 變更"
+	},
+	"plan": {
+		"wantsToPresent": "建議計畫",
+		"presented": "計畫",
+		"approve": "核准並實作",
+		"revise": "修改計畫",
+		"phaseLabel": "Planning"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo 想要擷取 URL",
+		"fetchedUrl": "已擷取 URL",
+		"wantsToSearchWeb": "Zoo 想要搜尋網頁",
+		"searchedWeb": "已搜尋網頁",
+		"wantsToCheckDiagnostics": "Zoo 想要檢查診斷資訊",
+		"checkedDiagnostics": "已檢查診斷資訊",
+		"workspaceScope": "工作區",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "傳送訊息給子代理",
+		"mergeWorktree": "合併子代理 worktree",
+		"discardWorktree": "捨棄子代理 worktree",
+		"memoryAction": "記憶 ({{action}})",
+		"readBackground": "讀取背景命令輸出",
+		"stopBackground": "停止背景命令",
+		"widgetTitle": "互動式元件",
+		"widgetLoading": "正在建置互動式元件...",
+		"wantsToSchedule": "Zoo wants to schedule task",
+		"scheduled": "Scheduled task",
+		"debugSession": "Debugger ({{action}})",
+		"debugSessionAsk": "Zoo wants to use debugger ({{action}})"
+	},
+	"markdown": {
+		"widgetTitle": "互動式元件",
+		"alerts": {
+			"note": "注意",
+			"tip": "提示",
+			"important": "重要",
+			"warning": "警告",
+			"caution": "警告"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "已執行 {{duration}}",
+		"working": "正在處理",
+		"running": "正在執行：{{action}}",
+		"steps_other": "{{count}} 個步驟",
+		"actions": {
+			"readingFiles": "讀取檔案",
+			"editingFiles": "編輯檔案",
+			"searchingCode": "搜尋程式碼",
+			"runningCommand": "命令",
+			"browsing": "瀏覽器",
+			"thinking": "推理",
+			"updatingPlan": "更新步驟",
+			"working": "任務",
+			"mcp": "MCP tool",
+			"delegating": "subagent",
+			"ranCommand": "Ran"
+		},
+		"phases": {
+			"readingFiles": "Research & reading",
+			"editingFiles": "File changes",
+			"searchingCode": "Search",
+			"runningCommand": "Commands",
+			"browsing": "Browser",
+			"mcp": "MCP tools",
+			"delegating": "Subagents",
+			"thinking": "Reasoning",
+			"updatingPlan": "Planning",
+			"working": "Other steps"
+		}
+	},
+	"liveChecklist": {
+		"title": "任務進度",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"composerStatus": {
+		"running": "Running",
+		"waiting": "Waiting for input",
+		"completed": "Completed",
+		"idle": "Ready",
+		"agentSection": "Agent & Mode",
+		"subagentsSection": "Subagents",
+		"planSection": "Plan",
+		"noSubagents": "No subagents in this task",
+		"noPlan": "No plan created yet",
+		"compact": "Compact"
+	},
+	"markdownPreview": {
+		"defaultTitle": "Preview",
+		"copy": "Copy",
+		"openSource": "Source (.md)"
 	}
 }

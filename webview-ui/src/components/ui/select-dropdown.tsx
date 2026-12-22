@@ -97,9 +97,9 @@ export const SelectDropdown = React.memo(
 				searchInputRef.current?.focus()
 			}, [])
 
-			// Filter options based on search value using Fzf for fuzzy search
-			// Memoize searchable items to avoid recreating them on every search
+			// Build fuzzy search index lazily only when searching.
 			const searchableItems = React.useMemo(() => {
+				if (disableSearch || !searchValue) return []
 				return options
 					.filter(
 						(option) =>
@@ -109,19 +109,19 @@ export const SelectDropdown = React.memo(
 						original: option,
 						searchStr: [option.label, option.value].filter(Boolean).join(" "),
 					}))
-			}, [options])
+			}, [disableSearch, searchValue, options])
 
-			// Create a memoized Fzf instance that only updates when searchable items change
 			const fzfInstance = React.useMemo(() => {
+				if (disableSearch || !searchValue) return null
 				return new Fzf(searchableItems, {
 					selector: (item) => item.searchStr,
 				})
-			}, [searchableItems])
+			}, [disableSearch, searchValue, searchableItems])
 
 			// Filter options based on search value using memoized Fzf instance
 			const filteredOptions = React.useMemo(() => {
 				// If search is disabled or no search value, return all options without filtering
-				if (disableSearch || !searchValue) return options
+				if (disableSearch || !searchValue || !fzfInstance) return options
 
 				// Get fuzzy matching items - only perform search if we have a search value
 				const matchingItems = fzfInstance.find(searchValue).map((result) => result.item.original)
@@ -234,13 +234,13 @@ export const SelectDropdown = React.memo(
 							)}
 
 							{/* Dropdown items - Use windowing for large lists */}
-							<div className="max-h-[300px] overflow-y-auto">
+							<div className="scrollable max-h-[300px] overflow-y-auto overscroll-contain">
 								{groupedOptions.length === 0 && searchValue ? (
 									<div className="py-2 px-3 text-sm text-vscode-foreground/70">
 										{t("common:ui.no_results")}
 									</div>
 								) : (
-									<div className="py-1">
+									<div className="p-1.5 flex flex-col gap-0.5">
 										{groupedOptions.map((option, index) => {
 											// Memoize rendering of each item type for better performance
 											if (option.type === DropdownOptionType.SEPARATOR) {
@@ -274,7 +274,7 @@ export const SelectDropdown = React.memo(
 													key={itemKey}
 													onClick={() => !option.disabled && handleSelect(option.value)}
 													className={cn(
-														"px-3 py-1.5 text-sm cursor-pointer flex items-center",
+														"rounded-md px-2.5 py-1.5 text-sm cursor-pointer flex items-center transition-colors",
 														option.disabled
 															? "opacity-50 cursor-not-allowed"
 															: "hover:bg-vscode-list-hoverBackground",

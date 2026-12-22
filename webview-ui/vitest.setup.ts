@@ -60,8 +60,11 @@ Object.defineProperty(window, "matchMedia", {
 	})),
 })
 
-// Mock scrollIntoView which is not available in jsdom
+// Mock scrollIntoView/scrollTo which are not available in jsdom
 Element.prototype.scrollIntoView = vi.fn()
+if (!Element.prototype.scrollTo) {
+	Element.prototype.scrollTo = vi.fn()
+}
 
 // Ensure all dynamic imports are settled before jsdom teardown to prevent
 // EnvironmentTeardownError. See https://github.com/vitest-dev/vitest/issues/9872

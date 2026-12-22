@@ -24,7 +24,20 @@
 	"pin": "Pin",
 	"fileChangesInConversation": {
 		"header_other": "{{count}} file diubah dalam percakapan ini",
-		"lineStatsAriaLabel": "Baris ditambahkan: {{added}}, baris dihapus: {{removed}}"
+		"lineStatsAriaLabel": "Baris ditambahkan: {{added}}, baris dihapus: {{removed}}",
+		"review": "Tinjau",
+		"acceptAll": "Terima semua",
+		"rejectAll": "Tolak semua",
+		"acceptFile": "Terima perubahan di file ini",
+		"rejectFile": "Tolak perubahan di file ini",
+		"deleteFile": "Hapus berkas ini dari disk",
+		"openDiff": "Open diff in editor",
+		"status": {
+			"created": "Created",
+			"edited": "Edited",
+			"deleted": "Deleted"
+		},
+		"toggleInlineDiff": "Toggle inline diff"
 	},
 	"retry": {
 		"title": "Coba Lagi",
@@ -122,6 +135,11 @@
 	},
 	"enqueueMessage": "Tambahkan pesan ke antrean (akan dikirim setelah tugas saat ini selesai)",
 	"scrollToBottom": "Gulir ke bawah chat",
+	"promptNavigatorTitle": "Prompt navigator",
+	"promptNavigatorOpen": "Open prompt navigator",
+	"promptNavigatorPrevious": "Previous prompt",
+	"promptNavigatorNext": "Next prompt",
+	"promptNavigatorClose": "Close prompt navigator",
 	"scrollToLatestCheckpoint": "Gulir ke checkpoint sebelumnya",
 	"about": "Zoo Code adalah seluruh tim pengembang AI di editor Anda.",
 	"docs": "Lihat <DocsLink>dokumentasi</DocsLink> kami untuk mempelajari lebih lanjut.",
@@ -144,7 +162,47 @@
 		"description": "Pilih model yang digunakan untuk konfigurasi API ini.",
 		"searchPlaceholder": "Cari model...",
 		"unsupportedTooltip": "Model penyedia ini dikonfigurasi di Pengaturan",
-		"loading": "Memuat model..."
+		"loading": "Memuat model...",
+		"pinnedProfiles": "Profil yang disematkan",
+		"manageProfiles": "Profil",
+		"pinnedModels": "Model yang disematkan",
+		"allModels": "Semua model",
+		"usage": "Penggunaan",
+		"resetSoon": "Segera diatur ulang",
+		"resetInDaysHours": "Diatur ulang dalam {{days}}h {{hours}}j",
+		"resetInHoursMinutes": "Diatur ulang dalam {{hours}}j {{minutes}}m",
+		"resetInMinutes": "Diatur ulang dalam {{minutes}}m",
+		"contextShort": "konteks",
+		"outputShort": "keluaran",
+		"reasoningSupported": "penalaran",
+		"reasoningNotSupported": "Penalaran tidak didukung",
+		"imagesSupported": "Gambar (visi)",
+		"imagesNotSupported": "Gambar tidak didukung",
+		"cacheSupported": "Cache prompt",
+		"cacheNotSupported": "Tanpa cache prompt",
+		"toolsSupported": "Pemanggilan alat",
+		"toolsNotSupported": "Alat tidak didukung",
+		"effortTitle": "Tingkat penalaran",
+		"effortDefault": "Otomatis",
+		"effortDefaultShort": "Otomatis",
+		"effortShort": {
+			"off": "Mati",
+			"minimal": "Min",
+			"low": "Rendah",
+			"medium": "Sedang",
+			"high": "Tinggi",
+			"xhigh": "xTinggi",
+			"max": "Maks"
+		},
+		"effortLevels": {
+			"none": "Tidak ada",
+			"minimal": "Minimal",
+			"low": "Rendah",
+			"medium": "Sedang",
+			"high": "Tinggi",
+			"xhigh": "Ekstra tinggi",
+			"max": "Maksimal"
+		}
 	},
 	"lockApiConfigAcrossModes": "Kunci konfigurasi API di semua mode dalam workspace ini",
 	"unlockApiConfigAcrossModes": "Konfigurasi API terkunci di semua mode dalam workspace ini (klik untuk membuka kunci)",
@@ -156,7 +214,33 @@
 		"settings": "Pengaturan Mode",
 		"description": "Persona khusus yang menyesuaikan perilaku Zoo.",
 		"searchPlaceholder": "Cari mode...",
-		"noResults": "Tidak ada hasil yang ditemukan"
+		"noResults": "Tidak ada hasil yang ditemukan",
+		"modes": {
+			"architect": {
+				"name": "Arsitek",
+				"description": "Rencanakan dan desain sebelum implementasi"
+			},
+			"code": {
+				"name": "Kode",
+				"description": "Tulis, ubah, dan refaktor kode"
+			},
+			"ask": {
+				"name": "Tanya",
+				"description": "Dapatkan jawaban dan penjelasan"
+			},
+			"debug": {
+				"name": "Debug",
+				"description": "Diagnosis dan perbaiki masalah perangkat lunak"
+			},
+			"orchestrator": {
+				"name": "Orkestrator",
+				"description": "Koordinasikan tugas di berbagai mode"
+			},
+			"auto": {
+				"name": "Auto",
+				"description": "Menyesuaikan secara otomatis dengan tugas"
+			}
+		}
 	},
 	"addImages": "Tambahkan gambar ke pesan",
 	"pressToSend": "Tekan {{keyCombination}} untuk mengirim",
@@ -253,7 +337,8 @@
 		"wantsToSearchReplace": "Zoo ingin mencari dan mengganti di file ini",
 		"didSearchReplace": "Zoo melakukan pencarian dan penggantian pada file ini",
 		"wantsToInsertWithLineNumber": "Zoo ingin menyisipkan konten ke file ini di baris {{lineNumber}}",
-		"wantsToInsertAtEnd": "Zoo ingin menambahkan konten ke akhir file ini"
+		"wantsToInsertAtEnd": "Zoo ingin menambahkan konten ke akhir file ini",
+		"outsideWorkspaceBadge": "Di luar proyek"
 	},
 	"directoryOperations": {
 		"wantsToViewTopLevel": "Zoo ingin melihat file tingkat atas di direktori ini",
@@ -288,7 +373,8 @@
 		"addToDenied": "Tambahkan ke daftar yang ditolak",
 		"removeFromDenied": "Hapus dari daftar yang ditolak",
 		"pid": "(PID: {{pid}})",
-		"clickToEditPattern": "Klik untuk menyunting pola"
+		"clickToEditPattern": "Klik untuk menyunting pola",
+		"runningVerb": "Running"
 	},
 	"text": {
 		"rooSaid": "Zoo berkata"
@@ -352,7 +438,18 @@
 		"triggerLabel_other": "{{count}} disetujui otomatis",
 		"triggerLabelAll": "BRRR",
 		"enabled": "Aktif",
-		"toggleAriaLabel": "Alihkan persetujuan otomatis"
+		"toggleAriaLabel": "Alihkan persetujuan otomatis",
+		"askForApproval": "Minta persetujuan",
+		"executeScopeDcg": "Perintah: penjaga DCG",
+		"executeScopeAll": "Perintah: semua (*)",
+		"executeScopeList": "Perintah: daftar izin ({{count}})",
+		"allowAllCommands": "Semua (*)",
+		"outsideScopeAsk": "Di luar proyek: tanya",
+		"outsideScopeNoProject": "Tanpa proyek: tetap meminta izin",
+		"outsideScopeRisky": "Di luar proyek: berisiko",
+		"outsideWorkspaceAllow": "Izinkan",
+		"outsideWorkspaceAllowed": "Aktif",
+		"outsideWorkspaceTooltip": "Hati-hati: mengizinkan izin aktif bekerja pada file, perintah, dan browser di luar proyek tanpa bertanya."
 	},
 	"announcement": {
 		"title": "Zoo Code {{version}} Dirilis",
@@ -371,7 +468,19 @@
 	},
 	"followUpSuggest": {
 		"copyToInput": "Salin ke input (sama dengan shift + klik)",
-		"timerPrefix": "Persetujuan otomatis diaktifkan. Memilih dalam {{seconds}}s…"
+		"timerPrefix": "Persetujuan otomatis diaktifkan. Memilih dalam {{seconds}}s…",
+		"recommended": "Direkomendasikan",
+		"otherPlaceholder": "Tulis jawaban Anda sendiri…",
+		"otherRowPlaceholder": "Lainnya (tulis jawaban Anda)",
+		"multiSelect": "Pilih banyak",
+		"continue": "Lanjutkan",
+		"skip": "Lewati",
+		"submit": "Kirim",
+		"submitSelected": "Kirim ({{count}})",
+		"prevQuestion": "Pertanyaan sebelumnya",
+		"nextQuestion": "Pertanyaan berikutnya",
+		"collapse": "Ciutkan",
+		"expand": "Luaskan"
 	},
 	"costs": {
 		"totalWithSubtasks": "Total Biaya (termasuk subtugas): ${{cost}}",
@@ -383,7 +492,10 @@
 			"expand": "Perluas blok kode",
 			"collapse": "Tutup blok kode",
 			"copy_code": "Salin kode"
-		}
+		},
+		"preview": "Preview",
+		"raw": "Raw",
+		"previewToggle": "View mode"
 	},
 	"profileViolationWarning": "Profil saat ini tidak kompatibel dengan pengaturan organisasi kamu",
 	"shellIntegration": {
@@ -443,15 +555,17 @@
 	},
 	"queuedMessages": {
 		"title": "Pesan Antrian",
-		"clickToEdit": "Klik untuk mengedit pesan"
+		"clickToEdit": "Klik untuk mengedit pesan",
+		"sendNow": "Kirim sekarang",
+		"edit": "Edit",
+		"delete": "Hapus",
+		"moveToInput": "Move back to input"
 	},
 	"slashCommand": {
 		"wantsToRun": "Zoo ingin menjalankan perintah slash",
 		"didRun": "Zoo telah menjalankan perintah slash"
 	},
 	"todo": {
-		"partial": "{{completed}} dari {{total}} to-do selesai",
-		"complete": "{{total}} to-do selesai",
 		"updated": "Memperbarui daftar to-do",
 		"listUpdated": "Daftar tugas diperbarui",
 		"userEdit": "Suntingan pengguna",
@@ -491,11 +605,11 @@
 		"openSettings": "Buka Pengaturan"
 	},
 	"zooCodeAuth": {
-		"signIn": "Masuk ke Zoo Code",
+		"signIn": "Masuk ke Zoo Cloud",
 		"goToDashboard": "Buka Dasbor",
 		"signOut": "Keluar",
 		"avatarAlt": "Avatar",
-		"accountTitle": "Zoo Code: {{account}}",
+		"accountTitle": "Zoo Cloud: {{account}}",
 		"connected": "Terhubung"
 	},
 	"arguments": "Argumen:",
@@ -508,5 +622,151 @@
 	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} baris tersembunyi"
+	},
+	"selectProfile": "Pilih profil",
+	"projectSelector": {
+		"openFolder": "Buka folder",
+		"noProject": "Tidak ada proyek",
+		"currentProject": "Proyek: {{name}}",
+		"selectProject": "Pilih proyek",
+		"searchPlaceholder": "Cari proyek..."
+	},
+	"addPhotos": "Tambah foto",
+	"mentionFile": "Sebutkan file",
+	"composerActions": "Tindakan komposer",
+	"composerMenu": {
+		"files": "File",
+		"folder": "Folder",
+		"mentions": "Sebutan",
+		"actions": "Tindakan",
+		"browser": "Peramban",
+		"browserOn": "Aktif",
+		"browserOff": "Nonaktif",
+		"sandbox": "Sandbox",
+		"sandboxOn": "Aktif",
+		"sandboxOff": "Nonaktif"
+	},
+	"browser": {
+		"wantsTo": "Zoo ingin menjalankan tindakan peramban ({{action}})",
+		"did": "Zoo menjalankan tindakan peramban ({{action}})",
+		"actions": {
+			"launch": "buka halaman",
+			"click": "klik",
+			"type": "ketik teks",
+			"fill": "isi kolom",
+			"press_key": "tekan tombol",
+			"wait": "tunggu",
+			"hover": "arahkan kursor",
+			"scroll_down": "gulir ke bawah",
+			"scroll_up": "gulir ke atas",
+			"close": "tutup peramban"
+		}
+	},
+	"subagents": {
+		"wantsToRun": "Zoo ingin menjalankan {{count}} subagen",
+		"running": "Subagen ({{completed}}/{{total}})",
+		"completed": "Subagen ({{completed}}/{{total}} selesai)",
+		"readOnly": "hanya baca",
+		"writeWorktree": "worktree",
+		"writeShared": "tulis",
+		"turns": "{{turns}}/{{maxTurns}}",
+		"changedFilesCount": "{{count}} file",
+		"worktreeBranch": "Cabang",
+		"worktreePath": "Worktree",
+		"mergeWorktree": "Gabungkan",
+		"discardWorktree": "Buang",
+		"worktreeMerged": "Worktree digabungkan ke ruang kerja utama",
+		"worktreeDiscarded": "Perubahan worktree dibuang"
+	},
+	"plan": {
+		"wantsToPresent": "Rencana yang Diusulkan",
+		"presented": "Rencana",
+		"approve": "Setujui & Terapkan",
+		"revise": "Revisi Rencana",
+		"phaseLabel": "Planning"
+	},
+	"extraTools": {
+		"wantsToFetchUrl": "Zoo ingin mengambil URL",
+		"fetchedUrl": "URL diambil",
+		"wantsToSearchWeb": "Zoo ingin mencari di web",
+		"searchedWeb": "Pencarian web selesai",
+		"wantsToCheckDiagnostics": "Zoo ingin memeriksa diagnostik",
+		"checkedDiagnostics": "Diagnostik diperiksa",
+		"workspaceScope": "ruang kerja",
+		"codeNavigation": "LSP {{action}}",
+		"messageSubagent": "Kirim pesan ke subagen",
+		"mergeWorktree": "Gabungkan worktree subagen",
+		"discardWorktree": "Buang worktree subagen",
+		"memoryAction": "Memori ({{action}})",
+		"readBackground": "Baca output perintah latar belakang",
+		"stopBackground": "Hentikan perintah latar belakang",
+		"widgetTitle": "Widget Interaktif",
+		"widgetLoading": "Membangun widget interaktif...",
+		"wantsToSchedule": "Zoo wants to schedule task",
+		"scheduled": "Scheduled task",
+		"debugSession": "Debugger ({{action}})",
+		"debugSessionAsk": "Zoo wants to use debugger ({{action}})"
+	},
+	"markdown": {
+		"widgetTitle": "Widget interaktif",
+		"alerts": {
+			"note": "Catatan",
+			"tip": "Tips",
+			"important": "Penting",
+			"warning": "Peringatan",
+			"caution": "Perhatian"
+		}
+	},
+	"stepGroup": {
+		"workedFor": "Bekerja selama {{duration}}",
+		"working": "Sedang bekerja",
+		"running": "Menjalankan {{action}}",
+		"steps_other": "{{count}} langkah",
+		"actions": {
+			"readingFiles": "membaca file",
+			"editingFiles": "mengedit file",
+			"searchingCode": "mencari kode",
+			"runningCommand": "perintah",
+			"browsing": "peramban",
+			"thinking": "penalaran",
+			"updatingPlan": "memperbarui langkah",
+			"working": "tugas",
+			"mcp": "MCP tool",
+			"delegating": "subagent",
+			"ranCommand": "Ran"
+		},
+		"phases": {
+			"readingFiles": "Research & reading",
+			"editingFiles": "File changes",
+			"searchingCode": "Search",
+			"runningCommand": "Commands",
+			"browsing": "Browser",
+			"mcp": "MCP tools",
+			"delegating": "Subagents",
+			"thinking": "Reasoning",
+			"updatingPlan": "Planning",
+			"working": "Other steps"
+		}
+	},
+	"liveChecklist": {
+		"title": "Progres tugas",
+		"progress": "{{completed}}/{{total}}"
+	},
+	"composerStatus": {
+		"running": "Running",
+		"waiting": "Waiting for input",
+		"completed": "Completed",
+		"idle": "Ready",
+		"agentSection": "Agent & Mode",
+		"subagentsSection": "Subagents",
+		"planSection": "Plan",
+		"noSubagents": "No subagents in this task",
+		"noPlan": "No plan created yet",
+		"compact": "Compact"
+	},
+	"markdownPreview": {
+		"defaultTitle": "Preview",
+		"copy": "Copy",
+		"openSource": "Source (.md)"
 	}
 }

@@ -1,7 +1,7 @@
 import React from "react"
 import { act } from "@testing-library/react"
 import { fireEvent, render, screen } from "@/utils/test-utils"
-import type { ClineMessage } from "@roo-code/types"
+import type { ClineMessage, PendingFileChangeSummary } from "@roo-code/types"
 import { TranslationProvider } from "@/i18n/__mocks__/TranslationContext"
 import FileChangesPanel from "../components/chat/FileChangesPanel"
 
@@ -68,10 +68,14 @@ function createFileEditMessage(
 	}
 }
 
-function renderPanel(messages: ClineMessage[] | undefined, taskId?: string) {
+function renderPanel(
+	messages: ClineMessage[] | undefined,
+	taskId?: string,
+	pendingChanges?: PendingFileChangeSummary[],
+) {
 	return render(
 		<TranslationProvider>
-			<FileChangesPanel clineMessages={messages} taskId={taskId} />
+			<FileChangesPanel clineMessages={messages} taskId={taskId} pendingChanges={pendingChanges} />
 		</TranslationProvider>,
 	)
 }
@@ -450,6 +454,66 @@ describe("FileChangesPanel", () => {
 			respond({ type: "originalContent", originalContentInfo: { ts: TS + 1, content: "old line\n" } })
 
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+		})
+	})
+
+	describe("pending changes scoped to the task", () => {
+		const pending = (path: string, taskId?: string): PendingFileChangeSummary => ({
+			path,
+			absolutePath: `/repo/${path}`,
+			added: 1,
+			removed: 0,
+			isNewFile: false,
+			hunkCount: 1,
+			taskId,
+		})
+
+		it("shows only the focused task's pending files", () => {
+			const { container } = renderPanel(undefined, "task-a", [
+				pending("a.ts", "task-a"),
+				pending("b.ts", "task-b"),
+			])
+			// The rows mount only after the header trigger opens the collapsible.
+			fireEvent.click(container.querySelector("button")!)
+
+			// The mocked CodeAccordion names each row with its path, so this task's panel
+			// must not include the other task's file.
+			const rows = screen
+				.getAllByTestId("code-accordian")
+				.map((row) => row.querySelector('[data-testid="accordian-path"]')?.textContent)
+			expect(rows).toContain("a.ts")
+			expect(rows).not.toContain("b.ts")
+		})
+
+		it("sends Reject all scoped to this task", () => {
+			renderPanel(undefined, "task-a", [pending("a.ts", "task-a")])
+
+			const rejectAll = screen
+				.getAllByRole("button")
+				.find((button) => button.textContent === "chat:fileChangesInConversation.rejectAll")
+			fireEvent.click(rejectAll!)
+
+			expect(mockPostMessage).toHaveBeenCalledWith({ type: "rejectAllPendingChanges", taskId: "task-a" })
+		})
+
+		it("opens VS Code diff tabs when Review is clicked (including alongside pending actions)", () => {
+			renderPanel(
+				[createFileEditMessage("src/first.ts", "d1"), createFileEditMessage("src/second.ts", "d2")],
+				"task-a",
+				[pending("src/first.ts", "task-a")],
+			)
+
+			const reviewBtn = screen
+				.getAllByRole("button")
+				.find((button) => button.textContent?.includes("chat:fileChangesInConversation.review"))
+			expect(reviewBtn).toBeTruthy()
+			fireEvent.click(reviewBtn!)
+
+			const diffCalls = mockPostMessage.mock.calls.map(([m]) => m).filter((m) => m.type === "openFileDiff")
+			expect(diffCalls).toEqual([
+				expect.objectContaining({ type: "openFileDiff", text: "./src/second.ts", taskId: "task-a" }),
+				expect.objectContaining({ type: "openFileDiff", text: "/repo/src/first.ts", taskId: "task-a" }),
+			])
 		})
 	})
 })
