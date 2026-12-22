@@ -21,6 +21,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -5219,6 +5220,20 @@ describe("ClineProvider", () => {
 			await provider.contextProxy.setValue("collapseCommandOutputByDefault", value)
 			expect((await provider.getState()).collapseCommandOutputByDefault).toBe(value ?? false)
 			expect((await provider.getStateToPostToWebview()).collapseCommandOutputByDefault).toBe(value ?? false)
+		},
+	)
+
+	test.each(["small", "medium", "large", undefined] as const)(
+		"returns the saved terminal output preview size (%s) to the webview",
+		async (value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("terminalOutputPreviewSize", value)
+			expect((await provider.getState()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+			expect((await provider.getStateToPostToWebview()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
 		},
 	)
 

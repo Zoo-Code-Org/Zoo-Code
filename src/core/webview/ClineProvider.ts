@@ -66,6 +66,7 @@ import {
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 	DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
@@ -3071,6 +3072,7 @@ export class ClineProvider
 			terminalShellIntegrationTimeout,
 			terminalShellIntegrationDisabled,
 			collapseCommandOutputByDefault,
+			terminalOutputPreviewSize,
 			terminalCommandDelay,
 			terminalPowershellCounter,
 			terminalZshClearEolMark,
@@ -3262,6 +3264,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: terminalCommandDelay ?? 0,
 			terminalPowershellCounter: terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: terminalZshClearEolMark ?? true,
@@ -3573,6 +3576,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: stateValues.terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				stateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: stateValues.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: stateValues.terminalCommandDelay ?? 0,
 			terminalPowershellCounter: stateValues.terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: stateValues.terminalZshClearEolMark ?? true,
