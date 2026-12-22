@@ -8,8 +8,6 @@ EXTENDS RunStateKernel
 
 CONSTANTS MaxAsks, MaxGen
 BoundedAskTimestamps == 1..MaxAsks
-MCNext == Next /\ n' <= MaxAsks /\ gen' <= MaxGen
-MCSpec == Init /\ [][MCNext]_vars
 
 \* Reuse: an ask can carry the askTs of an earlier ask (issue 2365).
 AskTsAny(t) == TRUE
@@ -34,7 +32,7 @@ AbandonedRead == abandoned
 AbandonedReadMatchesLatch == AbandonedRead = abandoned
 ReadAbortAsAbandoned == abort
 
-\* Source: Task.markInitialized and Task.markCompletionAccepted. Sink: Task.isInitialized.
+\* Source: Task.postRunEvent and Task.markCompletionAccepted. Sink: Task.isInitialized.
 \* Failure: an initialization reader reports false after the task completes.
 \* Expect the phase reader to pass and the running-only reader to fail on completion.
 \* Result: 5160 states pass. The running-only reader fails after 36 states. No new model bug.
@@ -53,5 +51,19 @@ ReadOnlyRunning == phase = "running"
 AbandonMismatch(expected) == expected # AbandonedRead
 AbandonMismatchReports == \A expected \in BOOLEAN : AbandonMismatch(expected) = (expected # abandoned)
 IgnoreAbandonMismatch(expected) == FALSE
+
+\* Source: Task.requestAbandon. Sink: Task.postRunEvent.
+\* Failure: a rejected event changes the task state.
+\* Expect a rejected abandon to preserve state. Expect the fault to change the latch.
+\* Result: 5160 states pass. The fault fails after 8 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+RejectedAbandonLatch == abandoned
+RejectAbandon == /\ ~abort /\ abandoned' = RejectedAbandonLatch
+                 /\ UNCHANGED <<phase, gen, stream, ask, lastComp, abort, disposed, reason, ghosts>>
+RejectedEventKeepsState == [][RejectAbandon => UNCHANGED vars]_vars
+CommitRejectedAbandon == TRUE
+
+MCNext == (Next \/ RejectAbandon) /\ n' <= MaxAsks /\ gen' <= MaxGen
+MCSpec == Init /\ [][MCNext]_vars
 
 ====
