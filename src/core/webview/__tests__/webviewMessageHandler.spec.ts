@@ -1060,7 +1060,9 @@ describe("webviewMessageHandler - image mentions", () => {
 
 	it.each([false, true])("offers to restore a stale reply after image resolution (restore=%s)", async (restore) => {
 		const respond = vi.fn()
-		vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(restore ? "Restore Draft" : undefined)
+		vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(
+			restore ? { title: "Restore Draft" } : undefined,
+		)
 		const task = {
 			taskId: "current-task",
 			lastMessageTs: 23,
@@ -1089,7 +1091,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		complete({ text: "See @/img.png", images: [] })
 		await response
 		expect(respond).not.toHaveBeenCalled()
-		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.any(String), "Restore Draft")
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.any(String), { title: "Restore Draft" })
 		if (restore) {
 			expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
 				expect.objectContaining({

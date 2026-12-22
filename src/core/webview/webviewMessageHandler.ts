@@ -792,12 +792,12 @@ export const webviewMessageHandler = async (
 			const segments = segmentsOf(message)
 			const offerDraftRecovery = async () => {
 				if (message.taskId === undefined || (!message.text?.trim() && !message.images?.length)) return
-				const restore = "Restore Draft"
+				const restore = { title: "Restore Draft" }
 				const selected = await vscode.window.showWarningMessage(
 					"The prompt changed before your reply could be applied.",
 					restore,
 				)
-				if (selected === restore) {
+				if (selected) {
 					await provider.postMessageToWebview({
 						type: "invoke",
 						invoke: "setChatBoxMessage",
