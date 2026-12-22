@@ -3215,7 +3215,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			} catch (error) {
 				console.error("[Task#startTask] ignored-disabled-tools notice failed:", error)
 			}
-			this.markInitialized()
+			this.postRunEvent({ tag: "initialized" })
 
 			const imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)
 
@@ -3339,7 +3339,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			if (this.pendingAction) {
-				this.markInitialized()
+				this.postRunEvent({ tag: "initialized" })
 				await this.resumePendingTaskAction(this.pendingAction)
 				return
 			}
@@ -3360,7 +3360,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				askType = "resume_task"
 			}
 
-			this.markInitialized()
+			this.postRunEvent({ tag: "initialized" })
 
 			const { response, text, images, segments } = await this.ask(askType) // Calls `postStateToWebview`.
 
@@ -3615,35 +3615,31 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.debouncedEmitTokenUsage.flush()
 	}
 
-	markInitialized(): void {
-		this.driveRunEvent({ tag: "initialized" })
-	}
-
 	markStreamStarted(): void {
 		this.isStreaming = true
-		this.driveRunEvent({ tag: "streamStarted" })
+		this.postRunEvent({ tag: "streamStarted" })
 	}
 
 	markStreamCleanupFinished(): void {
 		this.didFinishAbortingStream = true
-		this.driveRunEvent({ tag: "streamCleanupFinished" })
+		this.postRunEvent({ tag: "streamCleanupFinished" })
 	}
 
 	markStreamEnded(): void {
 		this.isStreaming = false
-		this.driveRunEvent({ tag: "streamEnded" })
+		this.postRunEvent({ tag: "streamEnded" })
 	}
 
 	markAskStarted(ask: Exclude<Ask, { tag: "none" }>): void {
-		this.driveRunEvent({ tag: "askStarted", ask })
+		this.postRunEvent({ tag: "askStarted", ask })
 	}
 
 	markAskSettled(askTs: number): void {
-		this.driveRunEvent({ tag: "askSettled", askTs })
+		this.postRunEvent({ tag: "askSettled", askTs })
 	}
 
 	markCompletionAccepted(askTs: number): void {
-		this.driveRunEvent({ tag: "completionAccepted", askTs })
+		this.postRunEvent({ tag: "completionAccepted", askTs })
 	}
 
 	get isInitialized(): boolean {
@@ -3663,7 +3659,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	setAbortReason(reason: ClineApiReqCancelReason): void {
-		this.driveRunEvent({ tag: "reasonSet", reason })
+		this.postRunEvent({ tag: "reasonSet", reason })
 	}
 
 	requestAbort(isAbandoned: boolean): void {
@@ -3674,11 +3670,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// the only thing left that separates a cancelled run's queued writes from
 		// the resumed run's, and only if it advances monotonically.
 		this.cancellationGeneration++
-		this.driveRunEvent({ tag: "abortRequested", abandoned: isAbandoned })
+		this.postRunEvent({ tag: "abortRequested", abandoned: isAbandoned })
 	}
 
 	requestAbandon(): void {
-		this.driveRunEvent({ tag: "abandonRequested" })
+		this.postRunEvent({ tag: "abandonRequested" })
 	}
 
 	requestDispose(): void {
@@ -3686,12 +3682,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// counter, or a write still parked on its path chain publishes after the
 		// task is gone.
 		this.cancellationGeneration++
-		this.driveRunEvent({ tag: "disposeRequested" })
+		this.postRunEvent({ tag: "disposeRequested" })
 	}
 
-	private driveRunEvent(event: RunEvent): void {
+	// The mailbox applies one event synchronously. An async caller must read the
+	// current state again after awaiting. The wait does not hold the mailbox.
+	private postRunEvent(event: RunEvent): void {
 		const { state, rejected } = applyRunEvent(this.runState, event, this.runRejections)
-		this.runState = state
+		if (!rejected) {
+			this.runState = state
+		}
+
+		console.debug("[RunState] transition", {
+			taskId: this.taskId,
+			generation: state.generation,
+			eventTag: event.tag,
+			outcome: rejected ? "rejected" : "accepted",
+		})
 
 		if (this.divergenceCheckEnabled) {
 			const fields = {
@@ -3935,7 +3942,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.skipPrevResponseIdOnce = true
 
 		// Mark as initialized and active
-		this.markInitialized()
+		this.postRunEvent({ tag: "initialized" })
 		this.emit(RooCodeEventName.TaskActive, this.taskId)
 
 		// Load conversation history if not already loaded

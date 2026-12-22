@@ -48,7 +48,7 @@ describe("Task run-state write helpers", () => {
 	it("reads initialization before start, during the run, and after completion", () => {
 		expect(task.isInitialized).toBe(false)
 
-		task.markInitialized()
+		task["postRunEvent"]({ tag: "initialized" })
 		expect(task.isInitialized).toBe(true)
 
 		task.markAskStarted({ tag: "completion", askTs: 1 })
@@ -59,7 +59,7 @@ describe("Task run-state write helpers", () => {
 	})
 
 	it("sets the field and drives the event for each stream helper", () => {
-		task.markInitialized()
+		task["postRunEvent"]({ tag: "initialized" })
 		task.markStreamStarted()
 		task.markStreamCleanupFinished()
 
@@ -100,7 +100,7 @@ describe("Task run-state write helpers", () => {
 	})
 
 	it("keeps a stale didFinishAbortingStream on the next stream so the kernel mismatch shows race R-1", () => {
-		task.markInitialized()
+		task["postRunEvent"]({ tag: "initialized" })
 		task.markStreamStarted()
 		task.markStreamCleanupFinished()
 		task.markStreamEnded()
@@ -141,7 +141,7 @@ describe("Task run-state write helpers", () => {
 	})
 
 	it("drives the ask events", () => {
-		task.markInitialized()
+		task["postRunEvent"]({ tag: "initialized" })
 		task.markAskStarted({ tag: "approval", askTs: 10 })
 		expect(task.runState.ask).toEqual({ tag: "approval", askTs: 10 })
 
@@ -155,10 +155,11 @@ describe("Task run-state write helpers", () => {
 	})
 
 	it("keeps the abandoned read false when the kernel rejects the event", () => {
+		const before = task.runState
 		task.requestAbandon()
 
 		expect(task.abandoned).toBe(false)
-		expect(task.runState.latches.abandoned).toBe(false)
+		expect(task.runState).toBe(before)
 		expect(task.runRejections).toEqual([{ event: { tag: "abandonRequested" }, state: initialRunState }])
 	})
 
@@ -198,6 +199,27 @@ describe("Task run-state divergence report", () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks()
+	})
+
+	it("logs rejected and accepted mailbox events with the task and stream generation", () => {
+		const debug = vi.spyOn(console, "debug").mockImplementation(() => {})
+		const task = makeTask()
+		task.markStreamEnded()
+		task["postRunEvent"]({ tag: "initialized" })
+		task.markStreamStarted()
+
+		expect(debug).toHaveBeenCalledWith("[RunState] transition", {
+			taskId: task.taskId,
+			generation: 0,
+			eventTag: "streamEnded",
+			outcome: "rejected",
+		})
+		expect(debug).toHaveBeenCalledWith("[RunState] transition", {
+			taskId: task.taskId,
+			generation: 1,
+			eventTag: "streamStarted",
+			outcome: "accepted",
+		})
 	})
 
 	it("logs and counts a rejected event once when the check is enabled", () => {

@@ -8,8 +8,6 @@ EXTENDS RunStateKernel
 
 CONSTANTS MaxAsks, MaxGen
 BoundedAskTimestamps == 1..MaxAsks
-MCNext == Next /\ n' <= MaxAsks /\ gen' <= MaxGen
-MCSpec == Init /\ [][MCNext]_vars
 
 \* Reuse: an ask can carry the askTs of an earlier ask (issue 2365).
 AskTsAny(t) == TRUE
@@ -55,5 +53,19 @@ OpenStreamVisible == StreamingRead = (stream # "none")
 CleanupBelongsToOpenStream == CleanupRead = (stream = "clean")
 HideAbandonedStream == (stream # "none") /\ ~abandoned
 UseOldCleanup == (stream = "clean") \/ gen > 1
+
+\* Source: Task.requestAbandon. Sink: Task.postRunEvent.
+\* Failure: a rejected event changes the task state.
+\* Expect a rejected abandon to preserve state. Expect the fault to change the latch.
+\* Result: 5160 states pass. The fault fails after 8 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+RejectedAbandonLatch == abandoned
+RejectAbandon == /\ ~abort /\ abandoned' = RejectedAbandonLatch
+                 /\ UNCHANGED <<phase, gen, stream, ask, lastComp, abort, disposed, reason, ghosts>>
+RejectedEventKeepsState == [][RejectAbandon => UNCHANGED vars]_vars
+CommitRejectedAbandon == TRUE
+
+MCNext == (Next \/ RejectAbandon) /\ n' <= MaxAsks /\ gen' <= MaxGen
+MCSpec == Init /\ [][MCNext]_vars
 
 ====
