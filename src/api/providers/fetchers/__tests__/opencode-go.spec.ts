@@ -261,6 +261,7 @@ describe("Opencode Go Fetchers", () => {
 				"minimax-m2.7",
 				"minimax-m2.5",
 				"kimi-k3",
+				"kimi-k3.2-flash",
 				"kimi-k2.7-code",
 				"kimi-k2.6",
 				"longcat-2.0",

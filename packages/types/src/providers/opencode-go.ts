@@ -156,6 +156,25 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
 	},
+	"kimi-k3.2-flash": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true, // Native visual understanding (text, image, video)
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		// Go pricing matches Kimi's published K3.2 Flash rates ($0.3 in / $0.006
+		// cache read / $1.2 out per 1M tokens).
+		inputPrice: 0.3,
+		outputPrice: 1.2,
+		cacheWritesPrice: 0.3,
+		cacheReadsPrice: 0.006,
+		description:
+			"Kimi K3.2 Flash is Kimi's fast, cost-efficient multimodal model with a 1M context window and always-on reasoning for everyday coding, research, and agentic tasks. Available via the Opencode Go plan.",
+	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
 		contextWindow: 262_144,
