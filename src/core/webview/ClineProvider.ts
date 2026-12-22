@@ -3,6 +3,8 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
+import { PendingChangesManager } from "../../integrations/editor/PendingChangesManager"
+import { DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT, DEFAULT_MAX_WORKSPACE_FILES } from "@roo-code/types"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
@@ -66,10 +68,15 @@ import {
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 	DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_SANDBOX_ENABLED,
+	DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+	DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+	DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
 	DEFAULT_TASK_TITLE_GENERATION_ENABLED,
+	DEFAULT_BROWSER_SETTINGS,
 	ORGANIZATION_ALLOW_ALL,
 	DEFAULT_MODES,
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
@@ -78,6 +85,7 @@ import {
 	isRetiredProvider,
 	modelIdKeys,
 	providerIdentifiers,
+	reasoningEffortsExtended,
 } from "@roo-code/types"
 import { RateLimitClock, createRateLimitClock } from "../task/RateLimitClock"
 import { TaskRegistry } from "../task/TaskRegistry"
@@ -167,6 +175,7 @@ import {
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { readFileWithMissingRetry } from "../task-persistence/readFileWithMissingRetry"
 import { TaskTitleService } from "../task-title/TaskTitleService"
+import { ScheduleService } from "../../services/schedule/ScheduleService"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
@@ -240,6 +249,10 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"awsModelContextWindow",
 ])
 
+// Reasoning level switches the composer can write. Cleared with null/undefined like the
+// reset-only keys above, but a valid level may be set because the effort picker needs it.
+const PROFILE_REASONING_PATCH_KEYS: ReadonlySet<string> = new Set(["reasoningEffort", "enableReasoningEffort"])
+
 type GetStateOptions = {
 	includeTaskHistory?: boolean
 }
@@ -273,6 +286,7 @@ export class ClineProvider
 	>()
 	private nextThemeFixtureProbeId = 0
 	private view?: vscode.WebviewView | vscode.WebviewPanel
+	private markdownPreviewPanel?: vscode.WebviewPanel
 	private taskRegistry = new TaskRegistry()
 	private taskScheduler = new TaskScheduler()
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
@@ -435,6 +449,7 @@ export class ClineProvider
 	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
+	private readonly scheduleService: ScheduleService
 
 	/**
 	 * Mode -> profile id choices made by this window. The persisted mode map in
@@ -542,6 +557,24 @@ export class ClineProvider
 		})
 
 		this.marketplaceManager = new MarketplaceManager(this.context, this.customModesManager)
+
+		this.scheduleService = new ScheduleService(this.context?.globalState, async (job) => {
+			if (this._disposed) {
+				return
+			}
+			try {
+				const activeTask = this.getCurrentTask()
+				if (job.kind === "timer" && job.taskId && activeTask && activeTask.taskId === job.taskId) {
+					await activeTask.submitUserMessage(job.prompt)
+				} else {
+					await this.createTask(job.prompt)
+				}
+			} catch (error) {
+				this.log(
+					`[ScheduleService] Failed to execute scheduled job '${job.id}': ${error instanceof Error ? error.message : String(error)}`,
+				)
+			}
+		})
 
 		// Forward <most> task events to the provider.
 		// We do something fairly similar for the IPC-based API.
@@ -1029,6 +1062,8 @@ export class ClineProvider
 		}
 
 		this._disposed = true
+		this.markdownPreviewPanel?.dispose()
+		this.markdownPreviewPanel = undefined
 		this._postStateToWebviewThrottled.cancel()
 		this.stopWebviewWatchdog()
 		this.diagnosticsRecorder.record({ boundary: "provider", phase: "start", type: "dispose" })
@@ -1079,6 +1114,7 @@ export class ClineProvider
 		await this.marketplaceManager?.cleanup()
 		this.customModesManager?.dispose()
 		this.taskTitleService.dispose()
+		this.scheduleService.dispose()
 		this.taskHistoryStore.dispose()
 		this.log("Disposed all disposables")
 		ClineProvider.activeInstances.delete(this)
@@ -1088,6 +1124,10 @@ export class ClineProvider
 		this.removeAllListeners()
 
 		McpServerManager.unregisterProvider(this)
+	}
+
+	public getScheduleService(): ScheduleService {
+		return this.scheduleService
 	}
 
 	public get isViewVisible(): boolean {
@@ -1355,6 +1395,17 @@ export class ClineProvider
 		this.setWebviewMessageListener(webviewView)
 		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
+		this.webviewDisposables.push(
+			PendingChangesManager.getInstance().onDidChangePendingChanges((pendingChanges) => {
+				// The manager broadcasts every tracked file; keep only the focused task's edits so
+				// one task view never lists files another task wrote.
+				const taskId = this.getCurrentTask()?.taskId
+				void this.postMessageToWebview({
+					type: "pendingChanges",
+					pendingChanges: taskId ? pendingChanges.filter((change) => change.taskId === taskId) : [],
+				})
+			}),
+		)
 
 		// Detect a dead webview renderer process (gray screen) via heartbeat timeout.
 		this.startWebviewWatchdog()
@@ -1898,7 +1949,83 @@ export class ClineProvider
 	 * @returns A template string literal containing the HTML that should be
 	 * rendered within the webview panel
 	 */
-	private async getWebviewHtml(webview: vscode.Webview): Promise<string> {
+	public async openMarkdownPreviewPanel(markdown: string, title?: string): Promise<void> {
+		const panelTitle = title?.trim() || "Zoo Code Preview"
+		const state = await this.getState().catch(() => undefined)
+		const language = state?.language
+
+		if (this.markdownPreviewPanel) {
+			this.markdownPreviewPanel.title = panelTitle
+			this.markdownPreviewPanel.reveal(vscode.ViewColumn.One, false)
+			await this.markdownPreviewPanel.webview.postMessage({
+				type: "updateMarkdownPreview",
+				markdown,
+				title: panelTitle,
+				language,
+			})
+			return
+		}
+
+		const resourceRoots = [this.contextProxy.extensionUri]
+		if (vscode.workspace.workspaceFolders) {
+			resourceRoots.push(...vscode.workspace.workspaceFolders.map((folder) => folder.uri))
+		}
+
+		const panel = vscode.window.createWebviewPanel(
+			"zoo-code.markdownPreview",
+			panelTitle,
+			{ viewColumn: vscode.ViewColumn.One, preserveFocus: false },
+			{
+				enableScripts: true,
+				retainContextWhenHidden: true,
+				localResourceRoots: resourceRoots,
+			},
+		)
+
+		this.markdownPreviewPanel = panel
+
+		panel.onDidDispose(() => {
+			if (this.markdownPreviewPanel === panel) {
+				this.markdownPreviewPanel = undefined
+			}
+		})
+
+		panel.webview.onDidReceiveMessage(async (rawMsg: { type?: string; text?: string; values?: unknown }) => {
+			if (!rawMsg || typeof rawMsg.type !== "string") {
+				return
+			}
+			if (rawMsg.type === "copyMarkdownPreview" && typeof rawMsg.text === "string") {
+				await vscode.env.clipboard.writeText(rawMsg.text)
+				return
+			}
+			if (rawMsg.type === "openMarkdownSource" && typeof rawMsg.text === "string") {
+				try {
+					const tempFilePath = path.join(os.tmpdir(), `roo-preview-${Date.now()}.md`)
+					await fs.writeFile(tempFilePath, rawMsg.text, "utf8")
+					const doc = await vscode.workspace.openTextDocument(tempFilePath)
+					await vscode.window.showTextDocument(doc, { preview: false })
+				} catch (error) {
+					const msg = error instanceof Error ? error.message : String(error)
+					vscode.window.showErrorMessage(`Failed to open markdown source: ${msg}`)
+				}
+				return
+			}
+			if (rawMsg.type === "openFile") {
+				await webviewMessageHandler(this, rawMsg as WebviewMessage)
+			}
+		})
+
+		panel.webview.html = await this.getWebviewHtml(panel.webview, {
+			markdown,
+			title: panelTitle,
+			language,
+		})
+	}
+
+	private async getWebviewHtml(
+		webview: vscode.Webview,
+		previewPayload?: { markdown: string; title?: string; language?: string },
+	): Promise<string> {
 		// Get the local path to main script run in the webview,
 		// then convert it to a uri we can use in the webview.
 
@@ -1932,6 +2059,15 @@ export class ClineProvider
 		in meta tag we add nonce attribute: A cryptographic nonce (only used once) to allow scripts. The server must generate a unique nonce value each time it transmits a policy. It is critical to provide a nonce that cannot be guessed as bypassing a resource's policy is otherwise trivial.
 		*/
 		const nonce = getNonce()
+		const imgSrc = previewPayload
+			? `${webview.cspSource} https: data:`
+			: `${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com https://raw.githubusercontent.com https://user-images.githubusercontent.com https://github.com data:`
+		const previewBootstrap = previewPayload
+			? `\n\t\t\t\twindow.ZOO_MARKDOWN_PREVIEW = ${JSON.stringify(previewPayload)
+					.replace(/</g, "\\u003c")
+					.replace(/\u2028/g, "\\u2028")
+					.replace(/\u2029/g, "\\u2029")}`
+			: ""
 
 		// Tip: Install the es6-string-html VS Code extension to enable code highlighting below
 		return /*html*/ `
@@ -1941,15 +2077,15 @@ export class ClineProvider
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
             <meta name="theme-color" content="#000000">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:; media-src ${webview.cspSource}; script-src ${webview.cspSource} 'wasm-unsafe-eval' 'nonce-${nonce}' 'strict-dynamic'; connect-src ${webview.cspSource} https://us.i.posthog.com;">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${imgSrc}; media-src ${webview.cspSource}; frame-src data:; script-src ${webview.cspSource} 'wasm-unsafe-eval' 'nonce-${nonce}' 'strict-dynamic'; connect-src ${webview.cspSource} https://us.i.posthog.com;">
             <link rel="stylesheet" type="text/css" href="${stylesUri}">
 			<link href="${codiconsUri}" rel="stylesheet" />
 			<script nonce="${nonce}">
 				window.IMAGES_BASE_URI = "${imagesUri}"
 				window.AUDIO_BASE_URI = "${audioUri}"
-				window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
+				window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"${previewBootstrap}
 			</script>
-            <title>Zoo Code</title>
+            <title>${previewPayload ? "Zoo Code Preview" : "Zoo Code"}</title>
           </head>
           <body>
             <noscript>You need to enable JavaScript to run this app.</noscript>
@@ -2235,7 +2371,31 @@ export class ClineProvider
 					const merged: Record<string, unknown> = { ...stored, apiProvider: storedProvider }
 
 					for (const [key, value] of Object.entries(patch)) {
-						if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
+						if (PROFILE_REASONING_PATCH_KEYS.has(key)) {
+							if (key === "reasoningEffort") {
+								if (value === null || value === undefined) {
+									delete merged[key]
+									continue
+								}
+
+								if (
+									typeof value !== "string" ||
+									(value !== "disable" &&
+										!reasoningEffortsExtended.includes(
+											value as (typeof reasoningEffortsExtended)[number],
+										))
+								) {
+									throw new Error(`Key "reasoningEffort" must be a known level or null`)
+								}
+							} else if (value === null || value === undefined) {
+								delete merged[key]
+								continue
+							} else if (typeof value !== "boolean") {
+								throw new Error(`Key "enableReasoningEffort" must be a boolean or null`)
+							}
+
+							merged[key] = value
+						} else if (PROFILE_MODEL_ID_PATCH_KEYS.has(key)) {
 							if (typeof value !== "string" || value.length === 0) {
 								throw new Error(`Key "${key}" must be a non-empty string in a model patch`)
 							}
@@ -3084,6 +3244,13 @@ export class ClineProvider
 			alwaysAllowWriteProtected,
 			allowedWriteFiles,
 			alwaysAllowExecute,
+			alwaysAllowExecuteOutsideWorkspace,
+			alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace,
+			browserToolEnabled,
+			browserHeadless,
+			browserUseSystemChrome,
+			browserViewportSize,
 			destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands,
 			allowedCommands,
@@ -3117,6 +3284,10 @@ export class ClineProvider
 			terminalZdotdir,
 			terminalProfile,
 			execaShellPath,
+			terminalSandboxEnabled,
+			terminalSandboxAllowNetwork,
+			terminalSandboxWritablePaths,
+			terminalSandboxAllowedHosts,
 			mcpEnabled,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3125,6 +3296,7 @@ export class ClineProvider
 			currentApiConfigName,
 			listApiConfigMeta,
 			pinnedApiConfigs,
+			pinnedModels,
 			mode,
 			customModePrompts,
 			customSupportPrompts,
@@ -3172,6 +3344,11 @@ export class ClineProvider
 			imageGenerationProvider,
 			openRouterImageApiKey,
 			openRouterImageGenerationSelectedModel,
+			webSearchProvider,
+			webSearchApiKey,
+			subagentApiConfigName,
+			autoMemoryEnabled,
+			lifecycleHooksJson,
 			lockApiConfigAcrossModes,
 			autoCloseZooOpenedFiles,
 			autoCloseZooOpenedFilesAfterUserEdited,
@@ -3259,6 +3436,13 @@ export class ClineProvider
 			alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? false,
 			allowedWriteFiles: allowedWriteFiles ?? [],
 			alwaysAllowExecute: alwaysAllowExecute ?? false,
+			alwaysAllowExecuteOutsideWorkspace: alwaysAllowExecuteOutsideWorkspace ?? false,
+			alwaysAllowBrowser: alwaysAllowBrowser ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace: alwaysAllowBrowserOutsideWorkspace ?? false,
+			browserToolEnabled: browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			browserHeadless: browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
+			browserUseSystemChrome: browserUseSystemChrome ?? DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
+			browserViewportSize: browserViewportSize ?? DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 			destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands: alwaysDenyUnapprovedCommands ?? false,
 			alwaysAllowMcp: alwaysAllowMcp ?? false,
@@ -3267,7 +3451,7 @@ export class ClineProvider
 			allowedMaxRequests,
 			allowedMaxCost,
 			autoCondenseContext: autoCondenseContext ?? true,
-			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
+			autoCondenseContextPercent: autoCondenseContextPercent ?? DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
@@ -3308,6 +3492,10 @@ export class ClineProvider
 			terminalZdotdir: terminalZdotdir ?? false,
 			terminalProfile,
 			execaShellPath,
+			terminalSandboxEnabled: terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+			terminalSandboxAllowNetwork: terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+			terminalSandboxWritablePaths: terminalSandboxWritablePaths ?? DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+			terminalSandboxAllowedHosts: terminalSandboxAllowedHosts ?? DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 			mcpEnabled: mcpEnabled ?? true,
 			"mcp.dynamicLoad.threshold": mcpDynamicLoadThreshold,
 			"mcp.dynamicLoad.initialK": mcpDynamicLoadInitialK,
@@ -3316,6 +3504,7 @@ export class ClineProvider
 			currentApiConfigName: currentTask ? currentTaskApiConfigName : currentApiConfigName,
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
+			pinnedModels: pinnedModels ?? {},
 			mode: currentTaskMode ?? mode ?? defaultModeSlug,
 			customModePrompts: customModePrompts ?? {},
 			customSupportPrompts: customSupportPrompts ?? {},
@@ -3325,7 +3514,7 @@ export class ClineProvider
 			experiments: experiments ?? experimentDefault,
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
 			maxOpenTabsContext: maxOpenTabsContext ?? 20,
-			maxWorkspaceFiles: maxWorkspaceFiles ?? 200,
+			maxWorkspaceFiles: maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES,
 			cwd,
 			disabledTools,
 			telemetrySetting,
@@ -3391,6 +3580,11 @@ export class ClineProvider
 			imageGenerationProvider,
 			openRouterImageApiKey,
 			openRouterImageGenerationSelectedModel,
+			webSearchProvider: webSearchProvider ?? "duckduckgo",
+			webSearchApiKey,
+			subagentApiConfigName,
+			autoMemoryEnabled: autoMemoryEnabled ?? true,
+			lifecycleHooksJson,
 			autoCloseZooOpenedFiles: autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 			autoCloseZooOpenedFilesAfterUserEdited:
 				autoCloseZooOpenedFilesAfterUserEdited ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
@@ -3517,6 +3711,12 @@ export class ClineProvider
 		// synchronous, so nothing can suspend between these reads.
 		const approvalPolicy = {
 			alwaysAllowExecute: this.contextProxy.getValue("alwaysAllowExecute") ?? false,
+			alwaysAllowExecuteOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowExecuteOutsideWorkspace") ?? false,
+			alwaysAllowBrowser:
+				this.contextProxy.getValue("alwaysAllowBrowser") ?? DEFAULT_BROWSER_SETTINGS.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace:
+				this.contextProxy.getValue("alwaysAllowBrowserOutsideWorkspace") ?? false,
 			autoApprovalEnabled: this.contextProxy.getValue("autoApprovalEnabled") ?? false,
 			destructiveCommandGuardEnabled:
 				this.contextProxy.getValue("destructiveCommandGuardEnabled") ??
@@ -3569,6 +3769,14 @@ export class ClineProvider
 			alwaysAllowWriteProtected: approvalPolicy.alwaysAllowWriteProtected,
 			allowedWriteFiles: approvalPolicy.allowedWriteFiles,
 			alwaysAllowExecute: approvalPolicy.alwaysAllowExecute,
+			alwaysAllowExecuteOutsideWorkspace: approvalPolicy.alwaysAllowExecuteOutsideWorkspace,
+			alwaysAllowBrowser: approvalPolicy.alwaysAllowBrowser,
+			alwaysAllowBrowserOutsideWorkspace: approvalPolicy.alwaysAllowBrowserOutsideWorkspace,
+			browserToolEnabled: stateValues.browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
+			browserHeadless: stateValues.browserHeadless ?? DEFAULT_BROWSER_SETTINGS.browserHeadless,
+			browserUseSystemChrome:
+				stateValues.browserUseSystemChrome ?? DEFAULT_BROWSER_SETTINGS.browserUseSystemChrome,
+			browserViewportSize: stateValues.browserViewportSize ?? DEFAULT_BROWSER_SETTINGS.browserViewportSize,
 			destructiveCommandGuardEnabled: approvalPolicy.destructiveCommandGuardEnabled,
 			alwaysDenyUnapprovedCommands: approvalPolicy.alwaysDenyUnapprovedCommands,
 			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
@@ -3580,7 +3788,7 @@ export class ClineProvider
 			allowedMaxRequests: stateValues.allowedMaxRequests,
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
-			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 100,
+			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? DEFAULT_AUTO_CONDENSE_CONTEXT_PERCENT,
 			taskHistory: includeTaskHistory ? this.taskHistoryStore.getAll() : [],
 			// Composed from the global and workspace layers, scoped to the window's first
 			// folder. Display shows exactly these values. Enforcement re-composes the pair
@@ -3619,6 +3827,13 @@ export class ClineProvider
 			terminalZdotdir: stateValues.terminalZdotdir ?? false,
 			terminalProfile: stateValues.terminalProfile,
 			execaShellPath: stateValues.execaShellPath ?? "",
+			terminalSandboxEnabled: stateValues.terminalSandboxEnabled ?? DEFAULT_TERMINAL_SANDBOX_ENABLED,
+			terminalSandboxAllowNetwork:
+				stateValues.terminalSandboxAllowNetwork ?? DEFAULT_TERMINAL_SANDBOX_ALLOW_NETWORK,
+			terminalSandboxWritablePaths:
+				stateValues.terminalSandboxWritablePaths ?? DEFAULT_TERMINAL_SANDBOX_WRITABLE_PATHS,
+			terminalSandboxAllowedHosts:
+				stateValues.terminalSandboxAllowedHosts ?? DEFAULT_TERMINAL_SANDBOX_ALLOWED_HOSTS,
 			mode: stateValues.mode ?? defaultModeSlug,
 			language: stateValues.language ?? formatLanguage(vscode.env.language),
 			mcpEnabled: stateValues.mcpEnabled ?? true,
@@ -3627,6 +3842,7 @@ export class ClineProvider
 			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
 			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
 			pinnedApiConfigs: stateValues.pinnedApiConfigs ?? {},
+			pinnedModels: stateValues.pinnedModels ?? {},
 			modeApiConfigs: stateValues.modeApiConfigs ?? ({} as Record<Mode, string>),
 			customModePrompts: stateValues.customModePrompts ?? {},
 			customSupportPrompts: stateValues.customSupportPrompts ?? {},
@@ -3635,7 +3851,7 @@ export class ClineProvider
 			autoApprovalEnabled: approvalPolicy.autoApprovalEnabled,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
-			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
+			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? DEFAULT_MAX_WORKSPACE_FILES,
 			disabledTools: stateValues.disabledTools,
 			telemetrySetting: stateValues.telemetrySetting || "unset",
 			showRooIgnoredFiles: stateValues.showRooIgnoredFiles ?? false,
@@ -3690,6 +3906,11 @@ export class ClineProvider
 			imageGenerationProvider: stateValues.imageGenerationProvider,
 			openRouterImageApiKey: stateValues.openRouterImageApiKey,
 			openRouterImageGenerationSelectedModel: stateValues.openRouterImageGenerationSelectedModel,
+			webSearchProvider: stateValues.webSearchProvider,
+			webSearchApiKey: stateValues.webSearchApiKey,
+			subagentApiConfigName: stateValues.subagentApiConfigName,
+			autoMemoryEnabled: stateValues.autoMemoryEnabled,
+			lifecycleHooksJson: stateValues.lifecycleHooksJson,
 			autoCloseZooOpenedFiles: stateValues.autoCloseZooOpenedFiles,
 			autoCloseZooOpenedFilesAfterUserEdited: stateValues.autoCloseZooOpenedFilesAfterUserEdited,
 			autoCloseZooOpenedNewFiles: stateValues.autoCloseZooOpenedNewFiles,
@@ -3845,6 +4066,10 @@ export class ClineProvider
 
 	public getSkillsManager(): SkillsManager | undefined {
 		return this.skillsManager
+	}
+
+	public getBrowserToolEnabled(): boolean {
+		return this.contextProxy.getValue("browserToolEnabled") ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled
 	}
 
 	/**
@@ -4600,6 +4825,67 @@ export class ClineProvider
 		if (task) {
 			console.log(`[clearTask] clearing task ${task.taskId}.${task.instanceId}`)
 			await this.removeClineFromStack()
+		}
+	}
+
+	/**
+	 * Immediately dispatches a queued user message, interrupting the active turn if needed
+	 * while preserving any remaining queued messages across rehydration.
+	 */
+	public async sendQueuedMessageNow(messageId: string): Promise<void> {
+		const task = this.getCurrentTask()
+		if (!task) {
+			return
+		}
+
+		const target = task.messageQueueService.messages.find((msg) => msg.id === messageId)
+		if (!target) {
+			return
+		}
+
+		const targetSnapshot = { ...target }
+		const remaining = task.messageQueueService.messages
+			.filter((msg) => msg.id !== messageId)
+			.map((msg) => ({ ...msg }))
+
+		if (!task.messageQueueService.removeMessage(messageId)) {
+			return
+		}
+
+		if (task.hasPendingInteractiveAsk()) {
+			task.handleWebviewAskResponse(
+				"messageResponse",
+				targetSnapshot.text,
+				targetSnapshot.images,
+				targetSnapshot.segments,
+			)
+			return
+		}
+
+		await this.cancelTask()
+
+		await pWaitFor(
+			() => {
+				const current = this.getCurrentTask()
+				return Boolean(current?.isInitialized && current.hasPendingInteractiveAsk())
+			},
+			{ timeout: 3_000 },
+		).catch(() => undefined)
+
+		const nextTask = this.getCurrentTask()
+		if (!nextTask) {
+			return
+		}
+
+		nextTask.handleWebviewAskResponse(
+			"messageResponse",
+			targetSnapshot.text,
+			targetSnapshot.images,
+			targetSnapshot.segments,
+		)
+
+		for (const item of remaining) {
+			nextTask.messageQueueService.addMessage(item.text, item.images, item.segments)
 		}
 	}
 

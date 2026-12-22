@@ -2,6 +2,7 @@ import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
+import * as diffLib from "diff"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -44,6 +45,7 @@ import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
 import { ClineProvider } from "./ClineProvider"
+import { PendingChangesManager } from "../../integrations/editor/PendingChangesManager"
 import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
@@ -92,7 +94,7 @@ import { Terminal } from "../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { openFile } from "../../integrations/misc/open-file"
 import { openImage, saveImage } from "../../integrations/misc/image-handler"
-import { selectImages } from "../../integrations/misc/process-images"
+import { selectFiles, selectImages } from "../../integrations/misc/process-images"
 import { getTheme } from "../../integrations/theme/getTheme"
 import { searchWorkspaceFiles } from "../../services/search/file-search"
 import { fileExistsAtPath } from "../../utils/fs"
@@ -109,10 +111,11 @@ import {
 	openGitHubAccountManagement,
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
-import { generatedSegments, normalizeSegments, userText } from "../../shared/mentionSegments"
+import { generatedSegments, normalizeSegments, userSegments, userText } from "../../shared/mentionSegments"
 import { resolveImageMentions } from "../mentions/resolveImageMentions"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
-import { getWorkspacePath } from "../../utils/path"
+import { arePathsEqual, getWorkspacePath } from "../../utils/path"
+import { DIFF_VIEW_URI_SCHEME } from "../../integrations/editor/diffViewUriScheme"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Mode, defaultModeSlug } from "../../shared/modes"
 import { buildApiHandler, type ApiHandler } from "../../api"
@@ -124,6 +127,295 @@ import { getCommand } from "../../utils/commands"
 import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
+
+function extractContentFromNewFilePayload(payload: string): string {
+	const lines = payload.split(/\r?\n/)
+	let inHunk = false
+	const out: string[] = []
+	for (const line of lines) {
+		if (line.startsWith("@@")) {
+			inHunk = true
+			continue
+		}
+		if (!inHunk) {
+			continue
+		}
+		if (line.startsWith("+") || line.startsWith(" ")) {
+			out.push(line.slice(1))
+		}
+	}
+	return inHunk ? out.join("\n") : payload
+}
+
+async function openPendingNewFileDiffPreview(
+	provider: ClineProvider,
+	targetPath: string,
+	cwd: string,
+): Promise<boolean> {
+	const task = provider.getCurrentTask?.()
+	const messages = task?.clineMessages
+	if (!Array.isArray(messages) || (await fileExistsAtPath(targetPath))) {
+		return false
+	}
+
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]
+		if (msg.type !== "ask" || msg.ask !== "tool" || msg.isAnswered || !msg.text) {
+			continue
+		}
+		try {
+			const tool = JSON.parse(msg.text) as { tool?: string; path?: string; content?: string; diff?: string }
+			if (tool.tool !== "newFileCreated" || !tool.path) {
+				continue
+			}
+			const resolvedToolPath = path.isAbsolute(tool.path)
+				? path.normalize(tool.path)
+				: path.resolve(cwd, tool.path)
+			if (!arePathsEqual(resolvedToolPath, targetPath)) {
+				continue
+			}
+			const rawPayload = tool.content ?? tool.diff ?? ""
+			const proposedContent = extractContentFromNewFilePayload(rawPayload)
+			const fileName = path.basename(targetPath)
+			const leftUri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({ query: "" })
+			const rightUri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({
+				query: Buffer.from(proposedContent, "utf-8").toString("base64"),
+			})
+			await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, `${fileName} (Pending)`)
+			return true
+		} catch {
+			// Ignore malformed tool payloads and continue searching.
+		}
+	}
+
+	return false
+}
+
+const DIFF_RECONSTRUCT_EDIT_TOOLS = new Set<string>([
+	"editedExistingFile",
+	"appliedDiff",
+	"newFileCreated",
+	"insertContent",
+	"searchAndReplace",
+	"search_and_replace",
+	"search_replace",
+	"edit",
+	"edit_file",
+	"apply_patch",
+	"apply_diff",
+])
+
+interface MatchingFileEdit {
+	toolName: string
+	diffText?: string
+	originalContent?: string
+}
+
+function pickUnifiedDiffText(content: unknown, diff: unknown): string | undefined {
+	const candidates = [content, diff].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+	for (const candidate of candidates) {
+		try {
+			if (diffLib.parsePatch(candidate).some((p) => p.hunks.length > 0)) {
+				return candidate
+			}
+		} catch {
+			// Try next candidate.
+		}
+	}
+	return candidates[0]
+}
+
+function collectMatchingFileEdits(
+	messages: ClineMessage[] | undefined,
+	targetPath: string,
+	cwd: string,
+	id: { messageId?: string; ts?: number },
+): MatchingFileEdit[] {
+	if (!Array.isArray(messages) || messages.length === 0) {
+		return []
+	}
+
+	let anchorIdx = -1
+	if (id.messageId !== undefined || typeof id.ts === "number") {
+		anchorIdx = messages.findIndex(
+			(m) =>
+				((m.type === "ask" && m.ask === "tool") || (m.type === "say" && m.say === "tool")) &&
+				(id.messageId !== undefined ? m.messageId === id.messageId : m.ts === id.ts),
+		)
+	}
+
+	const startIdx = anchorIdx >= 0 ? anchorIdx : 0
+	const matchingEdits: MatchingFileEdit[] = []
+
+	for (let i = startIdx; i < messages.length; i++) {
+		const msg = messages[i]
+		const isTool =
+			(msg.type === "say" && msg.say === "tool") ||
+			(msg.type === "ask" && msg.ask === "tool" && msg.isAnswered === true)
+		if (!isTool || msg.partial || !msg.text) {
+			continue
+		}
+		try {
+			const parsed = JSON.parse(msg.text) as {
+				tool?: string
+				path?: string
+				diff?: string
+				content?: string
+				originalContent?: unknown
+			}
+			if (!parsed.tool || !DIFF_RECONSTRUCT_EDIT_TOOLS.has(parsed.tool) || !parsed.path) {
+				continue
+			}
+			const resolved = path.isAbsolute(parsed.path)
+				? path.normalize(parsed.path)
+				: cwd
+					? path.resolve(cwd, parsed.path)
+					: path.normalize(parsed.path)
+			if (!arePathsEqual(resolved, targetPath)) {
+				continue
+			}
+			matchingEdits.push({
+				toolName: parsed.tool,
+				diffText: pickUnifiedDiffText(parsed.content, parsed.diff),
+				originalContent: typeof parsed.originalContent === "string" ? parsed.originalContent : undefined,
+			})
+		} catch {
+			// Ignore malformed payloads.
+		}
+	}
+
+	return matchingEdits
+}
+
+function applyUnifiedDiffText(text: string, diffText: string, direction: "forward" | "reverse"): string | null {
+	try {
+		const patches = diffLib.parsePatch(diffText).filter((p) => p.hunks.length > 0)
+		if (patches.length === 0) {
+			return null
+		}
+		let working = text
+		const indices =
+			direction === "reverse"
+				? Array.from({ length: patches.length }, (_, idx) => patches.length - 1 - idx)
+				: Array.from({ length: patches.length }, (_, idx) => idx)
+		for (const idx of indices) {
+			const patchToApply = direction === "reverse" ? diffLib.reversePatch(patches[idx]) : patches[idx]
+			const nextText = diffLib.applyPatch(working, patchToApply, { fuzzFactor: 2 })
+			if (typeof nextText !== "string") {
+				return null
+			}
+			working = nextText
+		}
+		return working
+	} catch {
+		return null
+	}
+}
+
+async function reconstructOriginalContentFromHistory(
+	matchingEdits: MatchingFileEdit[],
+	targetPath: string,
+	diskText: string | null,
+): Promise<string | null> {
+	if (matchingEdits.length === 0) {
+		return null
+	}
+	if (matchingEdits[0].originalContent !== undefined) {
+		return matchingEdits[0].originalContent
+	}
+	if (matchingEdits[0].toolName === "newFileCreated") {
+		return ""
+	}
+
+	let workingText = diskText
+	if (workingText === null) {
+		try {
+			workingText = await fs.readFile(targetPath, "utf-8")
+		} catch {
+			return null
+		}
+	}
+	const initialDiskText = workingText
+
+	for (let i = matchingEdits.length - 1; i >= 0; i--) {
+		const edit = matchingEdits[i]
+		if (edit.originalContent !== undefined) {
+			return edit.originalContent
+		}
+		if (edit.toolName === "newFileCreated") {
+			return ""
+		}
+		if (!edit.diffText) {
+			return null
+		}
+		const reversed = applyUnifiedDiffText(workingText, edit.diffText, "reverse")
+		if (reversed === null) {
+			return null
+		}
+		workingText = reversed
+	}
+
+	return workingText !== initialDiskText ? workingText : null
+}
+
+function reconstructAfterContentFromEdits(baseContent: string, matchingEdits: MatchingFileEdit[]): string | null {
+	let working = baseContent
+	let changed = false
+	for (const edit of matchingEdits) {
+		if (!edit.diffText) {
+			continue
+		}
+		if (edit.toolName === "newFileCreated") {
+			const nextText = extractContentFromNewFilePayload(edit.diffText)
+			if (nextText !== working) {
+				working = nextText
+				changed = true
+			}
+			continue
+		}
+		const applied = applyUnifiedDiffText(working, edit.diffText, "forward")
+		if (applied !== null) {
+			working = applied
+			changed = true
+		} else {
+			break
+		}
+	}
+	return changed && working !== baseContent ? working : null
+}
+
+function extractHunkComparisonPair(matchingEdits: MatchingFileEdit[]): { before: string; after: string } | null {
+	const beforeLines: string[] = []
+	const afterLines: string[] = []
+	for (const edit of matchingEdits) {
+		if (!edit.diffText) {
+			continue
+		}
+		try {
+			const patches = diffLib.parsePatch(edit.diffText)
+			for (const patch of patches) {
+				for (const hunk of patch.hunks) {
+					for (const line of hunk.lines) {
+						if (line.startsWith("-")) {
+							beforeLines.push(line.slice(1))
+						} else if (line.startsWith("+")) {
+							afterLines.push(line.slice(1))
+						} else if (line.startsWith(" ")) {
+							const ctx = line.slice(1)
+							beforeLines.push(ctx)
+							afterLines.push(ctx)
+						}
+					}
+				}
+			}
+		} catch {
+			// Ignore malformed diff blocks.
+		}
+	}
+	const before = beforeLines.join("\n")
+	const after = afterLines.join("\n")
+	return before !== after && (beforeLines.length > 0 || afterLines.length > 0) ? { before, after } : null
+}
 
 // Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
 // setting, awaits a persistence write, then applies the new live telemetry state -- with no
@@ -459,6 +751,96 @@ export const webviewMessageHandler = async (
 		})
 	}
 
+	const handleRevertToMessage = async (messageTs: number): Promise<void> => {
+		const currentCline = provider.getCurrentTask()
+		if (!currentCline) {
+			await vscode.window.showErrorMessage(t("common:errors.message.no_active_task_to_delete"))
+			return
+		}
+
+		const { messageIndex } = findMessageIndices(messageTs, currentCline)
+		if (messageIndex === -1) {
+			await vscode.window.showErrorMessage(t("common:errors.message.message_not_found", { messageTs }))
+			return
+		}
+
+		const taskId = currentCline.taskId
+		const targetMessage = currentCline.clineMessages[messageIndex]
+		const targetText = targetMessage?.text ?? ""
+		const targetImages = targetMessage?.images ?? []
+		const hasCheckpoint = currentCline.clineMessages.some(
+			(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs && Boolean(msg.text),
+		)
+
+		// Reverting to the initial task prompt clears the task back to an empty
+		// composer with the original prompt prefilled (after rolling back changes).
+		if (targetMessage?.say === "task") {
+			if (!currentCline.abort && typeof currentCline.abortTask === "function") {
+				await currentCline.abortTask()
+			}
+			const firstCheckpoint = currentCline.clineMessages.find(
+				(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs && Boolean(msg.text),
+			)
+			if (firstCheckpoint?.text && typeof currentCline.checkpointRestore === "function") {
+				await currentCline.checkpointRestore({
+					ts: messageTs,
+					commitHash: firstCheckpoint.text,
+					mode: "preview",
+					operation: "delete",
+				})
+				PendingChangesManager.getInstance().acceptAll(taskId)
+			} else {
+				await PendingChangesManager.getInstance().rejectAll(taskId, messageTs)
+			}
+
+			if (typeof provider.clearTask === "function") {
+				await provider.clearTask()
+			} else {
+				await (provider as { removeClineFromStack?: () => Promise<void> }).removeClineFromStack?.()
+				await provider.postStateToWebview()
+			}
+		} else if (hasCheckpoint) {
+			await handleDeleteMessageConfirm(messageTs, true)
+			const updatedTask = provider.getCurrentTask()
+			if (updatedTask?.clineMessages.some((msg) => msg.ts === messageTs)) {
+				return
+			}
+			PendingChangesManager.getInstance().acceptAll(taskId)
+		} else {
+			if (!currentCline.abort && typeof currentCline.abortTask === "function") {
+				await currentCline.abortTask()
+			}
+			await PendingChangesManager.getInstance().rejectAll(taskId, messageTs)
+			await handleDeleteMessageConfirm(messageTs, false)
+
+			if (
+				typeof provider.getTaskWithId === "function" &&
+				typeof provider.createTaskWithHistoryItem === "function"
+			) {
+				try {
+					const { historyItem } = await provider.getTaskWithId(taskId)
+					if (historyItem) {
+						await provider.createTaskWithHistoryItem(historyItem)
+					}
+				} catch (error) {
+					console.error("[handleRevertToMessage] Failed to rehydrate task after revert:", error)
+				}
+			}
+		}
+
+		await provider.postMessageToWebview({
+			type: "invoke",
+			invoke: "setChatBoxMessage",
+			text: targetText,
+			images: targetImages,
+			segments: userSegments(targetText),
+		})
+		await provider.postMessageToWebview({
+			type: "action",
+			action: "focusInput",
+		})
+	}
+
 	/**
 	 * Handles confirmed message editing from webview dialog
 	 */
@@ -487,6 +869,41 @@ export const webviewMessageHandler = async (
 
 		try {
 			const targetMessage = currentCline.clineMessages[messageIndex]
+
+			// Editing the initial task prompt rolls back any changes from the first run
+			// and restarts cleanly from the edited first prompt.
+			if (targetMessage?.say === "task") {
+				if (!currentCline.abort && typeof currentCline.abortTask === "function") {
+					await currentCline.abortTask()
+				}
+				const checkpoints = currentCline.clineMessages.filter(
+					(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs && Boolean(msg.text),
+				)
+				const nextCheckpoint = checkpoints[0]
+				if (restoreCheckpoint && nextCheckpoint?.text && typeof currentCline.checkpointRestore === "function") {
+					await currentCline.checkpointRestore({
+						ts: messageTs,
+						commitHash: nextCheckpoint.text,
+						mode: "preview",
+						operation: "delete",
+					})
+					PendingChangesManager.getInstance().acceptAll(currentCline.taskId)
+				} else {
+					if (restoreCheckpoint && !nextCheckpoint) {
+						console.log("[handleEditMessageConfirm] No checkpoint found before message")
+						vscode.window.showWarningMessage("No checkpoint found before this message")
+					}
+					await PendingChangesManager.getInstance().rejectAll(currentCline.taskId, messageTs)
+				}
+
+				if (typeof provider.clearTask === "function") {
+					await provider.clearTask()
+				} else {
+					await (provider as { removeClineFromStack?: () => Promise<void> }).removeClineFromStack?.()
+				}
+				await provider.createTask(editedContent, images, undefined, { segments })
+				return
+			}
 
 			// If checkpoint restoration is requested, find and restore to the last checkpoint before this message
 			if (restoreCheckpoint) {
@@ -629,14 +1046,15 @@ export const webviewMessageHandler = async (
 			const customModes = await provider.customModesManager.getCustomModes()
 			await updateGlobalState("customModes", customModes)
 
-			await provider.postStateToWebview()
+			await Promise.all([
+				provider.postStateToWebview(),
+				getTheme().then((theme) =>
+					provider.postMessageToWebview({ type: "theme", text: JSON.stringify(theme) }),
+				),
+			])
 			void provider.workspaceTracker
 				?.initializeFilePaths()
 				.catch((err) => provider.log(`Workspace initialization error: ${err}`)) // Don't await.
-
-			await getTheme().then((theme) =>
-				provider.postMessageToWebview({ type: "theme", text: JSON.stringify(theme) }),
-			)
 
 			// If MCP Hub is already initialized, update the webview with
 			// current server list.
@@ -645,6 +1063,11 @@ export const webviewMessageHandler = async (
 			if (mcpHub) {
 				await provider.postMessageToWebview({ type: "mcpServers", mcpServers: mcpHub.getAllServers() })
 			}
+
+			await provider.postMessageToWebview({
+				type: "pendingChanges",
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(provider.getCurrentTask()?.taskId),
+			})
 
 			provider.providerSettingsManager
 				.listConfig()
@@ -689,8 +1112,8 @@ export const webviewMessageHandler = async (
 					}
 
 					await Promise.all([
-						await updateGlobalState("listApiConfigMeta", listApiConfig),
-						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
+						updateGlobalState("listApiConfigMeta", listApiConfig),
+						provider.postMessageToWebview({ type: "listApiConfig", listApiConfig }),
 					])
 				})
 				.catch((error) =>
@@ -1249,6 +1672,7 @@ export const webviewMessageHandler = async (
 			// A failed refresh must neither undo a stored save nor keep the webview from getting the result.
 			try {
 				await provider.postStateToWebview()
+				await provider.getCurrentTask()?.reevaluatePendingAutoApproval()
 			} catch (error) {
 				provider.log(
 					`[updateSettings] Could not refresh the webview state: ${error instanceof Error ? error.message : String(error)}`,
@@ -1296,6 +1720,17 @@ export const webviewMessageHandler = async (
 				messageTs: message.messageTs,
 			})
 			break
+		case "selectFiles": {
+			const selected = await selectFiles(message.bool ?? true)
+			await provider.postMessageToWebview({
+				type: "selectedFiles",
+				images: selected.images,
+				filePaths: selected.filePaths,
+				context: message.context,
+				messageTs: message.messageTs,
+			})
+			break
+		}
 		case "exportCurrentTask":
 			const currentTaskId = provider.getCurrentTask()?.taskId
 			if (currentTaskId) {
@@ -1516,6 +1951,24 @@ export const webviewMessageHandler = async (
 		case "requestProviderInfo":
 			await handleRequestProviderInfo(provider, message)
 			break
+		case "openProjectFolder": {
+			const folderPath = typeof message.text === "string" ? message.text.trim() : ""
+			if (folderPath) {
+				try {
+					const stat = await fs.stat(folderPath)
+					if (stat.isDirectory()) {
+						await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folderPath), {
+							forceNewWindow: false,
+						})
+					}
+				} catch {
+					await vscode.commands.executeCommand("workbench.action.files.openFolder")
+				}
+			} else {
+				await vscode.commands.executeCommand("workbench.action.files.openFolder")
+			}
+			break
+		}
 		case RouterModelsMessageType.flushRouterModels: {
 			const { apiConfiguration } = await provider.getState()
 			const routerNameFlush: RouterName = toRouterName(message.text)
@@ -1577,6 +2030,7 @@ export const webviewMessageHandler = async (
 						[providerIdentifiers.deepseek]: {},
 						[providerIdentifiers.moonshot]: {},
 						[providerIdentifiers.opencodeGo]: {},
+						[providerIdentifiers.commandCode]: {},
 						[providerIdentifiers.kenari]: {},
 						[providerIdentifiers.nanogpt]: {},
 						[providerIdentifiers.kimiCode]: {},
@@ -1738,6 +2192,24 @@ export const webviewMessageHandler = async (
 			candidates.push({
 				key: providerIdentifiers.opencodeGo,
 				options: { provider: providerIdentifiers.opencodeGo, apiKey: opencodeGoApiKey },
+			})
+
+			// Command Code's /models endpoint is public, so it is fetched
+			// unconditionally like openrouter/kenari above; the key is still
+			// forwarded when present.
+			const commandCodeApiKey = message?.values?.commandCodeApiKey ?? apiConfiguration.commandCodeApiKey
+
+			if (message?.values?.commandCodeApiKey) {
+				await flushModels(
+					{ provider: providerIdentifiers.commandCode, apiKey: commandCodeApiKey },
+					handlerFor(apiConfiguration, providerIdentifiers.commandCode),
+					true,
+				)
+			}
+
+			candidates.push({
+				key: providerIdentifiers.commandCode,
+				options: { provider: providerIdentifiers.commandCode, apiKey: commandCodeApiKey },
 			})
 
 			// Kenari's /models endpoint is public — it returns the full model list with no
@@ -2107,10 +2579,125 @@ export const webviewMessageHandler = async (
 				rejectOutsideWorkspace()
 				break
 			}
+			if (!fromMarkdown && !message.values?.create) {
+				const cwd = getCurrentCwd()
+				if (await openPendingNewFileDiffPreview(provider, filePath, cwd)) {
+					break
+				}
+			}
 			await openFile(
 				filePath,
 				message.values as { create?: boolean; content?: string; line?: number; fromMarkdown?: boolean },
 			)
+			break
+		}
+		case "openFileDiff": {
+			const rawPath = message.text || ""
+			if (!rawPath) {
+				break
+			}
+			const task = provider.getCurrentTask()
+			const cwd = getCurrentCwd() || task?.cwd || ""
+			let filePath = rawPath
+			if (!path.isAbsolute(filePath)) {
+				if (!cwd) {
+					void vscode.window.showErrorMessage(
+						t("common:errors.could_not_open_file", { errorMessage: t("common:errors.no_workspace") }),
+					)
+					break
+				}
+				filePath = path.resolve(cwd, filePath)
+			}
+			if (await openPendingNewFileDiffPreview(provider, filePath, cwd)) {
+				break
+			}
+			const isRequestedTask = message.taskId === undefined || message.taskId === task?.taskId
+			let originalContent =
+				isRequestedTask && typeof message.messageTs === "number"
+					? findOriginalContent(task?.clineMessages, { ts: message.messageTs, messageId: message.messageId })
+					: null
+			if (originalContent === null) {
+				originalContent = PendingChangesManager.getInstance().getBaselineContent(filePath)
+			}
+			const fileName = path.basename(filePath)
+			const existsOnDisk = await fileExistsAtPath(filePath)
+			const matchingEdits = isRequestedTask
+				? collectMatchingFileEdits(task?.clineMessages, filePath, cwd, {
+						ts: message.messageTs,
+						messageId: message.messageId,
+					})
+				: []
+
+			let diskText: string | null = null
+			if (existsOnDisk) {
+				try {
+					diskText = await fs.readFile(filePath, "utf-8")
+				} catch {
+					diskText = null
+				}
+			}
+
+			if (originalContent === null && existsOnDisk && isRequestedTask) {
+				originalContent = await reconstructOriginalContentFromHistory(matchingEdits, filePath, diskText)
+			}
+
+			const makeVirtualDiffUri = (content: string) =>
+				vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({
+					query: Buffer.from(content, "utf-8").toString("base64"),
+				})
+
+			const revealFirstChange = () => {
+				Promise.resolve(vscode.commands.executeCommand("workbench.action.compareEditor.nextChange")).catch(
+					() => {},
+				)
+			}
+
+			if (originalContent !== null && existsOnDisk) {
+				const leftUri = makeVirtualDiffUri(originalContent)
+				let rightUri: vscode.Uri = vscode.Uri.file(filePath)
+				// If the file on disk matches `originalContent` (e.g. a change from an earlier step was
+				// later reverted on disk), apply the step's diff so VS Code still highlights the diff.
+				if (diskText !== null && diskText === originalContent && matchingEdits.length > 0) {
+					const reconstructedAfter = reconstructAfterContentFromEdits(originalContent, matchingEdits)
+					if (reconstructedAfter !== null) {
+						rightUri = makeVirtualDiffUri(reconstructedAfter)
+					}
+				}
+				await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, `${fileName} (Diff)`)
+				revealFirstChange()
+			} else if (existsOnDisk) {
+				const forwardAfter =
+					diskText !== null && matchingEdits.length > 0
+						? reconstructAfterContentFromEdits(diskText, matchingEdits)
+						: null
+				if (forwardAfter !== null) {
+					await vscode.commands.executeCommand(
+						"vscode.diff",
+						vscode.Uri.file(filePath),
+						makeVirtualDiffUri(forwardAfter),
+						`${fileName} (Diff)`,
+					)
+					revealFirstChange()
+				} else {
+					const hunkPair = matchingEdits.length > 0 ? extractHunkComparisonPair(matchingEdits) : null
+					if (hunkPair) {
+						await vscode.commands.executeCommand(
+							"vscode.diff",
+							makeVirtualDiffUri(hunkPair.before),
+							makeVirtualDiffUri(hunkPair.after),
+							`${fileName} (Diff)`,
+						)
+						revealFirstChange()
+					} else {
+						await openFile(filePath)
+					}
+				}
+			} else if (originalContent !== null) {
+				const leftUri = makeVirtualDiffUri(originalContent)
+				const rightUri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${fileName}`).with({ query: "" })
+				await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, `${fileName} (Deleted)`)
+				revealFirstChange()
+			}
 			break
 		}
 		case "readFileContent": {
@@ -2578,6 +3165,15 @@ export const webviewMessageHandler = async (
 			await handleMessageModificationsOperation(message.value, "delete")
 			break
 		}
+		case "revertToMessage": {
+			if (typeof message.value !== "number" || !message.value) {
+				await vscode.window.showErrorMessage(t("common:errors.message.invalid_timestamp_for_deletion"))
+				break
+			}
+
+			await handleRevertToMessage(message.value)
+			break
+		}
 		case "submitEditedMessage": {
 			if (
 				provider.getCurrentTask() &&
@@ -2609,8 +3205,10 @@ export const webviewMessageHandler = async (
 		}
 
 		case "toggleApiConfigPin":
+		case "toggleModelPin":
 			if (message.text) {
-				const currentPinned = getGlobalState("pinnedApiConfigs") ?? {}
+				const stateKey = message.type === "toggleModelPin" ? "pinnedModels" : "pinnedApiConfigs"
+				const currentPinned = getGlobalState(stateKey) ?? {}
 				const updatedPinned: Record<string, boolean> = { ...currentPinned }
 
 				if (currentPinned[message.text]) {
@@ -2619,7 +3217,7 @@ export const webviewMessageHandler = async (
 					updatedPinned[message.text] = true
 				}
 
-				await updateGlobalState("pinnedApiConfigs", updatedPinned)
+				await updateGlobalState(stateKey, updatedPinned)
 				await provider.postStateToWebview()
 			}
 			break
@@ -2631,6 +3229,7 @@ export const webviewMessageHandler = async (
 		case "autoApprovalEnabled":
 			await updateGlobalState("autoApprovalEnabled", message.bool ?? false)
 			await provider.postStateToWebview()
+			await provider.getCurrentTask()?.reevaluatePendingAutoApproval()
 			break
 		case "enhancePrompt":
 			if (message.text) {
@@ -4155,6 +4754,66 @@ export const webviewMessageHandler = async (
 			await handleRequestRules(provider, getCurrentCwd())
 			break
 		}
+		case "requestPendingChanges": {
+			await provider.postMessageToWebview({
+				type: "pendingChanges",
+				// Scope to the focused task so a task view never lists another task's files.
+				pendingChanges: PendingChangesManager.getInstance().getSummaries(
+					provider.getCurrentTask()?.taskId ?? message.taskId,
+				),
+			})
+			break
+		}
+		case "acceptPendingChange": {
+			if (message.text) {
+				PendingChangesManager.getInstance().acceptFile(message.text)
+			}
+			break
+		}
+		case "rejectPendingChange": {
+			if (message.text) {
+				await PendingChangesManager.getInstance().rejectFile(message.text)
+			}
+			break
+		}
+		case "deletePendingChange": {
+			if (message.text) {
+				await PendingChangesManager.getInstance().deleteFile(message.text)
+			}
+			break
+		}
+		case "acceptAllPendingChanges": {
+			// The task view's Accept all covers this task's files only.
+			PendingChangesManager.getInstance().acceptAll(provider.getCurrentTask()?.taskId)
+			break
+		}
+		case "rejectAllPendingChanges": {
+			await PendingChangesManager.getInstance().rejectAll(provider.getCurrentTask()?.taskId)
+			break
+		}
+		case "subagentWorktreeAction": {
+			const currentTask = provider.getCurrentTask()
+			const subagentId = message.subagentId?.trim()
+			const action = message.subagentWorktreeAction
+			if (!currentTask || !subagentId || (action !== "merge" && action !== "discard")) {
+				break
+			}
+			const { mergeSubagentWorktree, discardSubagentWorktree } = await import("../subagents/SubagentManager")
+			const result =
+				action === "merge"
+					? await mergeSubagentWorktree({ parentTaskId: currentTask.taskId, subagentId })
+					: await discardSubagentWorktree({ parentTaskId: currentTask.taskId, subagentId })
+			if (result.ok) {
+				await currentTask.updateSubagentWorktreeResolution(
+					subagentId,
+					action === "merge" ? "merged" : "discarded",
+				)
+				vscode.window.showInformationMessage(result.message)
+			} else {
+				vscode.window.showErrorMessage(result.message)
+			}
+			break
+		}
 		case "createRule": {
 			await handleCreateRule(provider, getCurrentCwd(), message)
 			break
@@ -4362,6 +5021,10 @@ export const webviewMessageHandler = async (
 			provider.getCurrentTask()?.messageQueueService.removeMessage(message.text ?? "")
 			break
 		}
+		case "sendQueuedMessageNow": {
+			await provider.sendQueuedMessageNow(message.text ?? "")
+			break
+		}
 		case "editQueuedMessage": {
 			const edit = editQueuedMessagePayloadSchema.safeParse(message.payload)
 			if (edit.success) {
@@ -4423,15 +5086,26 @@ export const webviewMessageHandler = async (
 		case "openMarkdownPreview": {
 			if (message.text) {
 				try {
-					const tmpDir = os.tmpdir()
-					const timestamp = Date.now()
-					const tempFileName = `roo-preview-${timestamp}.md`
-					const tempFilePath = path.join(tmpDir, tempFileName)
+					const headingMatch = message.text.match(/^\s*#{1,3}\s+(.+)$/m)
+					const rawHeading = headingMatch?.[1]?.trim()
+					const derivedTitle = rawHeading
+						? rawHeading.length > 60
+							? `${rawHeading.slice(0, 57)}…`
+							: rawHeading
+						: undefined
+					if (typeof provider.openMarkdownPreviewPanel === "function") {
+						await provider.openMarkdownPreviewPanel(message.text, derivedTitle)
+					} else {
+						const tmpDir = os.tmpdir()
+						const timestamp = Date.now()
+						const tempFileName = `roo-preview-${timestamp}.md`
+						const tempFilePath = path.join(tmpDir, tempFileName)
 
-					await fs.writeFile(tempFilePath, message.text, "utf8")
+						await fs.writeFile(tempFilePath, message.text, "utf8")
 
-					const doc = await vscode.workspace.openTextDocument(tempFilePath)
-					await vscode.commands.executeCommand("markdown.showPreview", doc.uri)
+						const doc = await vscode.workspace.openTextDocument(tempFilePath)
+						await vscode.commands.executeCommand("markdown.showPreview", doc.uri)
+					}
 				} catch (error) {
 					const errorMessage = error instanceof Error ? error.message : String(error)
 					provider.log(`Error opening markdown preview: ${errorMessage}`)

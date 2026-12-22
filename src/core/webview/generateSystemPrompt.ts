@@ -1,5 +1,5 @@
 import * as vscode from "vscode"
-import type { ModelInfo } from "@roo-code/types"
+import { DEFAULT_BROWSER_SETTINGS, type ModelInfo } from "@roo-code/types"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { defaultModeSlug } from "../../shared/modes"
 import { buildApiHandler } from "../../api"
@@ -29,6 +29,7 @@ export const generateSystemPrompt = async (provider: ClineProvider, message: Web
 		language,
 		enableSubfolderRules,
 		disabledTools,
+		browserToolEnabled,
 	} = await provider.getState()
 
 	const diffStrategy = new MultiSearchReplaceDiffStrategy()
@@ -104,6 +105,7 @@ export const generateSystemPrompt = async (provider: ClineProvider, message: Web
 		rooIgnoreInstructions,
 		{
 			todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
+			browserToolEnabled: browserToolEnabled ?? DEFAULT_BROWSER_SETTINGS.browserToolEnabled,
 			useAgentRules: vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ?? true,
 			enableSubfolderRules: enableSubfolderRules ?? false,
 			newTaskRequireTodos: vscode.workspace

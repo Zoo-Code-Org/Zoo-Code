@@ -371,6 +371,17 @@ describe("getRulesSection", () => {
 		expect(result).toContain("The user may provide a file's contents directly")
 	})
 
+	it("prefers code_navigation over whole-file reads when it is available", () => {
+		const result = getRulesSection(cwd, settings, policyFor(["read"]))
+		expect(result).toContain("Prefer code_navigation")
+		expect(result).toContain("instead of full-file reads")
+	})
+
+	it("omits the code_navigation preference when code_navigation is absent", () => {
+		const result = getRulesSection(cwd, settings, policyFor(["command"]))
+		expect(result).not.toContain("Prefer code_navigation")
+	})
+
 	it("keeps a stable RULES baseline", () => {
 		// duplicate guard: ensure the describe still asserts a stable baseline even if other tests change
 		const result = getRulesSection(cwd, settings, policyFor(["read", "edit", "command"]))

@@ -20,7 +20,7 @@ describe("getFullModeDetails", () => {
 		const result = await getFullModeDetails("debug")
 		expect(result).toMatchObject({
 			slug: "debug",
-			name: "🪲 Debug",
+			name: "Debug",
 			roleDefinition:
 				"You are Zoo, an expert software debugger specializing in systematic problem diagnosis and resolution.",
 		})

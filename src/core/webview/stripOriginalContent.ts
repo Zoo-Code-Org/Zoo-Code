@@ -4,7 +4,19 @@ import type { ClineMessage, ExtensionMessage } from "@roo-code/types"
 // metadata such as `isAnswered` and `partial` is always taken from the current message.
 const cache = new WeakMap<ClineMessage, { source: string; strippedText: string | undefined }>()
 
-const FILE_EDIT_TOOLS = new Set<unknown>(["editedExistingFile", "appliedDiff", "newFileCreated"])
+const FILE_EDIT_TOOLS = new Set<unknown>([
+	"editedExistingFile",
+	"appliedDiff",
+	"newFileCreated",
+	"insertContent",
+	"searchAndReplace",
+	"search_and_replace",
+	"search_replace",
+	"edit",
+	"edit_file",
+	"apply_patch",
+	"apply_diff",
+])
 
 function isToolMessage(message: ClineMessage): boolean {
 	return (message.type === "ask" && message.ask === "tool") || (message.type === "say" && message.say === "tool")

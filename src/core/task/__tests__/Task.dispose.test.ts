@@ -439,6 +439,19 @@ describe("Task dispose method", () => {
 		// Verify total listener count is 0
 		expect(task.eventNames().length).toBe(0)
 	})
+
+	test("dispose aborts and clears active terminalProcesses", async () => {
+		const procA = { abort: vi.fn(), continue: vi.fn() }
+		const procB = { abort: vi.fn(), continue: vi.fn() }
+		task.terminalProcesses.set("call_1", procA as never)
+		task.terminalProcesses.set("call_2", procB as never)
+
+		await task.dispose()
+
+		expect(procA.abort).toHaveBeenCalledTimes(1)
+		expect(procB.abort).toHaveBeenCalledTimes(1)
+		expect(task.terminalProcesses.size).toBe(0)
+	})
 })
 
 describe("Task.run() idempotency", () => {

@@ -20,8 +20,10 @@ import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
 import { Task } from "../../core/task/Task"
 
 import { DecorationController } from "./DecorationController"
+import { DIFF_VIEW_URI_SCHEME } from "./diffViewUriScheme"
+import { PendingChangesManager } from "./PendingChangesManager"
 
-export const DIFF_VIEW_URI_SCHEME = "cline-diff"
+export { DIFF_VIEW_URI_SCHEME }
 export const DIFF_VIEW_LABEL_CHANGES = "Original ↔ Zoo's Changes"
 
 // TODO: https://github.com/cline/cline/pull/3354
@@ -429,6 +431,19 @@ export class DiffViewProvider {
 
 		// Just in case the new content has a mix of varying EOL characters.
 		const normalizedNewContent = this.newContent.replace(/\r\n|\n/g, newContentEOL)
+
+		const task = this.taskRef.deref()
+		PendingChangesManager.getInstance().recordChange({
+			absolutePath,
+			relPath: this.relPath,
+			baselineContent: this.originalContent ?? "",
+			currentContent: normalizedEditedContent,
+			isNewFile: this.editType === "create",
+			// The task view groups pending files by task; a disposed task still leaves edits on disk,
+			// so the id is read here rather than looked up when the webview asks.
+			taskId: task?.taskId,
+			autoApproved: task?.consumeAutoApprovedToolPath?.(absolutePath),
+		})
 
 		if (normalizedEditedContent !== normalizedNewContent) {
 			// User made changes before approving edit.
@@ -1110,6 +1125,9 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		await this.closeAllDiffViews()
+		if (this.relPath) {
+			this.taskRef.deref()?.discardAutoApprovedToolPath?.(path.resolve(this.cwd, this.relPath))
+		}
 		this.editType = undefined
 		this.isEditing = false
 		this.originalContent = undefined
@@ -1217,6 +1235,19 @@ export class DiffViewProvider {
 		this.userEdits = undefined
 		this.relPath = relPath
 		this.newContent = content
+
+		if (this.editType !== undefined) {
+			const task = this.taskRef.deref()
+			PendingChangesManager.getInstance().recordChange({
+				absolutePath,
+				relPath,
+				baselineContent: this.originalContent ?? "",
+				currentContent: content,
+				isNewFile: this.editType === "create",
+				taskId: task?.taskId,
+				autoApproved: task?.consumeAutoApprovedToolPath?.(absolutePath),
+			})
+		}
 
 		return {
 			newProblemsMessage,

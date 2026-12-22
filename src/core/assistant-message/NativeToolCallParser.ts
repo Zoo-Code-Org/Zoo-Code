@@ -560,10 +560,16 @@ export class NativeToolCallParser {
 				break
 
 			case "ask_followup_question":
-				if (partialArgs.question !== undefined || partialArgs.follow_up !== undefined) {
+				if (
+					partialArgs.question !== undefined ||
+					partialArgs.follow_up !== undefined ||
+					partialArgs.questions !== undefined
+				) {
 					nativeArgs = {
 						question: partialArgs.question,
 						follow_up: Array.isArray(partialArgs.follow_up) ? partialArgs.follow_up : undefined,
+						multi_select: this.coerceOptionalBoolean(partialArgs.multi_select),
+						questions: Array.isArray(partialArgs.questions) ? partialArgs.questions : undefined,
 					}
 				}
 				break
@@ -592,6 +598,17 @@ export class NativeToolCallParser {
 						prompt: partialArgs.prompt,
 						path: partialArgs.path,
 						image: partialArgs.image,
+					}
+				}
+				break
+
+			case "browser_action":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						url: partialArgs.url,
+						coordinate: partialArgs.coordinate,
+						text: partialArgs.text,
 					}
 				}
 				break
@@ -654,6 +671,15 @@ export class NativeToolCallParser {
 			case "mcp_load":
 				if (partialArgs.query !== undefined) {
 					nativeArgs = { query: partialArgs.query }
+				}
+				break
+
+			case "load_tools":
+				if (partialArgs.names !== undefined || partialArgs.query !== undefined) {
+					nativeArgs = {
+						names: partialArgs.names,
+						query: partialArgs.query,
+					}
 				}
 				break
 
@@ -729,6 +755,156 @@ export class NativeToolCallParser {
 				}
 				break
 
+			case "run_subagents":
+				if (partialArgs.tasks !== undefined || partialArgs.max_turns !== undefined) {
+					nativeArgs = {
+						tasks: Array.isArray(partialArgs.tasks) ? partialArgs.tasks : undefined,
+						max_turns: partialArgs.max_turns,
+					}
+				}
+				break
+
+			case "message_subagent":
+				if (partialArgs.subagent_id !== undefined || partialArgs.message !== undefined) {
+					nativeArgs = {
+						subagent_id: partialArgs.subagent_id,
+						message: partialArgs.message,
+						max_turns: partialArgs.max_turns,
+					}
+				}
+				break
+
+			case "manage_subagent_worktree":
+				if (partialArgs.subagent_id !== undefined || partialArgs.action !== undefined) {
+					nativeArgs = {
+						subagent_id: partialArgs.subagent_id,
+						action: partialArgs.action,
+					}
+				}
+				break
+
+			case "fetch_url":
+				if (partialArgs.url !== undefined) {
+					nativeArgs = {
+						url: partialArgs.url,
+						max_chars: partialArgs.max_chars,
+						raw: this.coerceOptionalBoolean(partialArgs.raw),
+					}
+				}
+				break
+
+			case "web_search":
+				if (partialArgs.query !== undefined) {
+					nativeArgs = {
+						query: partialArgs.query,
+						max_results: partialArgs.max_results,
+					}
+				}
+				break
+
+			case "get_diagnostics":
+				nativeArgs = {
+					path: partialArgs.path,
+					severity: partialArgs.severity,
+				}
+				break
+
+			case "code_navigation":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						path: partialArgs.path,
+						line: partialArgs.line,
+						character: partialArgs.character,
+						query: partialArgs.query,
+					}
+				}
+				break
+
+			case "present_plan":
+				if (partialArgs.title !== undefined || partialArgs.plan !== undefined) {
+					nativeArgs = {
+						title: partialArgs.title,
+						plan: partialArgs.plan,
+						target_mode: partialArgs.target_mode,
+					}
+				}
+				break
+
+			case "render_widget":
+				if (partialArgs.title !== undefined || partialArgs.html !== undefined) {
+					nativeArgs = {
+						title: partialArgs.title,
+						html: partialArgs.html,
+						height: partialArgs.height,
+					}
+				}
+				break
+
+			case "memory_save":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						category: partialArgs.category,
+						content: partialArgs.content,
+					}
+				}
+				break
+
+			case "start_background_command":
+				if (partialArgs.command !== undefined) {
+					nativeArgs = {
+						command: partialArgs.command,
+						cwd: partialArgs.cwd,
+					}
+				}
+				break
+
+			case "read_background_output":
+				if (partialArgs.process_id !== undefined) {
+					nativeArgs = {
+						process_id: partialArgs.process_id,
+						offset: partialArgs.offset,
+					}
+				}
+				break
+
+			case "stop_background_command":
+				if (partialArgs.process_id !== undefined) {
+					nativeArgs = {
+						process_id: partialArgs.process_id,
+					}
+				}
+				break
+
+			case "schedule":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						prompt: partialArgs.prompt,
+						delay_seconds: partialArgs.delay_seconds,
+						cron_expression: partialArgs.cron_expression,
+						max_iterations: partialArgs.max_iterations,
+						schedule_id: partialArgs.schedule_id,
+					}
+				}
+				break
+
+			case "debug_session":
+				if (partialArgs.action !== undefined) {
+					nativeArgs = {
+						action: partialArgs.action,
+						path: partialArgs.path,
+						line: partialArgs.line,
+						condition: partialArgs.condition,
+						expression: partialArgs.expression,
+						thread_id: partialArgs.thread_id,
+						frame_id: partialArgs.frame_id,
+						configuration: partialArgs.configuration,
+					}
+				}
+				break
+
 			default:
 				break
 		}
@@ -782,7 +958,8 @@ export class NativeToolCallParser {
 		const resolvedName = resolveToolAlias(toolCall.name as string) as TName
 
 		// Validate tool name (after alias resolution).
-		if (!toolNames.includes(resolvedName as ToolName)) {
+		const isInternalSubagentTool = resolvedName === ("subagent_board" as unknown as ToolName)
+		if (!isInternalSubagentTool && !toolNames.includes(resolvedName as ToolName)) {
 			console.error(`Invalid tool name: ${toolCall.name} (resolved: ${resolvedName})`)
 			console.error(`Valid tool names:`, toolNames)
 			return null
@@ -798,7 +975,7 @@ export class NativeToolCallParser {
 
 			for (const [key, value] of Object.entries(args)) {
 				// Validate parameter name
-				if (!toolParamNames.includes(key as ToolParamName)) {
+				if (!isInternalSubagentTool && !toolParamNames.includes(key as ToolParamName)) {
 					console.warn(`Unknown parameter '${key}' for tool '${resolvedName}'`)
 					console.warn(`Valid param names:`, toolParamNames)
 					continue
@@ -911,16 +1088,19 @@ export class NativeToolCallParser {
 					break
 
 				case "ask_followup_question":
-					// Require a question and a present follow_up. When follow_up is
-					// present-but-not-an-array (e.g. an object/string/number produced by
-					// incremental JSON parsing), we still construct nativeArgs and forward
-					// the raw value so the tool can emit a precise "must be an array" error
-					// instead of the generic parser failure, which would surface as a
-					// misleading "Missing value for required parameter 'follow_up'" error.
-					if (args.question !== undefined && args.follow_up !== undefined) {
+					// Require a question and a present follow_up (or non-empty questions).
+					// When follow_up is present-but-not-an-array, forward the raw value so
+					// the tool emits a precise validation error.
+					if (
+						(args.question !== undefined && args.follow_up !== undefined) ||
+						(Array.isArray(args.questions) && args.questions.length > 0)
+					) {
+						const multiSelect = this.coerceOptionalBoolean(args.multi_select)
 						nativeArgs = {
-							question: args.question,
+							question: args.question ?? "",
 							follow_up: args.follow_up,
+							...(multiSelect !== undefined ? { multi_select: multiSelect } : {}),
+							...(Array.isArray(args.questions) ? { questions: args.questions } : {}),
 						} as NativeArgsFor<TName>
 					}
 					break
@@ -940,6 +1120,17 @@ export class NativeToolCallParser {
 							prompt: args.prompt,
 							path: args.path,
 							image: args.image,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "browser_action":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							url: args.url,
+							coordinate: args.coordinate,
+							text: args.text,
 						} as NativeArgsFor<TName>
 					}
 					break
@@ -1025,6 +1216,15 @@ export class NativeToolCallParser {
 					}
 					break
 
+				case "load_tools":
+					if (args.names !== undefined || args.query !== undefined) {
+						nativeArgs = {
+							names: args.names ?? null,
+							query: args.query ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
 				case "access_mcp_resource":
 					if (args.server_name !== undefined && args.uri !== undefined) {
 						nativeArgs = {
@@ -1090,7 +1290,163 @@ export class NativeToolCallParser {
 					}
 					break
 
+				case "run_subagents":
+					if (args.tasks !== undefined) {
+						nativeArgs = {
+							tasks: args.tasks,
+							max_turns: args.max_turns,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "message_subagent":
+					if (args.subagent_id !== undefined && args.message !== undefined) {
+						nativeArgs = {
+							subagent_id: args.subagent_id,
+							message: args.message,
+							max_turns: args.max_turns ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "manage_subagent_worktree":
+					if (args.subagent_id !== undefined && args.action !== undefined) {
+						nativeArgs = {
+							subagent_id: args.subagent_id,
+							action: args.action,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "fetch_url":
+					if (args.url !== undefined) {
+						nativeArgs = {
+							url: args.url,
+							max_chars: args.max_chars ?? null,
+							raw: this.coerceOptionalBoolean(args.raw) ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "web_search":
+					if (args.query !== undefined) {
+						nativeArgs = {
+							query: args.query,
+							max_results: args.max_results ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "get_diagnostics":
+					nativeArgs = {
+						path: args.path ?? null,
+						severity: args.severity ?? null,
+					} as NativeArgsFor<TName>
+					break
+
+				case "code_navigation":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							path: args.path ?? null,
+							line: args.line ?? null,
+							character: args.character ?? null,
+							query: args.query ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "present_plan":
+					if (args.title !== undefined && args.plan !== undefined) {
+						nativeArgs = {
+							title: args.title,
+							plan: args.plan,
+							target_mode: args.target_mode ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "render_widget":
+					if (args.title !== undefined && args.html !== undefined) {
+						nativeArgs = {
+							title: args.title,
+							html: args.html,
+							height: args.height ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "memory_save":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							category: args.category ?? null,
+							content: args.content ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "start_background_command":
+					if (args.command !== undefined) {
+						nativeArgs = {
+							command: args.command,
+							cwd: args.cwd ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "read_background_output":
+					if (args.process_id !== undefined) {
+						nativeArgs = {
+							process_id: args.process_id,
+							offset: args.offset ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "stop_background_command":
+					if (args.process_id !== undefined) {
+						nativeArgs = {
+							process_id: args.process_id,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "schedule":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							prompt: args.prompt ?? null,
+							delay_seconds: args.delay_seconds ?? null,
+							cron_expression: args.cron_expression ?? null,
+							max_iterations: args.max_iterations ?? null,
+							schedule_id: args.schedule_id ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "debug_session":
+					if (args.action !== undefined) {
+						nativeArgs = {
+							action: args.action,
+							path: args.path ?? null,
+							line: args.line ?? null,
+							condition: args.condition ?? null,
+							expression: args.expression ?? null,
+							thread_id: args.thread_id ?? null,
+							frame_id: args.frame_id ?? null,
+							configuration: args.configuration ?? null,
+						} as NativeArgsFor<TName>
+					}
+					break
+
 				default:
+					if (isInternalSubagentTool) {
+						nativeArgs = {
+							action: args.action,
+							note: args.note ?? null,
+						} as unknown as NativeArgsFor<TName>
+					}
 					break
 			}
 

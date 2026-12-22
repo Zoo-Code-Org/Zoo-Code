@@ -284,6 +284,47 @@ Please analyze this codebase and create an AGENTS.md file containing:
 
 Remember: The goal is to create documentation that enables AI assistants to be immediately productive in this codebase, focusing on project-specific knowledge that isn't obvious from the code structure alone.`,
 	},
+	review: {
+		name: "review",
+		description: "Review current git changes for bugs, regressions, security issues, and missing tests",
+		argumentHint: "[optional focus or branch/file]",
+		content: `<task>
+Perform a focused, senior-level code review of the current repository changes (or the specified target).
+</task>
+
+<instructions>
+1. Run \`git status --short\` and \`git diff\` (and \`git diff --cached\` if staged changes exist) to inspect only the actual diff.
+2. Read surrounding context for modified files before judging behavior or contracts.
+3. Report concrete findings ordered by severity (Critical / High / Medium / Low), citing exact file paths and lines:
+   - Logic bugs, edge cases, race conditions, resource leaks, and unhandled errors.
+   - Security risks (injection, XSS, SSRF, secret leaks, missing auth/validation).
+   - Missing or relaxed tests and broken caller contracts.
+4. Keep praise minimal; list concrete fixes or confirm if no blockers were found. Do not edit files unless explicitly asked.
+</instructions>`,
+	},
+	compact: {
+		name: "compact",
+		description: "Summarize and compact the conversation context to save tokens",
+		argumentHint: "[optional focus instructions]",
+		content: `<task>
+Compact the current conversation context cleanly while preserving critical technical facts (active branch, modified file paths, exact symbol names, failing errors, and remaining steps). Summarize concisely and wait for the user's next instruction.
+</task>`,
+	},
+	debug: {
+		name: "debug",
+		description: "Investigate a bug or runtime failure with Evidence-First debugging and DAP/browser tools",
+		argumentHint: "[symptom, error, or reproduction steps]",
+		content: `<task>
+Investigate the reported bug using strict Evidence-First methodology.
+</task>
+
+<instructions>
+1. Gather observed facts first: exact logs, stack traces, failing command output, or browser console/network errors before forming hypotheses.
+2. When inspecting runtime behavior, paused debug frames, breakpoints, or web UI errors, use \`load_tools\` to attach \`debug_session\`, \`get_diagnostics\`, or \`browser_action\` as needed.
+3. Trace the failing call path to its root cause in the source code rather than patching symptoms.
+4. Verify the fix after the final edit with targeted tests or reproduction steps, then report Verified vs Not Verified clearly.
+</instructions>`,
+	},
 }
 
 /**

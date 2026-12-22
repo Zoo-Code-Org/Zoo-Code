@@ -760,4 +760,48 @@ describe("resolveEffectiveToolPolicy - protocol tool honoring (fresh module)", (
 			vi.resetModules()
 		}
 	})
+
+	it("omits inactive subagent/background follow-up tools when runtime flags are false and unlocks them when active", () => {
+		const idle = resolveEffectiveToolPolicy({
+			mode: "auto",
+			hasActiveSubagents: false,
+			hasBackgroundCommands: false,
+			hasTruncatedCommandOutput: false,
+		})
+		expect(idle.tools.has("run_subagents")).toBe(true)
+		expect(idle.tools.has("start_background_command")).toBe(true)
+		expect(idle.tools.has("message_subagent")).toBe(false)
+		expect(idle.tools.has("manage_subagent_worktree")).toBe(false)
+		expect(idle.tools.has("read_background_output")).toBe(false)
+		expect(idle.tools.has("stop_background_command")).toBe(false)
+		expect(idle.tools.has("read_command_output")).toBe(false)
+
+		const active = resolveEffectiveToolPolicy({
+			mode: "auto",
+			hasActiveSubagents: true,
+			hasBackgroundCommands: true,
+			hasTruncatedCommandOutput: true,
+		})
+		expect(active.tools.has("message_subagent")).toBe(true)
+		expect(active.tools.has("manage_subagent_worktree")).toBe(true)
+		expect(active.tools.has("read_background_output")).toBe(true)
+		expect(active.tools.has("stop_background_command")).toBe(true)
+		expect(active.tools.has("read_command_output")).toBe(true)
+	})
+
+	it("gates read-group extras out of empty-group modes and keeps present_plan in planning modes", () => {
+		const emptyPolicy = policyFor([])
+		expect(emptyPolicy.tools.has("fetch_url")).toBe(false)
+		expect(emptyPolicy.tools.has("web_search")).toBe(false)
+		expect(emptyPolicy.tools.has("get_diagnostics")).toBe(false)
+		expect(emptyPolicy.tools.has("code_navigation")).toBe(false)
+
+		const codePolicy = resolveEffectiveToolPolicy({ mode: "code" })
+		expect(codePolicy.tools.has("fetch_url")).toBe(true)
+		expect(codePolicy.tools.has("code_navigation")).toBe(true)
+		expect(codePolicy.tools.has("present_plan")).toBe(false)
+
+		expect(resolveEffectiveToolPolicy({ mode: "architect" }).tools.has("present_plan")).toBe(true)
+		expect(resolveEffectiveToolPolicy({ mode: "auto" }).tools.has("present_plan")).toBe(true)
+	})
 })

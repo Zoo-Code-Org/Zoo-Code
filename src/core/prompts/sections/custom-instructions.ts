@@ -10,7 +10,7 @@ import { LANGUAGES } from "../../../shared/language"
 import {
 	getRooDirectoriesForCwd,
 	getAllRooDirectoriesForCwd,
-	getAgentsDirectoriesForCwd,
+	discoverSubfolderRooDirectories,
 } from "../../../services/roo-config"
 
 export interface InstructionReadFailure {
@@ -245,6 +245,8 @@ function formatDirectoryContent(files: Array<{ filename: string; content: string
  * Load rule files from global, project-local, and optionally subfolder directories
  * Rules are loaded in order: global first, then project-local, then subfolders (alphabetically)
  *
+ * @internal Exported for focused implementation tests.
+ *
  * @param cwd - Current working directory (project root)
  * @param enableSubfolderRules - Whether to include rules from subdirectories (default: false)
  */
@@ -253,9 +255,16 @@ export async function loadRuleFiles(
 	enableSubfolderRules: boolean = false,
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
-	const rules: string[] = []
-	// Use recursive discovery only if enableSubfolderRules is true
 	const rooDirectories = enableSubfolderRules ? await getAllRooDirectoriesForCwd(cwd) : getRooDirectoriesForCwd(cwd)
+	return loadRuleFilesFromDirectories(cwd, rooDirectories, failures)
+}
+
+async function loadRuleFilesFromDirectories(
+	cwd: string,
+	rooDirectories: string[],
+	failures?: InstructionFailureCollector,
+): Promise<string> {
+	const rules: string[] = []
 
 	// Check for .roo/rules/ directories in order (global, project-local, and optionally subfolders)
 	for (const rooDir of rooDirectories) {
@@ -389,27 +398,15 @@ async function loadAgentRulesFileFromDirectory(
  * Returns combined content with clear path headers for each file
  *
  * @param cwd - Current working directory (project root)
- * @param enableSubfolderRules - Whether to include AGENTS.md from subdirectories (default: false)
+ * @param directories - Project root followed by parents of discovered .roo directories
  * @returns Combined AGENTS.md content from all locations
  */
 async function loadAllAgentRulesFiles(
 	cwd: string,
-	enableSubfolderRules: boolean = false,
+	directories: string[],
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
 	const agentRules: string[] = []
-
-	// When subfolder rules are disabled, only load from root
-	if (!enableSubfolderRules) {
-		const content = await loadAgentRulesFileFromDirectory(cwd, false, cwd, failures)
-		if (content && content.trim()) {
-			agentRules.push(content.trim())
-		}
-		return agentRules.join("\n\n")
-	}
-
-	// When enabled, load from root and all subdirectories with .roo folders
-	const directories = await getAgentsDirectoriesForCwd(cwd)
 
 	for (const directory of directories) {
 		// Show path for all directories except the root
@@ -438,8 +435,9 @@ export async function addCustomInstructions(
 	const sections = []
 	const failures = options.failures
 
-	// Get the enableSubfolderRules setting (default: false)
-	const enableSubfolderRules = options.settings?.enableSubfolderRules ?? false
+	// Share discovery within this prompt, but pick up new rule directories on the next request.
+	const subfolderRooDirs = options.settings?.enableSubfolderRules ? await discoverSubfolderRooDirectories(cwd) : []
+	const rooDirectories = [...getRooDirectoriesForCwd(cwd), ...subfolderRooDirs]
 
 	// Load mode-specific rules if mode is provided
 	let modeRuleContent = ""
@@ -447,10 +445,6 @@ export async function addCustomInstructions(
 
 	if (mode) {
 		const modeRules: string[] = []
-		// Use recursive discovery only if enableSubfolderRules is true
-		const rooDirectories = enableSubfolderRules
-			? await getAllRooDirectoriesForCwd(cwd)
-			: getRooDirectoriesForCwd(cwd)
 
 		// Check for .roo/rules-${mode}/ directories in order (global, project-local, and optionally subfolders)
 		for (const rooDir of rooDirectories) {
@@ -521,14 +515,18 @@ export async function addCustomInstructions(
 	// Add AGENTS.md content if enabled (default: true)
 	// Load from root and optionally subdirectories with .roo folders based on enableSubfolderRules setting
 	if (options.settings?.useAgentRules !== false) {
-		const agentRulesContent = await loadAllAgentRulesFiles(cwd, enableSubfolderRules, failures)
+		const agentRulesContent = await loadAllAgentRulesFiles(
+			cwd,
+			[cwd, ...subfolderRooDirs.map((dir) => path.dirname(dir))],
+			failures,
+		)
 		if (agentRulesContent && agentRulesContent.trim()) {
 			rules.push(agentRulesContent.trim())
 		}
 	}
 
 	// Add generic rules
-	const genericRuleContent = await loadRuleFiles(cwd, enableSubfolderRules, failures)
+	const genericRuleContent = await loadRuleFilesFromDirectories(cwd, rooDirectories, failures)
 	if (genericRuleContent && genericRuleContent.trim()) {
 		rules.push(genericRuleContent.trim())
 	}

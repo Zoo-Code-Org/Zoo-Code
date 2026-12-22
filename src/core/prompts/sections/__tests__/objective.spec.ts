@@ -84,4 +84,21 @@ describe("getObjectiveSection", () => {
 	it("names attempt_completion when it is advertised", () => {
 		expect(getObjectiveSection(policyFor(["attempt_completion"]))).toContain("attempt_completion tool")
 	})
+
+	it("treats intermediate checkpoints as continuation points, not task completion", () => {
+		const section = getObjectiveSection(policyFor(["present_plan", "ask_followup_question"]))
+
+		expect(section).toContain("commit, push, check, or build")
+		expect(section).toContain("resume the previously agreed plan")
+		expect(section).toContain("present the corrected plan when plan feedback was given")
+	})
+
+	it("requires a revised plan after plan rejection feedback instead of ending the task", () => {
+		const section = getObjectiveSection(policyFor(["present_plan"]))
+
+		expect(section).toContain("rejects a proposed plan with feedback")
+		expect(section).toContain("revise that plan to address the feedback")
+		expect(section).toContain("present it again instead of ending the task")
+		expect(section).toContain("implementing the rejected version")
+	})
 })

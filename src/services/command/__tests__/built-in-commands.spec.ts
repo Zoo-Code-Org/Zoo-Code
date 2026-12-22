@@ -5,8 +5,10 @@ describe("Built-in Commands", () => {
 		it("should return all built-in commands", async () => {
 			const commands = await getBuiltInCommands()
 
-			expect(commands).toHaveLength(1)
-			expect(commands.map((cmd) => cmd.name)).toEqual(expect.arrayContaining(["init"]))
+			expect(commands).toHaveLength(4)
+			expect(commands.map((cmd) => cmd.name)).toEqual(
+				expect.arrayContaining(["init", "review", "compact", "debug"]),
+			)
 
 			// Verify all commands have required properties
 			commands.forEach((command) => {
@@ -63,10 +65,10 @@ describe("Built-in Commands", () => {
 		it("should return all built-in command names", async () => {
 			const names = await getBuiltInCommandNames()
 
-			expect(names).toHaveLength(1)
-			expect(names).toEqual(expect.arrayContaining(["init"]))
+			expect(names).toHaveLength(4)
+			expect(names).toEqual(expect.arrayContaining(["init", "review", "compact", "debug"]))
 			// Order doesn't matter since it's based on filesystem order
-			expect(names.sort()).toEqual(["init"])
+			expect(names.sort()).toEqual(["compact", "debug", "init", "review"])
 		})
 
 		it("should return array of strings", async () => {
@@ -98,6 +100,16 @@ describe("Built-in Commands", () => {
 			expect(content).toContain("rules-debug")
 			expect(content).toContain("rules-ask")
 			expect(content).toContain("rules-architect")
+		})
+
+		it("review, compact, and debug commands should provide expected instructions", async () => {
+			const review = await getBuiltInCommand("review")
+			const compact = await getBuiltInCommand("compact")
+			const debug = await getBuiltInCommand("debug")
+
+			expect(review?.content).toContain("git diff")
+			expect(compact?.content).toContain("Compact the current conversation context")
+			expect(debug?.content).toContain("debug_session")
 		})
 	})
 })

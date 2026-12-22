@@ -489,6 +489,33 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(saved).not.toHaveProperty(key)
 		})
 
+		test("sets a valid reasoning level from the composer", async () => {
+			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+				openRouterModelId: "anthropic/claude",
+				reasoningEffort: "high",
+				enableReasoningEffort: true,
+			})
+
+			const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			const saved = saveConfig.mock.calls[0][1]
+			expect(saved).toMatchObject({
+				openRouterModelId: "anthropic/claude",
+				reasoningEffort: "high",
+				enableReasoningEffort: true,
+			})
+		})
+
+		test("rejects an unknown reasoning level", async () => {
+			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+				openRouterModelId: "anthropic/claude",
+				reasoningEffort: "ultra",
+			})
+
+			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
+			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
+		})
+
 		test("rebuilds the current task API handler with the new model", async () => {
 			const mockTask = new Task({ ...defaultTaskOptions })
 			mockTask.api = {

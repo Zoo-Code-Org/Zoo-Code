@@ -3,9 +3,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import * as nodePath from "path"
 import * as nodeFs from "fs"
+import * as os from "os"
 import type { PathLike, Stats } from "fs"
 import * as vscode from "vscode"
 import { openFile } from "../../../integrations/misc/open-file"
+import { PendingChangesManager } from "../../../integrations/editor/PendingChangesManager"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import { decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { ClineProvider } from "../ClineProvider"
@@ -47,6 +49,22 @@ vi.mock("vscode", () => ({
 	},
 	commands: {
 		executeCommand: vi.fn(),
+	},
+	Uri: {
+		file: vi.fn((fsPath: string) => ({
+			fsPath,
+			scheme: "file",
+			path: fsPath,
+			toString: () => `file://${fsPath}`,
+		})),
+		parse: vi.fn((str: string) => ({
+			scheme: str.split(":")[0],
+			path: str.split(":")[1] ?? "",
+			with: ({ query }: { query: string }) => ({
+				toString: () => `${str}?${query}`,
+				query,
+			}),
+		})),
 	},
 }))
 
@@ -415,6 +433,276 @@ describe("webviewMessageHandler - openFile markdown workspace containment", () =
 
 		expect(openFile).toHaveBeenCalledWith(nodePath.join(MOCK_CWD, "src/a%20b.txt"), undefined)
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+	})
+
+	it("opens a vscode.diff preview instead of failing when clicking open on a pending newFileCreated card", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		const pathUtils = await import("../../../utils/path")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false)
+		vi.mocked(pathUtils.arePathsEqual).mockImplementation((a, b) => a === b)
+
+		const targetPath = nodePath.join(OUTSIDE_ROOT, "random")
+		const providerWithPendingFile = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				cwd: MOCK_CWD,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 1,
+						text: JSON.stringify({
+							tool: "newFileCreated",
+							path: targetPath,
+							content: "--- /dev/null\n+++ random\n@@ -0,0 +1,2 @@\n+hello\n+world",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(providerWithPendingFile, {
+			type: "openFile",
+			text: targetPath,
+		})
+
+		expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+			"vscode.diff",
+			expect.objectContaining({ query: "" }),
+			expect.objectContaining({ query: Buffer.from("hello\nworld", "utf-8").toString("base64") }),
+			"random (Pending)",
+		)
+		expect(openFile).not.toHaveBeenCalled()
+	})
+
+	it("opens a vscode.diff editor for an existing edited file when openFileDiff is dispatched", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true)
+
+		const providerWithEditedFile = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				taskId: "task-1",
+				cwd: MOCK_CWD,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 42,
+						messageId: "msg-42",
+						isAnswered: true,
+						text: JSON.stringify({
+							tool: "editedExistingFile",
+							path: "src/app.ts",
+							originalContent: "const old = 1",
+							diff: "--- a/src/app.ts\n+++ b/src/app.ts",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(providerWithEditedFile, {
+			type: "openFileDiff",
+			text: "./src/app.ts",
+			messageTs: 42,
+			messageId: "msg-42",
+			taskId: "task-1",
+		})
+
+		expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+			"vscode.diff",
+			expect.objectContaining({ query: Buffer.from("const old = 1", "utf-8").toString("base64") }),
+			expect.objectContaining({ fsPath: nodePath.resolve(MOCK_CWD, "src/app.ts") }),
+			"app.ts (Diff)",
+		)
+	})
+
+	it("opens vscode.diff using PendingChangesManager baseline when originalContent is missing from message", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true)
+		const targetAbs = nodePath.resolve(MOCK_CWD, "src/pending.ts")
+		PendingChangesManager.resetInstance()
+		PendingChangesManager.getInstance().recordChange({
+			absolutePath: targetAbs,
+			relPath: "src/pending.ts",
+			baselineContent: "const before = true\n",
+			currentContent: "const after = true\n",
+			isNewFile: false,
+			taskId: "task-1",
+		})
+
+		try {
+			await webviewMessageHandler(mockProvider, {
+				type: "openFileDiff",
+				text: "./src/pending.ts",
+				taskId: "task-1",
+			})
+
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.diff",
+				expect.objectContaining({ query: Buffer.from("const before = true\n", "utf-8").toString("base64") }),
+				expect.objectContaining({ fsPath: targetAbs }),
+				"pending.ts (Diff)",
+			)
+		} finally {
+			PendingChangesManager.resetInstance()
+		}
+	})
+
+	it("reconstructs pre-edit content via reverse patch when historical edit message omitted originalContent", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true)
+
+		const tmpDir = await nodeFs.promises.mkdtemp(nodePath.join(os.tmpdir(), "zoo-diff-reconstruct-"))
+		const targetFile = nodePath.join(tmpDir, "demo.ts")
+		await nodeFs.promises.writeFile(targetFile, "const a = 2\n", "utf-8")
+
+		const providerWithLegacyEdit = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				taskId: "task-1",
+				cwd: tmpDir,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 100,
+						messageId: "msg-100",
+						isAnswered: true,
+						text: JSON.stringify({
+							tool: "appliedDiff",
+							path: targetFile,
+							diff: "--- a/demo.ts\n+++ b/demo.ts\n@@ -1,1 +1,1 @@\n-const a = 1\n+const a = 2\n",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		try {
+			await webviewMessageHandler(providerWithLegacyEdit, {
+				type: "openFileDiff",
+				text: targetFile,
+				messageTs: 100,
+				messageId: "msg-100",
+				taskId: "task-1",
+			})
+
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.diff",
+				expect.objectContaining({ query: Buffer.from("const a = 1\n", "utf-8").toString("base64") }),
+				expect.objectContaining({ fsPath: targetFile }),
+				"demo.ts (Diff)",
+			)
+		} finally {
+			await nodeFs.promises.rm(tmpDir, { recursive: true, force: true })
+		}
+	})
+
+	it("opens a highlighted vscode.diff using message patch when disk file was reverted back to originalContent", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true)
+
+		const tmpDir = await nodeFs.promises.mkdtemp(nodePath.join(os.tmpdir(), "zoo-diff-reverted-"))
+		const targetFile = nodePath.join(tmpDir, "stories.tsx")
+		const original = "const a = 1\nconst b = 2\n"
+		await nodeFs.promises.writeFile(targetFile, original, "utf-8")
+
+		const providerWithRevertedEdit = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				taskId: "task-1",
+				cwd: tmpDir,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 200,
+						messageId: "msg-200",
+						isAnswered: true,
+						text: JSON.stringify({
+							tool: "appliedDiff",
+							path: targetFile,
+							originalContent: original,
+							diff: "<<<<<<< SEARCH\nconst b = 2\n=======\nconst added = true\nconst b = 2\n>>>>>>> REPLACE",
+							content:
+								"--- a/stories.tsx\n+++ b/stories.tsx\n@@ -1,2 +1,3 @@\n const a = 1\n+const added = true\n const b = 2\n",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		try {
+			await webviewMessageHandler(providerWithRevertedEdit, {
+				type: "openFileDiff",
+				text: targetFile,
+				messageTs: 200,
+				messageId: "msg-200",
+				taskId: "task-1",
+			})
+
+			const expectedAfter = "const a = 1\nconst added = true\nconst b = 2\n"
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.diff",
+				expect.objectContaining({ query: Buffer.from(original, "utf-8").toString("base64") }),
+				expect.objectContaining({ query: Buffer.from(expectedAfter, "utf-8").toString("base64") }),
+				"stories.tsx (Diff)",
+			)
+		} finally {
+			await nodeFs.promises.rm(tmpDir, { recursive: true, force: true })
+		}
+	})
+
+	it("opens vscode.diff forward against disk when legacy message omitted originalContent and disk is at pre-edit state", async () => {
+		const fsUtils = await import("../../../utils/fs")
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true)
+
+		const tmpDir = await nodeFs.promises.mkdtemp(nodePath.join(os.tmpdir(), "zoo-diff-forward-"))
+		const targetFile = nodePath.join(tmpDir, "legacy.ts")
+		await nodeFs.promises.writeFile(targetFile, "const x = 1\n", "utf-8")
+
+		const providerWithLegacyReverted = {
+			...mockProvider,
+			getCurrentTask: vi.fn().mockReturnValue({
+				taskId: "task-1",
+				cwd: tmpDir,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 300,
+						messageId: "msg-300",
+						isAnswered: true,
+						text: JSON.stringify({
+							tool: "appliedDiff",
+							path: targetFile,
+							diff: "--- a/legacy.ts\n+++ b/legacy.ts\n@@ -1,1 +1,1 @@\n-const x = 1\n+const x = 2\n",
+						}),
+					},
+				],
+			}),
+		} as unknown as ClineProvider
+
+		try {
+			await webviewMessageHandler(providerWithLegacyReverted, {
+				type: "openFileDiff",
+				text: targetFile,
+				messageTs: 300,
+				messageId: "msg-300",
+				taskId: "task-1",
+			})
+
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.diff",
+				expect.objectContaining({ fsPath: targetFile }),
+				expect.objectContaining({ query: Buffer.from("const x = 2\n", "utf-8").toString("base64") }),
+				"legacy.ts (Diff)",
+			)
+		} finally {
+			await nodeFs.promises.rm(tmpDir, { recursive: true, force: true })
+		}
 	})
 
 	// A hostile encoding that never stabilizes inside the fixed-point bound is

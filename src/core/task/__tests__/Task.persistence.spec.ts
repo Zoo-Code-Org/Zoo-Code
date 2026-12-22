@@ -3095,6 +3095,49 @@ describe("Task persistence", () => {
 	})
 
 	describe("resumeTaskFromHistory", () => {
+		it("rebuilds the initial user turn when a failed first request left API history empty", async () => {
+			mockReadTaskMessages.mockResolvedValue([
+				{ ts: 1, type: "say", say: "text", text: "Original task" },
+				{ ts: 2, type: "ask", ask: "resume_task" },
+			])
+			mockReadApiMessages.mockResolvedValue([])
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				historyItem: {
+					id: "empty-history-task",
+					number: 1,
+					ts: 1,
+					task: "Original task",
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+				},
+				startTask: false,
+				initialStatus: "interrupted",
+			})
+			const initiate = vi.spyOn(getTaskPersistenceAccess(task), "initiateTaskLoop").mockResolvedValue(undefined)
+			vi.spyOn(task, "ask").mockResolvedValue({
+				response: "messageResponse",
+				text: "продолжай",
+				images: [],
+			} as never)
+			mockProvider.taskHistoryStore.get = vi
+				.fn()
+				.mockReturnValue({ id: "empty-history-task", status: "interrupted" })
+
+			await getTaskPersistenceAccess(task).resumeTaskFromHistory()
+
+			expect(initiate).toHaveBeenCalledTimes(1)
+			const content = await initiate.mock.calls[0][0]
+			const text = content
+				.filter((block): block is { type: "text"; text: string } => block.type === "text")
+				.map((block) => block.text)
+				.join("\n")
+			expect(text).toContain("Original task")
+			expect(text).toContain("продолжай")
+		})
+
 		it.each(["not_found", "invalid", "io_error"] as const)(
 			"does not persist when hydration fails with %s",
 			async (kind) => {

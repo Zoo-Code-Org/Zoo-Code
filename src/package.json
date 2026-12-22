@@ -240,23 +240,23 @@
 					"when": "view == zoo-code.SidebarProvider"
 				},
 				{
-					"command": "zoo-code.settingsButtonClicked",
+					"command": "zoo-code.historyButtonClicked",
 					"group": "navigation@2",
 					"when": "view == zoo-code.SidebarProvider"
 				},
 				{
-					"command": "zoo-code.marketplaceButtonClicked",
+					"command": "zoo-code.settingsButtonClicked",
 					"group": "navigation@3",
 					"when": "view == zoo-code.SidebarProvider"
 				},
 				{
-					"command": "zoo-code.historyButtonClicked",
-					"group": "overflow@1",
+					"command": "zoo-code.marketplaceButtonClicked",
+					"group": "navigation@4",
 					"when": "view == zoo-code.SidebarProvider"
 				},
 				{
 					"command": "zoo-code.popoutButtonClicked",
-					"group": "overflow@2",
+					"group": "navigation@5",
 					"when": "view == zoo-code.SidebarProvider"
 				}
 			],
@@ -267,23 +267,23 @@
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				},
 				{
-					"command": "zoo-code.settingsButtonClicked",
+					"command": "zoo-code.historyButtonClicked",
 					"group": "navigation@2",
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				},
 				{
-					"command": "zoo-code.marketplaceButtonClicked",
+					"command": "zoo-code.settingsButtonClicked",
 					"group": "navigation@3",
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				},
 				{
-					"command": "zoo-code.historyButtonClicked",
-					"group": "overflow@1",
+					"command": "zoo-code.marketplaceButtonClicked",
+					"group": "navigation@4",
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				},
 				{
 					"command": "zoo-code.popoutButtonClicked",
-					"group": "overflow@2",
+					"group": "navigation@5",
 					"when": "activeWebviewPanelId == zoo-code.TabPanelProvider"
 				}
 			]
@@ -530,6 +530,7 @@
 		"p-wait-for": "^5.0.2",
 		"partial-json": "^0.1.7",
 		"pdf-parse": "^1.1.1",
+		"playwright-core": "1.64.1",
 		"pretty-bytes": "^7.0.0",
 		"proper-lockfile": "catalog:",
 		"ps-tree": "^1.2.0",

@@ -58,6 +58,11 @@ import { manageContext } from "../../context-management"
 import * as buildTools from "../build-tools"
 
 type TaskTestAccess = {
+	getRuntimeToolFlags: () => {
+		hasActiveSubagents: boolean
+		hasBackgroundCommands: boolean
+		hasTruncatedCommandOutput: boolean
+	}
 	getSystemPrompt: (
 		requestState: ProviderState | undefined,
 		requestModelInfo?: ModelInfo,
@@ -4416,6 +4421,41 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("getRuntimeToolFlags", () => {
+		it("reports truncated command output from persisted artifacts in history or the live flag", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const access = getTaskTestAccess(task)
+
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(false)
+
+			task.apiConversationHistory = [
+				{
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "call_1",
+							content: "Output (12 KB) persisted. Artifact ID: cmd-123.txt",
+						} as never,
+					],
+					ts: 1,
+				},
+			]
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(true)
+
+			task.apiConversationHistory = []
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(false)
+
+			task.markCommandOutputPersisted()
+			expect(access.getRuntimeToolFlags().hasTruncatedCommandOutput).toBe(true)
+		})
+	})
+
 	describe("getEnvironmentDetails", () => {
 		describe("API conversation handling", () => {
 			it("should strip non-protocol fields from API conversation history before sending to the API", async () => {
@@ -7101,6 +7141,84 @@ describe("Cline", () => {
 
 					await expect(streamIterator.next()).rejects.toThrow("Request cancelled by user")
 					expect(createMessageSpy).toHaveBeenCalledTimes(1)
+				})
+
+				it("fails a silent mid-stream chunk with TimeoutError after apiRequestTimeoutMs and passes timeoutMs in metadata", async () => {
+					const task = new Task({
+						provider: mockProvider,
+						apiConfiguration: mockApiConfig,
+						task: "test task",
+					})
+					vi.spyOn(timeoutConfig, "getApiRequestTimeout").mockReturnValue(25)
+					vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+					vi.spyOn(task.api, "getModel").mockReturnValue({
+						id: mockApiConfig.apiModelId!,
+						info: {
+							supportsImages: false,
+							supportsPromptCache: true,
+							contextWindow: 200000,
+							maxTokens: 4096,
+							inputPrice: 0.3,
+							outputPrice: 1.5,
+						} as ModelInfo,
+					})
+
+					const providerState = await mockProvider.getState()
+					vi.spyOn(mockProvider, "getState").mockResolvedValue({
+						...providerState,
+						apiConfiguration: mockApiConfig,
+						autoApprovalEnabled: true,
+						requestDelaySeconds: 0,
+					})
+
+					let returnCalled = false
+					const createMessageSpy = vi.fn((_systemPrompt, _messages, metadata) => {
+						let callCount = 0
+						return {
+							[Symbol.asyncIterator]() {
+								return this
+							},
+							next: () => {
+								callCount++
+								if (callCount === 1) {
+									return Promise.resolve({
+										done: false,
+										value: { type: "text", text: "first chunk" },
+									})
+								}
+								return new Promise<IteratorResult<ApiStreamChunk>>(() => {})
+							},
+							async return() {
+								returnCalled = true
+								return { done: true, value: undefined }
+							},
+							async throw(e: unknown) {
+								throw e
+							},
+							[Symbol.asyncDispose]: async () => {},
+						} as AsyncGenerator<ApiStreamChunk>
+					})
+					vi.spyOn(task.api, "createMessage").mockImplementation(createMessageSpy)
+
+					task.apiConversationHistory = [
+						{
+							role: "user" as const,
+							content: [{ type: "text" as const, text: "test message" }],
+							ts: Date.now(),
+						},
+					]
+
+					const streamIterator = task.attemptApiRequest(0)
+					await expect(streamIterator.next()).resolves.toMatchObject({
+						done: false,
+						value: { type: "text", text: "first chunk" },
+					})
+					expect(createMessageSpy.mock.calls[0]?.[2]?.timeoutMs).toBe(25)
+
+					const error = await streamIterator.next().catch((e: unknown) => e)
+					expect(error).toBeInstanceOf(Error)
+					expect((error as Error).name).toBe("TimeoutError")
+					expect(returnCalled).toBe(true)
 				})
 
 				it("should use the same AbortController signal as currentRequestAbortController", async () => {
