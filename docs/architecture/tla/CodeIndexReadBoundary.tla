@@ -10,7 +10,8 @@
 \* Result: base passed; five fault configs failed their target invariants.
 \* Replay: a Windows device mismatch failed the baseline reader test; the fixed test passes.
 \* Limits: ancestor swaps and real filesystem races are outside this model.
-\* Review ratchet: 3 covered, 0 added, 1 gap (ancestor swaps).
+\* Review ratchet: 3 covered, 0 added, 3 gaps (ancestor swaps, path spelling, unexpected read errors).
+\* The path spelling and unexpected-error gaps have real-code regression tests.
 
 EXTENDS TLC
 

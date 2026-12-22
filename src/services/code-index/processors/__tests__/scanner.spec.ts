@@ -125,6 +125,17 @@ describe("DirectoryScanner", () => {
 			expect(mockCacheManager.deleteHash).toHaveBeenCalledWith("test/file1.js")
 		})
 
+		it("keeps an old index entry when reading throws unexpectedly", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+			mockCacheManager.getAllHashes.mockReturnValue({ "test/file1.js": "old-hash" })
+			vi.mocked(readIndexableFile).mockRejectedValueOnce(new Error("realpath failed"))
+
+			await scanner.scanDirectory("/test")
+			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
+		})
+
 		it("should parse changed files and return empty codeBlocks array", async () => {
 			// Create scanner without embedder to test the non-embedding path
 			const scannerNoEmbeddings = new DirectoryScanner(

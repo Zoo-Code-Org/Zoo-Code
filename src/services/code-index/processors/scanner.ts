@@ -245,6 +245,8 @@ export class DirectoryScanner implements IDirectoryScanner {
 					if (error instanceof DOMException && error.name === "AbortError") {
 						throw error
 					}
+					// A read or path-resolution error is not evidence that the old index entry is unsafe.
+					processedFiles.add(filePath)
 					console.error(`Error processing file ${filePath} in workspace ${scanWorkspace}:`, error)
 					TelemetryService.instance.captureEvent(TelemetryEventName.CODE_INDEX_ERROR, {
 						error: sanitizeErrorMessage(error instanceof Error ? error.message : String(error)),

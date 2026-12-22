@@ -16,7 +16,7 @@ describe("readIndexableFile", () => {
 		const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
 		vi.mocked(fs.lstat).mockImplementation(actual.lstat)
 		vi.mocked(fs.realpath).mockImplementation(actual.realpath)
-		temp = await mkdtemp(path.join(os.tmpdir(), "code-index-reader-"))
+		temp = await fs.realpath(await mkdtemp(path.join(os.tmpdir(), "code-index-reader-")))
 		workspace = path.join(temp, "workspace")
 		await mkdir(workspace)
 		file = path.join(workspace, "source.ts")
@@ -32,13 +32,16 @@ describe("readIndexableFile", () => {
 		const { lstat } = await vi.importActual<typeof import("fs/promises")>("fs/promises")
 		try {
 			Object.defineProperty(process, "platform", { configurable: true, value: "win32" })
+			let matched = false
 			vi.mocked(fs.lstat).mockImplementation(async (...args) => {
 				const stats = await lstat(...args)
 				if (args[0] !== file) return stats
+				matched = true
 				const dev = typeof stats.dev === "bigint" ? stats.dev + 1n : stats.dev + 1
 				return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { dev })
 			})
 			expect(await readIndexableFile(workspace, file)).toHaveProperty("content")
+			expect(matched).toBe(true)
 		} finally {
 			if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
 		}
