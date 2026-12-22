@@ -180,7 +180,8 @@ describe("BaseOpenAiCompatibleProvider Timeout Configuration", () => {
 
 		expect((error as Error).name).toBe("TimeoutError")
 		expect((error as Error).message).toBe("The TestProvider completion request timed out")
-		expect((error as Error).cause).toBeInstanceOf(openai.APIUserAbortError)
+		expect((error as Error).cause).toBeInstanceOf(Error)
+		expect(((error as Error).cause as Error).name).toBe("AbortError")
 		// The caller never cancelled: the timeout fired on the merged signal.
 		expect(controller.signal.aborted).toBe(false)
 		expect(requestSignal?.aborted).toBe(true)

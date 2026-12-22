@@ -1031,24 +1031,20 @@ describe("ZAiHandler", () => {
 			const controller = new AbortController()
 			// The GLM endpoint answered, and the answer arrived after the caller had already
 			// cancelled: the provider must not turn a cancelled request into a completed prompt.
+			// The answer is resolved first and the stop is queued behind it: the answer wins the
+			// request race, so only the post-response signal check can keep it from being reported
+			// as completed.
+			let resolveAnswer: (value: unknown) => void = () => {}
 			mockCreate.mockImplementationOnce(
-				async (_params: unknown, options?: { signal?: AbortSignal }) =>
+				() =>
 					new Promise((resolve) => {
-						if (options?.signal?.aborted) {
-							resolve({ choices: [{ message: { role: "assistant", content: "late answer" } }] })
-						} else {
-							options?.signal?.addEventListener(
-								"abort",
-								() =>
-									resolve({ choices: [{ message: { role: "assistant", content: "late answer" } }] }),
-								{ once: true },
-							)
-						}
+						resolveAnswer = resolve
 					}),
 			)
 
 			const answered = h53.completePrompt("prompt", { abortSignal: controller.signal })
-			controller.abort()
+			resolveAnswer({ choices: [{ message: { role: "assistant", content: "late answer" } }] })
+			queueMicrotask(() => controller.abort())
 			const failure = await answered.then(
 				(): unknown => null,
 				(error: unknown) => error,

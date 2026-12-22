@@ -387,9 +387,14 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			.build()
 
 		try {
-			// No race on purpose: the bridge aborts the SDK fetch, so a cancel settles with the
-			// SDK's own abort error, which the shipped timeout contract pins as error.cause.
-			const response = await this.client.chat.completions.create(params, requestConfig)
+			// The SDK can sleep through a 429 backoff without observing the signal, so the response
+			// await is raced against it: a stop settles the request instead of waiting out the sleep.
+			// The signal still rides into the SDK call, so the active fetch is cancelled either way.
+			const created = () => Promise.resolve(this.client.chat.completions.create(params, requestConfig))
+			const createdSignal = requestConfig?.signal
+			const response = createdSignal
+				? await rejectOnAbort(created(), createdSignal, this.providerName)
+				: await created()
 
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the response is discarded and the abort contract is raised instead.
