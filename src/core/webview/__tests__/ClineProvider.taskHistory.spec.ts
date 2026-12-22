@@ -2,6 +2,7 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
 import * as vscode from "vscode"
+import { rm } from "fs/promises"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
@@ -20,16 +21,19 @@ vi.mock("p-wait-for", () => ({
 	default: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	mkdir: vi.fn().mockResolvedValue(undefined),
-	writeFile: vi.fn().mockResolvedValue(undefined),
-	readFile: vi.fn().mockResolvedValue(""),
-	readdir: vi.fn().mockResolvedValue([]),
-	unlink: vi.fn().mockResolvedValue(undefined),
-	rmdir: vi.fn().mockResolvedValue(undefined),
-	access: vi.fn().mockResolvedValue(undefined),
-	rm: vi.fn().mockResolvedValue(undefined),
-}))
+vi.mock("fs/promises", () => {
+	const mockFs = {
+		mkdir: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
+		readFile: vi.fn().mockResolvedValue(""),
+		readdir: vi.fn().mockResolvedValue([]),
+		unlink: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
+		access: vi.fn().mockResolvedValue(undefined),
+		rm: vi.fn().mockResolvedValue(undefined),
+	}
+	return { ...mockFs, default: mockFs }
+})
 
 vi.mock("axios", () => ({
 	default: {
@@ -1280,6 +1284,22 @@ describe("ClineProvider Task History Synchronization", () => {
 
 			expect(forget).toHaveBeenCalledExactlyOnceWith("title-evicted")
 			expect(provider["taskTitleService"]["candidates"].has("title-evicted")).toBe(false)
+		})
+
+		it("keeps task history available to retry a failed task directory deletion", async () => {
+			const id = "retry-erasure"
+			await provider.updateTaskHistory(createHistoryItem({ id, task: "Stored task" }), { broadcast: false })
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			vi.mocked(rm).mockRejectedValueOnce(new Error("file busy"))
+			const remove = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await expect(provider.deleteTaskWithId(id)).rejects.toThrow("Deletion can be retried")
+			expect(remove).not.toHaveBeenCalled()
+			expect(provider.getTaskHistoryItem(id)).toMatchObject({ id })
+
+			await provider.deleteTaskWithId(id)
+			expect(remove).toHaveBeenCalledExactlyOnceWith([id])
+			expect(provider.getTaskHistoryItem(id)).toBeUndefined()
 		})
 
 		it.each([

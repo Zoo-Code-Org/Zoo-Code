@@ -659,6 +659,10 @@ export async function executeCommandInTerminal(
 		}
 
 		await Promise.race(racers)
+		if (pendingCommandOutputEmitTimer) {
+			clearTimeout(pendingCommandOutputEmitTimer)
+			emitPartialCommandOutput()
+		}
 	} catch (error) {
 		if (isUserTimedOut) {
 			const status: CommandExecutionStatus = { executionId, status: "timeout" }

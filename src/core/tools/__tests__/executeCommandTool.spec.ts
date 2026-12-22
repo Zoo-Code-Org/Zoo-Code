@@ -1158,6 +1158,36 @@ describe("executeCommandTool", () => {
 			expect(finalOutput).toContain("z")
 		})
 
+		it("flushes throttled output when the terminal is manually continued", async () => {
+			vitest.useFakeTimers()
+			const provider = await mockCline.providerRef.deref()
+			const terminal = await setupControllableTerminal()
+			const handlePromise = handleCommand("write output")
+			await vitest.waitFor(() => expect(terminal.callbacks).toBeDefined())
+			const callbacks = terminal.callbacks!
+			const proc = terminal.proc as unknown as RooTerminalProcess
+			await callbacks.onLine("first line\n", proc)
+			await callbacks.onLine("last line\n", proc)
+			const updates = () =>
+				provider.postMessageToWebview.mock.calls
+					.map(([message]: [{ type: string; text?: string }]) => message)
+					.filter((message: { type: string }) => message.type === "commandExecutionStatus")
+					.map((message: { text?: string }) => JSON.parse(message.text ?? "{}"))
+					.filter((status: { status?: string }) => status.status === "output")
+			try {
+				expect(updates()).toHaveLength(1)
+				terminal.proc.continue()
+				await vitest.advanceTimersByTimeAsync(0)
+				expect(updates()).toHaveLength(2)
+				expect(updates()[1]).toMatchObject({ output: expect.stringContaining("last line") })
+			} finally {
+				terminal.resolveProcess()
+				await callbacks.onCompleted!("first line\nlast line\n", proc)
+				await vitest.advanceTimersByTimeAsync(100)
+				await handlePromise
+			}
+		})
+
 		it("waits for Inline Terminal completion after output instead of returning it to the agent", async () => {
 			vitest.useFakeTimers()
 			const terminal = await setupControllableTerminal()
