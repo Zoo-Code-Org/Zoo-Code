@@ -277,50 +277,13 @@ describe("writeToFileTool", () => {
 		})
 	})
 
-	describe("directory creation for new files", () => {
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories early when file does not exist (execute)",
-			async () => {
-				await executeWriteFileTool({}, { fileExists: false })
-
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories when path has stabilized (partial)",
-			async () => {
-				// First call - path not yet stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-
-				// Second call with same path - path is now stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it("does not create directories when file exists", async () => {
-			await executeWriteFileTool({}, { fileExists: true })
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it("does not create directories when editType is cached as modify", async () => {
-			mockCline.diffViewProvider.editType = "modify"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it.skipIf(process.platform === "win32")("creates directories when editType is cached as create", async () => {
-			mockCline.diffViewProvider.editType = "create"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-		})
+	it.each([false, true])("leaves directory creation to the guarded provider (partial: %s)", async (isPartial) => {
+		const options = { fileExists: false, isPartial }
+		if (isPartial) {
+			await executeWriteFileTool({}, options) // Stabilize the streamed path.
+		}
+		await executeWriteFileTool({}, options)
+		expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
 	})
 
 	describe("content preprocessing", () => {

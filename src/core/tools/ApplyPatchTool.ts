@@ -3,6 +3,7 @@ import path from "path"
 
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
+import { inspectWriteTarget, writeUnredirectedFile } from "../../utils/writeTarget"
 import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
@@ -273,6 +274,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		// Delete the file
 		try {
+			await inspectWriteTarget(path.dirname(absolutePath))
 			await fs.unlink(absolutePath)
 		} catch (error) {
 			const errorMessage = `Failed to delete file '${relPath}': ${error instanceof Error ? error.message : String(error)}`
@@ -372,6 +374,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// Handle file move if specified
 		if (change.movePath) {
 			const moveAbsolutePath = path.resolve(task.cwd, change.movePath)
+			await inspectWriteTarget(moveAbsolutePath)
+			await inspectWriteTarget(absolutePath)
 
 			// Validate destination path access permissions
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
@@ -419,11 +423,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// Write to new path and delete old file
 				const parentDir = path.dirname(moveAbsolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
-				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
+				await writeUnredirectedFile(moveAbsolutePath, newContent)
 			}
 
 			// Delete the original file
 			try {
+				await inspectWriteTarget(absolutePath)
 				await fs.unlink(absolutePath)
 			} catch (error) {
 				console.error(`Failed to delete original file after move: ${error}`)
