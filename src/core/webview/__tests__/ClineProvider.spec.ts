@@ -3696,39 +3696,58 @@ describe("ClineProvider", () => {
 		})
 	})
 
-	test("posts an ask appended while the launch snapshot is waiting for delivery", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const task = new Task(defaultTaskOptions)
-		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
-		const posted: ExtensionMessage[] = []
-		let deliver!: (success: boolean) => void
-		const initialDelivery = new Promise<boolean>((resolve) => {
-			deliver = resolve
-		})
-		mockPostMessage.mockImplementation((message: ExtensionMessage) => {
-			if (message.type !== "state") return Promise.resolve(true)
-			posted.push(message)
-			return posted.length === 1 ? initialDelivery : Promise.resolve(true)
-		})
+	test.each(["delivered", "read failed", "post dropped"] as const)(
+		"publishes an ask deferred during launch (%s)",
+		async (outcome) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const task = new Task(defaultTaskOptions)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			const posted: ExtensionMessage[] = []
+			let deliver!: (success: boolean) => void
+			const initialDelivery = new Promise<boolean>((resolve) => {
+				deliver = resolve
+			})
+			mockPostMessage.mockImplementation((message: ExtensionMessage) => {
+				if (message.type !== "state") return Promise.resolve(true)
+				posted.push(message)
+				if (posted.length === 1) return initialDelivery
+				return Promise.resolve(outcome !== "post dropped" || posted.length !== 2)
+			})
 
-		const epoch = provider.beginWebviewTranscriptSession(true)
-		const launch = provider.hydrateWebviewTranscript(epoch)
-		try {
-			await vi.waitFor(() => expect(posted).toHaveLength(1))
-			const ask = { type: "ask", ask: "command", ts: 123, text: "echo ready" } as const
-			task.clineMessages.push(ask)
-			await provider.postStateToWebviewWithoutTaskHistory()
-			await provider.postStateToWebviewWithoutTaskHistory()
-			expect(posted).toHaveLength(1)
-			deliver(true)
-			await launch
-			expect(posted).toHaveLength(2)
-			expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
-		} finally {
-			deliver(true)
-			await launch
-		}
-	})
+			const epoch = provider.beginWebviewTranscriptSession(true)
+			const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+			const launch = provider.hydrateWebviewTranscript(epoch)
+			try {
+				await vi.waitFor(() => expect(posted).toHaveLength(1))
+				const ask = { type: "ask", ask: "command", ts: 123, text: "echo ready" } as const
+				task.clineMessages.push(ask)
+				await provider.postStateToWebviewWithoutTaskHistory()
+				await provider.postStateToWebviewWithoutTaskHistory()
+				expect(posted).toHaveLength(1)
+				if (outcome === "read failed") {
+					vi.spyOn(provider, "getStateToPostToWebview").mockRejectedValueOnce(
+						new Error("deferred read failed"),
+					)
+				}
+				deliver(true)
+				await launch
+				if (outcome === "delivered") {
+					expect(posted).toHaveLength(2)
+					expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
+				} else {
+					provider.updateWebviewHeartbeat()
+					expect(hydrate).toHaveBeenCalledTimes(2)
+					await hydrate.mock.results[1]?.value
+					expect(posted.at(-1)?.state?.clineMessages).toEqual([ask])
+					provider.updateWebviewHeartbeat()
+					expect(hydrate).toHaveBeenCalledTimes(2)
+				}
+			} finally {
+				deliver(true)
+				await launch
+			}
+		},
+	)
 
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)

@@ -2988,7 +2988,23 @@ export class ClineProvider
 						viewEpoch === this.webviewRecoveryEpoch
 					) {
 						this.deferredTranscriptPost = false
-						await this.postStateToWebviewWithoutTaskHistory()
+						let delivered = false
+						try {
+							await this.postStateToWebviewWithoutTaskHistory(() => {
+								delivered = true
+							})
+						} finally {
+							if (
+								!delivered &&
+								!this._disposed &&
+								rendererEpoch === this.transcriptRendererEpoch &&
+								viewEpoch === this.webviewRecoveryEpoch
+							) {
+								this.clineMessageDelivery.resetTranscript()
+								this.awaitingTranscriptHydration = true
+								this.retryTranscriptHydration = true
+							}
+						}
 					}
 				} else {
 					await this.postMessageToWebview(message)
@@ -3024,7 +3040,7 @@ export class ClineProvider
 	 * - The webview maintains taskHistory in-memory and receives updates via
 	 *   `taskHistoryUpdated` / `taskHistoryItemUpdated`.
 	 */
-	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
+	async postStateToWebviewWithoutTaskHistory(onDelivered?: () => void): Promise<void> {
 		if (this._disposed) return
 		if (this.awaitingTranscriptHydration) {
 			// A pending ask can be appended without changing the task generation.
@@ -3050,7 +3066,12 @@ export class ClineProvider
 			return
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
-		if (message) await this.postMessageToWebview(message)
+		if (message) {
+			if (onDelivered) await this.postMessageToWebview(message, onDelivered)
+			else await this.postMessageToWebview(message)
+		} else {
+			onDelivered?.()
+		}
 	}
 
 	/**

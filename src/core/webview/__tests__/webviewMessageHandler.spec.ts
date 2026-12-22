@@ -1058,8 +1058,9 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(respond).toHaveBeenCalledTimes(taskId === task.taskId && messageTs === task.lastMessageTs ? 1 : 0)
 	})
 
-	it("discards a scoped approval when its ask changes during image resolution", async () => {
+	it.each([false, true])("offers to restore a stale reply after image resolution (restore=%s)", async (restore) => {
 		const respond = vi.fn()
+		vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(restore ? "Restore Draft" : undefined)
 		const task = {
 			taskId: "current-task",
 			lastMessageTs: 23,
@@ -1080,6 +1081,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			taskId: task.taskId,
 			messageTs: task.lastMessageTs,
 			text: "See @/img.png",
+			images: ["data:image/png;base64,AA=="],
 		})
 		await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
 		expect(respond).not.toHaveBeenCalled()
@@ -1087,6 +1089,19 @@ describe("webviewMessageHandler - image mentions", () => {
 		complete({ text: "See @/img.png", images: [] })
 		await response
 		expect(respond).not.toHaveBeenCalled()
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.any(String), "Restore Draft")
+		if (restore) {
+			expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "invoke",
+					invoke: "setChatBoxMessage",
+					text: "See @/img.png",
+					images: ["data:image/png;base64,AA=="],
+				}),
+			)
+		} else {
+			expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+		}
 	})
 
 	it("should resolve image mentions for askResponse payloads", async () => {

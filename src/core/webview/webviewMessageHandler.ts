@@ -789,13 +789,32 @@ export const webviewMessageHandler = async (
 
 		case "askResponse": {
 			const task = provider.getCurrentTask()
+			const segments = segmentsOf(message)
+			const offerDraftRecovery = async () => {
+				if (message.taskId === undefined || (!message.text?.trim() && !message.images?.length)) return
+				const restore = "Restore Draft"
+				const selected = await vscode.window.showWarningMessage(
+					"The prompt changed before your reply could be applied.",
+					restore,
+				)
+				if (selected === restore) {
+					await provider.postMessageToWebview({
+						type: "invoke",
+						invoke: "setChatBoxMessage",
+						text: message.text,
+						images: message.images,
+						segments,
+					})
+				}
+			}
 			if (
 				!task ||
 				(message.taskId !== undefined && message.taskId !== task.taskId) ||
 				(message.messageTs !== undefined && message.messageTs !== task.lastMessageTs)
-			)
+			) {
+				await offerDraftRecovery()
 				break
-			const segments = segmentsOf(message)
+			}
 			const resolved = await resolveIncomingImages({
 				text: message.text,
 				images: message.images,
@@ -807,6 +826,8 @@ export const webviewMessageHandler = async (
 				(message.messageTs === undefined || message.messageTs === task.lastMessageTs)
 			) {
 				task.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+			} else {
+				await offerDraftRecovery()
 			}
 			break
 		}
