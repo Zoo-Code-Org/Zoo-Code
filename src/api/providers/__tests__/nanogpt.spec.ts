@@ -665,8 +665,7 @@ describe("NanoGptHandler", () => {
 			const failure = await stream.next().catch((error: unknown) => error)
 			expect(failure).toBeInstanceOf(Error)
 			expect(failure).toMatchObject({
-				message:
-					"NanoGPT streaming error: terminated (response stream ended unexpectedly; cause: socket closed with [REDACTED]; code: ECONNRESET)",
+				message: "NanoGPT streaming error: terminated (response stream ended unexpectedly; code: ECONNRESET)",
 			})
 			expect(failure).not.toHaveProperty("cause")
 			expect(log).toHaveBeenCalledOnce()

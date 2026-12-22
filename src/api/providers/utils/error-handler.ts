@@ -69,14 +69,27 @@ export function getNumericHttpStatus(error: unknown): number | undefined {
 	return Number.isFinite(candidate.statusCode) ? (candidate.statusCode as number) : undefined
 }
 
+// Only known diagnostics are safe to copy into user-visible messages and history.
+const transportMessages = new Set(["other side closed", "socket reset"])
+const transportCodes = new Set([
+	"ECONNABORTED",
+	"ECONNRESET",
+	"EPIPE",
+	"ETIMEDOUT",
+	"UND_ERR_BODY_TIMEOUT",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_SOCKET",
+])
+
 function getTransportCauseDetails(cause: unknown): string[] {
 	if (!cause || typeof cause !== "object") return []
 
 	const details: string[] = []
-	if ("message" in cause && typeof cause.message === "string" && cause.message.trim()) {
+	if ("message" in cause && typeof cause.message === "string" && transportMessages.has(cause.message)) {
 		details.push(`cause: ${cause.message}`)
 	}
-	if ("code" in cause && typeof cause.code === "string" && cause.code.trim()) {
+	if ("code" in cause && typeof cause.code === "string" && transportCodes.has(cause.code)) {
 		details.push(`code: ${cause.code}`)
 	}
 	return details

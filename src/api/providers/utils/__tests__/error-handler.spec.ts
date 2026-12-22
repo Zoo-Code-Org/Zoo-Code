@@ -323,6 +323,17 @@ describe("handleProviderError", () => {
 			},
 		)
 
+		it("copies only recognized diagnostics from the transport cause", async () => {
+			const sensitiveCause = { message: "secret-token", code: "ECONNRESET" }
+			const error = new TypeError("terminated", { cause: sensitiveCause })
+			const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)
+			await stream.next()
+			const failure = await stream.next().catch((reason: unknown) => reason)
+			expect(failure).toHaveProperty("message", expect.stringContaining("code: ECONNRESET"))
+			expect((failure as Error).message).not.toContain(sensitiveCause.message)
+			expect((failure as Error).cause).toBe(error)
+		})
+
 		it.each([new Error("rate limited"), "terminated"])(
 			"leaves unrelated thrown values unchanged (%s)",
 			async (error) => {
