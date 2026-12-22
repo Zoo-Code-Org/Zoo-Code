@@ -104,7 +104,15 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			metadata?.parallelToolCalls,
 		)
 		let toolChoice = convertedToolChoice
-		if (modelId === "claude-fable-5-1" || modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
+		// Sonnet 5.6 joins the Fable models in rejecting a forced tool choice with
+		// a 400 error, so forced choices are downgraded to auto for it too.
+		// https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
+		if (
+			modelId === "claude-fable-5-1" ||
+			modelId === "claude-fable-5-2" ||
+			modelId === "claude-mythos-5-2" ||
+			modelId === "claude-sonnet-5-6"
+		) {
 			if (metadata?.tool_choice === undefined && metadata?.parallelToolCalls !== false) {
 				toolChoice = undefined
 			} else if (metadata.tool_choice === "required" || typeof metadata.tool_choice === "object") {
@@ -139,6 +147,8 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			case "claude-opus-4-8":
 			case "claude-opus-5":
 			case "claude-opus-5-5":
+			case "claude-opus-5-6":
+			case "claude-sonnet-5-6":
 			case "claude-haiku-5-5":
 			case "claude-fable-5-2":
 			case "claude-mythos-5-2":
@@ -204,13 +214,18 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 					// Every model that reaches this branch supports prompt caching, so the
 					// beta applies to all of them.
 					betas.push("prompt-caching-2024-07-31")
-					// Fable 5.2 and Mythos 5.2 (the same model under a gated ID)
-					// enforce the thinking prefix check with a 400 error. The
-					// beta header enables the drop_block stopgap configured in
-					// the thinking params, so an edited or truncated
-					// conversation drops the affected thinking blocks instead of
-					// failing the whole request.
-					if (modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
+					// Fable 5.2, Mythos 5.2, Sonnet 5.6, and Opus 5.6 enforce the
+					// thinking prefix check with a 400 error. The beta header
+					// enables the drop_block stopgap configured in the thinking
+					// params, so an edited or truncated conversation drops the
+					// affected thinking blocks instead of failing the whole
+					// request.
+					if (
+						modelId === "claude-fable-5-2" ||
+						modelId === "claude-mythos-5-2" ||
+						modelId === "claude-sonnet-5-6" ||
+						modelId === "claude-opus-5-6"
+					) {
 						betas.push("thinking-binding-controls-2026-08-01")
 					}
 					const requestOptions: Anthropic.RequestOptions = {

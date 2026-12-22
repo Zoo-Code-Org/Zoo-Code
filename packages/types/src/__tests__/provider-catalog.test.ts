@@ -24,9 +24,21 @@ describe("provider catalog contracts", () => {
 		})
 	})
 
-	it.each(["international_coding", "china_coding", "china_api"] as const)("does not offer FlashX on %s", (line) =>
-		expect(getZAiModels(line)["glm-5.3-flashx"]).toBeUndefined(),
-	)
+	it.each(["international_coding", "china_coding", "china_api"] as const)("does not offer FlashX on %s", (line) => {
+		expect(getZAiModels(line)["glm-5.3-flashx"]).toBeUndefined()
+		expect(getZAiModels(line)["glm-5.3-flashx-legal"]).toBeUndefined()
+	})
+
+	it("offers FlashX Legal on the international API with its rates", () => {
+		expect(getZAiModels("international_api")["glm-5.3-flashx-legal"]).toMatchObject({
+			contextWindow: 1_000_000,
+			supportsImages: true,
+			supportsReasoningEffort: ["low", "high", "max"],
+			inputPrice: 0.37,
+			outputPrice: 1.25,
+			cacheReadsPrice: 0.075,
+		})
+	})
 
 	it("offers FlashX on the international API with its rates and capabilities", () => {
 		expect(getZAiModels("international_api")["glm-5.3-flashx"]).toMatchObject({

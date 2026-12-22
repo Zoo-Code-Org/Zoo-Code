@@ -163,10 +163,11 @@ export const internationalZAiModels = {
 		supportsReasoningEffort: ["disable", "medium"],
 		reasoningEffort: "medium",
 		preserveReasoning: true,
-		inputPrice: 0.6,
-		outputPrice: 2.2,
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
+		inputPrice: 1,
+		outputPrice: 3.2,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.11,
+		cacheReadsPrice: 0.2,
 		description:
 			"GLM-5 is Zhipu's next-generation model with a 202k context window and built-in thinking capabilities. It delivers state-of-the-art reasoning, coding, and agentic performance.",
 	},
@@ -228,6 +229,17 @@ export const internationalZAiModels = {
 		cacheReadsPrice: 0.075,
 		description:
 			"GLM-5.3-FlashX is the ultra-fast variant of GLM-5.3-Flash with approximately 200 tokens/s inference, the same native multimodal input, 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max).",
+	},
+	"glm-5.3-flashx-legal": {
+		...glm53FlashModelInfo,
+		// GLM-5.3-FlashX-Legal is the legal-workflow variant of GLM-5.3-FlashX,
+		// tuned for document understanding, legal reasoning, and contract work.
+		inputPrice: 0.37,
+		outputPrice: 1.25,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.075,
+		description:
+			"GLM-5.3-FlashX-Legal is the GLM-5.3-FlashX variant optimized for legal work (document understanding, legal reasoning, and contract review), with the same 1M context window, 128k max output, native multimodal input, and always-on reasoning with configurable effort (Low/High/Max).",
 	},
 	"glm-5.4": {
 		...glm53ModelInfo,
@@ -601,8 +613,15 @@ export const zaiApiLineConfigs = {
 } satisfies Record<ZaiApiLine, { name: string; baseUrl: string; isChina: boolean }>
 
 export function getZAiModels(apiLine: ZaiApiLine = "international_coding"): Record<string, ModelInfo> {
+	// GLM-5.3-FlashX and GLM-5.3-FlashX-Legal are on the international API
+	// line only; Z.ai does not list them on the Coding Plan or the mainland
+	// catalog yet.
 	if (apiLine === "international_coding") {
-		return Object.fromEntries(Object.entries(internationalZAiModels).filter(([id]) => id !== "glm-5.3-flashx"))
+		return Object.fromEntries(
+			Object.entries(internationalZAiModels).filter(
+				([id]) => id !== "glm-5.3-flashx" && id !== "glm-5.3-flashx-legal",
+			),
+		)
 	}
 	const isChina = zaiApiLineConfigs[apiLine].isChina
 	const regionalModels = isChina ? mainlandZAiModels : internationalZAiModels
