@@ -7,9 +7,14 @@ for (const theme of visualThemes) {
 		const component = mountedStory(await mount("chat-tool-activity"))
 		await applyVisualTheme(page, theme)
 		const story = component.getByTestId("chat-text-area-story")
-		await expect(story.locator("vscode-progress-ring")).toBeVisible()
+		const ring = story.getByTestId("active-tool").locator("vscode-progress-ring")
+		const icon = story.getByTestId("inactive-tool").locator("svg").first()
+		for (const indicator of [ring, icon]) {
+			await expect(indicator).toHaveCSS("width", "16px")
+			await expect(indicator).toHaveCSS("height", "16px")
+		}
 		// Freeze the ring halfway through its animation, when the arc is visible.
-		await story.locator('[part="indeterminate-indicator-1"]').evaluate((arc) => {
+		await ring.locator('[part="indeterminate-indicator-1"]').evaluate((arc) => {
 			const spin = arc.getAnimations().find((animation) => animation instanceof CSSAnimation)
 			if (!spin?.effect) throw new Error("Expected the progress ring to animate")
 			spin.pause()

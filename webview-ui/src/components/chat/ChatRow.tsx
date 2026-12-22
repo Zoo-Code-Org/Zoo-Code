@@ -345,7 +345,7 @@ export const ChatRowContent = ({
 					]
 				}
 				return [
-					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4" />,
+					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4 shrink-0" />,
 					<span style={{ color: normalColor, fontWeight: "bold" }}>
 						{t("chat:commandExecution.running")}
 					</span>,
@@ -359,9 +359,7 @@ export const ChatRowContent = ({
 					isMcpServerResponding ? (
 						<ProgressIndicator />
 					) : (
-						<span
-							className="codicon codicon-server"
-							style={{ color: normalColor, marginBottom: "-1.5px" }}></span>
+						<span className="codicon codicon-server size-4 shrink-0 text-vscode-foreground" />
 					),
 					<span style={{ color: normalColor, fontWeight: "bold" }}>
 						{mcpServerUse.type === "use_mcp_tool"
@@ -488,11 +486,7 @@ export const ChatRowContent = ({
 	if (tool) {
 		const activityIcon = isToolActive ? <ProgressIndicator /> : null
 		const toolIcon = (name: string) =>
-			activityIcon ?? (
-				<span
-					className={`codicon codicon-${name}`}
-					style={{ color: "var(--vscode-foreground)", marginBottom: "-1.5px" }}></span>
-			)
+			activityIcon ?? <span className={`codicon codicon-${name} size-4 shrink-0 text-vscode-foreground`} />
 
 		switch (tool.tool as string) {
 			case "editedExistingFile":
@@ -510,7 +504,7 @@ export const ChatRowContent = ({
 					return (
 						<>
 							<div style={headerStyle}>
-								{activityIcon ?? <FileDiff className="w-4 shrink-0" />}
+								{activityIcon ?? <FileDiff className="size-4 shrink-0" />}
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToApplyBatchChanges")}
 								</span>
@@ -525,10 +519,7 @@ export const ChatRowContent = ({
 					<>
 						<div style={headerStyle}>
 							{!isToolActive && tool.isProtected ? (
-								<span
-									className="codicon codicon-lock"
-									style={{ color: "var(--vscode-editorWarning-foreground)", marginBottom: "-1.5px" }}
-								/>
+								<span className="codicon codicon-lock size-4 shrink-0 text-vscode-editorWarning-foreground" />
 							) : (
 								toolIcon("diff")
 							)}
@@ -560,10 +551,7 @@ export const ChatRowContent = ({
 					<>
 						<div style={headerStyle}>
 							{!isToolActive && tool.isProtected ? (
-								<span
-									className="codicon codicon-lock"
-									style={{ color: "var(--vscode-editorWarning-foreground)", marginBottom: "-1.5px" }}
-								/>
+								<span className="codicon codicon-lock size-4 shrink-0 text-vscode-editorWarning-foreground" />
 							) : (
 								toolIcon("insert")
 							)}
@@ -632,7 +620,7 @@ export const ChatRowContent = ({
 					return (
 						<>
 							<div style={headerStyle}>
-								{activityIcon ?? <Eye className="w-4 shrink-0" />}
+								{activityIcon ?? <Eye className="size-4 shrink-0" />}
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToReadMultiple")}
 								</span>
@@ -652,7 +640,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <FileCode2 className="w-4 shrink-0" />}
+							{activityIcon ?? <FileCode2 className="size-4 shrink-0" />}
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -765,7 +753,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <ListTree className="w-4 shrink-0" />}
+							{activityIcon ?? <ListTree className="size-4 shrink-0" />}
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -791,7 +779,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <FolderTree className="w-4 shrink-0" />}
+							{activityIcon ?? <FolderTree className="size-4 shrink-0" />}
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -859,7 +847,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <PocketKnife className="w-4 shrink-0" />}
+							{activityIcon ?? <PocketKnife className="size-4 shrink-0" />}
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask" ? (
 									<>
@@ -914,7 +902,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <Split className="size-4" />}
+							{activityIcon ?? <Split className="size-4 shrink-0" />}
 							<span style={{ fontWeight: "bold" }}>
 								<Trans
 									t={t}
