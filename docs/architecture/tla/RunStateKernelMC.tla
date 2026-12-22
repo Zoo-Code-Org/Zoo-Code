@@ -34,4 +34,13 @@ AbandonedRead == abandoned
 AbandonedReadMatchesLatch == AbandonedRead = abandoned
 ReadAbortAsAbandoned == abort
 
+\* Source: Task.markInitialized and Task.markCompletionAccepted. Sink: Task.isInitialized.
+\* Failure: an initialization reader reports false after the task completes.
+\* Expect the phase reader to pass and the running-only reader to fail on completion.
+\* Result: 5160 states pass. The running-only reader fails after 36 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+InitializedRead == phase # "uninitialized"
+InitializedReadMatchesPhase == InitializedRead = (phase \in {"running", "completed"})
+ReadOnlyRunning == phase = "running"
+
 ====
