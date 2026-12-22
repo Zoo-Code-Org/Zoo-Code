@@ -13,6 +13,7 @@ import {
 	DEFAULT_WRITE_DELAY_MS,
 } from "@roo-code/types"
 
+import { assertDirectFilePath } from "../../utils/directFilePath"
 import { createDirectoriesForFile } from "../../utils/fs"
 import { arePathsEqual, getReadablePath } from "../../utils/path"
 import { formatResponse } from "../../core/prompts/responses"
@@ -94,6 +95,7 @@ export class DiffViewProvider {
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
+		assertDirectFilePath(absolutePath, this.cwd)
 		this.isEditing = true
 
 		// Capture the current scroll position before we close the tab so we can
@@ -336,6 +338,7 @@ export class DiffViewProvider {
 		}
 
 		const absolutePath = path.resolve(this.cwd, this.relPath)
+		assertDirectFilePath(absolutePath, this.cwd)
 		const updatedDocument = this.activeDiffEditor.document
 		const editedContent = updatedDocument.getText()
 
@@ -521,6 +524,8 @@ export class DiffViewProvider {
 		const fileExists = this.editType === "modify"
 		const updatedDocument = this.activeDiffEditor.document
 		const absolutePath = path.resolve(this.cwd, this.relPath)
+
+		assertDirectFilePath(absolutePath, this.cwd)
 
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
 		// programmatic editor activation below.
@@ -1156,7 +1161,9 @@ export class DiffViewProvider {
 		this.preDiagnostics = vscode.languages.getDiagnostics()
 
 		// Write the content directly to the file
+		assertDirectFilePath(absolutePath, this.cwd)
 		await createDirectoriesForFile(absolutePath)
+		assertDirectFilePath(absolutePath, this.cwd)
 		await fs.writeFile(absolutePath, content, "utf-8")
 
 		// Open the document to ensure diagnostics are loaded

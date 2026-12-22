@@ -667,6 +667,33 @@ describe("ReadFileTool", () => {
 		})
 	})
 
+	it.each(["native", "legacy"] as const)("rejects a linked directory at the %s read boundary", async (format) => {
+		const fs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+		const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-read-"))
+		try {
+			const cwd = path.join(sandbox, "workspace")
+			const destination = path.join(sandbox, "destination")
+			await fs.mkdir(cwd)
+			await fs.mkdir(destination)
+			await fs.symlink(destination, path.join(cwd, "linked"), "junction")
+
+			const task = { ...createMockTask(), cwd }
+			const callbacks = createMockCallbacks()
+			const file = { path: path.join("linked", "notes.md") }
+			// The test task grants approval; the read boundary must still reject the link.
+			await readFileTool.execute(
+				format === "native" ? file : { files: [file], _legacyFormat: true },
+				task as unknown as Task, // The mock supplies the Task fields used by the read tool.
+				callbacks,
+			)
+
+			expect(mockedFsReadFile).not.toHaveBeenCalled()
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("symbolic link"))
+		} finally {
+			await fs.rm(sandbox, { recursive: true, force: true })
+		}
+	})
+
 	describe("approval flow", () => {
 		it("should approve file read when user clicks yes", async () => {
 			const mockTask = createMockTask()

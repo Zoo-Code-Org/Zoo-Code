@@ -21,6 +21,7 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
+import { assertDirectFilePath } from "../../utils/directFilePath"
 import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
@@ -183,6 +184,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				const entry = fileResult.entry!
 
 				try {
+					assertDirectFilePath(fullPath, task.cwd)
 					// Check if path is a directory
 					const stats = await fs.stat(fullPath)
 					if (stats.isDirectory()) {
@@ -731,6 +733,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			if (text) await task.say("user_feedback", text, images)
 
 			try {
+				assertDirectFilePath(fullPath, task.cwd)
 				// Check if the path is a directory
 				const stats = await fs.stat(fullPath)
 				if (stats.isDirectory()) {
