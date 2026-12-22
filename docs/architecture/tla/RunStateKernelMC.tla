@@ -50,4 +50,8 @@ IgnoreAbandonMismatch(expected) == FALSE
 \* Gap: discussion_r5020883529 asks for prerelease counts. TLC cannot query telemetry.
 \* Counts: covered 1, added 0, gap 1. Findings about spec files: 0.
 
+\* PR 3172 review on 4c4748c6ce. Covered: AbandonMismatchReports checks both values after abort.
+\* The Task test starts with a rejected abandon, then exercises both abort inputs.
+\* Counts: covered 1, added 0, gap 0. Findings about spec files: 0.
+
 ====

@@ -272,6 +272,31 @@ describe("Task run-state divergence report", () => {
 		])
 	})
 
+	it.each([false, true])("compares abandonment after a rejected request and abort(%s)", (abandonOnAbort) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbandon()
+		const reportsBeforeAbort = divergenceWarnings().length
+
+		task.requestAbort(abandonOnAbort)
+
+		expect(task.abandoned).toBe(abandonOnAbort)
+		const reportsAfterAbort = divergenceWarnings()
+			.slice(reportsBeforeAbort)
+			.map(([, report]: unknown[]) => report)
+		expect(reportsAfterAbort).toEqual(
+			abandonOnAbort
+				? []
+				: [
+						expect.objectContaining({
+							kind: "mismatch",
+							event: { tag: "abortRequested", abandoned: false },
+							mismatched: ["abandoned"],
+						}),
+					],
+		)
+	})
+
 	it("stays silent for a production build on the stable channel", () => {
 		const task = makeTask(vscode.ExtensionMode.Production)
 
