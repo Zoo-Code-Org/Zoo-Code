@@ -1309,7 +1309,7 @@ describe("executeCommandTool", () => {
 
 	describe("foreground command completion", () => {
 		type MockProcess = Promise<void> & {
-			continue: ReturnType<typeof vitest.fn>
+			continue: ReturnType<typeof vitest.fn<() => void>>
 			abort: ReturnType<typeof vitest.fn>
 		}
 

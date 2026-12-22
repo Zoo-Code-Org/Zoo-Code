@@ -1295,11 +1295,11 @@ describe("ClineProvider Task History Synchronization", () => {
 
 			await expect(provider.deleteTaskWithId(id)).rejects.toThrow("Deletion can be retried")
 			expect(remove).not.toHaveBeenCalled()
-			expect(provider.getTaskHistoryItem(id)).toMatchObject({ id })
+			expect(provider.taskHistoryStore.get(id)).toMatchObject({ id })
 
 			await provider.deleteTaskWithId(id)
 			expect(remove).toHaveBeenCalledExactlyOnceWith([id])
-			expect(provider.getTaskHistoryItem(id)).toBeUndefined()
+			expect(provider.taskHistoryStore.get(id)).toBeUndefined()
 		})
 
 		it("rejects invalid task creation before applying task configuration", async () => {
