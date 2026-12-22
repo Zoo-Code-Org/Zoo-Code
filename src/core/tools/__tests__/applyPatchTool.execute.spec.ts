@@ -17,7 +17,7 @@ vi.mock("vscode", async (importOriginal) => ({
 	...(await importOriginal<typeof import("vscode")>()),
 	workspace: {
 		get workspaceFolders() {
-			return [{ uri: { fsPath: workspaceRoot } }]
+			return workspaceRoot ? [{ uri: { fsPath: workspaceRoot } }] : []
 		},
 	},
 }))
@@ -227,6 +227,49 @@ describe("ApplyPatchTool.execute deletion", () => {
 
 		expect(JSON.parse(mockAskApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ path: "src/obsolete.ts" })
 		await expect(fs.lstat(file)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it.each(["missing", "unresolved"])("marks a deletion as outside when the workspace root is %s", async (kind) => {
+		const file = path.join(workspaceRoot, "src", "obsolete.ts")
+		await fs.writeFile(file, "keep")
+		workspaceRoot = kind === "missing" ? "" : path.join(fixture, "removed-workspace")
+		mockAskApproval.mockResolvedValue(false)
+
+		await requestDeletion(file)
+
+		expect(JSON.parse(mockAskApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("shows the relative path when an alias resolves inside the workspace", async () => {
+		const real = path.join(workspaceRoot, "src")
+		const file = path.join(real, "obsolete.ts")
+		await fs.writeFile(file, "keep")
+		await fs.symlink(real, path.join(workspaceRoot, "alias"), "junction")
+		mockAskApproval.mockResolvedValue(false)
+
+		await requestDeletion("alias/obsolete.ts")
+
+		expect(JSON.parse(mockAskApproval.mock.calls[0][1] ?? "{}")).toMatchObject({
+			path: "src/obsolete.ts",
+			isOutsideWorkspace: false,
+		})
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("rechecks the workspace boundary after approval", async () => {
+		const file = path.join(workspaceRoot, "src", "obsolete.ts")
+		await fs.writeFile(file, "keep")
+		mockAskApproval.mockImplementation(async () => {
+			workspaceRoot = path.join(fixture, "another-workspace")
+			await fs.mkdir(workspaceRoot)
+			return true
+		})
+
+		await requestDeletion(file)
+
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("parent changed during approval"))
 	})
 
 	it("deletes an outside entry after explicit approval", async () => {
