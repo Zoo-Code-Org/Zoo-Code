@@ -815,15 +815,44 @@ describe("DiffViewProvider", () => {
 
 		it("uses the supplied writer and leaves a dirty editor unsaved", async () => {
 			const fs = await import("fs/promises")
-			const writer = vi.fn<() => Promise<void>>()
+			let release!: () => void
+			const pending = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const writer = vi.fn(() => pending)
 			const document = makeTextDocument({ isDirty: true })
 			vi.mocked(vscode.workspace.openTextDocument).mockResolvedValueOnce(document)
 
-			await diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0, writer)
+			let finished = false
+			const save = diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0, writer)
+			void save.then(() => {
+				finished = true
+			})
+			try {
+				await vi.waitFor(() => expect(writer).toHaveBeenCalledOnce())
+				expect(vscode.workspace.openTextDocument).not.toHaveBeenCalled()
+				expect(finished).toBe(false)
+			} finally {
+				release()
+			}
+			await expect(save).resolves.toMatchObject({ finalContent: "new content" })
 
 			expect(writer).toHaveBeenCalledOnce()
 			expect(fs.writeFile).not.toHaveBeenCalled()
 			expect(document.save).not.toHaveBeenCalled()
+		})
+
+		it("propagates writer failure without falling back to an editor write", async () => {
+			const fs = await import("fs/promises")
+			const error = new Error("write failed")
+			const writer = vi.fn<() => Promise<void>>().mockRejectedValue(error)
+
+			await expect(diffViewProvider.saveDirectly("test.ts", "new content", false, false, 0, writer)).rejects.toBe(
+				error,
+			)
+
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(vscode.workspace.openTextDocument).not.toHaveBeenCalled()
 		})
 
 		it("should skip diagnostics when diagnosticsEnabled is false", async () => {

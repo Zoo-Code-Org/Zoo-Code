@@ -1,6 +1,6 @@
 // npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
 
-import type { BigIntStats } from "fs"
+import { constants, type BigIntStats } from "fs"
 import fs, { type FileHandle } from "fs/promises"
 import path from "path"
 import { tmpdir } from "node:os"
@@ -337,7 +337,7 @@ describe("ApplyPatchTool.execute", () => {
 		destinationHandle.stat.mockResolvedValueOnce({ ...destinationStat, ino: 3n })
 		await runPatch(patchMove)
 
-		expect(fs.open).toHaveBeenCalledExactlyOnceWith(path.resolve(mockTask.cwd, "other/new.ts"), "r+")
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(path.resolve(mockTask.cwd, "other/new.ts"), constants.O_WRONLY)
 		expect(destinationHandle.writeFile).not.toHaveBeenCalled()
 		expect(destinationHandle.truncate).not.toHaveBeenCalled()
 		expect(destinationHandle.close).toHaveBeenCalledOnce()
@@ -347,6 +347,28 @@ describe("ApplyPatchTool.execute", () => {
 			expect.objectContaining({
 				message: expect.stringContaining("changed before writing"),
 			}),
+		)
+	})
+
+	it("truncates only the verified destination before writing and reports write failure", async () => {
+		const failure = new Error("disk full")
+		vi.mocked(fs.lstat).mockReset().mockResolvedValueOnce(destinationStat)
+		vi.mocked(fs.stat)
+			.mockReset()
+			.mockResolvedValueOnce({ ...destinationStat, ino: 1n })
+		destinationHandle.writeFile.mockRejectedValueOnce(failure)
+		await runPatch(patchMove)
+
+		expect(fs.open).toHaveBeenCalledExactlyOnceWith(path.resolve(mockTask.cwd, "other/new.ts"), constants.O_WRONLY)
+		expect(destinationHandle.truncate).toHaveBeenCalledExactlyOnceWith(0)
+		expect(destinationHandle.truncate.mock.invocationCallOrder[0]).toBeLessThan(
+			destinationHandle.writeFile.mock.invocationCallOrder[0],
+		)
+		expect(destinationHandle.close).toHaveBeenCalledOnce()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({ message: expect.stringContaining("The source was kept"), cause: failure }),
 		)
 	})
 

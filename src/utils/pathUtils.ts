@@ -27,7 +27,9 @@ export function isPathOutsideWorkspace(filePath: string, operation?: "remove-ent
 			return resolved !== undefined && isProjectRoot(resolved) && isResolvedPathInRoot(resolved, candidate)
 		})
 	if (!inside(target)) return true
-	if (operation !== "remove-entry") return false
+	// A folded spelling selects a candidate on Windows. Confirm where the
+	// name lives before granting ordinary access through that spelling.
+	if (operation !== "remove-entry" && namedRoots.some((root) => isPathInRoot(root, absolutePath))) return false
 	const parent = tryResolveWorkspaceTarget(path.dirname(absolutePath))
 	return parent === undefined || !inside(parent)
 }

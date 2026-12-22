@@ -159,7 +159,7 @@ describe("workspace paths on disk", () => {
 				if (normalizeDrive(String(filePath)) === normalizeDrive(sibling)) return sibling
 				return native(filePath, options)
 			})
-			expect(isPathOutsideWorkspace(entry)).toBe(false)
+			expect(isPathOutsideWorkspace(entry)).toBe(true)
 			expect(isPathOutsideWorkspace(entry, "remove-entry")).toBe(true)
 			expect(isPathOutsideWorkspace(normal, "remove-entry")).toBe(false)
 		},

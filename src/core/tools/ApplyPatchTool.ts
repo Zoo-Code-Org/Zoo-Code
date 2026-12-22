@@ -1,4 +1,4 @@
-import type { BigIntStats } from "fs"
+import { constants, type BigIntStats } from "fs"
 import fs from "fs/promises"
 import path from "path"
 
@@ -449,7 +449,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const writeDestination = async () => {
 				// Create exclusively, or open without truncating and check the
 				// opened file before writing. Both modes work on Windows.
-				const file = await fs.open(moveAbsolutePath, destination ? "r+" : "wx")
+				const file = await fs.open(moveAbsolutePath, destination ? constants.O_WRONLY : "wx")
 				try {
 					const opened = await file.stat({ bigint: true })
 					if (
@@ -458,8 +458,16 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					) {
 						throw new Error(`Move destination changed before writing: ${change.movePath}`)
 					}
-					await file.writeFile(newContent, "utf8")
-					if (destination) await file.truncate(Buffer.byteLength(newContent))
+					try {
+						// Match an ordinary overwrite after checking the handle.
+						if (destination) await file.truncate(0)
+						task.didEditFile = true
+						await file.writeFile(newContent, "utf8")
+					} catch (error) {
+						throw new Error(`Could not write move destination '${change.movePath}'. The source was kept.`, {
+							cause: error,
+						})
+					}
 					writtenDestination = opened
 				} finally {
 					await file.close()
