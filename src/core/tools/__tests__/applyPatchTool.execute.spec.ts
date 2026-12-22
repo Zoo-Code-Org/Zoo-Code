@@ -3,7 +3,6 @@
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
-import { getReadablePath } from "../../../utils/path"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
 import { ApplyPatchTool } from "../ApplyPatchTool"
@@ -23,7 +22,7 @@ vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
 }))
 
-describe("ApplyPatchTool.execute", () => {
+describe("ApplyPatchTool.execute - delete file success path", () => {
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 
@@ -71,47 +70,6 @@ describe("ApplyPatchTool.execute", () => {
 		mockPushToolResult = vi.fn()
 
 		tool = new ApplyPatchTool()
-	})
-
-	it("includes the destination in the ApplyPatch move approval", async () => {
-		const move = `*** Begin Patch
-*** Update File: src/old.ts
-*** Move to: src/destination.ts
-@@
--original file content
-+updated file content
-*** End Patch`
-		const task: typeof mockTask & {
-			providerRef: Pick<Task["providerRef"], "deref">
-			diffViewProvider: Pick<
-				Task["diffViewProvider"],
-				"open" | "update" | "scrollToFirstDiff" | "revertChanges" | "reset"
-			>
-		} = {
-			...mockTask,
-			providerRef: { deref: () => undefined },
-			diffViewProvider: {
-				open: vi.fn(),
-				update: vi.fn(),
-				scrollToFirstDiff: vi.fn(),
-				revertChanges: vi.fn(),
-				reset: vi.fn(),
-			},
-		}
-		mockAskApproval.mockResolvedValueOnce(false)
-		// This double supplies only the Task members used up to rejection.
-		await tool.execute({ patch: move }, task as unknown as Task, {
-			askApproval: mockAskApproval,
-			handleError: mockHandleError,
-			pushToolResult: mockPushToolResult,
-			toolCallId: "test-tool-call-id",
-		})
-
-		expect(JSON.parse(String(mockAskApproval.mock.calls[0][1]))).toMatchObject({
-			path: getReadablePath(task.cwd, "src/old.ts"),
-			movePath: getReadablePath(task.cwd, "src/destination.ts"),
-		})
-		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 
 	it("deletes the file and records no local tool usage on success", async () => {

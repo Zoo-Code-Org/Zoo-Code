@@ -13,8 +13,6 @@ export interface FileChangeEntry {
 	/** Identity of the message this entry comes from; used to request `originalContent` when the extension omitted it */
 	ts: number
 	messageId?: string
-	messageIndex: number
-	movePath?: string
 	/** True when the edit has an original (inline, or omitted by the extension and requestable by `ts`) */
 	hasOriginalContent: boolean
 }
@@ -30,7 +28,7 @@ export function fileChangesFromMessages(messages: ClineMessage[] | undefined): F
 
 	const entries: FileChangeEntry[] = []
 
-	for (const [messageIndex, msg] of messages.entries()) {
+	for (const msg of messages) {
 		// Tool payload can be in say "tool" (rare) or ask "tool" (how file edits are stored after approval)
 		const isSayTool = msg.type === "say" && msg.say === "tool"
 		const isAskTool = msg.type === "ask" && msg.ask === "tool"
@@ -53,7 +51,6 @@ export function fileChangesFromMessages(messages: ClineMessage[] | undefined): F
 						diffStats: file.diffStats,
 						ts: msg.ts,
 						messageId: msg.messageId,
-						messageIndex,
 						hasOriginalContent: false,
 					})
 				}
@@ -70,10 +67,8 @@ export function fileChangesFromMessages(messages: ClineMessage[] | undefined): F
 				diff,
 				diffStats: tool.diffStats,
 				originalContent: tool.originalContent,
-				...(tool.movePath ? { movePath: tool.movePath } : {}),
 				ts: msg.ts,
 				messageId: msg.messageId,
-				messageIndex,
 				hasOriginalContent: tool.originalContent !== undefined || (tool.originalContentLength ?? 0) > 0,
 			})
 		}

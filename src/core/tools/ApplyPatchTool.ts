@@ -339,7 +339,6 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const sharedMessageProps: ClineSayTool = {
 			tool: "appliedDiff",
 			path: getReadablePath(task.cwd, relPath),
-			movePath: change.movePath ? getReadablePath(task.cwd, change.movePath) : undefined,
 			diff: sanitizedDiff,
 			originalContent,
 			isOutsideWorkspace,

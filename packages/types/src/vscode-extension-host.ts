@@ -1014,8 +1014,6 @@ export interface ClineSayTool {
 		| "updateTodoList"
 		| "skill"
 	path?: string
-	/** Destination of an ApplyPatch move when the displayed path is the source. */
-	movePath?: string
 	// For readCommandOutput
 	readStart?: number
 	readEnd?: number
