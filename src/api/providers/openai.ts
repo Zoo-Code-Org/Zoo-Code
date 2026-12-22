@@ -309,7 +309,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						: await create
 				} catch (error) {
 					if (terminalError !== undefined && isRequestAborted(error, metadata?.abortSignal))
-						throw terminalError
+						throw handleOpenAIRequestError(terminalError, this.providerName)
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
 
@@ -451,7 +451,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						: await create
 				} catch (error) {
 					if (terminalError !== undefined && isRequestAborted(error, metadata?.abortSignal))
-						throw terminalError
+						throw handleOpenAIRequestError(terminalError, this.providerName)
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
 
@@ -706,9 +706,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					// Responses body is read reaches the caller as the provider's contract error, as the
 					// Chat Completions branch below does; any other failure is wrapped once, by the outer catch.
 					if (isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal)) {
-						// A terminal HTTP status the transport already rejected with keeps its identity:
-						// backoff and the UI read the top-level status, not a cancellation.
-						if (terminalError !== undefined) throw terminalError
+						// A terminal HTTP status the transport already rejected with keeps its status and gains
+						// the provider prefix once: backoff reads the top-level status, not a cancellation.
+						if (terminalError !== undefined)
+							throw handleOpenAIRequestError(terminalError, this.providerName)
 						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 					}
 					throw error
@@ -771,10 +772,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				response = requestSignal ? await rejectOnAbort(create, requestSignal, this.providerName) : await create
 			} catch (error) {
 				if (isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal)) {
-					// A terminal HTTP status the transport already rejected with keeps its identity
-					// when the caller stopped in the same tick: backoff reads the top-level status,
-					// and the race's abort error would otherwise mask it.
-					if (terminalError !== undefined) throw terminalError
+					// A terminal HTTP status the transport already rejected with keeps its status and gains
+					// the provider prefix once: backoff reads the top-level status, not a cancellation.
+					if (terminalError !== undefined) throw handleOpenAIRequestError(terminalError, this.providerName)
 					throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
 				}
 				// A terminal HTTP status is wrapped here so the provider prefix and status survive;
@@ -824,12 +824,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			}
 
 			if (error instanceof Error) {
-				const wrapped = new Error(`${this.providerName} completion error: ${error.message}`, { cause: error })
-				const source = error as Error & { status?: number; errorDetails?: unknown; code?: unknown }
-				const target = wrapped as Error & { status?: number; errorDetails?: unknown; code?: unknown }
-				if (source.status !== undefined) target.status = source.status
-				if (source.errorDetails !== undefined) target.errorDetails = source.errorDetails
-				if (source.code !== undefined) target.code = source.code
+				const wrapped = handleOpenAIError(error, this.providerName)
+				wrapped.cause = error
 				throw wrapped
 			}
 
@@ -943,7 +939,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						: await create
 				} catch (error) {
 					if (terminalError !== undefined && isRequestAborted(error, metadata?.abortSignal))
-						throw terminalError
+						throw handleOpenAIRequestError(terminalError, this.providerName)
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
 
@@ -1008,7 +1004,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						: await create
 				} catch (error) {
 					if (terminalError !== undefined && isRequestAborted(error, metadata?.abortSignal))
-						throw terminalError
+						throw handleOpenAIRequestError(terminalError, this.providerName)
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
 

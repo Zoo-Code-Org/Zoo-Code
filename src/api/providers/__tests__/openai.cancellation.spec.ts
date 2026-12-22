@@ -393,6 +393,9 @@ describe("OpenAiHandler cancellation", () => {
 			const error = failure as Error & { status?: number }
 			expect(error.status).toBe(401)
 			expect(error.name).not.toBe("AbortError")
+			// The terminal status is wrapped once: the caller sees the provider prefix and the
+			// top-level status, not the raw SDK error.
+			expect(error.message).toBe("OpenAI completion error: 401 Unauthorized")
 		})
 	})
 })

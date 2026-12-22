@@ -31,6 +31,7 @@ import {
 	TEST_THOUGHT_SIGNATURE,
 } from "../../../test-utils/thought-signature"
 import { sanitizeToolUseId } from "../../../utils/tool-id"
+import i18n from "../../../i18n/setup"
 
 vitest.mock("../utils/timeout-config", () => ({
 	getApiRequestTimeout: vitest.fn().mockReturnValue(300_000),
@@ -2096,6 +2097,20 @@ describe("OpenAiHandler", () => {
 			// The inner catch rethrows ordinary failures, so the outer catch wraps them
 			// exactly once and the caller never sees a doubled provider prefix.
 			expect(result.message).toBe("OpenAI completion error: boom")
+		})
+
+		it("translates the invalid-key ByteString failure without a second provider prefix", async () => {
+			const byteStringError = new Error(
+				"Cannot convert argument to a ByteString because the character at index 7 has a value of 8226 which is greater than 255.",
+			)
+			mockCreate.mockRejectedValueOnce(byteStringError)
+			const result = await captureError(handler.completePrompt("test prompt"))
+			// The shared handler translates the invalid-key failure; the technical ByteString text
+			// and a second provider prefix never reach the caller.
+			expect(result.message).toBe(i18n.t("common:errors.api.invalidKeyInvalidChars"))
+			expect(result.message).not.toContain("Cannot convert argument to a ByteString")
+			// The original failure stays in the cause chain.
+			expect(result.cause).toBe(byteStringError)
 		})
 	})
 
