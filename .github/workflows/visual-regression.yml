@@ -116,6 +116,8 @@ jobs:
                   path: apps/vscode-e2e/.vscode-test/
                   key: vscode-electron-visual-${{ runner.os }}-${{ steps.vscode-version.outputs.version }}-v1
             - name: Run Extension Host visual tests
+              env:
+                  VISUAL_PR_FAST: ${{ github.event_name == 'pull_request' && '1' || '' }}
               run: xvfb-run -a pnpm --filter @roo-code/vscode-e2e test:visual:electron
             - name: Upload Extension Host visual artifacts
               if: failure()
