@@ -242,6 +242,24 @@ describe("Task run-state divergence report", () => {
 		expect(divergenceMetrics()).toHaveLength(1)
 	})
 
+	it.each([
+		{ label: "abort with abandonment", abandonOnAbort: true },
+		{ label: "abandon after abort", abandonOnAbort: false },
+	])("reports no divergence for $label", ({ abandonOnAbort }) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbort(abandonOnAbort)
+		if (!abandonOnAbort) {
+			task.requestAbandon()
+		} else {
+			task.requestAbort(false)
+		}
+
+		expect(task.abandoned).toBe(true)
+		expect(divergenceWarnings()).toEqual([])
+		expect(divergenceMetrics()).toEqual([])
+	})
+
 	it("reports a rejection and independent mismatch when abandon comes before abort", () => {
 		const task = makeTask(vscode.ExtensionMode.Test)
 
