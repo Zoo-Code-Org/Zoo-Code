@@ -7,7 +7,7 @@ test("expanded file changes scroll while the summary header remains visible", as
 	const header = story.getByRole("button", { name: /40 file/ })
 	await header.click()
 
-	const list = story.getByTestId("file-changes-list")
+	const list = story.getByRole("region", { name: /40 file/ })
 	await expect(list).toBeVisible()
 	await expect(story).toHaveScreenshot("file-changes-expanded-dark.png")
 	const dimensions = await list.evaluate((element) => ({

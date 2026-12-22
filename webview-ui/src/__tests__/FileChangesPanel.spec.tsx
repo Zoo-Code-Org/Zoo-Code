@@ -367,6 +367,10 @@ describe("FileChangesPanel", () => {
 				type: "originalContent",
 				originalContentInfo: { ts: TS, taskId: "task-A", content: "old line\n" },
 			})
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 		})
 
@@ -406,7 +410,7 @@ describe("FileChangesPanel", () => {
 			expect(mockPostMessage).not.toHaveBeenCalled()
 		})
 
-		it("keeps a loaded original when the messages are replaced by an update of the same task", () => {
+		it("keeps the row open without a new disk read when the transcript updates", () => {
 			const first = [createEditWithOriginal({ originalContentLength: 5000 })]
 			const { rerender } = renderPanel(first, "task-A")
 			expandRow()
@@ -422,6 +426,10 @@ describe("FileChangesPanel", () => {
 					<FileChangesPanel clineMessages={[...first]} taskId="task-A" />
 				</TranslationProvider>,
 			)
+			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
 

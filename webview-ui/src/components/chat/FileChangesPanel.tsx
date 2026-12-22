@@ -26,7 +26,8 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
 	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
-	const pendingPathsRef = useRef<Set<string>>(new Set())
+	const revision = useRef(Symbol())
+	const pendingPathsRef = useRef(new Map<string, symbol>())
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -37,11 +38,14 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	// the request effect must not act on rows expanded under the previous task.
 	const expandedTaskIdRef = useRef(taskId)
 
-	// Reset expanded file rows and final content cache when the messages change
 	useEffect(() => {
 		setExpandedPaths(new Set())
+	}, [taskId])
+
+	// New chat data invalidates the optional disk preview, not row expansion.
+	useEffect(() => {
+		revision.current = Symbol()
 		setFinalContentByPath({})
-		pendingPathsRef.current = new Set()
 	}, [clineMessages, taskId])
 
 	// Originals are keyed by message id, which is stable across message updates, so they only reset per task
@@ -77,6 +81,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const togglePath = useCallback(
 		(path: string) => {
 			expandedTaskIdRef.current = taskId
+			const lookupPath = path.startsWith("./") ? path.slice(2) : path
+			if (
+				!expandedPaths.has(path) &&
+				byPath.get(path)?.[0]?.hasOriginalContent &&
+				!(lookupPath in finalContentByPath) &&
+				!pendingPathsRef.current.has(lookupPath)
+			) {
+				pendingPathsRef.current.set(lookupPath, revision.current)
+				vscode.postMessage({ type: "readFileContent", text: lookupPath })
+			}
 			setExpandedPaths((prev) => {
 				const next = new Set(prev)
 				if (next.has(path)) next.delete(path)
@@ -84,25 +98,16 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				return next
 			})
 		},
-		[taskId],
+		[byPath, expandedPaths, finalContentByPath, taskId],
 	)
 
-	// Request the final file content (and the omitted original content) when a row is expanded and the edit has an original
+	// Request an omitted original for an expanded row.
 	useEffect(() => {
 		if (expandedTaskIdRef.current !== taskId) return
 		for (const path of expandedPaths) {
 			const entries = byPath.get(path)
 			if (!entries?.length) continue
 			const first = entries[0]
-			const lookupPath = path.startsWith("./") ? path.slice(2) : path
-			if (
-				first.hasOriginalContent &&
-				!(lookupPath in finalContentByPath) &&
-				!pendingPathsRef.current.has(lookupPath)
-			) {
-				pendingPathsRef.current.add(lookupPath)
-				vscode.postMessage({ type: "readFileContent", text: lookupPath })
-			}
 			const requestKey = `${taskId ?? ""}|${originalKey(first)}`
 			if (
 				first.hasOriginalContent &&
@@ -119,7 +124,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				})
 			}
 		}
-	}, [expandedPaths, byPath, finalContentByPath, originalContentByKey, taskId])
+	}, [expandedPaths, byPath, originalContentByKey, taskId])
 
 	// Listen for fileContent and originalContent responses
 	useEffect(() => {
@@ -127,7 +132,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
+				const requested = pendingPathsRef.current.get(fc.path)
 				pendingPathsRef.current.delete(fc.path)
+				if (requested !== revision.current) return
 				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
@@ -180,6 +187,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			</CollapsibleTrigger>
 			<CollapsibleContent
 				data-testid="file-changes-list"
+				role="region"
 				className="max-h-[40vh] overflow-y-auto overscroll-contain"
 				tabIndex={0}
 				aria-label={t("chat:fileChangesInConversation.header", { count: fileCount })}>
