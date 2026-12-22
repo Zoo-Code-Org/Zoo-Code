@@ -3,7 +3,7 @@
 import path from "path"
 import { vi, describe, it, expect, beforeEach } from "vitest"
 
-import { truncateLine, getBinPath } from "../index"
+import { truncateLine, getBinPath, formatResults } from "../index"
 import { fileExistsAtPath } from "../../../utils/fs"
 
 vi.mock("../../../utils/fs", () => ({
@@ -56,6 +56,22 @@ describe("Ripgrep line truncation", () => {
 
 		expect(truncated.length).toEqual(customLength + " [truncated...]".length)
 		expect(truncated).toContain("[truncated...]")
+	})
+})
+
+describe("formatResults line cap", () => {
+	it("caps emitted match lines at 500 regardless of match count in one file", () => {
+		const cwd = "/repo"
+		const lines = Array.from({ length: 600 }, (_, i) => ({
+			line: i + 1,
+			text: `match ${i + 1}`,
+			isMatch: true,
+		}))
+		const out = formatResults([{ file: path.join(cwd, "a.ts"), searchResults: [{ lines }] }], cwd)
+		const emitted = out.split("\n").filter((l) => l.includes(" | match ")).length
+		expect(emitted).toBe(500)
+		expect(out).toContain("output truncated at 500 lines")
+		expect(out).not.toContain("match 501")
 	})
 })
 

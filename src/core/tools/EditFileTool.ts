@@ -411,6 +411,7 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			const completeMessage = JSON.stringify({
 				...sharedMessageProps,
 				content: sanitizedDiff,
+				originalContent: currentContent || "",
 				isProtected: isWriteProtected,
 				diffStats,
 			} satisfies ClineSayTool)

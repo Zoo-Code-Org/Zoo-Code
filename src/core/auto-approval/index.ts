@@ -8,6 +8,7 @@ import {
 	isNonBlockingAsk,
 } from "@roo-code/types"
 
+import * as vscode from "vscode"
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
@@ -46,6 +47,7 @@ export type AutoApprovalState =
 	| "alwaysAllowSubtasks"
 	| "alwaysAllowExecute"
 	| "alwaysAllowFollowupQuestions"
+	| "alwaysAllowBrowser"
 
 // Some of these actions have additional settings associated with them.
 export type AutoApprovalStateOptions =
@@ -58,6 +60,8 @@ export type AutoApprovalStateOptions =
 	| "followupAutoApproveTimeoutMs" // For `alwaysAllowFollowupQuestions`.
 	| "mcpServers" // For `alwaysAllowMcp`.
 	| "allowedCommands" // For `alwaysAllowExecute`.
+	| "alwaysAllowExecuteOutsideWorkspace" // For `alwaysAllowExecute` when no workspace is open or cwd is outside.
+	| "alwaysAllowBrowserOutsideWorkspace" // For `alwaysAllowBrowser` when no workspace is open.
 	| "deniedCommands"
 	| "globalAllowedCommands" // Raw global layer feeding the per-folder command-list composition.
 	| "globalDeniedCommands"
@@ -293,6 +297,21 @@ export type CheckAutoApprovalResult =
 			fn: () => { askResponse: ClineAskResponse; text?: string; images?: string[] }
 	  }
 
+function getWorkspaceFoldersSafe(): readonly vscode.WorkspaceFolder[] {
+	try {
+		return vscode.workspace.workspaceFolders ?? []
+	} catch {
+		return []
+	}
+}
+
+function isCommandOutsideWorkspace(cwd: string | undefined): boolean {
+	if (cwd) {
+		return commandListFolderForResource(cwd) === undefined
+	}
+	return getWorkspaceFoldersSafe().length === 0
+}
+
 export async function checkAutoApproval({
 	state,
 	cwd,
@@ -352,7 +371,14 @@ export async function checkAutoApproval({
 				// content after the timeout (issue #1226), so pick the first suggestion
 				// with a usable answer. This mirrors the webview's visible-suggestions
 				// filter in FollowUpSuggest.
-				const suggestion = firstUsableSuggestion((JSON.parse(text || "{}") as FollowUpData).suggest)
+				const followUpPayload = JSON.parse(text || "{}") as FollowUpData
+				// Do not auto-approve multi-step wizards automatically so the user can answer all steps.
+				if (followUpPayload.questions && followUpPayload.questions.length > 1) {
+					return { decision: "ask" }
+				}
+				const suggestion = firstUsableSuggestion(
+					followUpPayload.suggest ?? followUpPayload.questions?.[0]?.suggest,
+				)
 
 				if (
 					suggestion &&
@@ -407,6 +433,11 @@ export async function checkAutoApproval({
 
 		if (state.alwaysAllowExecute === true) {
 			const blanketDeny = state.alwaysDenyUnapprovedCommands === true
+			// Require explicit confirmation outside the workspace when the provider
+			// sets `alwaysAllowExecuteOutsideWorkspace: false` (default in VS Code).
+			// Tests/callers that omit the field preserve legacy allowlist/DCG behavior.
+			const allowCommandOutside =
+				state.alwaysAllowExecuteOutsideWorkspace !== false || !isCommandOutsideWorkspace(cwd)
 
 			// Execute commands immediately when DCG allows them. ExecuteCommandTool
 			// passes the guard's verdict through so this single decision point can
@@ -446,8 +477,8 @@ export async function checkAutoApproval({
 				}
 
 				// The guard returned an explicit allow verdict: DCG is the
-				// authoritative policy — approve.
-				return { decision: "approve" }
+				// authoritative policy — approve unless running outside workspace without permission.
+				return allowCommandOutside ? { decision: "approve" } : { decision: "ask" }
 			}
 
 			// The pair on `state` follows the window's first folder, so enforcement
@@ -488,7 +519,7 @@ export async function checkAutoApproval({
 					: getCommandDecisionDetailed(text, effectiveLists.allowed, effectiveLists.denied)
 
 			if (decision === "auto_approve") {
-				return { decision: "approve" }
+				return allowCommandOutside ? { decision: "approve" } : { decision: "ask" }
 			} else if (decision === "auto_deny") {
 				// Denylist denials are automatic denials and carry their structured
 				// detail even when the blanket setting is off: they were never user
@@ -558,6 +589,39 @@ export async function checkAutoApproval({
 			return state.alwaysAllowModeSwitch === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
+		if (tool?.tool === "browserAction" || tool?.tool === "fetchUrl" || tool?.tool === "webSearch") {
+			const isOutside = !!tool.isOutsideWorkspace || getWorkspaceFoldersSafe().length === 0
+			const blockOutside = isOutside && state.alwaysAllowBrowserOutsideWorkspace === false
+			return state.alwaysAllowBrowser === true && !blockOutside ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "presentPlan") {
+			return { decision: "ask" }
+		}
+
+		if (tool?.tool === "renderWidget") {
+			return { decision: "approve" }
+		}
+
+		if (tool?.tool === "getDiagnostics" || tool?.tool === "codeNavigation") {
+			const isOutside = !!tool.isOutsideWorkspace
+			const allowed =
+				state.alwaysAllowReadOnly === true && (!isOutside || state.alwaysAllowReadOnlyOutsideWorkspace === true)
+			return allowed ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "readBackgroundOutput") {
+			return state.alwaysAllowReadOnly === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "stopBackgroundCommand") {
+			return state.alwaysAllowExecute === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "memorySave") {
+			return state.alwaysAllowWrite === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
 		if (tool?.tool === "newTask") {
 			// The message slug is the delegation's target; `currentMode` is the
 			// task's own mode. A delegation into another mode is a mode switch,
@@ -578,6 +642,44 @@ export async function checkAutoApproval({
 
 		if (["newTask", "finishTask"].includes(tool?.tool)) {
 			return state.alwaysAllowSubtasks === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "runSubagents") {
+			const subagents = Array.isArray(tool.subagents) ? tool.subagents : []
+			const hasWriteAgent = subagents.some((s) => s.access === "write")
+			// Read-only subagents only read the workspace: they may be auto-approved
+			// when the user already trusts read-only + command access, without
+			// requiring the subtasks toggle. Write agents still need the subtask and
+			// write permissions, matching every other write path.
+			const readOnlyAllowed =
+				state.alwaysAllowSubtasks === true ||
+				(state.alwaysAllowReadOnly === true && state.alwaysAllowExecute === true)
+			if (hasWriteAgent) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+					? { decision: "approve" }
+					: { decision: "ask" }
+			}
+			return readOnlyAllowed ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "messageSubagent") {
+			const subagents = Array.isArray(tool.subagents) ? tool.subagents : []
+			const isWriteSubagent = subagents.some((s) => s.access === "write")
+			const readOnlyAllowed =
+				state.alwaysAllowSubtasks === true ||
+				(state.alwaysAllowReadOnly === true && state.alwaysAllowExecute === true)
+			if (isWriteSubagent) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+					? { decision: "approve" }
+					: { decision: "ask" }
+			}
+			return readOnlyAllowed ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if (tool?.tool === "manageSubagentWorktree") {
+			return state.alwaysAllowSubtasks === true && state.alwaysAllowWrite === true
+				? { decision: "approve" }
+				: { decision: "ask" }
 		}
 
 		const targets = fileTargets === undefined ? undefined : validFileTargets(tool, fileTargets)

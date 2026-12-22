@@ -229,6 +229,24 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error:"))
 		})
 
+		it("should return a corrective error when path is a JSON options object instead of a string", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+
+			await readFileTool.execute(
+				{ path: '{"mode": "slice", "offset": 430, "limit": 100}' } as any,
+				mockTask as any,
+				callbacks,
+			)
+
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("read_file")
+			const result = String((callbacks.pushToolResult as any).mock.calls[0]?.[0] ?? "")
+			expect(result).toContain("path must be a plain file path string")
+			expect(result).toContain("separate parameters")
+			expect(result).not.toContain("ENOENT")
+		})
+
 		it("should return error when path is undefined", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
@@ -837,6 +855,24 @@ describe("ReadFileTool", () => {
 
 			// The legacy path emits "File: <path>" entries — proof the backward-compat branch ran.
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: legacy.ts"))
+		})
+
+		it("should return a corrective error when legacy path is a JSON options object", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+
+			await readFileTool.execute(
+				{ files: [{ path: '{"mode": "slice", "offset": 430, "limit": 100}' }] } as any,
+				mockTask as any,
+				callbacks,
+			)
+
+			expect(mockTask.consecutiveMistakeCount).toBe(1)
+			expect(mockTask.recordToolError).toHaveBeenCalledWith("read_file")
+			const result = String((callbacks.pushToolResult as any).mock.calls[0]?.[0] ?? "")
+			expect(result).toContain("path must be a plain file path string")
+			expect(result).toContain("separate parameters")
+			expect(result).not.toContain("ENOENT")
 		})
 
 		it("should return error when legacy files array is empty", async () => {
@@ -1541,7 +1577,7 @@ describe("ReadFileTool", () => {
 
 			await readFileTool.execute({ path: "test.ts" }, mockTask as any, callbacks)
 
-			// Should use DEFAULT_LINE_LIMIT (which is typically 2000)
+			// Should use DEFAULT_LINE_LIMIT (currently 1000)
 			expect(mockedReadWithSlice).toHaveBeenCalledWith(expect.any(String), expect.any(Number), expect.any(Number))
 		})
 
