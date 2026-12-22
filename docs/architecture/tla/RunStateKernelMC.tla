@@ -25,4 +25,13 @@ ReasonOverwrites == TRUE
 AbandonAnyTime == TRUE
 DisposeKeepsAbort == abort
 
+\* Source: Task.requestAbort and Task.requestAbandon. Sink: Task.abandoned.
+\* Failure: a cancelled task is treated as abandoned before the latch is set.
+\* Expect the latch reader to pass and the abort reader to fail after requestAbort(false).
+\* Result: 5160 states pass. The abort reader fails after 5 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+AbandonedRead == abandoned
+AbandonedReadMatchesLatch == AbandonedRead = abandoned
+ReadAbortAsAbandoned == abort
+
 ====
