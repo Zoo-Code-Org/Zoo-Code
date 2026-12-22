@@ -22,7 +22,7 @@ vi.mock("p-wait-for", () => ({
 }))
 
 vi.mock("fs/promises", () => {
-	const mockFs = {
+	const fs = {
 		mkdir: vi.fn().mockResolvedValue(undefined),
 		writeFile: vi.fn().mockResolvedValue(undefined),
 		readFile: vi.fn().mockResolvedValue(""),
@@ -32,7 +32,7 @@ vi.mock("fs/promises", () => {
 		access: vi.fn().mockResolvedValue(undefined),
 		rm: vi.fn().mockResolvedValue(undefined),
 	}
-	return { ...mockFs, default: mockFs }
+	return { ...fs, default: fs }
 })
 
 vi.mock("axios", () => ({
@@ -1300,6 +1300,34 @@ describe("ClineProvider Task History Synchronization", () => {
 			await provider.deleteTaskWithId(id)
 			expect(remove).toHaveBeenCalledExactlyOnceWith([id])
 			expect(provider.getTaskHistoryItem(id)).toBeUndefined()
+		})
+
+		it("rejects invalid task creation before applying task configuration", async () => {
+			const setValues = vi.spyOn(provider, "setValues")
+
+			await expect(provider.createTask("Task", [], undefined, { taskId: "." })).rejects.toThrow("Invalid task ID")
+			expect(setValues).not.toHaveBeenCalled()
+		})
+
+		it("rejects an invalid deletion ID before looking up the task", async () => {
+			const getTask = vi.spyOn(provider, "getTaskWithId")
+
+			await expect(provider.deleteTaskWithId(".")).rejects.toThrow("Invalid task ID")
+			expect(getTask).not.toHaveBeenCalled()
+		})
+
+		it("skips unsafe child IDs when deleting a valid task", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "parent", task: "Parent", childIds: ["."] }), {
+				broadcast: false,
+			})
+			const deleteCheckpoint = vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const deleteHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await provider.deleteTaskWithId("parent")
+
+			expect(deleteHistory).toHaveBeenCalledExactlyOnceWith(["parent"])
+			expect(deleteCheckpoint).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "parent" }))
+			expect(rm).toHaveBeenCalledExactlyOnceWith("/test/task/path", { recursive: true, force: true })
 		})
 
 		it.each([

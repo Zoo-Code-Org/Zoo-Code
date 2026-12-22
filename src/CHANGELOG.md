@@ -1,5 +1,147 @@
 # Zoo Code Changelog
 
+## [3.104.1]
+
+The v3.104.0 release notes announced Zoo Pass, but the v3.104.0 build went out without its code. This patch release ships the Zoo Pass provider and its follow-up provider-order and pill fix. No other code changed in this patch.
+
+### Zoo Pass Provider
+
+- Add Zoo Pass as its own provider. Zoo Pass reuses the Zoo Gateway sign-in and request handling, sends requests to the Zoo Pass endpoint, and lists only the models included in the pass. Zoo Pass errors show an **Open Zoo Pass** button (PR #3130 by @taltas, @JamesRobert20, and @edelauna)
+- Pin Zoo Gateway and Zoo Pass at the top of the provider list. A Zoo Pass profile pill now shows a soft tint of the theme focus color and the normal theme hover style (PR #3163 by @JamesRobert20)
+
+## [3.104.0]
+
+- **New model support:** Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go. Add missing MiniMax, Moonshot, Z AI, and xAI models. Deprecate the Kimi K2 series.
+- **Breaking removals:** Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.
+- **Security fixes:** Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Requesty API keys stay on the configured origin, and worktree copies refuse unsafe destinations.
+- **Reliability fixes:** Preserve interleaved command and MCP output, drive OpenRouter prompt caching from model metadata, keep Databricks endpoints compatible, release Tree-sitter resources after parsing, and preserve literal values during configuration variable substitution.
+- **Worktree and release tooling:** Open `.worktreeinclude` as a reviewable editor draft, and add advisory release evaluations with explicit baseline promotion.
+- **Zoo Pass provider:** Sign in with Zoo Code and run the models included in your Zoo Pass through the new `zoo-pass` provider.
+
+### New Models
+
+- Add Gemini Helium to the Gemini and Vertex AI providers (#3129 by @philbb, PR #3131 by @gh311)
+- Add DeepSeek V4.1 Flash 1214 metadata to the provider catalogs (PR #3062 by @app/zoomote)
+- Add missing MiniMax, Moonshot, Z AI, and xAI models to the provider catalogs (PR #3063 by @app/zoomote)
+- Add Claude Mythos 5.2 and Qwen4 Max to OpenCode Go, and deprecate the Kimi K2 series (PR #3133 by @app/zoomote)
+
+### Zoo Pass Provider
+
+- Add Zoo Pass as its own provider. Zoo Pass reuses the Zoo Gateway sign-in and request handling, sends requests to the Zoo Pass endpoint, and lists only the models included in the pass. Zoo Pass errors show an **Open Zoo Pass** button (PR #3130 by @taltas)
+
+### Removed Features
+
+- Remove the Zoo Code command-line interface. The documented install downloads the upstream CLI, so this repository no longer maintains a separate CLI security surface (PR #3059 by @edelauna)
+- Remove the custom tools experiment that loaded and ran TypeScript and JavaScript tools from `.roo/tools` with full Node access. Use MCP servers to add tools (#2503 by @edelauna, PR #2485 by @app/coderabbitai)
+- Remove the built-in debug proxy (PR #3036 by @app/coderabbitai)
+- Fix: Remove automatic settings import at startup, so a workspace can no longer change global provider settings through a selected settings file. Manual import and export stay available (PR #2989 by @app/coderabbitai)
+- Remove localhost webview hot reload (PR #3026 by @app/coderabbitai)
+- Require opt-in with `--allow-custom-tools` and an explicit manual approval for each CLI custom tool call (PR #3004 by @app/coderabbitai)
+
+### Security and Hardening
+
+- Fix: Prevent JSON injection through marketplace MCP parameters. Zoo Code now parses MCP templates before it replaces placeholders, preserves JSON keys, types, and structure, and keeps inserted values literal (PR #2487 by @app/coderabbitai)
+- Fix: Prevent shell injection in Git commit search (PR #3039 by @app/coderabbitai)
+- Fix: Prevent Festival command injection in Linux text-to-speech (PR #3045 by @app/coderabbitai)
+- Keep custom Requesty URLs on their configured scheme, host, and port. Reject unsupported protocols and embedded credentials before any authenticated request, and keep configured HTTP servers such as localhost working (PR #3041 by @app/coderabbitai)
+- Fix: Refuse linked destinations before native worktree copies, so worktree creation no longer writes through symbolic links, junctions, or multi-link files (PR #2988 by @app/coderabbitai)
+
+### Reliability and Fixes
+
+- Fix: Preserve interleaved command and MCP output, so command results no longer overwrite tool results in the task history (#2729 by @cartridgebasic, PR #2730 by @cartridgebasic)
+- Fix: Release Tree-sitter resources after parsing (#2731 by @cartridgebasic, PR #2732 by @cartridgebasic)
+- Fix: Keep chat callbacks from retaining old render state (#2756 by @cartridgebasic, PR #2758 by @cartridgebasic)
+- Fix: Drive OpenRouter prompt caching from model metadata and add a sticky session_id (#2502 by @Lapp0315, PR #2909 by @mechagdynia)
+- Fix: Omit parallel_tool_calls and tool_choice for Databricks endpoints, which do not accept these parameters (#2168 by @cshawky, PR #2697 by @gh311)
+- Fix: Register the Xiaomi MiMo provider API key, so saved profiles pass the provider setup gate (#1889 by @andrzejskibinski, PR #2901 by @gh311)
+- Fix: Require Mode auto-approve for cross-mode new_task delegation, so a task cannot start a subtask in another mode without that mode's approval (#2906 by @marbaserge, PR #2919 by @gh311)
+- Fix: Prevent Ollama image inputs from being treated as file paths (PR #3001 by @app/coderabbitai)
+- Fix: Preserve literal values during configuration variable substitution in nested configuration objects and arrays (PR #3037 by @app/coderabbitai)
+- Fix: Prevent excessive processing in the indentation reader (PR #3038 by @app/coderabbitai)
+- Fix: Limit resource use during command discovery (PR #3040 by @app/coderabbitai)
+- Fix: Use the system PowerShell for Windows ZIP extraction (PR #3035 by @app/coderabbitai)
+- Fix: Keep markdown header parsing from stalling on long whitespace lines (#3127 by @edelauna, PR #3128 by @app/zoomote)
+- Fix: Contain the API error details dialog layout in the webview (#3065 by @rrewll, PR #3067 by @rrewll)
+- Open `.worktreeinclude` as an unsaved editor draft from `.gitignore`, so users review the patterns and choose the save path (#3101 by @edelauna, PR #2987 by @app/coderabbitai)
+
+### Repository, Release Process, and Tests
+
+- Add advisory release evaluations on stable tags and explicit evaluation baseline promotion, independent of Marketplace publishing (#2085 by @edelauna, PR #2809 by @edelauna)
+- Move the weekly release kickoff cron to 01:23 UTC Friday (#2946 by @app/zoomote, PR #2947 by @app/zoomote)
+- Fix: Wait up to 5 seconds for the final MCP OAuth ownership row assertion to deflake CI (#2943 by @app/zoomote, PR #2948 by @app/zoomote)
+- Fix: Wait for the retry ask event to deflake the empty-response history test (#3114 by @edelauna, PR #3115 by @app/zoomote)
+- Test that legacy auto-import settings stay inactive (PR #2995 by @app/coderabbitai)
+- Test that legacy debug proxy settings stay inactive (PR #3047 by @app/coderabbitai)
+
+## [3.102.0]
+
+- **New model support:** Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1,000,000-token context window. Add Claude Fable 5.2 on the Anthropic provider.
+- **Inline Terminal shell setting:** Choose the shell that the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.
+- **MCP task-tool gating:** Zoo Code ranks MCP tools against the current task. It sends only the best matches when a server exposes many tools. Ranked selections persist across turns.
+- **Reliability fixes:** Discover Bedrock regional models, honor OpenAI-compatible request deadlines, repair MCP OAuth sign-in, restore skipped subtask handoffs, and enforce workspace-scoped auto-approve command lists.
+
+### New Models
+
+- Add GPT-6.3 Astra support for the OpenAI provider and the OpenAI - ChatGPT Plus/Pro (Codex) provider (#2932 by @edelauna, PR #2935 by @app/zoomote)
+- Add MiniMax M4 to the MiniMax provider with a 1,000,000-token context window, image input, prompt caching, and reasoning preservation. The default model stays MiniMax-M3 (#2933 by @edelauna, PR #2936 by @app/zoomote)
+- Add Claude Fable 5.2 support for the Anthropic provider. The model has a 1,000,000-token context window and adaptive thinking, with the documented stopgap for thinking-prefix mismatches after truncation (#2934 by @edelauna, PR #2937 by @app/zoomote)
+
+### Terminal and MCP Features
+
+- Add the Inline Terminal shell setting. Choose the shell in Settings → Features → Terminal when the Inline Terminal is in use. The value is an absolute shell path, for example `/bin/bash`. An empty value falls back to the shell that VS Code reports as the default (#2792 by @rhclayto, PR #2880 by @rhclayto)
+- Add MCP task-tool gating with persisted ranked selections. Above the tool threshold, Zoo Code ranks the MCP tools against the latest user message and sends only the best matches. Ranked selections persist across turns, follow topic changes with supplemental ranks, and reset on condensation (#578, #580 by @edelauna, PR #2323 by @edelauna)
+
+### Reliability and Fixes
+
+- Fix: Enforce and persist workspace-scoped auto-approve command lists, so workspace allow and deny entries now affect command approval and no longer copy into user-global settings on save (#1939 by @DaubnerF, PR #2056 by @DaubnerF)
+- Fix: Return a skipped subtask handoff to the orchestrator, so a subtask that skips its handoff no longer leaves the parent task waiting forever (#2677 by @NicolasGoeddel, PR #2856 by @gh311)
+- Fix: Keep MCP OAuth sign-in from failing, never finishing, or staying in the connecting state (#2761 by @edelauna, PR #2762 by @app/zoomote)
+- Fix: Discover Bedrock regional models and clarify what the geographic and global inference routing options do (#1667 by @LouisClt, PR #2891 by @LouisClt)
+- Fix: Honor caller request deadlines in OpenAI-compatible providers, so caller-owned timeouts and cancellation reach the SDK (#2747 by @cartridgebasic, PR #2748 by @cartridgebasic)
+
+### Repository and Release Process
+
+- Revise the security policy to cover GitHub Private Vulnerability Reporting and clarify the reporting guidance (PR #2913 by @edelauna)
+- Fix: Stop release PRs from holding at the PR review gate while they wait for automated review (#2867 by @app/zoomote, PR #2868 by @app/zoomote)
+
+## [3.100.0]
+
+- **Stable long conversations:** Save large conversation histories with far less memory. Keep big streamed tool arguments, history merges, and task metrics responsive as transcripts grow.
+- **New models and provider controls:** Use Z.AI GLM-5.4 with a 1M context window and Amazon Ergo 1.0 in Bedrock. Address Azure AI Foundry models by deployment name on native OpenAI.
+- **More dependable tool calls and settings:** Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable after you clear it.
+
+### Stable Long Conversations
+
+- Fix: Stop saving a large conversation history from exhausting the extension host heap (#2721 by @cartridgebasic, PR #2722 by @cartridgebasic)
+- Fix: Keep large streamed tool arguments responsive by throttling partial JSON parsing and parsing the final argument in full (#2725 by @cartridgebasic, PR #2726 by @cartridgebasic)
+- Fix: Keep history merges and task metrics bounded on long transcripts with indexed timestamp buckets and direct usage and cost reads (#2727 by @cartridgebasic, PR #2728 by @cartridgebasic)
+
+### Models and Provider Controls
+
+- Add Z.AI GLM-5.4 with a 1M context window in place of the 128K default (#2683 by @bradgillap, PR #2775 by @georgedorn)
+- Add an optional custom deployment name for the native OpenAI provider, so gateways such as Azure AI Foundry can address models by deployment name (PR #2507 by @app/zoomote)
+- Add Amazon Ergo 1.0 in Bedrock. It requires Global inference, or a US region with cross-region inference (#2814 by @app/zoomote, PR #2815 by @app/zoomote)
+- Fix: Preserve provider reasoning across Bedrock tool calls and keep MiniMax thinking-block signatures intact (#1665 by @LouisClt, PR #2796 by @LouisClt)
+- Fix: Preserve Gemini thought signatures through proxy tool calls, so Vertex AI no longer rejects the next turn with an invalid thought signature error (#2304 by @webxia123, PR #2643 by @edelauna)
+
+### Reliability and Settings
+
+- Fix: Collapse PostHog exceptions for the same API error that occur less than 30 seconds apart (#513 by @edelauna, PR #2330 by @app/zoomote)
+- Fix: Keep the context window field editable after a user clears it, so unknown OpenAI Compatible models no longer reset it to 128000 (#2774 by @PxlKnd, PR #2791 by @muzman123)
+
+### Testing, CI, and Repository Automation
+
+- Start the coding-task evaluation framework for contributors, which is still in progress. It grades real Zoo Code runs, repeats them, and compares two commits in one report (#2084 by @edelauna, PR #2154 by @edelauna)
+- Run coding evaluations from GitHub Actions with environment approval for one exact candidate commit, keep results and traces for 90 days, and treat the report as advisory (PR #2781 by @edelauna)
+- Fix: Keep extension-host code out of the webview dependency graph, so the dev webview no longer stays blank on a cold Vite cache (#2789 by @rrewll, PR #2790 by @rrewll)
+- Add memory-safe Vitest settings for local Docker runs (PR #2757 by @app/zoomote)
+- Isolate focus tracker tests from leaked activations (PR #2795 by @simurg79)
+- Move the release kickoff cron to 17:23 UTC (#2767 by @app/zoomote, PR #2768 by @app/zoomote)
+
+### Housekeeping
+
+- Merge the previous v3.98.3 release preparation after its publication; this is prior-release housekeeping, not a v3.100.0 feature (PR #2765 by @app/zoomote)
+
 ## [3.98.3]
 
 ### Security and Reliability

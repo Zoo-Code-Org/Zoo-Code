@@ -21,6 +21,7 @@ import { addReadFileResultFixtures } from "./fixtures/read-file"
 import { addSearchFilesResultFixtures } from "./fixtures/search-files"
 import { addSubtaskFixtures } from "./fixtures/subtasks"
 import { addUseMcpToolResultFixtures } from "./fixtures/use-mcp-tool"
+import { addMcpDynamicLoadFixtures } from "./fixtures/mcp-dynamic-load"
 import { addWriteToFileResultFixtures } from "./fixtures/write-to-file"
 import {
 	createScenarioWorkspace,
@@ -155,6 +156,7 @@ async function main() {
 				addSearchFilesResultFixtures(mock)
 				addSubtaskFixtures(mock)
 				addUseMcpToolResultFixtures(mock)
+				addMcpDynamicLoadFixtures(mock)
 				addWriteToFileResultFixtures(mock)
 				addDeepSeekV4Fixtures(mock)
 

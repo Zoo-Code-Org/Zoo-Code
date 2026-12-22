@@ -46,13 +46,11 @@ Zoo Code は Roo Code が築いた基盤を引き継ぎ、次の機能で拡張�
 - **より信頼性の高いターミナルと編集ワークフロー** — ターミナルの早期完了、タスク状態の競合、コンテキスト管理、diff 編集、プロバイダー固有のツール利用に関する問題を修正。
 - **ワークスペースをより細かく制御** — ルール管理、モードごとの MCP 制限、マルチルートのパス制御、モデルの reasoning オプション、完了時の変更レビュー操作を追加。
 
-## Zoo Code v3.98.2 の新機能
+## Zoo Code v3.104.0 の新機能
 
-- 💫Zoo Gateway アカウントに任意の金額の残高があれば、12月1日まで GLM-5.3-Flash を無制限で利用できる Zoo Pass を無料でプレビューできます。
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 モデル：Gemini 3.8 Flash と新モデルの Gemini 4 Carbon、Hydrogen、Neon を利用できます。Gemini で xhigh の思考レベルを設定できます。
-- 🌐 Responses API：OpenAI Compatible プロバイダーで Responses API のサポートを有効にできます。ツール使用を伴う推論が、それを必須とするエンドポイントでも動作します。
-- 🔧 修正：Vertex の Gemini リクエストがモデルターンで終わらなくなりました。LiteLLM 経由でも Gemini の thought_signature は壊れません。Ollama のタスクは設定されたコンテキスト上限で圧縮されます。
+- 🤖 モデル：Gemini と Vertex AI プロバイダーで Gemini Helium と DeepSeek V4.1 Flash 1214 を追加し、OpenCode Go で Qwen4 Max と合わせて Claude Mythos 5.2 を追加しました。
+- 🧹 機能削除：Zoo Code からコマンドラインインターフェイス、カスタムツールの実験、組み込みデバッグプロキシ、起動時の設定自動インポート、ローカル webview のホットリロードを削除しました。
+- 🛡️ セキュリティと信頼性の修正：マーケットプレイスの MCP パラメーター、Git コミット検索、Linux のテキスト読み上げがインジェクションに耐えるようになりました。コマンドと MCP の出力が入り混じっても保持され、Databricks エンドポイントとの互換性を保ちます。
 
 ## Zoo Codeがあなたのためにできること
 
@@ -110,7 +108,7 @@ Zoo Code拡張機能を実行するにはいくつかの方法があります：
 
 VSCodeで`F5`キーを押すか、**実行** → **デバッグの開始**に移動します。これにより、Zoo Code拡張機能が実行されている新しいVSCodeウィンドウが開きます。
 
-- ウェブビューへの変更はすぐに表示されます。
+- ウェブビューのビルドが完了したら、**Developer: Reload Webviews** を実行して変更を確認します。
 - コア拡張機能への変更も自動的にホットリロードされます。
 
 ### 自動VSIXインストール

@@ -6,6 +6,8 @@ import {
 	type RouterModels,
 	anthropicModels,
 	bedrockModels,
+	getBedrockModelInfoWithPrices,
+	resolveBedrockErgoRoute,
 	deepSeekModels,
 	moonshotModels,
 	minimaxModels,
@@ -41,6 +43,7 @@ import {
 	isRetiredProvider,
 	getProviderDefaultModelId,
 	providerIdentifiers,
+	resolveZooPassModelId,
 	githubCopilotLanguageModel,
 	vscodeLlmBaselineModelInfo,
 } from "@roo-code/types"
@@ -281,6 +284,7 @@ function getSelectedModel({
 			return getStaticCatalogModel(apiConfiguration.apiModelId, basetenModels, defaultModelId)
 		case providerIdentifiers.bedrock: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
 
 			// A custom ARN takes the capabilities of the model it points to; "Other" mirrors the provider fallback.
 			if (id === "custom-arn") {
@@ -300,7 +304,7 @@ function getSelectedModel({
 					}
 				}
 
-				const baseInfo: ModelInfo = bedrockModels[customArnBaseModelId]
+				const baseInfo = getBedrockModelInfoWithPrices(bedrockModels[customArnBaseModelId], ergoRoute)
 				// Mirror the provider: the 1M context beta switches to the first pricing tier.
 				const use1MContext =
 					(BEDROCK_1M_CONTEXT_MODEL_IDS as readonly string[]).includes(customArnBaseModelId) &&
@@ -324,7 +328,8 @@ function getSelectedModel({
 				return { id, info: customArnInfo }
 			}
 
-			const baseInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const registryInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const baseInfo = registryInfo ? getBedrockModelInfoWithPrices(registryInfo, ergoRoute) : undefined
 
 			// Apply 1M context for supported Claude 4 models when enabled
 			if (BEDROCK_1M_CONTEXT_MODEL_IDS.includes(id as any) && apiConfiguration.awsBedrock1MContext && baseInfo) {
@@ -591,6 +596,11 @@ function getSelectedModel({
 			)
 			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
 			return { id, info }
+		}
+		case providerIdentifiers.zooPass: {
+			const models = routerModels[providerIdentifiers.zooPass]
+			const id = resolveZooPassModelId(Object.keys(models ?? {}), apiConfiguration.zooPassModelId)
+			return { id, info: models?.[id] }
 		}
 		case providerIdentifiers.anthropic:
 		case providerIdentifiers.fakeAi: {

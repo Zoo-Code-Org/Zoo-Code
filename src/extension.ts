@@ -18,11 +18,9 @@ if (fs.existsSync(envPath)) {
 import { isTelemetryOptedIn } from "@roo-code/types"
 import { CloudService } from "@roo-code/cloud"
 import { TelemetryService, PostHogTelemetryClient } from "@roo-code/telemetry"
-import { customToolRegistry } from "@roo-code/core"
 
 import "./utils/path" // Necessary to have access to String.prototype.toPosix.
 import { createOutputChannelLogger, createDualLogger } from "./utils/outputChannelLogger"
-import { initializeNetworkProxy } from "./utils/networkProxy"
 
 import { Package } from "./shared/package"
 import { formatLanguage } from "./shared/language"
@@ -42,7 +40,7 @@ import { CodeIndexManagerRegistry } from "./services/code-index/code-index-manag
 import { CodeIndexScope } from "./services/code-index/code-index-scope"
 import { MdmService } from "./services/mdm/MdmService"
 import { migrateSettings } from "./utils/migrateSettings"
-import { autoImportSettings } from "./utils/autoImportSettings"
+import { seedCommandList } from "./utils/seedAllowedCommands"
 import { API } from "./extension/api"
 
 import {
@@ -132,14 +130,6 @@ export async function activate(context: vscode.ExtensionContext) {
 	setPersistenceTraceSink(createDualLogger(createOutputChannelLogger(outputChannel)))
 	outputChannel.appendLine(`${Package.name} extension activated - ${JSON.stringify(Package)}`)
 
-	// Initialize network proxy configuration early, before any network requests.
-	// When proxyUrl is configured, all HTTP/HTTPS traffic will be routed through it.
-	// Only applied in debug mode (F5).
-	await initializeNetworkProxy(context, outputChannel)
-
-	// Set extension path for custom tool registry to find bundled esbuild
-	customToolRegistry.setExtensionPath(context.extensionPath)
-
 	// Migrate old settings to new
 	await migrateSettings(context, outputChannel)
 
@@ -161,9 +151,6 @@ export async function activate(context: vscode.ExtensionContext) {
 	// Initialize i18n for internationalization support.
 	initializeI18n(context.globalState.get("language") ?? formatLanguage(vscode.env.language))
 
-	// Initialize terminal shell execution handlers.
-	TerminalRegistry.initialize()
-
 	// Initialize OpenAI Codex OAuth manager for ChatGPT subscription-based access.
 	openAiCodexOAuthManager.initialize(context, (message) => outputChannel.appendLine(message))
 	// Kimi Code OAuth tokens live only in VS Code SecretStorage, outside provider profile JSON/cloud sync.
@@ -172,13 +159,61 @@ export async function activate(context: vscode.ExtensionContext) {
 	// Initialize Zoo Code auth service for extension session token management.
 	await initZooCodeAuth(context)
 
-	// Get default commands from configuration.
-	const defaultCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>("allowedCommands") || []
-
-	// Initialize global state if not already set.
-	if (!context.globalState.get("allowedCommands")) {
-		context.globalState.update("allowedCommands", defaultCommands)
+	// Seed before the terminal registry initializes. The host may skip
+	// `deactivate()` after a failed activation, and only the host releases the
+	// registry's listeners.
+	// Each key has its own first-run guard, so a profile seeded by an older
+	// version still gets the deny-list migration.
+	try {
+		await seedCommandList(context.globalState, "allowedCommands")
+		await seedCommandList(context.globalState, "deniedCommands")
+	} catch (error) {
+		// The host may skip `deactivate()`, so this catch tears down before it
+		// rethrows. The order is reverse acquisition: telemetry shutdown, trace-sink
+		// clear, then channel dispose, each step awaited. A teardown failure is logged
+		// or dropped, never rethrown. Telemetry shutdown is bounded, so a stuck client
+		// cannot hang activation here.
+		try {
+			await telemetryService.shutdown()
+		} catch (shutdownError) {
+			outputChannel.appendLine(
+				`Failed to shut down telemetry service: ${shutdownError instanceof Error ? shutdownError.message : String(shutdownError)}`,
+			)
+		}
+		// The trace sink logs through the output channel, so clear it first:
+		// undefined restores the default console sink.
+		setPersistenceTraceSink(undefined)
+		// Release any subscriptions registered before the seed as defensive cleanup.
+		// The host disposes these subscriptions
+		// only through the deactivation path, and it may skip that path after a
+		// failed activation. Each entry leaves the list once released, so a
+		// host-driven dispose that does run is a no-op. Reverse acquisition order, so
+		// the earliest registration goes last; the output channel's own entry stays,
+		// because this catch disposes it next.
+		for (let index = context.subscriptions.length - 1; index >= 0; index -= 1) {
+			const subscription = context.subscriptions[index]
+			if (subscription === outputChannel) {
+				continue
+			}
+			try {
+				subscription.dispose()
+			} catch {
+				// A failed teardown step is dropped: activation is already failing.
+			}
+			context.subscriptions.splice(index, 1)
+		}
+		// Dispose the channel last: earlier teardown steps log through it.
+		// A failed dispose has no sink left to report to, so it is dropped.
+		try {
+			outputChannel.dispose()
+		} catch {
+			// The extension output sink is itself being torn down.
+		}
+		throw error
 	}
+
+	// Initialize terminal shell execution handlers.
+	TerminalRegistry.initialize()
 
 	const contextProxy = await ContextProxy.getInstance(context)
 	const updateTelemetryState = () => {
@@ -281,19 +316,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
 	// Check for worktree auto-open path (set when switching to a worktree)
 	await checkWorktreeAutoOpen(context, outputChannel)
-
-	// Auto-import configuration if specified in settings.
-	try {
-		await autoImportSettings(outputChannel, {
-			providerSettingsManager: provider.providerSettingsManager,
-			contextProxy: provider.contextProxy,
-			customModesManager: provider.customModesManager,
-		})
-	} catch (error) {
-		outputChannel.appendLine(
-			`[AutoImport] Error during auto-import: ${error instanceof Error ? error.message : String(error)}`,
-		)
-	}
 
 	registerCommands({ context, outputChannel, provider })
 

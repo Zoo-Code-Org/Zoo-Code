@@ -333,12 +333,11 @@
 		"title": "Zoo Code {{version}} yayınlandı",
 		"support": "Lütfen <githubLink>GitHub</githubLink>'da bize yıldız vererek Zoo Code'u destekle.",
 		"release": {
-			"heading": "Zoo Code v3.98.2'deki yenilikler",
-			"highlight0": "💫Zoo Gateway hesabındaki herhangi bir tutarla 1 Aralık'a kadar sınırsız GLM-5.3-Flash sunan Zoo Pass'i ücretsiz dene.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Modeller: Gemini 3.8 Flash ve yeni Gemini 4 Carbon, Hydrogen ve Neon modellerini kullan. Gemini için xhigh düşünme düzeylerini ayarla.",
-			"highlight2": "🌐 Responses API: OpenAI Compatible sağlayıcılar için Responses API desteğini aç. Araç kullanımıyla akıl yürütme, bu API'yi gerektiren uç noktalarda çalışır.",
-			"highlight3": "🔧 Düzeltmeler: Vertex Gemini istekleri artık bir model turuyla bitmiyor. Gemini düşünme imzaları LiteLLM üzerinden bozulmadan kalıyor. Ollama görevleri yapılandırılan bağlam sınırında yoğunlaşıyor."
+			"heading": "Zoo Code v3.104.0'deki yenilikler",
+			"highlight0": "🤖 Yeni modeller: Gemini ve Vertex AI sağlayıcılarına Gemini Helium, DeepSeek V4.1 Flash 1214; OpenCode Go'ya da Qwen4 Max ile birlikte Claude Mythos 5.2 eklendi.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🧹 Kaldırılan özellikler: Zoo Code; komut satırı arayüzünü, özel araç deneyini, yerleşik hata ayıklama proxy'sini, başlangıçta ayarların otomatik içe aktarılmasını ve yerel webview hot reload özelliğini kaldırır.",
+			"highlight2": "🛡️ Güvenlik ve güvenilirlik düzeltmeleri: Marketplace MCP parametreleri, Git commit araması ve Linux metin okuma artık enjeksiyona karşı dirençli. Zoo Code, komut ve MCP çıktılarının iç içe geçmiş halini korur ve Databricks uç noktalarıyla uyumluluğu sürdürür."
 		}
 	},
 	"costs": {
@@ -476,14 +475,8 @@
 			"confirm": "Sil"
 		}
 	},
-	"tooManyTools": {
-		"title": "Çok fazla araç etkinleştirildi",
-		"toolsPart_one": "{{count}} araç",
-		"toolsPart_other": "{{count}} araç",
-		"serversPart_one": "{{count}} MCP sunucusu",
-		"serversPart_other": "{{count}} MCP sunucusu",
-		"messageTemplate": "{{servers}} üzerinden {{tools}} etkinleştirilmiş durumda. Bu kadar fazlası modeli kafası karışabilir ve hatalara neden olabilir. {{threshold}} altında tutmaya çalış.",
-		"openMcpSettings": "MCP Ayarlarını Aç"
+	"dynamicToolsStatus": {
+		"summary": "Bu turda eklenen MCP araçları: {{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Devre dışı bırakılan araç yok sayıldı",

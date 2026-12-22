@@ -330,12 +330,11 @@
 		"title": "Zoo Code {{version}} đã phát hành",
 		"support": "Hãy ủng hộ Zoo Code bằng cách tặng sao cho chúng tôi trên <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Điểm mới trong Zoo Code v3.98.2",
-			"highlight0": "💫Trải nghiệm Zoo Pass với GLM-5.3-Flash không giới hạn miễn phí đến ngày 1 tháng 12 khi tài khoản Zoo Gateway của bạn có số dư bất kỳ.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Mô hình: Dùng Gemini 3.8 Flash và các mô hình mới Gemini 4 Carbon, Hydrogen và Neon. Đặt mức suy nghĩ xhigh cho Gemini.",
-			"highlight2": "🌐 Responses API: Bật hỗ trợ Responses API cho nhà cung cấp tương thích OpenAI. Suy luận có dùng công cụ hoạt động trên các điểm cuối yêu cầu nó.",
-			"highlight3": "🔧 Sửa lỗi: Yêu cầu Gemini trên Vertex không còn kết thúc bằng lượt của mô hình. Chữ ký suy nghĩ của Gemini vẫn nguyên vẹn qua LiteLLM. Tác vụ Ollama nén tại giới hạn ngữ cảnh đã cấu hình."
+			"heading": "Điểm mới trong Zoo Code v3.104.0",
+			"highlight0": "🤖 Mô hình mới: Thêm Gemini Helium trên các nhà cung cấp Gemini và Vertex AI, DeepSeek V4.1 Flash 1214, và Claude Mythos 5.2 cùng Qwen4 Max trên OpenCode Go.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🧹 Loại bỏ quan trọng: Zoo Code loại bỏ giao diện dòng lệnh, thử nghiệm công cụ tùy chỉnh, proxy gỡ lỗi tích hợp, tự động nhập cài đặt khi khởi động và hot reload webview cục bộ.",
+			"highlight2": "🛡️ Sửa lỗi bảo mật và độ tin cậy: Tham số MCP từ marketplace, tìm kiếm commit Git và chuyển văn bản thành giọng nói trên Linux giờ đã chống được chèn mã. Zoo Code giữ nguyên đầu ra lệnh và MCP đan xen và giữ tương thích với endpoint Databricks."
 		}
 	},
 	"costs": {
@@ -471,12 +470,8 @@
 			"confirm": "Xóa"
 		}
 	},
-	"tooManyTools": {
-		"title": "Đã bật quá nhiều công cụ",
-		"toolsPart_other": "{{count}} công cụ",
-		"serversPart_other": "{{count}} máy chủ MCP",
-		"messageTemplate": "Bạn đã bật {{tools}} qua {{servers}}. Số lượng lớn như vậy có thể khiến mô hình bối rối và dẫn đến lỗi. Cố gắng giữ nó dưới {{threshold}}.",
-		"openMcpSettings": "Mở cài đặt MCP"
+	"dynamicToolsStatus": {
+		"summary": "Công cụ MCP được đính kèm trong lượt này: {{attached}} trên {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Đã bỏ qua công cụ bị tắt",

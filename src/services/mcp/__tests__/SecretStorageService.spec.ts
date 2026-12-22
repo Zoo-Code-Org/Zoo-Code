@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import type * as vscode from "vscode"
 
 vi.mock("vscode", () => ({}))
 
-import { SecretStorageService, StoredMcpOAuthData } from "../SecretStorageService"
+import { SecretStorageService, StoredMcpOAuthData, getMcpOAuthStorageKey } from "../SecretStorageService"
 
 function createMockContext() {
 	const store = new Map<string, string>()
@@ -29,7 +29,7 @@ function createMockContext() {
 		},
 	}
 
-	return { secrets } as any
+	return { secrets }
 }
 
 describe("SecretStorageService", () => {
@@ -38,7 +38,71 @@ describe("SecretStorageService", () => {
 
 	beforeEach(() => {
 		context = createMockContext()
-		service = new SecretStorageService(context)
+		// The context double provides the SecretStorage methods used by this service.
+		service = new SecretStorageService(context as unknown as vscode.ExtensionContext)
+	})
+
+	// Credential identity is an input oracle in McpCredentialOwnership.
+	describe("shared credential identity", () => {
+		const url = "https://example.com/mcp"
+		const cases: {
+			label: string
+			left: { url: string; clientId?: string }
+			right: { url: string; clientId?: string }
+			same: boolean
+		}[] = [
+			{ label: "dynamic URL aliases", left: { url }, right: { url: "https://EXAMPLE.com:443/mcp/" }, same: true },
+			{
+				label: "legacy dynamic scheme and query",
+				left: { url },
+				right: { url: "http://example.com/mcp?tenant=b" },
+				same: true,
+			},
+			{
+				label: "static URL aliases",
+				left: { url, clientId: "client" },
+				right: { url: `${url}/`, clientId: "client" },
+				same: true,
+			},
+			{
+				label: "static scheme",
+				left: { url, clientId: "client" },
+				right: { url: "http://example.com/mcp", clientId: "client" },
+				same: false,
+			},
+			{
+				label: "static query",
+				left: { url, clientId: "client" },
+				right: { url: `${url}?tenant=b`, clientId: "client" },
+				same: false,
+			},
+			{ label: "client ID", left: { url, clientId: "a" }, right: { url, clientId: "b" }, same: false },
+			{ label: "static and dynamic", left: { url, clientId: "client" }, right: { url }, same: false },
+			{ label: "host", left: { url }, right: { url: "https://other.example.com/mcp" }, same: false },
+			{ label: "path", left: { url }, right: { url: "https://example.com/other" }, same: false },
+			{
+				label: "static root and dynamic path",
+				left: { url: "https://example.com/", clientId: "/mcp" },
+				right: { url },
+				same: false,
+			},
+		]
+		it.each(cases)("uses the same identity for every reader and writer: $label", async ({ left, right, same }) => {
+			const data: StoredMcpOAuthData = { tokens: { access_token: "stored", token_type: "Bearer" }, expires_at: 1 }
+			const leftKey = getMcpOAuthStorageKey(left.url, left.clientId)
+			expect(leftKey === getMcpOAuthStorageKey(right.url, right.clientId)).toBe(same)
+			await service.saveOAuthData(left.url, data, left.clientId)
+			expect(context.secrets.store).toHaveBeenLastCalledWith(leftKey, JSON.stringify(data))
+			expect(await service.getOAuthData(right.url, right.clientId)).toEqual(same ? data : undefined)
+			expect(await service.hasOAuthData(right.url, right.clientId)).toBe(same)
+			const changed = vi.fn()
+			const unsubscribe = service.onDidChange(right.url, changed, right.clientId)
+			context.secrets._emit(leftKey)
+			expect(changed).toHaveBeenCalledTimes(same ? 1 : 0)
+			unsubscribe()
+			await service.deleteOAuthData(right.url, right.clientId)
+			expect(await service.getOAuthData(left.url, left.clientId)).toEqual(same ? undefined : data)
+		})
 	})
 
 	describe("getOAuthData", () => {
@@ -60,7 +124,7 @@ describe("SecretStorageService", () => {
 
 		it("should return undefined for malformed JSON", async () => {
 			// Manually store garbage via the underlying mock (key uses base64url-encoded path)
-			context.secrets.store("mcp.oauth.example.com.L21jcA.data", "not-json")
+			await context.secrets.store("mcp.oauth.example.com.L21jcA.data", "not-json")
 
 			const result = await service.getOAuthData("https://example.com/mcp")
 			expect(result).toBeUndefined()

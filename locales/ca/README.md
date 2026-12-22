@@ -47,13 +47,11 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 - **Fluxos de terminal i edició més fiables** — correccions per a la finalització prematura del terminal, les condicions de cursa en l'estat de les tasques, la gestió del context, l'edició de diff i l'ús d'eines específiques de cada proveïdor.
 - **Més control sobre el teu espai de treball** — gestió de regles, restriccions MCP per mode, controls de rutes multiarrel, opcions de raonament dels models i accions per revisar els canvis en completar una tasca.
 
-## Novetats de Zoo Code v3.98.2
+## Novetats de Zoo Code v3.104.0
 
-- 💫Prova Zoo Pass amb GLM-5.3-Flash il·limitat de franc fins a l'1 de desembre amb qualsevol saldo al teu compte de Zoo Gateway.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Models: Utilitza Gemini 3.8 Flash i els nous models Gemini 4 Carbon, Hydrogen i Neon. Configura els nivells de pensament xhigh a Gemini.
-- 🌐 API de Responses: Activa la compatibilitat amb l'API de Responses per a proveïdors compatibles amb OpenAI. El raonament amb ús d'eines funciona en punts finals que la requereixen.
-- 🔧 Correccions: Les peticions de Gemini a Vertex ja no acaben amb un torn del model. Les signatures de pensament de Gemini es mantenen intactes amb LiteLLM. Les tasques d'Ollama es condensen al límit de context configurat.
+- 🤖 Nous models: Afegeix Gemini Helium als proveïdors Gemini i Vertex AI, DeepSeek V4.1 Flash 1214, i Claude Mythos 5.2 amb Qwen4 Max a OpenCode Go.
+- 🧹 Eliminacions importants: Zoo Code elimina la interfície de línia d'ordres, l'experiment d'eines personalitzades, el servidor intermediari de depuració integrat, la importació automàtica d'ajustos en iniciar i la recàrrega en calent del webview local.
+- 🛡️ Correccions de seguretat i fiabilitat: Els paràmetres MCP del marketplace, la cerca de commits de Git i la text-to-speech de Linux ara resisteixen la injecció. Zoo Code preserva la sortida intercalada d'ordres i MCP i manté la compatibilitat dels endpoints de Databricks.
 
 ## Què pot fer Zoo Code per TU?
 
@@ -111,7 +109,7 @@ Per al desenvolupament actiu, utilitza la depuració integrada de VSCode:
 
 Prem `F5` (o ves a **Executa** → **Inicia la depuració**) a VSCode. Això obrirà una nova finestra de VSCode amb l'extensió Zoo Code en funcionament.
 
-- Els canvis a la vista web apareixeran immediatament.
+- Quan acabi la compilació de la vista web, executa **Developer: Reload Webviews** per veure els canvis.
 - Els canvis a l'extensió principal també es recarregaran automàticament.
 
 ### Instal·lació automatitzada de VSIX

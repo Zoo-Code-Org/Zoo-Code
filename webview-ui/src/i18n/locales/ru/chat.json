@@ -306,12 +306,11 @@
 		"title": "Выпущен Zoo Code {{version}}",
 		"support": "Поддержите Zoo Code, поставив нам звезду на <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Что нового в Zoo Code v3.98.2",
-			"highlight0": "💫Попробуй Zoo Pass с безлимитным GLM-5.3-Flash бесплатно до 1 декабря с любой суммой на счёте Zoo Gateway.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 Модели: Используй Gemini 3.8 Flash и новые модели Gemini 4 Carbon, Hydrogen и Neon. Настрой уровень размышления xhigh для Gemini.",
-			"highlight2": "🌐 Responses API: Включи поддержку Responses API для провайдеров, совместимых с OpenAI. Рассуждения с использованием инструментов работают на эндпоинтах, которые этого требуют.",
-			"highlight3": "🔧 Исправления: Запросы Gemini в Vertex больше не заканчиваются ходом модели. Сигнатуры размышления Gemini остаются нетронутыми через LiteLLM. Задачи Ollama сжимаются на настроенном лимите контекста."
+			"heading": "Что нового в Zoo Code v3.104.0",
+			"highlight0": "🤖 Новые модели: Добавлены Gemini Helium у провайдеров Gemini и Vertex AI, DeepSeek V4.1 Flash 1214, а также Claude Mythos 5.2 с Qwen4 Max у OpenCode Go.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🧹 Удалённые функции: Zoo Code удаляет интерфейс командной строки, эксперимент с пользовательскими инструментами, встроенный отладочный прокси, автоматический импорт настроек при запуске и локальную горячую перезагрузку webview.",
+			"highlight2": "🛡️ Исправления безопасности и надёжности: Параметры MCP из marketplace, поиск коммитов Git и синтез речи в Linux теперь устойчивы к инъекциям. Zoo Code сохраняет чередующийся вывод команд и MCP и сохраняет совместимость с endpoint'ами Databricks."
 		}
 	},
 	"reasoning": {
@@ -486,18 +485,8 @@
 			"confirm": "Удалить"
 		}
 	},
-	"tooManyTools": {
-		"title": "Включено слишком много инструментов",
-		"toolsPart_one": "{{count}} инструмент",
-		"toolsPart_few": "{{count}} инструмента",
-		"toolsPart_many": "{{count}} инструментов",
-		"toolsPart_other": "{{count}} инструмента",
-		"serversPart_one": "{{count}} сервер MCP",
-		"serversPart_few": "{{count}} сервера MCP",
-		"serversPart_many": "{{count}} серверов MCP",
-		"serversPart_other": "{{count}} сервера MCP",
-		"messageTemplate": "У тебя включено {{tools}} через {{servers}}. Такое большое количество может сбить модель с толку и привести к ошибкам. Постарайся держать это ниже {{threshold}}.",
-		"openMcpSettings": "Открыть настройки MCP"
+	"dynamicToolsStatus": {
+		"summary": "Инструменты MCP, подключённые в этом ходе: {{attached}} из {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Отключённый инструмент проигнорирован",

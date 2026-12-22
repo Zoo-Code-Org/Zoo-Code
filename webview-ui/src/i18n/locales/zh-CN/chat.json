@@ -330,12 +330,11 @@
 		"title": "Zoo Code {{version}} 已发布",
 		"support": "请在 <githubLink>GitHub</githubLink> 上为 Zoo Code 点星支持我们。",
 		"release": {
-			"heading": "Zoo Code v3.98.2 新增内容",
-			"highlight0": "💫预览 Zoo Pass：只要你的 Zoo Gateway 账户中有任意金额的余额，即可在 12 月 1 日前免费无限使用 GLM-5.3-Flash。",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 模型：支持 Gemini 3.8 Flash 和新的 Gemini 4 Carbon、Hydrogen、Neon 模型。可为 Gemini 设置 xhigh 思考级别。",
-			"highlight2": "🌐 Responses API：可为 OpenAI Compatible 提供商启用 Responses API 支持。在需要该 API 的端点上，带工具使用的推理也能正常工作。",
-			"highlight3": "🔧 修复：Vertex 的 Gemini 请求不再以模型轮次结尾；LiteLLM 下的 Gemini 思考签名保持完整；Ollama 任务会在配置的上下文限制处压缩。"
+			"heading": "Zoo Code v3.104.0 新增内容",
+			"highlight0": "🤖 新模型：Gemini 和 Vertex AI 提供商新增 Gemini Helium 和 DeepSeek V4.1 Flash 1214，OpenCode Go 新增 Claude Mythos 5.2 与 Qwen4 Max。",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🧹 功能移除：Zoo Code 移除了命令行界面、自定义工具实验、内置调试代理、启动时自动导入设置，以及本地 webview 热重载。",
+			"highlight2": "🛡️ 安全性与可靠性修复：Marketplace MCP 参数、Git 提交搜索和 Linux 文本转语音现已抵御注入攻击。Zoo Code 会保留交错的命令与 MCP 输出，并保持与 Databricks 端点的兼容。"
 		}
 	},
 	"costs": {
@@ -471,12 +470,8 @@
 			"confirm": "删除"
 		}
 	},
-	"tooManyTools": {
-		"title": "启用的工具过多",
-		"toolsPart_other": "{{count}} 个工具",
-		"serversPart_other": "{{count}} 个 MCP 服务",
-		"messageTemplate": "你通过 {{servers}} 启用了 {{tools}}。这么多数量会混淆模型并导致错误。建议将其保持在 {{threshold}} 以下。",
-		"openMcpSettings": "打开 MCP 设置"
+	"dynamicToolsStatus": {
+		"summary": "本轮附加的 MCP 工具：{{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "已忽略被禁用的工具",
