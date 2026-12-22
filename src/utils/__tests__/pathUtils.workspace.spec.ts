@@ -170,7 +170,7 @@ describe("workspace paths on disk", () => {
 			vi.spyOn(fs, "lstatSync").mockImplementation((filePath, options) => {
 				const stat = lookup(filePath, options)
 				if (String(filePath).endsWith("\\THIRD") && typeof stat?.ino === "bigint") {
-					return { ...stat, ino: stat.ino + 1n }
+					stat.ino += 1n
 				}
 				return stat
 			})
