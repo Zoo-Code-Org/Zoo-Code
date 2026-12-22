@@ -9,22 +9,6 @@ import { getUtf8LocaleEnv } from "./localeEnv"
 import { getChildProcesses } from "../../utils/processTree"
 import { getErrorCode } from "../../utils/errorCode"
 
-const ownedUnixGroups = new Set<number>()
-
-function killUnixGroup(pid: number): void {
-	try {
-		process.kill(-pid, "SIGKILL")
-	} catch (error) {
-		if (getErrorCode(error) !== "ESRCH") {
-			console.warn("[ExecaTerminalProcess#abort] Failed to kill process group:", error)
-		}
-	}
-}
-
-function killRemainingUnixGroups() {
-	for (const pid of ownedUnixGroups) killUnixGroup(pid)
-}
-
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
 	private aborted = false
@@ -54,7 +38,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 	public override async run(command: string) {
 		this.command = command
-		let unixGroup: number | undefined
 
 		try {
 			this.isHot = true
@@ -63,7 +46,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				shell: BaseTerminal.getExecaShellPath() || getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
 				all: true,
-				detached: process.platform !== "win32",
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
 				stdin: "ignore",
 				env: {
@@ -75,13 +57,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			})`${command}`
 
 			const pid = this.subprocess.pid
-			if (process.platform !== "win32" && pid && pid > 1 && pid !== process.pid) {
-				unixGroup = pid
-				// Execa skips its parent-exit cleanup for detached processes.
-				if (ownedUnixGroups.size === 0) process.once("exit", killRemainingUnixGroups)
-				ownedUnixGroups.add(pid)
-			}
-
 			const rawStream = this.subprocess.iterable({ from: "all", preserveNewlines: true })
 
 			// Wrap the stream to ensure all chunks are strings (execa can return Uint8Array)
@@ -117,11 +92,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				)
 
 				this.emit("shell_execution_complete", { exitCode: 1 })
-			}
-		} finally {
-			if (unixGroup !== undefined) {
-				ownedUnixGroups.delete(unixGroup)
-				if (ownedUnixGroups.size === 0) process.off("exit", killRemainingUnixGroups)
 			}
 		}
 
@@ -216,9 +186,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
 		} finally {
 			try {
-				if (process.platform === "win32") subprocess.kill("SIGKILL")
-				// The dedicated group can outlive the shell itself.
-				else killUnixGroup(shellPid)
+				subprocess.kill("SIGKILL")
 			} catch (error) {
 				if (getErrorCode(error) !== "ESRCH") {
 					console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)

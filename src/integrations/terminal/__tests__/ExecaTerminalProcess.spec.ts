@@ -310,7 +310,7 @@ describe("ExecaTerminalProcess", () => {
 		)
 
 		it.each([false, true])(
-			"kills the dedicated Unix group even if the tree lookup fails (lookup fails: %s)",
+			"preserves Execa cleanup and signals only known Unix children (lookup fails: %s)",
 			async (lookupFails) => {
 				Object.defineProperty(process, "platform", { value: "linux" })
 				const child = mockPid + 1
@@ -321,7 +321,7 @@ describe("ExecaTerminalProcess", () => {
 				try {
 					terminalProcess.abort()
 					await running
-					expect(execa).toHaveBeenCalledWith(expect.objectContaining({ detached: true }))
+					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
 					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
 					expect(kill.mock.calls).toEqual(
 						lookupFails
@@ -331,7 +331,7 @@ describe("ExecaTerminalProcess", () => {
 									[-mockPid, "SIGKILL"],
 								],
 					)
-					expect(streamControl.kill).not.toHaveBeenCalled()
+					expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				} finally {
 					kill.mockRestore()
 				}
