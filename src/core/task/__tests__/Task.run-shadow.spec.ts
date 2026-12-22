@@ -58,6 +58,14 @@ describe("Task run-state write helpers", () => {
 		expect(task.isInitialized).toBe(true)
 	})
 
+	it.each(["running", "completed"] as const)("reads initialization from the %s phase directly", (phase) => {
+		expect(task.isInitialized).toBe(false)
+
+		task.runState = { ...task.runState, phase }
+
+		expect(task.isInitialized).toBe(true)
+	})
+
 	it("sets the field and drives the event for each stream helper", () => {
 		task.markInitialized()
 		task.markStreamStarted()
