@@ -224,6 +224,10 @@ describe("nextRunState", () => {
 		state = accept(state, { tag: "streamStarted" })
 		expect(isStreaming(state)).toBe(true)
 		expect(didFinishAbortingStream(state)).toBe(false)
+
+		state = accept(state, { tag: "streamCleanupFinished" })
+		expect(isStreaming(state)).toBe(true)
+		expect(didFinishAbortingStream(state)).toBe(true)
 	})
 
 	describe("streamStarted", () => {
