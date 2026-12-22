@@ -127,6 +127,7 @@ import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
 import { OrganizationAllowListViolationError } from "../../utils/errors"
+import { isValidTaskStorageId } from "../../utils/taskStoragePath"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
 
@@ -432,7 +433,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
+	public readonly latestAnnouncementId = "dec-2026-v3.104.0-models-removals-security" // v3.104.0 new models, breaking removals, security and reliability fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 
@@ -2627,6 +2628,10 @@ export class ClineProvider
 	// Task history
 
 	private getTaskHistoryItem(id: string): HistoryItem | undefined {
+		if (!isValidTaskStorageId(id)) {
+			return undefined
+		}
+
 		const historyItem = this.taskHistoryStore.get(id)
 
 		// Once initialization and migration succeed, the file-backed store is authoritative.
@@ -2817,6 +2822,10 @@ export class ClineProvider
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
 	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true) {
+		if (!isValidTaskStorageId(id)) {
+			throw new Error("Invalid task ID")
+		}
+
 		try {
 			await this.getTaskWithId(id)
 
@@ -2830,6 +2839,9 @@ export class ClineProvider
 						const { historyItem: item } = await this.getTaskWithId(taskId)
 						if (item.childIds && item.childIds.length > 0) {
 							for (const childId of item.childIds) {
+								if (!isValidTaskStorageId(childId)) {
+									continue
+								}
 								allIdsToDelete.push(childId)
 								await collectChildIds(childId)
 							}
@@ -4283,6 +4295,10 @@ export class ClineProvider
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
+		if (options.taskId !== undefined && !isValidTaskStorageId(options.taskId)) {
+			throw new Error("Invalid task ID")
+		}
+
 		if (configuration) {
 			await this.setValues(configuration)
 
