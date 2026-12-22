@@ -1,5 +1,14 @@
 # Zoo Code Changelog
 
+## [3.104.1]
+
+The v3.104.0 release notes announced Zoo Pass, but the v3.104.0 build went out without its code. This patch release ships the Zoo Pass provider and its follow-up provider-order and pill fix. No other code changed in this patch.
+
+### Zoo Pass Provider
+
+- Add Zoo Pass as its own provider. Zoo Pass reuses the Zoo Gateway sign-in and request handling, sends requests to the Zoo Pass endpoint, and lists only the models included in the pass. Zoo Pass errors show an **Open Zoo Pass** button (PR #3130 by @taltas, @JamesRobert20, and @edelauna)
+- Pin Zoo Gateway and Zoo Pass at the top of the provider list. A Zoo Pass profile pill now shows a soft tint of the theme focus color and the normal theme hover style (PR #3163 by @JamesRobert20)
+
 ## [3.104.0]
 
 - **New model support:** Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go. Add missing MiniMax, Moonshot, Z AI, and xAI models. Deprecate the Kimi K2 series.
