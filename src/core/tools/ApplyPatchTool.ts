@@ -255,7 +255,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			return
 		}
 
-		const isProtected = isWriteProtected || Boolean(task.rooProtectedController?.isWriteProtected(target))
+		const resolvedCwd = realpathSync.native(task.cwd)
+		const resolvedRelativeTarget = path.relative(resolvedCwd, target)
+		const isProtected =
+			isWriteProtected || Boolean(task.rooProtectedController?.isWriteProtected(resolvedRelativeTarget))
 		const isOutsideWorkspace = isResolvedDirectoryOutsideWorkspace(parent)
 		const displayPath = isOutsideWorkspace ? target : getReadablePath(task.cwd, target)
 		const completeMessage = JSON.stringify({
@@ -268,7 +271,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		} satisfies ClineSayTool)
 
 		const didApprove = await askApproval("tool", completeMessage, undefined, isProtected, {
-			fileTargets: [{ absolutePath: target, isOutsideWorkspace }],
+			fileTargets: [
+				{
+					absolutePath: target,
+					...(absolutePath === target ? {} : { requestedAbsolutePath: absolutePath }),
+					isOutsideWorkspace,
+				},
+			],
 		})
 
 		if (!didApprove) {

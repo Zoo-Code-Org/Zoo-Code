@@ -6,6 +6,7 @@ import type { MockedFunction } from "vitest"
 
 import { checkAutoApproval } from "../../auto-approval"
 import { baseState } from "../../auto-approval/__tests__/fixtures"
+import { RooProtectedController } from "../../protect/RooProtectedController"
 import type { Task } from "../../task/Task"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import type { ToolCallbacks } from "../BaseTool"
@@ -89,6 +90,20 @@ describe("ApplyPatchTool.execute deletion", () => {
 		})
 	}
 
+	function useAutoApproval(state: typeof baseState) {
+		mockAskApproval.mockImplementation(async (ask, text, _progress, isProtected, context) => {
+			const result = await checkAutoApproval({
+				state,
+				cwd: mockTask.cwd,
+				ask,
+				text,
+				isProtected,
+				fileTargets: context?.fileTargets,
+			})
+			return result.decision === "approve"
+		})
+	}
+
 	it("deletes the file and records no local tool usage on success", async () => {
 		const file = path.join(workspaceRoot, "src", "obsolete.ts")
 		await fs.writeFile(file, "old file")
@@ -117,15 +132,70 @@ describe("ApplyPatchTool.execute deletion", () => {
 		await requestDeletion("alias/notes.txt")
 
 		const [ask, text, , isProtected, context] = mockAskApproval.mock.calls[0]
-		const state = { ...baseState, alwaysAllowWrite: true, allowedWriteFiles: ["alias/**"] }
+		const state = { ...baseState, allowedWriteFiles: ["alias/**"] }
 		const input = { cwd: workspaceRoot, ask, text, isProtected, fileTargets: context?.fileTargets }
 		expect(JSON.parse(text ?? "{}")).toMatchObject({ path: file, isOutsideWorkspace: true })
-		expect(context?.fileTargets).toEqual([{ absolutePath: file, isOutsideWorkspace: true }])
+		expect(context?.fileTargets).toEqual([
+			{
+				absolutePath: file,
+				requestedAbsolutePath: path.join(workspaceRoot, "alias", "notes.txt"),
+				isOutsideWorkspace: true,
+			},
+		])
 		await expect(checkAutoApproval({ ...input, state })).resolves.toEqual({ decision: "ask" })
 		await expect(
-			checkAutoApproval({ ...input, state: { ...state, alwaysAllowWriteOutsideWorkspace: true } }),
+			checkAutoApproval({
+				...input,
+				state: { ...state, allowedWriteFiles: ["alias/**", "../workspace-other/**"] },
+			}),
 		).resolves.toEqual({ decision: "approve" })
 		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("asks when a requested link is excluded from the write allowlist", async () => {
+		const real = path.join(workspaceRoot, "real")
+		await fs.mkdir(real)
+		const file = path.join(real, "notes.txt")
+		await fs.writeFile(file, "keep")
+		await fs.symlink(real, path.join(workspaceRoot, "alias"), "junction")
+		useAutoApproval({ ...baseState, allowedWriteFiles: ["**", "!alias/**"] })
+
+		await requestDeletion("alias/notes.txt")
+
+		expect(mockAskApproval).toHaveBeenCalled()
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+		expect(mockTask.didEditFile).toBe(false)
+	})
+
+	it("asks before deleting a protected path under a linked workspace root", async () => {
+		const linkedRoot = path.join(fixture, "linked-workspace")
+		await fs.symlink(workspaceRoot, linkedRoot, "junction")
+		mockTask = { ...mockTask, cwd: linkedRoot }
+		workspaceRoot = linkedRoot
+		mockTask.rooProtectedController = new RooProtectedController(linkedRoot)
+		const file = path.join(fixture, "workspace", ".roo", "rules", "policy.md")
+		await fs.mkdir(path.dirname(file), { recursive: true })
+		await fs.writeFile(file, "keep")
+		useAutoApproval({ ...baseState, alwaysAllowWrite: true })
+
+		await requestDeletion(file)
+
+		expect(mockAskApproval.mock.calls[0][3]).toBe(true)
+		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("allows a relative write rule under a linked workspace root", async () => {
+		const linkedRoot = path.join(fixture, "linked-workspace")
+		await fs.symlink(workspaceRoot, linkedRoot, "junction")
+		mockTask = { ...mockTask, cwd: linkedRoot }
+		workspaceRoot = linkedRoot
+		const file = path.join(fixture, "workspace", "src", "obsolete.ts")
+		await fs.writeFile(file, "remove")
+		useAutoApproval({ ...baseState, allowedWriteFiles: ["src/**"] })
+
+		await requestDeletion(file)
+
+		await expect(fs.lstat(file)).rejects.toMatchObject({ code: "ENOENT" })
 	})
 
 	it("stops when the approved parent directory is replaced", async () => {
