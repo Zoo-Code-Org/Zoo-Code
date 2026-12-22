@@ -311,24 +311,30 @@ describe("OpenAiHandler cancellation", () => {
 			{ label: "standard OpenAI", makeHandler: standardNonStreamingHandler },
 			{ label: "O-series", makeHandler: () => oSeriesHandler(false) },
 		])("$label", ({ makeHandler }) => {
-			it("stops before the second tool call when the caller cancels after the first one", async () => {
+			it("stops before the second tool call but still emits the usage", async () => {
 				mockCreate.mockImplementationOnce(async () => twoToolCalls)
 
 				const { released, failure } = await cancelAfterEvents(makeHandler(), 1)
 
+				// The usage frame is emitted before the cancellation propagates, so the tokens
+				// already consumed stay in the task's accounting; the second tool call does not.
 				expect(released).toEqual([
 					{ type: "tool_call", id: "call_1", name: "test_tool_0", arguments: '{"arg":0}' },
+					{ type: "usage", inputTokens: 10, outputTokens: 5 },
 				])
 				expectAbortContract(failure)
 			})
 
-			it("stops before the text that follows the last tool call", async () => {
+			it("stops before the text but still emits the usage", async () => {
 				mockCreate.mockImplementationOnce(async () => oneToolCall)
 
 				const { released, failure } = await cancelAfterEvents(makeHandler(), 1)
 
+				// The usage frame is emitted before the cancellation propagates, so the tokens
+				// already consumed stay in the task's accounting; no content follows it.
 				expect(released).toEqual([
 					{ type: "tool_call", id: "call_1", name: "test_tool_0", arguments: '{"arg":0}' },
+					{ type: "usage", inputTokens: 10, outputTokens: 5 },
 				])
 				expectAbortContract(failure)
 			})
@@ -347,6 +353,46 @@ describe("OpenAiHandler cancellation", () => {
 				])
 				expectAbortContract(failure)
 			})
+		})
+	})
+
+	describe("a terminal HTTP status wins the creation race over cancellation", () => {
+		// The SDK request can fail with a terminal status while the caller is stopping: the
+		// creation race would otherwise surface the abort and lose the status. The terminal
+		// probe rethrows it so the task sees the real failure instead of a cancellation.
+		it.each([
+			{ label: "standard streaming", makeHandler: standardHandler },
+			{ label: "standard non-streaming", makeHandler: standardNonStreamingHandler },
+			{ label: "O-series streaming", makeHandler: () => oSeriesHandler(true) },
+			{ label: "O-series non-streaming", makeHandler: () => oSeriesHandler(false) },
+		])("$label surfaces the terminal status instead of the abort", async ({ makeHandler }) => {
+			mockCreate.mockImplementationOnce(() =>
+				Promise.reject(Object.assign(new Error("401 Unauthorized"), { status: 401 })),
+			)
+			const controller = new AbortController()
+			const released: ApiStreamChunk[] = []
+			const draining = (async () => {
+				try {
+					for await (const event of makeHandler().createMessage(
+						"system prompt",
+						[],
+						makeCreateMessageMetadata({ abortSignal: controller.signal }),
+					)) {
+						released.push(event)
+					}
+					return null
+				} catch (error) {
+					return error
+				}
+			})()
+			controller.abort()
+			const failure = await draining
+
+			// The request rejects before the first frame, so nothing is released to the caller.
+			expect(released).toEqual([])
+			const error = failure as Error & { status?: number }
+			expect(error.status).toBe(401)
+			expect(error.name).not.toBe("AbortError")
 		})
 	})
 })

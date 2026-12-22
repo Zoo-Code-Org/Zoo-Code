@@ -44,7 +44,13 @@ const mockResponsesCreate = vitest.fn()
 vitest.mock("openai", () => {
 	const mockConstructor = vitest.fn()
 	const mockAzureConstructor = vitest.fn()
-	const APIUserAbortError = class extends Error {}
+	// Mirror the OpenAI SDK's APIUserAbortError: name stays "Error", but it carries
+	// the message "Request was aborted.", which provider abort detection keys on.
+	const APIUserAbortError = class extends Error {
+		constructor() {
+			super("Request was aborted.")
+		}
+	}
 	return {
 		__esModule: true,
 		APIUserAbortError,
@@ -1459,6 +1465,17 @@ describe("OpenAiHandler", () => {
 			await expect(handler.completePrompt("Test prompt")).rejects.toMatchObject({ status: 401 })
 		})
 
+		it("wraps a terminal HTTP status once with the provider prefix", async () => {
+			mockCreate.mockRejectedValueOnce(Object.assign(new Error("401 Unauthorized"), { status: 401 }))
+
+			const result = await captureError(handler.completePrompt("Test prompt"))
+			// The inner catch wraps terminal statuses so the prefix and status survive;
+			// the outer catch rethrows them as-is, so the prefix is not doubled.
+			expect(result.message).toBe("OpenAI completion error: 401 Unauthorized")
+			// handleProviderError copies the numeric status onto the wrapped error.
+			expect((result as Error & { status?: number }).status).toBe(401)
+		})
+
 		it("should handle empty response", async () => {
 			mockCreate.mockImplementationOnce(() => ({
 				choices: [{ message: { content: "" } }],
@@ -2076,9 +2093,9 @@ describe("OpenAiHandler", () => {
 			})
 			const result = await captureError(handler.completePrompt("test prompt"))
 			expect(result.name).toBe("Error")
-			// The inner catch already wraps with the provider prefix and the outer
-			// catch wraps again (pre-existing double-wrap of openai.ts completePrompt).
-			expect(result.message).toBe("OpenAI completion error: OpenAI completion error: boom")
+			// The inner catch rethrows ordinary failures, so the outer catch wraps them
+			// exactly once and the caller never sees a doubled provider prefix.
+			expect(result.message).toBe("OpenAI completion error: boom")
 		})
 	})
 
@@ -3553,13 +3570,12 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 				}),
 				expect.anything(),
 			)
-			// The request carries the merged caller and deadline signal, so the caller's abort
-			// propagates to the request while it is still in flight.
+			// The SDK receives a request-owned signal bridged to the merged caller+deadline signal,
+			// not the caller's own; the abort tests below observe the propagation.
 			const responseOptions = mockResponsesCreate.mock.calls[0][1]
 			expect(responseOptions.timeout).toBe(1234)
-			expect(responseOptions.signal?.aborted).toBe(false)
-			controller.abort()
-			expect(responseOptions.signal?.aborted).toBe(true)
+			expect(responseOptions.signal).toBeInstanceOf(AbortSignal)
+			expect(responseOptions.signal).not.toBe(controller.signal)
 			expectNoLoneSurrogates(mockResponsesCreate.mock.calls[0][0])
 
 			// The deadline side, observed instead of asserted from the caller's own abort: a fresh
@@ -3783,7 +3799,9 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 		await expect(handler.completePrompt("prompt", { abortSignal: controller.signal })).rejects.toMatchObject({
 			name: "AbortError",
 		})
-		expect(mockResponsesCreate.mock.calls[0][1].signal).toBe(controller.signal)
+		// The SDK receives a request-owned signal bridged to the caller's signal, not the
+		// caller's own signal; the abort still propagates (throwIfAborted above observed it).
+		expect(mockResponsesCreate.mock.calls[0][1].signal).not.toBe(controller.signal)
 	})
 
 	it("settles the Responses deadline during an SDK retry wait while the caller stays live", async () => {
