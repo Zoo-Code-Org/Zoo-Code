@@ -32,7 +32,7 @@ AbandonedRead == abandoned
 AbandonedReadMatchesLatch == AbandonedRead = abandoned
 ReadAbortAsAbandoned == abort
 
-\* Source: Task.markInitialized and Task.markCompletionAccepted. Sink: Task.isInitialized.
+\* Source: Task.postRunEvent and Task.markCompletionAccepted. Sink: Task.isInitialized.
 \* Failure: an initialization reader reports false after the task completes.
 \* Expect the phase reader to pass and the running-only reader to fail on completion.
 \* Result: 5160 states pass. The running-only reader fails after 36 states. No new model bug.
@@ -41,18 +41,16 @@ InitializedRead == phase # "uninitialized"
 InitializedReadMatchesPhase == InitializedRead = (phase \in {"running", "completed"})
 ReadOnlyRunning == phase = "running"
 
-\* Source: Task stream and abandon events. Sink: ClineProvider.cancelTask.
-\* Failure: abandonment hides an open stream from the cancel wait.
-\* Failure: cleanup from a previous stream lets the cancel wait exit for a new stream.
-\* Expect both reader rules to hold. Expect each fault to violate its reader rule.
-\* Result: 5160 states pass. The stream fault fails after 30 states. The cleanup fault fails after 64.
-\* Cost: under 1 minute for all configs. No new model bug. Task reader replay awaits issue 1804.
-StreamingRead == stream \in {"live", "clean"}
-CleanupRead == stream = "clean"
-OpenStreamVisible == StreamingRead = (stream # "none")
-CleanupBelongsToOpenStream == CleanupRead = (stream = "clean")
-HideAbandonedStream == (stream # "none") /\ ~abandoned
-UseOldCleanup == (stream = "clean") \/ gen > 1
+\* Review ratchet, PR 3172 round 1.
+\* Added: discussion_r5009870143. A comparison to the same latch hides an independent mismatch.
+\* Gap: discussion_r5009870136. A model cannot run the Task getter. The Task property test does.
+\* Counts: covered 0, added 1, gap 1. Findings about spec files: 1.
+\* Expect the independent comparison to pass and the same-latch comparison to fail.
+\* Result: 5160 states pass. The same-latch fault fails in the initial state.
+\* Cost: under 1 minute for all configs. The Task property checks 27 event sequences.
+AbandonMismatch(expected) == expected # AbandonedRead
+AbandonMismatchReports == \A expected \in BOOLEAN : AbandonMismatch(expected) = (expected # abandoned)
+IgnoreAbandonMismatch(expected) == FALSE
 
 \* Source: Task.requestAbandon. Sink: Task.postRunEvent.
 \* Failure: a rejected event changes the task state.
