@@ -155,10 +155,26 @@ describe("workspace paths on disk", () => {
 			// Model the native spellings of distinct case-sensitive directories.
 			vi.spyOn(fs.realpathSync, "native").mockImplementation((filePath, options) => {
 				const normalizeDrive = (value: string) => value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase())
-				if (normalizeDrive(String(filePath)) === normalizeDrive(entry)) return target
+				if (
+					[entry, path.join(sibling, "redirect", "link.txt")].some(
+						(file) => normalizeDrive(String(filePath)) === normalizeDrive(file),
+					)
+				)
+					return target
 				if (normalizeDrive(String(filePath)) === normalizeDrive(sibling)) return sibling
+				if (normalizeDrive(String(filePath)) === normalizeDrive(path.join(sibling, "redirect")))
+					return canonical
 				return native(filePath, options)
 			})
+			const lookup = fs.lstatSync
+			vi.spyOn(fs, "lstatSync").mockImplementation((filePath, options) => {
+				const stat = lookup(filePath, options)
+				if (String(filePath).endsWith("\\THIRD") && typeof stat?.ino === "bigint") {
+					return { ...stat, ino: stat.ino + 1n }
+				}
+				return stat
+			})
+			expect(isPathOutsideWorkspace(path.join(sibling, "redirect", "link.txt"))).toBe(true)
 			expect(isPathOutsideWorkspace(entry)).toBe(true)
 			expect(isPathOutsideWorkspace(entry, "remove-entry")).toBe(true)
 			expect(isPathOutsideWorkspace(normal, "remove-entry")).toBe(false)

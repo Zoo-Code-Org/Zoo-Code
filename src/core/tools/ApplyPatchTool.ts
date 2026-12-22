@@ -1,10 +1,8 @@
-import { constants, type BigIntStats } from "fs"
 import fs from "fs/promises"
 import path from "path"
 
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
-import { getErrorCode } from "../../utils/errorCode"
 import { getReadablePath } from "../../utils/path"
 import { isPathInsideExactWorkspace, isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
@@ -87,7 +85,6 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				return
 			}
 
-			// Use the edit policy before reading the source to prepare a patch.
 			let ignoredSource: string | undefined
 			const readFile = async (filePath: string): Promise<string> => {
 				if (!task.rooIgnoreController?.validateAccess(filePath)) {
@@ -321,8 +318,6 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		const originalContent = change.originalContent || ""
 		const newContent = change.newContent || ""
-		// Leave move approvals at the original workspace-name boundary. Direct
-		// edits can use the broader native workspace containment check.
 		const isOutsideWorkspace =
 			isPathOutsideWorkspace(absolutePath, change.movePath ? "remove-entry" : undefined) ||
 			(change.movePath !== undefined && !isPathInsideExactWorkspace(absolutePath))
@@ -367,10 +362,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			diffStats,
 		} satisfies ClineSayTool)
 
-		// Moves use the chat diff. The destination can become invalid while approval is pending.
-		// An editor preview would change the source before that policy check.
-		const showEditorPreview = !change.movePath && !isPreventFocusDisruptionEnabled
-		if (showEditorPreview) {
+		// Show diff view if focus disruption prevention is disabled
+		if (!isPreventFocusDisruptionEnabled) {
 			await task.diffViewProvider.open(relPath)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
@@ -379,11 +372,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
 
 		if (!didApprove) {
-			if (showEditorPreview) {
+			if (!isPreventFocusDisruptionEnabled) {
 				await task.diffViewProvider.revertChanges()
 			}
-			await task.diffViewProvider.reset()
 			pushToolResult("Changes were rejected by the user.")
+			await task.diffViewProvider.reset()
 			return
 		}
 
@@ -394,84 +387,36 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Validate destination path access permissions
 			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(change.movePath)
 			if (!moveAccessAllowed) {
-				await task.diffViewProvider.reset()
 				await task.say("rooignore_error", change.movePath)
 				pushToolResult(formatResponse.rooIgnoreError(change.movePath))
+				await task.diffViewProvider.reset()
 				return
 			}
 
 			// Check if destination path is write-protected
 			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(change.movePath) || false
 			if (isMovePathWriteProtected) {
-				await task.diffViewProvider.reset()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to write-protected path: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
+				await task.diffViewProvider.reset()
 				return
 			}
 
 			// Check if destination path is outside workspace
+			// Keep move eligibility within the original workspace spelling.
 			const isMoveOutsideWorkspace =
 				!isPathInsideExactWorkspace(moveAbsolutePath) || isPathOutsideWorkspace(moveAbsolutePath)
 			if (isMoveOutsideWorkspace) {
-				await task.diffViewProvider.reset()
 				task.consecutiveMistakeCount++
 				task.recordToolError("apply_patch")
 				const errorMessage = `Cannot move file to path outside workspace: ${change.movePath}`
 				await task.say("error", errorMessage)
 				pushToolResult(formatResponse.toolError(errorMessage))
+				await task.diffViewProvider.reset()
 				return
-			}
-
-			// A destination with a different spelling can name the source. Compare
-			// filesystem identity before the write-and-unlink operation.
-			const destination = await fs.lstat(moveAbsolutePath, { bigint: true }).catch((error: unknown) => {
-				if (getErrorCode(error) !== "ENOENT") throw error
-				return undefined
-			})
-			if (destination) {
-				if (!destination.isFile()) {
-					throw new Error(`Move destination must be a regular file: ${change.movePath}`)
-				}
-				const source = await fs.stat(absolutePath, { bigint: true })
-				if (source.dev === destination.dev && source.ino === destination.ino) {
-					await task.diffViewProvider.reset()
-					const errorMessage = "Cannot move a file to a path that names the same file."
-					await task.say("error", errorMessage)
-					pushToolResult(formatResponse.toolError(errorMessage))
-					return
-				}
-			}
-
-			let writtenDestination: BigIntStats | undefined
-			const writeDestination = async () => {
-				// Create exclusively, or open without truncating and check the
-				// opened file before writing. Both modes work on Windows.
-				const file = await fs.open(moveAbsolutePath, destination ? constants.O_WRONLY : "wx")
-				try {
-					const opened = await file.stat({ bigint: true })
-					if (
-						!opened.isFile() ||
-						(destination && (opened.dev !== destination.dev || opened.ino !== destination.ino))
-					) {
-						throw new Error(`Move destination changed before writing: ${change.movePath}`)
-					}
-					try {
-						// Match an ordinary overwrite after checking the handle.
-						if (destination) await file.truncate(0)
-						task.didEditFile = true
-						await file.writeFile(newContent, "utf8")
-					} catch (error) {
-						throw new Error(`Could not write move destination '${change.movePath}'. The source was kept.`, {
-							cause: error,
-						})
-					}
-					writtenDestination = opened
-				} finally {
-					await file.close()
-				}
 			}
 
 			// Save new content to the new path
@@ -482,37 +427,22 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					false,
 					diagnosticsEnabled,
 					writeDelayMs,
-					writeDestination,
 				)
 			} else {
 				// Write to new path and delete old file
 				const parentDir = path.dirname(moveAbsolutePath)
 				await fs.mkdir(parentDir, { recursive: true })
-				await writeDestination()
-				task.diffViewProvider.userEdits = undefined
-				task.diffViewProvider.newProblemsMessage = undefined
+				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
 			}
 
-			task.didEditFile = true
+			// Delete the original file
 			try {
-				const current = await fs.lstat(moveAbsolutePath, { bigint: true })
-				if (
-					!writtenDestination ||
-					!current.isFile() ||
-					current.dev !== writtenDestination.dev ||
-					current.ino !== writtenDestination.ino
-				) {
-					throw new Error(`Move destination changed after writing: ${change.movePath}`)
-				}
 				await fs.unlink(absolutePath)
 			} catch (error) {
-				throw new Error(
-					`Wrote '${change.movePath}' but could not delete the source '${relPath}'. The move is incomplete.`,
-					{ cause: error },
-				)
-			} finally {
-				await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
+				console.error(`Failed to delete original file after move: ${error}`)
 			}
+
+			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
 		} else {
 			// Save changes to the same file
 			if (isPreventFocusDisruptionEnabled) {
@@ -526,7 +456,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		task.didEditFile = true
 
-		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false, change.movePath)
+		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false)
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()

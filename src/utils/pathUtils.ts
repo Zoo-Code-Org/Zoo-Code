@@ -12,7 +12,19 @@ import { getErrorCode } from "./errorCode"
 export function isPathOutsideWorkspace(filePath: string, operation?: "remove-entry"): boolean {
 	const absolutePath = resolveForContainment(filePath)
 	const roots = workspaceRootsForContainment().filter(isProjectRoot)
-	const namedRoots = roots.filter((root) => isNamedPathInRoot(root, absolutePath))
+	const namedRoots = roots.filter((root) => {
+		if (isPathInRoot(root, absolutePath)) return true
+		if (!isNamedPathInRoot(root, absolutePath)) return false
+		// Confirm the requested root prefix itself, before resolving any links
+		// below it. A distinct Windows directory can have the same folded name.
+		try {
+			const requestedRoot = fs.lstatSync(absolutePath.slice(0, root.length), { bigint: true })
+			const configuredRoot = fs.lstatSync(root, { bigint: true })
+			return requestedRoot.dev === configuredRoot.dev && requestedRoot.ino === configuredRoot.ino
+		} catch {
+			return false
+		}
+	})
 	if (namedRoots.length === 0) return true
 
 	// A workspace link can point outside every open folder.

@@ -461,8 +461,8 @@ export class DiffViewProvider {
 	 * @param isNewFile Whether this is a new file or an existing file being modified
 	 * @returns Formatted message (JSON)
 	 */
-	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean, relPath = this.relPath): Promise<string> {
-		if (!relPath) {
+	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean): Promise<string> {
+		if (!this.relPath) {
 			throw new Error("No file path available in DiffViewProvider")
 		}
 
@@ -471,7 +471,7 @@ export class DiffViewProvider {
 			// Create say object for UI feedback
 			const say: ClineSayTool = {
 				tool: isNewFile ? "newFileCreated" : "editedExistingFile",
-				path: getReadablePath(cwd, relPath),
+				path: getReadablePath(cwd, this.relPath),
 				diff: this.userEdits,
 			}
 
@@ -497,7 +497,7 @@ export class DiffViewProvider {
 			user_edits?: string
 			problems?: string
 		} = {
-			path: relPath,
+			path: this.relPath,
 			operation: isNewFile ? "created" : "modified",
 			notice: notices.join(" "),
 		}
@@ -1145,7 +1145,6 @@ export class DiffViewProvider {
 		openFile: boolean = true,
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
-		writeContent?: () => Promise<void>,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
@@ -1158,11 +1157,7 @@ export class DiffViewProvider {
 
 		// Write the content directly to the file
 		await createDirectoriesForFile(absolutePath)
-		if (writeContent) {
-			await writeContent()
-		} else {
-			await fs.writeFile(absolutePath, content, "utf-8")
-		}
+		await fs.writeFile(absolutePath, content, "utf-8")
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
@@ -1177,8 +1172,7 @@ export class DiffViewProvider {
 			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
 
 			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			// A custom writer owns the write. Saving the editor would bypass it.
-			if (doc.isDirty && !writeContent) {
+			if (doc.isDirty) {
 				await doc.save()
 			}
 
