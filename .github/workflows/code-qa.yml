@@ -100,6 +100,7 @@ jobs:
               run: pnpm knip:production
 
     compile:
+        if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         runs-on: ubuntu-latest
         steps:
             - name: Checkout code
@@ -139,7 +140,7 @@ jobs:
 
     build-vsix:
         name: Build test VSIX
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         runs-on: ubuntu-latest
         steps:
             - name: Checkout code
@@ -165,6 +166,7 @@ jobs:
                   retention-days: 7
 
     unit-test:
+        if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         name: platform-unit-test (${{ matrix.name }})
         runs-on: ${{ matrix.os }}
         concurrency:
