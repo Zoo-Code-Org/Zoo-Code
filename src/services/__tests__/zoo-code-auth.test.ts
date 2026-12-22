@@ -9,6 +9,7 @@ import {
 	getZooCodeBaseUrl,
 	handleAuthCallback,
 	initZooCodeAuth,
+	onZooCodeTokenChanged,
 	resolveZooGatewaySessionToken,
 	setZooCodeToken,
 	setZooCodeUserInfo,
@@ -210,6 +211,39 @@ describe("zoo-code-auth", () => {
 			await clearZooCodeToken()
 
 			expect(getCachedZooCodeToken()).toBe("")
+		})
+	})
+
+	describe("onZooCodeTokenChanged", () => {
+		it("tells listeners after the cached token changes, so they read the new value", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("first-token")
+			const seen: string[] = []
+			const subscription = onZooCodeTokenChanged(() => seen.push(getCachedZooCodeToken()))
+
+			await setZooCodeToken("second-token")
+			await setZooCodeToken("second-token")
+			await clearZooCodeToken()
+			subscription.dispose()
+			await setZooCodeToken("third-token")
+
+			expect(seen).toEqual(["second-token", ""])
+		})
+
+		it("tells listeners about a change made in another window once the new token is cached", async () => {
+			let secretChange!: (event: { key: string }) => void
+			mockSecrets.onDidChange.mockImplementation((listener: (event: { key: string }) => void) => {
+				secretChange = listener
+				return { dispose: vi.fn() }
+			})
+			await initZooCodeAuth(mockContext)
+			const seen: string[] = []
+			const subscription = onZooCodeTokenChanged(() => seen.push(getCachedZooCodeToken()))
+
+			await mockSecrets.store("zoo-code-session-token", "other-window-token")
+			secretChange({ key: "zoo-code-session-token" })
+			await vi.waitFor(() => expect(seen).toEqual(["other-window-token"]))
+			subscription.dispose()
 		})
 	})
 

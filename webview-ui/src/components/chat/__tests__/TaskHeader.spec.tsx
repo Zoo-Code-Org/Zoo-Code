@@ -65,6 +65,7 @@ const mockExtensionState: {
 	zooCodeBaseUrl?: string
 	remoteControlEnabled?: boolean
 	remoteControlAvailable?: boolean
+	renderContext?: "sidebar" | "editor"
 	timeFormat?: "auto" | "12h" | "24h"
 	dateFormat?: "auto" | "mdy" | "dmy" | "ymd"
 } = {
@@ -535,6 +536,7 @@ describe("TaskHeader", () => {
 			mockExtensionState.zooCodeBaseUrl = undefined
 			mockExtensionState.currentTaskItem = { id: "test-task-id" }
 			mockExtensionState.clineMessages = []
+			mockExtensionState.renderContext = undefined
 		})
 
 		it("shows an immediate control to start a remote session, including on completed tasks", () => {
@@ -544,10 +546,24 @@ describe("TaskHeader", () => {
 			expect(offer).toHaveTextContent("chat:task.steerRemotelyHint")
 			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotely" }))
 			expect(mockPostMessage).toHaveBeenCalledWith({ type: "startRemoteControlSession", text: "test-task-id" })
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "openExternal",
-				url: "https://www.zoocode.dev/dashboard/agents/ide",
+			// The dashboard opens only once the extension reports the session running.
+			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toHaveLength(0)
+
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success: true } }),
+				)
 			})
+			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toEqual([
+				[{ type: "openExternal", url: "https://www.zoocode.dev/dashboard/agents/ide" }],
+			])
+		})
+
+		it("offers no remote session in an editor tab, whose task remote control does not follow", () => {
+			mockExtensionState.renderContext = "editor"
+			renderTaskHeader()
+			expect(screen.queryByTestId("remote-steer-offer")).not.toBeInTheDocument()
+			expect(screen.queryByTestId("remote-steer-needs-gateway")).not.toBeInTheDocument()
 		})
 
 		it("shows that the remote session is starting until the extension reports it on", () => {
@@ -566,6 +582,7 @@ describe("TaskHeader", () => {
 				)
 			})
 			expect(screen.getByRole("button", { name: "chat:task.steerRemotely" })).toBeEnabled()
+			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toHaveLength(0)
 		})
 
 		it("shows the active remote session strip with dashboard and end-session actions", () => {

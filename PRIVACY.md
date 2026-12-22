@@ -1,6 +1,6 @@
 # Zoo Code Privacy Policy
 
-**Last Updated: October 21st, 2026**
+**Last Updated: December 22nd, 2026**
 
 Zoo Code respects your privacy and is committed to transparency about how we
 handle your data. Below is a simple breakdown of where key pieces of data
@@ -36,8 +36,7 @@ go—and, importantly, where they don't.
 - **Remote control**: Turning on remote control is optional. When you do, Zoo
   Code sends that task's conversation, the file contents included in the task,
   and command output to your Zoo account. Zoo stores that transcript for 7 days
-  so you can view the task and approve, reply, or otherwise control it from the
-  Zoo dashboard, then deletes it. This storage is separate from model-provider
+  so you can view the task from the Zoo dashboard, then deletes it. This storage is separate from model-provider
   requests and from telemetry. Ending the remote session stops further uploads.
 - **API Keys & Credentials**: If you enter an API key (e.g., to connect an AI
   model), it is stored locally on your device and never sent to us or any third

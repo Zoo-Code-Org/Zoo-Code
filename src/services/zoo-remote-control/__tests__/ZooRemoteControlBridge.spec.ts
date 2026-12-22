@@ -27,13 +27,26 @@ vi.mock("vscode", () => ({
 	},
 }))
 
+const tokenChangeListeners = vi.hoisted(() => new Set<() => void>())
+
 vi.mock("../../zoo-code-auth", () => ({
 	getCachedZooCodeToken: vi.fn(() => ""),
 	getZooCodeBaseUrl: vi.fn(() => "https://www.zoocode.dev"),
+	onZooCodeTokenChanged: vi.fn((listener: () => void) => {
+		tokenChangeListeners.add(listener)
+		return { dispose: () => tokenChangeListeners.delete(listener) }
+	}),
 }))
+
+/** The auth module calls this after its cached token has changed. */
+function fireTokenChange() {
+	for (const listener of tokenChangeListeners) listener()
+}
 
 import * as vscode from "vscode"
 import { getCachedZooCodeToken, getZooCodeBaseUrl } from "../../zoo-code-auth"
+
+const BATCH_SIZES_UNDER_BUDGET = [18, 18, 18, 6]
 
 describe("ZooRemoteControlBridge", () => {
 	let api: EventEmitter & {
@@ -609,17 +622,19 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("re-queues event batches when postEvents fails non-404", async () => {
+	it("re-queues event batches when postEvents fails non-404, after the retry wait", async () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 500 })
 		const bridge = await activateEligibleBridge()
 
 		api.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
-		expect(client.postEvents).toHaveBeenCalled()
+		expect(client.postEvents).toHaveBeenCalledTimes(1)
 
 		client.postEvents.mockClear()
 		client.postEvents.mockResolvedValue({ ok: true, status: 200 })
-		await vi.advanceTimersByTimeAsync(100)
+		await vi.advanceTimersByTimeAsync(800)
+		expect(client.postEvents).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(200)
 
 		expect(client.postEvents).toHaveBeenCalledWith(
 			"test-session-id",
@@ -628,11 +643,29 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("deactivates on auth/billing presence failures", async () => {
+	it("ends the session and its consent when presence is refused for the account", async () => {
 		const bridge = await activateEligibleBridge()
 		client.postPresence.mockResolvedValueOnce({ ok: false, status: 401 })
 		await vi.advanceTimersByTimeAsync(15_000)
 		expect(bridge.isActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+		expect(bridge.isSessionActive()).toBe(false)
+		bridge.dispose()
+	})
+
+	it("keeps the session through an out-of-credit pause and resumes after it", async () => {
+		const bridge = await activateEligibleBridge()
+		client.postPresence.mockResolvedValueOnce({ ok: false, status: 402 })
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(bridge.isActive()).toBe(true)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+
+		client.postEvents.mockClear()
+		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		await vi.advanceTimersByTimeAsync(29_000)
+		expect(client.postEvents).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1_100)
+		expect(sentEvents()).toEqual([expect.objectContaining({ type: "task_idle", taskId: "task-1" })])
 		bridge.dispose()
 	})
 
@@ -720,27 +753,28 @@ describe("ZooRemoteControlBridge", () => {
 
 		client.postEvents.mockClear()
 		client.postEvents.mockResolvedValue({ ok: true, status: 200 })
+		await vi.advanceTimersByTimeAsync(60_000)
+		// 404 path drops the batch rather than re-queueing it: only a new event goes out after the wait.
+		api.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
-		// 404 path drops the batch rather than re-queueing it.
-		expect(client.postEvents).not.toHaveBeenCalled()
+		expect(client.postEvents).toHaveBeenCalledTimes(1)
+		expect(sentEvents()).toEqual([expect.objectContaining({ type: "task_completed", taskId: "task-1" })])
 		bridge.dispose()
 	})
 
-	it("re-queues event batches when postEvents returns 401", async () => {
+	it("ends the session and drops its queued events when postEvents returns 401", async () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 401 })
 		const bridge = await activateEligibleBridge()
 		api.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
-		expect(client.postEvents).toHaveBeenCalled()
+		expect(client.postEvents).toHaveBeenCalledTimes(1)
+		expect(bridge.isActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
 
 		client.postEvents.mockClear()
 		client.postEvents.mockResolvedValue({ ok: true, status: 200 })
-		// not-eligible backoff is 30s; flush only retries after canCallServer() opens again.
-		await vi.advanceTimersByTimeAsync(30_000 + 100)
-		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
-			expect.arrayContaining([expect.objectContaining({ type: "task_idle", taskId: "task-1" })]),
-		)
+		await vi.advanceTimersByTimeAsync(60_000)
+		expect(client.postEvents).not.toHaveBeenCalled()
 		bridge.dispose()
 	})
 
@@ -757,13 +791,7 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("reacts to session start/end and secret changes", async () => {
-		let secretListener: ((event: { key: string }) => void) | undefined
-		context.secrets.onDidChange.mockImplementation((listener: (event: { key: string }) => void) => {
-			secretListener = listener
-			return { dispose: vi.fn() }
-		})
-
+	it("reacts to session start/end and session token changes", async () => {
 		sessionActive = false
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
@@ -779,7 +807,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(bridge.isActive()).toBe(true)
 
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("")
-		secretListener?.({ key: "zoo-code-session-token" })
+		fireTokenChange()
 		await vi.advanceTimersByTimeAsync(0)
 		expect(bridge.isActive()).toBe(false)
 		bridge.dispose()
@@ -907,10 +935,11 @@ describe("ZooRemoteControlBridge", () => {
 		}
 		await vi.advanceTimersByTimeAsync(100)
 
-		expect(client.postEvents.mock.calls.length).toBeGreaterThan(1)
 		for (const call of client.postEvents.mock.calls) {
-			expect(JSON.stringify(call[1]).length).toBeLessThan(2_000_000)
+			expect(JSON.stringify(call[1]).length).toBeLessThanOrEqual(1_500_000)
 		}
+		// A larger budget would pack more events into each request.
+		expect(client.postEvents.mock.calls.map((call) => call[1].length)).toEqual(BATCH_SIZES_UNDER_BUDGET)
 		expect(sentEvents()).toHaveLength(60)
 		bridge.dispose()
 	})
@@ -946,5 +975,186 @@ describe("ZooRemoteControlBridge", () => {
 		await bridge.setSessionActive(false)
 		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
 		bridge.dispose()
+	})
+	describe("consent belongs to the account and provider it was given under", () => {
+		it("ends the session when another account signs in, without telling that account", async () => {
+			useLiveTask({ taskId: "task-1" })
+			const bridge = await activateEligibleBridge()
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			client.postPresence.mockClear()
+
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
+			fireTokenChange()
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(bridge.isActive()).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+			expect(client.postPresence).not.toHaveBeenCalled()
+			await vi.advanceTimersByTimeAsync(60_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			bridge.dispose()
+		})
+
+		it("ends the session on sign-out without waiting for the next presence", async () => {
+			const bridge = await activateEligibleBridge()
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
+			fireTokenChange()
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(bridge.isActive()).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+
+			// Signing back in does not share the task again; the user opts in again.
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+			fireTokenChange()
+			await vi.advanceTimersByTimeAsync(0)
+			expect(bridge.isActive()).toBe(false)
+			bridge.dispose()
+		})
+
+		it("ends the session when the profile leaves Zoo Gateway, posting nothing online for the new provider", async () => {
+			const bridge = await activateEligibleBridge()
+			client.postPresence.mockClear()
+
+			provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.openrouter })
+			provider.emit(RooCodeEventName.ProviderProfileChanged)
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(bridge.isActive()).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+			expect(client.postPresence.mock.calls.map((call) => call[0].online)).toEqual([false])
+			bridge.dispose()
+		})
+
+		it("posts no online presence when the session ends while the picker state is read", async () => {
+			let releaseState!: (state: unknown) => void
+			const bridge = await activateEligibleBridge()
+			Object.assign(provider, {
+				getState: vi.fn(() => new Promise((resolve) => (releaseState = resolve))),
+			})
+			client.postPresence.mockClear()
+
+			await vi.advanceTimersByTimeAsync(15_000)
+			await bridge.setSessionActive(false)
+			releaseState({ mode: "code", customModes: [], apiConfiguration: {} })
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(client.postPresence.mock.calls.map((call) => call[0].online)).toEqual([false])
+			bridge.dispose()
+		})
+	})
+
+	describe("moving the session to another task", () => {
+		it("uploads nothing queued for the task that is no longer shared, and sends the new task's history", async () => {
+			const bridge = await activateEligibleBridge()
+			client.postEvents.mockResolvedValue({ ok: false, status: 503 })
+			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
+			client.postEvents.mockResolvedValue({ ok: true, status: 200 })
+			client.postSnapshot.mockClear()
+
+			const task2 = useLiveTask({ taskId: "task-2" })
+			task2.clineMessages.push({ ts: 5, type: "say", say: "text", text: "second task", partial: false } as never)
+			await bridge.setSessionActive(true, "task-2")
+			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			await vi.advanceTimersByTimeAsync(1_100)
+
+			expect(sentEvents().map((event) => event.taskId)).toEqual(["task-2"])
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-2" }))
+			bridge.dispose()
+		})
+	})
+
+	describe("the task's history reaches the dashboard even after failures", () => {
+		it("sends the snapshot once the endpoints come back after a 404 at activation", async () => {
+			client.postPresence.mockResolvedValue({ ok: false, status: 404 })
+			client.postSnapshot.mockResolvedValue({ ok: false, status: 404 })
+			useLiveTask({ taskId: "task-1" })
+			const bridge = await activateEligibleBridge()
+			expect(client.postSnapshot).toHaveBeenCalledTimes(0)
+
+			client.postPresence.mockResolvedValue({ ok: true, status: 200 })
+			client.postSnapshot.mockResolvedValue({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(60_100)
+
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			expect(client.postSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "task-1" }))
+			await vi.advanceTimersByTimeAsync(60_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			bridge.dispose()
+		})
+
+		it("retries a snapshot that failed with a server error, and only until it succeeds", async () => {
+			client.postSnapshot.mockResolvedValueOnce({ ok: false, status: 500 })
+			useLiveTask({ taskId: "task-1" })
+			const bridge = await activateEligibleBridge()
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+
+			await vi.advanceTimersByTimeAsync(1_100)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(2)
+			await vi.advanceTimersByTimeAsync(60_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(2)
+			bridge.dispose()
+		})
+	})
+
+	describe("waiting after failures", () => {
+		it("waits 1s, 2s, then 4s between retries of a failing upload, and resets after a success", async () => {
+			const bridge = await activateEligibleBridge()
+			client.postEvents.mockClear()
+			client.postEvents
+				.mockResolvedValueOnce({ ok: false, status: 500 })
+				.mockResolvedValueOnce({ ok: false, status: 429 })
+				.mockResolvedValueOnce({ ok: false, status: 0 })
+				.mockResolvedValue({ ok: true, status: 200 })
+
+			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			const callsAfter: number[] = []
+			for (const step of [100, 1_000, 2_000, 4_000, 100]) {
+				await vi.advanceTimersByTimeAsync(step)
+				callsAfter.push(client.postEvents.mock.calls.length)
+			}
+
+			expect(callsAfter).toEqual([1, 2, 3, 4, 4])
+			api.emit(RooCodeEventName.TaskCompleted, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			expect(client.postEvents).toHaveBeenCalledTimes(5)
+			bridge.dispose()
+		})
+
+		it("logs once when uploads start waiting and once when the server is reachable again", async () => {
+			const log = vi.fn()
+			client.postPresence.mockResolvedValue({ ok: false, status: 404 })
+			client.postSnapshot.mockResolvedValue({ ok: false, status: 404 })
+			sessionActive = true
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+			provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.zooGateway })
+			const bridge = new ZooRemoteControlBridge({
+				api: api as never,
+				provider: provider as never,
+				context: context as never,
+				client: client as unknown as ZooRemoteControlClient,
+				now: () => Date.now(),
+				log,
+			})
+			provider.getCurrentTask.mockReturnValueOnce({ taskId: "task-1" })
+			void bridge.setSessionActive(true, "task-1")
+			await vi.advanceTimersByTimeAsync(0)
+
+			client.postPresence.mockResolvedValue({ ok: true, status: 200 })
+			client.postSnapshot.mockResolvedValue({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(60_100)
+
+			const messages = log.mock.calls.map((call) => call[0])
+			expect(messages.filter((m) => m.includes("server unavailable"))).toEqual([
+				"[ZooRemoteControl] server unavailable (404), retrying in 60s",
+			])
+			expect(messages.filter((m) => m.includes("reachable again"))).toEqual([
+				"[ZooRemoteControl] server reachable again",
+			])
+			bridge.dispose()
+		})
 	})
 })

@@ -2513,6 +2513,9 @@ export const webviewMessageHandler = async (
 				const { getZooRemoteControlBridge } = await import("../../extension")
 				const bridge = getZooRemoteControlBridge()
 				if (!bridge) throw new Error("remote control is not running")
+				if (starting && !bridge.followsProvider(provider)) {
+					throw new Error("remote control follows tasks in the sidebar only")
+				}
 				const taskId = provider.getCurrentTask()?.taskId
 				if (starting && message.text && message.text !== taskId) throw new Error("the task changed")
 				await bridge.setSessionActive(starting, taskId)
@@ -2533,15 +2536,7 @@ export const webviewMessageHandler = async (
 
 			if (setting !== undefined && value !== undefined) {
 				if (ALLOWED_VSCODE_SETTINGS.has(setting)) {
-					const config = vscode.workspace.getConfiguration()
-					const inspected = config.inspect(setting)
-					const target =
-						inspected?.workspaceFolderValue !== undefined
-							? vscode.ConfigurationTarget.WorkspaceFolder
-							: inspected?.workspaceValue !== undefined
-								? vscode.ConfigurationTarget.Workspace
-								: vscode.ConfigurationTarget.Global
-					await config.update(setting, value, target)
+					await vscode.workspace.getConfiguration().update(setting, value, true)
 				} else {
 					vscode.window.showErrorMessage(`Cannot update restricted VSCode setting: ${setting}`)
 				}
