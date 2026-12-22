@@ -310,7 +310,7 @@ describe("ExecaTerminalProcess", () => {
 		)
 
 		it.each([false, true])(
-			"keeps Execa cleanup and uses only descendant PIDs on Unix (lookup fails: %s)",
+			"kills the dedicated Unix group even if the tree lookup fails (lookup fails: %s)",
 			async (lookupFails) => {
 				Object.defineProperty(process, "platform", { value: "linux" })
 				const child = mockPid + 1
@@ -321,10 +321,17 @@ describe("ExecaTerminalProcess", () => {
 				try {
 					terminalProcess.abort()
 					await running
-					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
+					expect(execa).toHaveBeenCalledWith(expect.objectContaining({ detached: true }))
 					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-					expect(kill.mock.calls).toEqual(lookupFails ? [] : [[child, "SIGKILL"]])
-					expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+					expect(kill.mock.calls).toEqual(
+						lookupFails
+							? [[-mockPid, "SIGKILL"]]
+							: [
+									[child, "SIGKILL"],
+									[-mockPid, "SIGKILL"],
+								],
+					)
+					expect(streamControl.kill).not.toHaveBeenCalled()
 				} finally {
 					kill.mockRestore()
 				}
@@ -333,6 +340,7 @@ describe("ExecaTerminalProcess", () => {
 
 		it("releases the terminal at the shutdown deadline even when output and the result stay open", async () => {
 			vi.useFakeTimers()
+			Object.defineProperty(process, "platform", { value: "win32" })
 			let finishOutput!: () => void
 			let finishResult!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
@@ -341,29 +349,43 @@ describe("ExecaTerminalProcess", () => {
 			streamControl.result = new Promise<void>((resolve) => {
 				finishResult = resolve
 			})
+			let finishLookup!: (children: []) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishLookup = resolve
+				}),
+			)
 			const completed = vi.fn()
-			terminalProcess.once("completed", completed)
+			terminalProcess.on("completed", completed)
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
 			mockTerminal.busy = true
 			const running = terminalProcess.run("long command")
 			try {
 				await vi.advanceTimersByTimeAsync(0)
 				terminalProcess.abort()
 				await vi.advanceTimersByTimeAsync(4_999)
-				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				expect(streamControl.kill).not.toHaveBeenCalled()
 				expect(mockTerminal.busy).toBe(true)
 				expect(completed).not.toHaveBeenCalled()
 				await vi.advanceTimersByTimeAsync(1)
 				expect(streamControl.destroyAll).toHaveBeenCalledOnce()
 				expect(streamControl.destroyStdout).toHaveBeenCalledOnce()
 				expect(streamControl.destroyStderr).toHaveBeenCalledOnce()
+				expect(completed).not.toHaveBeenCalled()
+				finishLookup([])
+				await running
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				expect(completed).toHaveBeenCalledExactlyOnceWith("test output\n")
 				expect(mockTerminal.busy).toBe(false)
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: undefined })
 
 				finishOutput()
 				finishResult()
 				await vi.advanceTimersByTimeAsync(0)
 				expect(completed).toHaveBeenCalledOnce()
 			} finally {
+				finishLookup([])
 				finishOutput()
 				finishResult()
 				await running

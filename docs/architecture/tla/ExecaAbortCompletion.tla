@@ -15,7 +15,7 @@ EndOutput == /\ ~outputEnded /\ ~done /\ outputEnded' = TRUE
              /\ UNCHANGED <<aborted, lookupDone, deadline, done>>
 FinishLookup == /\ aborted /\ ~lookupDone /\ lookupDone' = TRUE
                 /\ UNCHANGED <<aborted, outputEnded, deadline, done>>
-Timeout == /\ lookupDone /\ ~deadline /\ deadline' = TRUE
+Timeout == /\ aborted /\ ~deadline /\ deadline' = TRUE
            /\ UNCHANGED <<aborted, outputEnded, lookupDone, done>>
 ReadyToFinish == IF aborted THEN CanFinishAbort(lookupDone, deadline) ELSE outputEnded
 Finish == /\ ~done /\ ReadyToFinish /\ done' = TRUE
@@ -23,5 +23,5 @@ Finish == /\ ~done /\ ReadyToFinish /\ done' = TRUE
 Next == Abort \/ EndOutput \/ FinishLookup \/ Timeout \/ Finish
 Spec == Init /\ [][Next]_vars
 CleanupBeforeDone == done /\ aborted => lookupDone
-DeadlineCanFinish == (aborted /\ deadline /\ ~done) => ENABLED Finish
+DeadlineCanFinish == (aborted /\ deadline /\ lookupDone /\ ~done) => ENABLED Finish
 ====

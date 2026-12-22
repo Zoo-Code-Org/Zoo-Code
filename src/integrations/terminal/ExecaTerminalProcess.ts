@@ -1,7 +1,7 @@
 import { execa, ExecaError } from "execa"
 import process from "process"
 
-import type { RooTerminal } from "./types"
+import type { ExitCodeDetails, RooTerminal } from "./types"
 import { BaseTerminal } from "./BaseTerminal"
 import { BaseTerminalProcess } from "./BaseTerminalProcess"
 import { getShell } from "../../utils/shell"
@@ -9,11 +9,27 @@ import { getUtf8LocaleEnv } from "./localeEnv"
 import { getChildProcesses } from "../../utils/processTree"
 import { getErrorCode } from "../../utils/errorCode"
 
+const ownedUnixGroups = new Set<number>()
+
+function killUnixGroup(pid: number): void {
+	try {
+		process.kill(-pid, "SIGKILL")
+	} catch (error) {
+		if (getErrorCode(error) !== "ESRCH") {
+			console.warn("[ExecaTerminalProcess#abort] Failed to kill process group:", error)
+		}
+	}
+}
+
+function killRemainingUnixGroups() {
+	for (const pid of ownedUnixGroups) killUnixGroup(pid)
+}
+
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
 	private aborted = false
 	private subprocess?: ReturnType<typeof execa>
-	private abortPromise?: Promise<void>
+	private abortPromise?: Promise<ExitCodeDetails>
 	private notifyAbort?: () => void
 
 	constructor(terminal: RooTerminal) {
@@ -38,6 +54,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 	public override async run(command: string) {
 		this.command = command
+		let unixGroup: number | undefined
 
 		try {
 			this.isHot = true
@@ -46,6 +63,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				shell: BaseTerminal.getExecaShellPath() || getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
 				all: true,
+				detached: process.platform !== "win32",
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
 				stdin: "ignore",
 				env: {
@@ -57,6 +75,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			})`${command}`
 
 			const pid = this.subprocess.pid
+			if (process.platform !== "win32" && pid && pid > 1 && pid !== process.pid) {
+				unixGroup = pid
+				// Execa skips its parent-exit cleanup for detached processes.
+				if (ownedUnixGroups.size === 0) process.once("exit", killRemainingUnixGroups)
+				ownedUnixGroups.add(pid)
+			}
 
 			const rawStream = this.subprocess.iterable({ from: "all", preserveNewlines: true })
 
@@ -75,26 +99,29 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 			// A descendant can keep stdout open even after the shell is killed.
 			await Promise.race([this.consumeOutput(stream), abortRequested])
-			if (this.abortPromise) {
-				await this.abortPromise
-				await this.waitForTermination(this.subprocess)
-			}
+			const exit = (await this.abortPromise) ?? { exitCode: 0 }
 			this.subprocess = undefined
-
-			this.emit("shell_execution_complete", { exitCode: 0 })
+			this.emit("shell_execution_complete", exit)
 		} catch (error) {
 			// The iterator can fail while the Windows process lookup is still running.
-			await this.abortPromise
+			const exit = await this.abortPromise
 			this.subprocess = undefined
-			if (error instanceof ExecaError) {
+			if (exit) {
+				this.emit("shell_execution_complete", exit)
+			} else if (error instanceof ExecaError) {
 				console.error(`[ExecaTerminalProcess#run] shell execution error: ${error.message}`)
-				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 0, signalName: error.signal })
+				this.emit("shell_execution_complete", { exitCode: error.exitCode, signalName: error.signal })
 			} else {
 				console.error(
 					`[ExecaTerminalProcess#run] shell execution error: ${error instanceof Error ? error.message : String(error)}`,
 				)
 
 				this.emit("shell_execution_complete", { exitCode: 1 })
+			}
+		} finally {
+			if (unixGroup !== undefined) {
+				ownedUnixGroups.delete(unixGroup)
+				if (ownedUnixGroups.size === 0) process.off("exit", killRemainingUnixGroups)
 			}
 		}
 
@@ -114,7 +141,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 	public override abort() {
 		this.aborted = true
-		if (this.subprocess) this.abortPromise ??= this.killProcessTree(this.subprocess)
+		if (this.subprocess && !this.abortPromise) {
+			const subprocess = this.subprocess
+			this.abortPromise = Promise.all([
+				this.killProcessTree(subprocess),
+				this.waitForTermination(subprocess),
+			]).then(([, exit]) => exit)
+		}
 		this.notifyAbort?.()
 	}
 
@@ -137,9 +170,9 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		}
 	}
 
-	private async waitForTermination(subprocess: ReturnType<typeof execa>): Promise<void> {
+	private async waitForTermination(subprocess: ReturnType<typeof execa>): Promise<ExitCodeDetails> {
 		let timeout: NodeJS.Timeout | undefined
-		const deadline = new Promise<void>((resolve) => {
+		const deadline = new Promise<undefined>((resolve) => {
 			timeout = setTimeout(() => {
 				// Release the pipe handles even if the subprocess result remains pending.
 				subprocess.all?.destroy()
@@ -150,11 +183,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		})
 
 		try {
-			await Promise.race([subprocess, deadline])
+			const result = await Promise.race([subprocess, deadline])
+			return { exitCode: result?.exitCode, signalName: result?.signal }
 		} catch (error) {
-			console.log(
-				`[ExecaTerminalProcess#run] subprocess termination error: ${error instanceof Error ? error.message : String(error)}`,
-			)
+			return error instanceof ExecaError
+				? { exitCode: error.exitCode, signalName: error.signal }
+				: { exitCode: undefined }
 		} finally {
 			clearTimeout(timeout)
 		}
@@ -162,7 +196,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 	private async killProcessTree(subprocess: ReturnType<typeof execa>): Promise<void> {
 		const shellPid = subprocess.pid
-		if (!shellPid || shellPid === process.pid) return
+		if (!shellPid || shellPid <= 1 || shellPid === process.pid) return
 
 		try {
 			// Snapshot descendants while the shell still owns them, including Unix
@@ -182,9 +216,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
 		} finally {
 			try {
-				subprocess.kill("SIGKILL")
+				if (process.platform === "win32") subprocess.kill("SIGKILL")
+				// The dedicated group can outlive the shell itself.
+				else killUnixGroup(shellPid)
 			} catch (error) {
-				console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
+				if (getErrorCode(error) !== "ESRCH") {
+					console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
+				}
 			}
 		}
 	}
