@@ -1,10 +1,13 @@
-import fs from "fs/promises"
+import { constants } from "fs"
+import fs, { type FileHandle } from "fs/promises"
+import os from "os"
 import path from "path"
+import { workspace } from "vscode"
 
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
@@ -28,6 +31,8 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 		const { file_path, old_string, new_string } = params
 		const { askApproval, handleError, pushToolResult } = callbacks
 
+		let target: FileHandle | undefined
+		let draftDir: string | undefined
 		try {
 			// Validate required parameters
 			if (!file_path) {
@@ -77,9 +82,6 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 				return
 			}
 
-			// Check if file is write-protected
-			const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
-
 			const absolutePath = path.resolve(task.cwd, relPath)
 
 			const fileExists = await fileExistsAtPath(absolutePath)
@@ -92,9 +94,52 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 				return
 			}
 
+			const destination = await fs.realpath(absolutePath)
+			const destinationPath = path.relative(task.cwd, destination)
+			const realCwd = await fs.realpath(task.cwd)
+			const policyPath = path.relative(realCwd, destination)
+			if (!task.rooIgnoreController?.validateAccess(destination, realCwd)) {
+				await task.say("rooignore_error", destinationPath)
+				pushToolResult(formatResponse.rooIgnoreError(destinationPath))
+				return
+			}
+			const isWriteProtected =
+				(task.rooProtectedController?.isWriteProtected(relPath) ||
+					task.rooProtectedController?.isWriteProtected(policyPath)) ??
+				false
+
+			const expected = await fs.lstat(destination, { bigint: true })
+			if (!expected.isFile()) {
+				throw new Error("Search and replace requires a regular file.")
+			}
+			const verifyTarget = async (file: FileHandle) => {
+				const opened = await file.stat({ bigint: true })
+				const resolved = await fs.realpath(absolutePath)
+				const current = await fs.lstat(destination, { bigint: true })
+				if (
+					resolved !== destination ||
+					!opened.isFile() ||
+					!current.isFile() ||
+					opened.dev !== expected.dev ||
+					opened.ino !== expected.ino ||
+					current.dev !== expected.dev ||
+					current.ino !== expected.ino ||
+					current.mtimeNs !== expected.mtimeNs ||
+					current.ctimeNs !== expected.ctimeNs
+				) {
+					throw new Error("The destination changed. Review the file and try again.")
+				}
+			}
+
 			let fileContent: string
 			try {
-				fileContent = await fs.readFile(absolutePath, "utf8")
+				// Open without creating or truncating. Keep this handle through approval and save.
+				target = await fs.open(
+					destination,
+					constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+				)
+				await verifyTarget(target)
+				fileContent = await target.readFile("utf8")
 				// Normalize line endings to LF for consistent matching
 				fileContent = fileContent.replace(/\r\n/g, "\n")
 			} catch {
@@ -151,7 +196,7 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 			task.diffViewProvider.originalContent = fileContent
 
 			// Generate and validate diff
-			const diff = formatResponse.createPrettyPatch(relPath, fileContent, newContent)
+			const diff = formatResponse.createPrettyPatch(destinationPath, fileContent, newContent)
 			if (!diff) {
 				pushToolResult(`No changes needed for '${relPath}'`)
 				await task.diffViewProvider.reset()
@@ -170,11 +215,20 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 
 			const sanitizedDiff = sanitizeUnifiedDiff(diff)
 			const diffStats = computeDiffStats(sanitizedDiff) || undefined
-			const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+			const roots = await Promise.all(
+				(workspace.workspaceFolders ?? []).map(({ uri }) => fs.realpath(uri.fsPath).catch(() => undefined)),
+			)
+			const isOutsideWorkspace = !roots.some((root) => {
+				if (!root) {
+					return false
+				}
+				const relative = path.relative(root, destination)
+				return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)
+			})
 
 			const sharedMessageProps: ClineSayTool = {
 				tool: "appliedDiff",
-				path: getReadablePath(task.cwd, relPath),
+				path: getReadablePath(task.cwd, destination),
 				diff: sanitizedDiff,
 				isOutsideWorkspace,
 			}
@@ -188,36 +242,56 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 
 			// Show diff view if focus disruption prevention is disabled
 			if (!isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.open(relPath)
+				// The editable side must be a draft: VS Code can save it independently of approval.
+				draftDir = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-search-replace-"))
+				const draft = path.join(draftDir, path.basename(destination))
+				await fs.writeFile(draft, fileContent, { flag: "wx", mode: 0o600 })
+				await task.diffViewProvider.open(draft)
 				await task.diffViewProvider.update(newContent, true)
 				task.diffViewProvider.scrollToFirstDiff()
 			}
 
-			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+			await verifyTarget(target)
+			const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected, {
+				fileTargets: [{ absolutePath: destination, isOutsideWorkspace }],
+			})
 
 			if (!didApprove) {
 				// Revert changes if diff view was shown
 				if (!isPreventFocusDisruptionEnabled) {
-					await task.diffViewProvider.revertChanges()
+					await task.diffViewProvider.revertChanges(true)
 				}
 				pushToolResult("Changes were rejected by the user.")
 				await task.diffViewProvider.reset()
 				return
 			}
 
-			// Save the changes
-			if (isPreventFocusDisruptionEnabled) {
-				// Direct file write without diff view or opening the file
-				await task.diffViewProvider.saveDirectly(relPath, newContent, false, diagnosticsEnabled, writeDelayMs)
-			} else {
-				// Call saveChanges to update the DiffViewProvider properties
-				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
-			}
+			const draftResult = draftDir ? await task.diffViewProvider.saveChanges(false, 0, true) : undefined
+			const finalContent = draftResult?.finalContent ?? newContent
+			const file = target
+			await task.diffViewProvider.saveDirectly(
+				destinationPath,
+				finalContent,
+				false,
+				diagnosticsEnabled,
+				writeDelayMs,
+				async () => {
+					await verifyTarget(file)
+					const buffer = Buffer.from(finalContent, "utf8")
+					// readFile advanced the handle's offset; write at explicit positions.
+					for (let offset = 0; offset < buffer.length;) {
+						const { bytesWritten } = await file.write(buffer, offset, buffer.length - offset, offset)
+						if (bytesWritten === 0) {
+							throw new Error("Could not write the replacement.")
+						}
+						offset += bytesWritten
+					}
+					await file.truncate(buffer.length)
+				},
+			)
+			task.diffViewProvider.userEdits = draftResult?.userEdits
 
-			// Track file edit operation
-			if (relPath) {
-				await task.fileContextTracker.trackFileContext(relPath, "roo_edited" as RecordSource)
-			}
+			await task.fileContextTracker.trackFileContext(destinationPath, "roo_edited" as RecordSource)
 
 			task.didEditFile = true
 
@@ -234,6 +308,13 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 			await handleError("search and replace", error as Error)
 			await task.diffViewProvider.reset()
 			this.resetPartialState()
+		} finally {
+			await target?.close().catch((error: unknown) => console.error("Failed to close replacement file:", error))
+			if (draftDir) {
+				await fs.rm(draftDir, { recursive: true, force: true }).catch((error: unknown) => {
+					console.error("Failed to remove search and replace draft:", error)
+				})
+			}
 		}
 	}
 
@@ -260,7 +341,7 @@ export class SearchReplaceTool extends BaseTool<"search_replace"> {
 		}
 
 		const absolutePath = path.resolve(task.cwd, relPath)
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const isOutsideWorkspace = await isRealPathOutsideWorkspace(absolutePath)
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: "appliedDiff",

@@ -1,34 +1,23 @@
+import os from "os"
 import * as path from "path"
 import fs from "fs/promises"
 
 import type { MockedFunction } from "vitest"
 
 import { fileExistsAtPath } from "../../../utils/fs"
-import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
-import { getReadablePath } from "../../../utils/path"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { searchReplaceTool } from "../SearchReplaceTool"
 
 vi.mock("fs/promises", () => ({
 	default: {
-		readFile: vi.fn().mockResolvedValue(""),
+		open: vi.fn(),
+		realpath: vi.fn(),
+		lstat: vi.fn(),
+		mkdtemp: vi.fn(),
+		writeFile: vi.fn(),
+		rm: vi.fn().mockResolvedValue(undefined),
 	},
 }))
-
-vi.mock("path", async () => {
-	const originalPath = await vi.importActual("path")
-	return {
-		...originalPath,
-		resolve: vi.fn().mockImplementation((...args) => {
-			const separator = process.platform === "win32" ? "\\" : "/"
-			return args.join(separator)
-		}),
-		isAbsolute: vi.fn().mockReturnValue(false),
-		relative: vi.fn().mockImplementation((_from, to) => {
-			return to
-		}),
-	}
-})
 
 vi.mock("delay", () => ({
 	default: vi.fn(),
@@ -47,7 +36,7 @@ vi.mock("../../prompts/responses", () => ({
 }))
 
 vi.mock("../../../utils/pathUtils", () => ({
-	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
+	isRealPathOutsideWorkspace: vi.fn().mockResolvedValue(false),
 }))
 
 vi.mock("../../../utils/path", () => ({
@@ -60,6 +49,7 @@ vi.mock("../../diff/stats", () => ({
 }))
 
 vi.mock("vscode", () => ({
+	workspace: { workspaceFolders: [{ uri: { fsPath: path.resolve("workspace") } }] },
 	window: {
 		showWarningMessage: vi.fn().mockResolvedValue(undefined),
 	},
@@ -74,20 +64,23 @@ vi.mock("vscode", () => ({
 describe("searchReplaceTool", () => {
 	// Test data
 	const testFilePath = "test/file.txt"
-	const absoluteFilePath = process.platform === "win32" ? "C:\\test\\file.txt" : "/test/file.txt"
+	const cwd = path.resolve("workspace")
+	const absoluteFilePath = path.join(cwd, testFilePath)
+	const outsideFile = path.resolve(cwd, "..", "external.txt")
 	const testFileContent = "Line 1\nLine 2\nLine 3\nLine 4"
 	const testOldString = "Line 2"
 	const testNewString = "Modified Line 2"
 
 	// Mocked functions
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
-	const mockedFsReadFile = fs.readFile as unknown as MockedFunction<
-		(path: string, encoding: string) => Promise<string>
-	>
-	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
-	const mockedGetReadablePath = getReadablePath as MockedFunction<typeof getReadablePath>
-	const mockedPathResolve = path.resolve as MockedFunction<typeof path.resolve>
-	const mockedPathIsAbsolute = path.isAbsolute as MockedFunction<typeof path.isAbsolute>
+	const fileIdentity = { isFile: () => true, dev: 1n, ino: 42n, mtimeNs: 1n, ctimeNs: 1n }
+	const fileHandle = {
+		readFile: vi.fn(),
+		stat: vi.fn().mockResolvedValue(fileIdentity),
+		write: vi.fn(async (_buffer: Buffer, _offset: number, length: number) => ({ bytesWritten: length })),
+		truncate: vi.fn(),
+		close: vi.fn().mockResolvedValue(undefined),
+	}
 
 	const mockCline: any = {}
 	let mockAskApproval: ReturnType<typeof vi.fn<AskApproval>>
@@ -98,14 +91,15 @@ describe("searchReplaceTool", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 
-		mockedPathResolve.mockReturnValue(absoluteFilePath)
-		mockedPathIsAbsolute.mockReturnValue(false)
 		mockedFileExistsAtPath.mockResolvedValue(true)
-		mockedFsReadFile.mockResolvedValue(testFileContent)
-		mockedIsPathOutsideWorkspace.mockReturnValue(false)
-		mockedGetReadablePath.mockReturnValue("test/path.txt")
+		fileHandle.readFile.mockResolvedValue(testFileContent)
+		// The fake handle implements only the operations used by this tool.
+		vi.mocked(fs.open).mockResolvedValue(fileHandle as unknown as Awaited<ReturnType<typeof fs.open>>)
+		vi.mocked(fs.realpath).mockImplementation(async (file) => String(file))
+		vi.mocked(fs.lstat).mockResolvedValue(fileIdentity as unknown as Awaited<ReturnType<typeof fs.lstat>>)
+		vi.mocked(fs.mkdtemp).mockResolvedValue(path.resolve("temp-draft"))
 
-		mockCline.cwd = "/"
+		mockCline.cwd = cwd
 		mockCline.consecutiveMistakeCount = 0
 		mockCline.didEditFile = false
 		mockCline.providerRef = {
@@ -136,7 +130,16 @@ describe("searchReplaceTool", () => {
 				userEdits: null,
 				finalContent: "final content",
 			}),
-			saveDirectly: vi.fn().mockResolvedValue(undefined),
+			saveDirectly: vi.fn(
+				async (
+					_path: string,
+					_content: string,
+					_open: boolean,
+					_diagnostics: boolean,
+					_delay: number,
+					write: () => Promise<void>,
+				) => write(),
+			),
 			scrollToFirstDiff: vi.fn(),
 			pushToolWriteResult: vi.fn().mockResolvedValue("Tool result message"),
 		}
@@ -174,7 +177,7 @@ describe("searchReplaceTool", () => {
 		const accessAllowed = options.accessAllowed ?? true
 
 		mockedFileExistsAtPath.mockResolvedValue(fileExists)
-		mockedFsReadFile.mockResolvedValue(fileContent)
+		fileHandle.readFile.mockResolvedValue(fileContent)
 		mockCline.rooIgnoreController.validateAccess.mockReturnValue(accessAllowed)
 
 		const nativeArgs: Record<string, unknown> = {
@@ -315,6 +318,8 @@ describe("searchReplaceTool", () => {
 
 			expect(mockCline.diffViewProvider.saveChanges).toHaveBeenCalled()
 			expect(mockCline.didEditFile).toBe(true)
+			expect(fileHandle.write).toHaveBeenCalledWith(Buffer.from("final content"), 0, 13, 0)
+			expect(fileHandle.truncate).toHaveBeenCalledWith(13)
 			// Usage is recorded once at the central presentAssistantMessage
 			// attribution point, not locally by the handler.
 			expect(mockCline.recordToolUsage).not.toHaveBeenCalled()
@@ -328,6 +333,91 @@ describe("searchReplaceTool", () => {
 			expect(mockCline.diffViewProvider.revertChanges).toHaveBeenCalled()
 			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
 			expect(result).toContain("rejected")
+		})
+	})
+
+	describe("destination binding", () => {
+		it("writes and truncates an approved regular file through its open handle", async () => {
+			const realFs = (await vi.importActual<{ default: typeof fs }>("fs/promises")).default
+			const directory = await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-search-replace-test-"))
+			try {
+				const file = path.join(directory, "example.txt")
+				await realFs.writeFile(file, "Keep this line\nRemove this trailing line")
+				vi.mocked(fs.realpath).mockImplementation(async (file) => (file === cwd ? cwd : realFs.realpath(file)))
+				vi.mocked(fs.open).mockImplementation(realFs.open)
+				vi.mocked(fs.lstat).mockImplementation(realFs.lstat)
+				mockCline.providerRef
+					.deref()
+					.getState.mockResolvedValue({ experiments: { preventFocusDisruption: true } })
+
+				await executeSearchReplaceTool({
+					file_path: file,
+					old_string: "\nRemove this trailing line",
+					new_string: "",
+				})
+
+				expect(mockHandleError).not.toHaveBeenCalled()
+				expect(await realFs.readFile(file, "utf8")).toBe("Keep this line")
+			} finally {
+				await realFs.rm(directory, { recursive: true, force: true })
+			}
+		})
+
+		it.each([false, true])("checks an outside destination in both editor modes (%s)", async (direct) => {
+			vi.mocked(fs.realpath).mockImplementation(async (file) =>
+				file === absoluteFilePath ? outsideFile : String(file),
+			)
+			mockCline.providerRef
+				.deref()
+				.getState.mockResolvedValue({ experiments: { preventFocusDisruption: direct } })
+			mockAskApproval.mockResolvedValue(false)
+
+			await executeSearchReplaceTool()
+
+			expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, false, {
+				fileTargets: [{ absolutePath: outsideFile, isOutsideWorkspace: true }],
+			})
+			expect(JSON.parse(mockAskApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
+			expect(fileHandle.write).not.toHaveBeenCalled()
+			if (!direct) {
+				expect(mockCline.diffViewProvider.open).toHaveBeenCalledWith(path.resolve("temp-draft", "external.txt"))
+			}
+		})
+
+		it("requires protection approval for the destination", async () => {
+			const protectedFile = path.join(cwd, "AGENTS.md")
+			vi.mocked(fs.realpath).mockImplementation(async (file) =>
+				file === absoluteFilePath ? protectedFile : String(file),
+			)
+			mockCline.rooProtectedController.isWriteProtected.mockImplementation((file: string) => file === "AGENTS.md")
+			mockAskApproval.mockResolvedValue(false)
+
+			await executeSearchReplaceTool()
+
+			expect(mockAskApproval).toHaveBeenCalledWith("tool", expect.any(String), undefined, true, {
+				fileTargets: [{ absolutePath: protectedFile, isOutsideWorkspace: false }],
+			})
+			expect(fileHandle.write).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("does not write when the file identity changes during approval (%s)", async (direct) => {
+			mockCline.providerRef
+				.deref()
+				.getState.mockResolvedValue({ experiments: { preventFocusDisruption: direct } })
+			mockAskApproval.mockImplementation(async () => {
+				vi.mocked(fs.lstat).mockResolvedValueOnce({
+					...fileIdentity,
+					ino: 43n,
+				} as unknown as Awaited<ReturnType<typeof fs.lstat>>)
+				return true
+			})
+
+			await executeSearchReplaceTool()
+
+			expect(mockHandleError).toHaveBeenCalledWith("search and replace", expect.any(Error))
+			expect(fileHandle.write).not.toHaveBeenCalled()
+			expect(fileHandle.truncate).not.toHaveBeenCalled()
+			expect(fileHandle.close).toHaveBeenCalled()
 		})
 	})
 
@@ -345,7 +435,7 @@ describe("searchReplaceTool", () => {
 	describe("error handling", () => {
 		it("handles file read errors gracefully", async () => {
 			// Set up the rejection BEFORE executing
-			mockedFsReadFile.mockRejectedValueOnce(new Error("Read failed"))
+			fileHandle.readFile.mockRejectedValueOnce(new Error("Read failed"))
 
 			const toolUse: ToolUse = {
 				type: "tool_use",
@@ -394,7 +484,10 @@ describe("searchReplaceTool", () => {
 		it("tracks file context after successful edit", async () => {
 			await executeSearchReplaceTool()
 
-			expect(mockCline.fileContextTracker.trackFileContext).toHaveBeenCalledWith(testFilePath, "roo_edited")
+			expect(mockCline.fileContextTracker.trackFileContext).toHaveBeenCalledWith(
+				path.normalize(testFilePath),
+				"roo_edited",
+			)
 		})
 	})
 
