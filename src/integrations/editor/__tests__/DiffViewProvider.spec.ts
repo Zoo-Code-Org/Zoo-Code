@@ -1,4 +1,6 @@
-import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
+import { DiffViewProvider } from "../DiffViewProvider"
+import * as fs from "fs/promises"
+import { createDirectoriesForFile } from "../../../utils/fs"
 import { DecorationController } from "../DecorationController"
 import type { Task } from "../../../core/task/Task"
 import type { Mock } from "vitest"
@@ -34,12 +36,9 @@ vi.mock("path", () => ({
 // Mock vscode
 vi.mock("vscode", () => ({
 	workspace: {
-		applyEdit: vi.fn(),
+		applyEdit: vi.fn().mockResolvedValue(true),
 		onDidOpenTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
-		openTextDocument: vi.fn().mockResolvedValue({
-			isDirty: false,
-			save: vi.fn().mockResolvedValue(undefined),
-		}),
+		openTextDocument: vi.fn(),
 		textDocuments: [],
 		fs: {
 			stat: vi.fn(),
@@ -119,7 +118,8 @@ vi.mock("vscode", () => ({
 	TabInputText: class TabInputText {},
 	TabInputTextDiff: class TabInputTextDiff {},
 	Uri: {
-		file: vi.fn((path) => ({ fsPath: path })),
+		file: vi.fn((path: string) => makeUri(path)),
+		from: vi.fn((parts: { path: string; scheme: string }) => makeUri(parts.path, parts)),
 		parse: vi.fn((_uri) => ({ with: vi.fn(() => ({})) })),
 	},
 }))
@@ -147,12 +147,6 @@ describe("DiffViewProvider", () => {
 	// assigned directly onto real mocked-class instances.
 	const makeTextTab = (fsPath: string): vscode.TabInputText =>
 		Object.assign(new vscode.TabInputText(makeUri(fsPath)), { uri: makeUri(fsPath) })
-
-	const makeDiffTabInput = (originalScheme: string, modifiedFsPath: string): vscode.TabInputTextDiff =>
-		Object.assign(new vscode.TabInputTextDiff(makeUri(modifiedFsPath), makeUri(modifiedFsPath)), {
-			original: { scheme: originalScheme },
-			modified: { fsPath: modifiedFsPath },
-		})
 
 	const makeTab = (input: vscode.Tab["input"], label: string, overrides: Partial<vscode.Tab> = {}): vscode.Tab => ({
 		input,
@@ -211,6 +205,16 @@ describe("DiffViewProvider", () => {
 		diffViewProvider = new DiffViewProvider(mockCwd, mockTask)
 		// Mock the necessary properties and methods
 		diffViewProvider["relPath"] = "test.txt"
+		diffViewProvider.originalContent = "file content"
+		diffViewProvider.isEditing = true
+		vi.mocked(vscode.workspace).textDocuments = []
+		vi.mocked(vscode.workspace.openTextDocument).mockImplementation(
+			async (input?: vscode.Uri | string | { content?: string }) =>
+				makeTextDocument({
+					uri: typeof input === "object" && "scheme" in input ? input : undefined,
+					positionAt: vi.fn(() => makePosition()),
+				}),
+		)
 		diffViewProvider["activeDiffEditor"] = makeTextEditor({
 			document: makeTextDocument({ uri: makeUri(`${mockCwd}/test.txt`), lineCount: 10 }),
 		})
@@ -259,64 +263,46 @@ describe("DiffViewProvider", () => {
 	})
 
 	describe("open method", () => {
-		it("should pre-open file as text document before executing diff command", async () => {
-			// Setup
-			const mockEditor = makeTextEditor({
-				document: makeTextDocument({ uri: makeUri(`${mockCwd}/test.md`) }),
+		it("opens a new editable preview on a virtual URI without creating the target", async () => {
+			vi.mocked(vscode.window).visibleTextEditors = []
+			vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined)
+			vi.mocked(vscode.window.showTextDocument).mockImplementation(async (uri) => {
+				const document = makeTextDocument({ uri })
+				const editor = makeTextEditor({ document })
+				vi.mocked(vscode.window).visibleTextEditors = [editor]
+				return editor
 			})
-
-			// Track the order of calls
-			const callOrder: string[] = []
-
-			// Mock showTextDocument to track when it's called
-			vi.mocked(vscode.window.showTextDocument).mockImplementation(async (_uri, options) => {
-				callOrder.push("showTextDocument")
-				expect(options).toEqual({ preview: false, viewColumn: vscode.ViewColumn.Active, preserveFocus: true })
-				return mockEditor
-			})
-
-			// Mock executeCommand to track when it's called
-			vi.mocked(vscode.commands.executeCommand).mockImplementation(async (command) => {
-				callOrder.push("executeCommand")
-				expect(command).toBe("vscode.diff")
-				return undefined
-			})
-
-			// Mock workspace.onDidOpenTextDocument to trigger immediately
 			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementation((callback) => {
-				// Trigger the callback immediately with the document
-				setTimeout(() => {
-					callback(makeTextDocument({ uri: makeUri(`${mockCwd}/test.md`) }))
-				}, 0)
+				setTimeout(() => callback(vscode.window.visibleTextEditors[0].document), 0)
 				return { dispose: vi.fn() }
 			})
 
-			// Mock window.visibleTextEditors to return our editor
-			vi.mocked(vscode.window).visibleTextEditors = [mockEditor]
-
-			// Set up for file
-			diffViewProvider.editType = "modify"
-
-			// Execute open
-			await diffViewProvider.open("test.md")
-
-			// Verify that showTextDocument was called before executeCommand
-			expect(callOrder).toEqual(["showTextDocument", "executeCommand"])
-
-			// Verify that showTextDocument was called with preview: false and preserveFocus: true
-			expect(vscode.window.showTextDocument).toHaveBeenCalledWith(
-				expect.objectContaining({ fsPath: `${mockCwd}/test.md` }),
-				{ preview: false, viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
-			)
-
-			// Verify that the diff command was executed
+			diffViewProvider.editType = "create"
+			await diffViewProvider.open("nested/test.md")
+			await diffViewProvider.update("proposed", true)
+			const uri = diffViewProvider["previewUri"]
+			expect(uri?.scheme).toBe("zoo-edit-preview")
 			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
 				"vscode.diff",
 				expect.any(Object),
-				expect.any(Object),
-				`test.md: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`,
+				uri,
+				"test.md: New File (Editable)",
 				{ preserveFocus: true },
 			)
+			expect(mockWorkspaceEdit.replace).toHaveBeenCalledWith(uri, expect.any(Object), "proposed")
+			await diffViewProvider.revertChanges()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(createDirectoriesForFile).not.toHaveBeenCalled()
+		})
+
+		it("does not save an unsaved real document to open a preview", async () => {
+			const document = makeTextDocument({ uri: makeUri(`${mockCwd}/test.md`), isDirty: true })
+			vi.mocked(vscode.workspace).textDocuments = [document]
+			diffViewProvider.editType = "modify"
+
+			await expect(diffViewProvider.open("test.md")).rejects.toThrow("pending edits")
+			expect(document.save).not.toHaveBeenCalled()
+			expect(vscode.commands.executeCommand).not.toHaveBeenCalled()
 		})
 
 		it.each([new Error("Cannot open file"), "Cannot open file"])(
@@ -339,9 +325,7 @@ describe("DiffViewProvider", () => {
 				diffViewProvider.editType = "modify"
 
 				// Try to open and expect rejection
-				await expect(diffViewProvider.open("test.md")).rejects.toThrow(
-					"Failed to execute diff command for /mock/cwd/test.md: Cannot open file",
-				)
+				await expect(diffViewProvider.open("test.md")).rejects.toThrow("Cannot open file")
 				expect(disposeOpenDocument).toHaveBeenCalledOnce()
 				expect(disposeVisibleEditors).toHaveBeenCalledOnce()
 			},
@@ -370,6 +354,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window).visibleTextEditors = [mockEditor]
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("test.md")
 
 			expect(diffViewProvider["documentWasPinned"]).toBe(true)
@@ -710,62 +695,30 @@ describe("DiffViewProvider", () => {
 		})
 	})
 
-	describe("closeAllDiffViews method", () => {
-		it("should close diff views including those identified by label", async () => {
-			// Mock tab groups with various types of tabs
-			const mockTabs: vscode.Tab[] = [
-				// Normal diff view
-				makeTab(
-					makeDiffTabInput(DIFF_VIEW_URI_SCHEME, "/test/file1.ts"),
-					`file1.ts: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`,
-				),
-				// Diff view identified by label (for pre-opened files)
-				makeTab(
-					// Different scheme due to pre-opening
-					makeDiffTabInput("file", "/test/file2.md"),
-					`file2.md: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`,
-				),
-				// Regular file tab (should not be closed)
-				makeTab(makeTextTab("/test/file3.js"), "file3.js"),
-				// Dirty diff view (should not be closed)
-				makeTab(
-					makeDiffTabInput(DIFF_VIEW_URI_SCHEME, "/test/file4.ts"),
-					`file4.ts: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`,
-					{ isDirty: true },
-				),
-			]
+	describe("CLI previews", () => {
+		afterEach(() => vi.unstubAllEnvs())
 
-			// Mock the tabGroups getter
-			Object.defineProperty(vscode.window.tabGroups, "all", {
-				get: (): vscode.TabGroup[] => [
-					{ isActive: true, viewColumn: vscode.ViewColumn.One, activeTab: undefined, tabs: mockTabs },
-				],
-				configurable: true,
-			})
+		it.each(["create", "modify"] as const)("keeps the %s preview in memory until save", async (editType) => {
+			vi.stubEnv("ROO_CLI_RUNTIME", "1")
+			const provider = new DiffViewProvider(mockCwd, mockTask)
+			provider.editType = editType
+			await provider.open("nested/target.txt")
+			await provider.update("proposed", true)
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(createDirectoriesForFile).not.toHaveBeenCalled()
+			expect(vscode.workspace.applyEdit).not.toHaveBeenCalled()
+			await provider.revertChanges()
+			expect(fs.writeFile).not.toHaveBeenCalled()
 
-			const closedTabs: vscode.Tab[] = []
-			vi.mocked(vscode.window.tabGroups.close).mockImplementation((tab) => {
-				// The close API also accepts whole groups; this suite only closes tabs.
-				if ("length" in tab || "tabs" in tab) {
-					throw new Error("unexpected tab group close")
-				}
-				closedTabs.push(tab)
-				return Promise.resolve(true)
-			})
-
-			// Execute closeAllDiffViews
-			await diffViewProvider["closeAllDiffViews"]()
-
-			// Verify that only the appropriate tabs were closed
-			expect(closedTabs).toHaveLength(2)
-			expect(closedTabs[0].label).toBe(`file1.ts: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`)
-			expect(closedTabs[1].label).toBe(`file2.md: ${DIFF_VIEW_LABEL_CHANGES} (Editable)`)
-
-			// Verify that the regular file and dirty diff were not closed
-			expect(closedTabs.find((t) => t.label === "file3.js")).toBeUndefined()
-			expect(
-				closedTabs.find((t) => t.label === `file4.ts: ${DIFF_VIEW_LABEL_CHANGES} (Editable)` && t.isDirty),
-			).toBeUndefined()
+			provider.editType = editType
+			await provider.open("nested/target.txt")
+			await provider.update("approved", true)
+			await provider.saveChanges(false)
+			expect(fs.writeFile).toHaveBeenCalledWith(
+				`${mockCwd}/nested/target.txt`,
+				"approved",
+				editType === "create" ? { encoding: "utf-8", flag: "wx" } : "utf-8",
+			)
 		})
 	})
 
@@ -784,7 +737,10 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written
 			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				encoding: "utf-8",
+				flag: "w",
+			})
 
 			// Verify file was opened without focus
 			expect(vscode.window.showTextDocument).toHaveBeenCalledWith(
@@ -807,7 +763,10 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written
 			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				encoding: "utf-8",
+				flag: "w",
+			})
 
 			// Verify file was NOT opened
 			expect(vscode.window.showTextDocument).not.toHaveBeenCalled()
@@ -822,7 +781,10 @@ describe("DiffViewProvider", () => {
 
 			// Verify file was written
 			const fs = await import("fs/promises")
-			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", {
+				encoding: "utf-8",
+				flag: "w",
+			})
 
 			// Verify delay was NOT called
 			expect(mockDelay).not.toHaveBeenCalled()
@@ -870,8 +832,8 @@ describe("DiffViewProvider", () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
 
-			// Mock closeAllDiffViews
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			// Mock closePreview
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 
 			const result = await diffViewProvider.saveChanges(true, 3000)
 
@@ -885,8 +847,8 @@ describe("DiffViewProvider", () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
 
-			// Mock closeAllDiffViews
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			// Mock closePreview
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 
 			const result = await diffViewProvider.saveChanges(false, 2000)
 
@@ -900,8 +862,8 @@ describe("DiffViewProvider", () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
 
-			// Mock closeAllDiffViews
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			// Mock closePreview
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 
 			const result = await diffViewProvider.saveChanges()
 
@@ -921,8 +883,8 @@ describe("DiffViewProvider", () => {
 			const mockDelay = vi.mocked(delay)
 			mockDelay.mockClear()
 
-			// Mock closeAllDiffViews
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			// Mock closePreview
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 
 			await diffViewProvider.saveChanges(true, 5000)
 
@@ -948,6 +910,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("scroll.ts")
 
 			expect(diffViewProvider["preEditScrollLine"]).toBe(42)
@@ -969,6 +932,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("new.ts")
 
 			expect(diffViewProvider["preEditScrollLine"]).toBeUndefined()
@@ -979,7 +943,7 @@ describe("DiffViewProvider", () => {
 			const mockSavedEditor = makeTextEditor({ revealRange: mockRevealRange })
 
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockSavedEditor)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["documentWasOpen"] = true
 			diffViewProvider["preEditScrollLine"] = 30
 			// saveChanges early-exits without relPath, newContent, activeDiffEditor
@@ -1001,7 +965,7 @@ describe("DiffViewProvider", () => {
 			const mockSavedEditor = makeTextEditor({ revealRange: mockRevealRange })
 
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockSavedEditor)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["documentWasOpen"] = true
 			diffViewProvider["preEditScrollLine"] = undefined
 			diffViewProvider["newContent"] = "content"
@@ -1038,11 +1002,12 @@ describe("DiffViewProvider", () => {
 				expect(deferredReveal).toHaveBeenCalledTimes(1)
 
 				vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
-				diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+				diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 				diffViewProvider["documentWasOpen"] = true
 				diffViewProvider["preEditScrollLine"] = 0
 				diffViewProvider["newContent"] = "a\nCHANGED\nc\nd\n"
 
+				vi.mocked(fs.readFile).mockResolvedValueOnce(diffViewProvider.originalContent ?? "")
 				await diffViewProvider.saveChanges(false)
 
 				// The timer was cancelled; advancing past it produces no extra reveal.
@@ -1059,11 +1024,11 @@ describe("DiffViewProvider", () => {
 			const mockSavedEditor = makeTextEditor({ revealRange: mockRevealRange })
 
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockSavedEditor)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["documentWasOpen"] = true
 			diffViewProvider["preEditScrollLine"] = 15
 			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider.originalContent = "file content"
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(`${mockCwd}/test.txt`),
@@ -1097,7 +1062,7 @@ describe("DiffViewProvider", () => {
 
 		it("saveChanges() closes the file tab when the file was not open and untouched", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
@@ -1115,7 +1080,7 @@ describe("DiffViewProvider", () => {
 		it("saveChanges() keeps the file open when the user touched it", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
@@ -1133,14 +1098,14 @@ describe("DiffViewProvider", () => {
 		it("revertChanges() closes the file tab when the file was not open and untouched", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.workspace.applyEdit).mockResolvedValue(true)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
 			diffViewProvider["userTouchedDocument"] = false
 			diffViewProvider["preEditScrollLine"] = undefined
 			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider.originalContent = "file content"
 			diffViewProvider["activeDiffEditor"] = buildActiveDiffEditor()
 
 			await diffViewProvider.revertChanges()
@@ -1153,14 +1118,14 @@ describe("DiffViewProvider", () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.workspace.applyEdit).mockResolvedValue(true)
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
 			diffViewProvider["userTouchedDocument"] = true
 			diffViewProvider["preEditScrollLine"] = undefined
 			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider.originalContent = "file content"
 			diffViewProvider["activeDiffEditor"] = buildActiveDiffEditor()
 
 			await diffViewProvider.revertChanges()
@@ -1189,6 +1154,7 @@ describe("DiffViewProvider", () => {
 			diffViewProvider.editType = "modify"
 			diffViewProvider["documentWasOpen"] = false
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("mock-target-file.ts")
 
 			// Simulate the user activating the plain file editor (no diff tab active).
@@ -1224,7 +1190,7 @@ describe("DiffViewProvider", () => {
 		it("saveChanges() keeps the file open when the user clicked inside the diff editor", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
@@ -1243,7 +1209,7 @@ describe("DiffViewProvider", () => {
 
 		it("saveChanges() closes the file tab when the user only scrolled (not clicked) in the diff", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
@@ -1279,6 +1245,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("sel.ts")
 
 			expect(diffViewProvider["userTouchedDiffEditor"]).toBe(false)
@@ -1316,6 +1283,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("prog.ts")
 
 			const activeDiffEditor = diffViewProvider["activeDiffEditor"]
@@ -1354,6 +1322,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("stale.ts")
 
 			// Simulate VS Code giving us a NEW editor object that wraps the same
@@ -1387,6 +1356,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open("other.ts")
 
 			// Fire the event with a completely different editor object.
@@ -1406,7 +1376,7 @@ describe("DiffViewProvider", () => {
 			// from accidental regression.
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.workspace.applyEdit).mockResolvedValue(true)
-			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
 			diffViewProvider["documentWasOpen"] = false
@@ -1415,7 +1385,7 @@ describe("DiffViewProvider", () => {
 			diffViewProvider["userTouchedDiffEditor"] = true
 			diffViewProvider["preEditScrollLine"] = undefined
 			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider.originalContent = "file content"
 			diffViewProvider["activeDiffEditor"] = buildActiveDiffEditor()
 
 			await diffViewProvider.revertChanges()
@@ -1524,6 +1494,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.window.onDidChangeVisibleTextEditors).mockReturnValue({ dispose: vi.fn() })
 			diffViewProvider.editType = "modify"
 
+			diffViewProvider["openDiffEditor"] = async () => vscode.window.visibleTextEditors[0]
 			await diffViewProvider.open(relPath)
 			if (!scrollCallback) {
 				throw new Error(
@@ -1606,9 +1577,10 @@ describe("DiffViewProvider", () => {
 		const setupProvider = (stateOverrides: Record<string, unknown> = {}) => {
 			const provider = new DiffViewProvider(mockCwd, makeTaskDouble(stateOverrides))
 			provider["relPath"] = "auto-close-test.ts"
+			provider.originalContent = "file content"
 			provider["newContent"] = "content"
 			provider["activeDiffEditor"] = buildActiveDiffEditor()
-			provider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			provider["closePreview"] = vi.fn().mockResolvedValue(undefined)
 			provider["preEditScrollLine"] = undefined
 			return provider
 		}

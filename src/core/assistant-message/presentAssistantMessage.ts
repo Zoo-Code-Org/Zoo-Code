@@ -763,11 +763,12 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				pushToolResult(formatResponse.toolError(errorString))
 			}
 
-			// Validate tool use before execution - ONLY for complete (non-partial) blocks.
-			// Validating partial blocks would cause validation errors to be thrown repeatedly
-			// during streaming, pushing multiple tool_results for the same tool_use_id and
-			// potentially causing the stream to appear frozen.
-			if (!block.partial) {
+			// Write previews may stream a UI message only for a path allowed by the
+			// current mode. Report validation errors once, for the completed call.
+			if (
+				!block.partial ||
+				(block.name === "write_to_file" && block.params.path && block.params.content !== undefined)
+			) {
 				// Resolve aliases in includedTools before validation
 				// e.g., "edit_file" should resolve to "apply_diff"
 				const rawIncludedTools = policySnapshot.modelInfo?.includedTools
@@ -792,6 +793,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						includedTools,
 					)
 				} catch (error) {
+					if (block.partial) {
+						break
+					}
 					cline.consecutiveMistakeCount++
 					// For validation errors (unknown tool, tool not allowed for mode), we need to:
 					// 1. Send a tool_result with the error (required for native tool calling)
@@ -813,7 +817,10 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 					break
 				}
+			}
 
+			if (!block.partial) {
+				const isCustomTool = Boolean(stateExperiments?.customTools && customToolRegistry.has(block.name))
 				// Validation passed: record exactly one attempt at this single
 				// central point. Individual tool handlers must not also record
 				// usage, or the attempt would be double-counted. Usage reaches

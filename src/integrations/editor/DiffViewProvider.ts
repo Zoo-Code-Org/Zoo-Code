@@ -19,6 +19,7 @@ import { formatResponse } from "../../core/prompts/responses"
 import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
 import { Task } from "../../core/task/Task"
 
+import { createDiffPreview, discardDiffPreview } from "./DiffPreviewFileSystem"
 import { DecorationController } from "./DecorationController"
 
 export const DIFF_VIEW_URI_SCHEME = "cline-diff"
@@ -32,7 +33,8 @@ export class DiffViewProvider {
 	editType?: "create" | "modify"
 	isEditing = false
 	originalContent: string | undefined
-	private createdDirs: string[] = []
+	private previewUri?: vscode.Uri
+	private readonly isCli = process.env.ROO_CLI_RUNTIME === "1"
 	private documentWasOpen = false
 	// Tracks whether the target file's tab was pinned before the diff session.
 	// Closing the tab to open the diff drops VS Code's pin state, so we restore
@@ -103,43 +105,32 @@ export class DiffViewProvider {
 		)
 		this.preEditScrollLine = existingEditor?.visibleRanges?.[0]?.start.line
 
-		// If the file is already open, ensure it's not dirty before getting its
-		// contents.
-		if (fileExists) {
-			const existingDocument = vscode.workspace.textDocuments.find(
-				(doc) => doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
+		// An unsaved target belongs to the user. Do not save or replace it to open a preview.
+		if (
+			fileExists &&
+			vscode.workspace.textDocuments.some(
+				(doc) => doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath) && doc.isDirty,
 			)
-
-			if (existingDocument && existingDocument.isDirty) {
-				await existingDocument.save()
-			}
+		) {
+			throw new Error("Save the target file's pending edits before requesting a preview.")
 		}
 
-		// Get diagnostics before editing the file, we'll compare to diagnostics
-		// after editing to see if cline needs to fix anything.
 		this.preDiagnostics = vscode.languages.getDiagnostics()
+		this.originalContent = fileExists ? await fs.readFile(absolutePath, "utf-8") : ""
 
-		if (fileExists) {
-			this.originalContent = await fs.readFile(absolutePath, "utf-8")
-		} else {
-			this.originalContent = ""
+		// The CLI renders the tool message and has no editable preview document.
+		if (this.isCli) {
+			return
 		}
 
-		// For new files, create any necessary directories and keep track of new
-		// directories to delete if the user denies the operation.
-		this.createdDirs = await createDirectoriesForFile(absolutePath)
-
-		// Make sure the file exists before we open it.
-		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
-		}
+		this.previewUri = createDiffPreview(path.basename(absolutePath), this.originalContent)
 
 		// If the file was already open, close it (must happen after showing the
 		// diff view since if it's the only tab the column will close).
 		this.documentWasOpen = false
 		this.documentWasPinned = false
 
-		// Close the tab if it's open (it's already saved above).
+		// Close the tab if it is clean.
 		const tabs = vscode.window.tabGroups.all
 			.map((tg) => tg.tabs)
 			.flat()
@@ -247,6 +238,11 @@ export class DiffViewProvider {
 	}
 
 	async update(accumulatedContent: string, isFinal: boolean) {
+		if (this.isCli) {
+			this.newContent = accumulatedContent
+			return
+		}
+
 		if (!this.relPath || !this.activeLineController || !this.fadedOverlayController) {
 			throw new Error("Required values not set")
 		}
@@ -331,16 +327,47 @@ export class DiffViewProvider {
 		userEdits: string | undefined
 		finalContent: string | undefined
 	}> {
-		if (!this.relPath || !this.newContent || !this.activeDiffEditor) {
-			return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
+		if (!this.relPath || this.newContent === undefined || (!this.isCli && !this.activeDiffEditor)) {
+			throw new Error("No file preview is available to save.")
 		}
 
 		const absolutePath = path.resolve(this.cwd, this.relPath)
-		const updatedDocument = this.activeDiffEditor.document
-		const editedContent = updatedDocument.getText()
+		const editedContent = this.isCli
+			? this.stripAllBOMs(
+					this.originalContent?.endsWith("\n") && !this.newContent.endsWith("\n")
+						? this.newContent + "\n"
+						: this.newContent,
+				)
+			: this.activeDiffEditor!.document.getText()
 
-		if (updatedDocument.isDirty) {
-			await updatedDocument.save()
+		// This is the commit point. The tools call it only after approval.
+		if (this.editType === "create") {
+			await createDirectoriesForFile(absolutePath)
+			await fs.writeFile(absolutePath, editedContent, { encoding: "utf-8", flag: "wx" })
+			if (!this.isCli && diagnosticsEnabled) {
+				await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
+			}
+		} else {
+			if ((await fs.readFile(absolutePath, "utf-8")) !== this.originalContent) {
+				throw new Error("The target file changed while the preview was open.")
+			}
+			if (this.isCli) {
+				await fs.writeFile(absolutePath, editedContent, "utf-8")
+			} else {
+				const target = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
+				if (target.isDirty) {
+					throw new Error("The target file has unsaved changes.")
+				}
+				const edit = new vscode.WorkspaceEdit()
+				edit.replace(
+					target.uri,
+					new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length)),
+					editedContent,
+				)
+				if (!(await vscode.workspace.applyEdit(edit)) || !(await target.save())) {
+					throw new Error("Could not save the approved edit.")
+				}
+			}
 		}
 
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
@@ -348,24 +375,27 @@ export class DiffViewProvider {
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
 
-		await this.closeAllDiffViews()
+		await this.closePreview()
 
 		// Read auto-close preferences from state; fall back to defaults that
 		// preserve the existing behavior when unset.
 		const saveTask = this.taskRef.deref()
 		const saveState = await saveTask?.providerRef.deref()?.getState()
 
-		await this.keepOrCloseEditedFile(
-			absolutePath,
-			this.userTouchedDiffEditor,
-			saveState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
-			saveState?.autoCloseZooOpenedFilesAfterUserEdited ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
-			saveState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
-		)
+		if (!this.isCli) {
+			await this.keepOrCloseEditedFile(
+				absolutePath,
+				this.userTouchedDiffEditor,
+				saveState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
+				saveState?.autoCloseZooOpenedFilesAfterUserEdited ??
+					DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
+				saveState?.autoCloseZooOpenedNewFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
+			)
 
-		// Restore any preview tabs the diff evicted, reconstructing the user's
-		// prior not-yet-edited tab state.
-		await this.restorePreviewTabs()
+			// Restore any preview tabs the diff evicted, reconstructing the user's
+			// prior not-yet-edited tab state.
+			await this.restorePreviewTabs()
+		}
 
 		// Getting diagnostics before and after the file edit is a better approach than
 		// automatically tracking problems in real-time. This method ensures we only
@@ -514,60 +544,18 @@ export class DiffViewProvider {
 	}
 
 	async revertChanges(): Promise<void> {
-		if (!this.relPath || !this.activeDiffEditor) {
+		if (!this.relPath || !this.isEditing) {
 			return
 		}
 
-		const fileExists = this.editType === "modify"
-		const updatedDocument = this.activeDiffEditor.document
-		const absolutePath = path.resolve(this.cwd, this.relPath)
-
-		// Stop tracking touches and cancel any pending scroll-to-diff before any
-		// programmatic editor activation below.
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
+		await this.closePreview()
 
-		if (!fileExists) {
-			if (updatedDocument.isDirty) {
-				await updatedDocument.save()
-			}
-
-			await this.closeAllDiffViews()
-			// The file was newly created for this edit; close its transiently
-			// opened tab before deleting it from disk.
-			await this.closeFileTab(absolutePath)
-			await fs.unlink(absolutePath)
-
-			// Remove only the directories we created, in reverse order.
-			for (let i = this.createdDirs.length - 1; i >= 0; i--) {
-				await fs.rmdir(this.createdDirs[i])
-			}
-		} else {
-			// Revert document.
-			const edit = new vscode.WorkspaceEdit()
-
-			const fullRange = new vscode.Range(
-				updatedDocument.positionAt(0),
-				updatedDocument.positionAt(updatedDocument.getText().length),
-			)
-
-			edit.replace(updatedDocument.uri, fullRange, this.stripAllBOMs(this.originalContent ?? ""))
-
-			// Apply the edit and save, since contents shouldn't have changed
-			// this won't show in local history unless of course the user made
-			// changes and saved during the edit.
-			await vscode.workspace.applyEdit(edit)
-			await updatedDocument.save()
-
-			await this.closeAllDiffViews()
-
-			// Read auto-close preferences from state; fall back to defaults that
-			// preserve the existing behavior when unset.
-			const revertTask = this.taskRef.deref()
-			const revertState = await revertTask?.providerRef.deref()?.getState()
-
+		if (!this.isCli && this.editType === "modify") {
+			const revertState = await this.taskRef.deref()?.providerRef.deref()?.getState()
 			await this.keepOrCloseEditedFile(
-				absolutePath,
+				path.resolve(this.cwd, this.relPath),
 				false,
 				revertState?.autoCloseZooOpenedFiles ?? DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 				revertState?.autoCloseZooOpenedFilesAfterUserEdited ??
@@ -576,46 +564,38 @@ export class DiffViewProvider {
 			)
 		}
 
-		// Restore any preview tabs the diff evicted, reconstructing the user's
-		// prior not-yet-edited tab state.
 		await this.restorePreviewTabs()
-
-		// Edit is done.
 		await this.reset()
 	}
 
-	private async closeAllDiffViews(): Promise<void> {
-		const closeOps = vscode.window.tabGroups.all
-			.flatMap((group) => group.tabs)
-			.filter((tab) => {
-				// Check for standard diff views with our URI scheme
-				if (
-					tab.input instanceof vscode.TabInputTextDiff &&
-					tab.input.original.scheme === DIFF_VIEW_URI_SCHEME &&
-					!tab.isDirty
-				) {
-					return true
-				}
+	private async closePreview(): Promise<void> {
+		const uri = this.previewUri
+		if (!uri) {
+			return
+		}
 
-				// Also check by tab label for our specific diff views
-				// This catches cases where the diff view might be created differently
-				// when files are pre-opened as text documents
-				if (tab.label.includes(DIFF_VIEW_LABEL_CHANGES) && !tab.isDirty) {
-					return true
-				}
-
-				return false
-			})
-			.map((tab) =>
-				vscode.window.tabGroups.close(tab).then(
-					() => undefined,
-					(err) => {
-						console.error(`Failed to close diff tab ${tab.label}`, err)
-					},
-				),
-			)
-
-		await Promise.all(closeOps)
+		const matches = (candidate: vscode.Uri) => candidate.toString() === uri.toString()
+		try {
+			// Clear the dirty flag without saving to the target or prompting on close.
+			const document =
+				this.activeDiffEditor?.document ?? vscode.workspace.textDocuments.find((doc) => matches(doc.uri))
+			if (document?.isDirty && matches(document.uri)) {
+				await document.save()
+			}
+			const tabs = vscode.window.tabGroups.all
+				.flatMap((group) => group.tabs)
+				.filter(
+					({ input }) =>
+						(input instanceof vscode.TabInputTextDiff && matches(input.modified)) ||
+						(input instanceof vscode.TabInputText && matches(input.uri)),
+				)
+			if (tabs.length) {
+				await vscode.window.tabGroups.close(tabs)
+			}
+		} finally {
+			discardDiffPreview(uri)
+			this.previewUri = undefined
+		}
 	}
 
 	// Stop tracking user activation of the target file. Called before any
@@ -868,34 +848,15 @@ export class DiffViewProvider {
 	}
 
 	private async openDiffEditor(): Promise<vscode.TextEditor> {
-		if (!this.relPath) {
-			throw new Error(
-				"No file path set for opening diff editor. Ensure open() was called before openDiffEditor()",
-			)
+		const uri = this.previewUri
+		if (!uri || !this.relPath) {
+			throw new Error("No preview document has been created.")
 		}
-
-		const uri = vscode.Uri.file(path.resolve(this.cwd, this.relPath))
-
-		// If this diff editor is already open (ie if a previous write file was
-		// interrupted) then we should activate that instead of opening a new
-		// diff.
-		const diffTab = vscode.window.tabGroups.all
-			.flatMap((group) => group.tabs)
-			.find(
-				(tab) =>
-					tab.input instanceof vscode.TabInputTextDiff &&
-					tab.input?.original?.scheme === DIFF_VIEW_URI_SCHEME &&
-					arePathsEqual(tab.input.modified.fsPath, uri.fsPath),
-			)
-
-		if (diffTab && diffTab.input instanceof vscode.TabInputTextDiff) {
-			const editor = await vscode.window.showTextDocument(diffTab.input.modified, { preserveFocus: true })
-			return editor
-		}
+		const fileName = path.basename(this.relPath)
+		const matches = (candidate: vscode.Uri) => candidate.toString() === uri.toString()
 
 		// Open new diff editor.
 		return new Promise<vscode.TextEditor>((resolve, reject) => {
-			const fileName = path.basename(uri.fsPath)
 			const fileExists = this.editType === "modify"
 			const DIFF_EDITOR_TIMEOUT = 10_000 // ms
 
@@ -924,15 +885,12 @@ export class DiffViewProvider {
 			// Listen for document open events - more efficient than scanning all tabs
 			disposables.push(
 				vscode.workspace.onDidOpenTextDocument(async (document) => {
-					// Only match file:// scheme documents to avoid git diffs
-					if (document.uri.scheme === "file" && arePathsEqual(document.uri.fsPath, uri.fsPath)) {
+					if (matches(document.uri)) {
 						// Wait a tick for the editor to be available
 						await new Promise((r) => setTimeout(r, 0))
 
 						// Find the editor for this document
-						const editor = vscode.window.visibleTextEditors.find(
-							(e) => e.document.uri.scheme === "file" && arePathsEqual(e.document.uri.fsPath, uri.fsPath),
-						)
+						const editor = vscode.window.visibleTextEditors.find((e) => matches(e.document.uri))
 
 						if (editor) {
 							cleanup()
@@ -945,11 +903,7 @@ export class DiffViewProvider {
 			// Also listen for visible editor changes as a fallback
 			disposables.push(
 				vscode.window.onDidChangeVisibleTextEditors((editors) => {
-					const editor = editors.find((e) => {
-						const isFileScheme = e.document.uri.scheme === "file"
-						const pathMatches = arePathsEqual(e.document.uri.fsPath, uri.fsPath)
-						return isFileScheme && pathMatches
-					})
+					const editor = editors.find((e) => matches(e.document.uri))
 					if (editor) {
 						cleanup()
 						resolve(editor)
@@ -1033,11 +987,7 @@ export class DiffViewProvider {
 	// target line is already visible. Re-resolve the current modified-side editor
 	// for the same document at scroll time so the reveal drives the live viewport.
 	private resolveLiveEditor(editor: vscode.TextEditor): vscode.TextEditor {
-		return (
-			vscode.window.visibleTextEditors.find(
-				(e) => e.document.uri.scheme === "file" && e.document === editor.document,
-			) ?? editor
-		)
+		return vscode.window.visibleTextEditors.find((e) => e.document === editor.document) ?? editor
 	}
 
 	// Index of the first change in the MODIFIED (right-hand) document, or
@@ -1102,18 +1052,19 @@ export class DiffViewProvider {
 
 	async reset(): Promise<void> {
 		// Dispose touch listeners and cancel any pending deferred scroll BEFORE any
-		// async editor manipulation. closeAllDiffViews() awaits tab-close operations,
+		// async editor manipulation. closePreview() awaits tab-close operations,
 		// so leaving listeners/timers live across that await could let a stale handler
 		// act on an editor mid-teardown. This mirrors the ordering used in
 		// saveChanges()/revertChanges().
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
 
-		await this.closeAllDiffViews()
+		await this.closePreview()
 		this.editType = undefined
 		this.isEditing = false
+		this.relPath = undefined
 		this.originalContent = undefined
-		this.createdDirs = []
+		this.newContent = undefined
 		this.documentWasOpen = false
 		this.documentWasPinned = false
 		this.activeDiffEditor = undefined
@@ -1157,7 +1108,7 @@ export class DiffViewProvider {
 
 		// Write the content directly to the file
 		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
+		await fs.writeFile(absolutePath, content, { encoding: "utf-8", flag: this.editType === "create" ? "wx" : "w" })
 
 		// Open the document to ensure diagnostics are loaded
 		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory

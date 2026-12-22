@@ -268,58 +268,20 @@ describe("writeToFileTool", () => {
 			expect(mockCline.diffViewProvider.editType).toBe("create")
 		})
 
-		it("uses cached editType without filesystem check", async () => {
+		it("checks the final path even if a previous edit type was set", async () => {
 			mockCline.diffViewProvider.editType = "modify"
-
 			await executeWriteFileTool({})
-
-			expect(mockedFileExistsAtPath).not.toHaveBeenCalled()
+			expect(mockedFileExistsAtPath).toHaveBeenCalledWith(absoluteFilePath)
+			expect(mockCline.diffViewProvider.editType).toBe("create")
 		})
 	})
 
 	describe("directory creation for new files", () => {
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories early when file does not exist (execute)",
-			async () => {
-				await executeWriteFileTool({}, { fileExists: false })
-
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories when path has stabilized (partial)",
-			async () => {
-				// First call - path not yet stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-
-				// Second call with same path - path is now stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it("does not create directories when file exists", async () => {
-			await executeWriteFileTool({}, { fileExists: true })
-
+		it("does not make directories or save a rejected write", async () => {
+			mockAskApproval.mockResolvedValue(false)
+			await executeWriteFileTool({}, { fileExists: false })
 			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it("does not create directories when editType is cached as modify", async () => {
-			mockCline.diffViewProvider.editType = "modify"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it.skipIf(process.platform === "win32")("creates directories when editType is cached as create", async () => {
-			mockCline.diffViewProvider.editType = "create"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
+			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
 		})
 	})
 
@@ -408,17 +370,25 @@ describe("writeToFileTool", () => {
 			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
 		})
 
-		it("streams content updates during partial execution after path stabilizes", async () => {
+		it("does not inspect or stream ignored paths", async () => {
+			await executeWriteFileTool({}, { isPartial: true, accessAllowed: false })
+			await executeWriteFileTool({}, { isPartial: true, accessAllowed: false })
+			expect(mockedFileExistsAtPath).not.toHaveBeenCalled()
+			expect(mockCline.ask).not.toHaveBeenCalled()
+		})
+
+		it("streams only a tool message after the path stabilizes", async () => {
 			// First call - path not yet stabilized, early return (no file operations)
 			await executeWriteFileTool({}, { isPartial: true })
 			expect(mockCline.ask).not.toHaveBeenCalled()
 			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
 
-			// Second call with same path - path is now stabilized, file operations proceed
+			// Second call with same path displays an inline preview only.
 			await executeWriteFileTool({}, { isPartial: true })
 			expect(mockCline.ask).toHaveBeenCalled()
-			expect(mockCline.diffViewProvider.open).toHaveBeenCalledWith(testFilePath)
-			expect(mockCline.diffViewProvider.update).toHaveBeenCalledWith(testContent, false)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.update).not.toHaveBeenCalled()
+			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
 		})
 	})
 
@@ -459,18 +429,6 @@ describe("writeToFileTool", () => {
 
 			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
 			expect(mockCline.diffViewProvider.reset).toHaveBeenCalled()
-		})
-
-		it("handles partial streaming errors after path stabilizes", async () => {
-			mockCline.diffViewProvider.open.mockRejectedValue(new Error("Open failed"))
-
-			// First call - path not yet stabilized, no error yet
-			await executeWriteFileTool({}, { isPartial: true })
-			expect(mockHandleError).not.toHaveBeenCalled()
-
-			// Second call with same path - path is now stabilized, error occurs
-			await executeWriteFileTool({}, { isPartial: true })
-			expect(mockHandleError).toHaveBeenCalledWith("handling partial write_to_file", expect.any(Error))
 		})
 	})
 })
