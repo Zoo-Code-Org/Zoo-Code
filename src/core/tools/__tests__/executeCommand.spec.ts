@@ -163,6 +163,27 @@ describe("executeCommand", () => {
 			expect(result).toContain("within working directory '/test/project/changed-dir'")
 		})
 
+		it("blocks an ignored operand before submission when the terminal reports a different directory", async () => {
+			const terminalCwd = path.join(mockTask.cwd, "nested")
+			const terminal = new Terminal(1, undefined, mockTask.cwd)
+			vi.mocked(terminal.getCurrentWorkingDirectory).mockReturnValue(terminalCwd)
+			vi.mocked(TerminalRegistry.getOrCreateTerminal).mockResolvedValue(terminal)
+			const validateCommand = vi.fn((_command: string, cwd: string) =>
+				cwd === terminalCwd ? "fixture.txt" : undefined,
+			)
+			mockTask.rooIgnoreController = { validateCommand }
+
+			const [, result] = await executeCommandInTerminal(mockTask, {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "cat fixture.txt",
+				terminalShellIntegrationDisabled: false,
+			})
+
+			expect(result).toContain("Access blocked by .rooignore")
+			expect(terminal.runCommand).not.toHaveBeenCalled()
+		})
+
 		it("should use terminal.getCurrentWorkingDirectory() for ExecaTerminal (always returns initialCwd)", async () => {
 			// Setup: Mock ExecaTerminal instance
 			const execaTerminal = new ExecaTerminal(1, "/test/project")

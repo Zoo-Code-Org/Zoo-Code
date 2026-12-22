@@ -806,7 +806,7 @@
 	},
 	"core/tools/__tests__/executeCommandTool.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 8
+			"count": 7
 		}
 	},
 	"core/tools/__tests__/generateImageTool.test.ts": {

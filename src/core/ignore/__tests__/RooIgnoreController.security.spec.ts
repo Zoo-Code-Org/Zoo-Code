@@ -75,10 +75,26 @@ describe("RooIgnoreController Security Tests", () => {
 			// Commands with pipes
 			expect(controller.validateCommand("cat secrets/creds.json | grep password")).toBe("secrets/creds.json")
 
-			// The implementation doesn't handle quoted paths as expected
-			// Let's test with simple paths instead
 			expect(controller.validateCommand("less private/notes.txt")).toBe("private/notes.txt")
 			expect(controller.validateCommand("more private/data.csv")).toBe("private/data.csv")
+		})
+
+		it.each([
+			[
+				`cat "${path.resolve(TEST_CWD, "private", "fixture.txt")}"`,
+				path.resolve(TEST_CWD, "private", "fixture.txt"),
+			],
+			["cat 'private/file name.txt'", "private/file name.txt"],
+			["cat private/file:name.txt", "private/file:name.txt"],
+			["cat private/*.txt", "private/*.txt"],
+		])("checks literal operands in %s", (command, operand) => {
+			expect(controller.validateCommand(command)).toBe(operand)
+		})
+
+		it("resolves relative operands from the execution directory", () => {
+			const command = 'cat "fixture name.txt"'
+			expect(controller.validateCommand(command, path.join(TEST_CWD, "private"))).toBe("fixture name.txt")
+			expect(controller.validateCommand(command, path.join(TEST_CWD, "src"))).toBeUndefined()
 		})
 
 		/**
