@@ -139,7 +139,13 @@ describe("workspace paths on disk", () => {
 	it.runIf(process.platform === "win32")(
 		"checks the resolved parent of a removed entry as well as its target",
 		async () => {
-			const canonical = await realpath(third)
+			const canonical = fs.realpathSync.native(third)
+			// Use the same parent spelling for the workspace and requested entry.
+			// The temporary directory can itself have a Windows alias.
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: canonical } }],
+			})
 			const sibling = path.join(path.dirname(canonical), "THIRD")
 			const entry = path.join(sibling, "link.txt")
 			const target = path.join(canonical, "target.txt")
