@@ -323,14 +323,7 @@ describe("ExecaTerminalProcess", () => {
 					await running
 					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
 					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-					expect(kill.mock.calls).toEqual(
-						lookupFails
-							? [[-mockPid, "SIGKILL"]]
-							: [
-									[child, "SIGKILL"],
-									[-mockPid, "SIGKILL"],
-								],
-					)
+					expect(kill.mock.calls).toEqual(lookupFails ? [] : [[child, "SIGKILL"]])
 					expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				} finally {
 					kill.mockRestore()
