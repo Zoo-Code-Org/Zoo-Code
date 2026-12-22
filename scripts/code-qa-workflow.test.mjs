@@ -205,3 +205,37 @@ it("runs the runner contract and strict-environment integration tests in CI", ()
 	assert.match(workflowStep("Validate Code QA workflow"), /run: pnpm test:code-qa-ci\s*$/)
 	assert.doesNotMatch(workflowStep("Validate Code QA workflow"), /if:|continue-on-error/)
 })
+
+describe("draft pull request runner use", () => {
+	const heavyJobs = {
+		"code-qa": ["compile", "build-vsix", "unit-test"],
+		e2e: ["e2e-mock"],
+		"visual-regression": ["webview-visual", "extension-host-visual"],
+		codeql: ["analyze"],
+	}
+
+	for (const [name, jobs] of Object.entries(heavyJobs)) {
+		it(`${name} skips heavy jobs for drafts and runs them when the PR is ready`, () => {
+			const config = fs.readFileSync(path.join(repositoryRoot, `.github/workflows/${name}.yml`), "utf8")
+			const events = config.split("\nconcurrency:")[0]
+			assert.match(events, /^    pull_request:\n        types: \[.*\bready_for_review\b.*\]$/m)
+			assert.doesNotMatch(events, /^        paths(?:-ignore)?:/m)
+			if (name !== "codeql") {
+				assert.match(events, /^    merge_group:$/m)
+			}
+
+			for (const job of jobs) {
+				const body = config.match(new RegExp(`^    ${job}:\\n((?:^ {8,}.*\\n|^\\n)*)`, "m"))?.[1]
+				assert.ok(body, `missing job: ${job}`)
+				const guard = body.match(/^        if: (.+)$/m)?.[1]
+				assert.equal(
+					guard,
+					job === "build-vsix"
+						? "github.event_name == 'pull_request' && github.event.pull_request.draft == false"
+						: "github.event_name != 'pull_request' || github.event.pull_request.draft == false",
+					job,
+				)
+			}
+		})
+	}
+})
