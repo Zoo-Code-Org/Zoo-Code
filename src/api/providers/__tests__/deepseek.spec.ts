@@ -489,11 +489,12 @@ describe("DeepSeekHandler", () => {
 			)
 			const stream = handler.createMessage(systemPrompt, messages)
 			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
-			await expect(stream.next()).rejects.toMatchObject({
+			const failure = await stream.next().catch((error: unknown) => error)
+			expect(failure).toMatchObject({
 				message:
 					"DeepSeek completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
-				cause: error,
 			})
+			expect((failure as Error).cause).toBe(error)
 		})
 
 		it("should throw a wrapped error when the API call fails", async () => {

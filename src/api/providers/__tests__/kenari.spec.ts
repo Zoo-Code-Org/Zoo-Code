@@ -81,11 +81,12 @@ describe("KenariHandler", () => {
 		)
 		const stream = new KenariHandler(mockOptions).createMessage("instructions", [])
 		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
-		await expect(stream.next()).rejects.toMatchObject({
+		const failure = await stream.next().catch((error: unknown) => error)
+		expect(failure).toMatchObject({
 			message:
 				"Kenari completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
-			cause: error,
 		})
+		expect((failure as Error).cause).toBe(error)
 	})
 
 	describe("fetchModel", () => {

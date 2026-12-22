@@ -69,6 +69,19 @@ export function getNumericHttpStatus(error: unknown): number | undefined {
 	return Number.isFinite(candidate.statusCode) ? (candidate.statusCode as number) : undefined
 }
 
+function getTransportCauseDetails(cause: unknown): string[] {
+	if (!cause || typeof cause !== "object") return []
+
+	const details: string[] = []
+	if ("message" in cause && typeof cause.message === "string" && cause.message.trim()) {
+		details.push(`cause: ${cause.message}`)
+	}
+	if ("code" in cause && typeof cause.code === "string" && cause.code.trim()) {
+		details.push(`code: ${cause.code}`)
+	}
+	return details
+}
+
 export function handleProviderError(
 	error: unknown,
 	providerName: string,
@@ -84,18 +97,8 @@ export function handleProviderError(
 	if (error instanceof Error) {
 		const anyErr = error as any
 		const msg = anyErr?.error?.metadata?.raw || error.message || ""
-		const cause = error.cause
-		let causeDetail = ""
-		if (msg === "terminated" && cause && typeof cause === "object") {
-			const detail = []
-			if ("message" in cause && typeof cause.message === "string" && cause.message.trim()) {
-				detail.push(`cause: ${cause.message}`)
-			}
-			if ("code" in cause && typeof cause.code === "string" && cause.code.trim()) {
-				detail.push(`code: ${cause.code}`)
-			}
-			if (detail.length) causeDetail = ` (response stream ended unexpectedly; ${detail.join("; ")})`
-		}
+		const details = msg === "terminated" ? getTransportCauseDetails(error.cause) : []
+		const causeDetail = details.length ? ` (response stream ended unexpectedly; ${details.join("; ")})` : ""
 		const displayMessage = msg + causeDetail
 
 		const transformedMessage = options?.messageTransformer?.(displayMessage)
@@ -184,7 +187,9 @@ export async function* describeOpenAIStreamErrors<T>(
 	try {
 		yield* stream
 	} catch (error) {
-		if (error instanceof Error && error.message === "terminated") throw handleOpenAIError(error, providerName)
+		if (error instanceof Error && error.message === "terminated" && getTransportCauseDetails(error.cause).length) {
+			throw handleOpenAIError(error, providerName)
+		}
 		throw error
 	}
 }

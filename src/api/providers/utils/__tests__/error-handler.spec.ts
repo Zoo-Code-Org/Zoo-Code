@@ -313,6 +313,16 @@ describe("handleProviderError", () => {
 			})
 		})
 
+		it.each([undefined, {}, { message: " ", code: "\t" }, { message: 1, code: false }])(
+			"preserves the original termination when the cause has no details (%j)",
+			async (cause) => {
+				const error = new TypeError("terminated", { cause })
+				const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)
+				await expect(stream.next()).resolves.toEqual({ value: "first chunk", done: false })
+				await expect(stream.next()).rejects.toBe(error)
+			},
+		)
+
 		it.each([new Error("rate limited"), "terminated"])(
 			"leaves unrelated thrown values unchanged (%s)",
 			async (error) => {
