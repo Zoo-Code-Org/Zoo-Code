@@ -2162,9 +2162,9 @@ export class ClineProvider
 	/**
 	 * Applies a model change to the latest stored profile inside the mutation queue,
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
-	 * A `null` patch value clears the key.
+	 * A `null` patch value clears the key. Resolves false when the update failed;
+	 * the user has already been shown why.
 	 */
-	/** Resolves false when the update failed; the user has already been shown why. */
 	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<boolean> {
 		let partialState = false
 

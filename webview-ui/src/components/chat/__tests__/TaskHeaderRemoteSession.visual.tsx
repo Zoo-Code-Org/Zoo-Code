@@ -4,7 +4,7 @@ import { mountedStory } from "../../../../playwright/mounted-story"
 import { applyVisualTheme, visualThemes } from "../../../../playwright/themes"
 
 const states = [
-	{ state: "offer", testId: "remote-steer-offer", action: "Follow this task on Zoo" },
+	{ state: "offer", testId: "remote-steer-offer", action: "Steer this task remotely" },
 	{ state: "active", testId: "remote-steer-active", action: "End remote session" },
 	{ state: "unavailable", testId: "remote-steer-unavailable", action: "End remote session" },
 ] as const

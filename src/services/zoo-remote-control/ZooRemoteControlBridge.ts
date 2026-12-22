@@ -31,9 +31,11 @@ import {
 } from "@roo-code/types"
 
 import type { ClineProvider } from "../../core/webview/ClineProvider"
+import { userSegments } from "../../shared/mentionSegments"
 import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
 import { getCachedZooCodeToken, getZooCodeBaseUrl, onZooCodeTokenChanged } from "../zoo-code-auth"
+import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
@@ -51,7 +53,7 @@ const MAX_PENDING_EVENTS = 1_000
 const HTTP_PAYMENT_REQUIRED = 402
 
 export type ZooRemoteControlBridgeDeps = {
-	api: Pick<RooCodeAPI, "on" | "off" | "sendMessage" | "cancelCurrentTask" | "resumeTask" | "startNewTask">
+	api: Pick<RooCodeAPI, "on" | "off" | "sendMessage" | "cancelCurrentTask" | "resumeTask">
 	provider: ClineProvider
 	context: vscode.ExtensionContext
 	log?: (message: string) => void
@@ -812,33 +814,19 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				switchModel: (modelId) => this.switchModel(modelId),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()
-					if (!task) return undefined
-					return {
-						taskId: task.taskId,
-						hasPendingAsk: () => task.hasPendingAsk(),
-						pendingAskTs: () =>
-							task.hasPendingAsk() && typeof task.lastMessageTs === "number"
-								? task.lastMessageTs
-								: undefined,
-						hasRunningCommand: () => task.terminalProcesses.size > 0,
-						approveAsk: (payload) => task.approveAsk(payload),
-						denyAsk: (payload) => task.denyAsk(payload),
-						handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),
-						submitMessage: async (text, images) => {
-							if (task.hasPendingAsk()) {
-								await task.submitUserMessage(text, images)
-								return
-							}
-							// Nothing is waiting for an answer, so the text would be lost. Queue it
-							// the way the chat box does while the agent is busy.
-							task.messageQueueService.addMessage(text, images)
-						},
-					}
+					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: () => this.api.cancelCurrentTask(),
 				resumeTask: (taskId) => this.api.resumeTask(taskId),
-				startNewTask: async (payload) => {
-					const taskId = await this.api.startNewTask(payload)
+				startNewTask: async ({ text, images }) => {
+					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
+					await this.provider.evictCurrentTask()
+					const task = await this.provider.createTask(text, images, undefined, {
+						segments: userSegments(text ?? ""),
+					})
+					await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+					await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+					const taskId = task.taskId
 					// The session may have ended while the task started; a late start must not share it again.
 					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
 					// The user started this task from the dashboard, so it belongs to the session.

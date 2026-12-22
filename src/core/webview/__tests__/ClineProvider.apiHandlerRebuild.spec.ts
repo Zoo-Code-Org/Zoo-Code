@@ -445,10 +445,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("merges the patch into the latest stored profile, keeping newer settings and clearing null keys", async () => {
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-				reasoningEffort: null,
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+					reasoningEffort: null,
+				}),
+			).resolves.toBe(true)
 
 			const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
 			expect(saveConfig).toHaveBeenCalledTimes(1)
@@ -506,9 +508,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("rejects the update when the stored provider differs from the expected provider", async () => {
-			await provider.updateProfileModel("test-config", providerIdentifiers.anthropic, {
-				apiModelId: "claude-sonnet-4-5",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.anthropic, {
+					apiModelId: "claude-sonnet-4-5",
+				}),
+			).resolves.toBe(false)
 
 			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
 			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
@@ -627,9 +631,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValueOnce(new Error("activation failed"))
 
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+				}),
+			).resolves.toBe(false)
 
 			const saved = vi.mocked(manager.saveConfig).mock.calls.map(([, config]) => config.openRouterModelId)
 			expect(saved).toEqual(["anthropic/claude", "openai/gpt-4"])
@@ -640,9 +646,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValue(new Error("activation failed"))
 
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+				}),
+			).resolves.toBe(false)
 
 			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.update_profile_model_partial")
 		})

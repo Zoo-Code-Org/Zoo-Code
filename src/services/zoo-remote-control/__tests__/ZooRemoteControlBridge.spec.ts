@@ -10,6 +10,7 @@ import {
 } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
+import { userSegments } from "../../../shared/mentionSegments"
 
 vi.mock("vscode", () => ({
 	workspace: {
@@ -53,13 +54,15 @@ describe("ZooRemoteControlBridge", () => {
 		sendMessage: ReturnType<typeof vi.fn>
 		cancelCurrentTask: ReturnType<typeof vi.fn>
 		resumeTask: ReturnType<typeof vi.fn>
-		startNewTask: ReturnType<typeof vi.fn>
 	}
 	let provider: EventEmitter & {
 		contextProxy: { getProviderSettings: ReturnType<typeof vi.fn> }
 		getCurrentTask: ReturnType<typeof vi.fn>
 		handleModeSwitch: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
+		createTask: ReturnType<typeof vi.fn>
+		evictCurrentTask: ReturnType<typeof vi.fn>
+		postMessageToWebview: ReturnType<typeof vi.fn>
 	}
 	let client: {
 		postPresence: ReturnType<typeof vi.fn>
@@ -98,7 +101,6 @@ describe("ZooRemoteControlBridge", () => {
 			sendMessage: vi.fn().mockResolvedValue(undefined),
 			cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
 			resumeTask: vi.fn().mockResolvedValue(undefined),
-			startNewTask: vi.fn().mockResolvedValue("task-1"),
 		})
 
 		provider = Object.assign(new EventEmitter(), {
@@ -108,6 +110,9 @@ describe("ZooRemoteControlBridge", () => {
 			getCurrentTask: vi.fn(() => undefined),
 			handleModeSwitch: vi.fn().mockResolvedValue(undefined),
 			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			createTask: vi.fn().mockResolvedValue({ taskId: "task-1" }),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		})
 
 		client = {
@@ -311,6 +316,48 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("switches the model on the current profile and reports the new model", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		let modelId = "zai/glm-5"
+		const updateProfileModel = vi.fn(async (_name: string, _provider: string, patch: Record<string, unknown>) => {
+			modelId = patch.zooGatewayModelId as string
+			return true
+		})
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({
+				currentApiConfigName: "default",
+				customModes: [],
+				apiConfiguration: { zooGatewayModelId: modelId },
+			})),
+			updateProfileModel,
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-model", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		client.postPresence.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(updateProfileModel).toHaveBeenCalledWith("default", providerIdentifiers.zooGateway, {
+			zooGatewayModelId: "zai/glm-5.1",
+			reasoningEffort: null,
+			modelMaxTokens: null,
+			modelMaxThinkingTokens: null,
+		})
+		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ modelId: "zai/glm-5.1" }))
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
 	it("reports a failed model switch to the dashboard instead of acking it", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -347,10 +394,10 @@ describe("ZooRemoteControlBridge", () => {
 		})
 		useLiveTask()
 		let finishStart: (taskId: string) => void = () => {}
-		api.startNewTask.mockImplementation(
+		provider.createTask.mockImplementation(
 			() =>
-				new Promise<string>((resolve) => {
-					finishStart = resolve
+				new Promise<{ taskId: string }>((resolve) => {
+					finishStart = (taskId) => resolve({ taskId })
 				}),
 		)
 		client.getCommands.mockResolvedValueOnce({
@@ -362,7 +409,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
 		await vi.advanceTimersByTimeAsync(2_000)
-		expect(api.startNewTask).toHaveBeenCalledTimes(1)
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
 
 		await bridge.setSessionActive(false)
 		finishStart("task-2")
@@ -787,7 +834,15 @@ describe("ZooRemoteControlBridge", () => {
 
 		expect(api.cancelCurrentTask).toHaveBeenCalled()
 		expect(api.resumeTask).toHaveBeenCalledWith("task-1")
-		expect(api.startNewTask).toHaveBeenCalledWith({ text: "new work", images: undefined })
+		// The chat box's start: no relaxed mistake or repetition limits, and the chat view resets.
+		expect(provider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		expect(provider.createTask).toHaveBeenCalledWith("new work", undefined, undefined, {
+			segments: userSegments("new work"),
+		})
+		expect(provider.postMessageToWebview.mock.calls).toEqual([
+			[{ type: "action", action: "chatButtonClicked" }],
+			[{ type: "invoke", invoke: "newChat" }],
+		])
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "r1", status: "acked" })
@@ -835,8 +890,10 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(api.startNewTask).toHaveBeenCalledTimes(1)
-		expect(api.startNewTask).toHaveBeenCalledWith({ text: "first", images: undefined })
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+		expect(provider.createTask).toHaveBeenCalledWith("first", undefined, undefined, {
+			segments: userSegments("first"),
+		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "dup-start", status: "acked" })
 		bridge.dispose()
 	})
@@ -981,6 +1038,29 @@ describe("ZooRemoteControlBridge", () => {
 			status: "failed",
 			errorCode: "missing_mode",
 		})
+		bridge.dispose()
+	})
+
+	it("ends the session and its consent when a command poll is refused for the account", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({ ok: false, status: 403 })
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(bridge.isActive()).toBe(false)
+		expect(bridge.isSessionActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+		bridge.dispose()
+	})
+
+	it("polls commands again only after the retry wait once the server fails", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockClear()
+		client.getCommands.mockResolvedValue({ ok: false, status: 503 })
+		// Polls tick every 2s and skip ticks inside the wait (1s, 2s, 4s, 8s): 2, 4, 6, 10, then 18s.
+		await vi.advanceTimersByTimeAsync(17_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(4)
+		await vi.advanceTimersByTimeAsync(1_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(5)
+		expect(bridge.isActive()).toBe(true)
 		bridge.dispose()
 	})
 
@@ -1427,12 +1507,12 @@ describe("ZooRemoteControlBridge", () => {
 
 	it("brings a task started from the dashboard into the session", async () => {
 		useLiveTask({ taskId: "task-1" })
-		api.startNewTask.mockImplementation(async () => {
+		provider.createTask.mockImplementation(async () => {
 			provider.getCurrentTask.mockReturnValue({
 				taskId: "task-new",
 				clineMessages: [{ ts: 1, type: "say", say: "text", text: "new work" }],
 			})
-			return "task-new"
+			return { taskId: "task-new" }
 		})
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
