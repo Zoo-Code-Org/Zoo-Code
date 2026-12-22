@@ -196,16 +196,92 @@ describe("executeRemoteCommand", () => {
 	it("acks and sends a message when eligible and lifecycle is current", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask()
+		const host = makeHost({ getCurrentTask: () => task })
 
 		await executeRemoteCommand({
 			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi" } },
 			epoch: 1,
 			client: { ackCommand },
-			host: makeHost({ getCurrentTask: () => task }),
+			host,
 		})
 
 		expect(task.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("refuses a message with no payload", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+
+		await executeRemoteCommand({
+			command: { commandId: "np", type: "message", taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "np", status: "failed", errorCode: "empty_message" })
+	})
+
+	it("checks the lifecycle with the epoch the command was received in", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ isLifecycleCurrent, getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c7", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 7,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(host.handleModeSwitch).toHaveBeenCalledWith("code")
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c7", status: "acked" })
+		// Entry, before the send, before the mode switch, and before the ack.
+		expect(isLifecycleCurrent.mock.calls).toEqual([[7], [7], [7], [7]])
+	})
+
+	it("checks the lifecycle with the received epoch before a failure ack", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const host = makeHost({ isLifecycleCurrent })
+
+		await executeRemoteCommand({
+			command: { commandId: "m7", type: "switch_mode" },
+			epoch: 7,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m7", status: "failed", errorCode: "missing_mode" })
+		expect(isLifecycleCurrent.mock.calls).toEqual([[7], [7]])
+	})
+
+	it("does nothing for a command received in an earlier epoch", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ isLifecycleCurrent, getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c6", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 6,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).not.toHaveBeenCalled()
+		expect(isLifecycleCurrent.mock.calls).toEqual([[6]])
 	})
 
 	it("delivers a message to the task that was validated when the current task changes", async () => {
@@ -420,6 +496,25 @@ describe("executeRemoteCommand", () => {
 		})
 
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("keeps the end_remote_session claim when its ack fails after the session ended", async () => {
+		const ackCommand = vi.fn().mockRejectedValue(new Error("offline"))
+		const endRemoteSession = vi.fn().mockResolvedValue(undefined)
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+
+		await executeRemoteCommand({
+			command: { commandId: "e1", type: "end_remote_session" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession }),
+			handledCommands,
+		})
+
+		expect(endRemoteSession).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "e1", status: "acked" })
+		await expect(handledCommands.get("e1")).resolves.toEqual({ commandId: "e1", status: "acked" })
 	})
 
 	it("does not ack end_remote_session when the host rejects", async () => {
@@ -692,6 +787,7 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenNthCalledWith(1, { commandId: "c1", status: "failed", errorCode: "empty_message" })
 		expect(ackCommand).toHaveBeenNthCalledWith(2, { commandId: "c2", status: "failed", errorCode: "empty_message" })
 		expect(task.submitMessage).toHaveBeenCalledTimes(1)
+		expect(task.submitMessage).toHaveBeenCalledWith("", ["data:image/png;base64,AA=="])
 		expect(ackCommand).toHaveBeenNthCalledWith(3, { commandId: "c3", status: "acked" })
 	})
 
